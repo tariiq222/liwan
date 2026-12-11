@@ -4,6 +4,8 @@
   release.py run      --environment <name> [--tag <tag>]   resolve, verify, pull, back up, stop, snapshot, upgrade, start, open, commit
   release.py status   --environment <name> [--pool <id>]   print every pool's served release, unfinished run and halt record
   release.py rollback --environment <name> [--pool <id>]   clear a halt and finish the rollback of an unfinished run
+  release.py prune-snapshots --environment <name> [--pool <id>]   drop the kept snapshots of a committed release once their grace period ended
+  release.py emergency-restore --environment <name> --release <commit|tag> [--pool <id>]   restore the kept snapshots of a committed release
 
 A host serves one pool today (``deploy/release/pools.py``): the release upgrades the pools in sequence with the owner's
 pool first, a failing pool stops the remaining ones and rolls back only itself, and a pool that already committed keeps
@@ -37,6 +39,10 @@ running when the wait (``BACKUP_HOLD_WAIT_SECONDS``) ends is refused as ``backup
 With two or more tenants, the one ``LIWAN_RELEASE_CANARY_TENANT`` names is upgraded and probed alone while the others stay
 closed; a failed probe takes the ordinary rollback (``RESULT: rolled back canary_probe_failed``). The Odoo secret ring and the
 env a rollback would restore are checked before anything stops (``secret_ring_invalid``, ``previous_env_unrenderable``).
+
+After a commit the pre-upgrade snapshots are kept for ``LIWAN_RELEASE_SNAPSHOT_GRACE_HOURS`` (default 24; 0 drops them at the
+commit) when the disk allows. ``emergency-restore --release <commit|tag>`` swaps them back inside that period and loses everything
+written since the commit; the next run, an ended period or ``prune-snapshots`` drops them.
 """
 from __future__ import annotations
 
@@ -53,6 +59,7 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -188,6 +195,11 @@ CONTROL_DB_PORT = ('LIWAN_CONTROL_DB_HOST_PORT', '15432')
 # `highest` (staging) may sign without verifying and says so in the log.
 PROOF_URL_KEY, PROOF_PUBLIC_KEY_KEY = 'LIWAN_RELEASE_REQUIRE_PROOF_URL', 'LIWAN_RELEASE_PROOF_PUBLIC_KEY'
 PROOF_KEY_FILE_KEY, PROOF_DIR_KEY = 'LIWAN_RELEASE_PROOF_KEY_FILE', 'LIWAN_RELEASE_PROOF_DIR'
+# After a commit the pre-upgrade snapshots stay for this many hours, so a release that proves bad after customers wrote to it can
+# still be undone by `emergency-restore`; 0 drops them at the commit.
+GRACE_HOURS_KEY = 'LIWAN_RELEASE_SNAPSHOT_GRACE_HOURS'
+DEFAULT_GRACE_HOURS = 24
+MAX_GRACE_HOURS = 720  # thirty days
 
 
 def runtime_role_failure_output(output: str) -> bool:
@@ -427,8 +439,9 @@ class Releaser:
         self.source = Source(tag, self.state, credential, github_token, self.run_command, self.log,
                              self.child_env)
         self.source.login()
-        if unfinished is not None:
+        if unfinished is not None:  # an unfinished emergency restore needs its snapshots, expired or not
             return self.resume(unfinished)
+        self.drop_expired_grace()
         served = read_json(self.file('served.json'))
         candidate = self.source.candidate()
         if candidate is None:
@@ -642,6 +655,7 @@ class Releaser:
 
     def prepare(self, run: dict) -> None:
         """Checkout with the worker's dependencies, every image by digest, and the disk checks; nothing running changes."""
+        self.snapshot_grace_hours()  # a malformed value is refused here, not at the cleanup after customers wrote
         self.require_secret_ring()  # a ring Odoo refuses would fail every upgrade and every rollback, after the stop
         self.require_proof_target()  # a signing environment publishes at the very last step, after customers write
         self.shared_compose_target()  # a render that can only fail after the stop is refused here
@@ -672,6 +686,7 @@ class Releaser:
             self.run_command(['docker', 'tag', image, f'{reference}:{run["commit"]}'])
             pulled += [image, f'{reference}:{run["commit"]}']
         write_json(self.file(f'releases/{run["commit"]}.json'), {'images': pulled})
+        self.drop_grace('the release being prepared replaces it')  # its snapshots would count against the disk check below
         self.check_disk(run, target)
 
     def pull(self, image: str) -> None:
@@ -736,6 +751,15 @@ class Releaser:
         """Refuse before anything stops when the free space cannot hold a snapshot of every database and filestore."""
         if run['previous'] is None:
             return
+        required = self.disk_requirement(checkout)
+        free = free_bytes(self.config['LIWAN_RELEASE_DISK_PATH'])
+        if free < required:
+            raise ReleaseError('insufficient_disk', EXIT_REFUSED,
+                               f'{free} bytes are free but a snapshot of every database and filestore needs {required}')
+
+    def disk_requirement(self, checkout: Path) -> int:
+        """The free bytes one release needs: a snapshot of every database and filestore, one encrypted capture of the largest
+        database, and the margin."""
         current = self.pool.current.resolve()
         tenants = self.tenants(checkout)
         names = {item['database']: item for item in tenants}
@@ -748,11 +772,7 @@ class Releaser:
         needed += sum(filestores.values())
         largest = max([int(control)] + [int(size) + filestores[name] for name, size in sizes.items()])
         needed += BACKUP_COPIES * largest  # the encrypted capture of the largest database, one at a time
-        required = int(needed * DISK_MARGIN)
-        free = free_bytes(self.config['LIWAN_RELEASE_DISK_PATH'])
-        if free < required:
-            raise ReleaseError('insufficient_disk', EXIT_REFUSED,
-                               f'{free} bytes are free but a snapshot of every database and filestore needs {required}')
+        return int(needed * DISK_MARGIN)
 
     def quiesce(self, run: dict) -> None:
         """Drain the worker and its effects before the inventory; no tenant can be provisioned past the snapshot."""
@@ -1403,6 +1423,7 @@ class Releaser:
             return  # first deploy: nothing to roll back to
         checkout = self.pool.current.resolve()
         self.require_proxy_down(self.compose(checkout))
+        self.drop_grace('the release being snapshotted replaces it')  # `snapshot_sql` reuses its names
         self.take_hold(run)  # a resumed run starts with no hold; a run that took it at `captured` keeps it
         run.setdefault('access', {})
         run.setdefault('snapshots', {})
@@ -1822,10 +1843,71 @@ class Releaser:
             self.log('tenant template: ' + line)
 
     def cleanup(self, run: dict) -> None:
-        """Drop the snapshots, then prune everything older than the previous release; the run is over."""
-        self.drop_snapshots(run, self.checkout(run['commit']))
+        """Keep the snapshots for the grace period or drop them, then prune everything older than the previous release; the
+        run is over. The choice is journaled once, so a resumed cleanup repeats it and never reverses it."""
+        checkout = self.checkout(run['commit'])
+        if 'keepSnapshots' not in run:
+            run['keepSnapshots'] = self.snapshots_fit_the_grace(run, checkout)
+            self.save_run(run)
+        if run['keepSnapshots']:
+            self.write_grace(run)
+        else:
+            self.drop_snapshots(run, checkout)
         self.prune(run)
         self.clear_run()
+
+    # --- the snapshot grace period ------------------------------------------------------------------------
+    def snapshot_grace_hours(self) -> int:
+        raw = self.config.get(GRACE_HOURS_KEY, '').strip()
+        if not raw:
+            return DEFAULT_GRACE_HOURS
+        if not re.fullmatch(r'[0-9]{1,3}', raw) or int(raw) > MAX_GRACE_HOURS:
+            raise ReleaseError('invalid_snapshot_grace', EXIT_REFUSED,
+                               f'{GRACE_HOURS_KEY} is a whole number of hours from 0 to {MAX_GRACE_HOURS}, not {raw!r}')
+        return int(raw)
+
+    def snapshots_fit_the_grace(self, run: dict, checkout: Path) -> bool:
+        """Whether the snapshots stay after the commit: a grace period is set, and the free space they leave still covers what
+        the next release needs (the disk check of ``prepare``). A snapshot that does not fit is dropped now, and says why."""
+        if run['previous'] is None or self.snapshot_grace_hours() == 0:
+            return False
+        required, free = self.disk_requirement(checkout), free_bytes(self.config['LIWAN_RELEASE_DISK_PATH'])
+        if free < required:
+            self.log(f'the snapshots are dropped at the commit: {free} bytes are free with them kept, '
+                     f'the next release needs {required}')
+            return False
+        return True
+
+    def write_grace(self, run: dict) -> None:
+        """What ``emergency-restore`` needs to swap the snapshots back, and when the period ends. The period starts when the
+        candidate opened (the time ``served.json`` records), which is when customers began to write to it."""
+        committed = read_json(self.file('served.json'))['at']
+        expires = (datetime.fromisoformat(committed) + timedelta(hours=self.snapshot_grace_hours())).isoformat(timespec='seconds')
+        record = {key: run[key] for key in ('commit', 'ref', 'previous', 'previousReleaseEnv', 'tenants', 'snapshots', 'access')}
+        write_json(self.pool.grace, {**record, 'committedAt': committed, 'expiresAt': expires})
+        self.log(f'the snapshots of {run["previous"]["commit"]} are kept until {expires}')
+
+    @staticmethod
+    def grace_expired(record: dict) -> bool:
+        return datetime.fromisoformat(now()) >= datetime.fromisoformat(record['expiresAt'])
+
+    def drop_expired_grace(self) -> None:
+        record = read_json(self.pool.grace)
+        if record is not None and self.grace_expired(record):
+            self.drop_grace(f'its grace period ended at {record["expiresAt"]}')
+
+    def drop_grace(self, why: str) -> None:
+        """Drop the kept snapshots and then their record: a crash in between leaves a record whose snapshots are gone, which
+        ``emergency-restore`` refuses (``grace_snapshots_missing``) and the next drop clears."""
+        record = read_json(self.pool.grace)
+        if record is None:
+            return
+        self.log(f'dropping the snapshots kept for {record["commit"]}: {why}')
+        try:
+            self.drop_snapshots(record, self.pool.current.resolve())
+        except CommandFailed:
+            raise ReleaseError('snapshot_grace_drop_failed') from None
+        unlink_synced(self.pool.grace)
 
     def drop_snapshots(self, run: dict, checkout: Path) -> None:
         for item in self.databases(run):
@@ -1869,7 +1951,8 @@ class Releaser:
                     self.log(f'release folder {folder.name} was not removed ({type(error).__name__}); the next release removes it')
 
     def kept_commits(self, run: dict) -> set[str]:
-        """The commits of this run and of every pool's served or unfinished record: the union prune may never remove."""
+        """The commits of this run and of every pool's served, unfinished or kept-snapshot record: the union prune may never
+        remove."""
         keep = {run['commit']} | ({run['previous']['commit']} if run['previous'] else set())
         for pool in self.plan.ordered_paths():
             served = read_json(pool.state / 'served.json')
@@ -1880,6 +1963,9 @@ class Releaser:
                 keep.add(unfinished['commit'])
                 if unfinished.get('previous'):
                     keep.add(unfinished['previous']['commit'])
+            grace = read_json(pool.grace)
+            if grace:  # the release an emergency restore starts: its checkout, images and env stay while the snapshots do
+                keep.add(grace['previous']['commit'])
         return keep
 
     # --- rollback --------------------------------------------------------------------------------------
@@ -1907,6 +1993,8 @@ class Releaser:
                 self.clear_run()
                 return self.finish(EXIT_FAILED, f'halted {reason}')
             self.restore(run)
+            if run.get('emergency'):
+                self.conclude_emergency(run)
         except FencePersistenceError:
             raise
         except (ReleaseError, CommandFailed, OSError, ValueError) as error:
@@ -1952,6 +2040,11 @@ class Releaser:
         self.record_failure(run['commit'], reason)
         self.clear_run()
         return self.finish(EXIT_FAILED, f'rolled back {reason}')
+
+    def conclude_emergency(self, run: dict) -> None:
+        """The snapshots are the databases again: the pool serves the previous release and keeps nothing for the one it left."""
+        write_json(self.file('served.json'), run['previous'])
+        unlink_synced(self.pool.grace)
 
     def cancel_pending(self, run: dict, reason: str = '', code: int = EXIT_OK) -> int:
         """No snapshots or service changes yet; the old served release stays in place."""
@@ -2059,15 +2152,89 @@ class Releaser:
             return self.cancel_pending(run)
         return self.roll_back(run, run.get('failure', 'operator_rollback'))
 
+    def prune_snapshots(self) -> int:
+        """Operator command: drop the kept snapshots of a committed release once their grace period has ended."""
+        pools.migrate(self.paths.state_root / self.environment, self.plan, self.log, current=self.paths.current)
+        self.require_current_symlink()
+        self.require_no_unfinished_run()
+        record = read_json(self.pool.grace)
+        if record is None:
+            return self.finish(EXIT_OK, 'nothing to do: no snapshots are kept')
+        if not self.grace_expired(record):
+            return self.finish(EXIT_OK, f'nothing to do: the snapshots of {record["previous"]["commit"]} are kept until '
+                               f'{record["expiresAt"]}')
+        self.drop_grace(f'its grace period ended at {record["expiresAt"]}')
+        return self.finish(EXIT_OK, f'pruned the snapshots of {record["previous"]["commit"]}')
+
+    def emergency_restore(self, release: str) -> int:
+        """Operator command: swap the snapshots kept after a commit back in, through the rollback path, and serve the previous
+        release again. Everything written since the commit is lost, the control database included. Each refusal happens before
+        anything is stopped or changed."""
+        pools.migrate(self.paths.state_root / self.environment, self.plan, self.log, current=self.paths.current)
+        self.require_current_symlink()
+        record = self.require_grace(release)
+        self.require_no_unfinished_run()
+        if self.file('halted.json').exists():
+            raise ReleaseError('halt_record_present', EXIT_REFUSED, 'a halt record exists: fix its cause and run "rollback" first')
+        self.require_no_tenant_since(record)
+        self.require_worker_fence()
+        self.require_kept_snapshots(record)
+        self.log(f'WARNING: restoring {record["previous"]["commit"]} discards everything written since {record["committedAt"]}: '
+                 'the data of every tenant and the control database (subscriptions, tenants created since). It cannot be undone.')
+        run = {**{key: record[key] for key in ('commit', 'ref', 'previous', 'previousReleaseEnv', 'tenants', 'snapshots', 'access')},
+               'phase': 'committed', 'emergency': True, 'startedAt': now()}
+        return self.roll_back(run, 'emergency_restore')
+
+    def require_no_unfinished_run(self) -> None:
+        if self.read_run() is not None:
+            raise ReleaseError('run_unfinished', EXIT_REFUSED, 'a run is unfinished: finish it with "run" or "rollback" first')
+
+    def require_grace(self, release: str) -> dict:
+        """The record the command may act on: one exists, ``release`` names its commit or tag, and its period has not ended."""
+        record = read_json(self.pool.grace)
+        if record is None:
+            raise ReleaseError('no_grace_record', EXIT_REFUSED, 'no snapshots are kept for a committed release of this pool')
+        tag = record['ref'].removeprefix('refs/tags/')
+        if release not in (record['commit'], record['ref'], tag):
+            raise ReleaseError('grace_release_mismatch', EXIT_REFUSED,
+                               f'--release {release!r} does not name the release whose snapshots are kept: {record["commit"]} ({tag})')
+        if self.grace_expired(record):
+            raise ReleaseError('grace_expired', EXIT_REFUSED, f'the grace period of {record["commit"]} ended at {record["expiresAt"]}')
+        return record
+
+    def require_no_tenant_since(self, record: dict) -> None:
+        """A tenant the registry holds now but the snapshots do not would lose its database to the swap and keep its registry
+        entry: refused, the restore is for a host whose tenants all predate the commit."""
+        kept = {tenant['tenantId'] for tenant in record['tenants']}
+        added = sorted(tenant['tenantId'] for tenant in self.tenants(self.pool.current.resolve()) if tenant['tenantId'] not in kept)
+        if added:
+            raise ReleaseError('tenant_created_since', EXIT_REFUSED,
+                               f'the registry holds {", ".join(added)}, created after the kept snapshots were taken')
+
+    def require_kept_snapshots(self, record: dict) -> None:
+        """Every snapshot the record names is still there, with the identity it recorded."""
+        checkout = self.pool.current.resolve()
+        for item in self.databases(record):
+            database, snapshot = item['database'], record['snapshots'].get(item['database'])
+            kept = snapshot is not None and self.database_oid(
+                checkout, databases.snapshot_name(database), item['control']) == snapshot['oid']
+            if kept and item['filestore']:
+                kept = databases.filestore_inode(Path(item['filestore'] + '.pre')) == snapshot['filestoreInode']
+            if not kept:
+                raise ReleaseError('grace_snapshots_missing', EXIT_REFUSED, f'the kept snapshot of {database} is gone')
+
 
 def status_report(plan: pools.Plan, only: str | None = None) -> dict:
-    """Every pool's served release, unfinished run and halt record, or only the pool ``only`` names."""
+    """Every pool's served release, unfinished run, halt record and kept snapshots, or only the pool ``only`` names."""
     selected = [plan.paths(only)] if only is not None else plan.ordered_paths()  # paths() refuses an unknown id
     report = {'order': list(plan.order), 'pools': {}}
     for pool in selected:
         entry = {name: read_json(pool.state / f'{name}.json') for name in ('served', 'run', 'halted')}
         if entry['run']:
             entry['run'] = {key: entry['run'][key] for key in ('commit', 'ref', 'phase', 'updatedAt')}
+        grace = read_json(pool.grace)
+        entry['grace'] = grace and {'commit': grace['commit'], 'previous': grace['previous']['commit'], 'snapshots': sorted(grace['snapshots']),
+                                    'committedAt': grace['committedAt'], 'expiresAt': grace['expiresAt']}
         report['pools'][pool.id] = entry
     return report
 
@@ -2102,10 +2269,11 @@ def run_pools(releasers: list[Releaser]) -> int:
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=(__doc__ or '').split('\n', 1)[0])
-    parser.add_argument('command', choices=('run', 'status', 'rollback'))
+    parser.add_argument('command', choices=('run', 'status', 'rollback', 'prune-snapshots', 'emergency-restore'))
     parser.add_argument('--environment', required=True)
     parser.add_argument('--tag', action='append', help='production only: the release/19.0.X.Y.Z tag to apply (once)')
-    parser.add_argument('--pool', help='status and rollback only: the pool to report or roll back')
+    parser.add_argument('--pool', help='every command but run: the pool to report, roll back, prune or restore')
+    parser.add_argument('--release', help='emergency-restore only, and required there: the commit or tag whose snapshots are restored')
     return parser.parse_args(argv)
 
 
@@ -2124,7 +2292,11 @@ def main(argv=None, paths: Paths | None = None, runner=None, log=None, environ: 
             raise ReleaseError('tag_not_allowed', EXIT_REFUSED, '--tag belongs to the run command only')
         if args.pool is not None and args.command == 'run':
             raise ReleaseError('pool_not_allowed', EXIT_REFUSED,
-                               '--pool belongs to status and rollback; run applies every pool in its order')
+                               '--pool belongs to every command but run; run applies every pool in its order')
+        if args.command == 'emergency-restore' and args.release is None:
+            raise ReleaseError('release_required', EXIT_REFUSED, 'emergency-restore needs --release <commit|tag>: the release it restores from')
+        if args.command != 'emergency-restore' and args.release is not None:
+            raise ReleaseError('release_not_allowed', EXIT_REFUSED, '--release belongs to the emergency-restore command only')
         config = load_config(paths, args.environment)
         log.secrets.extend(sensitive_values(config, read_env_file(Path(config['LIWAN_SHARED_ENV_FILE']))))
         plan = pools.plan(config, args.environment, paths.state_root)
@@ -2150,11 +2322,13 @@ def main(argv=None, paths: Paths | None = None, runner=None, log=None, environ: 
             if args.command == 'run':
                 return run_pools(releasers)
             releaser = releasers[0]
+            operation = {'rollback': releaser.rollback, 'prune-snapshots': releaser.prune_snapshots,
+                         'emergency-restore': lambda: releaser.emergency_restore(args.release)}[args.command]
             with Lock(releaser.file('lock')) as pool_held:
                 if not pool_held:
                     return releaser.finish(EXIT_OK, 'nothing to do: another run holds the lock')
                 try:
-                    return releaser.rollback()
+                    return operation()
                 finally:
                     releaser.release_hold()
     except ReleaseError as error:

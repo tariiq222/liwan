@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -2235,6 +2236,8 @@ class ReleaseTest(unittest.TestCase):
             self.pool.marker.touch()
         if phase in ('committed', 'cleanup'):
             self.runner.reachable['proxy'] = NEW
+            release.write_json(self.state / 'served.json',  # what `prepare_commit` recorded when the candidate opened
+                               {'commit': NEW, 'ref': run['ref'], 'version': run['version'], 'odooCommit': 'd' * 40, 'at': release.now()})
         if phase == 'cleanup':
             release.write_json(self.permit, {'commit': NEW, 'state': 'committed', 'at': release.now()}, mode=0o644)
         release.write_json(self.state / 'run.json', run)
@@ -4149,9 +4152,10 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(report['order'], ['default'])
         self.assertEqual(sorted(report['pools']), ['default'])
         entry = report['pools']['default']
-        self.assertEqual(sorted(entry), ['halted', 'run', 'served'])
+        self.assertEqual(sorted(entry), ['grace', 'halted', 'run', 'served'])
         self.assertEqual(entry['served']['commit'], OLD)
         self.assertIsNone(entry['run'])
+        self.assertIsNone(entry['grace'])
         self.assertEqual(entry['halted']['reason'], 'x')
 
     def test_status_of_one_pool_prints_only_that_pool(self):
@@ -4198,6 +4202,345 @@ class ReleaseTest(unittest.TestCase):
                          ('rollback_ambiguous_pool', release.EXIT_REFUSED))
         self.assertEqual(release.rollback_target(plan, 'b'), plan.paths('b'))
         self.assertEqual(release.rollback_target(self.plan, None), self.pool)
+
+
+    # --- the snapshot grace period ---------------------------------------------------------------------------
+    THIRD = 'c' * 40
+
+    def freeze_time(self, at='2026-12-12T10:00:00+00:00'):
+        """The release's own clock (`release.now`), moved only by `pass_hours`: no test sleeps or reads the wall clock."""
+        self.clock = at
+        patcher = mock.patch.object(release, 'now', lambda: self.clock)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def pass_hours(self, hours):
+        self.clock = (datetime.fromisoformat(self.clock) + timedelta(hours=hours)).isoformat(timespec='seconds')
+
+    def append_config(self, line):
+        config = self.paths.config_root / 'staging.env'
+        config.write_text(config.read_text() + line + '\n')
+
+    def grace(self):
+        return release.read_json(self.pool.grace)
+
+    def kept_snapshot_databases(self):
+        return sorted(name for name in self.postgres.databases if name.startswith('liwan_pre_'))
+
+    def committed(self):
+        """A clean run to NEW at the frozen time; the snapshots of OLD are kept."""
+        self.freeze_time()
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.served(), NEW)
+
+    def status(self):
+        with mock.patch('sys.stdout', new=io.StringIO()) as out:
+            self.assertEqual(self.main('status', '--environment', 'staging'), release.EXIT_OK)
+        return json.loads(out.getvalue())['pools']['default']
+
+    def test_a_commit_keeps_the_snapshots_and_records_how_to_restore_them(self):
+        self.two_tenants()
+        self.committed()
+        record = self.grace()
+        self.assertEqual(sorted(record), ['access', 'commit', 'committedAt', 'expiresAt', 'previous', 'previousReleaseEnv',
+                                          'ref', 'snapshots', 'tenants'])
+        self.assertEqual((record['commit'], record['ref']), (NEW, 'refs/tags/release/19.0.1.0.7'))
+        self.assertEqual(record['previous']['commit'], OLD)
+        self.assertEqual(record['previousReleaseEnv'], release.release_env_text(OLD, 'e' * 40))
+        self.assertEqual([tenant['database'] for tenant in record['tenants']], ['tenant_one', 'tenant_two'])
+        self.assertEqual(sorted(record['snapshots']), ['liwan_control', 'tenant_one', 'tenant_two'])
+        self.assertEqual(sorted(record['access']), ['liwan_control', 'tenant_one', 'tenant_two'])
+        for database, snapshot in record['snapshots'].items():
+            self.assertEqual(snapshot['oid'], self.postgres.oid(databases.snapshot_name(database)))
+        self.assertEqual(self.kept_snapshot_databases(), sorted(databases.snapshot_name(name) for name in record['snapshots']))
+        for name in ('tenant_one', 'tenant_two'):
+            self.assertTrue(self.filestore(name).with_name(name + '.pre').is_dir())
+        self.assertEqual(record['committedAt'], '2026-12-12T10:00:00+00:00')
+        self.assertEqual(record['committedAt'], json.loads((self.state / 'served.json').read_text())['at'])
+        self.assertEqual(record['expiresAt'], '2026-12-13T10:00:00+00:00')  # the default grace period is 24 hours
+        self.assertFalse((self.state / 'run.json').exists())
+
+    def test_the_grace_period_is_set_in_hours(self):
+        self.append_config(f'{release.GRACE_HOURS_KEY}=6')
+        self.committed()
+        self.assertEqual(self.grace()['expiresAt'], '2026-12-12T16:00:00+00:00')
+
+    def test_zero_hours_drops_the_snapshots_at_the_commit_and_leaves_nothing_to_restore(self):
+        self.append_config(f'{release.GRACE_HOURS_KEY}=0')
+        self.committed()
+        self.assertFalse(self.pool.grace.exists())
+        self.assertEqual(self.kept_snapshot_databases(), [])
+        self.assertFalse(self.filestore('tenant_one').with_name('tenant_one.pre').exists())
+        self.assertEqual(self.emergency(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused no_grace_record')
+
+    def test_a_malformed_grace_period_is_refused_before_anything_stops(self):
+        for value in ('x', '-1', '1.5', '24h', '721', '0x10', '9999'):
+            with self.subTest(value=value):
+                self.write_config(self.root / 'shared.env', 'staging')
+                self.append_config(f'{release.GRACE_HOURS_KEY}={value}')
+                before = len(self.runner.calls)
+                self.assertEqual(self.main(), release.EXIT_REFUSED)
+                self.assertEqual(self.result(), 'refused invalid_snapshot_grace')
+                self.assertFalse([call for call in self.runner.calls[before:] if 'stop' in call or call[0] == 'systemctl'
+                                  and call[1] in ('stop', 'start')])
+                self.assertEqual(self.served(), OLD)
+                self.assertFalse(self.pool.grace.exists())
+
+    def test_a_commit_that_leaves_too_little_disk_drops_the_snapshots_at_once_and_says_why(self):
+        self.freeze_time()
+
+        def low_disk_after_the_disk_check(argv, stdin):
+            if 'catalog-sync' in argv:
+                self.free = 0
+
+        self.on_command = low_disk_after_the_disk_check
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.served(), NEW)
+        self.assertFalse(self.pool.grace.exists())
+        self.assertEqual(self.kept_snapshot_databases(), [])
+        self.assertFalse(self.filestore('tenant_one').with_name('tenant_one.pre').exists())
+        self.assertIn('the snapshots are dropped at the commit: 0 bytes are free', self.log_stream.getvalue())
+
+    def test_a_resumed_cleanup_keeps_the_choice_it_journaled(self):
+        self.freeze_time()
+        self.serve(NEW)
+        self.interrupted('cleanup')
+        run = release.read_json(self.state / 'run.json')
+        release.write_json(self.state / 'run.json', {**run, 'keepSnapshots': False})
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertFalse(self.pool.grace.exists())
+        self.assertEqual(self.kept_snapshot_databases(), [])
+
+    def test_a_resumed_cleanup_writes_the_record_again_from_the_journal(self):
+        self.freeze_time()
+        self.interrupted('cleanup')
+        self.assertEqual(self.main(), release.EXIT_OK)
+        record = self.grace()
+        self.assertEqual((record['commit'], record['previous']['commit'], record['committedAt']), (NEW, OLD, self.clock))
+        self.assertEqual(sorted(record['snapshots']), ['liwan_control', 'tenant_one'])
+
+    def test_an_expired_record_is_dropped_by_the_next_run_even_when_there_is_nothing_to_do(self):
+        self.committed()
+        self.pass_hours(23)
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.result(), f'nothing to do: serving {NEW}')
+        self.assertTrue(self.pool.grace.exists())  # an hour is left
+        self.pass_hours(1)
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.result(), f'nothing to do: serving {NEW}')
+        self.assertFalse(self.pool.grace.exists())
+        self.assertEqual(self.kept_snapshot_databases(), [])
+        self.assertFalse(self.filestore('tenant_one').with_name('tenant_one.pre').exists())
+        self.assertEqual(self.emergency(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused no_grace_record')
+
+    def prune_snapshots(self):
+        return self.main('prune-snapshots', '--environment', 'staging')
+
+    def test_prune_snapshots_drops_an_expired_record_and_keeps_one_inside_its_period(self):
+        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+        self.assertEqual(self.result(), 'nothing to do: no snapshots are kept')
+        self.committed()
+        self.pass_hours(23)
+        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+        self.assertEqual(self.result(), f'nothing to do: the snapshots of {OLD} are kept until 2026-12-13T10:00:00+00:00')
+        self.assertTrue(self.pool.grace.exists() and self.kept_snapshot_databases())
+        self.pass_hours(1)
+        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+        self.assertEqual(self.result(), f'pruned the snapshots of {OLD}')
+        self.assertFalse(self.pool.grace.exists())
+        self.assertEqual(self.kept_snapshot_databases(), [])
+        self.assertFalse(self.filestore('tenant_one').with_name('tenant_one.pre').exists())
+        self.assertEqual(self.served(), NEW)
+        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)  # nothing is left to do
+        self.assertEqual(self.result(), 'nothing to do: no snapshots are kept')
+
+    def test_prune_snapshots_refuses_while_a_run_is_unfinished(self):
+        self.committed()
+        self.pass_hours(25)
+        release.write_json(self.state / 'run.json', {'commit': NEW, 'phase': 'verified', 'previous': None})
+        self.assertEqual(self.prune_snapshots(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused run_unfinished')
+        self.assertTrue(self.pool.grace.exists() and self.kept_snapshot_databases())
+
+    def test_an_unexpired_record_is_superseded_by_the_next_release_before_its_snapshot_and_the_disk_check(self):
+        self.committed()
+        first = self.grace()
+        self.tags['release/19.0.1.0.8'] = self.THIRD
+        self.document = document(self.THIRD)
+        self.expected_worker_commit = self.THIRD
+        start = len(self.sql)
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.served(), self.THIRD)
+        later = self.sql[start:]
+        drop = next(index for index, sql in enumerate(later) if sql.startswith('DROP DATABASE IF EXISTS "liwan_pre_'))
+        self.assertLess(drop, next(index for index, sql in enumerate(later) if 'pg_database_size' in sql))
+        self.assertLess(drop, next(index for index, sql in enumerate(later) if 'CREATE DATABASE "liwan_pre_' in sql))
+        self.assertIn(f'dropping the snapshots kept for {NEW}', self.log_stream.getvalue())
+        record = self.grace()
+        self.assertEqual((record['commit'], record['previous']['commit']), (self.THIRD, NEW))
+        self.assertNotEqual(record['snapshots']['tenant_one']['oid'], first['snapshots']['tenant_one']['oid'])
+        self.assertEqual(self.kept_snapshot_databases(), sorted(databases.snapshot_name(name) for name in record['snapshots']))
+
+    def test_status_lists_the_kept_snapshots_of_every_pool(self):
+        self.assertIsNone(self.status()['grace'])
+        self.committed()
+        self.assertEqual(self.status()['grace'], {
+            'commit': NEW, 'previous': OLD, 'snapshots': ['liwan_control', 'tenant_one'],
+            'committedAt': '2026-12-12T10:00:00+00:00', 'expiresAt': '2026-12-13T10:00:00+00:00'})
+
+    def test_the_prune_and_the_kept_commits_keep_the_release_an_emergency_restore_would_start(self):
+        releaser = release.Releaser('staging', release.load_config(self.paths, 'staging'), self.paths, self.runner,
+                                    make_log([USER, TOKEN], self.log_stream), self.environ, self.machine,
+                                    plan=self.plan, pool=self.pool)
+        for name in (NEW, ANCIENT):
+            (self.paths.releases / name).mkdir()
+            release.write_json(self.state / f'releases/{name}.json', {'images': []})
+        run = {'commit': NEW, 'previous': {'commit': OLD}}
+        self.assertNotIn(ANCIENT, releaser.kept_commits(run))
+        release.write_json(self.pool.grace, {'commit': NEW, 'previous': {'commit': ANCIENT}})
+        self.assertIn(ANCIENT, releaser.kept_commits(run))
+        releaser.prune(run)
+        self.assertTrue((self.paths.releases / ANCIENT).exists() and (self.state / f'releases/{ANCIENT}.json').exists())
+        self.pool.grace.unlink()
+        releaser.prune(run)
+        self.assertFalse((self.paths.releases / ANCIENT).exists() or (self.state / f'releases/{ANCIENT}.json').exists())
+
+    # --- the emergency restore ---------------------------------------------------------------------------------
+    def emergency(self, name=NEW, *extra):
+        return self.main('emergency-restore', '--environment', 'staging', '--release', name, *extra)
+
+    def assert_refused_and_untouched(self, reason, name=NEW, kept=True):
+        """The command named its reason, stopped nothing, changed no database and left the record where it was."""
+        before, sql_before = len(self.runner.calls), len(self.runner.stdins)
+        self.assertEqual(self.emergency(name), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), f'refused {reason}')
+        self.assertFalse([call for call in self.runner.calls[before:] if ('compose' in call and 'stop' in call)
+                          or call[:2] in (['systemctl', 'stop'], ['systemctl', 'start'])])
+        self.assertFalse([sql for sql in self.runner.stdins[sql_before:]
+                          if sql and ('RENAME TO' in sql or 'DROP DATABASE' in sql or 'ALLOW_CONNECTIONS' in sql)])
+        self.assertNotIn('WARNING', self.log_stream.getvalue())
+        self.assertEqual(self.served(), NEW if kept else OLD)
+        self.assertEqual(self.pool.grace.exists(), kept)
+        self.assertFalse(self.pool.marker.exists() or (self.state / 'failed.json').exists())
+        self.assertTrue(self.permit.exists())
+
+    def test_the_emergency_restore_cannot_be_started_without_naming_the_release(self):
+        before = len(self.runner.calls)
+        self.assertEqual(self.main('emergency-restore', '--environment', 'staging'), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused release_required')
+        self.assertEqual(self.main('run', '--environment', 'staging', '--release', NEW), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused release_not_allowed')
+        self.assertEqual(self.main('rollback', '--environment', 'staging', '--release', NEW), release.EXIT_REFUSED)
+        self.assertEqual(len(self.runner.calls), before)
+
+    def test_the_emergency_restore_is_refused_without_a_kept_record(self):
+        self.assert_refused_and_untouched('no_grace_record', kept=False)
+
+    def test_the_emergency_restore_is_refused_for_a_release_the_record_does_not_name(self):
+        self.committed()
+        for name in (OLD, self.THIRD, NEW[:7], 'release/19.0.1.0.6', 'release/19.0.1.0.7 ', ''):
+            with self.subTest(release=name):
+                self.assert_refused_and_untouched('grace_release_mismatch', name)
+
+    def test_the_emergency_restore_is_refused_when_the_period_has_ended(self):
+        self.committed()
+        self.pass_hours(24)  # the period ends at the second its record names
+        self.assert_refused_and_untouched('grace_expired')
+
+    def test_the_emergency_restore_is_refused_while_a_run_is_unfinished(self):
+        self.committed()
+        release.write_json(self.state / 'run.json', {'commit': self.THIRD, 'phase': 'verified', 'previous': None})
+        self.assert_refused_and_untouched('run_unfinished')
+
+    def test_the_emergency_restore_is_refused_while_a_halt_record_exists(self):
+        self.committed()
+        release.write_json(self.state / 'halted.json', {'commit': NEW, 'phase': 'upgrading', 'reason': 'x', 'event': 'e', 'at': 'now'})
+        self.assert_refused_and_untouched('halt_record_present')
+        self.assertTrue((self.state / 'halted.json').exists())
+
+    def test_the_emergency_restore_is_refused_when_the_registry_holds_a_tenant_the_snapshots_lack(self):
+        self.committed()
+        self.tenant_names = ['tenant_one', 'tenant_two']
+        self.assert_refused_and_untouched('tenant_created_since')
+        self.assertIn('the registry holds t2', self.log_stream.getvalue())
+
+    def test_the_emergency_restore_is_refused_when_a_kept_snapshot_is_gone(self):
+        self.committed()
+        snapshot = databases.snapshot_name('liwan_control')
+        self.postgres.databases.discard(snapshot)
+        self.assert_refused_and_untouched('grace_snapshots_missing')
+        self.postgres.databases.add(snapshot)
+        shutil.rmtree(self.filestore('tenant_one').with_name('tenant_one.pre'))
+        self.assert_refused_and_untouched('grace_snapshots_missing')
+
+    def test_the_emergency_restore_swaps_every_database_and_filestore_back_and_serves_the_previous_release(self):
+        self.two_tenants()
+        self.committed()
+        record = self.grace()
+        (self.filestore('tenant_one') / 'f').write_text('written after the commit')
+        self.assertEqual(self.emergency(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back emergency_restore')
+        warning = next(line for line in self.log_stream.getvalue().splitlines() if 'WARNING' in line)
+        self.assertIn(f'restoring {OLD} discards everything written since {record["committedAt"]}', warning)
+        self.assertIn('control database (subscriptions, tenants created since)', warning)
+        for database, snapshot in record['snapshots'].items():  # the snapshots are the live databases now
+            self.assertEqual(self.postgres.oid(database), snapshot['oid'])
+        self.assertEqual(self.kept_snapshot_databases(), [])
+        for name in ('tenant_one', 'tenant_two'):
+            self.assertEqual((self.filestore(name) / 'f').read_text(), 'old')
+            self.assertFalse(self.filestore(name).with_name(name + '.pre').exists())
+        self.assertEqual(release.read_json(self.state / 'served.json'), record['previous'])
+        self.assertEqual(self.served(), OLD)
+        self.assertEqual(os.readlink(self.paths.current), str(self.paths.releases / OLD))
+        self.assertEqual(os.readlink(self.pool.current), str(self.paths.releases / OLD))
+        self.assertEqual((self.state / 'release.env').read_text(), record['previousReleaseEnv'])
+        failed = json.loads((self.state / 'failed.json').read_text())
+        self.assertEqual((failed['commit'], failed['reason']), (NEW, 'emergency_restore'))
+        self.assertFalse(self.pool.grace.exists() or (self.state / 'run.json').exists() or (self.state / 'halted.json').exists()
+                         or self.pool.marker.exists())
+        self.assertEqual(json.loads(self.permit.read_text())['commit'], OLD)
+        self.assertEqual(json.loads(self.permit.read_text())['state'], 'rolled_back')
+        self.assertEqual(self.alert_events(), ['deploy_failed'])
+        self.assertEqual(self.runner.reachable['proxy'], OLD)
+        self.assertEqual(self.main(), release.EXIT_HALTED)  # the restored-from release is not applied again by itself
+        self.assertEqual(self.result(), f'nothing to do: {NEW} failed before (emergency_restore); run "rollback" to try it again')
+
+    def test_the_emergency_restore_accepts_the_tag_of_the_release(self):
+        self.committed()
+        self.assertEqual(self.emergency('release/19.0.1.0.7'), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back emergency_restore')
+        self.assertEqual(self.served(), OLD)
+
+    def test_the_emergency_restore_is_refused_for_an_unknown_pool(self):
+        self.committed()
+        self.assertEqual(self.emergency(NEW, '--pool', 'other'), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused unknown_pool')
+
+    def test_a_failure_in_the_middle_of_an_emergency_restore_halts_in_maintenance_and_rollback_finishes_it(self):
+        self.committed()
+        record = self.grace()
+        self.fail_restore_render = True  # the previous release's shared compose file cannot be rendered
+        self.assertEqual(self.emergency(), release.EXIT_ROLLBACK_FAILED)
+        self.assertEqual(self.result(), 'halted shared_compose_render_failed')
+        self.assertTrue((self.state / 'halted.json').exists() and self.pool.marker.exists())
+        self.assertFalse(self.permit.exists())
+        self.assertEqual(release.read_json(self.state / 'run.json')['phase'], 'rolling_back')
+        self.assertTrue(release.read_json(self.state / 'run.json')['emergency'])
+        self.assertEqual(self.served(), NEW)  # served.json moves only once the data is back and the config rendered
+        swaps = len(self.renames())
+        self.assertEqual(self.main('run', '--environment', 'staging'), release.EXIT_HALTED)  # the halt blocks the next run
+        self.fail_restore_render = False
+        self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back emergency_restore')
+        self.assertEqual(len(self.renames()), swaps)  # the data was swapped once; the second pass only finished the rest
+        self.assertEqual(release.read_json(self.state / 'served.json'), record['previous'])
+        self.assertFalse(self.pool.grace.exists() or (self.state / 'run.json').exists() or (self.state / 'halted.json').exists()
+                         or self.pool.marker.exists())
+        self.assertEqual(json.loads((self.state / 'failed.json').read_text())['commit'], NEW)
+        self.assertEqual(self.kept_snapshot_databases(), [])
+        self.assertEqual(json.loads(self.permit.read_text())['commit'], OLD)
 
 
 if __name__ == '__main__':
