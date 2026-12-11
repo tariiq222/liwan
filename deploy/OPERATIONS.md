@@ -573,7 +573,7 @@ opened read-only because `flock` needs no write access. The directory sits
 outside `/tmp`, so a service with `PrivateTmp` and a release see the same
 files: `liwan-tenant-backup.service` provides it with `RuntimeDirectory`
 (`RuntimeDirectoryPreserve=yes`, so it survives the oneshot). A release holds
-`<db_name>.hold` exclusively from its snapshot until it commits or rolls back,
+`<db_name>.hold` exclusively from the start of its own captures until it commits or rolls back,
 and a capture takes the same file shared first: a capture that meets a release
 exits `75` (held), writes nothing and is not an alert. NFS is not supported for
 the lock directory, since an exclusive `flock` on NFS needs a file opened for

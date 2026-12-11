@@ -308,6 +308,14 @@ class EffectSubdirectoryModeTests(unittest.TestCase):
                     self.check(name, mode)
                 self.assertEqual('runtime_untrusted', caught.exception.code)
 
+    def test_the_backup_lock_directory_must_belong_to_the_gate_account(self):
+        # The worker can create entries in the state directory: one made there first is refused here, not trusted for the locks.
+        self.assertIn('backup-locks', gate.EFFECT_STATE_DIRS)
+        with self.assertRaises(gate.Refusal) as caught:
+            self.check('backup-locks', 0o700, owner=701)
+        self.assertEqual('runtime_untrusted', caught.exception.code)
+        self.check('backup-locks', 0o700)
+
     def test_the_documented_read_bits_are_accepted(self):
         self.check('backups', 0o750)  # the worker reads manifests and cannot write
         self.check('classifications', 0o755)  # containers read it as another uid
@@ -368,7 +376,7 @@ class RelayTests(GateCase):
                    DOCKER_HOST='unix:///run/docker.sock', DOCKER_CONFIG='/etc/liwan/docker', HOME='/nonexistent',
                    LIWAN_RELEASE_ROUTES_DIR='/r', LIWAN_RELEASE_HELPER_POOL_ID='p', PYTHONPATH='/evil',
                    LIWAN_BACKUP_KEYRING_DIR='/run/liwan-backup-keys', LIWAN_BACKUP_KEY_ID='k2',
-                   LIWAN_BACKUP_LOCK_DIR='/srv/liwan/control/state/backup-locks')
+                   LIWAN_BACKUP_LOCK_DIR='/tmp/evil-locks')
         lines, _ = self.converse({'effect': 'env'}, {}, env=env)
         child = lines[0]['env']
         self.assertNotIn('SECRET_TOKEN', child)
@@ -381,8 +389,9 @@ class RelayTests(GateCase):
         self.assertNotIn('LIWAN_RELEASE_HELPER_POOL_ID', child)
         # The operator's backup keyring path and key id reach the backup effect: the artifacts are encrypted per file.
         self.assertEqual((child['LIWAN_BACKUP_KEYRING_DIR'], child['LIWAN_BACKUP_KEY_ID']), ('/run/liwan-backup-keys', 'k2'))
-        # The unit's lock directory reaches the effect, so a console backup locks where the unit says, not in root's /run.
-        self.assertEqual(child['LIWAN_BACKUP_LOCK_DIR'], '/srv/liwan/control/state/backup-locks')
+        # A console backup locks in a directory the gate derives from the state directory it checked, never one the caller's
+        # environment names (the gate's own account is no root party, so root's /run default would refuse every backup).
+        self.assertEqual(child['LIWAN_BACKUP_LOCK_DIR'], f'{self.state}/backup-locks')
         self.assertEqual(child['PYTHONUNBUFFERED'], '1')
         self.assertEqual(child['PATH'], '/usr/bin:/bin')
 

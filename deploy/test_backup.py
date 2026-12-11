@@ -2712,6 +2712,41 @@ class TestReleaseHold(PipelineCase):
         with self.assertRaisesRegex(BackupError, 'is not held'):
             self.hold.require('firstdb')
 
+    def test_a_descriptor_passed_in_for_a_hold_nobody_holds_makes_the_caller_the_holder(self):
+        descriptor = lock_module.open_lock_file(self.locks / f'{self.DB}.hold')
+        self.addCleanup(os.close, descriptor)
+        with mock.patch.dict(os.environ, {lock_module.RELEASE_HOLD_FD_ENV: str(descriptor)}):
+            with database_lock(self.DB):
+                other = ReleaseHold(self.locks)
+                self.addCleanup(other.release)
+                self.assertEqual(other.acquire([self.DB], wait_seconds=0), [self.DB])  # a release cannot take it meanwhile
+
+    def test_a_descriptor_for_a_hold_another_description_holds_is_no_bypass(self):
+        self.acquire([self.DB])
+        forged = lock_module.open_lock_file(self.locks / f'{self.DB}.hold')
+        self.addCleanup(os.close, forged)
+        with mock.patch.dict(os.environ, {lock_module.RELEASE_HOLD_FD_ENV: str(forged)}):
+            with self.assertRaises(BackupHeldError):
+                with database_lock(self.DB):
+                    self.fail('the capture must not start')
+
+    def test_a_variable_that_names_no_descriptor_is_no_bypass(self):
+        self.acquire([self.DB])
+        for value in ('', 'x', '-1', '9999', '3.5'):
+            with self.subTest(value=value), mock.patch.dict(os.environ, {lock_module.RELEASE_HOLD_FD_ENV: value}):
+                with self.assertRaises(BackupHeldError):
+                    with database_lock(self.DB):
+                        self.fail('the capture must not start')
+
+    def test_the_inherited_hold_still_takes_the_exclusive_capture_lock(self):
+        self.acquire([self.DB])
+        descriptor = self.hold.descriptor(self.DB)
+        with mock.patch.dict(os.environ, {lock_module.RELEASE_HOLD_FD_ENV: str(descriptor)}):
+            with database_lock(self.DB):
+                with self.assertRaisesRegex(BackupError, 'already running'):
+                    with database_lock(self.DB):
+                        pass
+
     def test_release_frees_every_database_and_may_be_repeated(self):
         self.acquire([self.DB, 'otherdb'])
         self.hold.release()

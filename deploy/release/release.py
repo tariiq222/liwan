@@ -29,10 +29,10 @@ to ``run.json`` before it acts, so a killed run resumes from real state: forward
 ``upgrading`` and ``starting``, forward again from ``opening``. Rollback swaps the pre-upgrade database snapshots and
 filestore copies back and restarts the previous release. Arguments never carry a secret.
 
-A run holds every database against the backup timer (``deploy/backup/lock.py``) from the end of its own captures until it
-records ``opened`` or rolls back, so no capture runs while it closes, copies or swaps a database, and no session of a
-database it does not hold is ever terminated. A capture still running when the wait (``BACKUP_HOLD_WAIT_SECONDS``) ends is
-refused as ``backup_in_progress`` before anything stops.
+A run holds every database against the backup timer (``deploy/backup/lock.py``) from the start of its own captures until it
+records ``opened`` or rolls back, so no other capture runs while it captures, closes, copies or swaps a database, and no
+session of a database it does not hold is ever terminated. Its own captures inherit the hold. A capture of the timer still
+running when the wait (``BACKUP_HOLD_WAIT_SECONDS``) ends is refused as ``backup_in_progress`` before anything stops.
 """
 from __future__ import annotations
 
@@ -249,7 +249,7 @@ class Releaser:
         self.platform = ''
         self.source: Source | None = None
         self.bundles: dict = {}
-        self.hold: backup_lock.ReleaseHold | None = None  # taken at the end of `captured`, dropped at `opened` or on any exit
+        self.hold: backup_lock.ReleaseHold | None = None  # taken at the start of `captured`, dropped at `opened` or on any exit
 
     def run_command(self, argv: list[str], *, env: dict | None = None, **options) -> tuple[int, str]:
         """Every subprocess gets an explicit environment: a call that names none gets ``child_env``, which holds no token."""
@@ -766,6 +766,7 @@ class Releaser:
         if run['previous'] is None:
             return  # first deploy: no stack has run, so there is no data to copy
         self.assert_runtime_role(self.pool.current.resolve(), run)  # refused before anything but the worker stopped
+        self.take_hold(run)  # before the captures: a timer capture running now is waited for, and a later one yields
         work = self.file(f'runs/{run["commit"]}/backup')
         common = ['--kind', 'hourly', '--work-root', str(work), '--pg-dump', self.config['LIWAN_RELEASE_PG_DUMP']]
         if self.config.get('LIWAN_RELEASE_BACKUP_STORE_ROOT'):
@@ -775,19 +776,23 @@ class Releaser:
         env = {**self.child_env, 'PYTHONPATH': str(ROOT)}
         try:
             for tenant in run['tenants']:
-                self.run_command(pipeline + common + [
+                self.run_held_capture(tenant['database'], pipeline + common + [
                     '--tenant', tenant['tenantId'], '--data-dir', self.config['LIWAN_RELEASE_ODOO_DATA_DIR'],
                     '--pg-host', self.config['LIWAN_RELEASE_PG_HOST'], '--pg-port', self.db_port(TENANT_DB_PORT),
-                    '--pg-user', POSTGRES_ADMIN_ROLE], env=env)
-            self.run_command(pipeline + common + [
+                    '--pg-user', POSTGRES_ADMIN_ROLE], env)
+            self.run_held_capture(CONTROL_DB, pipeline + common + [
                 '--control-plane', '--db-name', CONTROL_DB, '--pg-host', self.config['LIWAN_RELEASE_CONTROL_PG_HOST'],
-                '--pg-port', self.db_port(CONTROL_DB_PORT), '--pg-user', CONTROL_DB_USER],
-                env=env)
+                '--pg-port', self.db_port(CONTROL_DB_PORT), '--pg-user', CONTROL_DB_USER], env)
         except CommandFailed:
             raise ReleaseError('backup_failed') from None
         self.ensure_control_roles(self.checkout(run['commit']))  # the rehearsal restores into the owner role
         self.rehearse_control_migration(run)
-        self.take_hold(run)  # last: the captures above are this run's own, and a refusal here still stops nothing
+
+    def run_held_capture(self, database: str, argv: list[str], env: dict) -> None:
+        """One of this run's own captures: the child inherits this process's hold on ``database``, so it skips the shared step
+        the timer's captures must take, and still takes the exclusive capture lock. See ``backup_lock.holds_exclusively``."""
+        descriptor = self.hold.descriptor(database)
+        self.run_command(argv, env={**env, backup_lock.RELEASE_HOLD_FD_ENV: str(descriptor)}, pass_fds=(descriptor,))
 
     def control_private_dir(self) -> Path:
         """The directory of the control plane's private files (``init-host.sh``), or a refusal: the role passwords are read from it."""
@@ -1268,7 +1273,7 @@ class Releaser:
         """Hold every database of this run against the backup timer, waiting a bounded time for a capture that is running.
 
         All or nothing: on a refusal nothing stays held. A database already held is kept, so a run that took the hold at the
-        end of `captured` passes through here at no cost, and a resumed run (a new process, no hold) takes it again."""
+        start of `captured` passes through here at no cost, and a resumed run (a new process, no hold) takes it again."""
         names = [item['database'] for item in self.databases(run)]
         try:
             if self.hold is None:

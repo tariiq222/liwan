@@ -51,13 +51,16 @@ TELEPHONY_EFFECT = 'tenant_telephony_effect'
 # The effects need exactly these; the gate's other variables (the runtime config path, the deletion flag, secrets) stay behind.
 # LIWAN_BACKUP_KEYRING_DIR is the operator's backup keyring (a 0700 directory the effect account owns, one 0600 key
 # file per key id) and LIWAN_BACKUP_KEY_ID names the key captures use: odoo_backup encrypts and decrypts every
-# artifact file with them, and they are a path and an id, never the secret itself. LIWAN_BACKUP_LOCK_DIR is the directory
-# of the per-database backup locks (deploy/backup/lock.py): this account is no root party, so the unit names its own.
+# artifact file with them, and they are a path and an id, never the secret itself.
 CHILD_ENV = ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'DOCKER_HOST', 'DOCKER_CONFIG',
-             'LIWAN_BACKUP_KEYRING_DIR', 'LIWAN_BACKUP_KEY_ID', 'LIWAN_BACKUP_LOCK_DIR')
+             'LIWAN_BACKUP_KEYRING_DIR', 'LIWAN_BACKUP_KEY_ID')
+# The per-database backup locks (deploy/backup/lock.py) of this account, which is no root party: a directory of its own under the
+# state directory the gate has already checked, never a value the unit or the caller supplies.
+BACKUP_LOCK_DIR_ENV = 'LIWAN_BACKUP_LOCK_DIR'
+BACKUP_LOCK_DIR_NAME = 'backup-locks'
 DEFAULT_PATH = '/usr/bin:/bin'
 EFFECT_STATE_DIRS = ('reservations', 'credentials', 'classifications', 'restore-effects', 'reconfigure',
-                     'runtime-gate-history', 'tenant-storage', 'backups', 'tenant-telephony')
+                     'runtime-gate-history', 'tenant-storage', 'backups', 'tenant-telephony', BACKUP_LOCK_DIR_NAME)
 
 
 class Refusal(Exception):
@@ -236,8 +239,9 @@ def check_deletion_switch(effect, request, env):
 # ---- supervision --------------------------------------------------------------------------------------------------
 
 
-def child_env(env):
+def child_env(env, state_dir):
     out = {name: env[name] for name in CHILD_ENV if env.get(name)}
+    out[BACKUP_LOCK_DIR_ENV] = f'{state_dir}/{BACKUP_LOCK_DIR_NAME}'
     out.setdefault('PATH', DEFAULT_PATH)
     out['PYTHONUNBUFFERED'] = '1'
     return out
@@ -381,7 +385,7 @@ def _run(state, in_fd, out_fd, env, *, stop, effects=EFFECTS, argv=child_argv, g
         request['config'] = load_config(env, euid, lstat)
         try:
             child = subprocess.Popen(argv(effects[effect]), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.DEVNULL, env=child_env(env), start_new_session=True)
+                                     stderr=subprocess.DEVNULL, env=child_env(env, request['config']['stateDir']), start_new_session=True)
         except OSError:
             raise Refusal('effect_start_failed') from None
         state['child'] = child

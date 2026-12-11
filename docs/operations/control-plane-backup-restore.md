@@ -27,6 +27,8 @@ Run the script on the host that can reach the control plane database, from the r
 */10 * * * *  deploy/control-plane/backup-control-plane.sh check
 ```
 
+A release holds the control database against this backup only when the backup runs as root on the release host with the default lock directory (`/run/liwan-backup-locks`, no `LIWAN_BACKUP_LOCK_DIR`): it then exits 75 during a release and the script skips that run without an alert, while a scheduler on another host or as another user is not covered by the hold.
+
 The script captures, then prunes with the pipeline's retention rule (hourly 7 days, daily 30 days, the newest of each kind always kept), and on any failure runs `deploy/alerts.py backup_failed --database control-plane --reason ...` (email and Telegram). `check` runs `python3 -B -m deploy.backup age --control-plane` and runs `backup_stale --database control-plane` when the newest complete backup is older than 3600 seconds.
 
 RPO. The owner's target is one hour. A dump loses everything written after the newest capture started, so the worst case is the cadence plus the capture duration. At an hourly cadence that is more than one hour, and the age (measured from the capture start) crosses 3600 seconds every hour while the next capture is still running, so `backup_stale` would fire. The 30 minute cadence above keeps the worst case near 30 minutes plus the dump time. This is a property of the schedule, not something the code enforces: the cadence is the operator's entry.

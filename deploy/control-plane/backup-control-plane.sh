@@ -37,7 +37,15 @@ fi
 
 : "${LIWAN_CONTROL_BACKUP_DB_NAME:?}" "${LIWAN_CONTROL_BACKUP_PG_DUMP:?}"
 : "${LIWAN_CONTROL_BACKUP_WORK_ROOT:?}" "${LIWAN_BACKUP_KEYRING_DIR:?}" "${LIWAN_BACKUP_KEY_ID:?}"
+# Exit 75 means a release holds the database (deploy/backup/lock.py): it is skipped, not a failure, and raises no alert. The next
+# run captures it, and `check` still alerts when the newest backup grows older than the RPO.
+rc=0
 pipeline capture --control-plane --kind "$mode" --db-name "$LIWAN_CONTROL_BACKUP_DB_NAME" \
   --work-root "$LIWAN_CONTROL_BACKUP_WORK_ROOT" --pg-dump "$LIWAN_CONTROL_BACKUP_PG_DUMP" \
-  ${connection[@]+"${connection[@]}"} ${store[@]+"${store[@]}"} > /dev/null || fail "$mode capture failed"
+  ${connection[@]+"${connection[@]}"} ${store[@]+"${store[@]}"} > /dev/null || rc=$?
+if [ "$rc" -eq 75 ]; then
+  echo "backup-control-plane: $mode capture skipped, held by a release" >&2
+elif [ "$rc" -ne 0 ]; then
+  fail "$mode capture failed"
+fi
 pipeline prune --control-plane ${store[@]+"${store[@]}"} > /dev/null || fail "retention prune failed"

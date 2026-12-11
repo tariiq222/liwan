@@ -8,6 +8,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -560,6 +561,46 @@ class TestPostgresCatalog(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         checks = checks_for(json.loads(result.stdout), None, 87)
         self.assertTrue(all(checks.values()), checks)
+
+
+@unittest.skipUnless(shutil.which('bash'), 'the scheduled script is a bash script')
+class TestBackupScript(unittest.TestCase):
+    """backup-control-plane.sh with a stand-in ``python3``: a held capture (exit 75) is skipped, any other failure still alerts."""
+
+    SCRIPT = Path(__file__).resolve().parent / 'backup-control-plane.sh'
+
+    def run_script(self, capture_exit: int):
+        with tempfile.TemporaryDirectory() as root:
+            bin_dir = Path(root) / 'bin'
+            bin_dir.mkdir()
+            log = Path(root) / 'calls'
+            (bin_dir / 'python3').write_text(
+                '#!/bin/sh\n'
+                'echo "$*" >> "$CALL_LOG"\n'
+                'case "$*" in *" capture "*) exit "$CAPTURE_EXIT" ;; esac\n'
+                'exit 0\n', encoding='utf-8')
+            (bin_dir / 'python3').chmod(0o755)
+            env = {
+                'PATH': f'{bin_dir}:/usr/bin:/bin', 'CALL_LOG': str(log), 'CAPTURE_EXIT': str(capture_exit),
+                'LIWAN_CONTROL_BACKUP_DB_NAME': 'liwan_control', 'LIWAN_CONTROL_BACKUP_PG_DUMP': '/usr/bin/pg_dump',
+                'LIWAN_CONTROL_BACKUP_WORK_ROOT': f'{root}/work', 'LIWAN_BACKUP_KEYRING_DIR': f'{root}/keys',
+                'LIWAN_BACKUP_KEY_ID': 'k1',
+            }
+            done = subprocess.run(['bash', str(self.SCRIPT), 'hourly'], env=env, capture_output=True, text=True, check=False)
+            return done, log.read_text(encoding='utf-8').splitlines() if log.exists() else []
+
+    def test_a_capture_held_by_a_release_is_skipped_without_an_alert(self):
+        done, calls = self.run_script(75)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn('hourly capture skipped, held by a release', done.stderr)
+        self.assertFalse([call for call in calls if 'alerts.py' in call])
+        self.assertTrue([call for call in calls if ' prune ' in call])  # the retention prune still runs
+
+    def test_any_other_capture_failure_still_alerts_and_fails(self):
+        done, calls = self.run_script(2)
+        self.assertEqual(done.returncode, 1)
+        self.assertTrue([call for call in calls if 'alerts.py backup_failed' in call])
+        self.assertFalse([call for call in calls if ' prune ' in call])
 
 
 if __name__ == '__main__':

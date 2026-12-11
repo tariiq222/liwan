@@ -355,11 +355,9 @@ class EffectBoundaryUnits(unittest.TestCase):
         self.assertEqual('7500', service['RuntimeMaxSec'])
         self.assertEqual(['docker.service'], self.values(self.effect['Unit'], 'After'))
         self.assertNotIn('Install', self.effect, 'a template instance is started by its socket, never enabled')
-        # The gate reads its runtime config from its own environment and the docker client config from a root-owned directory;
-        # its backups lock in a directory under the writable state directory, not in the host's /run lock directory.
+        # The gate reads its runtime config from its own environment and the docker client config from a root-owned directory.
         self.assertEqual(['PATH=/usr/bin:/bin', 'HOME=/nonexistent', 'DOCKER_CONFIG=/etc/liwan/docker',
-                          'LIWAN_SHARED_RUNTIME_CONFIG=/srv/liwan/control/config/shared-runtime.json',
-                          'LIWAN_BACKUP_LOCK_DIR=/srv/liwan/control/state/backup-locks'],
+                          'LIWAN_SHARED_RUNTIME_CONFIG=/srv/liwan/control/config/shared-runtime.json'],
                          self.values(self.effect['Service'], 'Environment'))
 
     def test_the_deletion_kill_switch_is_set_for_the_gate_only_by_an_optional_operator_file(self):

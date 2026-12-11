@@ -6,7 +6,8 @@ Two ``flock`` files per database live in one lock directory that every party on 
   same database is refused at once.
 * ``<db>.hold``: a capture takes it shared and non-blocking before the lock above; a release takes it exclusive from
   before its snapshot until it commits or rolls back. A capture that meets the hold exits as held and writes nothing; a
-  release that meets a running capture waits a bounded time and then refuses before it stops anything.
+  release that meets a running capture waits a bounded time and then refuses before it stops anything. The captures a
+  release starts itself inherit its hold and skip the shared step (``holds_exclusively``).
 
 A lock lives as long as its file descriptor, so it is released on every exit path (a return, an exception, or the process
 dying, a SIGKILL included): no hold is ever stale. Runs for other databases do not wait on each other.
@@ -33,7 +34,9 @@ DEFAULT_LOCK_DIR = Path('/run') / LOCK_DIR_NAME
 LOCK_FILE_MODE = 0o644
 LOCK_SUFFIX = '.lock'
 HOLD_SUFFIX = '.hold'
-# How long a release waits for a running capture before it refuses; unmeasured, the restore drill times it.
+# The descriptor of its own exclusive hold that a release passes to the captures it starts (see `holds_exclusively`).
+RELEASE_HOLD_FD_ENV = 'LIWAN_BACKUP_RELEASE_HOLD_FD'
+# How long a release waits for a running capture before it refuses. Unmeasured: a staging drill is to time a real dump.
 BACKUP_HOLD_WAIT_SECONDS = 600
 HOLD_RETRY_SECONDS = 1
 # A directory that others can write into would let them plant or replace a lock file.
@@ -118,31 +121,66 @@ def _flock(descriptor: int, operation: int, path: Path) -> bool:
     return True
 
 
+def holds_exclusively(hold_path: Path, environ: Mapping[str, str] | None = None) -> bool:
+    """Whether this process already holds ``hold_path`` exclusively, through a descriptor the release that took the hold passed on.
+
+    This is the only way past the shared step, and it cannot be claimed, only had: the descriptor named by
+    ``RELEASE_HOLD_FD_ENV`` must be an open file that is the current ``hold_path`` (not a deleted or replaced one), and a
+    non-blocking exclusive ``flock`` on it must succeed. That succeeds on the release's own open file description, which a
+    child shares by inheriting the descriptor, and on nothing else: another description of the same file fails while the
+    release holds it, so an ordinary caller that sets the variable, or opens the file itself, still meets the hold. If nobody
+    holds it, the lock the probe takes is a real exclusive hold of this process, which excludes the release and every other
+    capture the same way. Anything else (unset, not a descriptor, another file, a busy lock) answers no.
+    """
+    raw = (os.environ if environ is None else environ).get(RELEASE_HOLD_FD_ENV, '').strip()
+    if not raw.isdecimal():
+        return False
+    descriptor = int(raw)
+    try:
+        current = is_current_file(descriptor, hold_path)
+    except OSError:  # not an open descriptor of this process: nothing was passed on
+        return False
+    return current and _flock(descriptor, fcntl.LOCK_EX, hold_path)
+
+
+@contextmanager
+def _capture_lock(directory: Path, db: str) -> Iterator[None]:
+    """The exclusive, non-blocking lock of one capture of ``db``: another capture of the same database refuses the run."""
+    path = directory / f'{db}{LOCK_SUFFIX}'
+    descriptor = open_lock_file(path)
+    try:
+        if not _flock(descriptor, fcntl.LOCK_EX, path):
+            raise BackupError(
+                f'another backup of database {db} is already running (lock {path}); '
+                'refusing a concurrent run',
+            )
+        yield
+    finally:
+        os.close(descriptor)
+
+
 @contextmanager
 def database_lock(db: str) -> Iterator[None]:
     """Hold this database's capture lock, once no release holds the database.
 
     The hold file is taken shared first: a release holding it refuses the run as :class:`BackupHeldError`, before anything
-    is written. Then the exclusive, non-blocking capture lock: another capture of the database refuses the run.
+    is written. Then the exclusive, non-blocking capture lock: another capture of the database refuses the run. The
+    captures a release starts itself skip the shared step, because the release's hold is exclusive: see
+    :func:`holds_exclusively`.
     """
     directory = lock_directory()
     hold_path = directory / f'{db}{HOLD_SUFFIX}'
+    if holds_exclusively(hold_path):
+        with _capture_lock(directory, db):
+            yield
+        return
     hold = open_lock_file(hold_path)
     try:
         if not _flock(hold, fcntl.LOCK_SH, hold_path):
             raise BackupHeldError(db)
         require(is_current_file(hold, hold_path), f'the backup hold file {hold_path} was replaced while it was locked')
-        path = directory / f'{db}{LOCK_SUFFIX}'
-        descriptor = open_lock_file(path)
-        try:
-            if not _flock(descriptor, fcntl.LOCK_EX, path):
-                raise BackupError(
-                    f'another backup of database {db} is already running (lock {path}); '
-                    'refusing a concurrent run',
-                )
+        with _capture_lock(directory, db):
             yield
-        finally:
-            os.close(descriptor)
     finally:
         os.close(hold)
 
@@ -211,6 +249,11 @@ class ReleaseHold:
             descriptor is not None and is_current_file(descriptor, self._path(database)),
             f'the backup hold on database {database} is not held',
         )
+
+    def descriptor(self, database: str) -> int:
+        """The open hold file of ``database``, for a child that must inherit the hold (the release's own captures)."""
+        self.require(database)
+        return self._held[database]
 
     def release(self) -> None:
         """Drop every hold; calling it again, or with nothing held, does nothing."""

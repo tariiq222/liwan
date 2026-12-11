@@ -41,6 +41,9 @@ EXIT_FAILED = 1
 
 # The daily artifact is captured in the run that starts in this UTC hour (02:15, as the control plane's).
 DAILY_CAPTURE_HOUR_UTC = 2
+# A daily capture a release held is not lost: a marker per tenant under the work root asks for it again at each later run, until
+# one succeeds. (The hourly one is not retried: the next hour takes it.)
+DAILY_HELD_DIRECTORY = 'daily-held'
 
 ENV_WORK_ROOT = 'LIWAN_TENANT_BACKUP_WORK_ROOT'
 ENV_DATA_DIR = 'LIWAN_TENANT_BACKUP_DATA_DIR'
@@ -56,6 +59,7 @@ REASON_REGISTRY = 'tenant list unavailable'
 REASON_NO_BACKUP = 'no complete backup exists'
 REASON_PRUNE = 'retention prune failed'
 REASON_AGE_CHECK = 'freshness check could not run'
+REASON_DAILY_MARKER = 'daily capture marker could not be written'
 
 Invoke = Callable[[list[str]], tuple[int, str]]
 Alert = Callable[[list[str]], int]
@@ -94,6 +98,9 @@ class ScheduleConfig:
             store_root=Path(store_root) if store_root else None,
         )
 
+    def daily_marker(self, tenant: str) -> Path:
+        return self.work_root / DAILY_HELD_DIRECTORY / tenant
+
     def store_arguments(self) -> list[str]:
         return ['--store-root', str(self.store_root)] if self.store_root else []
 
@@ -109,9 +116,9 @@ class ScheduleConfig:
         return arguments + self.store_arguments()
 
 
-def capture_kinds(now: datetime) -> tuple[str, ...]:
-    """The kinds one run captures: hourly always, daily as well in the daily hour."""
-    return (KIND_HOURLY, KIND_DAILY) if now.hour == DAILY_CAPTURE_HOUR_UTC else (KIND_HOURLY,)
+def capture_kinds(now: datetime, daily_held: bool = False) -> tuple[str, ...]:
+    """The kinds one run captures: hourly always, daily as well in the daily hour or while a held daily is still owed."""
+    return (KIND_HOURLY, KIND_DAILY) if now.hour == DAILY_CAPTURE_HOUR_UTC or daily_held else (KIND_HOURLY,)
 
 
 def invoke_cli(argv: list[str]) -> tuple[int, str]:
@@ -154,15 +161,20 @@ def run(
 
     for tenant in active:
         captured = True
-        for kind in capture_kinds(current):
+        marker = config.daily_marker(tenant)
+        for kind in capture_kinds(current, marker.exists()):
             code, _report = invoke(config.capture_arguments(tenant, kind))
             if code == cli.EXIT_HELD:
                 # A release holds this tenant's database. That is no failure and raises no alert; the next run captures it,
                 # and the freshness check below still reports a tenant that stays without a new artifact past the RPO.
                 sys.stderr.write(f'tenant-backup: {tenant}: {kind} capture skipped, held by a release\n')
+                if kind == KIND_DAILY:
+                    mark_daily(marker, fail, tenant, owed=True)
             elif code != cli.EXIT_OK:
                 captured = False
                 fail(tenant, f'{kind} capture failed')
+            elif kind == KIND_DAILY:
+                mark_daily(marker, fail, tenant, owed=False)
         # A failed capture leaves the previous artifacts; the retention rule always keeps the newest of each kind.
         code, _report = invoke(['prune', '--tenant', tenant, *config.store_arguments()])
         if code != cli.EXIT_OK:
@@ -170,6 +182,18 @@ def run(
         if captured:
             check_freshness(config, tenant, invoke, fail)
     return EXIT_FAILED if failures else EXIT_OK
+
+
+def mark_daily(marker: Path, fail: Callable[..., None], tenant: str, *, owed: bool) -> None:
+    """Record that this tenant's daily capture is still owed (a release held it), or that it is done."""
+    try:
+        if owed:
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.touch()
+        else:
+            marker.unlink(missing_ok=True)
+    except OSError:
+        fail(tenant, REASON_DAILY_MARKER)
 
 
 def check_freshness(
