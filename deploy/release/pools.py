@@ -137,9 +137,9 @@ def legacy_clash_error(environment_dir: Path, pool_state: Path, clashes: list[st
 
 
 def capacity(config: dict) -> int:
-    """The tenants one pool may serve: ``LIWAN_TENANT_CAPACITY`` of the shared env file, or the plan's default.
+    """The tenants one pool may serve (a per-pool ceiling, not a per-host one): ``LIWAN_TENANT_CAPACITY`` of the shared env file, or the plan's default.
 
-    The ceiling is the registry LRU bound at ``limit_memory_soft`` 640 MiB (``odoo/service/server.py:1556-1562``): past
+    The per-pool ceiling is the registry LRU bound at ``limit_memory_soft`` 640 MiB (``odoo/service/server.py:1556-1562``): past
     it a pool evicts a registry it will have to load again. The number itself lives in ``deploy/odoo_sizing.py``.
     """
     raw = (config.get(CAPACITY_KEY) or '').strip()

@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from deploy import odoo_sizing
@@ -83,39 +84,65 @@ class TestBoxValidation(unittest.TestCase):
 
 class TestWorkerCountIsComputed(unittest.TestCase):
     def test_workers_follow_the_cpu_formula_when_memory_allows(self):
-        # Odoo's documented formula is 2 * CPU + 1; the 4 OCPU / 24 GiB box has room for it.
-        sizing = odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions())
+        # Odoo's documented formula is 2 * CPU + 1: a 4 OCPU / 28 GiB box holds all nine and serves every tenant.
+        sizing = odoo_sizing.compute(odoo_sizing.Box('4/28', ocpu=4, memory_gib=28), odoo_sizing.Assumptions())
         self.assertEqual(sizing.workers, 9)
-        self.assertEqual(sizing.workers, 2 * odoo_sizing.BOX_JEDDAH_A1.ocpu + 1)
+        self.assertEqual(sizing.workers, 2 * 4 + 1)
+        self.assertNotIn('workers_memory_cap', sizing.caps_applied)
+
+    def test_the_production_box_holds_five_workers_and_all_forty_tenants(self):
+        # The full reservation (control plane, odoo-mail, edge, guard, AI, pgbouncer, egress) leaves room for five
+        # workers; tenants come first, so the plan keeps the 40 tenants and gives up the other four workers.
+        sizing = odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions())
+        self.assertEqual((sizing.workers, sizing.tenants_served, sizing.pgbouncer_max_db_connections), (5, 40, 90))
+        self.assertIn('workers_memory_cap', sizing.caps_applied)
+        self.assertNotIn('tenants_memory_cap', sizing.caps_applied)
+
+    def test_the_optional_profiles_cost_a_worker_on_the_production_box(self):
+        sizing = odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions(optional_services=True))
+        self.assertEqual((sizing.workers, sizing.tenants_served), (4, 40))
 
     def test_a_bigger_box_gets_more_workers_and_a_smaller_one_fewer(self):
         assumptions = odoo_sizing.Assumptions()
-        small = odoo_sizing.compute(odoo_sizing.Box('small', ocpu=2, memory_gib=24), assumptions)
-        medium = odoo_sizing.compute(odoo_sizing.Box('medium', ocpu=4, memory_gib=24), assumptions)
+        small = odoo_sizing.compute(odoo_sizing.Box('small', ocpu=2, memory_gib=28), assumptions)
+        medium = odoo_sizing.compute(odoo_sizing.Box('medium', ocpu=4, memory_gib=28), assumptions)
         self.assertLess(small.workers, medium.workers)
 
-    def test_a_box_past_one_application_servers_ceiling_is_refused(self):
-        # 12 OCPU / 72 GiB is a bigger machine, not a bigger single Odoo: the plan
-        # says "add a second app server" instead of oversubscribing one.
+    def test_a_box_past_one_application_servers_ceiling_is_capped_at_the_gate(self):
+        # A bigger machine is not a bigger single Odoo: workers stop where the connection gate stops them, and the
+        # plan says so (`workers_gate_cap`) instead of refusing or oversubscribing one instance.
+        for ocpu, gib in ((8, 48), (16, 96), (12, 72)):
+            with self.subTest(ocpu=ocpu, gib=gib):
+                sizing = odoo_sizing.compute(odoo_sizing.Box('large', ocpu=ocpu, memory_gib=gib), odoo_sizing.Assumptions())
+                self.assertEqual(sizing.workers, 9)
+                self.assertEqual(sizing.workers, sizing.max_workers_ceiling)
+                self.assertIn('workers_gate_cap', sizing.caps_applied)
+                self.assertEqual(sizing.tenants_served, odoo_sizing.DEFAULT_TENANT_CAPACITY)
+                self.assertLessEqual(sizing.odoo_client_connections, odoo_sizing.MAX_ODOO_CLIENT_CONNECTIONS)
+        self.assertNotIn('workers_gate_cap', odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1,
+                                                                 odoo_sizing.Assumptions()).caps_applied)
+
+    def test_a_fixed_worker_count_past_the_gate_is_refused(self):
         with self.assertRaises(odoo_sizing.SizingError):
-            odoo_sizing.compute(odoo_sizing.Box('large', ocpu=12, memory_gib=72),
-                                odoo_sizing.Assumptions())
+            odoo_sizing.compute(odoo_sizing.Box('large', ocpu=16, memory_gib=96), odoo_sizing.Assumptions(fixed_workers=12))
+
+    def test_a_plan_needs_at_least_two_workers(self):
+        with self.assertRaises(odoo_sizing.SizingError):
+            odoo_sizing.compute(odoo_sizing.Box('one', ocpu=4, memory_gib=24), odoo_sizing.Assumptions(fixed_workers=1))
 
     def test_memory_caps_the_worker_count_below_the_cpu_formula(self):
-        # A 16 GiB box cannot hold 17 workers at the declared worst case; the cap bites.
-        capped = odoo_sizing.compute(odoo_sizing.Box('cramped', ocpu=8, memory_gib=16),
-                                     odoo_sizing.Assumptions())
-        self.assertLess(capped.workers, 2 * 8 + 1)
-        self.assertGreaterEqual(capped.workers, 1)
+        # A 26 GiB box cannot hold 9 workers beside the other containers; the cap bites.
+        capped = odoo_sizing.compute(odoo_sizing.Box('cramped', ocpu=8, memory_gib=26), odoo_sizing.Assumptions())
+        self.assertLess(capped.workers, 9)
+        self.assertGreaterEqual(capped.workers, odoo_sizing.MIN_HTTP_WORKERS)
         self.assertIn('workers_memory_cap', capped.caps_applied)
 
     def test_a_box_too_small_for_its_own_services_is_refused(self):
-        # 6 GiB cannot hold the OS reserve, buffers and sidecars plus one worker.
+        # 6 GiB cannot hold the OS reserve, buffers and the other containers plus two workers.
         with self.assertRaises(odoo_sizing.SizingError):
             odoo_sizing.compute(
                 odoo_sizing.Box('tiny', ocpu=8, memory_gib=6),
-                odoo_sizing.Assumptions(postgres_shared_buffers_mib=512, web_rss_mib=256,
-                                        sidecar_rss_mib=128, os_headroom_mib=512),
+                odoo_sizing.Assumptions(postgres_shared_buffers_mib=512, web_rss_mib=256, os_headroom_mib=512),
             )
 
 
@@ -204,8 +231,9 @@ class TestConnectionChain(unittest.TestCase):
 
     def test_report_lists_the_invariants_it_checked(self):
         names = {item['name'] for item in self.sizing.invariants}
-        self.assertEqual(names, {'connections_fit_pgbouncer', 'pgbouncer_fits_postgres',
-                                 'memory_fits_box', 'workers_within_cpu_formula'})
+        self.assertEqual(names, {'connections_fit_pgbouncer', 'pgbouncer_fits_postgres', 'memory_fits_box',
+                                 'databases_fit_in_ram', 'only_non_customer_facing_overcommits',
+                                 'database_outlives_odoo', 'workers_within_cpu_formula', 'workers_at_least_two'})
         self.assertTrue(all(item['holds'] for item in self.sizing.invariants))
 
 
@@ -217,17 +245,42 @@ class TestMemoryBudget(unittest.TestCase):
         self.assertLessEqual(total, odoo_sizing.BOX_JEDDAH_A1.memory_gib * 1024)
         self.assertGreaterEqual(odoo_sizing.BOX_JEDDAH_A1.memory_gib * 1024 - total, 1024)
 
-    def test_the_gevent_process_is_budgeted_at_the_hard_limit(self):
+    def test_odoo_reserves_the_soft_limit_and_may_burst_to_the_hard_one(self):
         sizing = odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions())
         gevent = [item for item in sizing.memory_plan if 'gevent' in str(item['item'])]
         self.assertEqual(len(gevent), 1)
-        self.assertEqual(gevent[0]['mib'], odoo_sizing.ODOO_GEVENT_PROCESSES * sizing.limit_memory_hard_mib)
-        # The container ceiling covers workers, cron threads and the gevent process, all at the hard limit.
-        ceiling = (sizing.workers + sizing.max_cron_threads + odoo_sizing.ODOO_GEVENT_PROCESSES) \
-            * sizing.limit_memory_hard_mib
+        self.assertEqual(gevent[0]['mib'], odoo_sizing.ODOO_GEVENT_PROCESSES * sizing.limit_memory_soft_mib)
+        processes = sizing.workers + sizing.max_cron_threads + odoo_sizing.ODOO_GEVENT_PROCESSES
+        self.assertEqual(sizing.odoo_reservation_mib, processes * sizing.limit_memory_soft_mib)
+        self.assertEqual(sizing.odoo_burst_mib, processes * (sizing.limit_memory_hard_mib - sizing.limit_memory_soft_mib))
         variables = odoo_sizing.compose_variables(sizing)
+        ceiling = processes * sizing.limit_memory_hard_mib
         self.assertGreaterEqual(_mem_limit_mib(variables['LIWAN_ODOO_MEM_LIMIT']), ceiling)
         self.assertLess(_mem_limit_mib(variables['LIWAN_ODOO_MEM_LIMIT']), ceiling + 1024)
+        self.assertEqual(_mem_limit_mib(variables['LIWAN_ODOO_MEM_RESERVATION']), sizing.odoo_reservation_mib)
+
+    def test_the_database_reserves_its_whole_limit(self):
+        variables = odoo_sizing.compose_variables(odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions()))
+        self.assertEqual(variables['LIWAN_DB_MEM_RESERVATION'], variables['LIWAN_DB_MEM_LIMIT'])
+
+    def test_an_out_of_memory_kill_takes_odoo_before_postgresql(self):
+        self.assertLess(odoo_sizing.DATABASE_OOM_SCORE_ADJ, 0)
+        self.assertGreater(odoo_sizing.ODOO_OOM_SCORE_ADJ, 0)
+        sizing = odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions())
+        self.assertTrue(next(item for item in sizing.invariants if item['name'] == 'database_outlives_odoo')['holds'])
+        self.assertEqual(sizing.as_report()['oom_score_adj'], {'database': -900, 'odoo': 500})
+
+    def test_the_reservations_are_the_limits_of_the_compose_files(self):
+        reserved = dict(odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions()).assumptions.fixed_containers)
+        limits = odoo_sizing.compose_limits_mib()
+        for name in ('control-db', 'control-api', 'vendor-console', 'odoo-mail'):
+            with self.subTest(name=name):
+                self.assertEqual(reserved[f'{name} (compose limit)'], limits[name])
+        one_shot = [mib for item, mib in reserved.items() if item.startswith('one-shot job slot')]
+        self.assertEqual(one_shot, [max(limits[name] for name in odoo_sizing.ONE_SHOT_CONTAINERS)])
+        # control-worker is dedicated-mode only: it carries a limit but no reservation.
+        self.assertIn('control-worker', limits)
+        self.assertFalse([item for item in reserved if item.startswith('control-worker')])
 
     def test_memory_limits_recycle_a_worker_before_the_box_does(self):
         sizing = odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions())
@@ -238,18 +291,24 @@ class TestMemoryBudget(unittest.TestCase):
                          (640 * 1024 * 1024, 800 * 1024 * 1024))
 
     def test_a_memory_tight_box_shrinks_workers_instead_of_overcommitting(self):
-        cramped = odoo_sizing.Box('cramped', ocpu=4, memory_gib=18)
+        cramped = odoo_sizing.Box('cramped', ocpu=4, memory_gib=22)
         sizing = odoo_sizing.compute(cramped, odoo_sizing.Assumptions())
         self.assertLessEqual(sizing.workers, 2 * cramped.ocpu + 1)
         self.assertLessEqual(sizing.memory_total_mib, cramped.memory_gib * 1024 - 1024)
+        self.assertEqual(sizing.overcommit_mib, 0)
         self.assertIn('workers_memory_cap', sizing.caps_applied)
+
+    def test_a_box_that_cannot_serve_every_tenant_says_so_and_keeps_the_most_workers(self):
+        sizing = odoo_sizing.compute(odoo_sizing.Box('mid', ocpu=4, memory_gib=21), odoo_sizing.Assumptions())
+        self.assertLess(sizing.tenants_served, odoo_sizing.DEFAULT_TENANT_CAPACITY)
+        self.assertIn('tenants_memory_cap', sizing.caps_applied)
 
 
 class TestRenderedFragment(unittest.TestCase):
     def test_odoo_fragment_contains_the_computed_values_and_nothing_secret(self):
         sizing = odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions())
         fragment = sizing.odoo_fragment()
-        self.assertIn('workers = 9', fragment)
+        self.assertIn(f'workers = {sizing.workers}\n', fragment)
         self.assertIn('max_cron_threads = 2', fragment)
         self.assertIn('db_maxconn = 8', fragment)
         self.assertIn(f'db_maxconn_gevent = {odoo_sizing.ODOO_DB_MAXCONN_GEVENT}\n', fragment)
@@ -274,7 +333,7 @@ class TestRenderedFragment(unittest.TestCase):
         sizing = odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions())
         restored = json.loads(json.dumps(sizing.as_report()))
         self.assertEqual(restored['box']['ocpu'], 4)
-        self.assertEqual(restored['odoo']['workers'], 9)
+        self.assertEqual(restored['odoo']['workers'], sizing.workers)
         self.assertEqual(restored['postgres']['max_connections'], sizing.postgres_max_connections)
 
 
@@ -289,7 +348,8 @@ class TestValidatorBudgetMatches(unittest.TestCase):
 
     def setUp(self):
         self.validator = _validator()
-        self.sizing = odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions())
+        # The largest plan one Odoo instance may declare: nine workers, the shape the gate's ceilings were set from.
+        self.sizing = odoo_sizing.compute(odoo_sizing.Box('4/28', ocpu=4, memory_gib=28), odoo_sizing.Assumptions())
 
     def config(self, fragment):
         return (
@@ -315,6 +375,10 @@ class TestValidatorBudgetMatches(unittest.TestCase):
 
     def test_the_generated_production_fragment_passes_the_gate(self):
         self.validate_text(self.config(self.sizing.odoo_fragment()))
+
+    def test_the_production_box_fragment_passes_the_gate(self):
+        production = odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions())
+        self.validate_text(self.config(production.odoo_fragment()))
 
     def test_the_gate_refuses_worker_counts_above_a_single_box(self):
         over = self.config(self.sizing.odoo_fragment().replace('workers = 9', 'workers = 400'))
@@ -496,6 +560,24 @@ class TestStackPinsThePlan(unittest.TestCase):
         self.assertGreaterEqual(_mem_limit_mib(block['mem_limit']), ceiling_mib)
         self.assertEqual(block['cpu_shares'], 1024)
 
+    def test_every_plan_set_container_is_limited_to_its_plan_line_and_the_kill_order_holds(self):
+        sizing, services = self.sizing, self.services
+        assumptions = sizing.assumptions
+        expected = {'web': assumptions.web_rss_mib, 'proxy': assumptions.proxy_mib, 'guard': assumptions.guard_mib,
+                    'ai': assumptions.ai_mib, 'pgbouncer': assumptions.pgbouncer_mib,
+                    'odoo-egress': assumptions.egress_mib, 'ai-egress': assumptions.egress_mib,
+                    'tenant-storage-egress': assumptions.egress_mib, 'tiktok-relay': assumptions.tiktok_relay_mib,
+                    'tenant-storage': assumptions.tenant_storage_mib}
+        for name, mib in expected.items():
+            with self.subTest(service=name):
+                self.assertEqual(int(services[name]['mem_limit']), mib * 1024 * 1024)
+        db, odoo = services['db'], services['odoo']
+        self.assertEqual(int(db['mem_reservation']), int(db['mem_limit']))
+        self.assertEqual(int(odoo['mem_reservation']), sizing.odoo_reservation_mib * 1024 * 1024)
+        self.assertLess(int(odoo['mem_reservation']), int(odoo['mem_limit']))
+        self.assertEqual((db['oom_score_adj'], odoo['oom_score_adj']),
+                         (odoo_sizing.DATABASE_OOM_SCORE_ADJ, odoo_sizing.ODOO_OOM_SCORE_ADJ))
+
     def test_the_stack_carries_no_odoo_sizing_flags(self):
         # launch_odoo.py (outside this package) rejects CLI overrides in shared mode;
         # the plan reaches Odoo through the config file rendered by --render odoo.
@@ -573,6 +655,93 @@ class TestStackPinsThePlan(unittest.TestCase):
                 self.assertRegex(image, r'@sha256:[0-9a-f]{64}$')
 
 
+class TestEveryContainerIsClassified(unittest.TestCase):
+    """The reservation list is the compose files' own service list: a new service cannot join the host unclassified."""
+
+    def classified(self):
+        steady = {name for name, _ in odoo_sizing.STEADY_COMPOSE_LIMITED}
+        groups = {
+            'steady, limit read from the compose file': steady,
+            'one-shot': set(odoo_sizing.ONE_SHOT_CONTAINERS),
+            'dedicated mode only': set(odoo_sizing.DEDICATED_MODE_ONLY),
+            'plan-set, always on': set(odoo_sizing.ALWAYS_ON_PLAN_SET),
+            'plan-set, ai profile': set(odoo_sizing.AI_PROFILE_PLAN_SET),
+            'plan-set, optional profile': set(odoo_sizing.OPTIONAL_PROFILE_PLAN_SET),
+            'on demand, no limit': set(odoo_sizing.ON_DEMAND_NO_LIMIT),
+        }
+        seen = {}
+        for group, names in groups.items():
+            for name in names:
+                self.assertNotIn(name, seen, f'{name} is in two groups')
+                seen[name] = group
+        return seen
+
+    def test_every_service_of_both_compose_files_is_classified_and_no_name_is_stale(self):
+        found = {}
+        for path in (odoo_sizing.STACK_COMPOSE, odoo_sizing.CONTROL_PLANE_COMPOSE):
+            found.update(odoo_sizing.compose_services(path))
+        classified = self.classified()
+        self.assertEqual(sorted(set(found) - set(classified)), [], 'services no group names')
+        self.assertEqual(sorted(set(classified) - set(found)), [], 'names that match no service')
+
+    def test_a_limit_written_in_a_compose_file_belongs_to_a_service_the_plan_reserves_or_names(self):
+        classified = self.classified()
+        for name in odoo_sizing.compose_limits_mib():
+            with self.subTest(service=name):
+                self.assertIn(classified[name], (
+                    'steady, limit read from the compose file', 'one-shot', 'dedicated mode only'))
+
+    def test_every_plan_set_service_carries_a_plan_limit_in_the_stack(self):
+        classified = self.classified()
+        text = odoo_sizing.STACK_COMPOSE.read_text(encoding='utf-8')
+        for name, group in classified.items():
+            if not group.startswith('plan-set'):
+                continue
+            block = re.search(rf'(?ms)^  {re.escape(name)}:\n(.*?)(?=^  [\w-]+:\n|^\S)', text).group(1)
+            with self.subTest(service=name):
+                self.assertRegex(block, r'(?m)^    mem_limit: \$\{LIWAN_[A-Z_]+_MEM_LIMIT:\?')
+
+    def test_the_compose_files_carry_the_kill_order_the_plan_states(self):
+        stack = odoo_sizing.STACK_COMPOSE.read_text(encoding='utf-8')
+        control = odoo_sizing.CONTROL_PLANE_COMPOSE.read_text(encoding='utf-8')
+
+        def block(text, name):
+            return re.search(rf'(?ms)^  {re.escape(name)}:\n(.*?)(?=^  [\w-]+:\n|^\S)', text).group(1)
+
+        self.assertIn(f'oom_score_adj: {odoo_sizing.DATABASE_OOM_SCORE_ADJ}\n', block(stack, 'db'))
+        self.assertIn(f'oom_score_adj: {odoo_sizing.DATABASE_OOM_SCORE_ADJ}\n', block(control, 'control-db'))
+        self.assertIn(f'oom_score_adj: {odoo_sizing.ODOO_OOM_SCORE_ADJ}\n', block(stack, 'odoo'))
+        self.assertIn('mem_reservation: ${LIWAN_DB_MEM_RESERVATION', block(stack, 'db'))
+        self.assertIn('mem_reservation: ${LIWAN_ODOO_MEM_RESERVATION', block(stack, 'odoo'))
+        control_db = block(control, 'control-db')
+        self.assertEqual(re.search(r'mem_reservation: (\w+)', control_db).group(1),
+                         re.search(r'mem_limit: (\w+)', control_db).group(1))
+        for name in ('web', 'proxy', 'guard', 'pgbouncer', 'odoo-egress', 'odoo-mail'):
+            with self.subTest(service=name):
+                self.assertNotIn('oom_score_adj', block(stack, name))
+
+
+def scale_rows():
+    """The scale-up table of the operations page, one line per box, produced by ``compute`` (the page cannot drift).
+
+    A row is ``(box label, plan)``; the line prints the plan's figures, so every cell is computed, none typed.
+    """
+    staging = odoo_sizing.BOX_PROFILES['staging_12g']
+    plans = (
+        ('4 / 24', odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions())),
+        ('staging 2 / 12', odoo_sizing.compute(staging.box, replace(staging.assumptions, tenants=10))),
+        ('4 / 28', odoo_sizing.compute(odoo_sizing.Box('4/28', 4, 28), odoo_sizing.Assumptions())),
+        ('8 / 48', odoo_sizing.compute(odoo_sizing.Box('8/48', 8, 48), odoo_sizing.Assumptions())),
+        ('16 / 96', odoo_sizing.compute(odoo_sizing.Box('16/96', 16, 96), odoo_sizing.Assumptions())),
+    )
+    for label, sizing in plans:
+        variables = odoo_sizing.compose_variables(sizing)
+        yield (f'| {label} | {sizing.workers} | {sizing.tenants_served} | {sizing.pgbouncer_max_db_connections} '
+               f'| {variables["LIWAN_DB_MEM_LIMIT"]} | {variables["LIWAN_ODOO_MEM_LIMIT"]} / '
+               f'{variables["LIWAN_ODOO_MEM_RESERVATION"]} | {sizing.memory_total_mib} / {sizing.box.memory_gib * 1024} '
+               f'| {sizing.overcommit_mib} | {" ".join(sizing.caps_applied) or "-"} |')
+
+
 class TestOperationsRecord(unittest.TestCase):
     def test_the_recorded_page_carries_the_computed_numbers(self):
         sizing = odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions())
@@ -598,8 +767,28 @@ class TestOperationsRecord(unittest.TestCase):
         text = SIZING_DOC.read_text(encoding='utf-8')
         for item in sizing.memory_plan:
             with self.subTest(item=item['item']):
-                self.assertIn(str(item['mib']), text)
+                self.assertIn(f'| {item["item"]} | {item["mib"]} |', text)
         self.assertIn(f'| **{sizing.memory_total_mib}** |', text)
+
+    def test_the_scale_up_table_is_what_the_plan_computes(self):
+        text = SIZING_DOC.read_text(encoding='utf-8')
+        rows = list(scale_rows())
+        self.assertEqual(len(rows), 5)
+        for row in rows:
+            with self.subTest(row=row):
+                self.assertIn(row, text)
+
+    def test_the_page_states_what_is_assumed_and_what_nothing_enforces(self):
+        text = SIZING_DOC.read_text(encoding='utf-8')
+        assumptions = odoo_sizing.Assumptions()
+        for name, value in (('web', assumptions.web_rss_mib), ('proxy', assumptions.proxy_mib),
+                            ('guard', assumptions.guard_mib), ('ai', assumptions.ai_mib),
+                            ('pgbouncer', assumptions.pgbouncer_mib), ('egress', assumptions.egress_mib)):
+            with self.subTest(limit=name):
+                self.assertIn(f'| {name} | {value} |', text)
+        for phrase in ('H12', 'غير مقاسة', 'لا شيء يمنع', f'LIMIT_MEMORY_SOFT_MIB // {odoo_sizing.ODOO_REGISTRY_MIB}'):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
 
 
 class TestBoxProfiles(unittest.TestCase):
@@ -609,21 +798,33 @@ class TestBoxProfiles(unittest.TestCase):
             with self.subTest(profile=raw):
                 self.assertEqual(odoo_sizing.plan_for_profile(raw), baseline)
 
-    def test_staging_12g_profile_fits_12_gib_box_and_passes_the_runtime_gate(self):
+    def test_staging_12g_is_over_committed_by_design_within_its_swap(self):
         validator = _validator()
-        for tenants in (1, 10, odoo_sizing.DEFAULT_TENANT_CAPACITY):
+        profile = odoo_sizing.BOX_PROFILES['staging_12g']
+        self.assertFalse(profile.assumptions.customer_facing)
+        self.assertEqual((profile.assumptions.swap_gib, profile.assumptions.fixed_workers, profile.assumptions.max_cron_threads),
+                         (4, 2, 1))
+        for tenants in (1, 10):
             with self.subTest(tenants=tenants):
                 sizing = odoo_sizing.plan_for_profile('staging_12g', tenants=tenants)
                 self.assertEqual(sizing.box, odoo_sizing.BOX_STAGING_12G)
                 self.assertEqual((sizing.box.ocpu, sizing.box.memory_gib), (2, 12))
                 self.assertTrue(all(item['holds'] for item in sizing.invariants))
-                self.assertLessEqual(
-                    sizing.memory_total_mib,
-                    sizing.box.memory_gib * 1024 - odoo_sizing.MEMORY_RESERVE_MIB,
-                )
+                self.assertEqual(sizing.workers, 2)
+                self.assertEqual(sizing.tenants_served, tenants)
+                # Over-committed, but within the swap, and the databases, the OS and the reserve fit in RAM alone.
+                memory = sizing.box.memory_gib * 1024
+                self.assertGreater(sizing.memory_total_mib, memory - odoo_sizing.MEMORY_RESERVE_MIB)
+                self.assertEqual(sizing.overcommit_mib, sizing.memory_total_mib - (memory - odoo_sizing.MEMORY_RESERVE_MIB))
+                self.assertLessEqual(sizing.overcommit_mib, sizing.assumptions.swap_gib * 1024)
+                databases = sizing.assumptions.postgres_shared_buffers_mib \
+                    + sizing.postgres_max_connections * sizing.assumptions.postgres_per_connection_mib \
+                    + dict(sizing.assumptions.fixed_containers)['control-db (compose limit)']
+                self.assertLessEqual(databases + sizing.assumptions.os_headroom_mib + odoo_sizing.MEMORY_RESERVE_MIB, memory)
                 self.assertEqual(sizing.postgres_shared_buffers, '1GB')
                 variables = odoo_sizing.compose_variables(sizing)
                 self.assertEqual(variables['LIWAN_ODOO_MEM_LIMIT'], '4096m')
+                self.assertEqual(variables['LIWAN_ODOO_MEM_RESERVATION'], '2560m')
                 self.assertEqual(variables['LIWAN_DB_MEM_LIMIT'], '5120m')
                 with tempfile.TemporaryDirectory() as tmp:
                     path = Path(tmp) / 'staging.conf'
@@ -643,6 +844,29 @@ class TestBoxProfiles(unittest.TestCase):
                     )
                     path.chmod(0o400)
                     validator.validate_config(path)
+
+    def test_staging_serves_only_its_declared_ten_tenants(self):
+        sizing = odoo_sizing.plan_for_profile('staging_12g', tenants=odoo_sizing.DEFAULT_TENANT_CAPACITY)
+        self.assertEqual(sizing.tenants_served, 10)
+        self.assertIn('tenants_memory_cap', sizing.caps_applied)
+
+    def test_only_a_non_customer_facing_box_may_over_commit(self):
+        profile = odoo_sizing.BOX_PROFILES['staging_12g']
+        customer_facing = replace(profile.assumptions, customer_facing=True)
+        with self.assertRaises(odoo_sizing.SizingError):
+            odoo_sizing.compute(profile.box, customer_facing)
+        # A non-customer-facing box without the swap to cover the difference is refused too.
+        with self.assertRaises(odoo_sizing.SizingError):
+            odoo_sizing.compute(profile.box, replace(profile.assumptions, swap_gib=1))
+
+    def test_no_customer_facing_profile_over_commits(self):
+        for name, profile in odoo_sizing.BOX_PROFILES.items():
+            with self.subTest(profile=name):
+                sizing = odoo_sizing.compute(profile.box, profile.assumptions)
+                if profile.assumptions.customer_facing:
+                    self.assertEqual(sizing.overcommit_mib, 0)
+                    self.assertGreaterEqual(profile.box.memory_gib * 1024 - sizing.memory_total_mib,
+                                            odoo_sizing.MEMORY_RESERVE_MIB)
 
     def test_unknown_profile_is_refused_without_echoing_the_input(self):
         secret = 'hunter2-bogus-profile'
