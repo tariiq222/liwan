@@ -245,12 +245,21 @@ class RenderedStack(unittest.TestCase):
 
     def test_session_check_concurrency_is_half_the_http_workers_and_at_least_one(self):
         key = render.SESSION_CHECK_CONCURRENCY
-        self.assertEqual(render.sizing_variables({})[key], '2')  # the production box: 5 workers
+        self.assertEqual(render.sizing_variables({})[key], '1')  # the production box: 3 workers
         self.assertEqual(render.sizing_variables({odoo_sizing.BOX_PROFILE_KEY: 'staging_12g',
                                                   render.pools.CAPACITY_KEY: '10'})[key], '1')  # 2 workers
-        nine = odoo_sizing.compute(odoo_sizing.Box('4/28', 4, 28), odoo_sizing.Assumptions())
+        nine = odoo_sizing.compute(odoo_sizing.BOX_A1_4_32, odoo_sizing.Assumptions())
         with mock.patch.object(render, 'sizing_plan', return_value=nine):
             self.assertEqual(render.sizing_variables({})[key], '4')
+
+    def test_the_optional_containers_are_reserved_from_compose_profiles_of_the_env_file(self):
+        base = {odoo_sizing.BOX_PROFILE_KEY: 'a1_4ocpu_32g'}
+        names = lambda env: {item['item'] for item in render.sizing_plan(env).memory_plan}
+        self.assertFalse({'tiktok-relay (plan limit)', 'restore-db (plan limit)'} & names(base))
+        self.assertIn('tiktok-relay (plan limit)', names({**base, 'COMPOSE_PROFILES': 'tiktok'}))
+        selected = names({**base, 'COMPOSE_PROFILES': 'ai, restore,tenant-storage'})
+        self.assertTrue({'restore-db (plan limit)', 'restore-odoo (plan limit)', 'tenant-storage (plan limit)'} <= selected)
+        self.assertNotIn('tiktok-relay (plan limit)', selected)
 
     def test_a_plan_that_serves_fewer_tenants_than_declared_is_refused_by_name(self):
         with self.assertRaisesRegex(render.StackError, r'plan_serves_fewer_tenants: .* serves 10 tenants but '
@@ -387,7 +396,7 @@ class OdooConfigTemplate(unittest.TestCase):
         self.assertNotIn('{{', text)
         self.assertIn('db_password = db-secret-value', text)
         self.assertIn('admin_passwd = $pbkdf2-sha512$29000$abc', text)
-        self.assertIn('workers = 5\n', text)
+        self.assertIn('workers = 3\n', text)
 
     def test_the_rendered_file_passes_the_shared_validator(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -35,12 +35,12 @@ python3 -B deploy/odoo_sizing.py --render json
 | الخادم | Oracle A1.Flex في جدة، 4 OCPU، 24 GB (24576 MiB) |
 | العملاء المستهدفون | 40 عميلًا في المجمع الواحد (`LIWAN_TENANT_CAPACITY`)، والسقف 42 لكل مجمع |
 | سياسة قاعدة البيانات | قاعدة بيانات لكل عميل (بلا تغيير) |
-| التوسع لاحقًا | تكبير الخادم حتى 4 OCPU / 28 GB، ثم مجمع ثانٍ على الخادم نفسه أو خادم ثانٍ (قسم 4) |
+| التوسع لاحقًا | تكبير الخادم حتى نحو 4 OCPU / 32 GB (عندها يبلغ المثيل الواحد سقفه: 9 عمال)، ثم مجمع ثانٍ على الخادم نفسه أو خادم ثانٍ (قسم 4). حجم الخادم الإنتاجي الحالي قرار المالك |
 
 ## 1. الأرقام الناتجة
 
 ```
-workers = 5
+workers = 3
 max_cron_threads = 2
 db_maxconn = 8
 db_maxconn_gevent = 8
@@ -50,15 +50,15 @@ limit_memory_hard = 838860800
 
 | المكوّن | القيمة | من أين |
 | --- | --- | --- |
-| `workers` | 5 | الأكبر الذي يتسع للعملاء الأربعين: صيغة Odoo `2 × OCPU + 1` تعطي 9، وذاكرة الخادم تُنزلها إلى 5 (`workers_memory_cap`)، ولا يقل العدد عن 2 أبدًا |
+| `workers` | 3 | الأكبر الذي يتسع للعملاء الأربعين: صيغة Odoo `2 × OCPU + 1` تعطي 9، وذاكرة الخادم تُنزلها إلى 3 (`workers_memory_cap`)، ولا يقل العدد عن 2 أبدًا |
 | `max_cron_threads` | 2 | خيطا cron يفصلان المهام المجدولة عن طلبات المستخدمين |
 | `db_maxconn` | 8 | اتصالات لكل عملية Odoo؛ الافتراضي في Odoo 64 يُفرط في حجز الاتصالات |
 | `db_maxconn_gevent` | 8 | حوض عملية gevent (websocket): اتصال `LISTEN imbus` دائم + 7 للعمل. Odoo يعود إلى `db_maxconn` إن لم يُضبط |
 | `limit_memory_soft` | 640 MiB | عامل يتجاوزه يُعاد تدويره بعد طلبه؛ وهو ما تحجزه الخطة لكل عملية |
 | `limit_memory_hard` | 800 MiB | سقف العملية؛ حد الحاوية يتسع لهذا السقف لكل العمليات |
-| اتصالات عملاء Odoo | 64 | `(5 + 2) × 8 + 8` |
-| `pgbouncer max_client_conn` | `100` | `64 × 1.25 + 20` مرفوعًا إلى مضاعف 10 |
-| `pgbouncer max_db_connections` | `90` | سقف الذاكرة المتبقية بعد الحجوزات الثابتة (المطلوب `40 × 2 + 64` ثم يُقصّ بالذاكرة)؛ يكفي 45 عميلًا |
+| اتصالات عملاء Odoo | 48 | `(3 + 2) × 8 + 8` |
+| `pgbouncer max_client_conn` | `80` | `48 × 1.25 + 20` مرفوعًا إلى مضاعف 10 |
+| `pgbouncer max_db_connections` | `90` | سقف الذاكرة المتبقية بعد الحجوزات الثابتة (المطلوب `40 × 2 + 48` ثم يُقصّ بالذاكرة)؛ يكفي 45 عميلًا |
 | `pgbouncer default_pool_size` | `2` | `90 ÷ 40` لكل قاعدة، بحد أدنى 2 |
 | `pgbouncer reserve_pool_size` | `2` | `2 ÷ 4` بحد أدنى 2 |
 | `pgbouncer pool_mode` | `transaction` | الوضع الذي يسمح بعملاء أكثر من backends، لقواعد العملاء |
@@ -67,24 +67,37 @@ limit_memory_hard = 838860800
 | PostgreSQL `max_connections` | `401` | `90 + 3 جلسات + 160 AI + 20 محجوزة + 128 هامش` |
 | PostgreSQL `shared_buffers` | 6GB | ربع ذاكرة الخادم تقريبًا (العُرف المتّبع) |
 | فاصل الذاكرة المتبقي | 1024 MiB | احتياط إلزامي للخادم بعد كل البنود |
-| `NUXT_SESSION_CHECK_CONCURRENCY` | `max(1, workers // 2)` = 2 | يضبطه `deploy/stack/render.py` في `sizing.env`؛ نصف العمال حتى لا تحجز كوكيز مزوّرة كل العمال |
+| `NUXT_SESSION_CHECK_CONCURRENCY` | `max(1, workers // 2)` = 1 | يضبطه `deploy/stack/render.py` في `sizing.env`؛ نصف العمال حتى لا تحجز كوكيز مزوّرة كل العمال |
 
 الترتيب هنا **العملاء أولًا** (القرار الموصى به، ولم يطلب المالك غيره): الخطة تختار أكبر عدد عمال
-يبقى معه حوض الاتصالات كافيًا لـ40 عميلًا. لو رُتّبت العمال أولًا لخرج 6 عمال و15 عميلًا فقط على هذا الخادم.
+يبقى معه حوض الاتصالات كافيًا لـ40 عميلًا. ولا يُضبط شيء لإبقاء عدد معيّن من العمال: الرقم أعلاه هو ما يعطيه `compute()`.
 
 ## 2. حساب الذاكرة: حدّ وحجز لكل حاوية
 
-لكل حاوية رقمان. **الحد** (`mem_limit`) أقصى ما تستعمله. **الحجز** هو ما يحسبه فحص الاتصال بالخادم:
+لكل حاوية رقمان. **الحد** (`mem_limit`) أقصى ما تستعمله. **الحجز** هو ما يحسبه فحص الملاءمة (أي مجموع الحجوزات + احتياط 1024 MiB ≤ ذاكرة الخادم):
 
-- PostgreSQL وقاعدة المنصة (`control-db`): الحجز يساوي الحد كله، و`oom_score_adj: -900`، و`mem_reservation` يساوي الحد.
+- PostgreSQL وقاعدة المنصة (`control-db`): الحجز يساوي الحد كله، و`oom_score_adj: -900`، و`mem_reservation` يساوي الحد. حد PostgreSQL
+  يُحسب **مرة واحدة** داخل `compute()` (المخازن المشتركة + كل الـbackends، مقرّبًا إلى GiB كاملة) ويُستعمل كما هو في سطر الخطة وفي
+  اختيار عدد العمال وفي القيمة المكتوبة في compose؛ لا سطر منفصل للتنظيف التلقائي (autovacuum)، لأن عماله يحجزون `maintenance_work_mem`
+  تدريجيًا حتى قيمة الإعداد فقط، وقواعد العملاء بهذا الحجم نادرًا ما تبلغها، والحد المقرَّب هو السقف؛ **ما يبلغه فعلًا غير مقاس** ويقيسه تمرين السعة H12.
 - Odoo: كل عملية تُحجز عند الحد الناعم (640 MiB)، والحد يسمح بالوصول إلى الحد الصلب (800 MiB)
-  لكل العمليات، و`oom_score_adj: 500`. الفرق بينهما هو **اندفاع Odoo**: 1280 MiB على هذا الخادم.
+  لكل العمليات، و`oom_score_adj: 500`. الفرق بينهما هو **اندفاع Odoo**: 960 MiB على هذا الخادم.
 - كل حاوية طويلة أخرى: الحجز يساوي الحد. حدود المنصة والحافة والحارس وAI وpgbouncer وبروكسيات الخروج
   **افتراضات غير مقاسة** (جدول قسم 4) حتى يقيسها التمرين H12.
+- **تشغيل لمرة واحدة لـOdoo أو AI** (`compose run --rm odoo ...` من تأثيرات دورة حياة العميل ومن الإصدار، و`run ai` لتهيئة AI):
+  كل تشغيل حاوية منفصلة ترث حد الخدمة كاملًا ودرجة `oom_score_adj` الخاصة بها (500) دون حجز. تحجز الخطة **خانة واحدة** بحجم
+  الأكبر بين عملية Odoo عند حدها الصلب (800 MiB) وخدمة AI، لأن التأثيرات تُنفَّذ واحدًا بعد الآخر
+  (`apps/control-plane/src/worker-loop.ts:24`) والإصدار يوقف العامل أولًا. مهام `control-migrate` و`control-admin` تُحجز مرة واحدة بأكبرها (512 MiB).
+- **خدمتا الاستعادة** `restore-db` و`restore-odoo`: تبدأهما تأثيرات الاستعادة بالعلم `--profile restore`، وهما `restart: unless-stopped`
+  ولا شيء في الشيفرة يوقفهما بعد ذلك (يزيلهما `down` اليدوي في دليل التشغيل فقط). لذلك تعملان بعد الاستعادة **خارج الحجز** حتى يوقفهما مشغّل؛
+  هذه الفجوة متابعة مسجّلة خارج هذه الحزمة. تحجزهما الخطة فقط حين يحتوي `COMPOSE_PROFILES` في ملف البيئة على `restore`، ولهما في compose دائمًا
+  حد من الخطة و`oom_score_adj: 800` (أعلى من Odoo)، فإذا عملتا خارج الخطة كانتا أول ما يُقتل، قبل Odoo الحي وقبل PostgreSQL.
+- **لوحة Openship على الخادم التجريبي** حمل مضيف **غير مقاس وخارج الخطة**: لا بند لها في `staging_12g` ولا رقم مخترع لها.
 
-ترتيب القتل عند نفاد ذاكرة الخادم: النواة تقتل أعلى `oom_score_adj` أولًا، أي عامل Odoo (يُعاد تشغيله)، ولا تقتل PostgreSQL.
+ترتيب القتل عند نفاد ذاكرة الخادم: النواة تقتل أعلى `oom_score_adj` أولًا: خدمتا الاستعادة (800)، ثم عامل Odoo (500، يُعاد تشغيله)، ولا تقتل PostgreSQL (-900).
 الاختبار `test_the_compose_files_carry_the_kill_order_the_plan_states` يقرأ القيم من ملفي compose، والثابت `database_outlives_odoo`
-في `compute()` يفرض `قاعدة البيانات < 0 < Odoo`. يتحقق التشغيل بـ`docker inspect` (Docker بلا صلاحيات الجذر لا يضبط قيمة سالبة).
+في `compute()` يفرض `قاعدة البيانات < 0 < Odoo < الاستعادة`. التحقق من القيمة التي طبّقتها النواة فعلًا يدويًا في صف دليل التشغيل A3.5:
+`cat /proc/$(docker inspect -f '{{.State.Pid}}' <container>)/oom_score_adj` (`docker inspect` يعيد القيمة المطلوبة لا المطبَّقة؛ وDocker بلا صلاحيات الجذر لا يضبط قيمة سالبة).
 
 كل بند يُحجز بأقصى حالته، لا بمتوسطه، حتى لا يتحول خطأ قياس إلى قتل عملية بنفاد الذاكرة.
 
@@ -93,47 +106,50 @@ limit_memory_hard = 838860800
 | operating system, Docker and page cache | 2048 |
 | PostgreSQL shared buffers | 6144 |
 | PostgreSQL 401 backends | 4010 |
-| Odoo 5 HTTP workers at the soft limit | 3200 |
+| PostgreSQL rounding up to a whole GiB (the container limit) | 86 |
+| Odoo 3 HTTP workers at the soft limit | 1920 |
 | Odoo 2 cron threads at the soft limit | 1280 |
 | Odoo 1 gevent (websocket) process at the soft limit | 640 |
-| Nuxt server (web) | 1024 |
-| edge (proxy) | 256 |
-| guard | 256 |
-| pgbouncer | 128 |
-| odoo-egress | 128 |
-| AI service | 512 |
-| ai-egress | 128 |
+| proxy (plan limit) | 256 |
+| guard (plan limit) | 256 |
+| web (plan limit) | 1024 |
+| pgbouncer (plan limit) | 128 |
+| odoo-egress (plan limit) | 128 |
+| ai (plan limit) | 512 |
+| ai-egress (plan limit) | 128 |
+| Odoo or AI one-off run slot (effects and the release run one at a time) | 800 |
 | control-db (compose limit) | 1536 |
 | control-api (compose limit) | 768 |
 | vendor-console (compose limit) | 512 |
 | odoo-mail (compose limit) | 384 |
 | one-shot job slot (control-migrate or control-admin, one at a time) | 512 |
-| **المجموع المحجوز** | **23466** |
-| **المتبقي من 24576** | **1110** |
+| **المجموع المحجوز** | **23072** |
+| **المتبقي من 24576** | **1504** |
 
-المتبقي (1110 MiB) أكبر من الاحتياط الإلزامي (1024 MiB)، لذلك يمرّ التخطيط. الاختبار
-`test_total_reservation_fits_the_box_with_headroom` يفرض هذا الشرط، و`test_a_memory_tight_box_shrinks_workers_instead_of_overcommitting`
+المتبقي (1504 MiB) أكبر من الاحتياط الإلزامي (1024 MiB)، لذلك يمرّ التخطيط. الاختبار
+`test_total_reservation_fits_the_box_with_headroom` يفرض هذا الشرط، و`test_the_reservations_written_to_compose_fit_the_ram_of_every_customer_facing_plan`
+يجمع الحجوزات المكتوبة فعلًا في compose لكل خطة موجّهة للعملاء ويقارنها بالذاكرة، و`test_a_memory_tight_box_shrinks_workers_instead_of_overcommitting`
 يثبت أن خادمًا أصغر يُنقص عدد العمال بدل تجاوز الذاكرة.
 
 **ما لا يُحجز، وسببه:**
 
-- `control-migrate` و`control-admin`: مهام لمرة واحدة تعمل واحدة بعد الأخرى وتنتهي؛ تُحجز مرة واحدة
-  بأكبرها (512 MiB) في سطر «one-shot job slot».
+- `control-migrate` و`control-admin`: مهام لمرة واحدة، تُحجز مرة بأكبرها (سطر الخانة في الجدول).
 - `control-worker`: متوقف في الوضع المشترك (يعمل في الوضع المخصص فقط)، وله حد في compose بلا حجز.
-- `tiktok-relay` و`tenant-storage` و`tenant-storage-egress`: ملفات تشغيل اختيارية، لها حدود من الخطة وتُحجز
-  فقط عند `optional_services`؛ ومعها ينزل هذا الخادم إلى 4 عمال (اختبار `test_the_optional_profiles_cost_a_worker_on_the_production_box`).
-- `restore-db` و`restore-odoo`: تعملان عند تمرين الاستعادة فقط، بلا حد من الخطة.
+- `tiktok-relay` و`tenant-storage` و`tenant-storage-egress`: يُحجزان فقط حين يحتوي `COMPOSE_PROFILES` على `tiktok` أو `tenant-storage`
+  (يشتقّ `render.sizing_plan` ذلك من ملف البيئة)؛ ولهما حدود من الخطة دائمًا.
+- `restore-db` و`restore-odoo`: كما فوق.
 
-الاختبار `test_every_service_of_both_compose_files_is_classified_and_no_name_is_stale` يقرأ خدمات الملفين ويفشل
-إذا ظهرت خدمة بلا تصنيف.
+يُبنى الحجز وجدول الذاكرة وحدود compose من جدول واحد (`PLAN_SERVICES` في `deploy/odoo_sizing.py`)، والاختبار
+`test_every_service_of_both_compose_files_is_classified_and_no_name_is_stale` يقارن أسماءه بخدمات الملفين ويفشل عند أي تباعد.
+**لا شيء يربط `LIWAN_BOX_PROFILE` بذاكرة المضيف الفعلية:** من يضبط ملفًا أكبر من ذاكرة خادمه تُنتج له الخطة أرقامًا لا يتسع لها.
 
 ## 3. سلسلة الاتصالات
 
 السلسلة تُفحص كسلسلة واحدة، لا كأرقام منفصلة:
 
 ```
-(5 workers + 2 cron) × 8 + 8 gevent  =  64  اتصال عميل Odoo
-64 × 1.25 + 20                       = 100  pgbouncer max_client_conn   (64 ≤ 100)
+(3 workers + 2 cron) × 8 + 8 gevent  =  48  اتصال عميل Odoo
+48 × 1.25 + 20                       = 80  pgbouncer max_client_conn   (48 ≤ 80)
 حوض pgbouncer بعد الحجوزات            =  90  pgbouncer max_db_connections
 90 + 3 جلسات + 160 AI + 20 + 128      = 401  PostgreSQL max_connections
 ```
@@ -172,15 +188,16 @@ limit_memory_hard = 838860800
 
 | الصندوق (OCPU / GB) | العمال | العملاء | حوض pgbouncer | حد PostgreSQL | حد / حجز Odoo | المحجوز / الذاكرة (MiB) | تجاوز الحجز (MiB) | سقوف مطبَّقة |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 4 / 24 | 5 | 40 | 90 | 10240m | 7168m / 5120m | 23466 / 24576 | 0 | workers_memory_cap pool_memory_cap |
-| staging 2 / 12 | 2 | 10 | 20 | 5120m | 4096m / 2560m | 14564 / 12288 | 3300 | pool_memory_cap |
-| 4 / 28 | 9 | 40 | 140 | 12288m | 10240m / 7680m | 27550 / 28672 | 0 | pool_memory_cap |
-| 8 / 48 | 9 | 40 | 180 | 17408m | 10240m / 7680m | 33070 / 49152 | 0 | workers_gate_cap |
-| 16 / 96 | 9 | 40 | 180 | 29696m | 10240m / 7680m | 45358 / 98304 | 0 | workers_gate_cap |
+| 4 / 24 | 3 | 40 | 90 | 10240m | 5120m / 3840m | 23072 / 24576 | 0 | workers_memory_cap pool_memory_cap |
+| staging 2 / 12 | 2 | 10 | 20 | 5120m | 4096m / 2560m | 15360 / 12288 | 4096 | pool_memory_cap |
+| 4 / 28 | 8 | 40 | 90 | 11264m | 9216m / 7040m | 27296 / 28672 | 0 | workers_memory_cap pool_memory_cap |
+| 4 / 32 | 9 | 40 | 180 | 13312m | 10240m / 7680m | 29984 / 32768 | 0 | - |
+| 8 / 48 | 9 | 40 | 180 | 17408m | 10240m / 7680m | 34080 / 49152 | 0 | workers_gate_cap |
+| 16 / 96 | 9 | 40 | 180 | 29696m | 10240m / 7680m | 46368 / 98304 | 0 | workers_gate_cap |
 
 - عدد العمال في المثيل الواحد لا يتجاوز 9 (`workers_gate_cap`): بوّابة الاتصالات `MAX_ODOO_CLIENT_CONNECTIONS = 96`
-  هي رقم خطة 4/24 مجمّدًا، لا حدّ من PostgreSQL أو pgbouncer. المثيل الواحد يبلغ قمته (9 عمال، 40 عميلًا) عند
-  4 OCPU و28 GB (يُوصى بـ32 GB للهامش).
+  هي رقم خطة قديمة مجمّدًا، لا حدّ من PostgreSQL أو pgbouncer. **المثيل الواحد يبلغ سقفه (9 عمال، 40 عميلًا) عند نحو 4 OCPU و32 GB**
+  (الملف `a1_4ocpu_32g` في `BOX_PROFILES`)، و4/28 يعطي أقل من ذلك. **حجم الخادم الإنتاجي الحالي (4/24) قرار المالك.**
 - بعد ذلك: مجمع Odoo ثانٍ على الخادم نفسه (حزمة منفصلة) أو خادم ثانٍ؛ تكبير الخادم وحده لا يزيد السعة.
 - الخادم التجريبي (staging) غير موجّه للعملاء ومُفرط الحجز عمدًا (قسم 5).
 - لا شيء يمنع اليوم تسجيل عملاء فوق السعة: لا يوجد فحص سعة عند التسجيل. السطر `plan_serves_fewer_tenants` في `render.py`
@@ -206,6 +223,8 @@ limit_memory_hard = 838860800
 | egress | 128 |
 | tiktok-relay | 256 |
 | tenant-storage | 256 |
+| restore-db | 512 |
+| restore-odoo | 1024 |
 
 **ذاكرة سجل كل عميل ما زالت غير مقاسة.** تمرين السعة المخطَّط (H12) هو الذي يقيسها؛ إلى أن يُجرى لا تتجاوز هذه الصفحة
 حدود الحاويات المكتوبة أعلاه، ولا تدّعي رقمًا لذاكرة العميل الواحد. رفع الحد 40 أو البوّابة 96 أو الحد الناعم 640 يحتاج هذا القياس.
@@ -216,11 +235,12 @@ limit_memory_hard = 838860800
 ## 5. الخادم التجريبي: مُفرط الحجز عمدًا
 
 `staging_12g` (2 CPU، 12 GB، 4 GB swap، ويستضيف لوحة Openship) غير موجّه للعملاء. ملفه `customer_facing=False` و`swap_gib=4`،
-وعمال Odoo ثابتون عند 2 وcron واحد، و10 عملاء. المحجوز 14564 MiB من 12288، أي تجاوز 3300 MiB يغطيه الـswap (4096).
-القواعد المفروضة بالاختبار: قواعد البيانات ونظام التشغيل والاحتياط تتسع في الذاكرة وحدها، والتجاوز لا يزيد عن الـswap،
-ولا يتجاوز الحجز إلا خادم غير موجّه للعملاء. يُحدَّد الملف في `deploy/environments/staging.env.example` بسطرين:
-`LIWAN_BOX_PROFILE=staging_12g` و`LIWAN_TENANT_CAPACITY=10`. **خطوة مضيف:** الملف الحي على خادم staging يحتاج السطرين نفسيهما
-عند النشر التالي إلى staging؛ لا يغيّر هذا الالتزام شيئًا على الخادم.
+وعمال Odoo ثابتون عند 2 وcron واحد، و10 عملاء. المحجوز 15360 MiB من 12288، أي تجاوز 4096 MiB
+**يساوي الـswap (4096) بلا أي هامش**. لا يحجز هذا الملف خانة التشغيل لمرة واحدة ولا خدمتي الاستعادة: كلاهما تجاوز إضافي هناك
+يذهب إلى الـswap. القواعد المفروضة بالاختبار: قواعد البيانات ونظام التشغيل والاحتياط تتسع في الذاكرة وحدها، والتجاوز لا يزيد عن الـswap،
+ولا يتجاوز الحجز إلا خادم غير موجّه للعملاء. لوحة Openship وحافتها حمل غير مقاس خارج الخطة (قسم 2). يُحدَّد الملف في
+`deploy/environments/staging.env.example` بسطرين: `LIWAN_BOX_PROFILE=staging_12g` و`LIWAN_TENANT_CAPACITY=10`.
+**خطوة مضيف:** الملف الحي على خادم staging يحتاج السطرين نفسيهما عند النشر التالي إلى staging؛ لا يغيّر هذا الالتزام شيئًا على الخادم.
 
 ## 6. أهداف الاستمرارية
 

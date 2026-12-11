@@ -108,11 +108,13 @@ def render_stack(env: dict[str, str]) -> str:
 
 def sizing_plan(env: dict[str, str]) -> odoo_sizing.Sizing:
     """The sizing plan of one env file: the box profile comes from ``LIWAN_BOX_PROFILE`` and the tenants it may serve
-    from ``LIWAN_TENANT_CAPACITY``; without either key the plan's own default applies. A box that cannot serve that many
+    from ``LIWAN_TENANT_CAPACITY``; ``COMPOSE_PROFILES`` adds the optional containers it selects (tiktok, tenant-storage, restore);
+    without any key the plan's own default applies. A box that cannot serve that many
     tenants is refused here by name: a plan that quietly serves fewer than the declared capacity is a lie to the signup."""
     try:
         tenants = pools.capacity(env)
-        plan = odoo_sizing.plan_for_profile(env.get(odoo_sizing.BOX_PROFILE_KEY), tenants=tenants)
+        plan = odoo_sizing.plan_for_profile(env.get(odoo_sizing.BOX_PROFILE_KEY), tenants=tenants,
+                                           compose_profiles=env.get('COMPOSE_PROFILES'))
     except ReleaseError as error:
         raise StackError(error.detail or error.reason) from None
     except odoo_sizing.SizingError as error:

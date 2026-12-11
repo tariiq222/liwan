@@ -61,7 +61,8 @@ Two other env files stay separate, because the services read them directly: the 
 - No code or compose file tests which environment it runs in. A difference between environments is a variable or a stack toggle.
 - Every long-running container carries a memory limit and the sizing plan reserves each one
   ([odoo-sizing.md](../../docs/operations/odoo-sizing.md)): on the production Arm server (4 OCPU / 24 GB) Odoo is limited
-  to 7 GB and reserved 5 GB, PostgreSQL gets 10 GB, and the reservations leave the 1 GB reserve free. PostgreSQL and
+  to 5 GB and reserved 3.75 GB (three workers), PostgreSQL gets 10 GB, and the reservations leave the 1 GB reserve free
+  (the figures are computed in [odoo-sizing.md](../../docs/operations/odoo-sizing.md), which also shows the 32 GB box that holds nine workers). PostgreSQL and
   the control database are protected from the out-of-memory killer (`oom_score_adj: -900`); Odoo is the first to be killed.
   The staging host has 12 GB, 4 GB of swap and also hosts the Openship panel and its edge: its profile (`LIWAN_BOX_PROFILE=staging_12g`)
   is over-committed by design, within the swap, and nothing on the host builds images (row A3.5 of

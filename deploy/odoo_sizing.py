@@ -61,10 +61,10 @@ ODOO_DB_MAXCONN_GEVENT = GEVENT_LISTEN_CONNECTIONS + GEVENT_WORKING_CONNECTIONS
 AI_STATE_CONNECTIONS_PER_PROCESS = 160
 # Processes that hold the tenant pools at once. The long-lived service counts. The scheduled retention cleanup
 # (`python -m liwan_ai_service.cleanup`) builds its own pools too, but counting it as well (2) at the plan's 10 MiB per
-# backend takes the default box from 9 workers and 40 tenants to 8 workers and 15 tenants, so it stays outside the
-# default by the owner's decision (2026-12-07); the cleanup then borrows the connection headroom while it runs.
+# backend takes a box down by about a worker and a pool of tenants, so it stays outside the default by the owner's
+# decision (2026-12-07); the cleanup then borrows the connection headroom while it runs.
 AI_STATE_PROCESSES = 1
-# One application server's Odoo-side ceiling: the plan's 9 workers + 2 cron threads at 8 connections each, plus the
+# One application server's Odoo-side ceiling: nine workers + 2 cron threads at 8 connections each (the most one instance runs), plus the
 # gevent process's pool, shared with the runtime gate in deploy/shared/validate_odoo_config.py
 # (MAX_ODOO_CLIENT_CONNECTIONS).
 MAX_ODOO_CLIENT_CONNECTIONS = 96
@@ -91,9 +91,14 @@ ODOO_OOM_SCORE_ADJ = 500
 # At least two HTTP workers: one worker cannot serve a request while another waits on a long one, and the web tier's
 # session-check concurrency (`max(1, workers // 2)`) needs a second worker to leave capacity for real requests.
 MIN_HTTP_WORKERS = 2
+# `maintenance_work_mem` is a setting, not a reservation: autovacuum workers allocate it lazily, up to the setting, and
+# tenant databases at this scale rarely reach it, so the plan has no separate line for them. The bound is the database
+# container limit, rounded up to a whole GiB and counted as written. How far autovacuum really goes is UNMEASURED: the
+# capacity drill (H12) measures it.
+MAINTENANCE_WORK_MEM_MIB = 256
 
 # Every service of the two compose files is classified here, and `deploy/test_odoo_sizing.py` fails when a service is
-# in neither list or a list names a service that does not exist. The limits below are ASSUMPTIONS, not measurements:
+# in no group or a group names a service that does not exist. The limits below are ASSUMPTIONS, not measurements:
 # drill H12 measures the real footprint of each and corrects them. Nothing enforces capacity at signup yet.
 DEPLOY_DIRECTORY = Path(__file__).resolve().parent
 STACK_COMPOSE = DEPLOY_DIRECTORY / 'stack' / 'compose.yml'
@@ -106,18 +111,49 @@ STEADY_COMPOSE_LIMITED = (
     ('vendor-console', CONTROL_PLANE_COMPOSE),
     ('odoo-mail', STACK_COMPOSE),
 )
-# One-shot jobs run one at a time and exit (`control-migrate` before the control API starts, `control-admin` under
-# `docker compose run --rm`): the plan reserves the largest of them once.
+# `control-migrate` (before the control API starts) and `control-admin` (`docker compose run --rm`) are one-shot jobs
+# that run one at a time and exit: the plan reserves the largest of them once.
 ONE_SHOT_CONTAINERS = ('control-migrate', 'control-admin')
 DEDICATED_MODE_ONLY = ('control-worker',)
-# Limits the plan sets and `compose_variables` writes into the stack. `odoo` and `db` are derived from the plan below.
-ALWAYS_ON_PLAN_SET = ('proxy', 'guard', 'web', 'odoo', 'db', 'odoo-egress', 'pgbouncer')
-# Containers of the `ai` profile (reserved when the plan's AI connections are, `ai_state_processes` > 0) and the optional
-# profiles (`tiktok`, `tenant-storage`): they get a plan limit, and the plan reserves them only when asked to.
-AI_PROFILE_PLAN_SET = ('ai', 'ai-egress')
-OPTIONAL_PROFILE_PLAN_SET = ('tiktok-relay', 'tenant-storage', 'tenant-storage-egress')
-# Started only for a restore drill, beside a stopped or idle load; they carry no plan limit.
-ON_DEMAND_NO_LIMIT = ('restore-db', 'restore-odoo')
+# The two containers whose limit the plan derives from the worker and connection counts below.
+PLAN_DERIVED_SERVICES = ('odoo', 'db')
+
+
+@dataclass(frozen=True)
+class PlanService:
+    """A container whose memory limit the plan sets: the one table the reservation, the memory table and the compose
+    variables are all built from. ``runs`` says when it is on the host: always, with the ``ai`` profile, with the
+    ``tiktok`` or ``tenant-storage`` profile, or with the ``restore`` profile (see the comment below)."""
+
+    name: str
+    field: str
+    variable: str
+    runs: str = 'always'
+
+
+PLAN_SERVICES = (
+    PlanService('proxy', 'proxy_mib', 'LIWAN_PROXY_MEM_LIMIT'),
+    PlanService('guard', 'guard_mib', 'LIWAN_GUARD_MEM_LIMIT'),
+    PlanService('web', 'web_rss_mib', 'LIWAN_WEB_MEM_LIMIT'),
+    PlanService('pgbouncer', 'pgbouncer_mib', 'LIWAN_PGBOUNCER_MEM_LIMIT'),
+    PlanService('odoo-egress', 'egress_mib', 'LIWAN_EGRESS_MEM_LIMIT'),
+    PlanService('ai', 'ai_mib', 'LIWAN_AI_MEM_LIMIT', 'ai'),
+    PlanService('ai-egress', 'egress_mib', 'LIWAN_EGRESS_MEM_LIMIT', 'ai'),
+    PlanService('tiktok-relay', 'tiktok_relay_mib', 'LIWAN_TIKTOK_RELAY_MEM_LIMIT', 'tiktok'),
+    PlanService('tenant-storage', 'tenant_storage_mib', 'LIWAN_TENANT_STORAGE_MEM_LIMIT', 'tenant-storage'),
+    PlanService('tenant-storage-egress', 'egress_mib', 'LIWAN_EGRESS_MEM_LIMIT', 'tenant-storage'),
+    PlanService('restore-db', 'restore_db_mib', 'LIWAN_RESTORE_DB_MEM_LIMIT', 'restore'),
+    PlanService('restore-odoo', 'restore_odoo_mib', 'LIWAN_RESTORE_ODOO_MEM_LIMIT', 'restore'),
+)
+# The restore services (`restore-db`, `restore-odoo`) are started by the restore effects with `--profile restore`
+# (`tools/shared_saas_lifecycle/odoo_backup.py:360`, `subscription_effect.py:874`), not by an env file, and they are
+# `restart: unless-stopped`: nothing in the code stops them afterwards (only the bring-up's manual `down` removes them), so
+# after a restore they run outside the reservation until an operator stops them (a recorded follow-up, outside this
+# package). The plan reserves them only when `COMPOSE_PROFILES` has `restore`; their limit and an OOM score above Odoo's
+# are in compose in every case, so a restore that runs outside the plan is killed first, never PostgreSQL or the live Odoo.
+RESTORE_OOM_SCORE_ADJ = 800
+# The optional profiles an env file selects with `COMPOSE_PROFILES`, and the Assumptions field each one turns on.
+OPTIONAL_PROFILE_FIELDS = {'tiktok': 'tiktok_relay', 'tenant-storage': 'tenant_storage', 'restore': 'restore_slot'}
 _SERVICE_LINE = re.compile(r'^  ([A-Za-z0-9_-]+):\s*$')
 _MEM_LIMIT_LINE = re.compile(r'^    mem_limit:\s*(\d+)([mg])\s*$')
 
@@ -187,6 +223,8 @@ class Box:
 
 BOX_JEDDAH_A1 = Box(name=BOX_JEDDAH_A1, ocpu=4, memory_gib=24)
 # Staging runs on a 2 OCPU / 12 GiB Arm host alongside Openship (`deploy/environments/README.md`).
+# The size at which one Odoo instance reaches its ceiling (nine workers): named by its size, not by a host.
+BOX_A1_4_32 = Box(name='VM.Standard.A1.Flex 4 OCPU / 32 GB', ocpu=4, memory_gib=32)
 BOX_STAGING_12G = Box(name='VM.Standard.A1.Flex 2 OCPU / 12 GB (staging)', ocpu=2, memory_gib=12)
 
 
@@ -229,10 +267,19 @@ class Assumptions:
     # `pgbouncer` and the egress proxies (`odoo-egress`, and `ai-egress` beside the AI service): small proxies. Assumed (H12).
     pgbouncer_mib: int = 128
     egress_mib: int = 128
-    # The optional profiles: reserved only when `optional_services` is set, because most hosts do not run them. Assumed (H12).
-    optional_services: bool = False
+    # The optional profiles, reserved only when the env file selects them (`COMPOSE_PROFILES`, see `OPTIONAL_PROFILE_FIELDS`).
+    tiktok_relay: bool = False
+    tenant_storage: bool = False
     tiktok_relay_mib: int = 256
     tenant_storage_mib: int = 256
+    # The restore slot: `restore-db` (a small PostgreSQL for one tenant copy) and `restore-odoo` (one Odoo process, its hard
+    # limit plus a margin). Reserved only when the env file's `COMPOSE_PROFILES` has `restore` (`OPTIONAL_PROFILE_FIELDS`).
+    # Their limit and OOM score are in compose either way. Assumed (H12).
+    restore_slot: bool = False
+    # One Odoo or AI one-off run beside the live load (`one_off_slot_mib`); a host that over-commits by design may leave it out.
+    one_off_slot: bool = True
+    restore_db_mib: int = 512
+    restore_odoo_mib: int = 1024
     # The containers whose `mem_limit` is a literal in a compose file (the control plane and `odoo-mail`), read from there.
     fixed_containers: tuple[tuple[str, int], ...] = field(default_factory=fixed_container_limits)
     # Odoo's HTTP worker count when the host's profile fixes it (staging); `None` lets the plan choose the most the box holds.
@@ -266,6 +313,11 @@ BOX_PROFILES: dict[str, BoxProfile] = {
         box=BOX_JEDDAH_A1,
         assumptions=Assumptions(),
     ),
+    'a1_4ocpu_32g': BoxProfile(
+        name='a1_4ocpu_32g',
+        box=BOX_A1_4_32,
+        assumptions=Assumptions(),
+    ),
     'staging_12g': BoxProfile(
         name='staging_12g',
         box=BOX_STAGING_12G,
@@ -277,6 +329,8 @@ BOX_PROFILES: dict[str, BoxProfile] = {
             fixed_workers=MIN_HTTP_WORKERS,
             customer_facing=False,
             swap_gib=4,
+            # The one-off run slot is over-commit here by design: staging runs them in its swap, one at a time.
+            one_off_slot=False,
         ),
     ),
 }
@@ -293,10 +347,18 @@ def profile_named(name: str | None) -> BoxProfile:
     return BOX_PROFILES[key]
 
 
-def plan_for_profile(name: str | None, *, tenants: int = DEFAULT_TENANT_CAPACITY) -> Sizing:
-    """Compute the sizing plan for one named box profile and tenant count."""
+def optional_profile_assumptions(compose_profiles: str | None) -> dict[str, bool]:
+    """The Assumptions flags the env file's ``COMPOSE_PROFILES`` (comma separated) turns on, by ``OPTIONAL_PROFILE_FIELDS``."""
+    selected = {name.strip() for name in (compose_profiles or '').split(',')}
+    return {field: True for name, field in OPTIONAL_PROFILE_FIELDS.items() if name in selected}
+
+
+def plan_for_profile(name: str | None, *, tenants: int = DEFAULT_TENANT_CAPACITY,
+                     compose_profiles: str | None = None) -> Sizing:
+    """Compute the sizing plan for one named box profile, tenant count and the optional profiles the env file selects."""
     profile = profile_named(name)
-    return compute(profile.box, replace(profile.assumptions, tenants=tenants))
+    return compute(profile.box, replace(profile.assumptions, tenants=tenants,
+                                        **optional_profile_assumptions(compose_profiles)))
 
 
 @dataclass(frozen=True)
@@ -325,6 +387,7 @@ class Sizing:
     tenants_served: int
     odoo_limit_mib: int
     odoo_reservation_mib: int
+    postgres_limit_mib: int
     overcommit_mib: int
     caps_applied: tuple[str, ...] = ()
     invariants: tuple[dict[str, object], ...] = ()
@@ -380,7 +443,7 @@ class Sizing:
             'shared_buffers': self.postgres_shared_buffers,
             'effective_cache_size': f'{math.floor(self.box.memory_gib * 1024 * 0.5)}MB',
             'work_mem': f'{self.postgres_work_mem_kib}kB',
-            'maintenance_work_mem': '256MB',
+            'maintenance_work_mem': f'{MAINTENANCE_WORK_MEM_MIB}MB',
         }
 
     @property
@@ -441,8 +504,10 @@ class Sizing:
             'tenants_served': self.tenants_served,
             'odoo_memory': {'limit_mib': self.odoo_limit_mib, 'reservation_mib': self.odoo_reservation_mib,
                             'burst_mib': self.odoo_burst_mib},
+            'postgres_limit_mib': self.postgres_limit_mib,
             'overcommit_mib': self.overcommit_mib,
-            'oom_score_adj': {'database': DATABASE_OOM_SCORE_ADJ, 'odoo': ODOO_OOM_SCORE_ADJ},
+            'oom_score_adj': {'database': DATABASE_OOM_SCORE_ADJ, 'odoo': ODOO_OOM_SCORE_ADJ,
+                              'restore': RESTORE_OOM_SCORE_ADJ},
             'caps_applied': list(self.caps_applied),
             'invariants': list(self.invariants),
         }
@@ -479,13 +544,47 @@ def _validate_inputs(box: Box, assumptions: Assumptions) -> None:
     _require(assumptions.max_cron_threads >= 0, 'cron threads cannot be negative')
 
 
-def _other_containers_mib(assumptions: Assumptions) -> int:
-    """The containers besides Odoo, PostgreSQL and the Nuxt server, each at its reservation (its limit)."""
-    optional = (assumptions.tiktok_relay_mib + assumptions.tenant_storage_mib + assumptions.egress_mib
-                if assumptions.optional_services else 0)
-    ai = assumptions.ai_mib + assumptions.egress_mib if assumptions.ai_state_processes else 0
-    return (assumptions.proxy_mib + assumptions.guard_mib + assumptions.pgbouncer_mib + assumptions.egress_mib
-            + ai + optional + sum(mib for _, mib in assumptions.fixed_containers))
+def plan_service_runs(assumptions: Assumptions, service: PlanService) -> bool:
+    """Whether a plan-set container is on the host under these assumptions."""
+    return {
+        'always': True,
+        'ai': assumptions.ai_state_processes > 0,
+        'tiktok': assumptions.tiktok_relay,
+        'tenant-storage': assumptions.tenant_storage,
+        'restore': assumptions.restore_slot,
+    }[service.runs]
+
+
+def plan_service_limits(assumptions: Assumptions) -> tuple[tuple[str, int], ...]:
+    """Each plan-set container that is on the host, with its limit: the one place that list exists."""
+    return tuple((service.name, int(getattr(assumptions, service.field)))
+                 for service in PLAN_SERVICES if plan_service_runs(assumptions, service))
+
+
+def one_off_slot_mib(assumptions: Assumptions) -> int:
+    """One Odoo or AI one-off run beside the live load: ``compose run --rm odoo`` of an effect or the release, or
+    ``run ai`` of an initialisation. Effects run one at a time (the worker loop executes one claimed job at a time,
+    ``apps/control-plane/src/worker-loop.ts:24``) and the release stops the worker first, so one slot sized for the larger
+    of an Odoo process at its hard limit and the AI service covers both kinds. A one-off inherits the service's full
+    limit and its OOM score (500), so it is killed with Odoo, but it is not reserved by the service's reservation."""
+    return max(assumptions.worker_rss_hard_mib, assumptions.ai_mib)
+
+
+def container_lines(assumptions: Assumptions) -> tuple[tuple[str, int], ...]:
+    """Every long-running or slotted container besides Odoo's own processes and PostgreSQL, at its reservation: the list
+    the fit check sums and the memory table prints."""
+    return (
+        *((f'{name} (plan limit)', mib) for name, mib in plan_service_limits(assumptions)),
+        *(((f'Odoo or AI one-off run slot (effects and the release run one at a time)', one_off_slot_mib(assumptions)),)
+          if assumptions.one_off_slot else ()),
+        *assumptions.fixed_containers,
+    )
+
+
+def postgres_limit_mib(assumptions: Assumptions, shared_buffers_mib: int, max_connections: int) -> int:
+    """PostgreSQL's container limit, the one figure the fit check, the worker choice and compose all use: shared buffers,
+    every backend, rounded up to a whole GiB (no autovacuum line: see ``MAINTENANCE_WORK_MEM_MIB``)."""
+    return _round_up(shared_buffers_mib + max_connections * assumptions.postgres_per_connection_mib, 1024)
 
 
 def _database_containers_mib(assumptions: Assumptions) -> int:
@@ -497,9 +596,10 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
     """Compute one plan and refuse it unless every stated invariant holds.
 
     Every container has two numbers: its limit (``mem_limit``) and its reservation, the part the fit check counts.
-    PostgreSQL and the control database reserve their whole limit. Odoo reserves each process at the soft limit (a worker
-    above it is recycled after its request) and may burst to the hard limit, so an out-of-memory kill takes an Odoo
-    worker first and never PostgreSQL. Every other long-running container reserves its limit.
+    PostgreSQL and the control database reserve their whole limit (PostgreSQL's as written to compose, rounded up to a
+    GiB). Odoo reserves each process at the soft limit (a worker above it is recycled after its request) and may burst to
+    the hard limit, so an out-of-memory kill takes an Odoo worker first and never PostgreSQL. Every other container
+    reserves its limit, and one Odoo or AI one-off run is reserved as a slot.
 
     The worker count is the most the box holds that still serves the tenants: past the CPU formula and the connection gate
     (``workers_gate_cap``) it does not grow. A box too small for that many tenants gets the most workers it holds and a
@@ -511,7 +611,6 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
     if shared_buffers_mib is None:
         shared_buffers_mib = int(memory_total_mib * assumptions.postgres_shared_buffers_fraction)
     caps: list[str] = []
-    per_connection = assumptions.postgres_per_connection_mib
     reservation_mib = assumptions.worker_rss_soft_mib
     # Sessions PostgreSQL serves besides pgbouncer's tenant pools: the AI service's own pools (direct, not pooled) and
     # the session-mode `postgres` database (the gevent `LISTEN` plus one per cron thread), on top of the reserve.
@@ -520,24 +619,18 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
     extra_sessions = (POSTGRES_RESERVED_CONNECTIONS + POSTGRES_HEADROOM_CONNECTIONS
                       + ai_state_connections + session_connections)
 
-    # The services that must exist on the box whatever its size, at their reservations.
-    services_mib = (
+    # What the box holds whatever the worker count, at reservations (PostgreSQL excluded: its line depends on the pool).
+    others_mib = (
         assumptions.os_headroom_mib
-        + shared_buffers_mib
-        + assumptions.web_rss_mib
-        + _other_containers_mib(assumptions)
+        + sum(mib for _, mib in container_lines(assumptions))
         + (assumptions.max_cron_threads + ODOO_GEVENT_PROCESSES) * reservation_mib
     )
     usable_mib = memory_total_mib - MEMORY_RESERVE_MIB
-    # One pool that can actually serve the workers is not optional, so it is reserved before any worker is: a plan
-    # without it would be a promise of connections nobody can open.
-    minimum_pool_mib = (MIN_PG_BACKENDS + extra_sessions) * per_connection
-    over_commit_allowed = not assumptions.customer_facing
-    if not over_commit_allowed:
-        _require(services_mib < usable_mib, 'the box cannot hold its own services')
-        _require(services_mib + minimum_pool_mib + MIN_HTTP_WORKERS * reservation_mib <= usable_mib,
-                 f'the box cannot hold its services, a PostgreSQL pool and {MIN_HTTP_WORKERS} Odoo workers')
 
+    def database_mib(pool: int) -> int:
+        return postgres_limit_mib(assumptions, shared_buffers_mib, pool + extra_sessions)
+
+    over_commit_allowed = not assumptions.customer_facing
     formula_workers = WORKERS_PER_CPU_FORMULA * box.ocpu + WORKERS_FORMULA_OFFSET
     # The gate: the most workers whose pools fit `MAX_ODOO_CLIENT_CONNECTIONS` (gevent pool and cron threads included).
     gate_workers = ((MAX_ODOO_CLIENT_CONNECTIONS - assumptions.db_maxconn_gevent) // assumptions.db_maxconn_per_process
@@ -546,15 +639,17 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
     if gate_workers < formula_workers:
         caps.append('workers_gate_cap')
 
-    def pool_for(workers: int) -> tuple[int, int, int, int]:
-        """The connections, the pgbouncer pool and the memory left for it, for one worker count."""
+    def pool_for(workers: int) -> tuple[int, int | None, int]:
+        """The connections, the largest pgbouncer pool the database line affords (``None`` when not even the smallest
+        does), and the pool the tenants ask for, for one worker count."""
         connections = (workers + assumptions.max_cron_threads) * assumptions.db_maxconn_per_process \
             + assumptions.db_maxconn_gevent
-        left = usable_mib - services_mib - workers * reservation_mib - minimum_pool_mib
-        desired = _round_up(assumptions.tenants * assumptions.postgres_backends_per_tenant + connections, 10)
-        affordable = _round_down(max(0, left) // per_connection, 10)
-        pool = max(MIN_PG_BACKENDS, min(desired, MIN_PG_BACKENDS + affordable))
-        return connections, pool, left, desired
+        desired = max(MIN_PG_BACKENDS, _round_up(assumptions.tenants * assumptions.postgres_backends_per_tenant
+                                                 + connections, 10))
+        budget = usable_mib - others_mib - workers * reservation_mib
+        pool = next((candidate for candidate in range(desired, MIN_PG_BACKENDS - 1, -10)
+                     if database_mib(candidate) <= budget), None)
+        return connections, pool, desired
 
     def serves(pool: int) -> int:
         return min(assumptions.tenants, max(1, pool // assumptions.postgres_backends_per_tenant))
@@ -562,8 +657,8 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
     if assumptions.fixed_workers is not None:
         workers = assumptions.fixed_workers
     else:
-        candidates = [count for count in range(cap_workers, MIN_HTTP_WORKERS - 1, -1) if pool_for(count)[2] >= 0]
-        _require(bool(candidates), f'the box cannot hold {MIN_HTTP_WORKERS} Odoo workers beside its services')
+        candidates = [count for count in range(cap_workers, MIN_HTTP_WORKERS - 1, -1) if pool_for(count)[1] is not None]
+        _require(bool(candidates), f'the box cannot hold its services, a PostgreSQL pool and {MIN_HTTP_WORKERS} Odoo workers')
         # Tenants first (the owner was asked and did not choose otherwise): the most workers that still serve every
         # tenant; when none does, the most workers the box holds, and the plan says how many tenants that serves.
         workers = next((count for count in candidates if serves(pool_for(count)[1]) >= assumptions.tenants), candidates[0])
@@ -571,7 +666,8 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
     if assumptions.fixed_workers is None and workers < cap_workers:
         caps.append('workers_memory_cap')
 
-    client_connections, pgbouncer_max_db_connections, _, desired_backends = pool_for(workers)
+    client_connections, affordable_pool, desired_backends = pool_for(workers)
+    pgbouncer_max_db_connections = MIN_PG_BACKENDS if affordable_pool is None else affordable_pool
     # Every one of those connections is an Odoo-side socket; past the gate's ceiling the box is not one application
     # server any more, so a fixed worker count over the gate is refused, never rendered.
     _require(client_connections <= MAX_ODOO_CLIENT_CONNECTIONS,
@@ -591,32 +687,25 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
     odoo_processes = workers + assumptions.max_cron_threads + ODOO_GEVENT_PROCESSES
     odoo_reservation_mib = odoo_processes * reservation_mib
     odoo_limit_mib = _round_up(odoo_processes * assumptions.worker_rss_hard_mib, 1024)
-    postgres_memory_mib = shared_buffers_mib + postgres_max_connections * per_connection
+    postgres_mib = database_mib(pgbouncer_max_db_connections)
+    backends_mib = postgres_max_connections * assumptions.postgres_per_connection_mib
     memory_plan = (
         {'item': 'operating system, Docker and page cache', 'mib': assumptions.os_headroom_mib},
         {'item': 'PostgreSQL shared buffers', 'mib': shared_buffers_mib},
-        {'item': f'PostgreSQL {postgres_max_connections} backends', 'mib': postgres_max_connections * per_connection},
+        {'item': f'PostgreSQL {postgres_max_connections} backends', 'mib': backends_mib},
+        {'item': 'PostgreSQL rounding up to a whole GiB (the container limit)',
+         'mib': postgres_mib - shared_buffers_mib - backends_mib},
         {'item': f'Odoo {workers} HTTP workers at the soft limit', 'mib': workers * reservation_mib},
         {'item': f'Odoo {assumptions.max_cron_threads} cron threads at the soft limit',
          'mib': assumptions.max_cron_threads * reservation_mib},
         {'item': f'Odoo {ODOO_GEVENT_PROCESSES} gevent (websocket) process at the soft limit',
          'mib': ODOO_GEVENT_PROCESSES * reservation_mib},
-        {'item': 'Nuxt server (web)', 'mib': assumptions.web_rss_mib},
-        {'item': 'edge (proxy)', 'mib': assumptions.proxy_mib},
-        {'item': 'guard', 'mib': assumptions.guard_mib},
-        {'item': 'pgbouncer', 'mib': assumptions.pgbouncer_mib},
-        {'item': 'odoo-egress', 'mib': assumptions.egress_mib},
-        *(({'item': 'AI service', 'mib': assumptions.ai_mib}, {'item': 'ai-egress', 'mib': assumptions.egress_mib})
-          if assumptions.ai_state_processes else ()),
-        *(({'item': 'tiktok-relay', 'mib': assumptions.tiktok_relay_mib},
-           {'item': 'tenant-storage', 'mib': assumptions.tenant_storage_mib},
-           {'item': 'tenant-storage-egress', 'mib': assumptions.egress_mib}) if assumptions.optional_services else ()),
-        *({'item': item, 'mib': mib} for item, mib in assumptions.fixed_containers),
+        *({'item': item, 'mib': mib} for item, mib in container_lines(assumptions)),
     )
     planned_mib = sum(int(item['mib']) for item in memory_plan)
     free_mib = memory_total_mib - planned_mib
     overcommit_mib = max(0, planned_mib - usable_mib)
-    databases_fit = (postgres_memory_mib + _database_containers_mib(assumptions)
+    databases_fit = (postgres_mib + _database_containers_mib(assumptions)
                      + assumptions.os_headroom_mib + MEMORY_RESERVE_MIB) <= memory_total_mib
 
     invariants = (
@@ -640,8 +729,9 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
          'holds': overcommit_mib == 0 or over_commit_allowed,
          'detail': f'over-commit {overcommit_mib} MiB, customer facing {assumptions.customer_facing}'},
         {'name': 'database_outlives_odoo',
-         'holds': DATABASE_OOM_SCORE_ADJ < 0 < ODOO_OOM_SCORE_ADJ,
-         'detail': f'oom_score_adj database {DATABASE_OOM_SCORE_ADJ} < 0 < odoo {ODOO_OOM_SCORE_ADJ}'},
+         'holds': DATABASE_OOM_SCORE_ADJ < 0 < ODOO_OOM_SCORE_ADJ < RESTORE_OOM_SCORE_ADJ,
+         'detail': f'oom_score_adj database {DATABASE_OOM_SCORE_ADJ} < 0 < odoo {ODOO_OOM_SCORE_ADJ} '
+                   f'< restore {RESTORE_OOM_SCORE_ADJ}'},
         {'name': 'workers_within_cpu_formula',
          'holds': workers <= formula_workers,
          'detail': f'{workers} <= {formula_workers}'},
@@ -675,6 +765,7 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
         tenants_served=tenants_served,
         odoo_limit_mib=odoo_limit_mib,
         odoo_reservation_mib=odoo_reservation_mib,
+        postgres_limit_mib=postgres_mib,
         overcommit_mib=overcommit_mib,
         caps_applied=tuple(caps),
         invariants=invariants,
@@ -703,23 +794,14 @@ def compose_variables(sizing: Sizing) -> dict[str, str]:
     limit and reservation are its shared buffers plus every backend, rounded up to whole GiB. The other containers' limits
     are their plan lines as they stand (assumptions until drill H12 measures them).
     """
-    postgres_mib = next(item['mib'] for item in sizing.memory_plan if item['item'] == 'PostgreSQL shared buffers') \
-        + sizing.postgres_max_connections * sizing.assumptions.postgres_per_connection_mib
     postgres = sizing.postgres_settings()
     pgbouncer = sizing.pgbouncer_settings()
     return {
         'LIWAN_ODOO_MEM_LIMIT': f'{sizing.odoo_limit_mib}m',
         'LIWAN_ODOO_MEM_RESERVATION': f'{sizing.odoo_reservation_mib}m',
-        'LIWAN_DB_MEM_LIMIT': f'{_round_up(postgres_mib, 1024)}m',
-        'LIWAN_DB_MEM_RESERVATION': f'{_round_up(postgres_mib, 1024)}m',
-        'LIWAN_WEB_MEM_LIMIT': f'{sizing.assumptions.web_rss_mib}m',
-        'LIWAN_PROXY_MEM_LIMIT': f'{sizing.assumptions.proxy_mib}m',
-        'LIWAN_GUARD_MEM_LIMIT': f'{sizing.assumptions.guard_mib}m',
-        'LIWAN_AI_MEM_LIMIT': f'{sizing.assumptions.ai_mib}m',
-        'LIWAN_PGBOUNCER_MEM_LIMIT': f'{sizing.assumptions.pgbouncer_mib}m',
-        'LIWAN_EGRESS_MEM_LIMIT': f'{sizing.assumptions.egress_mib}m',
-        'LIWAN_TIKTOK_RELAY_MEM_LIMIT': f'{sizing.assumptions.tiktok_relay_mib}m',
-        'LIWAN_TENANT_STORAGE_MEM_LIMIT': f'{sizing.assumptions.tenant_storage_mib}m',
+        'LIWAN_DB_MEM_LIMIT': f'{sizing.postgres_limit_mib}m',
+        'LIWAN_DB_MEM_RESERVATION': f'{sizing.postgres_limit_mib}m',
+        **{service.variable: f'{getattr(sizing.assumptions, service.field)}m' for service in PLAN_SERVICES},
         'LIWAN_PG_MAX_CONNECTIONS': str(postgres['max_connections']),
         'LIWAN_PG_SUPERUSER_RESERVED_CONNECTIONS': str(postgres['superuser_reserved_connections']),
         'LIWAN_PG_SHARED_BUFFERS': str(postgres['shared_buffers']),
