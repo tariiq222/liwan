@@ -161,7 +161,8 @@ class BundleCase(unittest.TestCase):
 
     # --- fixture artifact --------------------------------------------------------------------------------
 
-    def make_artifact(self, key_id: str = 'k1', name: str = 'fetched', ring_dir: Path | None = None) -> Path:
+    def make_artifact(self, key_id: str = 'k1', name: str = 'fetched', ring_dir: Path | None = None,
+                      tenant: str = 'acme') -> Path:
         """One real encrypted artifact (the same files a fetch leaves), sealed with the named backup key."""
         work = self.root / f'work-{name}'
         snapshot = work / 'snapshot'
@@ -182,7 +183,7 @@ class BundleCase(unittest.TestCase):
         ciphertext = directory / artifact.ARTIFACT_CIPHERTEXT_NAME
         ciphertext_sha256 = artifact.encrypt_file(archive, ciphertext, key_file=ring.current_file())
         manifest = BackupManifest(
-            tenant='acme', kind='hourly', captured_at=STAMP, plaintext_sha256=plaintext_sha256,
+            tenant=tenant, kind='hourly', captured_at=STAMP, plaintext_sha256=plaintext_sha256,
             ciphertext_sha256=ciphertext_sha256, plaintext_bytes=archive.stat().st_size,
             ciphertext_bytes=ciphertext.stat().st_size, key_id=key_id, **half,
         )
@@ -379,12 +380,15 @@ class TestBundleSecurity(BundleCase):
     def test_a_truncated_bundle_a_foreign_file_and_a_newer_version_are_refused(self):
         self.exported()
         original = self.output.read_bytes()
-        newer = bytearray(original)
+        newer, first = bytearray(original), bytearray(original)
         newer[len(recovery_bundle.MAGIC)] = recovery_bundle.FORMAT_VERSION + 1
+        first[len(recovery_bundle.MAGIC)] = 1
+        self.assertEqual(recovery_bundle.FORMAT_VERSION, 2)
         for label, content, message in (
             ('truncated', original[:40], 'not a recovery bundle'),
             ('foreign', b'x' * 200, 'not a recovery bundle'),
-            ('newer', bytes(newer), 'version 2 is not supported'),
+            ('newer', bytes(newer), 'version 3 is not supported'),
+            ('version-one', bytes(first), 'version 1 is not supported'),
         ):
             with self.subTest(label=label):
                 path = self.root / f'{label}.enc'
@@ -392,6 +396,7 @@ class TestBundleSecurity(BundleCase):
                 code, _, err = self.verify(self.make_artifact(name=f'a-{label}'), bundle=path)
                 self.assertEqual(code, 2)
                 self.assertIn(message, err)
+                self.assertEqual(len(err.strip().splitlines()), 1)
 
     def test_two_exports_of_the_same_set_differ(self):
         self.exported()
@@ -439,9 +444,11 @@ class TestVerify(BundleCase):
         text = self.record.read_text(encoding='utf-8')
         record = json.loads(text)
         self.assertEqual(record['verified_at'], '2026-12-11T09:30:00Z')
-        self.assertEqual(record['artifact'], {
+        self.assertEqual(record['artifacts'], {'tenant': {
             'tenant': 'acme', 'kind': 'hourly', 'captured_at': '2026-12-01T030000Z', 'key_id': 'k1',
-        })
+            'verified_at': '2026-12-11T09:30:00Z',
+        }})
+        self.assertEqual(record['bundle_version'], 2)
         self.assertEqual(record['key_ids'], {
             'backup_current': 'k1', 'backup': ['k1', 'k2'], 'LIWAN_SECRET_KEYS': ['k1', 'k0'],
             'ADMIN_SECRET_KEYS': ['a1'], 'PAYMENT_TOKEN_KEYS': ['p1'], 'AI_KEY_ENCRYPTION_KEYS': ['i1'],
@@ -575,6 +582,74 @@ class TestBackupKeyringSources(BundleCase):
         self.assertIn('mode 0700', err)
 
 
+    # The control-plane backup scheduler has no fixed env file; ``--ring-env-file`` names it.
+    def scheduler_env(self, current_id: str = 'k5') -> tuple[Path, Path]:
+        other = self.second_ring({'k5': 'backup-key-five-0123456789abcdef012'})
+        env = self.root / 'scheduler' / 'backup-scheduler.env'
+        env.parent.mkdir()
+        self.name_ring(env, other, current_id)
+        return env, other
+
+    def export_naming(self, *files: Path) -> tuple[int, str, str]:
+        argv = ['export', '--environment', 'production', '--output', str(self.output)]
+        for file in files:
+            argv += ['--ring-env-file', str(file)]
+        return self.run_command(argv)
+
+    def test_a_named_scheduler_ring_joins_the_bundle_and_opens_a_control_plane_artifact(self):
+        env, other = self.scheduler_env()
+        code, _, err = self.export_naming(env)
+        self.assertEqual((code, err), (0, ''))
+        payload = recovery_bundle.open_bundle(self.output, PASSPHRASE.encode())
+        self.assertEqual(sorted(payload['backup_keyring']['keys']), ['k1', 'k2', 'k5'])
+        self.assertEqual([source['name'] for source in payload['backup_keyring']['sources']],
+                         ['release-config', 'backup-scheduler.env'])
+        fetched = self.make_artifact(key_id='k5', ring_dir=other, tenant='control-plane')
+        shutil.rmtree(self.root / 'host')
+        code, _, err = self.verify(fetched)
+        self.assertEqual((code, err), (0, ''))
+
+    def test_without_the_option_the_scheduler_ring_is_missing_from_the_bundle(self):
+        env, other = self.scheduler_env()
+        self.exported()
+        code, _, err = self.verify(self.make_artifact(key_id='k5', ring_dir=other, tenant='control-plane'))
+        self.assertEqual(code, 2)
+        self.assertIn("'k5'", err)
+
+    def test_a_named_file_must_exist_name_a_ring_and_be_absolute(self):
+        missing = self.root / 'scheduler' / 'absent.env'
+        code, _, err = self.export_naming(missing)
+        self.assertEqual(code, 2)
+        self.assertIn('cannot be read', err)
+        self.assertFalse(self.output.exists())
+        no_ring = self.private_file(self.root / 'scheduler' / 'plain.env', 'LIWAN_BACKUP_S3_REGION=me-jeddah-1\n')
+        code, _, err = self.export_naming(no_ring)
+        self.assertEqual(code, 2)
+        self.assertIn('names no backup keyring', err)
+        code, _, err = self.run_command(
+            ['export', '--environment', 'production', '--output', str(self.output), '--ring-env-file', 'relative.env'])
+        self.assertEqual(code, 2)
+        self.assertIn('must be an absolute path', err)
+        self.assertFalse(self.output.exists())
+
+    def test_a_file_named_twice_or_also_in_the_built_in_list_is_one_source(self):
+        env, other = self.scheduler_env()
+        self.name_ring(self.tenant_backup_env, other, 'k5')
+        code, _, err = self.export_naming(env, env, self.tenant_backup_env)
+        self.assertEqual((code, err), (0, ''))
+        payload = recovery_bundle.open_bundle(self.output, PASSPHRASE.encode())
+        self.assertEqual([source['name'] for source in payload['backup_keyring']['sources']],
+                         ['release-config', 'tenant-backup.env', 'backup-scheduler.env'])
+
+    def test_a_named_ring_that_contradicts_another_is_refused(self):
+        other = self.second_ring({'k1': 'a-different-key-one-0123456789abcd'})
+        env = self.root / 'scheduler.env'
+        self.name_ring(env, other, 'k1')
+        code, _, err = self.export_naming(env)
+        self.assertEqual(code, 2)
+        self.assertIn("backup key 'k1' has different content in release-config and in scheduler.env", err)
+
+
 class TestVerifyOptions(BundleCase):
     def spy(self):
         calls: list[list[str]] = []
@@ -657,6 +732,42 @@ class TestVerifyOptions(BundleCase):
         self.assertEqual(self.verify(fetched, bundle=newer)[0], 0)
         self.assertEqual(self.verify(fetched, bundle=older, extra=['--replace-record'])[0], 0)
         self.assertEqual(json.loads(self.record.read_text())['bundle_created_at'], '2026-12-01T00:00:00Z')
+
+    def test_the_record_holds_one_verified_artifact_per_source_of_one_bundle(self):
+        first = self.export_at(datetime(2026, 12, 1, tzinfo=timezone.utc), 'first.enc')
+        second = self.export_at(datetime(2026, 12, 10, tzinfo=timezone.utc), 'second.enc')
+        tenant = self.make_artifact(name='tenant-artifact')
+        control = self.make_artifact(name='control-artifact', tenant='control-plane')
+
+        def sources() -> dict[str, str]:
+            return {key: entry['tenant'] for key, entry in json.loads(self.record.read_text())['artifacts'].items()}
+
+        self.assertEqual(self.verify(tenant, bundle=first)[0], 0)
+        self.assertEqual(sources(), {'tenant': 'acme'})
+        code, out, _ = self.verify(control, bundle=first)
+        self.assertEqual(code, 0)
+        self.assertEqual(sources(), {'tenant': 'acme', 'control-plane': 'control-plane'})
+        self.assertIn('holding control-plane, tenant', out)
+        # A newer bundle starts a fresh map; the next run of it adds to that one.
+        self.assertEqual(self.verify(control, bundle=second)[0], 0)
+        self.assertEqual(sources(), {'control-plane': 'control-plane'})
+        self.assertEqual(self.verify(tenant, bundle=second)[0], 0)
+        self.assertEqual(sources(), {'tenant': 'acme', 'control-plane': 'control-plane'})
+        # Replacing the record on purpose starts it again, and a run with no record leaves it alone.
+        before = self.record.read_text()
+        self.assertEqual(self.verify(control, bundle=second, extra=['--no-record'])[0], 0)
+        self.assertEqual(self.record.read_text(), before)
+        self.assertEqual(self.verify(control, bundle=second, extra=['--replace-record'])[0], 0)
+        self.assertEqual(sources(), {'control-plane': 'control-plane'})
+        self.assertEqual(self.verify(tenant, bundle=first)[0], 2)
+
+    def test_a_record_without_the_artifact_map_of_the_same_bundle_needs_replace_record(self):
+        bundle = self.export_at(datetime(2026, 12, 1, tzinfo=timezone.utc), 'only.enc')
+        fetched = self.make_artifact()
+        self.record.write_text(json.dumps({'bundle_created_at': '2026-12-01T00:00:00Z', 'environment': 'production'}))
+        code, _, err = self.verify(fetched, bundle=bundle)
+        self.assertEqual(code, 2)
+        self.assertIn('--replace-record', err)
 
     def test_an_unreadable_existing_record_needs_replace_record(self):
         self.exported()
@@ -909,6 +1020,50 @@ class TestFirstReviewFixes(BundleCase):
                 self.assertEqual(list(self.memory.iterdir()), [])
                 self.assertFalse(self.record.exists())
         self.assertEqual({number: signal.getsignal(number) for number in before}, before)
+
+    def test_a_second_signal_during_cleanup_leaves_no_decrypted_file(self):
+        fetched = self.make_ready()
+        state = {'first': False, 'second': False}
+        real_fetch, real_unlink = recovery_bundle.fetch_artifact, os.unlink
+
+        def fetch_then_terminate(*args, **kwargs):
+            result = real_fetch(*args, **kwargs)  # the extracted tree is now in --work-dir
+            state['first'] = True
+            os.kill(os.getpid(), signal.SIGTERM)
+            return result
+
+        def unlink_with_a_second_signal(*args, **kwargs):
+            if state['first'] and not state['second'] and kwargs.get('dir_fd') is not None:  # rmtree's own unlink
+                state['second'] = True
+                os.kill(os.getpid(), signal.SIGHUP)  # lands inside the removal of the extracted tree
+            return real_unlink(*args, **kwargs)
+
+        with mock.patch.object(recovery_bundle, 'fetch_artifact', fetch_then_terminate), \
+                mock.patch.object(os, 'unlink', unlink_with_a_second_signal):
+            code, out, err = self.verify_with(fetched, runner=subprocess.run)
+        self.assertTrue(state['second'])
+        self.assertEqual(code, 2)
+        self.assertEqual(out, '')
+        self.assertRegex(err, r'^recovery_bundle: interrupted by SIG(TERM|HUP)\n$')
+        self.assertEqual(list(self.work_dir.iterdir()), [])
+        self.assertEqual(list(self.memory.iterdir()), [])
+        self.assertFalse(self.record.exists())
+
+    def test_a_signal_that_was_ignored_at_the_start_stays_ignored(self):
+        fetched = self.make_ready()
+        original = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        self.addCleanup(signal.signal, signal.SIGHUP, original)
+        seen: list[object] = []
+
+        def hang_up() -> None:
+            seen.append(signal.getsignal(signal.SIGHUP))
+            os.kill(os.getpid(), signal.SIGHUP)
+
+        code, _, err = self.verify_with(fetched, self.interrupting_runner(hang_up))
+        self.assertEqual((code, err), (0, ''))
+        self.assertEqual(seen, [signal.SIG_IGN])
+        self.assertEqual(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
+        self.assertEqual(list(self.work_dir.iterdir()), [])
 
     def test_ctrl_c_is_a_one_line_refusal_and_cleans_up(self):
         fetched = self.make_ready()

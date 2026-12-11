@@ -5,7 +5,7 @@ the rings that seal its stored values. This command collects that set by name fr
 files into one passphrase-encrypted bundle, and later proves the bundle alone can open a fetched
 backup artifact.
 
-  python3 -B -m deploy.recovery_bundle export --environment <name> --output <file>
+  python3 -B -m deploy.recovery_bundle export --environment <name> --output <file> [--ring-env-file <file> ...]
   python3 -B -m deploy.recovery_bundle verify --bundle <file> --artifact <dir> --work-dir <dir>
         [--no-record | --replace-record]
 
@@ -15,19 +15,22 @@ key; the shared env file names the control env file, the control private directo
 storage directory. Tenant backups and console backups may use other keyrings, named in
 ``/etc/liwan/tenant-backup.env`` and ``/etc/liwan/effect.env`` when those files name one: the bundle holds
 the union of the rings and refuses two rings that give one key id different content. Export refuses when
-any item is missing or still a ``REPLACE_WITH`` placeholder, and it never prints a value.
+any item is missing or still a ``REPLACE_WITH`` placeholder, and it never prints a value. The environment file of the
+control-plane backup scheduler has no fixed path: when it is not one of the listed files, it is named with
+``--ring-env-file`` (repeatable; a named file must exist and name a ring).
 
 ``verify`` takes no host file. It opens the bundle, rebuilds the backup keyring from it in a private
 scratch directory (memory-backed where the host has it, for the bundle's small key material only),
 authenticates, decrypts and extracts the artifact with the one fetch of :mod:`deploy.backup.recover` in
 the owner-only, empty directory ``--work-dir`` (the artifact is never put in memory), removes it again,
-and writes a record (no secret) at ``VERIFICATION_RECORD_PATH`` for the bring-up checks to read. A drill on
-another machine passes ``--no-record``: nothing is written there.
+and writes a record (no secret) at ``VERIFICATION_RECORD_PATH`` for the bring-up checks to read. The record
+holds one entry per verified source (a tenant, the control plane); a run of the same bundle adds to it, a newer
+bundle starts it again. A drill on another machine passes ``--no-record``: nothing is written there.
 
 The passphrase is typed at a prompt, or read from an inherited file descriptor with ``--passphrase-fd``;
 it is never an argument and never an environment variable.
 
-Bundle format, version 1 (``FORMAT_VERSION``)::
+Bundle format, version 2 (``FORMAT_VERSION``)::
 
     "LIWANREC" | version (1 byte) | salt (32) | ciphertext | tag (32)
 
@@ -62,6 +65,7 @@ from typing import TYPE_CHECKING
 
 from deploy.backup import artifact
 from deploy.backup.cli import EXIT_OK, EXIT_REFUSED
+from deploy.backup.capture import CONTROL_PLANE_SOURCE
 from deploy.backup.errors import BackupError, require
 from deploy.backup.keyring import (
     KEY_ID_ENVIRONMENT_VARIABLE,
@@ -91,17 +95,17 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
 
 MAGIC = b'LIWANREC'
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 SALT_BYTES = 32
 TAG_BYTES = 32
 HEADER_BYTES = len(MAGIC) + 1 + SALT_BYTES
-# Version 1 pins these. The system Python of a laptop may be built on LibreSSL, which has no
+# Version 2 pins these. The system Python of a laptop may be built on LibreSSL, which has no
 # ``hashlib.scrypt``, and a recovery tool must open on whatever machine the incident leaves; so the KDF
 # is PBKDF2 with a count far above the 600 000 the OWASP cheat sheet gives for SHA-256. A later version
 # may change the KDF, which is what the version byte is for.
 KDF_ITERATIONS = 2_000_000
-CIPHER_SECRET_LABEL = b'liwan-recovery-bundle-v1 cipher'
-MAC_KEY_LABEL = b'liwan-recovery-bundle-v1 mac'
+CIPHER_SECRET_LABEL = b'liwan-recovery-bundle-v2 cipher'
+MAC_KEY_LABEL = b'liwan-recovery-bundle-v2 mac'
 MAX_BUNDLE_BYTES = 1024 * 1024
 MAX_SECRET_FILE_BYTES = 64 * 1024
 MAX_PASSPHRASE_INPUT_BYTES = 1024
@@ -114,7 +118,7 @@ MEMORY_BACKED_DIRECTORY = Path('/dev/shm')
 # The one place `verify` writes a record, and only after a fetched artifact was authenticated, decrypted and extracted
 # from the bundle alone. It holds no secret. No automated check reads it yet; a later bring-up check will.
 VERIFICATION_RECORD_PATH = Path('/var/lib/liwan-release/recovery-key-verification.json')
-RECORD_CONTRACT = 1
+RECORD_CONTRACT = 2
 RECORD_TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 # A fingerprint names a value in the record without revealing it: the first 16 hex characters of an HMAC-SHA256 under
 # the fixed label and a random salt that the record carries, so equal values in two environments or two records give
@@ -128,7 +132,8 @@ FINGERPRINT_LABEL = b'liwan-recovery-fingerprint-v1'
 FINGERPRINT_SALT_BYTES = 16
 FINGERPRINT_HEX_CHARS = 16
 # The other files that may name a backup keyring (deploy/OPERATIONS.md, key rotation): tenant backups, console backups,
-# the shared worker, and the control-plane database backup. An absent file, or one that names none, is skipped.
+# the shared worker, and the control-plane database backup. An absent file, or one that names none, is skipped. The
+# scheduler of the control-plane backup has no fixed environment file, so ``--ring-env-file`` names it when it is not here.
 BACKUP_RING_ENV_FILES = (
     Path('/etc/liwan/tenant-backup.env'),
     Path('/etc/liwan/effect.env'),
@@ -137,6 +142,9 @@ BACKUP_RING_ENV_FILES = (
 )
 RELEASE_CONFIG_SOURCE = 'release-config'
 INTERRUPTING_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
+# Held back while the temporary directories are removed: the signals above and Ctrl-C.
+HELD_DURING_CLEANUP = (signal.SIGINT, *INTERRUPTING_SIGNALS)
+TENANT_SOURCE = 'tenant'
 
 SHARED_ENV_FILE_KEY = 'LIWAN_SHARED_ENV_FILE'
 CONTROL_ENV_FILE_KEY = 'LIWAN_CONTROL_ENV_FILE'
@@ -182,10 +190,28 @@ def _derive(passphrase: bytes, salt: bytes) -> tuple[str, bytes]:
     return cipher_secret, hmac.new(master, MAC_KEY_LABEL, hashlib.sha256).digest()
 
 
+@contextlib.contextmanager
+def _signals_held() -> Iterator[None]:
+    """Hold SIGINT, SIGTERM and SIGHUP until the block ends; a signal that arrived runs its handler afterwards."""
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, HELD_DURING_CLEANUP)
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
+class _UninterruptedTemporaryDirectory(tempfile.TemporaryDirectory):
+    """A temporary directory whose removal no signal can stop halfway, so no decrypted file stays behind."""
+
+    def cleanup(self) -> None:
+        with _signals_held():
+            super().cleanup()
+
+
 def _scratch_directory() -> tempfile.TemporaryDirectory:
     """A private (0700) directory, in memory where the host has it, removed on exit."""
     memory = MEMORY_BACKED_DIRECTORY if os.access(MEMORY_BACKED_DIRECTORY, os.W_OK) else None
-    return tempfile.TemporaryDirectory(prefix='liwan-recovery-', dir=memory)
+    return _UninterruptedTemporaryDirectory(prefix='liwan-recovery-', dir=memory)
 
 
 def _write_private(path: Path, data: bytes) -> Path:
@@ -312,10 +338,18 @@ def _collect_proof_key(path: Path) -> str:
 
 
 def _backup_ring_sources(
-    release_config: Mapping[str, str], ring_env_files: Sequence[Path],
+    release_config: Mapping[str, str], ring_env_files: Sequence[Path], named_ring_env_files: Sequence[Path] = (),
 ) -> list[tuple[str, Mapping[str, str]]]:
-    """The environments that name a backup keyring: the release config, then each present file that names one."""
+    """The environments that name a backup keyring: the release config, then each listed file that is present and
+    names one, then each file the operator named, which must exist and name one."""
     sources: list[tuple[str, Mapping[str, str]]] = [(RELEASE_CONFIG_SOURCE, release_config)]
+    taken_paths: set[Path] = set()
+
+    def add(path: Path, env: Mapping[str, str]) -> None:
+        names = {name for name, _ in sources}
+        sources.append((path.name if path.name not in names else str(path), env))
+        taken_paths.add(path)
+
     for path in ring_env_files:
         try:
             os.lstat(path)
@@ -324,9 +358,20 @@ def _backup_ring_sources(
         except OSError as error:
             raise BackupError(f'the backup key environment {path.name} cannot be inspected: {path} ({error.strerror})') from error
         env = _read_env(path, f'the backup key environment {path.name}')
-        if any(env.get(name, '').strip() for name in (KEYRING_ENVIRONMENT_VARIABLE, KEY_ID_ENVIRONMENT_VARIABLE)):
-            sources.append((path.name, env))
+        if _names_a_ring(env):
+            add(path, env)
+    for path in named_ring_env_files:
+        require(path.is_absolute(), f'--ring-env-file must be an absolute path: {path}')
+        if path in taken_paths:
+            continue
+        env = _read_env(path, f'the named backup key environment {path.name}')
+        require(_names_a_ring(env), f'the named backup key environment names no backup keyring: {path}')
+        add(path, env)
     return sources
+
+
+def _names_a_ring(env: Mapping[str, str]) -> bool:
+    return any(env.get(name, '').strip() for name in (KEYRING_ENVIRONMENT_VARIABLE, KEY_ID_ENVIRONMENT_VARIABLE))
 
 
 def _collect_backup_keyring(sources: Sequence[tuple[str, Mapping[str, str]]]) -> dict[str, object]:
@@ -364,9 +409,10 @@ def collect(
     environment: str,
     *,
     ring_env_files: Sequence[Path] | None = None,
+    named_ring_env_files: Sequence[Path] = (),
     now: datetime | None = None,
 ) -> dict[str, object]:
-    """The whole recovery set, from the files the release config leads to."""
+    """The whole recovery set, from the files the release config leads to and the ring files the operator named."""
     shared = _read_env(
         _require_absolute_setting(release_config, SHARED_ENV_FILE_KEY, 'the release config'), 'the shared env file',
     )
@@ -390,7 +436,7 @@ def collect(
     return {
         'created_at': (now or datetime.now(timezone.utc)).strftime(RECORD_TIME_FORMAT),
         'environment': environment,
-        'backup_keyring': _collect_backup_keyring(_backup_ring_sources(release_config, ring_files)),
+        'backup_keyring': _collect_backup_keyring(_backup_ring_sources(release_config, ring_files, named_ring_env_files)),
         'items': items,
     }
 
@@ -512,12 +558,15 @@ def export_bundle(
     passphrase: bytes,
     *,
     ring_env_files: Sequence[Path] | None = None,
+    named_ring_env_files: Sequence[Path] = (),
     now: datetime | None = None,
     runner: Callable[..., object] = subprocess.run,
 ) -> list[str]:
     """Write the encrypted bundle and return the names of the items it holds (never a value)."""
     _require_new_output(output)
-    payload = collect(release_config, environment, ring_env_files=ring_env_files, now=now)
+    payload = collect(
+        release_config, environment, ring_env_files=ring_env_files, named_ring_env_files=named_ring_env_files, now=now,
+    )
     plaintext = json.dumps(payload, sort_keys=True).encode('utf-8')
     _write_new_private_file(output, seal(plaintext, passphrase, runner=runner))
     return ['backup-keyring', *ITEM_NAMES]
@@ -576,19 +625,23 @@ def _require_work_dir(path: Path) -> Path:
     return path
 
 
-def _require_record_not_replaced(record_path: Path, bundle_created_at: str, environment: str) -> None:
-    """A record is never silently replaced by an older bundle or by a bundle of another environment."""
+def _prior_artifacts(record_path: Path, bundle_created_at: str, environment: str) -> dict[str, object]:
+    """The verified artifacts an existing record holds for this very bundle, to be added to; none for an older one.
+
+    A record is never silently replaced by an older bundle or by a bundle of another environment.
+    """
     if not os.path.lexists(record_path):
-        return
+        return {}
+    unreadable = BackupError(
+        f'the existing verification record is unreadable; use --replace-record to replace it: {record_path}',
+    )
     try:
         existing = json.loads(_read_regular_file(record_path, 'the existing verification record', MAX_BUNDLE_BYTES))
         existing_created_at, existing_environment = existing['bundle_created_at'], existing['environment']
         require(isinstance(existing_created_at, str) and isinstance(existing_environment, str),
                 'the existing record has no bundle creation time or environment')
     except (ValueError, KeyError, TypeError) as error:
-        raise BackupError(
-            f'the existing verification record is unreadable; use --replace-record to replace it: {record_path}',
-        ) from error
+        raise unreadable from error
     require(
         existing_environment == environment,
         f'the existing record is for environment {existing_environment!r} and this bundle for {environment!r}; '
@@ -599,6 +652,12 @@ def _require_record_not_replaced(record_path: Path, bundle_created_at: str, envi
         f'the existing record comes from a newer bundle (created {existing_created_at}) than this one '
         f'(created {bundle_created_at}); use --replace-record to replace it anyway',
     )
+    if existing_created_at < bundle_created_at:
+        return {}
+    artifacts = existing.get('artifacts')
+    if not isinstance(artifacts, dict):
+        raise unreadable
+    return artifacts
 
 
 def _write_record(record_path: Path, record: Mapping[str, object]) -> None:
@@ -619,8 +678,11 @@ def verify_artifact(
     record_path: Path | None = None,
     now: datetime | None = None,
     runner: Callable[..., object] = subprocess.run,
-) -> dict[str, object]:
-    """Prove the bundle alone opens the fetched artifact, then write (unless told not to) and return the record."""
+) -> tuple[dict[str, object], str]:
+    """Prove the bundle alone opens the fetched artifact, then write (unless told not to) the record.
+
+    Returns the record and the key of its ``artifacts`` entry that this run verified.
+    """
     record_path = record_path or VERIFICATION_RECORD_PATH
     if write_record:
         require(record_path.parent.is_dir(),
@@ -630,11 +692,10 @@ def verify_artifact(
     payload = open_bundle(bundle, passphrase, runner=runner)
     created_at, environment = payload['created_at'], payload['environment']
     assert isinstance(created_at, str) and isinstance(environment, str)
-    if write_record and not replace_record:
-        _require_record_not_replaced(record_path, created_at, environment)
+    prior_artifacts = _prior_artifacts(record_path, created_at, environment) if write_record and not replace_record else {}
     keyring_part = payload['backup_keyring']
     assert isinstance(keyring_part, dict)
-    with _scratch_directory() as scratch, tempfile.TemporaryDirectory(prefix='unpack-', dir=work_dir) as unpack:
+    with _scratch_directory() as scratch, _UninterruptedTemporaryDirectory(prefix='unpack-', dir=work_dir) as unpack:
         keyring = _materialize_keyring(keyring_part, Path(scratch) / 'keyring')
         store = FilesystemStore(artifact_dir)
         fetched = fetch_artifact(
@@ -645,17 +706,23 @@ def verify_artifact(
     items = payload['items']
     assert isinstance(items, dict)
     salt = secrets.token_hex(FINGERPRINT_SALT_BYTES)
+    verified_at = (now or datetime.now(timezone.utc)).strftime(RECORD_TIME_FORMAT)
+    source = CONTROL_PLANE_SOURCE if manifest.tenant == CONTROL_PLANE_SOURCE else TENANT_SOURCE
     record = {
         'contract': RECORD_CONTRACT,
-        'verified_at': (now or datetime.now(timezone.utc)).strftime(RECORD_TIME_FORMAT),
+        'verified_at': verified_at,
         'environment': payload['environment'],
         'bundle_version': FORMAT_VERSION,
         'bundle_created_at': created_at,
-        'artifact': {
-            'tenant': manifest.tenant,
-            'kind': manifest.kind,
-            'captured_at': manifest.captured_at.strftime(STAMP_FORMAT),
-            'key_id': manifest.key_id,
+        'artifacts': {
+            **prior_artifacts,
+            source: {
+                'tenant': manifest.tenant,
+                'kind': manifest.kind,
+                'captured_at': manifest.captured_at.strftime(STAMP_FORMAT),
+                'key_id': manifest.key_id,
+                'verified_at': verified_at,
+            },
         },
         'key_ids': {
             'backup_current': str(keyring_part['current_id']),
@@ -671,7 +738,7 @@ def verify_artifact(
     }
     if write_record:
         _write_record(record_path, record)
-    return record
+    return record, source
 
 
 # --- command line ---------------------------------------------------------------------------------------
@@ -713,6 +780,9 @@ def build_parser() -> argparse.ArgumentParser:
     export = commands.add_parser('export', help='write the encrypted bundle from the host files (run as root)')
     export.add_argument('--environment', required=True, help='the release config name: /etc/liwan-release/<name>.env')
     export.add_argument('--output', required=True, type=Path, help='a new absolute file path, created mode 0600')
+    export.add_argument('--ring-env-file', action='append', default=[], type=Path,
+                        help='an absolute path of an env file that names a backup keyring, for a writer not in the '
+                             'built-in list (the control-plane backup scheduler); it must exist; repeatable')
     verify = commands.add_parser('verify', help='open a fetched backup artifact with the bundle alone')
     verify.add_argument('--bundle', required=True, type=Path)
     verify.add_argument('--artifact', required=True, type=Path,
@@ -734,12 +804,16 @@ def build_parser() -> argparse.ArgumentParser:
 def _signals_raise() -> Iterator[None]:
     """Turn SIGTERM and SIGHUP into a refusal raised where the program is, so every cleanup on the way out runs.
 
-    Without this a terminated run leaves the unpacked artifact in ``--work-dir``.
+    Without this a terminated run leaves the unpacked artifact in ``--work-dir``. A signal that was ignored when
+    the command started (``nohup`` ignores SIGHUP) stays ignored.
     """
     def raise_interrupted(number: int, _frame: object) -> None:
         raise InterruptedBySignal(f'interrupted by {signal.Signals(number).name}')
 
-    previous = {number: signal.signal(number, raise_interrupted) for number in INTERRUPTING_SIGNALS}
+    previous = {
+        number: signal.signal(number, raise_interrupted)
+        for number in INTERRUPTING_SIGNALS if signal.getsignal(number) != signal.SIG_IGN
+    }
     try:
         yield
     finally:
@@ -785,21 +859,23 @@ def _run(
     if args.command == 'export':
         config = load_config(paths or Paths(), args.environment)
         names = export_bundle(
-            config, args.environment, args.output, passphrase, ring_env_files=ring_env_files, runner=runner,
+            config, args.environment, args.output, passphrase, ring_env_files=ring_env_files,
+            named_ring_env_files=args.ring_env_file, runner=runner,
         )
         sys.stdout.write(f'recovery_bundle: wrote {args.output} holding {len(names)} items: {", ".join(names)}\n')
     else:
-        record = verify_artifact(
+        record, source = verify_artifact(
             args.bundle, args.artifact.resolve(), passphrase, work_dir=args.work_dir.resolve(),
             write_record=not args.no_record, replace_record=args.replace_record,
             record_path=record_path, runner=runner,
         )
         where = 'no record written (--no-record)' if args.no_record else (
-            f'record written to {record_path or VERIFICATION_RECORD_PATH}')
+            f'record written to {record_path or VERIFICATION_RECORD_PATH}, '
+            f'holding {", ".join(sorted(record["artifacts"]))}')
+        verified = record['artifacts'][source]
         sys.stdout.write(
             'recovery_bundle: verified the artifact '
-            f'{record["artifact"]["tenant"]}/{record["artifact"]["kind"]}/{record["artifact"]["captured_at"]} '
-            f'with the bundle alone; {where}\n',
+            f'{verified["tenant"]}/{verified["kind"]}/{verified["captured_at"]} with the bundle alone; {where}\n',
         )
     return EXIT_OK
 
