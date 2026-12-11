@@ -23,7 +23,7 @@ from deploy import recovery_bundle
 from deploy.backup import artifact
 from deploy.backup.keyring import Keyring
 from deploy.backup.manifest import BackupManifest
-from deploy.release.release import CONFIG_KEYS, Paths
+from deploy.release.release import CONFIG_KEYS, Paths, load_config
 
 REAL_KDF_ITERATIONS = recovery_bundle.KDF_ITERATIONS
 PASSPHRASE = 'correct horse battery staple'
@@ -36,6 +36,9 @@ SECRETS = {
     'LIWAN_SECRET_KEYS': 'k1:odoo-ring-secret-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,k0:odoo-ring-secret-old-bbbbbbbbbbbbbbbbbbbbbbbb',
     'ADMIN_SECRET_KEYS': 'a1:admin-ring-secret-cccccccccccccccccccccccccccccc',
     'PAYMENT_TOKEN_KEYS': 'p1:payment-ring-secret-dddddddddddddddddddddddddd',
+    'AI_KEY_ENCRYPTION_KEYS': 'i1:ai-key-ring-secret-hhhhhhhhhhhhhhhhhhhhhhhhhhhhhh',
+    'AI_TOKEN_KEY': 'ai-token-key-iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii',
+    'oci_naming_key': 'naming-key-jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj',
     'control-db-password': 'bootstrap-password-eeeeeeeeeeeeeeeeeeeeeeee',
     'control-db-owner-password': 'owner-password-ffffffffffffffffffffffffff',
     'control-db-app-password': 'app-password-gggggggggggggggggggggggggggg',
@@ -56,6 +59,16 @@ class BundleCase(unittest.TestCase):
         self.record.parent.mkdir()
         self.output = self.root / 'out' / 'bundle.enc'
         self.output.parent.mkdir()
+        # The bundle's own key material goes to a test-private "memory" directory, so a concurrent run cannot disturb us.
+        self.memory = self.root / 'memory'
+        self.memory.mkdir()
+        memory_patcher = mock.patch.object(recovery_bundle, 'MEMORY_BACKED_DIRECTORY', self.memory)
+        memory_patcher.start()
+        self.addCleanup(memory_patcher.stop)
+        self.work_dir = self.root / 'work-dir'
+        self.work_dir.mkdir(mode=0o700)
+        self.tenant_backup_env = self.root / 'etc-liwan' / 'tenant-backup.env'
+        self.effect_env = self.root / 'etc-liwan' / 'effect.env'
         self.build_host()
 
     # --- fixture host ------------------------------------------------------------------------------------
@@ -76,6 +89,8 @@ class BundleCase(unittest.TestCase):
         self.private_dir = host / 'private'
         for name in recovery_bundle.PASSWORD_FILES:
             self.private_file(self.private_dir / name, SECRETS[name] + '\n')
+        self.storage_dir = host / 'tenant-storage'
+        self.private_file(self.storage_dir / 'oci_naming_key', SECRETS['oci_naming_key'] + '\n')
         self.proof_key = self.private_file(host / 'proof' / 'release-proof.key', PEM)
         self.control_env = host / 'control.env'
         self.shared_env = host / 'shared.env'
@@ -87,6 +102,9 @@ class BundleCase(unittest.TestCase):
         shared_values = {
             'LIWAN_SECRET_KEYS': SECRETS['LIWAN_SECRET_KEYS'], 'LIWAN_SECRET_KEY_ID': 'k1',
             'LIWAN_CONTROL_ENV_FILE': str(self.control_env), 'LIWAN_CONTROL_PRIVATE_DIR': str(self.private_dir),
+            'LIWAN_TENANT_STORAGE_FILES_DIR': str(self.storage_dir),
+            'AI_KEY_ENCRYPTION_KEYS': SECRETS['AI_KEY_ENCRYPTION_KEYS'], 'AI_KEY_ENCRYPTION_KEY_ID': 'i1',
+            'AI_TOKEN_KEY': SECRETS['AI_TOKEN_KEY'],
             **(shared or {}),
         }
         control_values = {
@@ -120,6 +138,7 @@ class BundleCase(unittest.TestCase):
             code = recovery_bundle.main(
                 [*argv, '--passphrase-fd', str(self.passphrase_fd(passphrase))],
                 paths=self.paths, record_path=self.record, runner=runner,
+                ring_env_files=[self.tenant_backup_env, self.effect_env],
             )
         return code, out.getvalue(), err.getvalue()
 
@@ -127,9 +146,10 @@ class BundleCase(unittest.TestCase):
         return self.run_command(['export', '--environment', 'production', '--output', str(self.output)], passphrase)
 
     def verify(self, artifact_dir: Path, bundle: Path | None = None, passphrase: str = PASSPHRASE,
-               runner=subprocess.run) -> tuple[int, str, str]:
+               runner=subprocess.run, extra: list[str] | None = None) -> tuple[int, str, str]:
         return self.run_command(
-            ['verify', '--bundle', str(bundle or self.output), '--artifact', str(artifact_dir)], passphrase, runner,
+            ['verify', '--bundle', str(bundle or self.output), '--artifact', str(artifact_dir),
+             '--work-dir', str(self.work_dir), *(extra or [])], passphrase, runner,
         )
 
     def exported(self) -> None:
@@ -138,7 +158,7 @@ class BundleCase(unittest.TestCase):
 
     # --- fixture artifact --------------------------------------------------------------------------------
 
-    def make_artifact(self, key_id: str = 'k1', name: str = 'fetched') -> Path:
+    def make_artifact(self, key_id: str = 'k1', name: str = 'fetched', ring_dir: Path | None = None) -> Path:
         """One real encrypted artifact (the same files a fetch leaves), sealed with the named backup key."""
         work = self.root / f'work-{name}'
         snapshot = work / 'snapshot'
@@ -155,7 +175,7 @@ class BundleCase(unittest.TestCase):
         plaintext_sha256 = artifact.archive_snapshot(snapshot, archive)
         directory = self.root / name
         directory.mkdir()
-        ring = Keyring(self.ring_dir, key_id)
+        ring = Keyring(ring_dir or self.ring_dir, key_id)
         ciphertext = directory / artifact.ARTIFACT_CIPHERTEXT_NAME
         ciphertext_sha256 = artifact.encrypt_file(archive, ciphertext, key_file=ring.current_file())
         manifest = BackupManifest(
@@ -189,7 +209,14 @@ class TestExport(BundleCase):
     def test_the_bundle_holds_every_named_item_and_the_whole_backup_ring(self):
         self.exported()
         payload = recovery_bundle.open_bundle(self.output, PASSPHRASE.encode())
-        self.assertEqual(payload['backup_keyring'], {'current_id': 'k1', 'keys': BACKUP_KEYS})
+        self.assertEqual(payload['backup_keyring'], {
+            'current_id': 'k1', 'keys': BACKUP_KEYS,
+            'sources': [{'name': 'release-config', 'current_id': 'k1', 'key_ids': ['k1', 'k2']}],
+        })
+        self.assertEqual(payload['environment'], 'production')
+        self.assertEqual(payload['items']['AI_KEY_ENCRYPTION_KEYS'], SECRETS['AI_KEY_ENCRYPTION_KEYS'])
+        self.assertEqual(payload['items']['AI_TOKEN_KEY'], SECRETS['AI_TOKEN_KEY'])
+        self.assertEqual(payload['items']['oci_naming_key'], SECRETS['oci_naming_key'])
         self.assertEqual(set(payload['items']), set(recovery_bundle.ITEM_NAMES))
         self.assertEqual(payload['items']['LIWAN_SECRET_KEYS'], SECRETS['LIWAN_SECRET_KEYS'])
         self.assertEqual(payload['items']['control-db-owner-password'], SECRETS['control-db-owner-password'])
@@ -206,6 +233,12 @@ class TestExport(BundleCase):
             'control-db-owner-password': lambda: (self.private_dir / 'control-db-owner-password').unlink(),
             'control-db-app-password': lambda: self.private_file(self.private_dir / 'control-db-app-password', '\n'),
             'control-db-password': lambda: (self.private_dir / 'control-db-password').unlink(),
+            'AI_KEY_ENCRYPTION_KEYS': lambda: self.write_env_files(shared={'AI_KEY_ENCRYPTION_KEYS': None}),
+            'AI_KEY_ENCRYPTION_KEY_ID': lambda: self.write_env_files(shared={'AI_KEY_ENCRYPTION_KEY_ID': None}),
+            'AI_TOKEN_KEY': lambda: self.write_env_files(shared={'AI_TOKEN_KEY': None}),
+            'oci_naming_key': lambda: (self.storage_dir / 'oci_naming_key').unlink(),
+            'LIWAN_TENANT_STORAGE_FILES_DIR': lambda: self.write_env_files(
+                shared={'LIWAN_TENANT_STORAGE_FILES_DIR': None}),
             'LIWAN_RELEASE_PROOF_KEY_FILE': lambda: self.write_env_files(release={'LIWAN_RELEASE_PROOF_KEY_FILE': None}),
             'LIWAN_BACKUP_KEYRING_DIR': lambda: self.write_env_files(release={'LIWAN_BACKUP_KEYRING_DIR': None}),
             'LIWAN_BACKUP_KEY_ID': lambda: self.write_env_files(release={'LIWAN_BACKUP_KEY_ID': None}),
@@ -229,6 +262,8 @@ class TestExport(BundleCase):
                 control={'ADMIN_SECRET_KEYS': 'a1:REPLACE_WITH_GENERATED_ADMIN_KEY_aaaaaaaaaaaaaaaa'}),
             'control-db-password': lambda: self.private_file(
                 self.private_dir / 'control-db-password', 'change-me\n'),
+            'oci_naming_key': lambda: self.private_file(self.storage_dir / 'oci_naming_key', 'REPLACE_WITH_NAMING\n'),
+            'AI_TOKEN_KEY': lambda: self.write_env_files(shared={'AI_TOKEN_KEY': 'REPLACE_WITH_GENERATED_AI_TOKEN_KEY'}),
             recovery_bundle.PROOF_KEY_ITEM: lambda: self.private_file(self.proof_key, PEM + 'REPLACE_WITH_KEY\n'),
         }
         for name, break_it in placeholders.items():
@@ -406,8 +441,10 @@ class TestVerify(BundleCase):
         })
         self.assertEqual(record['key_ids'], {
             'backup_current': 'k1', 'backup': ['k1', 'k2'], 'LIWAN_SECRET_KEYS': ['k1', 'k0'],
-            'ADMIN_SECRET_KEYS': ['a1'], 'PAYMENT_TOKEN_KEYS': ['p1'],
+            'ADMIN_SECRET_KEYS': ['a1'], 'PAYMENT_TOKEN_KEYS': ['p1'], 'AI_KEY_ENCRYPTION_KEYS': ['i1'],
         })
+        self.assertEqual(record['environment'], 'production')
+        self.assertEqual(record['backup_sources'], [{'name': 'release-config', 'current_id': 'k1', 'key_ids': ['k1', 'k2']}])
         self.assertEqual(record['contract'], recovery_bundle.RECORD_CONTRACT)
         self.assertTrue(record['bundle_created_at'].endswith('Z'))
         self.assert_no_secret(text, out, err)
@@ -458,17 +495,280 @@ class TestVerify(BundleCase):
         self.assertEqual(code, 2)
         self.assertIn('record directory does not exist', err)
 
-    def test_the_scratch_directory_leaves_no_plaintext_behind(self):
+    def test_the_scratch_and_the_work_directory_are_empty_afterwards(self):
+        self.exported()
+        self.assertEqual(self.verify(self.make_artifact())[0], 0)
+        self.assertEqual(list(self.memory.iterdir()), [])
+        self.assertEqual(list(self.work_dir.iterdir()), [])
+
+
+class TestBackupKeyringSources(BundleCase):
+    """Tenant and console backups may seal with a keyring other than the release config's."""
+
+    def second_ring(self, files: dict[str, str]) -> Path:
+        directory = self.root / 'host' / 'tenant-backup-keys'
+        directory.mkdir(parents=True)
+        directory.chmod(0o700)
+        for key_id, line in files.items():
+            self.private_file(directory / key_id, line + '\n')
+        return directory
+
+    def name_ring(self, env_file: Path, directory: Path, current_id: str) -> None:
+        self.private_file(env_file, f'LIWAN_BACKUP_KEYRING_DIR={directory}\nLIWAN_BACKUP_KEY_ID={current_id}\n')
+
+    def test_a_ring_in_the_tenant_backup_env_joins_the_bundle_and_opens_its_artifact(self):
+        other = self.second_ring({'k5': 'backup-key-five-0123456789abcdef012'})
+        self.name_ring(self.tenant_backup_env, other, 'k5')
+        self.exported()
+        payload = recovery_bundle.open_bundle(self.output, PASSPHRASE.encode())
+        self.assertEqual(sorted(payload['backup_keyring']['keys']), ['k1', 'k2', 'k5'])
+        self.assertEqual(payload['backup_keyring']['current_id'], 'k1')
+        self.assertEqual(
+            payload['backup_keyring']['sources'],
+            [{'name': 'release-config', 'current_id': 'k1', 'key_ids': ['k1', 'k2']},
+             {'name': 'tenant-backup.env', 'current_id': 'k5', 'key_ids': ['k5']}],
+        )
+        fetched = self.make_artifact(key_id='k5', ring_dir=other)
+        shutil.rmtree(self.root / 'host')
+        code, _, err = self.verify(fetched)
+        self.assertEqual((code, err), (0, ''))
+        record = json.loads(self.record.read_text())
+        self.assertEqual(record['key_ids']['backup'], ['k1', 'k2', 'k5'])
+        self.assertEqual([source['name'] for source in record['backup_sources']],
+                         ['release-config', 'tenant-backup.env'])
+
+    def test_the_effect_env_ring_is_read_and_a_file_that_names_none_is_skipped(self):
+        other = self.second_ring({'k7': 'backup-key-seven-0123456789abcdef01'})
+        self.name_ring(self.effect_env, other, 'k7')
+        self.private_file(self.tenant_backup_env, 'LIWAN_BACKUP_S3_REGION=me-jeddah-1\n')
+        self.exported()
+        payload = recovery_bundle.open_bundle(self.output, PASSPHRASE.encode())
+        self.assertEqual([source['name'] for source in payload['backup_keyring']['sources']],
+                         ['release-config', 'effect.env'])
+
+    def test_a_key_id_with_different_content_in_two_rings_is_refused_without_the_content(self):
+        other = self.second_ring({'k1': 'a-different-key-one-0123456789abcd'})
+        self.name_ring(self.tenant_backup_env, other, 'k1')
+        code, out, err = self.export()
+        self.assertEqual(code, 2)
+        self.assertIn("backup key 'k1' has different content in release-config and in tenant-backup.env", err)
+        self.assertFalse(self.output.exists())
+        self.assert_no_secret(out, err)
+        self.assertNotIn('a-different-key-one', err)
+
+    def test_the_same_key_in_two_rings_is_one_key(self):
+        other = self.second_ring({'k1': BACKUP_KEYS['k1']})
+        self.name_ring(self.effect_env, other, 'k1')
+        self.exported()
+        payload = recovery_bundle.open_bundle(self.output, PASSPHRASE.encode())
+        self.assertEqual(payload['backup_keyring']['keys'], BACKUP_KEYS)
+
+    def test_a_ring_file_that_names_a_bad_ring_is_refused(self):
+        other = self.second_ring({'k5': 'backup-key-five-0123456789abcdef012'})
+        other.chmod(0o755)
+        self.name_ring(self.tenant_backup_env, other, 'k5')
+        code, _, err = self.export()
+        self.assertEqual(code, 2)
+        self.assertIn('mode 0700', err)
+
+
+class TestVerifyOptions(BundleCase):
+    def spy(self):
+        calls: list[list[str]] = []
+
+        def runner(argv, **kwargs):
+            calls.append(list(argv))
+            return subprocess.run(argv, **kwargs)
+
+        return calls, runner
+
+    def test_the_artifact_is_unpacked_in_the_work_dir_and_never_in_memory(self):
+        self.exported()
+        calls, runner = self.spy()
+        self.assertEqual(self.verify(self.make_artifact(), runner=runner)[0], 0)
+        outputs = [Path(argv[argv.index('-out') + 1]) for argv in calls if '-d' in argv]
+        archive = [path for path in outputs if path.name == artifact.ARTIFACT_NAME]
+        self.assertEqual(len(archive), 1)
+        self.assertIn(self.work_dir, archive[0].parents)
+        for path in outputs:
+            if path not in archive:
+                self.assertEqual(path.parent.parent, self.memory)
+
+    def test_a_missing_work_dir_option_is_a_usage_error(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            recovery_bundle.main(['verify', '--bundle', str(self.output), '--artifact', str(self.root)])
+
+    def test_the_work_dir_must_exist_be_owner_only_and_be_empty(self):
         self.exported()
         fetched = self.make_artifact()
-        parents = [Path(tempfile.gettempdir()), recovery_bundle.MEMORY_BACKED_DIRECTORY]
+        self.work_dir.chmod(0o755)
+        code, _, err = self.verify(fetched)
+        self.assertEqual(code, 2)
+        self.assertIn('mode 0700', err)
+        self.work_dir.chmod(0o700)
+        (self.work_dir / 'leftover').write_text('x')
+        code, _, err = self.verify(fetched)
+        self.assertEqual(code, 2)
+        self.assertIn('must be empty', err)
+        self.assertEqual((self.work_dir / 'leftover').read_text(), 'x')
+        (self.work_dir / 'leftover').unlink()
+        self.work_dir.rmdir()
+        code, _, err = self.verify(fetched)
+        self.assertEqual(code, 2)
+        self.assertIn('existing directory', err)
+        self.assertFalse(self.record.exists())
 
-        def scratch_names() -> set[str]:
-            return {path.name for parent in parents if parent.is_dir() for path in parent.glob('liwan-recovery-*')}
+    def test_no_record_writes_nothing_and_needs_no_record_directory(self):
+        self.exported()
+        fetched = self.make_artifact()
+        shutil.rmtree(self.record.parent)
+        code, out, err = self.verify(fetched, extra=['--no-record'])
+        self.assertEqual((code, err), (0, ''))
+        self.assertIn('no record written', out)
+        self.assertFalse(self.record.parent.exists())
 
-        before = scratch_names()
-        self.assertEqual(self.verify(fetched)[0], 0)
-        self.assertEqual(scratch_names(), before)
+    def test_no_record_and_replace_record_exclude_each_other(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            recovery_bundle.main(['verify', '--bundle', 'b', '--artifact', 'a', '--work-dir', 'w',
+                                  '--no-record', '--replace-record'])
+
+    def export_at(self, created: datetime, name: str) -> Path:
+        output = self.root / 'out' / name
+        recovery_bundle.export_bundle(
+            load_config(self.paths, 'production'), 'production', output, PASSPHRASE.encode(),
+            ring_env_files=[], now=created,
+        )
+        return output
+
+    def test_an_older_bundle_never_silently_replaces_a_newer_record(self):
+        older = self.export_at(datetime(2026, 12, 1, tzinfo=timezone.utc), 'older.enc')
+        newer = self.export_at(datetime(2026, 12, 10, tzinfo=timezone.utc), 'newer.enc')
+        fetched = self.make_artifact()
+        self.assertEqual(self.verify(fetched, bundle=newer)[0], 0)
+        before = self.record.read_text()
+        code, _, err = self.verify(fetched, bundle=older)
+        self.assertEqual(code, 2)
+        self.assertIn('comes from a newer bundle', err)
+        self.assertIn('--replace-record', err)
+        self.assertEqual(self.record.read_text(), before)
+        self.assertEqual(self.verify(fetched, bundle=newer)[0], 0)
+        self.assertEqual(self.verify(fetched, bundle=older, extra=['--replace-record'])[0], 0)
+        self.assertEqual(json.loads(self.record.read_text())['bundle_created_at'], '2026-12-01T00:00:00Z')
+
+    def test_an_unreadable_existing_record_needs_replace_record(self):
+        self.exported()
+        fetched = self.make_artifact()
+        self.record.write_text('not json')
+        code, _, err = self.verify(fetched)
+        self.assertEqual(code, 2)
+        self.assertIn('--replace-record', err)
+        self.assertEqual(self.verify(fetched, extra=['--replace-record'])[0], 0)
+        self.assertEqual(json.loads(self.record.read_text())['environment'], 'production')
+
+
+class TestRecordFingerprints(BundleCase):
+    def test_every_item_and_backup_key_has_a_short_fingerprint_and_no_value_appears(self):
+        self.exported()
+        self.assertEqual(self.verify(self.make_artifact())[0], 0)
+        record = json.loads(self.record.read_text())
+        expected = {*recovery_bundle.ITEM_NAMES, *(f'backup-key:{key_id}' for key_id in BACKUP_KEYS)}
+        self.assertEqual(set(record['fingerprints']), expected)
+        for value in record['fingerprints'].values():
+            self.assertRegex(value, r'^[0-9a-f]{%d}$' % recovery_bundle.FINGERPRINT_HEX_CHARS)
+        self.assertEqual(record['environment'], 'production')
+        self.assert_no_secret(self.record.read_text())
+
+    def test_the_host_check_can_compare_a_stale_bundle_with_the_current_values(self):
+        self.exported()
+        self.assertEqual(self.verify(self.make_artifact())[0], 0)
+        recorded = json.loads(self.record.read_text())['fingerprints']
+        config = load_config(self.paths, 'production')
+
+        def host_now() -> dict[str, str]:
+            return recovery_bundle.fingerprints(
+                recovery_bundle.collect(config, 'production', ring_env_files=[]),
+            )
+
+        self.assertEqual(host_now(), recorded)
+        self.write_env_files(control={'ADMIN_SECRET_KEYS': 'a1:rotated-admin-ring-secret-kkkkkkkkkkkkkkkkkkkk'})
+        changed = {name for name, value in host_now().items() if recorded[name] != value}
+        self.assertEqual(changed, {'ADMIN_SECRET_KEYS'})
+
+
+class TestFailuresAreOneLine(BundleCase):
+    def assert_refused_cleanly(self, result: tuple[int, str, str], message: str) -> None:
+        code, out, err = result
+        self.assertEqual(code, 2)
+        self.assertEqual(out, '')
+        self.assertIn(message, err)
+        self.assertEqual(len(err.strip().splitlines()), 1)
+        self.assertNotIn('Traceback', err)
+
+    def test_a_record_that_cannot_be_written_is_a_refusal(self):
+        self.exported()
+        fetched = self.make_artifact()
+        with mock.patch.object(recovery_bundle.common, 'write_json', side_effect=PermissionError(13, 'Permission denied')):
+            self.assert_refused_cleanly(self.verify(fetched), 'the verification record cannot be written')
+
+    def test_a_volume_that_cannot_link_gets_an_exclusive_copy(self):
+        with mock.patch.object(recovery_bundle.os, 'link', side_effect=PermissionError(1, 'Operation not permitted')):
+            self.exported()
+        self.assertEqual(stat.S_IMODE(self.output.stat().st_mode), 0o600)
+        self.assertEqual(recovery_bundle.open_bundle(self.output, PASSPHRASE.encode())['environment'], 'production')
+        self.assertEqual([path.name for path in self.output.parent.iterdir()], ['bundle.enc'])
+
+    def test_an_output_that_appears_during_the_write_is_never_overwritten(self):
+        self.output.write_bytes(b'precious')
+
+        def appears(source, target):
+            raise FileExistsError(17, 'File exists')
+
+        with mock.patch.object(recovery_bundle, '_require_new_output', side_effect=lambda path: path), \
+                mock.patch.object(recovery_bundle.os, 'link', side_effect=appears):
+            result = self.export()
+        self.assert_refused_cleanly(result, 'refusing to overwrite')
+        self.assertEqual(self.output.read_bytes(), b'precious')
+
+    def test_an_output_directory_that_cannot_be_written_is_a_refusal(self):
+        with mock.patch.object(recovery_bundle.tempfile, 'mkstemp', side_effect=PermissionError(13, 'Permission denied')):
+            self.assert_refused_cleanly(self.export(), 'the output cannot be written')
+        self.assertFalse(self.output.exists())
+
+    def test_a_closed_passphrase_descriptor_is_a_refusal(self):
+        read_end, write_end = os.pipe()
+        os.close(read_end)
+        os.close(write_end)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = recovery_bundle.main(
+                ['export', '--environment', 'production', '--output', str(self.output), '--passphrase-fd', str(read_end)],
+                paths=self.paths, ring_env_files=[],
+            )
+        self.assertEqual(code, 2)
+        self.assertIn('cannot be read from file descriptor', err.getvalue())
+        self.assertNotIn('Traceback', err.getvalue())
+
+    def test_end_of_input_at_the_prompt_is_a_refusal(self):
+        err = io.StringIO()
+        with mock.patch.object(recovery_bundle.getpass, 'getpass', side_effect=EOFError), \
+                contextlib.redirect_stderr(err):
+            code = recovery_bundle.main(
+                ['export', '--environment', 'production', '--output', str(self.output)],
+                paths=self.paths, ring_env_files=[],
+            )
+        self.assertEqual(code, 2)
+        self.assertIn('no passphrase was entered', err.getvalue())
+
+    def test_an_env_file_of_tens_of_kilobytes_is_read_and_a_huge_one_is_refused(self):
+        padding = ''.join(f'# padding line {number} {"x" * 60}\n' for number in range(600))
+        self.assertGreater(len(padding), 40 * 1024)
+        self.shared_env.write_text(self.shared_env.read_text() + padding)
+        self.exported()
+        self.output.unlink()
+        self.shared_env.write_text(self.shared_env.read_text() + padding * 3)
+        code, _, err = self.export()
+        self.assertEqual(code, 2)
+        self.assertIn('is larger than', err)
 
 
 class TestNoSecretOutput(BundleCase):
