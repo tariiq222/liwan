@@ -183,7 +183,7 @@
       "title": "ZATCA",
       "short": "ZATCA",
       "state": "Submission status",
-      "sandbox": "Sandbox environment",
+      "testDocument": "Test environment document",
       "mode": "Submission type",
       "modes": {
         "clearance": "Clearance (B2B)",

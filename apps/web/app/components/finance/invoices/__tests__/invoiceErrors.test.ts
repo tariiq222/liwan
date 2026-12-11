@@ -22,7 +22,7 @@ describe('API error codes', () => {
   })
 
   it('reads the submission a failed ZATCA call carries', () => {
-    const submission = { state: 'rejected', mode: 'clearance', errors: [{ code: 'BR-1', message: 'bad' }], warnings: [], qr_present: false, retry_count: 0, last_attempt_at: null, next_retry_at: null }
+    const submission = { state: 'rejected', mode: 'clearance', errors: [{ code: 'BR-1', message: 'bad' }], warnings: [], qr_present: false, retry_count: 0, last_attempt_at: null, next_retry_at: null, environment: 'sandbox' }
     expect(zatcaSubmissionFromDetails({ submission })?.errors[0]?.code).toBe('BR-1')
     expect(zatcaSubmissionFromDetails({ submission: { state: 'weird' } })).toBeNull()
     expect(zatcaSubmissionFromDetails(undefined)).toBeNull()

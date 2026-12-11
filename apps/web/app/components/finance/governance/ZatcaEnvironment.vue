@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import type { FinanceZatcaStatus } from '@liwan/contracts'
 import { useSetZatcaMode } from '@/composables/finance/useFinanceZatca'
-import { confirmationName, modeErrorLink, modeRequest, nextModes } from './zatcaModeSwitch'
+import { confirmationName, modeErrorLink, modeRequest, nextModes, staleTestDocuments } from './zatcaModeSwitch'
 import { zatcaErrorMessage } from './zatcaOnboarding'
 
 // The ZATCA environment of the company and, for a user who may change it, the one-way switch: choose a later environment,
-// type its exact name, and for production accept the responsibility split before the inline confirmation.
-const props = defineProps<{ mode: FinanceZatcaStatus['api_mode'] }>()
+// type its exact name, acknowledge the test documents when a test environment accepted any, and for production accept the
+// responsibility split before the inline confirmation.
+const props = defineProps<{ mode: FinanceZatcaStatus['api_mode']; testDocuments: number }>()
 const { t } = useI18n()
 const { can } = useAccess()
 const hydrated = useHydrated()
@@ -17,13 +18,24 @@ const open = ref(false)
 const target = ref<FinanceZatcaStatus['api_mode'] | null>(null)
 const confirmation = ref('')
 const acknowledged = ref(false)
+const testDocumentsCount = ref(props.testDocuments)
+const testDocumentsAcknowledged = ref(false)
 const confirming = ref(false)
 const failure = ref<unknown>(null)
 const { mutateAsync: switchMode, isPending } = useSetZatcaMode()
 
 const targetItems = computed(() => targets.value.map(value => ({ value, label: t(`financeGovernance.zatca.environment.modes.${value}`) })))
-const request = computed(() => target.value ? modeRequest(target.value, confirmation.value, acknowledged.value) : null)
+const request = computed(() => target.value
+  ? modeRequest(target.value, confirmation.value, acknowledged.value, { count: testDocumentsCount.value, acknowledged: testDocumentsAcknowledged.value })
+  : null)
 const link = computed(() => modeErrorLink(failure.value))
+
+// The count on the page follows the server; an acknowledgement belongs to the count the user saw.
+watch(() => props.testDocuments, count => setTestDocuments(count))
+function setTestDocuments(count: number) {
+  if (count !== testDocumentsCount.value) testDocumentsAcknowledged.value = false
+  testDocumentsCount.value = count
+}
 
 function start() {
   failure.value = null
@@ -35,11 +47,13 @@ function close() {
   confirming.value = false
   confirmation.value = ''
   acknowledged.value = false
+  testDocumentsAcknowledged.value = false
 }
 function pick(value: FinanceZatcaStatus['api_mode'] | null) {
   target.value = value
   confirmation.value = ''
   acknowledged.value = false
+  testDocumentsAcknowledged.value = false
 }
 function review() {
   if (hydrated.value && request.value) confirming.value = true
@@ -53,6 +67,8 @@ async function submit() {
   } catch (cause) {
     failure.value = cause
     confirming.value = false
+    const fresh = staleTestDocuments(cause)
+    if (fresh !== null) setTestDocuments(fresh)
   }
 }
 </script>
@@ -74,6 +90,10 @@ async function submit() {
         <p><span class="font-medium">{{ t('financeGovernance.zatca.environment.responsibility.customerTitle') }}</span> {{ t('financeGovernance.zatca.environment.responsibility.customer') }}</p>
         <p><span class="font-medium">{{ t('financeGovernance.zatca.environment.responsibility.providerTitle') }}</span> {{ t('financeGovernance.zatca.environment.responsibility.provider') }}</p>
         <UCheckbox v-model="acknowledged" :label="t('financeGovernance.zatca.environment.responsibility.acknowledge')" :disabled="!hydrated || isPending || confirming" data-testid="finance-zatca-acknowledge" />
+      </div>
+      <div v-if="testDocumentsCount > 0" class="grid gap-2 rounded-inner border border-default p-3 text-sm" data-testid="finance-zatca-test-documents">
+        <p data-testid="finance-zatca-test-documents-count">{{ t('financeGovernance.zatca.environment.testDocuments.count', { count: testDocumentsCount }, testDocumentsCount) }}</p>
+        <UCheckbox v-model="testDocumentsAcknowledged" :label="t('financeGovernance.zatca.environment.testDocuments.acknowledge', { count: testDocumentsCount }, testDocumentsCount)" :disabled="!hydrated || isPending || confirming" data-testid="finance-zatca-test-documents-acknowledge" />
       </div>
       <UAlert v-if="failure" color="error" variant="subtle" :title="zatcaErrorMessage(failure, t)" data-testid="finance-zatca-mode-error">
         <template v-if="link" #description>

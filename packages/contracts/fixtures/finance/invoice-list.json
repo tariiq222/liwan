@@ -24,7 +24,8 @@
         "id": 4,
         "name": "Net 30"
       },
-      "state": "draft"
+      "state": "draft",
+      "zatca_environment": null
     },
     {
       "amount_residual": 1150.0,
@@ -47,7 +48,8 @@
       },
       "payment_state": "not_paid",
       "payment_term": null,
-      "state": "posted"
+      "state": "posted",
+      "zatca_environment": null
     }
   ],
   "total": 2

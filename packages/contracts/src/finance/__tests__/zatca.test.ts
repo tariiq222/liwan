@@ -3,6 +3,7 @@ import {
   FinanceZatcaBacklogSchema,
   FinanceZatcaErrorCodeSchema,
   FinanceZatcaModeInputSchema,
+  FinanceZatcaModeResultSchema,
   FinanceZatcaOnboardInputSchema,
   FinanceZatcaReadinessSchema,
   FinanceZatcaStatusSchema,
@@ -18,6 +19,7 @@ const SUBMISSION = {
   retry_count: 0,
   last_attempt_at: null,
   next_retry_at: null,
+  environment: 'sandbox',
 }
 
 const BACKLOG = { to_send: 3, retry: 1, rejected: 2, blocked: 0 }
@@ -28,6 +30,7 @@ const STATUS = {
   onboarded: true,
   backlog: BACKLOG,
   overdue_reporting: 2,
+  test_documents: 4,
 }
 
 describe('finance ZATCA contracts', () => {
@@ -47,7 +50,7 @@ describe('finance ZATCA contracts', () => {
       expect(FinanceZatcaStatusSchema.parse(status)).toEqual(status)
     }
     expect(() => FinanceZatcaStatusSchema.parse({ ...STATUS, onboarding_available: true })).toThrow()
-    const { backlog: _backlog, overdue_reporting: _overdue, ...readiness } = STATUS
+    const { backlog: _backlog, overdue_reporting: _overdue, test_documents: _test, ...readiness } = STATUS
     expect(FinanceZatcaReadinessSchema.parse(readiness)).toEqual(readiness)
   })
 
@@ -66,7 +69,7 @@ describe('finance ZATCA contracts', () => {
       const local = { ...SUBMISSION, state, errors: [{ code: null, message: 'local' }] }
       expect(FinanceZatcaSubmissionSchema.parse(local)).toEqual(local)
     }
-    const none = { state: 'not_applicable', mode: null, errors: [], warnings: [], qr_present: false, retry_count: 0, last_attempt_at: null, next_retry_at: null }
+    const none = { state: 'not_applicable', mode: null, errors: [], warnings: [], qr_present: false, retry_count: 0, last_attempt_at: null, next_retry_at: null, environment: null }
     expect(FinanceZatcaSubmissionSchema.parse(none)).toEqual(none)
   })
 
@@ -109,9 +112,42 @@ describe('finance ZATCA contracts', () => {
     expect(FinanceZatcaModeInputSchema.safeParse({ mode: 'sandbox', confirmation: 'SANDBOX', acknowledge_responsibility: true }).success).toBe(true)
   })
 
+  it('carries the environment of a document and refuses an unknown one or none', () => {
+    for (const environment of ['sandbox', 'preprod', 'prod', null]) {
+      expect(FinanceZatcaSubmissionSchema.parse({ ...SUBMISSION, environment }).environment).toBe(environment)
+    }
+    expect(() => FinanceZatcaSubmissionSchema.parse({ ...SUBMISSION, environment: 'simulation' })).toThrow()
+    const { environment: _environment, ...without } = SUBMISSION
+    expect(() => FinanceZatcaSubmissionSchema.parse(without)).toThrow()
+  })
+
+  it('counts the test documents in the status and refuses a missing or negative count', () => {
+    expect(FinanceZatcaStatusSchema.parse(STATUS).test_documents).toBe(4)
+    const { test_documents: _count, ...without } = STATUS
+    expect(() => FinanceZatcaStatusSchema.parse(without)).toThrow()
+    expect(() => FinanceZatcaStatusSchema.parse({ ...STATUS, test_documents: -1 })).toThrow()
+  })
+
+  it('accepts the test-document acknowledgement with the count the user saw, and nothing looser', () => {
+    const base = { mode: 'preprod', confirmation: 'SIMULATION' }
+    const input = { ...base, acknowledge_test_documents: true, test_documents: 4 }
+    expect(FinanceZatcaModeInputSchema.parse(input)).toEqual(input)
+    expect(FinanceZatcaModeInputSchema.parse({ ...base, test_documents: 0 })).toEqual({ ...base, test_documents: 0 })
+    expect(FinanceZatcaModeInputSchema.safeParse({ ...input, test_documents: -1 }).success).toBe(false)
+    expect(FinanceZatcaModeInputSchema.safeParse({ ...input, test_documents: 1.5 }).success).toBe(false)
+    expect(FinanceZatcaModeInputSchema.safeParse({ ...input, acknowledge_test_documents: 'yes' }).success).toBe(false)
+  })
+
+  it('answers the mode request with the environment, the change and the test documents', () => {
+    const result = { api_mode: 'preprod', changed: true, test_documents: 4 }
+    expect(FinanceZatcaModeResultSchema.parse(result)).toEqual(result)
+    expect(() => FinanceZatcaModeResultSchema.parse({ api_mode: 'preprod', changed: true })).toThrow()
+    expect(() => FinanceZatcaModeResultSchema.parse({ ...result, test_documents: -1 })).toThrow()
+  })
+
   it('names the stable ZATCA error codes', () => {
     expect(FinanceZatcaErrorCodeSchema.options).toContain('zatca_unavailable')
-    expect(FinanceZatcaErrorCodeSchema.options).toEqual(expect.arrayContaining(['zatca_backlog_pending', 'zatca_responsibility_not_acknowledged', 'zatca_certificate_still_valid']))
+    expect(FinanceZatcaErrorCodeSchema.options).toEqual(expect.arrayContaining(['zatca_backlog_pending', 'zatca_responsibility_not_acknowledged', 'zatca_certificate_still_valid', 'zatca_test_documents_not_acknowledged']))
     expect(() => FinanceZatcaErrorCodeSchema.parse('zatca_production_not_released')).toThrow()
     expect(() => FinanceZatcaErrorCodeSchema.parse('zatca_made_up')).toThrow()
   })
