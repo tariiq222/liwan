@@ -2,6 +2,26 @@ import type { Pool } from 'pg'
 import { pricingPolicySchema, type PricingPolicy } from '@liwan/commercial-contracts'
 import { CommercialHttpError } from './lifecycle.js'
 
+/**
+ * The control plane issues no tax invoice yet (its invoices are `official_tax_invoice: false`), so a plan pinned to a
+ * VAT policy would charge VAT with no tax invoice to carry it. While this is false, a `vat_exclusive` policy is
+ * refused for plans (create, edit, publish) and for every sale or renewal that would price one.
+ * Remove this constant, `vatPolicyIssue` and `assertPolicyIssuable` when the tax-invoice path exists.
+ */
+export const CONTROL_PLANE_ISSUES_TAX_INVOICES = false
+
+export const VAT_POLICY_UNSUPPORTED = 'vat_policy_unsupported'
+
+/** The plan issue a pinned policy raises, or null when the policy can be sold. */
+export const vatPolicyIssue = (taxKind: string) =>
+  taxKind === 'vat_exclusive' && !CONTROL_PLANE_ISSUES_TAX_INVOICES ? { code: VAT_POLICY_UNSUPPORTED, field: 'policy_revision_id' } : null
+
+/** Refuses a priced sale or renewal under a policy the control plane cannot invoice. */
+export function assertPolicyIssuable(policy: PricingPolicy) {
+  const issue = vatPolicyIssue(policy.tax.kind)
+  if (issue) throw new CommercialHttpError(issue.code, 422, issue.field, [issue])
+}
+
 export function policyWire(row: Record<string, any>): PricingPolicy {
   return pricingPolicySchema.parse({
     id: row.id, timezone: row.timezone, rounding: row.rounding,

@@ -8,7 +8,7 @@ import { createCustomerTerms } from '../commercial/customer-terms.js'
 import { assertDowngradeFitsUsage, getUsage, recordUsage } from '../commercial/usage.js'
 import { url, setup, client, money, monthly } from './commercial-helpers.js'
 
-const POLICY='6f1c3d8e-0000-4000-8000-000000000001'
+const POLICY='6f1c3d8e-0000-4000-8000-000000000002'
 describe('review-fix service exports',()=>{
   it('exports authorized cancellation',()=>expect(orders).toHaveProperty('cancelOrder'))
   it('exports manual refund consumer',()=>expect(settlements).toHaveProperty('processRefundOutbox'))

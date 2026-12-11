@@ -25,7 +25,7 @@ suite('commercial B1 atomic orders', () => {
   beforeAll(async () => {
     const { version } = await setup(pool)
     await api('POST','/catalog/releases',{catalog_version: version,reason:'B1 acceptance'})
-    const c = await api('POST','/plans',{name:`B1 ${randomUUID()}`,audience:{kind:'public'},term_months:12,currency:'SAR',prices:[{cadence:monthly,amount:money(10000)}],platform_limits: {},included_bundle_revision_ids:[],optional_bundle_revision_ids:[],included_extra_branches:1,extra_branch_prices:[{cadence:monthly,amount:money(5000)}],extra_branches_limit:null,included_users:1,included_storage_mb:0,storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices:[{cadence:monthly,amount:money(0)}],storage_prices:[{cadence:monthly,amount:money(0)}],policy_revision_id:'6f1c3d8e-0000-4000-8000-000000000001',trial_days:0,grace_days:0,auto_suspend:true,auto_renew_allowed:true})
+    const c = await api('POST','/plans',{name:`B1 ${randomUUID()}`,audience:{kind:'public'},term_months:12,currency:'SAR',prices:[{cadence:monthly,amount:money(10000)}],platform_limits: {},included_bundle_revision_ids:[],optional_bundle_revision_ids:[],included_extra_branches:1,extra_branch_prices:[{cadence:monthly,amount:money(5000)}],extra_branches_limit:null,included_users:1,included_storage_mb:0,storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices:[{cadence:monthly,amount:money(0)}],storage_prices:[{cadence:monthly,amount:money(0)}],policy_revision_id:'6f1c3d8e-0000-4000-8000-000000000002',trial_days:0,grace_days:0,auto_suspend:true,auto_renew_allowed:true})
     const v = await api('POST',`/plans/${c.body.id}/validate`,{edit_revision:1,reason:'B1 acceptance'})
     plan = (await api('POST',`/plans/${c.body.id}/publish`,{edit_revision:v.body.edit_revision,reason:'B1 acceptance'})).body
   })
@@ -41,7 +41,7 @@ suite('commercial B1 atomic orders', () => {
       expect((results.find(r => r.status==='rejected') as PromiseRejectedResult).reason).toMatchObject({status:409,code:'revision_conflict'})
       expect((await pool.query('SELECT count(*)::int AS n FROM orders WHERE customer_id=$1',[id])).rows[0].n).toBe(1)
       const view = await getSubscription(pool,id)
-      expect(view).toMatchObject({applied:null,revision:1,pending_order:{due_now:{minor:11500},payment_state:'awaiting_payment'}})
+      expect(view).toMatchObject({applied:null,revision:1,pending_order:{due_now:{minor:10000},payment_state:'awaiting_payment'}})
       expect(view.target?.id).toBe(view.pending_order?.target_revision_id)
     } finally { await other.end() }
   })
@@ -213,7 +213,7 @@ suite('commercial B1 atomic orders', () => {
     const id=await customer(), pathname='/v1/commercial/customer-quotes'
     const input={method:'POST',pathname,search:'',issuer:'commercial-test',actor:7,capabilities:vendor.capabilities,stepUpFresh:true}
     const result=await routesB(pool,{...input,raw:JSON.stringify({...request(),customer_id:id,terms:{base_price:{cadence:monthly,amount:money(2000)}}})},new URL(pathname,'http://localhost'))
-    expect(result).toMatchObject({status:200,data:{preview:true,due_now:{minor:2300}}})
+    expect(result).toMatchObject({status:200,data:{preview:true,due_now:{minor:2000}}})
     const preview=result!.data as any
     expect((await pool.query('SELECT id FROM commercial_quotes WHERE id=$1',[preview.id])).rowCount).toBe(0)
     expect((await pool.query('SELECT id FROM customer_terms_revisions WHERE customer_id=$1',[id])).rowCount).toBe(0)
@@ -227,8 +227,8 @@ suite('commercial B1 atomic orders', () => {
     await createCustomerTerms(pool,{customer_id:id,reason:'Negotiated customer pricing',base_price:{cadence:monthly,amount:money(2000)}},vendor)
     const input={method:'POST',pathname,search:'',issuer:'commercial-test',actor:7,capabilities:vendor.capabilities,stepUpFresh:true}
     const result=await routesB(pool,{...input,raw:JSON.stringify({...request(),customer_id:id,preview:true})},new URL(pathname,'http://localhost'))
-    // Nothing is applied yet, so no terms are in force: the newest saved terms (2300 due) are not the "before".
-    expect(result).toMatchObject({status:200,data:{preview:true,due_now:{minor:11500}}})
+    // Nothing is applied yet, so no terms are in force: the newest saved terms (2000 due) are not the "before".
+    expect(result).toMatchObject({status:200,data:{preview:true,due_now:{minor:10000}}})
     expect((await pool.query('SELECT id FROM commercial_quotes WHERE id=$1',[(result!.data as any).id])).rowCount).toBe(0)
     expect((await pool.query('SELECT id FROM commercial_quotes WHERE customer_id=$1',[id])).rowCount).toBe(0)
     // Once an order applied under those terms, a newer revision is the draft's business: the "before" still prices the applied ones.
@@ -251,7 +251,7 @@ suite('commercial B1 atomic orders', () => {
     const a=await customer(),b=await customer()
     const terms=await createCustomerTerms(pool,{customer_id:a,reason:'Negotiated customer pricing',base_price:{cadence:monthly,amount:money(2000)}},vendor)
     const qa=await createQuoteForCustomer(pool,{customer_id:a,request:request()}), qb=await createQuoteForCustomer(pool,{customer_id:b,request:request()})
-    expect(qa.due_now.minor).toBe(2300); expect(qb.due_now.minor).toBe(11500)
+    expect(qa.due_now.minor).toBe(2000); expect(qb.due_now.minor).toBe(10000)
     await expect(createQuoteForCustomer(pool,{customer_id:b,request:{...request(),terms_revision_id:terms.id}})).rejects.toMatchObject({status:404})
     await expect(pool.query("UPDATE customer_terms_revisions SET reason='Changed' WHERE id=$1",[terms.id])).rejects.toThrow('immutable')
   })

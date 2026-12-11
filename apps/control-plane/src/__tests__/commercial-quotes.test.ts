@@ -3,7 +3,8 @@ import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
 import { url, setup, client, money, monthly } from './commercial-helpers.js'
 
-const POLICY = '6f1c3d8e-0000-4000-8000-000000000001'
+const VAT_POLICY = '6f1c3d8e-0000-4000-8000-000000000001'
+const NONE_POLICY = '6f1c3d8e-0000-4000-8000-000000000002'
 const suite = url ? describe : describe.skip
 suite('commercial quotes', () => {
   const pool = new Pool({ connectionString: url, max: 5 })
@@ -13,7 +14,7 @@ suite('commercial quotes', () => {
   const plan0 = (over: any = {}) => ({ name: `P ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR',
     prices: [{ cadence: monthly, amount: money(0) }], platform_limits: {}, included_bundle_revision_ids: [], optional_bundle_revision_ids: [],
     included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(50000) }], extra_branches_limit: null,
-    included_users: 3, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(0) }], storage_prices: [{ cadence: monthly, amount: money(0) }], policy_revision_id: POLICY,
+    included_users: 3, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(0) }], storage_prices: [{ cadence: monthly, amount: money(0) }], policy_revision_id: NONE_POLICY,
     trial_days: 0, grace_days: 0, auto_suspend: true, auto_renew_allowed: true, ...over })
   async function publishPlan(over: any = {}) {
     const c = await api('POST', '/plans', plan0(over))
@@ -30,14 +31,14 @@ suite('commercial quotes', () => {
 
   it('lists the approved pricing policy', async () => {
     const r = await api('GET', '/policies')
-    expect(r.body.items.find((p: any) => p.id === POLICY)).toMatchObject({ timezone: 'Asia/Riyadh', rounding: 'half_up_per_line', tax: { kind: 'vat_exclusive', rate_bps: 1500 } })
+    expect(r.body.items.find((p: any) => p.id === VAT_POLICY)).toMatchObject({ timezone: 'Asia/Riyadh', rounding: 'half_up_per_line', tax: { kind: 'vat_exclusive', rate_bps: 1500 } })
   })
-  it('HQ + 3 extra with 1 free → 2 paid branches: 100000 + VAT 15000, readback identical', async () => {
+  it('HQ + 3 extra with 1 free → 2 paid branches: 100000, no tax line on the none policy, readback identical', async () => {
     const q = await api('POST', '/quotes', { kind: 'new', plan_revision_id: plan.id, bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 3, requested_users: 3, requested_storage_mb: 0 })
     expect(q.status).toBe(201)
     expect(q.body.lines.find((l: any) => l.kind === 'branch')).toMatchObject({ quantity: 2, amount: { minor: 100000 } })
-    expect(q.body.lines.find((l: any) => l.kind === 'tax').amount.minor).toBe(15000)
-    expect(q.body.due_now.minor).toBe(115000)
+    expect(q.body.lines.some((l: any) => l.kind === 'tax')).toBe(false)
+    expect(q.body.due_now.minor).toBe(100000)
     const g = await api('GET', `/quotes/${q.body.id}`)
     expect(g.body).toEqual(q.body)
     expect(new Date(q.body.expires_at).getTime() - Date.now()).toBeGreaterThan(29 * 60_000)
