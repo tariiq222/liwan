@@ -75,9 +75,11 @@ const internal = { 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '4' 
 // How long a response may take to end, or a released lease to be gone, before the test reports a leak.
 const LEASE_DEADLINE = 2000
 
-test('dedicated edge routes legacy Odoo paths, hands Odoo its own cookie names and the browser the __Host- ones', async t => {
+// The explicit Odoo routes a browser may reach on both edges (guard.mjs `admitOdooRoute`).
+const odooImagePaths = ['/web/image/res.company/1/logo/32x32?v=0123456789ab', '/web/image/hr.employee/3/avatar_128', '/web/binary/company_logo?company=1&v=0123456789ab']
+test('dedicated edge routes the explicit Odoo paths, hands Odoo its own cookie names and the browser the __Host- ones', async t => {
   const f = await fixture(t)
-  for (const path of ['/web/login', '/odoo/action', '/website/translations', '/base_setup/x', '/bus/x', '/json/x', '/doc/x', '/base/static/a.js', '/report/x', '/mail/x', '/discuss/x']) {
+  for (const path of odooImagePaths) {
     const response = await call(f.url, path, { cookie: '__Host-session_id=existing-raw-cookie; preference=x' })
     assert.equal(response.status, 200); assert.equal(response.body, 'odoo')
     assert.equal(f.observed.at(-1).headers.cookie, 'session_id=existing-raw-cookie; preference=x')
@@ -91,7 +93,7 @@ test('dedicated edge routes legacy Odoo paths, hands Odoo its own cookie names a
   // A pair planted without the prefix reaches no hop, alone or beside the real one.
   await call(f.url, '/api/v1/me', { cookie: 'session_id=planted; liwan_device=planted-device-token-0123456789; __Host-session_id=existing-raw-cookie' })
   assert.equal(f.observed.at(-1).headers.cookie, 'session_id=existing-raw-cookie')
-  await call(f.url, '/web/login', { cookie: 'session_id=planted' })
+  await call(f.url, odooImagePaths[0], { cookie: 'session_id=planted' })
   assert.equal(f.observed.at(-1).headers.cookie, undefined)
   // The web server's trusted hop keeps Odoo's names both ways.
   const trusted = await call(f.url, '/api/v1/me', { ...internal, cookie: 'session_id=existing-raw-cookie' })
@@ -118,7 +120,7 @@ test('dedicated edge passes the expected user and company ids as plain bounded i
   for (const [name, value] of Object.entries(expected)) assert.equal(f.observed.at(-1).headers[name], value)
   assert.equal((await call(f.url, '/api/v1/finance/fiscal-setup', { ...internal, ...expected })).body, 'odoo')
   for (const [name, value] of Object.entries(expected)) assert.equal(f.observed.at(-1).headers[name], value)
-  assert.equal((await call(f.url, '/web/session/destroy', { ...internal, ...expected })).body, 'odoo')
+  assert.equal((await call(f.url, '/web/session/destroy', { ...internal, ...expected }, '{}')).body, 'odoo')
   for (const name of Object.keys(expected)) assert.equal(f.observed.at(-1).headers[name], undefined)
   for (const name of Object.keys(expected)) {
     for (const value of ['', '0', '-1', '01', '1.5', '1e3', '+1', '9007199254740992', '12345678901234567', '1, 2']) {
@@ -444,7 +446,7 @@ test('dedicated edge applies document security headers to Nuxt replies and omits
   assert.equal(httpPage.headers['x-frame-options'], 'DENY')
 
   // Odoo answers (legacy paths, reports, internal API hops) never carry the document headers.
-  for (const [path, headers] of [['/web/login', {}], ['/report/x', {}], ['/api/v1/me', internal]]) {
+  for (const [path, headers] of [[odooImagePaths[0], {}], [odooImagePaths[1], {}], ['/api/v1/me', internal]]) {
     const odooReply = await call(f.url, path, headers)
     assert.equal(odooReply.status, 200)
     for (const name of Object.keys(DOCUMENT_SECURITY_HEADERS)) {
@@ -467,4 +469,99 @@ test('dedicated edge keeps commercial CSP origins off in non_saas mode and match
     assert.equal(res.status, 200)
     assert.equal(res.headers['content-security-policy'], applyDocumentHeaders({}, path)['content-security-policy'], path)
   }
+})
+
+// Every Odoo prefix outside the explicit list answers the shared edge's refusal (403, plain text, nothing reaches a hop).
+const closedOdooPaths = ['/web/login', '/web/dataset/call_kw', '/web/database/manager', '/web/static/src/a.js', '/web/image/res.company/1/logo', '/web/image/res.company/1/logo/32x32', '/web/binary/company_logo',
+  '/odoo', '/odoo/action', '/json/2/res.partner/search', '/jsonrpc', '/xmlrpc/2/common', '/report/pdf/x', '/bus/poll', '/mail/x', '/discuss/x', '/website/translations', '/base_setup/x',
+  '/web//session/authenticate', '/web/session/authenticate/', '/web/session/authenticate.', '/web/session/%61uthenticate', '/web/./session/authenticate', '/web/%2e%2e/web/login', '/web/session/../login']
+test('dedicated edge refuses every Odoo prefix outside the explicit list, on any method and from any hop', async t => {
+  const f = await fixture(t)
+  for (const path of closedOdooPaths) {
+    for (const headers of [{}, internal]) {
+      const get = await call(f.url, path, headers)
+      assert.equal(get.status, 403, path); assert.equal(get.body, 'dedicated_boundary_rejected', path)
+      assert.equal((await call(f.url, path, { ...headers, 'content-type': 'application/json' }, '{}')).status, 403, path)
+    }
+  }
+  assert.equal(f.observed.length, 0)
+  // The shared edge keeps /doc and the static folders with Nuxt, which owns no such route; neither edge reaches Odoo with them.
+  for (const path of ['/doc/x', '/base/static/a.js', '/a/static/b.js']) { await call(f.url, path); assert.equal(f.observed.at(-1).kind, 'web', path) }
+})
+
+test('dedicated edge never reaches Odoo with a mixed-case, trailing-dot or query-string alias of a closed route', async t => {
+  const f = await fixture(t)
+  for (const path of ['/WEB/session/authenticate', '/Web/login', '/web%2fsession/authenticate', '/web/session/destroy/x', '/websocket.', '/websockets', '/api/v1', '/API/v1/me']) {
+    await call(f.url, path, internal, '{}')
+    assert.notEqual(f.observed.at(-1)?.kind, 'odoo', path)
+  }
+  const count = f.observed.length
+  for (const path of ['/web/login?x=/web/session/authenticate', '/web/dataset?db=x', '/web/session/authenticate?db=liwan_scratch_dedicated']) {
+    assert.equal((await call(f.url, path, internal, '{}')).status, 403, path)
+  }
+  assert.equal(f.observed.length, count)
+})
+
+test('dedicated edge malformed company image and logo requests are refused as on the shared edge', async t => {
+  const f = await fixture(t)
+  for (const path of ['/web/image/res.company/1/logo/32x32', '/web/image/res.company/1/logo/32x32?v=short', '/web/image/res.company/0/logo/32x32?v=0123456789ab',
+    '/web/image/hr.employee/3/avatar_128?v=0123456789ab', '/web/binary/company_logo?company=1', '/web/binary/company_logo?company=x&v=0123456789ab']) {
+    assert.equal((await call(f.url, path)).status, 403, path)
+  }
+  for (const path of odooImagePaths) assert.equal((await call(f.url, path, {}, '{}')).status, 403, `POST ${path}`)
+  assert.equal(f.observed.length, 0)
+})
+
+// `call` cannot set a method or a raw framing, so these requests go out as raw bytes.
+const rawRequest = (url, head, body = '') => new Promise((resolve, reject) => {
+  const target = new URL(url); const socket = net.connect(Number(target.port), target.hostname); let raw = ''
+  socket.on('connect', () => socket.write(`${head}\r\nHost: ${binding.host}\r\nConnection: close\r\n\r\n${body}`))
+  socket.on('data', b => { raw += b }); socket.on('error', reject); socket.on('close', () => resolve(raw))
+})
+const tokenLines = Object.entries(internal).map(([name, value]) => `${name}: ${value}`).join('\r\n')
+test('dedicated edge refuses a GET or HEAD that carries a body, whatever the path or hop', async t => {
+  const f = await fixture(t)
+  const json = '{"jsonrpc":"2.0","params":{"db":"liwan_scratch_dedicated","login":"synthetic","password":"synthetic-test-only"}}'
+  for (const method of ['GET', 'HEAD']) {
+    for (const path of ['/web/session/authenticate', '/web/session/destroy', '/api/v1/me', '/projects', '/']) {
+      for (const hop of ['', tokenLines + '\r\n']) {
+        const framing = [`Content-Length: ${json.length}`, 'Transfer-Encoding: chunked', 'Content-Length: 1\r\nTransfer-Encoding: chunked']
+        for (const lines of framing) {
+          const body = lines.includes('chunked') ? '0\r\n\r\n' : json
+          const reply = await rawRequest(f.url, `${method} ${path} HTTP/1.1\r\n${hop}Content-Type: application/json\r\n${lines}`, body)
+          assert.match(reply, /^HTTP\/1\.1 (?:403|400) /, `${method} ${path} ${lines}`)
+        }
+      }
+    }
+  }
+  assert.equal(f.observed.length, 0)
+  // An empty length is no body.
+  assert.match(await rawRequest(f.url, 'GET /projects HTTP/1.1\r\nContent-Length: 0'), /^HTTP\/1\.1 200 /)
+  assert.equal(f.observed.at(-1).kind, 'web')
+})
+
+test('dedicated edge session routes accept POST on the trusted hop only', async t => {
+  const f = await fixture(t)
+  const body = JSON.stringify({ jsonrpc: '2.0', params: { db: binding.database, login: 'synthetic', password: 'synthetic-test-only' } })
+  for (const path of ['/web/session/authenticate', '/web/session/destroy']) {
+    for (const method of ['GET', 'HEAD', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
+      const reply = await rawRequest(f.url, `${method} ${path} HTTP/1.1\r\n${tokenLines}`)
+      assert.match(reply, /^HTTP\/1\.1 403 /, `${method} ${path}`)
+    }
+    assert.equal((await call(f.url, path, { 'content-type': 'application/json' }, body)).status, 403, `browser ${path}`)
+    assert.equal((await call(f.url, path, { ...internal, 'x-liwan-tenant-revision': '3', 'content-type': 'application/json' }, body)).status, 403, `stale ${path}`)
+  }
+  assert.equal(f.observed.length, 0)
+  for (const [path, payload] of [['/web/session/authenticate', body], ['/web/session/destroy', '{}']]) {
+    assert.equal((await call(f.url, path, { ...internal, 'content-type': 'application/json' }, payload)).status, 200)
+    assert.equal(f.observed.at(-1).kind, 'odoo')
+  }
+})
+
+test('dedicated edge bus socket is exactly /websocket', async t => {
+  const f = await fixture(t)
+  const origin = { origin: 'https://' + binding.host }
+  assert.notEqual((await call(f.url, '/websocketx', origin)).body, 'odoo')
+  assert.notEqual(f.observed.at(-1)?.kind, 'odoo')
+  assert.equal((await call(f.url, '/websocket', { ...origin, ...internal })).body, 'odoo')
 })

@@ -7,7 +7,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from '
 import { join, resolve } from 'node:path'
 import { orderedReleaseLeases, readReleaseRoute, readReleasePools } from '../../apps/web/server/utils/releaseRouting.ts'
 import { isReleaseAssetRequest, readAsset, validateAssetStore } from '../../apps/web/server/utils/releaseAssets.ts'
-import { hopCookies, hostPrefixedCookie, pipeReplyReleasingLease } from './guard.mjs'
+import { ODOO_SESSION_ROUTES, admitOdooRoute, hopCookies, hostPrefixedCookie, pipeReplyReleasingLease } from './guard.mjs'
 import { applyDocumentHeaders } from './securityHeaders.mjs'
 
 // Client forwarding headers are dropped by cleanHeaders, not refused (owner decision 2026-12-08).
@@ -46,9 +46,8 @@ export function readLocalBinding(path) {
   return Object.freeze(value)
 }
 
-function odooPath(path) {
-  return path === '/website/translations' || /^\/(?:web|odoo|base_setup|bus|json|doc|report|mail|discuss)\//.test(path) || /\/static\//.test(path)
-}
+// A GET or HEAD never carries a body here: the body checks below run for other methods only, so a body on these would pass them unread.
+const carriesBody = req => req.headers['transfer-encoding'] !== undefined || (req.headers['content-length'] !== undefined && Number(req.headers['content-length']) !== 0)
 function cleanHeaders(headers) {
   const result = { ...headers }
   const nominated = String(result.connection ?? '').split(',').map(name => name.trim().toLowerCase()).filter(Boolean)
@@ -129,19 +128,22 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
     const url = new URL(req.url, 'http://dedicated.invalid')
     if (url.pathname !== req.url.split('?')[0]) throw fail()
     for (const key of url.searchParams.keys()) if (selectors.test(key)) throw fail()
+    const method = req.method ?? 'GET'
+    if (['GET', 'HEAD'].includes(method) && carriesBody(req)) throw fail()
     const status = url.pathname === '/_liwan/release-status'
-    if (status && (!internal || req.method !== 'GET')) throw fail()
+    if (status && (!internal || method !== 'GET')) throw fail()
     const hasPin = pinNames.some(name => req.headers[name] !== undefined)
     if (hasPin && (!internal || !pinNames.every(name => typeof req.headers[name] === 'string'))) throw fail()
     const pin = hasPin ? { poolId: req.headers[pinNames[0]], routeRevision: Number(req.headers[pinNames[1]]), fence: Number(req.headers[pinNames[2]]) } : undefined
     if (pin && (!/^[1-9][0-9]*$/.test(req.headers[pinNames[1]]) || !/^[1-9][0-9]*$/.test(req.headers[pinNames[2]]))) throw fail()
     const path = url.pathname + url.search
     if (status) return { status: true }
-    const websocket = url.pathname.startsWith('/websocket')
+    if (ODOO_SESSION_ROUTES.includes(url.pathname) && method !== 'POST') throw fail()
+    const websocket = url.pathname === '/websocket'
     if (websocket && !internal && req.headers.origin !== `https://${binding.host}`) throw fail()
+    // The shared edge's explicit list; any other Odoo prefix is refused before a lease is taken.
+    const odoo = admitOdooRoute(req, url, internal)
     const lease = await createReleaseLease(releaseRoutesDir, tenant, pin, websocket ? 'ws' : 'http', internal ? req.headers['x-liwan-release-admission'] : undefined)
-    // API admission wins even over legacy paths containing /static/.
-    const odoo = url.pathname.startsWith('/api/v1/') ? internal : websocket || odooPath(url.pathname)
     const headers = cleanHeaders(req.headers)
     // A browser holds the session and device cookies under `__Host-`; the hops behind this edge keep Odoo's names.
     headers.cookie = hopCookies(req.headers.cookie, internal).join('; ')
