@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { HrPayrollSettingsPatchSchema, type HrPayrollSettings, type HrPayrollStructure, type HrRef } from '@liwan/contracts'
+import { HR_ABSENCE_SERVICE_RULES, HR_UNPAID_LEAVE_SERVICE_RULES, HrPayrollSettingsPatchSchema, type HrPayrollSettings, type HrPayrollStructure, type HrRef } from '@liwan/contracts'
 import { ApiError } from '@/composables/useApi'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 import { payrollSettingsPatch, type PayrollSettingsDraft } from '@/utils/payrollSettings'
 import { payrollFieldError } from '@/utils/payrollErrors'
 
 // The general payroll settings of the company: the day divisor of a month's pay, the leave types that are unpaid, the
-// annual leave type and the salary structure picked from the company's own. It sends only the fields the user changed,
+// annual leave type, the salary structure picked from the company's own and how unpaid leave and absence shorten the
+// service length of end-of-service pay. It sends only the fields the user changed,
 // with the revision the manager read: a save after someone else's answers 409, keeps the draft and locks the card until
 // the current settings are reloaded. A refusal the server attributed to a field is shown under that field, so the card
 // keeps only the plain failure.
@@ -35,6 +36,8 @@ const { draft, state, save, revert, reload } = useSettingsForm<HrPayrollSettings
     unpaidLeaveTypes: settings.unpaid_leave_types.map(type => String(type.id)),
     annualLeaveType: settings.annual_leave_type ? String(settings.annual_leave_type.id) : undefined,
     structure: settings.structure ? String(settings.structure.id) : undefined,
+    unpaidLeaveServiceRule: settings.unpaid_leave_service_rule,
+    absenceServiceRule: settings.absence_service_rule,
   }),
   save: async (values, latest) => {
     refused.value = null
@@ -62,6 +65,9 @@ const structureItems = computed(() => {
 const unpaidItems = computed(() => props.leaveTypes.map(type => ({ value: String(type.id), label: type.name })))
 const annualItems = computed(() => props.leaveTypes.map(type => ({ value: String(type.id), label: type.name })))
 
+const unpaidRuleItems = HR_UNPAID_LEAVE_SERVICE_RULES.map(value => ({ value, label: t(`hrPayroll.settings.unpaidLeaveServiceRules.${value}`) }))
+const absenceRuleItems = HR_ABSENCE_SERVICE_RULES.map(value => ({ value, label: t(`hrPayroll.settings.absenceServiceRules.${value}`) }))
+
 const fieldError = (field: string) => payrollFieldError(refused.value, t, field)
 const submit = () => {
   if (locked.value) return
@@ -88,5 +94,14 @@ const submit = () => {
     <UFormField orientation="horizontal" :label="t('hrPayroll.settings.unpaidLeaveTypes')" name="hr-payroll-unpaid" :description="t('hrPayroll.settings.unpaidLeaveTypesHint')" :error="fieldError('unpaid_leave_type_ids')">
       <UCheckboxGroup v-model="draft.unpaidLeaveTypes" :items="unpaidItems" :disabled="locked" data-testid="hr-payroll-unpaid" />
     </UFormField>
+    <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
+    <UFormField :label="t('hrPayroll.settings.unpaidLeaveServiceRule')" name="hr-payroll-unpaid-rule" :help="t('hrPayroll.settings.unpaidLeaveServiceRuleHint')" :error="fieldError('unpaid_leave_service_rule')">
+      <USelect id="hr-payroll-unpaid-rule" v-model="draft.unpaidLeaveServiceRule" class="w-full" :items="unpaidRuleItems" :disabled="locked" data-testid="hr-payroll-unpaid-rule" />
+    </UFormField>
+    <UFormField :label="t('hrPayroll.settings.absenceServiceRule')" name="hr-payroll-absence-rule" :help="t('hrPayroll.settings.absenceServiceRuleHint')" :error="fieldError('absence_service_rule')">
+      <USelect id="hr-payroll-absence-rule" v-model="draft.absenceServiceRule" class="w-full" :items="absenceRuleItems" :disabled="locked" data-testid="hr-payroll-absence-rule" />
+    </UFormField>
+    </div>
+    <p class="text-sm text-muted" data-testid="hr-payroll-service-rule-applies">{{ t('hrPayroll.settings.serviceRuleApplies') }}</p>
   </SharedSettingsCard>
 </template>

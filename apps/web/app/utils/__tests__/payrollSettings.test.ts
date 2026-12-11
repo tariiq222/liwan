@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { HrPayrollSettingsPatchSchema, type HrGosiRate, type HrPayrollSettings } from '@liwan/contracts'
-import { gosiRatePatch, payrollSettingsPatch } from '../payrollSettings'
+import { gosiRatePatch, payrollSettingsPatch, type PayrollSettingsDraft } from '../payrollSettings'
 
 const settings: HrPayrollSettings = {
-  day_divisor: 30, structure: { id: 1, name: 'هيكل' }, unpaid_leave_types: [{ id: 3, name: 'بدون راتب' }], annual_leave_type: { id: 1, name: 'سنوية' }, revision: 2,
+  day_divisor: 30, structure: { id: 1, name: 'هيكل' }, unpaid_leave_types: [{ id: 3, name: 'بدون راتب' }], annual_leave_type: { id: 1, name: 'سنوية' }, unpaid_leave_service_rule: 'beyond_20_per_leave', absence_service_rule: 'all_days', revision: 2,
 }
-const same = { dayDivisor: '30', unpaidLeaveTypes: ['3'], annualLeaveType: '1' }
+const same: PayrollSettingsDraft = { dayDivisor: '30', unpaidLeaveTypes: ['3'], annualLeaveType: '1', unpaidLeaveServiceRule: 'beyond_20_per_leave', absenceServiceRule: 'all_days' }
 
 describe('payrollSettingsPatch', () => {
   it('is empty for an untouched form', () => {
@@ -13,7 +13,7 @@ describe('payrollSettingsPatch', () => {
   })
 
   it('sends only what changed and always satisfies the contract', () => {
-    const patch = payrollSettingsPatch(settings, { dayDivisor: '31', unpaidLeaveTypes: ['3', '2'], annualLeaveType: '2' })
+    const patch = payrollSettingsPatch(settings, { ...same, dayDivisor: '31', unpaidLeaveTypes: ['3', '2'], annualLeaveType: '2' })
     expect(patch).toEqual({ day_divisor: 31, unpaid_leave_type_ids: [2, 3], annual_leave_type_id: 2 })
     expect(HrPayrollSettingsPatchSchema.safeParse({ ...patch, revision: settings.revision }).success).toBe(true)
   })
@@ -23,6 +23,13 @@ describe('payrollSettingsPatch', () => {
     expect(payrollSettingsPatch(settings, { ...same, structure: '7' })).toEqual({ structure_id: 7 })
     expect(payrollSettingsPatch({ ...settings, structure: null }, { ...same, structure: undefined })).toEqual({})
     expect(payrollSettingsPatch({ ...settings, structure: null }, { ...same, structure: '4' })).toEqual({ structure_id: 4 })
+  })
+
+  it('sends each service rule only once it is changed', () => {
+    expect(payrollSettingsPatch(settings, { ...same, unpaidLeaveServiceRule: 'all_days' })).toEqual({ unpaid_leave_service_rule: 'all_days' })
+    expect(payrollSettingsPatch(settings, { ...same, absenceServiceRule: 'none' })).toEqual({ absence_service_rule: 'none' })
+    const patch = payrollSettingsPatch(settings, { ...same, unpaidLeaveServiceRule: 'none', absenceServiceRule: 'none' })
+    expect(HrPayrollSettingsPatchSchema.safeParse({ ...patch, revision: settings.revision }).success).toBe(true)
   })
 
   it('never sends a null annual leave type, and sends none while none is chosen', () => {
