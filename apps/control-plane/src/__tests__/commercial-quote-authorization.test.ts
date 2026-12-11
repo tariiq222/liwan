@@ -11,7 +11,7 @@ import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { createPaymentAttempt, handleProviderEvent } from '../commercial/payments.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
 
-const POLICY = '6f1c3d8e-0000-4000-8000-000000000001'
+const POLICY = '6f1c3d8e-0000-4000-8000-000000000002'
 const READ_ONLY = ['vendor.read'] as any[]
 const SELL = ['vendor.read', 'vendor.subscriptions.manage'] as any[]
 const suite = url ? describe : describe.skip

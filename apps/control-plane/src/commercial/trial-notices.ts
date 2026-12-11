@@ -4,6 +4,7 @@ import type { MailAdapter } from './mail-adapter.js'
 import { sendMail, type MailBlock, type MailContent } from './mail-layout.js'
 import { completeOutbox, enqueueOutbox, failOutbox, leaseOutboxRow, releaseOutbox } from './outbox.js'
 import { trialEndPreview } from './trial-preview.js'
+import { pinnedPolicyIssue } from './policies.js'
 import { paidTrialLines } from './trial-ledger.js'
 import { TRIAL_NOTICE_DAYS } from './notice-timings.js'
 import { cadenceText, countText, daysText, formatMoney, storageText } from './billing-notices.js'
@@ -34,9 +35,9 @@ export async function sendTrialNotices(pool: Pool, input: { now: Date; mail: Mai
 }
 
 type TrialEnding = { trialEnds: string; daysLeft: number; limits: { users: number; storage_mb: number; extra_branches: number }; price: Parameters<typeof formatMoney>[0] | null
-  cadence: Parameters<typeof cadenceText>[0]; partlyPaid: boolean; origin: string | null; name: string | null }
+  cadence: Parameters<typeof cadenceText>[0]; priceShown: boolean; partlyPaid: boolean; origin: string | null; name: string | null }
 
-/** The trial-ending mail: the date, what stays, the limits after the trial and the price to keep the apps. */
+/** The trial-ending mail: the date, what stays, the limits after the trial and the price to keep the apps (no price line when `priceShown` is false). */
 export function trialEndingContent(t: TrialEnding): MailContent {
   const p = (ar: string, en: string): MailBlock => ({ type: 'p', ar, en })
   return { title: { ar: 'تجربتك على وشك الانتهاء', en: 'Your trial is ending soon' }, tag: { ar: 'التجربة', en: 'Trial' },
@@ -45,10 +46,12 @@ export function trialEndingContent(t: TrialEnding): MailContent {
       p('تبقى المزايا المضمنة والمشتراة. تصبح التطبيقات الأخرى للقراءة والتصدير فقط.', 'Included and purchased features stay. Other trial apps become read and export only.'),
       p(`الحدود بعد التجربة: ${countText(t.limits.users, 'user', 'ar')}، ${storageText(t.limits.storage_mb, 'ar')} للتخزين، ${countText(t.limits.extra_branches, 'branch', 'ar')}.`,
         `Limits after the trial: ${countText(t.limits.users, 'user', 'en')}, ${storageText(t.limits.storage_mb, 'en')} storage, ${countText(t.limits.extra_branches, 'branch', 'en')}.`),
-      t.price
-        ? p(`لتستمر تطبيقاتك بعد التجربة: ${formatMoney(t.price, 'ar')} ${cadenceText(t.cadence, 'ar')}. اشترك من صفحة الاشتراك بزر «راجع الاشتراك».${t.partlyPaid ? ' ستكون الفاتورة الأولى أقل لأن جزءًا من الفترة مدفوع.' : ''}`,
-            `To keep your apps after the trial: ${formatMoney(t.price, 'en')} ${cadenceText(t.cadence, 'en')}. Subscribe from Subscription with "Review subscription".${t.partlyPaid ? ' Your first invoice will be lower because part of the period is already paid.' : ''}`)
-        : p('تستمر خطتك مجانًا بعد التجربة.', 'Your plan continues free after the trial.'),
+      ...(t.priceShown ? [
+        t.price
+          ? p(`لتستمر تطبيقاتك بعد التجربة: ${formatMoney(t.price, 'ar')} ${cadenceText(t.cadence, 'ar')}. اشترك من صفحة الاشتراك بزر «راجع الاشتراك».${t.partlyPaid ? ' ستكون الفاتورة الأولى أقل لأن جزءًا من الفترة مدفوع.' : ''}`,
+              `To keep your apps after the trial: ${formatMoney(t.price, 'en')} ${cadenceText(t.cadence, 'en')}. Subscribe from Subscription with "Review subscription".${t.partlyPaid ? ' Your first invoice will be lower because part of the period is already paid.' : ''}`)
+          : p('تستمر خطتك مجانًا بعد التجربة.', 'Your plan continues free after the trial.')
+      ] : []),
       ...(t.origin ? [{ type: 'button', ar: 'راجع الاشتراك', en: 'Review subscription', url: `${t.origin}/subscription` } as const] : []),
       ...workspaceCard(t.name, t.origin),
       { type: 'note', ar: 'راجع صفحة الاشتراك لمعرفة الاستخدام الزائد، وصدّر الملفات التي تحتاجها قبل انتهاء التجربة.', en: 'Check Subscription for excess usage and export the files you need before the trial ends.' },
@@ -91,11 +94,12 @@ async function noticesOf(pool: Pool, row: Record<string, any>, input: { now: Dat
         return sent - 1
       }
       const { limits, price_after_trial: price } = preview
+      const priceShown = !(await pinnedPolicyIssue(pool, row.snapshot.policy_revision_id))
       const cadence = row.snapshot.cadence
       // The first charge at checkout skips what the trial already paid; the price below is the recurring one.
       const partlyPaid = price !== null && (await paidTrialLines(pool, row.id, input.now)).length > 0
       const origin = await workspaceOrigin(input.returnOrigin, row.customer_id)
-      const content = trialEndingContent({ trialEnds, daysLeft, limits, price, cadence, partlyPaid, origin, name: row.customer_name })
+      const content = trialEndingContent({ trialEnds, daysLeft, limits, price, priceShown, cadence, partlyPaid, origin, name: row.customer_name })
       deliveryStarted = true
       await sendMail(input.mail, { to: row.admin_login, message_id: `trial-${row.id}-${dedupe}@liwan`, content })
       await completeOutbox(pool, existing.id)

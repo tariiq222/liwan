@@ -6,7 +6,7 @@ import { createQuoteForCustomer, getQuote } from '../commercial/quotes.js'
 import { pricingBaseline } from '../commercial/quote-sources.js'
 import { recordUsage } from '../commercial/usage.js'
 
-const POLICY = '6f1c3d8e-0000-4000-8000-000000000001'
+const POLICY = '6f1c3d8e-0000-4000-8000-000000000002'
 const START = new Date('2026-10-01T09:00:00.000Z')
 // The server quote function supports injecting now; avoid global fake timers
 // (which would also freeze PG/network timers) and exercise its real loader.
@@ -86,15 +86,15 @@ describe.skipIf(!url)('commercial server change quote proration', () => {
     return quote
   }
 
-  it('charges an added optional bundle for 15/31 days, rounded half-up, plus 15% VAT only on the due amount', async () => {
+  it('charges an added optional bundle for 15/31 days, rounded half-up, with no tax line on the none policy', async () => {
     const quote = await change(false, true)
     // 30000 * 15 / 31 = 14516.129... -> 14516 halalas;
-    // VAT 14516 * 15% = 2177.4 -> 2177, total due 16693.
+    // The none policy adds no tax, so the due amount is the prorated line.
     expect(quote.lines.filter(l => l.kind === 'bundle' && l.timing === 'now')).toEqual([
       expect.objectContaining({ key: `bundle:${bundle.id}:delta`, source_revision_id: bundle.id, quantity: 1, amount: money(14516), period_start: '2026-10-17', period_end: '2026-11-01' }),
     ])
-    expect(quote.lines.find(l => l.key === 'tax:now')).toMatchObject({ timing: 'now', amount: money(2177) })
-    expect(quote.due_now).toEqual(money(16693))
+    expect(quote.lines.some(l => l.kind === 'tax')).toBe(false)
+    expect(quote.due_now).toEqual(money(14516))
     expect(quote.lines.filter(l => l.timing === 'now' && l.kind !== 'tax').reduce((sum, l) => sum + l.amount.minor, 0)).toBe(14516)
   })
 
@@ -103,18 +103,17 @@ describe.skipIf(!url)('commercial server change quote proration', () => {
     expect(quote.due_now).toEqual(money(0))
     expect(quote.lines.find(l => l.key === `bundle:${bundle.id}:delta`)).toMatchObject({ timing: 'renewal', amount: money(0), period_start: '2026-11-01', period_end: '2026-12-01' })
     expect(quote.lines.filter(l => l.timing === 'now' && l.kind === 'bundle')).toHaveLength(0)
-    expect(quote.lines.find(l => l.key === 'tax:now')).toMatchObject({ amount: money(0) })
-    expect(quote.lines.find(l => l.key === 'tax:renewal')).toMatchObject({ amount: money(1500) })
-    expect(quote.next_renewal).toEqual(money(11500))
+    expect(quote.lines.some(l => l.kind === 'tax')).toBe(false)
+    expect(quote.next_renewal).toEqual(money(10000))
     expect(quote.bundle_revision_ids).toEqual([])
   })
 
-  it('quotes the full target base and bundle at the next renewal, with full-cycle VAT rather than another proration', async () => {
+  it('quotes the full target base and bundle at the next renewal, at the full cycle rather than another proration', async () => {
     const quote = await change(false, true)
     expect(quote.lines.find(l => l.key === 'base')).toMatchObject({ timing: 'renewal', amount: money(10000), period_start: '2026-11-01', period_end: '2026-12-01' })
     expect(quote.lines.find(l => l.key === `bundle:${bundle.id}`)).toMatchObject({ timing: 'renewal', amount: money(30000), period_start: '2026-11-01', period_end: '2026-12-01' })
-    expect(quote.lines.find(l => l.key === 'tax:renewal')).toMatchObject({ timing: 'renewal', amount: money(6000) })
-    expect(quote.next_renewal).toEqual(money(46000))
+    expect(quote.lines.some(l => l.kind === 'tax')).toBe(false)
+    expect(quote.next_renewal).toEqual(money(40000))
     expect(quote.bundle_revision_ids).toEqual([bundle.id])
   })
 })

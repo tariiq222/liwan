@@ -44,7 +44,7 @@ suite('commercial trial', () => {
       prices: [{ cadence: monthly, amount: money(30000) }], platform_limits: {}, included_bundle_revision_ids: [], optional_bundle_revision_ids: [],
       included_extra_branches: 0, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,
       included_users: 3, included_storage_mb: 5120, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(0) }], storage_prices: [{ cadence: monthly, amount: money(0) }],
-      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000001', trial_days: 14, grace_days: 7, auto_suspend: true, auto_renew_allowed: true })
+      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 14, grace_days: 7, auto_suspend: true, auto_renew_allowed: true })
     const validated = await api('POST', `/plans/${created.body.id}/validate`, { edit_revision: 1, reason })
     plan = (await api('POST', `/plans/${created.body.id}/publish`, { edit_revision: validated.body.edit_revision, reason })).body
     tenant = randomUUID()
@@ -133,7 +133,7 @@ suite('commercial trial', () => {
     expect(await generateRenewals(pool, { now, returnOrigin, subscription_id: subscription.id })).toHaveLength(0)
     await finishLapse(subscription.id)
     expect(await generateRenewals(pool, { now, returnOrigin, subscription_id: subscription.id })).toHaveLength(1)
-    expect((await pool.query('SELECT total_minor FROM invoices WHERE customer_id=$1', [c.id])).rows).toEqual([{ total_minor: '34500' }])
+    expect((await pool.query('SELECT total_minor FROM invoices WHERE customer_id=$1', [c.id])).rows).toEqual([{ total_minor: '30000' }])
   })
   it('leaves a trial whose workspace is not active yet running instead of ending it with no invoice', async () => {
     const c = await newCustomer()
@@ -469,7 +469,7 @@ suite('commercial trial', () => {
         prices: [{ cadence: monthly, amount: money(90000) }], platform_limits: {}, included_bundle_revision_ids: [], optional_bundle_revision_ids: [],
         included_extra_branches: 0, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,
         included_users: 3, included_storage_mb: 5120, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(0) }], storage_prices: [{ cadence: monthly, amount: money(0) }],
-        policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000001', trial_days: 0, grace_days: 7, auto_suspend: true, auto_renew_allowed: true })
+        policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0, grace_days: 7, auto_suspend: true, auto_renew_allowed: true })
       const validated = await api('POST', `/plans/${draft.body.id}/validate`, { edit_revision: 1, reason })
       const bigger = (await api('POST', `/plans/${draft.body.id}/publish`, { edit_revision: validated.body.edit_revision, reason })).body
       const sub = await getSubscription(pool, c.id)

@@ -4,6 +4,7 @@ import { pricingOf } from './quote-sources.js'
 import { keptAtTrialEnd } from './free-base.js'
 import { getUsage } from './usage.js'
 import { CommercialHttpError } from './lifecycle.js'
+import { pinnedPolicyIssue } from './policies.js'
 
 const MB = 1024 * 1024
 
@@ -67,7 +68,8 @@ export async function trialEndPreview(pool: Pool, customerId: string, now = new 
     },
     first_invoice: invoice?.due_now.minor ? invoice : null,
     // The full chosen configuration at its own cadence, taxes included, whatever the trial keeps or the lock drops.
-    price_after_trial: lock.chosen.next_renewal.minor ? lock.chosen.next_renewal : null,
+    // No price is shown for a policy the control plane cannot invoice: converting to it is refused.
+    price_after_trial: lock.chosen.next_renewal.minor && !(await pinnedPolicyIssue(pool, snapshot.policy_revision_id)) ? lock.chosen.next_renewal : null,
     next_attempt_at: !settled && row.next_attempt_at ? new Date(row.next_attempt_at).toISOString() : null,
   })
 }

@@ -7,7 +7,7 @@ import { migrate } from '../db.js'
 import { url } from './commercial-helpers.js'
 
 const now = new Date('2026-10-05T10:00:00Z')
-const policy = '6f1c3d8e-0000-4000-8000-000000000001'
+const policy = '6f1c3d8e-0000-4000-8000-000000000002'
 const limits = { 'users.limit': 10, 'projects.max_projects': 5, 'storage.limit_mb': 10, 'branches.extra_limit': 3 }
 
 // Isolate the external PostgreSQL reads; exercise the real wire projection.
