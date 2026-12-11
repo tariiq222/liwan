@@ -10,7 +10,12 @@ artifact, never the normal hourly gap. The target is one hour of data loss (RPO)
 point-in-time recovery.
 
 A tenant whose database a release holds is skipped for that run (the capture exits ``cli.EXIT_HELD``): not a failure,
-no alert, no effect on the exit code. A tenant that fails does not stop the others. Every failure raises ``backup_failed`` (or
+no alert, no effect on the exit code. A tenant that fails does not stop the others.
+Tenants are captured oldest-backup-first, so one a run did not reach (or a release held) is first in the next. The run stops
+starting captures once ``NEW_CAPTURE_DEADLINE_SECONDS`` have passed, and every tenant it did not reach is reported.
+A stop signal (the unit's timeout) raises the same alerts for the tenant in flight and the rest before the run exits 1.
+After its captures each tenant's duration and sizes are written to ``runs.py``'s record, which ``status --work-root`` reads.
+The unit's kill time and the code's ceiling have one source: ``UNIT_TIMEOUT_SECONDS``, asserted equal to the unit file. Every failure raises ``backup_failed`` (or
 ``backup_stale``) through ``deploy/alerts.py`` with a closed reason, and the run exits 1.
 Configuration is the environment in ``control-plane/tenant-backup.env.example``.
 """
@@ -20,7 +25,10 @@ import contextlib
 import io
 import json
 import os
+import signal
 import sys
+import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -28,7 +36,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from deploy import alerts
-from deploy.backup import cli
+from deploy.backup import cli, runs
 from deploy.backup.capture import RPO_SECONDS
 from deploy.backup.errors import BackupError, require
 from deploy.backup.manifest import KIND_DAILY, KIND_HOURLY
@@ -39,6 +47,11 @@ if TYPE_CHECKING:
 EXIT_OK = 0
 EXIT_FAILED = 1
 
+# ``TimeoutStartSec`` of liwan-tenant-backup.service; test_backup_schedule asserts the unit file holds this same number.
+UNIT_TIMEOUT_SECONDS = 3300
+# The run stops starting captures after this long, leaving the rest of the unit's time for the capture in flight, its prune and
+# the freshness checks.
+NEW_CAPTURE_DEADLINE_SECONDS = UNIT_TIMEOUT_SECONDS - 900
 # The daily artifact is captured in the run that starts in this UTC hour (02:15, as the control plane's).
 DAILY_CAPTURE_HOUR_UTC = 2
 # A daily capture a release held is not lost: a marker per tenant under the work root asks for it again at each later run, until
@@ -55,11 +68,24 @@ ENV_STORE_ROOT = 'LIWAN_TENANT_BACKUP_STORE_ROOT'
 
 # The alert target when no tenant can be named: the list itself could not be read.
 REGISTRY_TARGET = 'tenant-registry'
+RUNS_TARGET = 'tenant-runs'
 REASON_REGISTRY = 'tenant list unavailable'
 REASON_NO_BACKUP = 'no complete backup exists'
 REASON_PRUNE = 'retention prune failed'
 REASON_AGE_CHECK = 'freshness check could not run'
 REASON_DAILY_MARKER = 'daily capture marker could not be written'
+REASON_RUN_RECORD = 'run record could not be written'
+REASON_RECORD_CLEANUP = 'run records could not be cleaned'
+REASON_NOT_REACHED = 'not reached before the run ceiling'
+
+
+
+class RunTerminated(BaseException):
+    """The unit's stop signal arrived (``TimeoutStartSec`` ran out): the run must name what it did not finish before it exits.
+
+    A ``BaseException`` so that no ``except Exception`` between the signal and ``run`` can swallow it.
+    """
+
 
 Invoke = Callable[[list[str]], tuple[int, str]]
 Alert = Callable[[list[str]], int]
@@ -140,8 +166,12 @@ def run(
     tenants: Callable[[], list[str]] = cli.registry_tenants,
     invoke: Invoke = invoke_cli,
     alert: Alert = send_alert,
+    clock: Callable[[], float] = time.monotonic,
+    stop: threading.Event | None = None,
 ) -> int:
-    """Back up every active tenant once; the exit code is 0 only when every tenant is fresh."""
+    """Back up every active tenant once, oldest backup first; the exit code is 0 only when every tenant is fresh and reached."""
+    started = clock()
+    stopped = stop or threading.Event()
     current = now or datetime.now(timezone.utc)
     failures = 0
 
@@ -159,29 +189,163 @@ def run(
         fail(REGISTRY_TARGET, REASON_REGISTRY)
         return EXIT_FAILED
 
-    for tenant in active:
-        captured = True
-        marker = config.daily_marker(tenant)
-        for kind in capture_kinds(current, marker.exists()):
-            code, _report = invoke(config.capture_arguments(tenant, kind))
-            if code == cli.EXIT_HELD:
-                # A release holds this tenant's database. That is no failure and raises no alert; the next run captures it,
-                # and the freshness check below still reports a tenant that stays without a new artifact past the RPO.
-                sys.stderr.write(f'tenant-backup: {tenant}: {kind} capture skipped, held by a release\n')
-                if kind == KIND_DAILY:
-                    mark_daily(marker, fail, tenant, owed=True)
-            elif code != cli.EXIT_OK:
-                captured = False
-                fail(tenant, f'{kind} capture failed')
-            elif kind == KIND_DAILY:
-                mark_daily(marker, fail, tenant, owed=False)
-        # A failed capture leaves the previous artifacts; the retention rule always keeps the newest of each kind.
-        code, _report = invoke(['prune', '--tenant', tenant, *config.store_arguments()])
-        if code != cli.EXIT_OK:
-            fail(tenant, REASON_PRUNE)
-        if captured:
-            check_freshness(config, tenant, invoke, fail)
+    try:
+        runs.remove_stale_runs(config.work_root, active)
+    except OSError:
+        fail(RUNS_TARGET, REASON_RECORD_CLEANUP)
+
+    def expired() -> bool:
+        # Once the stop signal came, no capture may start, even if something between the signal and here swallowed the
+        # exception (a failing upload abort turns it into a storage error).
+        return stopped.is_set() or clock() - started >= NEW_CAPTURE_DEADLINE_SECONDS
+
+    # Every tenant is "not reached" until its captures finish; a stop signal names exactly those still in this list.
+    pending: list[tuple[str, float | None]] = [(tenant, None) for tenant in active]
+    try:
+        ordered, ages_complete = oldest_first(config, active, invoke, expired)
+        pending = ordered
+        if not ages_complete:
+            raise _CeilingPassed
+        while pending:
+            if expired():
+                raise _CeilingPassed
+            tenant = pending[0][0]
+            capture_tenant(config, tenant, current, clock, invoke, fail, expired)
+            pending.pop(0)
+    except _CeilingPassed:
+        pass
+    except RunTerminated:
+        sys.stderr.write('tenant-backup: stopped by the unit timeout\n')
+    for unreached, unreached_age in pending:
+        if current.hour == DAILY_CAPTURE_HOUR_UTC:
+            # The daily was not captured: keep it owed so a later run takes it instead of losing the day's daily.
+            mark_daily(config.daily_marker(unreached), fail, unreached, owed=True)
+        report_not_reached(unreached, unreached_age, fail)
     return EXIT_FAILED if failures else EXIT_OK
+
+
+class _CeilingPassed(Exception):
+    """Control flow of ``run`` only: the ceiling passed, so no capture starts and the rest are reported."""
+
+
+def capture_tenant(
+    config: ScheduleConfig,
+    tenant: str,
+    current: datetime,
+    clock: Callable[[], float],
+    invoke: Invoke,
+    fail: Callable[..., None],
+    expired: Callable[[], bool],
+) -> None:
+    """Capture, record, prune and check one tenant; a kind the ceiling leaves no time for is skipped (a daily stays owed)."""
+    tenant_started = clock()
+    captured = True
+    outcomes: set[str] = set()
+    database_bytes: int | None = 0
+    object_bytes: int | None = None
+    marker = config.daily_marker(tenant)
+    kinds = capture_kinds(current, marker.exists())
+    for index, kind in enumerate(kinds):
+        if index and expired():
+            sys.stderr.write(f'tenant-backup: {tenant}: {", ".join(kinds[index:])} capture not started, ceiling passed\n')
+            if KIND_DAILY in kinds[index:]:
+                mark_daily(marker, fail, tenant, owed=True)
+            break
+        code, report = invoke(config.capture_arguments(tenant, kind))
+        if code == cli.EXIT_HELD:
+            # A release holds this tenant's database. That is no failure and raises no alert; its backup stays the oldest,
+            # so the next run captures it first, and the freshness check below still reports a tenant that stays without
+            # a new artifact past the RPO.
+            sys.stderr.write(f'tenant-backup: {tenant}: {kind} capture skipped, held by a release\n')
+            outcomes.add(runs.OUTCOME_HELD)
+            if kind == KIND_DAILY:
+                mark_daily(marker, fail, tenant, owed=True)
+        elif code != cli.EXIT_OK:
+            captured = False
+            outcomes.add(runs.OUTCOME_FAILED)
+            fail(tenant, f'{kind} capture failed')
+        else:
+            outcomes.add(runs.OUTCOME_CAPTURED)
+            sizes = capture_sizes(report)
+            database_bytes = None if sizes is None or database_bytes is None else database_bytes + sizes[0]
+            object_bytes = None if sizes is None else sizes[1]
+            if kind == KIND_DAILY:
+                mark_daily(marker, fail, tenant, owed=False)
+    # One outcome for the run: a failure outranks a hold, which outranks a clean capture.
+    outcome = next(o for o in (runs.OUTCOME_FAILED, runs.OUTCOME_HELD, runs.OUTCOME_CAPTURED) if o in outcomes)
+    try:
+        runs.write_run(config.work_root, tenant, {
+            'run_at': current.isoformat(), 'outcome': outcome,
+            'duration_seconds': round(clock() - tenant_started, 1),
+            'database_bytes': database_bytes, 'object_bytes': object_bytes,
+        })
+    except OSError:
+        fail(tenant, REASON_RUN_RECORD)
+    # A failed capture leaves the previous artifacts; the retention rule always keeps the newest of each kind.
+    code, _report = invoke(['prune', '--tenant', tenant, *config.store_arguments()])
+    if code != cli.EXIT_OK:
+        fail(tenant, REASON_PRUNE)
+    if captured:
+        check_freshness(config, tenant, invoke, fail)
+
+
+def oldest_first(
+    config: ScheduleConfig,
+    active: list[str],
+    invoke: Invoke,
+    expired: Callable[[], bool],
+) -> tuple[list[tuple[str, float | None]], bool]:
+    """Each tenant with the age of its newest complete artifact, in capture order, and whether every age was read in time.
+
+    The oldest comes first; a tenant that has no artifact, or whose age cannot be read, sorts first (age ``None``): it is
+    the one most in need. A tenant whose last run failed goes after all the others (a capture that fails slowly keeps the
+    oldest backup and would otherwise lead every run and starve the rest). The order among equals is the registry's. When the
+    ceiling passes during the reads, the tenants not yet read keep age ``None`` and the flag is false.
+    """
+    ages: list[tuple[str, float | None]] = []
+    for tenant in active:
+        if expired():
+            ages.extend((rest, None) for rest in active[len(ages):])
+            return ages, False
+        ages.append((tenant, newest_age(config, tenant, invoke)))
+
+    def order(item: tuple[str, float | None]) -> tuple[bool, float]:
+        failed = runs.last_outcome(config.work_root, item[0]) == runs.OUTCOME_FAILED
+        return failed, -(float('inf') if item[1] is None else item[1])
+
+    return sorted(ages, key=order), True
+
+
+def newest_age(config: ScheduleConfig, tenant: str, invoke: Invoke) -> float | None:
+    code, report = invoke(['age', '--tenant', tenant, *config.store_arguments()])
+    if code not in (cli.EXIT_OK, cli.EXIT_NOT_VERIFIED):
+        return None
+    try:
+        age = json.loads(report)['age_seconds']
+    except (ValueError, KeyError, TypeError):
+        return None
+    return float(age) if isinstance(age, (int, float)) else None
+
+
+def capture_sizes(report: str) -> tuple[int, int] | None:
+    """(encrypted database bytes this capture wrote, total bytes of all the tenant's objects in its index at that capture)."""
+    try:
+        manifest = json.loads(report)
+        return int(manifest['ciphertext_bytes']), int(manifest['contents_object_bytes'])
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def report_not_reached(tenant: str, age: float | None, fail: Callable[..., None]) -> None:
+    """Name a tenant the run left uncaptured: ``backup_stale`` once its newest artifact is past the RPO, else ``backup_failed``.
+
+    ``backup_stale`` raises nothing for an artifact still inside the RPO, and an uncaptured tenant must always be heard.
+    """
+    if age is not None and age > RPO_SECONDS:
+        fail(tenant, f'{REASON_NOT_REACHED}; newest backup is {int(age)} seconds old',
+             ['backup_stale', '--database', tenant, '--age-seconds', str(int(age)), '--rpo-seconds', str(RPO_SECONDS)])
+    else:
+        fail(tenant, REASON_NOT_REACHED)
 
 
 def mark_daily(marker: Path, fail: Callable[..., None], tenant: str, *, owed: bool) -> None:
@@ -227,7 +391,16 @@ def main(environ: Mapping[str, str] | None = None) -> int:
     except BackupError as error:
         sys.stderr.write(f'tenant-backup: {error}\n')
         return cli.EXIT_REFUSED
-    return run(config)
+
+    stop = threading.Event()
+
+    def terminate(_signal: int, _frame: object) -> None:
+        stop.set()
+        raise RunTerminated
+
+    # systemd sends SIGTERM when TimeoutStartSec runs out: turn it into a report of every tenant not finished.
+    signal.signal(signal.SIGTERM, terminate)
+    return run(config, stop=stop)
 
 
 if __name__ == '__main__':

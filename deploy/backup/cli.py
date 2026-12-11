@@ -39,6 +39,7 @@ from deploy.backup.errors import BackupError, BackupHeldError, PurgeIncompleteEr
 from deploy.backup.keyring import keyring_from_environment
 from deploy.backup.manifest import CAPTURE_KINDS, KIND_CANDIDATE, require_tenant
 from deploy.backup.recover import fetch_artifact, key_census, latest_artifact, newest_of_kind
+from deploy.backup.runs import read_runs
 from deploy.backup.snapshot import CaptureSource, validate_filestore
 from deploy.backup.store import build_store
 from deploy.backup.verify import PostgresConnection, RestoreTools, restore_verified
@@ -101,6 +102,8 @@ def build_parser() -> argparse.ArgumentParser:
     report = commands.add_parser('status', help='report RPO, RTO and the verified restore')
     report.add_argument('--record', required=True, type=Path,
                         help='the drill record (restore-drill.json) to read')
+    report.add_argument('--work-root', type=Path,
+                        help='also report each tenant\'s latest scheduled run (duration and bytes) from this work root')
     report.add_argument('--now', help='override the current time, ISO 8601 (tests only)')
 
     fetch = commands.add_parser('fetch', help='fetch, authenticate and extract one artifact')
@@ -351,6 +354,8 @@ def _run_age(args: argparse.Namespace, _runner, _tools) -> int:
 
 def _run_status(args: argparse.Namespace, _runner, _tools) -> int:
     report = drill_status(record=args.record, now=_parse_now(args.now))
+    if args.work_root:
+        report['tenant_runs'] = read_runs(args.work_root)
     _write_json(report)
     return EXIT_OK if report['restore_verified'] else EXIT_NOT_VERIFIED
 
