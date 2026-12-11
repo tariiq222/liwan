@@ -7,8 +7,8 @@ One line per item: ``ok <item>`` (``ok <item>: <note>`` when the item has one to
 --apply), ``MISSING <item>: <what a human must do>`` or ``FAILED <item>: <reason>`` (a symlink or wrong file type where a
 path must be what it should, or a command that failed).
 The last line is ``RESULT: bringup ok`` (exit 0) or ``RESULT: bringup incomplete <n>`` (exit 1). Default is check-only;
-``--apply`` needs root (exit 2 otherwise). A second ``--apply`` changes nothing. ``--post-run`` adds the checks of A8.2a to
-A8.7 (after the first release). The tool never prints a secret, a file content or a command output.
+``--apply`` needs root (exit 2 otherwise). A second ``--apply`` changes nothing. ``--post-run`` adds the checks of A6.1e and of
+A8.2a to A8.8 (after the first release). The tool never prints a secret, a file content or a command output.
 
 The items are a flat registry (``REGISTRY``); the runner knows none of them, so a new item is one more entry. Every host
 access goes through ``Host``. The environment name only selects the release config; all differences come from that file.
@@ -197,6 +197,10 @@ RECOVERY_RECORD = Path('/var/lib/liwan-release/recovery-key-verification.json')
 RECOVERY_RECORD_CONTRACT = 2
 RECOVERY_ARTIFACT_SOURCES = ('control-plane', 'tenant')
 RECOVERY_SALT = re.compile(r'[0-9a-f]+')
+# This check collects with the default ring files only (`BACKUP_RING_ENV_FILES`), and the record keeps source names, not paths, so a
+# key that only a file given with `--ring-env-file` names can never match: the ring belongs in one of the default files.
+RECOVERY_RING_HINT = ('a backup key must be named by the release config or one of /etc/liwan/tenant-backup.env, effect.env, '
+                      'shared-worker.env or control-backup.env, because this check reads no other file')
 # A8.8: the database containers the kernel's out-of-memory killer must spare (`oom_score_adj` below zero).
 COMPOSE_SERVICE_LABEL, COMPOSE_PROJECT_LABEL = 'com.docker.compose.service', 'com.docker.compose.project'
 TENANT_DATABASE_SERVICE, CONTROL_DATABASE_SERVICE = 'db', 'control-db'
@@ -1011,17 +1015,22 @@ def enabled_unit(ctx: Context, unit: str) -> Status:
     return OK if code == 0 and output.strip() == 'enabled' else missing(f'{unit} is not enabled')
 
 
+def running_unit(ctx: Context, unit: str) -> Status:
+    """Enabled and active: a unit enabled without ``--now``, or stopped by hand, runs nothing until the next reboot."""
+    enabled = enabled_unit(ctx, unit)
+    if not enabled.ok:
+        return enabled
+    code, output = ctx.host.run(['systemctl', 'is-active', unit])
+    return OK if code == 0 and output.strip() == 'active' else missing(f'{unit} is not active')
+
+
 def check_firewall_unit(ctx: Context) -> Status:
     path, source = SYSTEMD_DIR / FIREWALL_UNIT, ctx.repo_dir / FIREWALL_UNIT
     if inspect(ctx.host, path, REGULAR_FILE) is None:
         return missing(f'{path} is not installed')
     if unit_differs(ctx, path, source):
         return missing(f'{path} differs from {source}; review it and replace it by hand')
-    enabled = enabled_unit(ctx, FIREWALL_UNIT)
-    if not enabled.ok:
-        return enabled
-    code, output = ctx.host.run(['systemctl', 'is-active', FIREWALL_UNIT])
-    return OK if code == 0 and output.strip() == 'active' else missing(f'{FIREWALL_UNIT} is not active')
+    return running_unit(ctx, FIREWALL_UNIT)
 
 
 def apply_firewall_unit(ctx: Context) -> None:
@@ -1466,7 +1475,7 @@ def check_alert_channel(ctx: Context) -> Status:
 
 
 def timer_item(unit: str) -> Item:
-    return Item(f'timer-{unit.removeprefix("liwan-").removesuffix(".timer")}', lambda ctx: enabled_unit(ctx, unit),
+    return Item(f'timer-{unit.removeprefix("liwan-").removesuffix(".timer")}', lambda ctx: running_unit(ctx, unit),
                 f'install {unit} from deploy/control-plane/ and enable it with systemctl enable --now (A6.4 to A6.6)')
 
 
@@ -1508,7 +1517,7 @@ def check_effect_gate_scope(ctx: Context) -> Status:
 
 
 def check_effect_network_socket(ctx: Context) -> Status:
-    return enabled_unit(ctx, EFFECT_NETWORK_SOCKET)
+    return running_unit(ctx, EFFECT_NETWORK_SOCKET)
 
 
 def runtime_directory_problem(ctx: Context, unit: str) -> str:
@@ -1892,6 +1901,8 @@ def check_recovery_record(ctx: Context) -> Status:
     unknown = len(set(recorded) - set(current))
     problems = ([f'changed since the verified export: {", ".join(changed)}'] if changed else []) + (
         [f'{unknown} recorded entries are no longer in use'] if unknown else [])
+    if problems and any(name.startswith('backup-key:') for name in (*changed, *set(recorded) - set(current))):
+        problems.append(RECOVERY_RING_HINT)
     return missing('; '.join(problems)) if problems else OK
 
 
@@ -1908,8 +1919,10 @@ def container_oom_problem(ctx: Context, service: str, project: str | None) -> st
         if code != 0 or not pid.isdigit() or int(pid) == 0:
             return f'the {service} container has no process'
         score = ctx.host.read_text(f'/proc/{pid}/oom_score_adj').strip()
-        if not score.lstrip('-').isdigit() or int(score) >= 0:
-            return f'the {service} container runs with oom_score_adj {score}, not below zero'
+        if not score.lstrip('-').isdigit():
+            return f'the {service} container has an unreadable oom_score_adj'
+        if int(score) >= 0:
+            return f'the {service} container runs with oom_score_adj {int(score)}, not below zero'
     return ''
 
 
@@ -2035,7 +2048,7 @@ def parse_args(argv):
     parser = argparse.ArgumentParser(description=(__doc__ or '').split('\n', 1)[0])
     parser.add_argument('--environment', required=True)
     parser.add_argument('--apply', action='store_true', help='create what is missing and may be created (needs root)')
-    parser.add_argument('--post-run', action='store_true', help='also run the checks of A8.2a to A8.7')
+    parser.add_argument('--post-run', action='store_true', help='also run the checks of A6.1e and A8.2a to A8.8')
     return parser.parse_args(argv)
 
 

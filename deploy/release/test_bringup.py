@@ -71,6 +71,8 @@ POOL_ROOT, POOL_STATE = f'{STATE}/pools', f'{STATE}/pools/default/state'
 EFFECT_EXEC = ('{ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 -E -s -B -m tools.shared_saas_lifecycle.effect_gate '
                '--scope local ; ignore_errors=no ; start_time=[n/a] }')
 RECORD = str(bringup.RECOVERY_RECORD)
+READINESS_UNITS = {*bringup.READINESS_TIMERS, bringup.EFFECT_NETWORK_SOCKET}
+CONTROL_PLANE = HERE.parent / 'control-plane'
 CONTROL_BACKUP_ENV = str(bringup.CONTROL_BACKUP_ENV_FILE)
 CONTROL_BACKUP_ENV_TEXT = ('LIWAN_CONTROL_BACKUP_WORK_ROOT=/var/lib/liwan-control-backup/work\n'
                            'LIWAN_CONTROL_BACKUP_STATE_DIR=/var/lib/liwan-control-backup/work.state\n')
@@ -399,7 +401,8 @@ def seeded_host(euid: int = 0) -> FakeHost:
     host.versions = {'node': 'v22.3.0', 'npm': '10.8.1', 'pg_dump': 'pg_dump (PostgreSQL) 16.4', 'git': 'git version 2.43.0',
                      'python3': 'Python 3.12.3'}
     host.openssl_ed25519 = True
-    host.enabled |= {*bringup.READINESS_TIMERS, bringup.EFFECT_NETWORK_SOCKET}
+    host.enabled |= {*READINESS_UNITS}
+    host.active |= READINESS_UNITS  # enabled with --now: the gates want these running
     host.loaded_units = {bringup.EFFECT_UNIT: {'ExecStart': EFFECT_EXEC},
                          bringup.TENANT_BACKUP_UNIT: dict(bringup.BACKUP_LOCK_RUNTIME),
                          bringup.CONTROL_BACKUP_UNIT: dict(bringup.BACKUP_LOCK_RUNTIME)}
@@ -891,7 +894,7 @@ class SafetyTest(unittest.TestCase):
         self.assertIn('systemctl enable --now liwan-firewall.service', host.mutations)
         self.assertIn('systemctl enable --no-reload liwan-shared-worker.service', host.mutations)
         self.assertNotIn('systemctl enable --now liwan-shared-worker.service', host.mutations)
-        self.assertEqual({'liwan-firewall.service'}, host.active)
+        self.assertEqual({'liwan-firewall.service'}, host.active - READINESS_UNITS)  # the seeded host already runs the readiness units
 
     def test_an_enabled_but_inactive_firewall_unit_is_missing_then_started_by_apply(self):
         host = seeded_host()
@@ -2265,11 +2268,58 @@ class ReadinessGatesTest(unittest.TestCase):
         del host.files[CONTROL_BACKUP_ENV]
         self.assertIn(f'{CONTROL_BACKUP_ENV} does not exist', self.line(host, 'control-backup-unit'))
 
+    def test_a_timer_or_socket_enabled_but_not_running_is_missing(self):
+        for unit in sorted(READINESS_UNITS):
+            with self.subTest(unit):
+                host = seeded_host()
+                host.active.discard(unit)
+                found = statuses(run(host)[1])
+                name = 'effect-network-socket' if unit.endswith('.socket') else f'timer-{unit.removeprefix("liwan-").removesuffix(".timer")}'
+                self.assertEqual('MISSING', found[name])
+                self.assertIn(f'{unit} is not active', self.line(host, name))
+
+    def test_a_ring_named_only_by_a_ring_env_file_is_explained(self):
+        host = seeded_host()
+        host.fingerprints = {**FINGERPRINTS}
+        record = json.loads(RECORD_TEXT)
+        record['fingerprints']['backup-key:k9'] = 'aaaaaaaaaaaaaaaa'
+        host.files[RECORD] = regular(0o600, text=json.dumps(record))
+        line = self.post(host, 'post-run-recovery-record')
+        self.assertIn('1 recorded entries are no longer in use', line)
+        self.assertIn('control-backup.env', line)
+
+    def test_constants_match_the_real_unit_files_and_the_compose_service_names(self):
+        unit_parser = configparser.ConfigParser(interpolation=None, strict=False)
+        unit_parser.optionxform = str
+        for timer in bringup.READINESS_TIMERS:
+            unit_parser.read_string((CONTROL_PLANE / timer).read_text(encoding='utf-8'))
+            self.assertIn('timers.target', unit_parser['Install']['WantedBy'])
+            unit_parser = configparser.ConfigParser(interpolation=None, strict=False)
+            unit_parser.optionxform = str
+
+        def service(name):
+            parser = configparser.ConfigParser(interpolation=None, strict=False)
+            parser.optionxform = str
+            parser.read_string((CONTROL_PLANE / name).read_text(encoding='utf-8'))
+            return parser['Service']
+
+        for unit, file in ((bringup.TENANT_BACKUP_UNIT, 'liwan-tenant-backup.service'),
+                           (bringup.CONTROL_BACKUP_UNIT, 'liwan-control-backup@.service')):
+            self.assertEqual(file, unit.replace('@hourly', '@'))
+            self.assertEqual(bringup.BACKUP_LOCK_RUNTIME, {key: service(file)[key] for key in bringup.BACKUP_LOCK_RUNTIME})
+        self.assertEqual(bringup.CONTROL_BACKUP_STATE_ROOT, Path('/var/lib') / service('liwan-control-backup@.service')['StateDirectory'])
+        self.assertTrue(bringup.EFFECT_UNIT.startswith('liwan-effect@'))
+        self.assertTrue(service('liwan-effect@.service')['ExecStart'].endswith(' '.join(bringup.EFFECT_LOCAL_SCOPE_ARGS)))
+        self.assertTrue((CONTROL_PLANE / bringup.EFFECT_NETWORK_SOCKET).is_file())
+        self.assertIn(f'  {bringup.TENANT_DATABASE_SERVICE}:\n', REAL_STACK_COMPOSE)
+        control = (CONTROL_PLANE / 'compose.production.yml').read_text(encoding='utf-8')
+        self.assertIn(f'  {bringup.CONTROL_DATABASE_SERVICE}:\n', control)
+
     def test_recovery_record_constants_match_the_bundle_tool(self):
         from deploy import recovery_bundle
         self.assertEqual((recovery_bundle.VERIFICATION_RECORD_PATH, recovery_bundle.RECORD_CONTRACT),
                          (bringup.RECOVERY_RECORD, bringup.RECOVERY_RECORD_CONTRACT))
-        self.assertEqual({'control-plane', 'tenant'}, set(bringup.RECOVERY_ARTIFACT_SOURCES))
+        self.assertEqual({recovery_bundle.CONTROL_PLANE_SOURCE, recovery_bundle.TENANT_SOURCE}, set(bringup.RECOVERY_ARTIFACT_SOURCES))
 
     def test_recovery_record_must_exist_be_readable_and_describe_this_host(self):
         def record(**change):
@@ -2293,7 +2343,7 @@ class ReadinessGatesTest(unittest.TestCase):
         host = seeded_host()
         host.fingerprints = {**FINGERPRINTS, 'backup-key:k1': SECRET, 'backup-key:k2': 'aaaaaaaaaaaaaaaa'}
         line = self.post(host, 'post-run-recovery-record')
-        self.assertIn('(changed since the verified export: backup-key:k1, backup-key:k2)', line)
+        self.assertIn('(changed since the verified export: backup-key:k1, backup-key:k2;', line)
         self.assertNotIn(SECRET, line)
         host.fingerprints = {'LIWAN_SECRET_KEYS': FINGERPRINTS['LIWAN_SECRET_KEYS']}
         self.assertIn('1 recorded entries are no longer in use', self.post(host, 'post-run-recovery-record'))
@@ -2315,14 +2365,15 @@ class ReadinessGatesTest(unittest.TestCase):
     def test_both_databases_must_run_with_a_negative_oom_score(self):
         for name, change in (('control db unprotected', {'/proc/4002/oom_score_adj': '0\n'}),
                              ('tenant db positive', {'/proc/4001/oom_score_adj': '500\n'}),
-                             ('not a number', {'/proc/4001/oom_score_adj': 'x\n'})):
+                             ('not a number', {'/proc/4001/oom_score_adj': 'SECRET-x\n'})):
             with self.subTest(name):
                 host = seeded_host()
                 for path, text in change.items():
                     host.files[path] = regular(text=text)
                 line = self.post(host, 'post-run-database-oom')
                 self.assertTrue(line.startswith('MISSING post-run-database-oom:'), line)
-                self.assertIn('not below zero', line)
+                self.assertIn('oom_score_adj', line)
+                self.assertNotIn('SECRET', line)
         for name, change in (('no tenant db', {'db': []}), ('no control db', {'control-db': []})):
             with self.subTest(name):
                 host = seeded_host()
