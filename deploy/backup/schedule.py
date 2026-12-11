@@ -27,6 +27,7 @@ import json
 import os
 import signal
 import sys
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -166,9 +167,11 @@ def run(
     invoke: Invoke = invoke_cli,
     alert: Alert = send_alert,
     clock: Callable[[], float] = time.monotonic,
+    stop: threading.Event | None = None,
 ) -> int:
     """Back up every active tenant once, oldest backup first; the exit code is 0 only when every tenant is fresh and reached."""
     started = clock()
+    stopped = stop or threading.Event()
     current = now or datetime.now(timezone.utc)
     failures = 0
 
@@ -192,7 +195,9 @@ def run(
         fail(RUNS_TARGET, REASON_RECORD_CLEANUP)
 
     def expired() -> bool:
-        return clock() - started >= NEW_CAPTURE_DEADLINE_SECONDS
+        # Once the stop signal came, no capture may start, even if something between the signal and here swallowed the
+        # exception (a failing upload abort turns it into a storage error).
+        return stopped.is_set() or clock() - started >= NEW_CAPTURE_DEADLINE_SECONDS
 
     # Every tenant is "not reached" until its captures finish; a stop signal names exactly those still in this list.
     pending: list[tuple[str, float | None]] = [(tenant, None) for tenant in active]
@@ -212,6 +217,9 @@ def run(
     except RunTerminated:
         sys.stderr.write('tenant-backup: stopped by the unit timeout\n')
     for unreached, unreached_age in pending:
+        if current.hour == DAILY_CAPTURE_HOUR_UTC:
+            # The daily was not captured: keep it owed so a later run takes it instead of losing the day's daily.
+            mark_daily(config.daily_marker(unreached), fail, unreached, owed=True)
         report_not_reached(unreached, unreached_age, fail)
     return EXIT_FAILED if failures else EXIT_OK
 
@@ -229,16 +237,20 @@ def capture_tenant(
     fail: Callable[..., None],
     expired: Callable[[], bool],
 ) -> None:
-    """Capture, record, prune and check one tenant; raises ``_CeilingPassed`` before a kind it has no time to start."""
+    """Capture, record, prune and check one tenant; a kind the ceiling leaves no time for is skipped (a daily stays owed)."""
     tenant_started = clock()
     captured = True
     outcomes: set[str] = set()
     database_bytes: int | None = 0
     object_bytes: int | None = None
     marker = config.daily_marker(tenant)
-    for index, kind in enumerate(capture_kinds(current, marker.exists())):
+    kinds = capture_kinds(current, marker.exists())
+    for index, kind in enumerate(kinds):
         if index and expired():
-            raise _CeilingPassed
+            sys.stderr.write(f'tenant-backup: {tenant}: {", ".join(kinds[index:])} capture not started, ceiling passed\n')
+            if KIND_DAILY in kinds[index:]:
+                mark_daily(marker, fail, tenant, owed=True)
+            break
         code, report = invoke(config.capture_arguments(tenant, kind))
         if code == cli.EXIT_HELD:
             # A release holds this tenant's database. That is no failure and raises no alert; its backup stays the oldest,
@@ -379,12 +391,16 @@ def main(environ: Mapping[str, str] | None = None) -> int:
     except BackupError as error:
         sys.stderr.write(f'tenant-backup: {error}\n')
         return cli.EXIT_REFUSED
+
+    stop = threading.Event()
+
     def terminate(_signal: int, _frame: object) -> None:
+        stop.set()
         raise RunTerminated
 
     # systemd sends SIGTERM when TimeoutStartSec runs out: turn it into a report of every tenant not finished.
     signal.signal(signal.SIGTERM, terminate)
-    return run(config)
+    return run(config, stop=stop)
 
 
 if __name__ == '__main__':

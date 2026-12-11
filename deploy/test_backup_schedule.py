@@ -154,13 +154,24 @@ class TestRun(unittest.TestCase):
         self.assertEqual(sorted(call[call.index('--database') + 1] for call in alert_calls), ['a', 'b', 'c'])
         self.assertTrue(all(call[-1] == schedule.REASON_NOT_REACHED for call in alert_calls if call[0] == 'backup_failed'))
 
-    def test_the_ceiling_is_checked_between_the_hourly_and_the_daily_capture(self):
+    def test_the_ceiling_between_the_hourly_and_the_daily_capture_keeps_the_daily_owed_for_every_tenant(self):
         clock = Clock()
-        invoke = TimedRecorder(clock, {'capture': schedule.NEW_CAPTURE_DEADLINE_SECONDS})
-        code, alert_calls = self.run_schedule(['a', 'b'], invoke, now=DAILY_HOUR, clock=clock)
-        kinds = [call[call.index('--kind') + 1] for call in invoke.calls if call[0] == 'capture']
-        self.assertEqual((code, kinds), (schedule.EXIT_FAILED, ['hourly']))
-        self.assertEqual(sorted(call[call.index('--database') + 1] for call in alert_calls), ['a', 'b'])
+        with tempfile.TemporaryDirectory() as work:
+            config = schedule.ScheduleConfig(Path(work), Path('/data'), Path('/usr/bin/pg_dump'), pg_user='postgres')
+            invoke = TimedRecorder(clock, {'capture': schedule.NEW_CAPTURE_DEADLINE_SECONDS})
+            code, alert_calls = self.run_schedule(['a', 'b'], invoke, now=DAILY_HOUR, config=config, clock=clock)
+            kinds = [call[call.index('--kind') + 1] for call in invoke.calls if call[0] == 'capture']
+            self.assertEqual(kinds, ['hourly'])
+            # a: hourly captured, recorded, pruned and checked, its daily owed; b: not reached, named, its daily owed.
+            self.assertEqual(code, schedule.EXIT_FAILED)
+            self.assertEqual([call[call.index('--database') + 1] for call in alert_calls], ['b'])
+            self.assertIn(('prune', 'a'), invoke.commands())
+            self.assertEqual(schedule.runs.last_outcome(Path(work), 'a'), 'captured')
+            self.assertTrue(config.daily_marker('a').exists() and config.daily_marker('b').exists())
+            later = Recorder()
+            self.run_schedule(['a', 'b'], later, now=NOON, config=config)
+            self.assertEqual(sorted(call[call.index('--tenant') + 1] for call in later.calls
+                                    if call[0] == 'capture' and call[call.index('--kind') + 1] == 'daily'), ['a', 'b'])
 
     def test_a_stop_signal_during_a_capture_names_the_tenant_in_flight_and_the_rest(self):
         def stop_in_b(argv):
@@ -178,6 +189,28 @@ class TestRun(unittest.TestCase):
         code, alert_calls = self.run_schedule(['a', 'b', 'c'], invoke_with_stop)
         self.assertEqual(code, schedule.EXIT_FAILED)
         self.assertEqual(sorted(call[call.index('--database') + 1] for call in alert_calls), ['b', 'c'])
+
+    def test_a_stop_signal_swallowed_by_a_failing_capture_still_starts_nothing_more(self):
+        stop = schedule.threading.Event()
+        invoke = Recorder()
+
+        def swallowing(argv):
+            if argv[0] == 'capture' and argv[argv.index('--tenant') + 1] == 'a':
+                stop.set()  # the handler ran, but a failing upload abort turned the exception into a plain failure
+                return cli.EXIT_REFUSED, ''
+            return invoke(argv)
+
+        alert_calls: list[list[str]] = []
+        with tempfile.TemporaryDirectory() as work, contextlib.redirect_stderr(io.StringIO()):
+            config = schedule.ScheduleConfig(Path(work), Path('/data'), Path('/usr/bin/pg_dump'), pg_user='postgres')
+            code = schedule.run(config, now=DAILY_HOUR, tenants=lambda: ['a', 'b', 'c'], invoke=swallowing,
+                                alert=lambda argv: alert_calls.append(argv) or 0, stop=stop)
+            owed = [config.daily_marker(t).exists() for t in ('a', 'b', 'c')]
+        self.assertEqual(code, schedule.EXIT_FAILED)
+        self.assertEqual(self.captured(invoke), [])
+        named = sorted(call[call.index('--database') + 1] for call in alert_calls)
+        self.assertEqual(sorted(set(named)), ['a', 'b', 'c'])
+        self.assertEqual(owed, [True, True, True])
 
     def test_the_stop_signal_handler_is_installed_by_main(self):
         with mock.patch.object(schedule.signal, 'signal') as install, mock.patch.object(schedule, 'run', return_value=0):
