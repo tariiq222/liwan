@@ -515,6 +515,8 @@ services:
     image: liwan-odoo:${LIWAN_IMAGE_TAG:?set LIWAN_IMAGE_TAG to the built image tag}
     restart: "no"
     mem_limit: ${LIWAN_TENANT_STORAGE_MEM_LIMIT:?set by render.py from deploy/odoo_sizing.py}
+    # Started outside the plan unless LIWAN_SIZING_SERVICES names it: killed before the live Odoo (500), never PostgreSQL.
+    oom_score_adj: 800
     logging:
       driver: none
     entrypoint: ["python3", "-E", "-s", "-B", "/opt/liwan/oci_provision.py"]
@@ -558,6 +560,8 @@ services:
     build: { context: ./ai-egress }
     restart: unless-stopped
     mem_limit: ${LIWAN_EGRESS_MEM_LIMIT:?set by render.py from deploy/odoo_sizing.py}
+    # Started outside the plan unless LIWAN_SIZING_SERVICES names it: killed before the live Odoo (500), never PostgreSQL.
+    oom_score_adj: 800
     logging: *liwan-logging
     # Debian's unprivileged `proxy` user (13:13) on port 3128, no capability, nothing writable beyond a tmpfs.
     user: proxy
@@ -693,6 +697,8 @@ services:
       dockerfile: deploy/shared/Dockerfile
     restart: unless-stopped
     mem_limit: ${LIWAN_TIKTOK_RELAY_MEM_LIMIT:?set by render.py from deploy/odoo_sizing.py}
+    # Started outside the plan unless LIWAN_SIZING_SERVICES names it: killed before the live Odoo (500), never PostgreSQL.
+    oom_score_adj: 800
     logging: *liwan-logging
     command: ["node", "deploy/shared/tiktok-relay.mjs"]
     environment:

@@ -117,15 +117,65 @@ class TestWorkerCountIsComputed(unittest.TestCase):
                 self.assertEqual('restore-odoo (plan limit)' in reserved, flags.get('restore_slot', False))
         self.assertLess(odoo_sizing.compute(box, odoo_sizing.Assumptions(restore_slot=True)).workers, base)
 
-    def test_the_optional_profiles_come_from_compose_profiles(self):
-        self.assertEqual(odoo_sizing.optional_profile_assumptions(None), {})
-        self.assertEqual(odoo_sizing.optional_profile_assumptions('ai,tiktok'), {'tiktok_relay': True})
-        self.assertEqual(odoo_sizing.optional_profile_assumptions(' restore , tenant-storage'),
+    def test_the_optional_services_come_from_the_sizing_key(self):
+        self.assertEqual(odoo_sizing.optional_service_assumptions(None), {})
+        self.assertEqual(odoo_sizing.optional_service_assumptions(''), {})
+        self.assertEqual(odoo_sizing.optional_service_assumptions('tiktok'), {'tiktok_relay': True})
+        self.assertEqual(odoo_sizing.optional_service_assumptions(' restore , tenant-storage'),
                          {'restore_slot': True, 'tenant_storage': True})
+        with self.assertRaisesRegex(odoo_sizing.SizingError, r'LIWAN_SIZING_SERVICES names unknown services: bogus, tiktok-relay'):
+            odoo_sizing.optional_service_assumptions('tenant-storage,tiktok-relay,bogus')
         plain = odoo_sizing.plan_for_profile('a1_4ocpu_32g')
-        restoring = odoo_sizing.plan_for_profile('a1_4ocpu_32g', compose_profiles='restore')
+        restoring = odoo_sizing.plan_for_profile('a1_4ocpu_32g', sizing_services='restore')
         self.assertIn('restore-db (plan limit)', {item['item'] for item in restoring.memory_plan})
         self.assertNotIn('restore-db (plan limit)', {item['item'] for item in plain.memory_plan})
+
+    def test_the_cli_prints_the_plan_the_render_writes_for_the_same_key(self):
+        for services in ('', 'tiktok', 'restore,tenant-storage'):
+            with self.subTest(services=services):
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    self.assertEqual(odoo_sizing.main(['--profile', 'a1_4ocpu_32g', '--sizing-services', services]), 0)
+                expected = odoo_sizing.plan_for_profile('a1_4ocpu_32g', sizing_services=services).as_report()
+                self.assertEqual(json.loads(output.getvalue()), json.loads(json.dumps(expected)))
+        error = io.StringIO()
+        with contextlib.redirect_stderr(error):
+            self.assertEqual(odoo_sizing.main(['--sizing-services', 'bogus']), 1)
+        self.assertIn('bogus', error.getvalue())
+
+    def test_a_restore_slot_does_not_fit_the_production_box_and_fits_the_32_gib_one(self):
+        with self.assertRaises(odoo_sizing.SizingError):
+            odoo_sizing.plan_for_profile(None, sizing_services='restore')
+        sizing = odoo_sizing.plan_for_profile('a1_4ocpu_32g', sizing_services='restore')
+        self.assertEqual((sizing.workers, sizing.tenants_served), (9, 40))
+
+    def test_every_limit_of_the_service_table_must_be_positive(self):
+        for service in odoo_sizing.PLAN_SERVICES:
+            with self.subTest(service=service.name), self.assertRaisesRegex(odoo_sizing.SizingError, service.field):
+                odoo_sizing.compute(odoo_sizing.BOX_A1_4_32, odoo_sizing.Assumptions(**{service.field: 0}))
+
+    def test_the_report_lists_every_limit_and_optional_flag_of_the_table(self):
+        assumptions = odoo_sizing.compute(odoo_sizing.BOX_A1_4_32, odoo_sizing.Assumptions()).as_report()['assumptions']
+        for service in odoo_sizing.PLAN_SERVICES:
+            self.assertIn(service.field, assumptions)
+        for field in odoo_sizing.OPTIONAL_SERVICES.values():
+            self.assertIn(field, assumptions)
+        self.assertEqual(assumptions['one_off_slot_mib'], 800)
+
+    def test_the_documented_threshold_for_nine_workers_is_pinned(self):
+        for gib, workers in ((28, 8), (29, 8), (30, 9), (31, 9), (32, 9)):
+            with self.subTest(gib=gib):
+                sizing = odoo_sizing.compute(odoo_sizing.Box('x', 4, gib), odoo_sizing.Assumptions())
+                self.assertEqual((sizing.workers, sizing.tenants_served), (workers, 40))
+        self.assertIn('pool_memory_cap', odoo_sizing.compute(odoo_sizing.Box('x', 4, 30), odoo_sizing.Assumptions()).caps_applied)
+        self.assertEqual(odoo_sizing.compute(odoo_sizing.Box('x', 4, 31), odoo_sizing.Assumptions()).caps_applied, ())
+
+    def test_an_optional_service_on_staging_is_refused_by_its_cause(self):
+        profile = odoo_sizing.BOX_PROFILES['staging_12g']
+        for flags in ({'tiktok_relay': True}, {'tenant_storage': True}, {'restore_slot': True}, {'one_off_slot': True}):
+            with self.subTest(flags=flags), self.assertRaisesRegex(
+                    odoo_sizing.SizingError, r'memory_fits_box \(.*over-commit \d+ MiB of 4096 MiB swap\).*LIWAN_SIZING_SERVICES'):
+                odoo_sizing.compute(profile.box, replace(profile.assumptions, tenants=10, **flags))
 
     def test_one_off_runs_are_reserved_as_one_slot_of_the_larger_kind(self):
         sizing = odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions())
@@ -329,8 +379,8 @@ class TestMemoryBudget(unittest.TestCase):
         self.assertGreater(odoo_sizing.ODOO_OOM_SCORE_ADJ, 0)
         sizing = odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions())
         self.assertTrue(next(item for item in sizing.invariants if item['name'] == 'database_outlives_odoo')['holds'])
-        self.assertEqual(sizing.as_report()['oom_score_adj'], {'database': -900, 'odoo': 500, 'restore': 800})
-        self.assertGreater(odoo_sizing.RESTORE_OOM_SCORE_ADJ, odoo_sizing.ODOO_OOM_SCORE_ADJ)
+        self.assertEqual(sizing.as_report()['oom_score_adj'], {'database': -900, 'odoo': 500, 'optional_services': 800})
+        self.assertGreater(odoo_sizing.OPTIONAL_SERVICE_OOM_SCORE_ADJ, odoo_sizing.ODOO_OOM_SCORE_ADJ)
 
     def test_the_reservations_are_the_limits_of_the_compose_files(self):
         reserved = dict(odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions()).assumptions.fixed_containers)
@@ -758,12 +808,15 @@ class TestEveryContainerIsClassified(unittest.TestCase):
                 self.assertIn(f'mem_limit: ${{{service.variable}:?', block)
                 self.assertTrue(hasattr(odoo_sizing.Assumptions(), service.field))
 
-    def test_the_restore_services_are_killed_before_odoo_in_every_case(self):
+    def test_the_optional_services_are_killed_before_odoo_in_every_case(self):
         text = odoo_sizing.STACK_COMPOSE.read_text(encoding='utf-8')
-        for name in ('restore-db', 'restore-odoo'):
+        optional = [service.name for service in odoo_sizing.PLAN_SERVICES if service.runs in odoo_sizing.OPTIONAL_SERVICES]
+        self.assertEqual(sorted(optional), ['restore-db', 'restore-odoo', 'tenant-storage', 'tenant-storage-egress', 'tiktok-relay'])
+        for name in optional:
             block = re.search(rf'(?ms)^  {name}:\n(.*?)(?=^  [\w-]+:\n|^\S)', text).group(1)
             with self.subTest(service=name):
-                self.assertIn(f'oom_score_adj: {odoo_sizing.RESTORE_OOM_SCORE_ADJ}\n', block)
+                self.assertIn(f'oom_score_adj: {odoo_sizing.OPTIONAL_SERVICE_OOM_SCORE_ADJ}\n', block)
+        self.assertGreater(odoo_sizing.OPTIONAL_SERVICE_OOM_SCORE_ADJ, odoo_sizing.ODOO_OOM_SCORE_ADJ)
 
     def test_the_compose_files_carry_the_kill_order_the_plan_states(self):
         stack = odoo_sizing.STACK_COMPOSE.read_text(encoding='utf-8')
@@ -795,6 +848,7 @@ def scale_rows():
         ('4 / 24', odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions())),
         ('staging 2 / 12', odoo_sizing.compute(staging.box, replace(staging.assumptions, tenants=10))),
         ('4 / 28', odoo_sizing.compute(odoo_sizing.Box('4/28', 4, 28), odoo_sizing.Assumptions())),
+        ('4 / 30', odoo_sizing.compute(odoo_sizing.Box('4/30', 4, 30), odoo_sizing.Assumptions())),
         ('4 / 32', odoo_sizing.compute(odoo_sizing.BOX_A1_4_32, odoo_sizing.Assumptions())),
         ('8 / 48', odoo_sizing.compute(odoo_sizing.Box('8/48', 8, 48), odoo_sizing.Assumptions())),
         ('16 / 96', odoo_sizing.compute(odoo_sizing.Box('16/96', 16, 96), odoo_sizing.Assumptions())),
@@ -838,7 +892,7 @@ class TestOperationsRecord(unittest.TestCase):
     def test_the_scale_up_table_is_what_the_plan_computes(self):
         text = SIZING_DOC.read_text(encoding='utf-8')
         rows = list(scale_rows())
-        self.assertEqual(len(rows), 6)
+        self.assertEqual(len(rows), 7)
         for row in rows:
             with self.subTest(row=row):
                 self.assertIn(row, text)
@@ -846,12 +900,13 @@ class TestOperationsRecord(unittest.TestCase):
     def test_the_page_states_what_is_assumed_and_what_nothing_enforces(self):
         text = SIZING_DOC.read_text(encoding='utf-8')
         assumptions = odoo_sizing.Assumptions()
-        for name, value in (('web', assumptions.web_rss_mib), ('proxy', assumptions.proxy_mib),
-                            ('guard', assumptions.guard_mib), ('ai', assumptions.ai_mib),
-                            ('pgbouncer', assumptions.pgbouncer_mib), ('egress', assumptions.egress_mib)):
-            with self.subTest(limit=name):
-                self.assertIn(f'| {name} | {value} |', text)
-        for phrase in ('H12', 'غير مقاسة', 'لا شيء يمنع', f'LIMIT_MEMORY_SOFT_MIB // {odoo_sizing.ODOO_REGISTRY_MIB}'):
+        # Every container limit of the one service table is a row of the page, computed from the table.
+        for service in odoo_sizing.PLAN_SERVICES:
+            with self.subTest(limit=service.name):
+                self.assertIn(f'| {service.name} | {getattr(assumptions, service.field)} |', text)
+        for phrase in ('H12', 'غير مقاسة', 'لا شيء يمنع', f'LIMIT_MEMORY_SOFT_MIB // {odoo_sizing.ODOO_REGISTRY_MIB}',
+                       odoo_sizing.SIZING_SERVICES_KEY, 'worker-loop.ts' if False else 'job-loop.ts',
+                       'liwan-effect.socket', 'set_limit_memory_hard'):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)
 

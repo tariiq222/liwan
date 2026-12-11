@@ -9,7 +9,7 @@ import sys
 # The runtime gate is copied standalone into the image, so it cannot import the
 # sizing module. It carries the ceilings instead: the largest worker budget and the
 # largest Odoo-side connection count one Odoo instance may declare, matching
-# `deploy/odoo_sizing.py` at its ceiling (nine workers, reached at about 4 OCPU / 32 GiB) and the checks
+# `deploy/odoo_sizing.py` at its ceiling (nine workers, reached at 4 OCPU / 30 GiB) and the checks
 # `deploy/test_odoo_sizing.py` makes. A plan that needs more belongs on a second
 # application server.
 MAX_WORKERS = 9

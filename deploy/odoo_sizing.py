@@ -123,7 +123,7 @@ PLAN_DERIVED_SERVICES = ('odoo', 'db')
 class PlanService:
     """A container whose memory limit the plan sets: the one table the reservation, the memory table and the compose
     variables are all built from. ``runs`` says when it is on the host: always, with the ``ai`` profile, with the
-    ``tiktok`` or ``tenant-storage`` profile, or with the ``restore`` profile (see the comment below)."""
+    named optional service (``OPTIONAL_SERVICES``, selected by ``LIWAN_SIZING_SERVICES``; see the comment below)."""
 
     name: str
     field: str
@@ -145,15 +145,18 @@ PLAN_SERVICES = (
     PlanService('restore-db', 'restore_db_mib', 'LIWAN_RESTORE_DB_MEM_LIMIT', 'restore'),
     PlanService('restore-odoo', 'restore_odoo_mib', 'LIWAN_RESTORE_ODOO_MEM_LIMIT', 'restore'),
 )
-# The restore services (`restore-db`, `restore-odoo`) are started by the restore effects with `--profile restore`
-# (`tools/shared_saas_lifecycle/odoo_backup.py:360`, `subscription_effect.py:874`), not by an env file, and they are
-# `restart: unless-stopped`: nothing in the code stops them afterwards (only the bring-up's manual `down` removes them), so
-# after a restore they run outside the reservation until an operator stops them (a recorded follow-up, outside this
-# package). The plan reserves them only when `COMPOSE_PROFILES` has `restore`; their limit and an OOM score above Odoo's
-# are in compose in every case, so a restore that runs outside the plan is killed first, never PostgreSQL or the live Odoo.
-RESTORE_OOM_SCORE_ADJ = 800
-# The optional profiles an env file selects with `COMPOSE_PROFILES`, and the Assumptions field each one turns on.
-OPTIONAL_PROFILE_FIELDS = {'tiktok': 'tiktok_relay', 'tenant-storage': 'tenant_storage', 'restore': 'restore_slot'}
+# The services the plan reserves only when the shared env file names them in `LIWAN_SIZING_SERVICES` (comma separated,
+# empty by default), and the Assumptions field each name turns on. One explicit key, because nothing else says what runs:
+# `tenant-storage` is enabled by `LIWAN_TENANT_STORAGE_ENABLED=true` in the worker's env file and its effect starts it with
+# no profile flag; `tiktok-relay` is started by hand with `--profile tiktok`; the restore services are started by the
+# restore effects with `--profile restore` (`tools/shared_saas_lifecycle/odoo_backup.py:360`) and are
+# `restart: unless-stopped`, so nothing stops them afterwards (only the bring-up's manual `down`). An operator who runs
+# one of them adds its name to the key; otherwise it runs outside the plan.
+SIZING_SERVICES_KEY = 'LIWAN_SIZING_SERVICES'
+OPTIONAL_SERVICES = {'tiktok': 'tiktok_relay', 'tenant-storage': 'tenant_storage', 'restore': 'restore_slot'}
+# Their limits and this OOM score are in compose in every case, so one that runs outside the plan is killed before the
+# live Odoo (500) and never PostgreSQL. A restore therefore can itself be killed under pressure, which bears on the RTO.
+OPTIONAL_SERVICE_OOM_SCORE_ADJ = 800
 _SERVICE_LINE = re.compile(r'^  ([A-Za-z0-9_-]+):\s*$')
 _MEM_LIMIT_LINE = re.compile(r'^    mem_limit:\s*(\d+)([mg])\s*$')
 
@@ -267,14 +270,14 @@ class Assumptions:
     # `pgbouncer` and the egress proxies (`odoo-egress`, and `ai-egress` beside the AI service): small proxies. Assumed (H12).
     pgbouncer_mib: int = 128
     egress_mib: int = 128
-    # The optional profiles, reserved only when the env file selects them (`COMPOSE_PROFILES`, see `OPTIONAL_PROFILE_FIELDS`).
+    # The optional services, reserved only when the shared env file names them (`LIWAN_SIZING_SERVICES`, see `OPTIONAL_SERVICES`).
     tiktok_relay: bool = False
     tenant_storage: bool = False
     tiktok_relay_mib: int = 256
     tenant_storage_mib: int = 256
     # The restore slot: `restore-db` (a small PostgreSQL for one tenant copy) and `restore-odoo` (one Odoo process, its hard
-    # limit plus a margin). Reserved only when the env file's `COMPOSE_PROFILES` has `restore` (`OPTIONAL_PROFILE_FIELDS`).
-    # Their limit and OOM score are in compose either way. Assumed (H12).
+    # limit plus a margin). Reserved only when `LIWAN_SIZING_SERVICES` has `restore`; their limit and OOM score are in
+    # compose either way. On a 4/24 box the slot does not fit, so a restore runs outside the plan there. Assumed (H12).
     restore_slot: bool = False
     # One Odoo or AI one-off run beside the live load (`one_off_slot_mib`); a host that over-commits by design may leave it out.
     one_off_slot: bool = True
@@ -347,18 +350,23 @@ def profile_named(name: str | None) -> BoxProfile:
     return BOX_PROFILES[key]
 
 
-def optional_profile_assumptions(compose_profiles: str | None) -> dict[str, bool]:
-    """The Assumptions flags the env file's ``COMPOSE_PROFILES`` (comma separated) turns on, by ``OPTIONAL_PROFILE_FIELDS``."""
-    selected = {name.strip() for name in (compose_profiles or '').split(',')}
-    return {field: True for name, field in OPTIONAL_PROFILE_FIELDS.items() if name in selected}
+def optional_service_assumptions(sizing_services: str | None) -> dict[str, bool]:
+    """The Assumptions flags the shared env file's ``LIWAN_SIZING_SERVICES`` (comma separated) turns on; a name that is not
+    in ``OPTIONAL_SERVICES`` is refused by name."""
+    names = [name.strip() for name in (sizing_services or '').split(',') if name.strip()]
+    unknown = sorted(set(names) - set(OPTIONAL_SERVICES))
+    if unknown:
+        raise SizingError(f'{SIZING_SERVICES_KEY} names unknown services: {", ".join(unknown)} '
+                          f'(known: {", ".join(sorted(OPTIONAL_SERVICES))})')
+    return {OPTIONAL_SERVICES[name]: True for name in names}
 
 
 def plan_for_profile(name: str | None, *, tenants: int = DEFAULT_TENANT_CAPACITY,
-                     compose_profiles: str | None = None) -> Sizing:
-    """Compute the sizing plan for one named box profile, tenant count and the optional profiles the env file selects."""
+                     sizing_services: str | None = None) -> Sizing:
+    """Compute the sizing plan for one named box profile, tenant count and the optional services the env file names."""
     profile = profile_named(name)
     return compute(profile.box, replace(profile.assumptions, tenants=tenants,
-                                        **optional_profile_assumptions(compose_profiles)))
+                                        **optional_service_assumptions(sizing_services)))
 
 
 @dataclass(frozen=True)
@@ -476,12 +484,10 @@ class Sizing:
                 'ai_state_processes': self.assumptions.ai_state_processes,
                 'postgres_shared_buffers_mib': self.assumptions.postgres_shared_buffers_mib,
                 'postgres_per_connection_mib': self.assumptions.postgres_per_connection_mib,
-                'web_rss_mib': self.assumptions.web_rss_mib,
-                'proxy_mib': self.assumptions.proxy_mib,
-                'guard_mib': self.assumptions.guard_mib,
-                'ai_mib': self.assumptions.ai_mib,
-                'pgbouncer_mib': self.assumptions.pgbouncer_mib,
-                'egress_mib': self.assumptions.egress_mib,
+                **{service.field: getattr(self.assumptions, service.field) for service in PLAN_SERVICES},
+                **{field: getattr(self.assumptions, field) for field in OPTIONAL_SERVICES.values()},
+                'one_off_slot': self.assumptions.one_off_slot,
+                'one_off_slot_mib': one_off_slot_mib(self.assumptions),
                 'fixed_containers': dict(self.assumptions.fixed_containers),
                 'os_headroom_mib': self.assumptions.os_headroom_mib,
             },
@@ -507,7 +513,7 @@ class Sizing:
             'postgres_limit_mib': self.postgres_limit_mib,
             'overcommit_mib': self.overcommit_mib,
             'oom_score_adj': {'database': DATABASE_OOM_SCORE_ADJ, 'odoo': ODOO_OOM_SCORE_ADJ,
-                              'restore': RESTORE_OOM_SCORE_ADJ},
+                              'optional_services': OPTIONAL_SERVICE_OOM_SCORE_ADJ},
             'caps_applied': list(self.caps_applied),
             'invariants': list(self.invariants),
         }
@@ -536,23 +542,21 @@ def _validate_inputs(box: Box, assumptions: Assumptions) -> None:
              'shared buffers take a fraction of the box, not all of it')
     _require(assumptions.postgres_shared_buffers_mib is None
              or assumptions.postgres_shared_buffers_mib > 0, 'shared buffers are positive')
-    _require(min(assumptions.web_rss_mib, assumptions.proxy_mib, assumptions.guard_mib, assumptions.ai_mib,
-                 assumptions.pgbouncer_mib, assumptions.egress_mib) > 0
-             and all(mib > 0 for _, mib in assumptions.fixed_containers),
-             'the other containers are budgeted')
+    for service in PLAN_SERVICES:
+        # A `0m` limit is unlimited to Docker: every limit of the table is budgeted.
+        _require(getattr(assumptions, service.field) > 0, f'{service.name} needs a positive memory limit ({service.field})')
+    _require(all(mib > 0 for _, mib in assumptions.fixed_containers), 'the compose-limited containers are budgeted')
     _require(assumptions.os_headroom_mib > 0, 'the operating system keeps a reserve')
     _require(assumptions.max_cron_threads >= 0, 'cron threads cannot be negative')
 
 
 def plan_service_runs(assumptions: Assumptions, service: PlanService) -> bool:
     """Whether a plan-set container is on the host under these assumptions."""
-    return {
-        'always': True,
-        'ai': assumptions.ai_state_processes > 0,
-        'tiktok': assumptions.tiktok_relay,
-        'tenant-storage': assumptions.tenant_storage,
-        'restore': assumptions.restore_slot,
-    }[service.runs]
+    if service.runs == 'always':
+        return True
+    if service.runs == 'ai':
+        return assumptions.ai_state_processes > 0
+    return bool(getattr(assumptions, OPTIONAL_SERVICES[service.runs]))
 
 
 def plan_service_limits(assumptions: Assumptions) -> tuple[tuple[str, int], ...]:
@@ -562,11 +566,23 @@ def plan_service_limits(assumptions: Assumptions) -> tuple[tuple[str, int], ...]
 
 
 def one_off_slot_mib(assumptions: Assumptions) -> int:
-    """One Odoo or AI one-off run beside the live load: ``compose run --rm odoo`` of an effect or the release, or
-    ``run ai`` of an initialisation. Effects run one at a time (the worker loop executes one claimed job at a time,
-    ``apps/control-plane/src/worker-loop.ts:24``) and the release stops the worker first, so one slot sized for the larger
-    of an Odoo process at its hard limit and the AI service covers both kinds. A one-off inherits the service's full
-    limit and its OOM score (500), so it is killed with Odoo, but it is not reserved by the service's reservation."""
+    """ONE reserved slot for an Odoo or AI one-off run beside the live load: ``compose run --rm odoo`` of an effect or the
+    release, or ``run ai`` of an initialisation.
+
+    Several can run at once today, and nothing serializes them: the shared worker's job loop is serial
+    (``apps/control-plane/src/shared/job-loop.ts:11-13``), but one-off Odoo containers also start from background usage
+    collection per tenant (``commercial/scheduler.ts:194-198``, ``tools/shared_saas_lifecycle/subscription_effect.py:887,907``),
+    the invitation password effect (``shared-worker-main.ts:73-81``, locked per tenant only,
+    ``shared/internal-effect-server.ts:61-62``), the storage loop (``shared-worker-main.ts:102-103``), and the effect socket
+    accepts eight connections (``deploy/control-plane/liwan-effect.socket:15-16``). Only one run is reserved; each further
+    run uses memory outside the reservation and, being Odoo-class, is killed first together with the live service: its
+    ``oom_score_adj`` is 500, the same as the live workers, so a kill under pressure can also hit a live worker. A host lock
+    for one-off runs in the effect gate is a recorded follow-up.
+
+    The size is an assumption: a one-off run reads ``workers = 3`` and starts a prefork parent that never calls
+    ``set_limit_memory_hard`` (``odoo/service/server.py:1626-1630``; the limit is set at ``:639`` and in workers only), so its
+    real ceiling is the container limit, not 800 MiB. The slot is the larger of an Odoo process at its hard limit and the
+    AI service. The AI service has no ``oom_score_adj`` (score 0), so "same score as the live service" holds for Odoo only."""
     return max(assumptions.worker_rss_hard_mib, assumptions.ai_mib)
 
 
@@ -575,7 +591,7 @@ def container_lines(assumptions: Assumptions) -> tuple[tuple[str, int], ...]:
     the fit check sums and the memory table prints."""
     return (
         *((f'{name} (plan limit)', mib) for name, mib in plan_service_limits(assumptions)),
-        *(((f'Odoo or AI one-off run slot (effects and the release run one at a time)', one_off_slot_mib(assumptions)),)
+        *(((f'Odoo or AI one-off run slot (one reserved; more can run at once)', one_off_slot_mib(assumptions)),)
           if assumptions.one_off_slot else ()),
         *assumptions.fixed_containers,
     )
@@ -658,7 +674,8 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
         workers = assumptions.fixed_workers
     else:
         candidates = [count for count in range(cap_workers, MIN_HTTP_WORKERS - 1, -1) if pool_for(count)[1] is not None]
-        _require(bool(candidates), f'the box cannot hold its services, a PostgreSQL pool and {MIN_HTTP_WORKERS} Odoo workers')
+        _require(bool(candidates), f'the box cannot hold its services, a PostgreSQL pool and {MIN_HTTP_WORKERS} Odoo workers '
+                                   f'(name fewer optional services in {SIZING_SERVICES_KEY} or use a larger box)')
         # Tenants first (the owner was asked and did not choose otherwise): the most workers that still serve every
         # tenant; when none does, the most workers the box holds, and the plan says how many tenants that serves.
         workers = next((count for count in candidates if serves(pool_for(count)[1]) >= assumptions.tenants), candidates[0])
@@ -729,9 +746,9 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
          'holds': overcommit_mib == 0 or over_commit_allowed,
          'detail': f'over-commit {overcommit_mib} MiB, customer facing {assumptions.customer_facing}'},
         {'name': 'database_outlives_odoo',
-         'holds': DATABASE_OOM_SCORE_ADJ < 0 < ODOO_OOM_SCORE_ADJ < RESTORE_OOM_SCORE_ADJ,
+         'holds': DATABASE_OOM_SCORE_ADJ < 0 < ODOO_OOM_SCORE_ADJ < OPTIONAL_SERVICE_OOM_SCORE_ADJ,
          'detail': f'oom_score_adj database {DATABASE_OOM_SCORE_ADJ} < 0 < odoo {ODOO_OOM_SCORE_ADJ} '
-                   f'< restore {RESTORE_OOM_SCORE_ADJ}'},
+                   f'< optional services {OPTIONAL_SERVICE_OOM_SCORE_ADJ}'},
         {'name': 'workers_within_cpu_formula',
          'holds': workers <= formula_workers,
          'detail': f'{workers} <= {formula_workers}'},
@@ -740,7 +757,10 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
          'detail': f'{workers} >= {MIN_HTTP_WORKERS}'},
     )
     failed = [item['name'] for item in invariants if not item['holds']]
-    _require(not failed, f'sizing invariant failed: {", ".join(failed)}')
+    cause = (f'; the reservations exceed what this box holds: name fewer optional services in {SIZING_SERVICES_KEY} '
+             f'or use a larger box') if 'memory_fits_box' in failed else ''
+    _require(not failed, 'sizing invariant failed: ' + '; '.join(
+        f'{item["name"]} ({item["detail"]})' for item in invariants if not item['holds']) + cause)
 
     return Sizing(
         box=box,
@@ -832,6 +852,9 @@ def build_parser():
                         help=f'memory of the application server in GiB (default {BOX_JEDDAH_A1.memory_gib})')
     parser.add_argument('--tenants', type=int, default=Assumptions.tenants,
                         help='tenants the box must serve')
+    parser.add_argument('--sizing-services', default=None,
+                        help=f'the optional services the plan reserves, as {SIZING_SERVICES_KEY} of the shared env file '
+                             f'(comma separated: {", ".join(sorted(OPTIONAL_SERVICES))}); empty by default')
     parser.add_argument('--render', choices=('odoo', 'json'), default='json',
                         help='odoo: the [options] lines the shared config file must carry; '
                              'json: the whole plan with its invariants')
@@ -849,13 +872,13 @@ def main(argv=None) -> int:
         if args.profile is not None:
             if args.ocpu is not None or args.memory_gib is not None:
                 raise SizingError('--profile cannot be combined with --ocpu or --memory-gib')
-            sizing = plan_for_profile(args.profile, tenants=args.tenants)
+            sizing = plan_for_profile(args.profile, tenants=args.tenants, sizing_services=args.sizing_services)
         else:
             ocpu = BOX_JEDDAH_A1.ocpu if args.ocpu is None else args.ocpu
             memory_gib = BOX_JEDDAH_A1.memory_gib if args.memory_gib is None else args.memory_gib
             box = Box(name=f'operator box {ocpu} OCPU / {memory_gib} GiB',
                       ocpu=ocpu, memory_gib=memory_gib)
-            sizing = compute(box, Assumptions(tenants=args.tenants))
+            sizing = compute(box, Assumptions(tenants=args.tenants, **optional_service_assumptions(args.sizing_services)))
     except SizingError as error:
         sys.stderr.write(f'odoo_sizing: {error}\n')
         return 1

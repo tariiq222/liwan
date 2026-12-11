@@ -19,6 +19,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from deploy import odoo_sizing
 from deploy.stack import render as stack_render
 from deploy.stack.compose_normalise import flatten
 from deploy.test_edge_rate_limit import (
@@ -401,6 +402,23 @@ class EnvironmentTemplates(unittest.TestCase):
             for template in ENVIRONMENTS.glob('*.env.example'):
                 self.assertNotIn(variable, template.read_text(encoding='utf-8'), template.name)
         self.assertIn('Production holds its own', readme)
+
+    def test_the_sizing_services_key_is_documented_and_empty_in_every_template(self):
+        readme = (ENVIRONMENTS / 'README.md').read_text(encoding='utf-8')
+        self.assertIn('`LIWAN_SIZING_SERVICES`', readme)
+        self.assertIn('`a1_4ocpu_32g`', readme)
+        for name in odoo_sizing.BOX_PROFILES:
+            self.assertIn(f'`{name}`', readme)
+        for name in odoo_sizing.OPTIONAL_SERVICES:
+            self.assertIn(f'`{name}`', readme)
+        for template in sorted(ENVIRONMENTS.glob('*.env.example')):
+            with self.subTest(template=template.name):
+                self.assertNotIn(odoo_sizing.SIZING_SERVICES_KEY, parse_env(template))
+                self.assertRegex(template.read_text(encoding='utf-8'), rf'(?m)^# {odoo_sizing.SIZING_SERVICES_KEY}=$')
+        bringup = (ENVIRONMENTS.parents[1] / 'docs/operations/environment-bringup.md').read_text(encoding='utf-8')
+        row = next(line for line in bringup.splitlines() if line.startswith('| A4.15 |'))
+        self.assertIn(odoo_sizing.SIZING_SERVICES_KEY, row)
+        self.assertIn('tenant-storage', row)
 
     def test_tenant_capacity_is_set_only_where_the_box_is_not_the_default_one(self):
         rows = {line.split('|')[1].strip() for line in (ENVIRONMENTS / 'README.md').read_text(encoding='utf-8').splitlines()

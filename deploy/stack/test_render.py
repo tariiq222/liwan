@@ -252,14 +252,29 @@ class RenderedStack(unittest.TestCase):
         with mock.patch.object(render, 'sizing_plan', return_value=nine):
             self.assertEqual(render.sizing_variables({})[key], '4')
 
-    def test_the_optional_containers_are_reserved_from_compose_profiles_of_the_env_file(self):
-        base = {odoo_sizing.BOX_PROFILE_KEY: 'a1_4ocpu_32g'}
+    def test_the_optional_containers_are_reserved_from_the_sizing_key_of_the_env_file(self):
+        key = odoo_sizing.SIZING_SERVICES_KEY
+        base = {odoo_sizing.BOX_PROFILE_KEY: 'a1_4ocpu_32g', 'COMPOSE_PROFILES': 'tiktok,restore'}
         names = lambda env: {item['item'] for item in render.sizing_plan(env).memory_plan}
+        # COMPOSE_PROFILES does not switch anything on for sizing: only the explicit key does.
         self.assertFalse({'tiktok-relay (plan limit)', 'restore-db (plan limit)'} & names(base))
-        self.assertIn('tiktok-relay (plan limit)', names({**base, 'COMPOSE_PROFILES': 'tiktok'}))
-        selected = names({**base, 'COMPOSE_PROFILES': 'ai, restore,tenant-storage'})
-        self.assertTrue({'restore-db (plan limit)', 'restore-odoo (plan limit)', 'tenant-storage (plan limit)'} <= selected)
+        self.assertIn('tiktok-relay (plan limit)', names({**base, key: 'tiktok'}))
+        selected = names({**base, key: 'restore, tenant-storage'})
+        self.assertTrue({'restore-db (plan limit)', 'restore-odoo (plan limit)', 'tenant-storage (plan limit)',
+                         'tenant-storage-egress (plan limit)'} <= selected)
         self.assertNotIn('tiktok-relay (plan limit)', selected)
+
+    def test_an_unknown_sizing_service_is_refused_by_name(self):
+        with self.assertRaisesRegex(render.StackError, r'LIWAN_SIZING_SERVICES names unknown services: tiktok-relay'):
+            render.sizing_plan({'LIWAN_SIZING_SERVICES': 'tiktok-relay'})
+
+    def test_a_host_that_cannot_hold_a_named_service_is_refused_with_the_cause(self):
+        with self.assertRaisesRegex(render.StackError, r'LIWAN_SIZING_SERVICES'):
+            render.sizing_plan({'LIWAN_SIZING_SERVICES': 'restore'})  # the 4 OCPU / 24 GB production box
+        staging = {odoo_sizing.BOX_PROFILE_KEY: 'staging_12g', render.pools.CAPACITY_KEY: '10',
+                   'LIWAN_SIZING_SERVICES': 'tenant-storage'}
+        with self.assertRaisesRegex(render.StackError, r'memory_fits_box.*over-commit.*LIWAN_SIZING_SERVICES'):
+            render.sizing_plan(staging)
 
     def test_a_plan_that_serves_fewer_tenants_than_declared_is_refused_by_name(self):
         with self.assertRaisesRegex(render.StackError, r'plan_serves_fewer_tenants: .* serves 10 tenants but '
