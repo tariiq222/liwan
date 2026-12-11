@@ -58,6 +58,7 @@ class BundleCase(unittest.TestCase):
     def setUp(self) -> None:
         handlers = {number: signal.getsignal(number) for number in recovery_bundle.INTERRUPTING_SIGNALS}
         self.addCleanup(self.assert_handlers_restored, handlers)
+        self.addCleanup(self.assert_no_signal_held)
         patcher = mock.patch.object(recovery_bundle, 'KDF_ITERATIONS', 1000)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -85,6 +86,11 @@ class BundleCase(unittest.TestCase):
         for number, handler in handlers.items():  # a leak must not reach the next test
             signal.signal(number, handler)
         self.assertEqual(now, handlers)
+
+    def assert_no_signal_held(self) -> None:
+        held = list(recovery_bundle._deferred)
+        recovery_bundle._deferred.clear()  # a stale signal must not reach the next test
+        self.assertEqual(held, [])
 
     # --- fixture host ------------------------------------------------------------------------------------
 
@@ -1140,35 +1146,69 @@ class TestFirstReviewFixes(BundleCase):
                 self.assertTrue(fired)
                 self.assert_one_refusal(code, out, err, 'INT')
 
-    def test_a_signal_while_the_handlers_are_installed_or_put_back_loses_none_of_them(self):
-        """Every handler that was swapped is put back, even when a signal lands between two swaps."""
+    def test_a_signal_in_each_window_of_the_handlers_loses_none_of_them(self):
+        """Whenever a signal lands while the handlers are swapped, all three are back and the exit is clean."""
         fetched = self.make_ready()
-        real_signal = signal.signal
-        # (the signal that is swapped last, the already swapped signal that is sent, its name)
-        phases = {
-            'installed': (signal.SIGTERM, signal.SIGINT),  # SIGHUP is still to be swapped in
-            'put back': (signal.SIGINT, signal.SIGHUP),  # SIGTERM and SIGHUP are still ours
+        real_signal, real_getsignal = signal.signal, signal.getsignal
+        ours = recovery_bundle._interrupt
+        # name: (when it is sent, the signal sent, what the run ends with)
+        windows = {
+            'before the first handler is installed': ('first read', signal.SIGINT, 'refused'),
+            'while they are installed': (lambda n, h: n == signal.SIGTERM and h is ours, signal.SIGINT, 'refused'),
+            'while they are put back, SIGINT still ours': (
+                lambda n, h: n == signal.SIGHUP and h is not ours, signal.SIGINT, 'dropped'),
+            'while they are put back, SIGTERM still ours': (
+                lambda n, h: n == signal.SIGHUP and h is not ours, signal.SIGTERM, 'dropped'),
+            'right after SIGINT itself is put back': (
+                lambda n, h: n == signal.SIGINT and h is not ours, signal.SIGINT, 'ctrl-c'),
         }
-        for phase, (swapped, sent_signal) in phases.items():
-            with self.subTest(phase=phase):
+        for window, (when, sent_signal, ending) in windows.items():
+            with self.subTest(window=window):
                 sent = []
 
-                def spy(number, handler):
-                    previous = real_signal(number, handler)
-                    swapping_in = handler is recovery_bundle._interrupt
-                    if number == swapped and swapping_in == (phase == 'installed') and not sent:
+                def send_once():
+                    if not sent:
                         sent.append(sent_signal)
                         os.kill(os.getpid(), sent_signal)
+
+                def spy_signal(number, handler):
+                    previous = real_signal(number, handler)
+                    if callable(when) and when(number, handler):
+                        send_once()
                     return previous
 
-                with mock.patch.object(signal, 'signal', spy):
+                def spy_getsignal(number):
+                    handler = real_getsignal(number)
+                    if when == 'first read':
+                        send_once()
+                    return handler
+
+                with mock.patch.object(signal, 'signal', spy_signal), \
+                        mock.patch.object(signal, 'getsignal', spy_getsignal):
                     code, out, err = self.verify_with(fetched, runner=subprocess.run)
                 self.assertTrue(sent)
-                if phase == 'installed':  # before the command started: refused, nothing was done
+                if ending == 'refused':  # before the command started: nothing was done
                     self.assert_one_refusal(code, out, err, 'INT')
-                else:  # the command was done: its result stands, the late signal is dropped
+                elif ending == 'dropped':  # the command was done: its result stands, the late signal is dropped
                     self.assertEqual((code, err), (0, ''))
                     self.assertTrue(self.record.exists())
+                else:  # a Ctrl-C that meets the original handler: the same one line
+                    self.assertEqual((code, err), (2, 'recovery_bundle: interrupted by SIGINT\n'))
+                self.assertEqual(list(self.work_dir.iterdir()), [])
+                self.record.unlink(missing_ok=True)
+
+    def test_a_failed_removal_leaves_no_held_signal_behind(self):
+        def failing_cleanup(_directory):
+            os.kill(os.getpid(), signal.SIGHUP)  # held: the frame chain holds our __exit__
+            raise PermissionError(1, 'Operation not permitted')
+
+        directory = recovery_bundle._UninterruptedTemporaryDirectory(prefix='unpack-', dir=self.work_dir)
+        with recovery_bundle._signals_raise():
+            with mock.patch.object(tempfile.TemporaryDirectory, 'cleanup', failing_cleanup):
+                with self.assertRaises(PermissionError), directory:
+                    pass
+            self.assertEqual(recovery_bundle._deferred, [])
+        directory.cleanup()
 
     def test_the_finalizer_of_a_directory_nobody_closed_removes_it_under_the_same_protection(self):
         sent, unraisable, real_unlink = [], [], os.unlink

@@ -198,10 +198,9 @@ def _interruption(number: int) -> InterruptedBySignal:
 
 
 def _raise_first_deferred() -> None:
+    """Raise the first held signal; the caller's ``finally`` empties the list, so no gap can leave one behind."""
     if _deferred:
-        first = _deferred[0]
-        _deferred.clear()
-        raise _interruption(first)
+        raise _interruption(_deferred[0])
 
 
 def _interrupt(number: int, frame: FrameType | None) -> None:
@@ -220,16 +219,42 @@ def _interrupt(number: int, frame: FrameType | None) -> None:
     raise _interruption(number)
 
 
+def _put_back(previous: dict[int, Any]) -> None:
+    """Restore every swapped handler, SIGINT last, even when a Ctrl-C lands meanwhile; then raise that Ctrl-C.
+
+    SIGINT goes last because its own handler raises ``KeyboardInterrupt`` at once: put back first, a Ctrl-C would
+    cut the loop and leave the other two on ``_interrupt``. Until it is back, a SIGINT is held like the rest.
+    """
+    pending = [number for number in reversed(INTERRUPTING_SIGNALS) if number in previous]
+    interrupted: KeyboardInterrupt | None = None
+    while pending:
+        try:
+            signal.signal(pending[0], previous[pending[0]])
+            pending.pop(0)
+        except KeyboardInterrupt as error:  # restoring again is harmless
+            interrupted = interrupted or error
+    if interrupted is not None:
+        raise interrupted
+
+
 @contextlib.contextmanager
 def _signals_raise() -> Iterator[None]:
     """Turn SIGINT, SIGTERM and SIGHUP into a refusal raised where the program is, so every cleanup runs.
 
     Without this a terminated run leaves the unpacked artifact in ``--work-dir``. A signal that was ignored when
-    the command started (``nohup`` ignores SIGHUP) stays ignored. A signal that arrives while the handlers are
-    being installed is held and raised before the command starts; one that arrives while they are put back, when
-    the command is done, is dropped. Either way every handler that was swapped is restored.
+    the command started (``nohup`` ignores SIGHUP) stays ignored. What a signal does, by window:
+
+    - Before its handler is installed, or once it is put back: the original disposition. SIGINT raises
+      ``KeyboardInterrupt``, which ``main`` reports like the others; SIGTERM and SIGHUP end the process, as there
+      is nothing to clean yet or any more.
+    - While the handlers are being installed: held, and refused before the command starts.
+    - While the command runs: refused where the program is, except inside a removal, where it is held until the
+      removal is done (``_UninterruptedTemporaryDirectory``).
+    - While the handlers are being put back: a signal whose handler is still ours is held and dropped, the
+      command being done; one whose original handler is already back meets that handler.
+
+    Every swapped handler is restored whichever way the block ends, and no held signal outlives it.
     """
-    _deferred.clear()
     previous: dict[int, Any] = {}
     try:
         for number in INTERRUPTING_SIGNALS:
@@ -240,8 +265,10 @@ def _signals_raise() -> Iterator[None]:
         _raise_first_deferred()
         yield
     finally:
-        for number, handler in previous.items():
-            signal.signal(number, handler)
+        try:
+            _put_back(previous)
+        finally:
+            _deferred.clear()
 
 
 class _UninterruptedTemporaryDirectory(tempfile.TemporaryDirectory):
@@ -252,11 +279,12 @@ class _UninterruptedTemporaryDirectory(tempfile.TemporaryDirectory):
     """
 
     def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
-        super().__exit__(exc_type, exc, traceback)
-        if exc_type is None:
-            _raise_first_deferred()
-        else:
-            _deferred.clear()
+        try:
+            super().__exit__(exc_type, exc, traceback)
+            if exc_type is None:
+                _raise_first_deferred()
+        finally:
+            _deferred.clear()  # an exception on its way out reports the interruption; a failed removal keeps none
 
     @classmethod
     def _cleanup(cls, *args: Any, **kwargs: Any) -> None:
@@ -881,6 +909,9 @@ def main(
         return EXIT_REFUSED
     except (BackupError, StorageError) as error:
         sys.stderr.write(f'recovery_bundle: {error}\n')
+        return EXIT_REFUSED
+    except KeyboardInterrupt:  # a Ctrl-C outside the window where ``_interrupt`` is the handler
+        sys.stderr.write('recovery_bundle: interrupted by SIGINT\n')
         return EXIT_REFUSED
     except OSError as error:
         sys.stderr.write(f'recovery_bundle: {error.strerror or type(error).__name__}: {error.filename or ""}\n')
