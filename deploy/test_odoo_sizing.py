@@ -808,14 +808,18 @@ class TestEveryContainerIsClassified(unittest.TestCase):
                 self.assertIn(f'mem_limit: ${{{service.variable}:?', block)
                 self.assertTrue(hasattr(odoo_sizing.Assumptions(), service.field))
 
-    def test_the_optional_services_are_killed_before_odoo_in_every_case(self):
+    def test_the_retryable_services_are_killed_before_odoo_in_every_case(self):
         text = odoo_sizing.STACK_COMPOSE.read_text(encoding='utf-8')
         optional = [service.name for service in odoo_sizing.PLAN_SERVICES if service.runs in odoo_sizing.OPTIONAL_SERVICES]
         self.assertEqual(sorted(optional), ['restore-db', 'restore-odoo', 'tenant-storage', 'tenant-storage-egress', 'tiktok-relay'])
-        for name in optional:
+        # `tiktok-relay` carries a customer channel and frees at most 256 MiB: it stays unscored, like `web`.
+        retryable = [name for name in optional if name != 'tiktok-relay']
+        for name in retryable:
             block = re.search(rf'(?ms)^  {name}:\n(.*?)(?=^  [\w-]+:\n|^\S)', text).group(1)
             with self.subTest(service=name):
                 self.assertIn(f'oom_score_adj: {odoo_sizing.OPTIONAL_SERVICE_OOM_SCORE_ADJ}\n', block)
+        self.assertEqual(sorted(name for name, score in _compose_scores(text).items()
+                                if score == odoo_sizing.OPTIONAL_SERVICE_OOM_SCORE_ADJ), sorted(retryable))
         self.assertGreater(odoo_sizing.OPTIONAL_SERVICE_OOM_SCORE_ADJ, odoo_sizing.ODOO_OOM_SCORE_ADJ)
 
     def test_the_compose_files_carry_the_kill_order_the_plan_states(self):
@@ -833,9 +837,20 @@ class TestEveryContainerIsClassified(unittest.TestCase):
         control_db = block(control, 'control-db')
         self.assertEqual(re.search(r'mem_reservation: (\w+)', control_db).group(1),
                          re.search(r'mem_limit: (\w+)', control_db).group(1))
-        for name in ('web', 'proxy', 'guard', 'pgbouncer', 'odoo-egress', 'odoo-mail'):
+        for name in ('web', 'proxy', 'guard', 'pgbouncer', 'odoo-egress', 'odoo-mail', 'tiktok-relay'):
             with self.subTest(service=name):
                 self.assertNotIn('oom_score_adj', block(stack, name))
+
+
+def _compose_scores(text):
+    """``{service: oom_score_adj}`` of every service of a compose file that sets one (read from the file, never typed)."""
+    services = re.search(r'(?ms)^services:\n(.*?)(?=^\S)', text).group(1)
+    scores = {}
+    for match in re.finditer(r'(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)', services):
+        score = re.search(r'(?m)^    oom_score_adj: (-?\d+)\s*$', match.group(2))
+        if score:
+            scores[match.group(1)] = int(score.group(1))
+    return scores
 
 
 def scale_rows():
@@ -897,6 +912,25 @@ class TestOperationsRecord(unittest.TestCase):
             with self.subTest(row=row):
                 self.assertIn(row, text)
 
+    def test_the_documented_kill_order_names_the_compose_scores(self):
+        scores = {**_compose_scores(odoo_sizing.STACK_COMPOSE.read_text(encoding='utf-8')),
+                  **_compose_scores(odoo_sizing.CONTROL_PLANE_COMPOSE.read_text(encoding='utf-8'))}
+        text = SIZING_DOC.read_text(encoding='utf-8')
+        order = re.search(r'(?ms)^ترتيب القتل.*?\n\n((?:- [^\n]*\n)+)', text).group(1)
+        tiers = {}
+        for line in order.splitlines():
+            label = re.match(r'- (-?\d+|بلا درجة)', line).group(1)
+            tiers[int(label) if label != 'بلا درجة' else None] = set(re.findall(r'`([\w-]+)`', line.split(':', 1)[1]))
+        self.assertEqual(sorted(tiers, key=lambda tier: (tier is None, tier)), [-900, 500, 800, None])
+        for tier, named in tiers.items():
+            with self.subTest(tier=tier):
+                if tier is None:
+                    self.assertEqual({name for name in named if name in scores}, set())
+                else:
+                    self.assertEqual(named, {name for name, score in scores.items() if score == tier})
+        self.assertEqual(tiers[800], {'restore-db', 'restore-odoo', 'tenant-storage', 'tenant-storage-egress'})
+        self.assertIn('tiktok-relay', tiers[None])
+
     def test_the_page_states_what_is_assumed_and_what_nothing_enforces(self):
         text = SIZING_DOC.read_text(encoding='utf-8')
         assumptions = odoo_sizing.Assumptions()
@@ -905,7 +939,7 @@ class TestOperationsRecord(unittest.TestCase):
             with self.subTest(limit=service.name):
                 self.assertIn(f'| {service.name} | {getattr(assumptions, service.field)} |', text)
         for phrase in ('H12', 'غير مقاسة', 'لا شيء يمنع', f'LIMIT_MEMORY_SOFT_MIB // {odoo_sizing.ODOO_REGISTRY_MIB}',
-                       odoo_sizing.SIZING_SERVICES_KEY, 'worker-loop.ts' if False else 'job-loop.ts',
+                       odoo_sizing.SIZING_SERVICES_KEY, 'job-loop.ts',
                        'liwan-effect.socket', 'set_limit_memory_hard'):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)

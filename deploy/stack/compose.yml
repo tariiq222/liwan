@@ -515,7 +515,8 @@ services:
     image: liwan-odoo:${LIWAN_IMAGE_TAG:?set LIWAN_IMAGE_TAG to the built image tag}
     restart: "no"
     mem_limit: ${LIWAN_TENANT_STORAGE_MEM_LIMIT:?set by render.py from deploy/odoo_sizing.py}
-    # Started outside the plan unless LIWAN_SIZING_SERVICES names it: killed before the live Odoo (500), never PostgreSQL.
+    # Retryable provisioning work, not a live customer path: scored above Odoo (500) so it is killed first, whether or not
+    # LIWAN_SIZING_SERVICES reserves it (the score is static), and never PostgreSQL.
     oom_score_adj: 800
     logging:
       driver: none
@@ -560,7 +561,8 @@ services:
     build: { context: ./ai-egress }
     restart: unless-stopped
     mem_limit: ${LIWAN_EGRESS_MEM_LIMIT:?set by render.py from deploy/odoo_sizing.py}
-    # Started outside the plan unless LIWAN_SIZING_SERVICES names it: killed before the live Odoo (500), never PostgreSQL.
+    # Retryable provisioning work, not a live customer path: scored above Odoo (500) so it is killed first, whether or not
+    # LIWAN_SIZING_SERVICES reserves it (the score is static), and never PostgreSQL.
     oom_score_adj: 800
     logging: *liwan-logging
     # Debian's unprivileged `proxy` user (13:13) on port 3128, no capability, nothing writable beyond a tmpfs.
@@ -697,8 +699,8 @@ services:
       dockerfile: deploy/shared/Dockerfile
     restart: unless-stopped
     mem_limit: ${LIWAN_TIKTOK_RELAY_MEM_LIMIT:?set by render.py from deploy/odoo_sizing.py}
-    # Started outside the plan unless LIWAN_SIZING_SERVICES names it: killed before the live Odoo (500), never PostgreSQL.
-    oom_score_adj: 800
+    # No kill score (like web, proxy, guard): it carries a customer channel, killing it frees at most 256 MiB and it
+    # restarts into the same pressure.
     logging: *liwan-logging
     command: ["node", "deploy/shared/tiktok-relay.mjs"]
     environment:

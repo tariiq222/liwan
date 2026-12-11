@@ -63,7 +63,8 @@ Two other env files stay separate, because the services read them directly: the 
   ([odoo-sizing.md](../../docs/operations/odoo-sizing.md)): on the production Arm server (4 OCPU / 24 GB) Odoo is limited
   to 5 GB and reserved 3.75 GB (three workers), PostgreSQL gets 10 GB, and the reservations leave the 1 GB reserve free
   (the figures are computed in [odoo-sizing.md](../../docs/operations/odoo-sizing.md), which also shows the 32 GB box that holds nine workers). PostgreSQL and
-  the control database are protected from the out-of-memory killer (`oom_score_adj: -900`); Odoo is the first to be killed.
+  the control database are protected from the out-of-memory killer (`oom_score_adj: -900`); live Odoo is `500`, and `restore-db`,
+  `restore-odoo`, `tenant-storage` and `tenant-storage-egress` (retryable work, `800`) are killed before it.
   The staging host has 12 GB, 4 GB of swap and also hosts the Openship panel and its edge: its profile (`LIWAN_BOX_PROFILE=staging_12g`)
   is over-committed by design, within the swap, and nothing on the host builds images (row A3.5 of
   [environment-bringup.md](../../docs/operations/environment-bringup.md)).

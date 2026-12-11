@@ -84,7 +84,9 @@ ODOO_REGISTRY_MIB = 15
 TENANT_CAPACITY_CEILING = LIMIT_MEMORY_SOFT_MIB // ODOO_REGISTRY_MIB
 DEFAULT_TENANT_CAPACITY = 40
 # The kill order when the host runs out of memory: the kernel kills the highest `oom_score_adj` first. PostgreSQL is
-# protected (negative), Odoo is the first victim (positive, and a worker that dies is restarted by the Odoo master).
+# protected (negative, last); the services without a score (`web`, `proxy`, `guard`, `tiktok-relay` and the rest) come next;
+# live Odoo and its one-off runs are 500 (a worker that dies is restarted by the Odoo master); the four services at
+# `OPTIONAL_SERVICE_OOM_SCORE_ADJ` go first.
 # `deploy/stack/compose.yml` and `deploy/control-plane/compose.production.yml` carry these values; a test reads them.
 DATABASE_OOM_SCORE_ADJ = -900
 ODOO_OOM_SCORE_ADJ = 500
@@ -154,8 +156,11 @@ PLAN_SERVICES = (
 # one of them adds its name to the key; otherwise it runs outside the plan.
 SIZING_SERVICES_KEY = 'LIWAN_SIZING_SERVICES'
 OPTIONAL_SERVICES = {'tiktok': 'tiktok_relay', 'tenant-storage': 'tenant_storage', 'restore': 'restore_slot'}
-# Their limits and this OOM score are in compose in every case, so one that runs outside the plan is killed before the
-# live Odoo (500) and never PostgreSQL. A restore therefore can itself be killed under pressure, which bears on the RTO.
+# The limits of all of them are in compose in every case. The 800 score is carried by `restore-db`, `restore-odoo`,
+# `tenant-storage` and `tenant-storage-egress` only (retryable work, not a live customer path) and is static: they are
+# killed first whether or not `LIWAN_SIZING_SERVICES` reserves them, and never PostgreSQL. A restore therefore can itself
+# be killed under pressure, which bears on the RTO. `tiktok-relay` carries no score: it serves a customer channel and
+# killing it frees at most its 256 MiB.
 OPTIONAL_SERVICE_OOM_SCORE_ADJ = 800
 _SERVICE_LINE = re.compile(r'^  ([A-Za-z0-9_-]+):\s*$')
 _MEM_LIMIT_LINE = re.compile(r'^    mem_limit:\s*(\d+)([mg])\s*$')
@@ -332,7 +337,8 @@ BOX_PROFILES: dict[str, BoxProfile] = {
             fixed_workers=MIN_HTTP_WORKERS,
             customer_facing=False,
             swap_gib=4,
-            # The one-off run slot is over-commit here by design: staging runs them in its swap, one at a time.
+            # No one-off run slot here: the planned over-commit already takes the whole swap (4096 = 4096) and one-off runs
+            # are not serialized, so a run is served from the 1024 MiB reserve, not from the swap.
             one_off_slot=False,
         ),
     ),
@@ -569,14 +575,15 @@ def one_off_slot_mib(assumptions: Assumptions) -> int:
     """ONE reserved slot for an Odoo or AI one-off run beside the live load: ``compose run --rm odoo`` of an effect or the
     release, or ``run ai`` of an initialisation.
 
-    Several can run at once today, and nothing serializes them: the shared worker's job loop is serial
-    (``apps/control-plane/src/shared/job-loop.ts:11-13``), but one-off Odoo containers also start from background usage
-    collection per tenant (``commercial/scheduler.ts:194-198``, ``tools/shared_saas_lifecycle/subscription_effect.py:887,907``),
-    the invitation password effect (``shared-worker-main.ts:73-81``, locked per tenant only,
+    Several can run at once today: the shared worker's job loop is serial (``apps/control-plane/src/shared/job-loop.ts:11-13``)
+    and usage collection is single-flight and skips a tenant while a provision, backup or restore job runs
+    (``commercial/scheduler.ts:72-83``), but runs for different purposes still overlap. One-off Odoo containers also start
+    from background usage collection per tenant (``commercial/scheduler.ts:194-198``, ``tools/shared_saas_lifecycle/subscription_effect.py:887,907``),
+    a reconfigure on another tenant, the invitation password effect (``shared-worker-main.ts:73-81``, locked per tenant only,
     ``shared/internal-effect-server.ts:61-62``), the storage loop (``shared-worker-main.ts:102-103``), and the effect socket
     accepts eight connections (``deploy/control-plane/liwan-effect.socket:15-16``). Only one run is reserved; each further
-    run uses memory outside the reservation and, being Odoo-class, is killed first together with the live service: its
-    ``oom_score_adj`` is 500, the same as the live workers, so a kill under pressure can also hit a live worker. A host lock
+    run uses memory outside the reservation and, being Odoo-class, is killed together with the live service (after the four
+    services at 800): its ``oom_score_adj`` is 500, the same as the live workers, so a kill under pressure can also hit a live worker. A host lock
     for one-off runs in the effect gate is a recorded follow-up.
 
     The size is an assumption: a one-off run reads ``workers = 3`` and starts a prefork parent that never calls
