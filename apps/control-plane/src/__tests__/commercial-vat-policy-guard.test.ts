@@ -6,6 +6,7 @@ import { createQuoteForCustomer, previewQuote } from '../commercial/quotes.js'
 import { digestOf } from '../commercial/lifecycle.js'
 import { planContent } from '../commercial/plans.js'
 import { CONTROL_PLANE_ISSUES_TAX_INVOICES, VAT_POLICY_UNSUPPORTED } from '../commercial/policies.js'
+import { loadPublicPlanOffer } from '../signup/offer.js'
 
 const VAT_POLICY = '6f1c3d8e-0000-4000-8000-000000000001'
 const NONE_POLICY = '6f1c3d8e-0000-4000-8000-000000000002'
@@ -29,8 +30,8 @@ suite('commercial VAT policy guard', () => {
     return id
   }
   /** Stored dev data from before the guard: a plan revision pinned to the VAT policy, moved to `status` by direct SQL. */
-  async function storedVatRevision(status: 'draft' | 'validated' | 'published') {
-    const created = await api('POST', '/plans', planBody())
+  async function storedVatRevision(status: 'draft' | 'validated' | 'published', over: any = {}) {
+    const created = await api('POST', '/plans', planBody(over))
     const id = created.body.id as string
     const row = (await pool.query('SELECT * FROM plan_revisions WHERE id=$1', [id])).rows[0]
     const digest = digestOf(planContent({ ...row, policy_revision_id: VAT_POLICY }))
@@ -91,6 +92,19 @@ suite('commercial VAT policy guard', () => {
     const id = await customer()
     await expect(createQuoteForCustomer(pool, { customer_id: id, request: quoteRequest(live.id) })).rejects.toMatchObject({ status: 422, code: VAT_POLICY_UNSUPPORTED })
     expect((await pool.query('SELECT count(*)::int AS n FROM commercial_quotes WHERE customer_id=$1', [id])).rows[0].n).toBe(0)
+  })
+  it('closes the signup offer and public pricing for a stored sellable revision pinned to the VAT policy', async () => {
+    const live = await storedVatRevision('published', { trial_days: 14 })
+    await expect(loadPublicPlanOffer(pool, live.plan_id, { requireTrial: true })).rejects.toMatchObject({ status: 503, code: 'unavailable' })
+    await expect(loadPublicPlanOffer(pool, live.plan_id, { requireTrial: false })).rejects.toMatchObject({ status: 503, code: 'unavailable' })
+  })
+  it('still offers a public plan on the none policy', async () => {
+    const created = await api('POST', '/plans', planBody({ trial_days: 14 }))
+    const validated = await api('POST', `/plans/${created.body.id}/validate`, { edit_revision: 1, reason })
+    const published = await api('POST', `/plans/${created.body.id}/publish`, { edit_revision: validated.body.edit_revision, reason })
+    expect(published.status).toBe(200)
+    const offer = await loadPublicPlanOffer(pool, published.body.plan_id, { requireTrial: true })
+    expect(offer.policy.tax).toEqual({ kind: 'none' })
   })
   it('still quotes a plan on the none policy with no tax line', async () => {
     const created = await api('POST', '/plans', planBody())

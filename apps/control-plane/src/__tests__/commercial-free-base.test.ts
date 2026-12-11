@@ -1091,6 +1091,23 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
       expect((await trialEndPreview(pool, free.customer, now)).price_after_trial).toBeNull()
     })
 
+    it('shows no price after the trial, and no price line in the reminder, for a subscription stored on the VAT policy', async () => {
+      const f = await endedTrial({}, true, new Date(now.getTime() - 11 * 86_400_000))
+      expect((await trialEndPreview(pool, f.customer, now)).price_after_trial).toEqual({ currency: 'SAR', exponent: 2, minor: 19900 })
+      // Dev data from before the guard: the applied revision names the 15% policy. Revisions are immutable, so the guard trigger is lifted for the fixture.
+      const revision = (await pool.query('SELECT applied_revision_id FROM subscriptions WHERE customer_id=$1', [f.customer])).rows[0].applied_revision_id
+      await pool.query('ALTER TABLE subscription_revisions DISABLE TRIGGER subscription_revisions_guard')
+      try {
+        await pool.query("UPDATE subscription_revisions SET snapshot=jsonb_set(snapshot,'{policy_revision_id}',to_jsonb($2::text)) WHERE id=$1", [revision, '6f1c3d8e-0000-4000-8000-000000000001'])
+      } finally { await pool.query('ALTER TABLE subscription_revisions ENABLE TRIGGER subscription_revisions_guard') }
+      expect((await trialEndPreview(pool, f.customer, now)).price_after_trial).toBeNull()
+      const { sent, mail } = mailbox()
+      await sendTrialNotices(pool, { now, mail, returnOrigin: origin })
+      const text: string = sent.find(m => m.to === `${f.customer}@example.test`).text
+      expect(text).toContain('الحدود بعد التجربة')
+      expect(text).not.toMatch(/لتستمر تطبيقاتك|To keep your apps|تستمر خطتك مجانًا|continues free/)
+    })
+
     it('shows the price the trial checkout charges per period, with every paid quantity', async () => {
       const f = await endedTrial({ requested_users: 5, requested_storage_mb: 40960, requested_extra_branches: 2 }, true, during)
       const preview = await trialEndPreview(pool, f.customer, now)

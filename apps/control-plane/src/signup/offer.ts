@@ -14,7 +14,7 @@ import { bundleRevision, loadRelease } from '../commercial/bundles.js'
 import { latestPublishedRelease } from '../commercial/catalog-releases.js'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
 import { planRevision } from '../commercial/plans.js'
-import { policyWire } from '../commercial/policies.js'
+import { policyWire, vatPolicyIssue } from '../commercial/policies.js'
 
 export const signupCadence = { unit: 'month', count: 1 } as const
 
@@ -79,6 +79,8 @@ export async function loadPublicPlanOffer(
       AND ($2::boolean IS FALSE OR r.trial_days >= 1)
     ORDER BY r.version DESC LIMIT 1 FOR SHARE OF r`, [planId, opts.requireTrial])).rows[0]
   if (!row) unavailable()
+  // The control plane cannot invoice VAT: the offer closes before a visitor verifies a phone or email for a sale that would be refused.
+  if (vatPolicyIssue(row._policy_tax_kind)) unavailable()
 
   const plan = planRevision(row)
   if (row._policy_currency !== plan.currency) unavailable()
