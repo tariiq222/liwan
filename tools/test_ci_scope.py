@@ -33,6 +33,8 @@ class StagesForTest(unittest.TestCase):
         self.assert_stages('tools/odoo_shards.py', ('static', 'odoo'))
         for path in ci_scope.ODOO_SIGNATURE_FILES:
             self.assert_stages(path, ('static', 'odoo'))
+        self.assertEqual(len(ci_scope.ODOO_SIGNATURE_FILES), 3)
+        self.assert_stages('tools/arch_policy.py', ('static',))
         for path in ('tools/app_isolation.py', 'tools/arch_layers.json'):
             self.assert_stages(path, ('static', 'odoo-app-standalone', 'odoo-bridge'))
         for path in ('README.md', 'apps/web/PRODUCT.md', 'docs/testing.md', 'docs/reports/x.png',

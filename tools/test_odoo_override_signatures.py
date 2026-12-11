@@ -169,6 +169,7 @@ class Trees(unittest.TestCase):
         write(self.odoo / 'addons/extra/__manifest__.py', manifest(['base', 'mail']))
         write(self.odoo / 'addons/extra/models/res_users.py', STOCK_EXTRA)
         write(self.root / 'odoo-addons/liwan_x/__manifest__.py', manifest(['base', 'mail']))
+        self.set_release('liwan_x')
         self.liwan_file = self.root / 'odoo-addons/liwan_x/models/res_users.py'
         write(self.liwan_file, LIWAN_USERS)
 
@@ -180,6 +181,9 @@ class Trees(unittest.TestCase):
 
     def stock_modules(self, method: str = '_check_credentials') -> list[str]:
         return [d['module'] for d in self.entry(scan(self.root, self.odoo), method)['stock']]
+
+    def set_release(self, *modules: str) -> None:
+        write(self.root / 'deploy/catalog/solutions/platform_v1.json', json.dumps({'schema_version': 3, 'base_modules': list(modules), 'tiers': []}))
 
     def set_extra(self, **keys) -> None:
         write(self.odoo / 'addons/extra/__manifest__.py', manifest(['base', 'mail'], **keys))
@@ -223,9 +227,32 @@ class TestDetection(Trees):
     def test_a_stock_module_the_release_does_not_install_is_not_recorded(self):
         self.assertEqual(self.stock_modules(), ['base'])
 
-    def test_a_module_in_the_dependency_closure_of_any_addon_is_recorded(self):
+    def test_a_module_in_the_dependency_closure_of_a_release_module_is_recorded(self):
         write(self.root / 'odoo-addons/liwan_y/__manifest__.py', manifest(['extra']))
+        self.set_release('liwan_x', 'liwan_y')
         self.assertEqual(self.stock_modules(), ['extra', 'base'])
+
+    def test_an_addon_outside_the_release_adds_no_stock_module_and_its_overrides_are_listed_not_recorded(self):
+        write(self.root / 'odoo-addons/liwan_y/__manifest__.py', manifest(['extra']))
+        write(self.root / 'odoo-addons/liwan_y/models/res_users.py', LIWAN_USERS.replace('class Users', 'class OutsideUsers').split('class Partner')[0])
+        found = scan(self.root, self.odoo)
+        self.assertEqual([d['module'] for d in self.entry(found, '_check_credentials')['stock']], ['base'])
+        self.assertNotIn('liwan_y', [e['addon'] for e in found.record['overrides']])
+        self.assertTrue(any(line.startswith('odoo-addons/liwan_y/models/res_users.py:') and 'OutsideUsers._check_credentials' in line
+                            for line in found.outside_release), found.outside_release)
+
+    def test_a_release_dependency_that_is_not_a_release_module_is_scanned(self):
+        write(self.root / 'odoo-addons/vendored/__manifest__.py', manifest(['base']))
+        write(self.root / 'odoo-addons/vendored/models/res_users.py', LIWAN_USERS.replace('class Users', 'class VendoredUsers').split('class Partner')[0])
+        write(self.root / 'odoo-addons/liwan_x/__manifest__.py', manifest(['base', 'mail', 'vendored']))
+        found = scan(self.root, self.odoo)
+        self.assertIn('vendored', [e['addon'] for e in found.record['overrides']])
+        self.assertEqual(found.outside_release, [])
+
+    def test_a_missing_release_solution_is_an_error(self):
+        (self.root / 'deploy/catalog/solutions/platform_v1.json').unlink()
+        with self.assertRaisesRegex(tool.OdooSourceError, 'no release solution'):
+            scan(self.root, self.odoo)
 
     def test_an_auto_install_module_is_recorded_without_any_addon_depending_on_it(self):
         self.set_extra(auto_install=True)
@@ -274,6 +301,18 @@ class TestDetection(Trees):
     def test_parameters_render_every_kind(self):
         args = ast.parse("def f(self, a, /, b, c=1, *rest, d, e=(1, 'x'), **kw): pass").body[0].args
         self.assertEqual(tool.parameters(args), ['self', 'a', '/', 'b', "c ~ 1", '*rest', 'd', "e ~ (1, 'x')", '**kw'])
+
+    def test_helpers_imported_from_arch_policy_are_exercised(self):
+        # `_addon_files`: tests and migrations of an addon and of a stock module are not read, so a rename or a changed
+        # filter there fails here in the static stage; `_class_strings` and `depends_closure` are exercised by the tests above.
+        stray = LIWAN_USERS.replace('class Users', 'class Stray')
+        for folder in ('tests', 'migrations/19.0.1.0'):
+            write(self.root / 'odoo-addons/liwan_x' / folder / 'res_users.py', stray)
+        write(self.odoo / 'odoo/addons/base/tests/res_users.py', STOCK_USERS.replace('ResUsers', 'StockTestUsers'))
+        found = scan(self.root, self.odoo)
+        self.assertNotIn('Stray', [e['class'] for e in found.record['overrides']])
+        self.assertEqual([d['class'] for d in self.entry(found, '_check_credentials')['stock']], ['ResUsers'])
+        self.assertEqual(self.entry(found, '_check_credentials')['file'], 'odoo-addons/liwan_x/models/res_users.py')
 
     def test_output_is_deterministic_and_has_no_absolute_paths(self):
         first, second = tool.render(scan(self.root, self.odoo).record), tool.render(scan(self.root, self.odoo).record)
@@ -394,9 +433,12 @@ class TestIncompatibilities(unittest.TestCase):
 
 class TestCheckout(Trees):
     def git_repo(self, commit_message: str) -> str:
-        env = {**os.environ, 'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'}
         subprocess.run(['git', 'init', '-q', str(self.odoo)], check=True)
-        subprocess.run(['git', '-C', str(self.odoo), 'add', 'odoo/orm/models.py'], check=True)
+        return self.git_commit(commit_message)
+
+    def git_commit(self, commit_message: str) -> str:
+        env = {**os.environ, 'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'}
+        subprocess.run(['git', '-C', str(self.odoo), 'add', '-A'], check=True)
         subprocess.run(['git', '-C', str(self.odoo), 'commit', '-q', '--allow-empty', '-m', commit_message], check=True, env=env)
         return subprocess.run(['git', '-C', str(self.odoo), 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip()
 
@@ -423,6 +465,23 @@ class TestCheckout(Trees):
         self.assertIn('uncommitted changes', err.getvalue())
 
     @unittest.skipIf(tool.sys.version_info < tool.MIN_PYTHON, 'needs the Python that can read Odoo 19')
+    def test_an_untracked_python_file_under_the_module_directories_is_refused(self):
+        write(self.root / 'deploy/odoo/ODOO_COMMIT', self.git_repo('one') + '\n')
+        write(self.odoo / 'backups/dump.py', 'x = 1')
+        write(self.odoo / 'addons/extra/models/stray.txt', 'x')
+        self.assertIsNone(checkout_problem(self.odoo, self.root))
+        for stray in ('addons/stray_module/__manifest__.py', 'odoo/addons/base/models/stray.py'):
+            with self.subTest(stray=stray):
+                write(self.odoo / stray, "{'depends': []}")
+                self.assertRegex(checkout_problem(self.odoo, self.root), f'untracked Python files .* {stray}')
+                (self.odoo / stray).unlink()
+        record = self.root / 'record.json'
+        write(self.odoo / 'addons/stray_module/__manifest__.py', "{'depends': []}")
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main(['--odoo-root', str(self.odoo), '--write'], self.root, record), 2)
+        self.assertFalse(record.exists())
+
+    @unittest.skipIf(tool.sys.version_info < tool.MIN_PYTHON, 'needs the Python that can read Odoo 19')
     def test_write_then_check_then_drift(self):
         write(self.root / 'deploy/odoo/ODOO_COMMIT', self.git_repo('one') + '\n')
         record = self.root / 'record.json'
@@ -431,7 +490,10 @@ class TestCheckout(Trees):
             self.assertEqual(main(['--odoo-root', str(self.odoo), '--write'], self.root, record), 0)
             self.assertEqual(main(['--odoo-root', str(self.odoo)], self.root, record), 0)
             self.stock_users(STOCK_USERS.replace('credential, env', 'credential'))
+            self.assertIn('uncommitted changes', checkout_problem(self.odoo, self.root))
+            write(self.root / 'deploy/odoo/ODOO_COMMIT', self.git_commit('two') + '\n')
             self.assertEqual(main(['--odoo-root', str(self.odoo)], self.root, record), 1)
+        self.assertIn('parameters (self, credential, env) -> (self, credential)', err.getvalue())
         self.assertIn('wrote record.json', out.getvalue())
         self.assertIn('refresh the record: python3 -B tools/odoo_override_signatures.py --write', err.getvalue())
 

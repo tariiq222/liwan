@@ -13,9 +13,12 @@ Usage (run from the repository root; ODOO_ROOT names the Odoo checkout, as for `
     python3 -B tools/odoo_override_signatures.py --write    refresh the record; the diff is the review
 
 How the stock definition is resolved
-- The stock modules are the ones a release installs, not the `depends` of one addon: the closure of every addon in
-  `odoo-addons` over `depends` (through stock manifests; OCA manifests are not available to the tool, so an OCA
-  module's own dependencies are not followed), then every stock module with `auto_install` to a fixed point. One with
+- The stock modules are the ones a release installs, not the `depends` of one addon: the closure of the release
+  modules (`tools/catalog_check.py --release-modules`) over `depends` (through stock manifests; OCA manifests are not
+  available to the tool, so an OCA module's own dependencies are not followed), then every stock module with
+  `auto_install` to a fixed point. Only addons of that closure are scanned: the release modules and the vendored
+  `base_tier_validation`, which `liwan_approval_service` depends on. An override in another addon of `odoo-addons`
+  (`liwan_registry_probe`, `liwan_shared_dbselect`) is printed as outside the release set and not recorded. One with
   `auto_install: True` joins when all its `depends` are installed, one with a list when all the listed modules are
   (Odoo's `must_install`); a module that lists `countries` joins only for a country in COMPANY_COUNTRIES (Saudi
   Arabia), and an `installable: False` module never. The module joins with its own dependencies. This is how
@@ -51,6 +54,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import catalog_check
 from arch_policy import (
     _addon_files,
     _class_strings,
@@ -97,6 +101,7 @@ class Scan:
     incompatible: list[str] = field(default_factory=list)
     unresolved: list[str] = field(default_factory=list)
     foreign: list[str] = field(default_factory=list)
+    outside_release: list[str] = field(default_factory=list)
 
 
 def pinned_commit(root: Path = ROOT) -> str:
@@ -127,9 +132,26 @@ def checkout_problem(odoo_root: Path, root: Path = ROOT) -> str | None:
     pin = pinned_commit(root)
     if head != pin:
         return f'the Odoo checkout {odoo_root} is at {head}, not at the pinned commit {pin} (deploy/odoo/ODOO_COMMIT)'
-    status = subprocess.run(['git', '-C', str(odoo_root), 'status', '--porcelain', '--untracked-files=no'], capture_output=True, text=True, check=False)
-    if status.returncode != 0 or status.stdout.strip():
-        return f'the Odoo checkout {odoo_root} has uncommitted changes to tracked files, so its sources are not the pinned commit'
+    return checkout_changes(odoo_root)
+
+
+def git_status(odoo_root: Path, *arguments: str) -> list[str]:
+    result = subprocess.run(['git', '-C', str(odoo_root), 'status', '--porcelain', *arguments], capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        raise OdooSourceError(f'cannot read the state of the Odoo checkout {odoo_root}: {result.stderr.strip()}')
+    return result.stdout.splitlines()
+
+
+def checkout_changes(odoo_root: Path) -> str | None:
+    """Why the files the tool reads are not the pinned commit's: a changed tracked file or a Python file git does not track."""
+    try:
+        if git_status(odoo_root, '--untracked-files=no'):
+            return f'the Odoo checkout {odoo_root} has uncommitted changes to tracked files, so its sources are not the pinned commit'
+        stray = [line[3:] for line in git_status(odoo_root, '--untracked-files=all', '--', *STOCK_MODULE_DIRS) if line.startswith('?? ') and line.endswith('.py')]
+    except OdooSourceError as error:
+        return str(error)
+    if stray:
+        return f'the Odoo checkout {odoo_root} has untracked Python files that the tool would read, such as {stray[0]}'
     return None
 
 
@@ -360,13 +382,26 @@ def installed_modules(manifests: dict[str, dict], seeds: set[str]) -> set[str]:
     return installed
 
 
+def release_modules(root: Path) -> set[str]:
+    """The LiwanOS modules of the current release: what `tools/catalog_check.py --release-modules` prints."""
+    current = catalog_check.current_release(root)
+    if current is None:
+        raise OdooSourceError(f'no release solution under {root / catalog_check.CATALOG_DIR}/solutions')
+    return set(current[1])
+
+
 def scan(root: Path, odoo_root: Path) -> Scan:
-    """The record of every private-method override of a stock model in `root/odoo-addons`, plus the findings."""
+    """The record of every private-method override of a stock model in the addons of a release, plus the findings.
+
+    An addon is in the release when it is a release module or is reached through the `depends` of one (the vendored
+    `base_tier_validation`, which `liwan_approval_service` depends on, is). An override in any other addon of
+    `odoo-addons` (`liwan_registry_probe`, `liwan_shared_dbselect`) is listed as outside the release set, not recorded.
+    """
     stock = StockSource(odoo_root)
     addons_root = root / 'odoo-addons'
     addons = sorted(path.parent.name for path in addons_root.glob('*/__manifest__.py'))
     liwan_manifests = {addon: ast.literal_eval(_read(addons_root / addon / '__manifest__.py')) for addon in addons}
-    installed = installed_modules({**stock.manifests, **liwan_manifests}, set(addons))
+    installed = installed_modules({**stock.manifests, **liwan_manifests}, release_modules(root) & set(addons))
     index = stock.index(installed)
     base_model = stock.base_model()
     trees = [(addon, _rel(path, root), ast.parse(_read(path)))
@@ -391,6 +426,9 @@ def scan(root: Path, odoo_root: Path) -> Scan:
                 if not definitions:
                     result.unresolved.append(where)
                     continue
+                if addon not in installed:
+                    result.outside_release.append(where)
+                    continue
                 result.record['overrides'].append({
                     'addon': addon, 'file': rel, 'line': method.lineno, 'class': node.name, 'model': model, 'method': name,
                     'stock': [describe(cls, definition) for cls, definition in definitions],
@@ -405,6 +443,7 @@ def scan(root: Path, odoo_root: Path) -> Scan:
     result.incompatible.sort()
     result.unresolved.sort()
     result.foreign.sort()
+    result.outside_release.sort()
     return result
 
 
@@ -490,6 +529,8 @@ def main(argv: list[str] | None = None, root: Path = ROOT, record_file: Path = R
         print(f'no stock definition: {line}')
     for line in found.foreign if args.unresolved else []:
         print(f'model not in the index: {line}')
+    for line in found.outside_release:
+        print(f'outside the release set (not recorded, checked by no CI run): {line}')
     for line in found.incompatible:
         print(f'incompatible override: {line}')
     if args.write:

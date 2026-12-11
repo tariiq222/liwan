@@ -34,11 +34,10 @@ STAGES = ('static', 'ai-service', 'control-plane', 'vendor-admin', 'odoo',
 # Tools no non-static step runs and no application code executes (checked with rg across
 # `.github/`, deploy/, apps/, packages/ and odoo-addons/). Everything else under tools/,
 # including tools/liwan_cli/ and tools/shared_saas_lifecycle/ (run by the control-plane tests),
-# is unmapped on purpose, so a new tool runs all thirteen stages until it is listed here. `tools/arch_policy.py` is not
-# listed: `tools/odoo_override_signatures.py` imports its helpers, and that tool's real-Odoo test runs in the odoo stage.
+# is unmapped on purpose, so a new tool runs all thirteen stages until it is listed here.
 STATIC_ONLY_TOOLS = (
     'tools/test_*', 'tools/api_surface.py', 'tools/arch_baseline.json', 'tools/arch_documented_sudo.json',
-    'tools/check_fast.py', 'tools/ci_not_run.json', 'tools/contracts_jsonschema.mjs',
+    'tools/arch_policy.py', 'tools/check_fast.py', 'tools/ci_not_run.json', 'tools/contracts_jsonschema.mjs',
     'tools/docs_policy.py', 'tools/e2e_isolated.mjs', 'tools/e2e_scenario_coverage.py', 'tools/git_policy.py', 'tools/hooks.py',
     'tools/jev_review.mjs', 'tools/migration_guard.py', 'tools/new_app.py',
     'tools/new_app_templates/*', 'tools/no_external_refs.py', 'tools/odoo_test.py',
@@ -47,10 +46,12 @@ STATIC_ONLY_TOOLS = (
     'tools/undeclared_imports.py', 'tools/ui_policy.py', 'tools/ui_templates.mjs', 'tools/worktree_lanes.py', 'tools/wt.py',
 )
 # The recorded stock signatures of our private-method overrides are checked against the pinned Odoo checkout in the odoo
-# stage only (deploy/ci/odoo.sh, shard 1); the static stage skips that test. The tool, its record, its test and the
-# arch_policy.py helpers it imports must run it, or a weakened test reaches main unchecked.
+# stage only (deploy/ci/odoo.sh, shard 1); the static stage skips that test. The tool, its record and its test change
+# rarely, so they run the odoo stage. Residual: `tools/arch_policy.py` changes often and stays static-only, so a change to
+# the helpers the tool imports from it is checked on a pull request only by the tool's fixture tests in the static stage;
+# the real-Odoo comparison then runs with the next change that reaches the odoo stage and on main.
 ODOO_SIGNATURE_FILES = ('tools/odoo_override_signatures.py', 'tools/odoo_override_signatures.json',
-                        'tools/test_odoo_override_signatures.py', 'tools/arch_policy.py')
+                        'tools/test_odoo_override_signatures.py')
 ISOLATION_STAGES = ('odoo-app-standalone', 'odoo-bridge')
 ODOO_STAGES = ('odoo', *ISOLATION_STAGES)
 # Slow, and about the merged result rather than one change: a pull request leaves them to the push to main.
