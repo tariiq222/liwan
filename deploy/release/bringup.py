@@ -38,7 +38,8 @@ from typing import Callable
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from deploy.release import common, pools, proof  # noqa: E402 - path set just above
+from deploy import alerts  # noqa: E402 - path set just above
+from deploy.release import common, pools, proof  # noqa: E402
 from deploy.release.release import (  # noqa: E402
     CONFIG_KEYS, CONTROL_DB_PORT, PROOF_DIR_KEY, PROOF_KEY_FILE_KEY, PROOF_PUBLIC_KEY_KEY, PROOF_URL_KEY, RELEASE_FOLDER,
     SHARED_WORKER_UNIT, TENANT_DB_PORT, Paths)
@@ -47,6 +48,7 @@ from deploy.release.tenant_postgres import (  # noqa: E402
 from deploy.release.source import (  # noqa: E402
     COMMIT as COMMIT_ID, CREDENTIAL_HELPER, ENVIRONMENT_NAME, GITHUB_TOKEN_VAR, REGISTRY as IMAGE_REGISTRY, REGISTRY_HOST,
     RELEASE_IMAGE, REPOSITORY_URL, TAG_POLICY_KEY, TOKEN_VAR, USER_VAR, highest_release_tag, parse_listing)
+from tools.shared_saas_lifecycle.effect_gate import NETWORK_ONLY_ENV  # noqa: E402
 
 EXIT_INCOMPLETE, EXIT_USAGE = 1, 2
 ROOT_UID = 0
@@ -169,6 +171,35 @@ RESTORE_PROXY_PORT = '443'
 FIRST_NUMBER = re.compile(r'\d+')
 POSTGRES_VERSION = re.compile(r'(\d+)\.(\d+)')
 MIN_POSTGRES = (16, 4)
+# A4.10, A6.1d to A6.6: the readiness gates. The alert channel lives in the release config (the release passes that file to
+# deploy/alerts.py). Every host runs the two backups and the host checks; the watcher of the OTHER host runs on both VMs (owner decision
+# D1), so its timer is required too. `liwan-control-backup-check.timer` is not: the runbook installs it on a second host.
+READINESS_TIMERS = ('liwan-control-backup.timer', 'liwan-control-backup-daily.timer', 'liwan-tenant-backup.timer',
+                    'liwan-host-checks.timer', 'liwan-host-watch.timer')
+EFFECT_ENV_FILE = ETC_LIWAN / 'effect.env'
+EFFECT_NETWORK_ENV_FILE = ETC_LIWAN / 'effect-network.env'
+# An instance of the template: systemd loads it (with its drop-ins) without starting it.
+EFFECT_UNIT = 'liwan-effect@bringup.service'
+EFFECT_NETWORK_SOCKET = 'liwan-effect-network.socket'
+EFFECT_LOCAL_SCOPE_ARGS = ['--scope', 'local']
+EXEC_ARGV = re.compile(r'argv\[\]=([^;]*?)\s*;')
+# A6.4, A6.5: the lock directory the backups and the release share (`/run/liwan-backup-locks`), kept across runs.
+BACKUP_LOCK_RUNTIME = {'RuntimeDirectory': 'liwan-backup-locks', 'RuntimeDirectoryMode': '0700', 'RuntimeDirectoryPreserve': 'yes'}
+TENANT_BACKUP_UNIT = 'liwan-tenant-backup.service'
+CONTROL_BACKUP_UNIT = 'liwan-control-backup@hourly.service'
+CONTROL_BACKUP_ENV_FILE = ETC_LIWAN / 'control-backup.env'
+CONTROL_BACKUP_STATE_ROOT = Path('/var/lib/liwan-control-backup')  # the unit's StateDirectory
+CONTROL_BACKUP_STATE_KEY, CONTROL_BACKUP_WORK_KEY = 'LIWAN_CONTROL_BACKUP_STATE_DIR', 'LIWAN_CONTROL_BACKUP_WORK_ROOT'
+CONTROL_BACKUP_STATE_SUFFIX = '.state'
+# A6.1e: the record `deploy/recovery_bundle.py verify` writes (its `VERIFICATION_RECORD_PATH` and `RECORD_CONTRACT`; that module
+# imports this one, so the values are repeated here and a test holds them equal).
+RECOVERY_RECORD = Path('/var/lib/liwan-release/recovery-key-verification.json')
+RECOVERY_RECORD_CONTRACT = 2
+RECOVERY_ARTIFACT_SOURCES = ('control-plane', 'tenant')
+RECOVERY_SALT = re.compile(r'[0-9a-f]+')
+# A8.8: the database containers the kernel's out-of-memory killer must spare (`oom_score_adj` below zero).
+COMPOSE_SERVICE_LABEL, COMPOSE_PROJECT_LABEL = 'com.docker.compose.service', 'com.docker.compose.project'
+TENANT_DATABASE_SERVICE, CONTROL_DATABASE_SERVICE = 'db', 'control-db'
 
 
 class ItemError(Exception):
@@ -342,6 +373,16 @@ class Host:
         except FileNotFoundError:
             return None
         return usage.f_blocks * usage.f_frsize, usage.f_bavail * usage.f_frsize
+
+    def recovery_fingerprints(self, config: dict, environment: str, salt: str) -> dict[str, str]:
+        """The fingerprints of the recovery keys this host holds now. ``recovery_bundle`` imports this module, so it is
+        imported here; its refusals name an item, never a value."""
+        from deploy import recovery_bundle
+        from deploy.backup.errors import BackupError
+        try:
+            return recovery_bundle.fingerprints(recovery_bundle.collect(config, environment), salt)
+        except BackupError as error:
+            raise ItemError(str(error)) from None
 
     def meminfo(self) -> tuple[int, int]:
         values = {}
@@ -1409,6 +1450,103 @@ def apply_worker_unit(ctx: Context) -> None:
         ctx.must(['systemctl', 'enable', '--no-reload', SHARED_WORKER_UNIT])
 
 
+# --- A4.10, A6.1d to A6.6 readiness gates: alert channel, timers, effect boundary, backup units ----------------------
+def check_alert_channel(ctx: Context) -> Status:
+    """A4.10: the release config holds one complete channel, by the rules of ``deploy/alerts.py`` (its refusals name keys only)."""
+    config = ctx.config()
+    if config is None:
+        return NEEDS_CONFIG
+    try:
+        channels = alerts.AlertConfig.from_environment(config)
+    except alerts.AlertError as error:
+        return missing(str(error))
+    if channels.email is None and channels.telegram is None:
+        return missing('; '.join(f'{state.channel}: {state.reason}' for state in channels.states))
+    return OK
+
+
+def timer_item(unit: str) -> Item:
+    return Item(f'timer-{unit.removeprefix("liwan-").removesuffix(".timer")}', lambda ctx: enabled_unit(ctx, unit),
+                f'install {unit} from deploy/control-plane/ and enable it with systemctl enable --now (A6.4 to A6.6)')
+
+
+def loaded_properties(ctx: Context, unit: str, *properties: str) -> dict[str, str] | None:
+    """The manager's effective values (drop-ins included) of ``properties``, or None when it has not loaded the unit."""
+    code, output = ctx.host.run(['systemctl', 'show', f'--property=LoadState,{",".join(properties)}', unit])
+    values = dict(line.split('=', 1) for line in output.splitlines() if '=' in line)
+    return values if code == 0 and values.get('LoadState') == 'loaded' else None
+
+
+def effect_scope_problem(ctx: Context) -> str:
+    values = loaded_properties(ctx, EFFECT_UNIT, 'ExecStart')
+    if values is None:
+        return 'systemd has not loaded liwan-effect@.service'
+    commands = EXEC_ARGV.findall(values.get('ExecStart', ''))
+    if len(commands) != 1 or commands[0].split()[-2:] != EFFECT_LOCAL_SCOPE_ARGS:
+        return f'the loaded liwan-effect@.service does not run the gate with {" ".join(EFFECT_LOCAL_SCOPE_ARGS)}'
+    return ''
+
+
+def network_secret_problems(ctx: Context) -> list[str]:
+    """The gate with docker and the control-plane worker never hold the secrets of the two network purges; those belong to
+    ``effect-network.env`` alone (the gate itself refuses to run when it holds one)."""
+    problems = []
+    for path in (EFFECT_ENV_FILE, SHARED_WORKER_ENV_FILE):
+        if inspect(ctx.host, path, REGULAR_FILE) is None:
+            continue
+        values = ctx.host.read_env(path)
+        named = [key for key in NETWORK_ONLY_ENV if values.get(key)]
+        if named:
+            problems.append(f'{path} names {", ".join(named)}: only {EFFECT_NETWORK_ENV_FILE} may')
+    return problems
+
+
+def check_effect_gate_scope(ctx: Context) -> Status:
+    """A6.1, A6.1d: the docker gate runs with ``--scope local`` and no env file it reads carries a network secret."""
+    problems = [problem for problem in (effect_scope_problem(ctx),) if problem] + network_secret_problems(ctx)
+    return missing('; '.join(problems)) if problems else OK
+
+
+def check_effect_network_socket(ctx: Context) -> Status:
+    return enabled_unit(ctx, EFFECT_NETWORK_SOCKET)
+
+
+def runtime_directory_problem(ctx: Context, unit: str) -> str:
+    values = loaded_properties(ctx, unit, *BACKUP_LOCK_RUNTIME)
+    if values is None:
+        return f'systemd has not loaded {unit}'
+    wrong = [f'{key}={value}' for key, value in BACKUP_LOCK_RUNTIME.items() if values.get(key) != value]
+    return f'loaded {unit} lacks {", ".join(wrong)}' if wrong else ''
+
+
+def check_tenant_backup_unit(ctx: Context) -> Status:
+    """A6.4: the loaded unit keeps the backup lock directory the release reads."""
+    problem = runtime_directory_problem(ctx, TENANT_BACKUP_UNIT)
+    return missing(problem) if problem else OK
+
+
+def control_backup_state_problem(ctx: Context) -> str:
+    """The "daily owed" marker must survive a run: its directory (the setting, else the work root plus ``.state``, as
+    ``backup-control-plane.sh`` reads them) lies inside the unit's StateDirectory, the only place the sandboxed unit may write."""
+    if inspect(ctx.host, CONTROL_BACKUP_ENV_FILE, REGULAR_FILE) is None:
+        return f'{CONTROL_BACKUP_ENV_FILE} does not exist'
+    values = ctx.host.read_env(CONTROL_BACKUP_ENV_FILE)
+    work_root = values.get(CONTROL_BACKUP_WORK_KEY, '').rstrip('/')
+    state = values.get(CONTROL_BACKUP_STATE_KEY) or (work_root + CONTROL_BACKUP_STATE_SUFFIX if work_root else '')
+    if not state:
+        return f'{CONTROL_BACKUP_ENV_FILE} names neither {CONTROL_BACKUP_STATE_KEY} nor {CONTROL_BACKUP_WORK_KEY}'
+    if not Path(os.path.normpath(state)).is_relative_to(CONTROL_BACKUP_STATE_ROOT):
+        return f'the daily-owed marker directory is outside {CONTROL_BACKUP_STATE_ROOT}, the StateDirectory of the unit'
+    return ''
+
+
+def check_control_backup_unit(ctx: Context) -> Status:
+    """A6.5: the lock directory of the loaded unit and the state directory of its marker."""
+    problems = [problem for problem in (runtime_directory_problem(ctx, CONTROL_BACKUP_UNIT), control_backup_state_problem(ctx))
+                if problem]
+    return missing('; '.join(problems)) if problems else OK
+
+
 # --- A8.2a to A8.7, after the first release --------------------------------------------------------------------------
 def shared_values(ctx: Context, *keys: str) -> tuple[list[str] | None, Status]:
     """The values of ``keys`` in the shared env file, or the status that says why they are not there."""
@@ -1716,6 +1854,75 @@ def check_worker_ticks(ctx: Context) -> Status:
     return OK if code == 0 and TICK_MARKER in output else missing(f'no {TICK_MARKER} in the last 10 minutes')
 
 
+def recovery_record_problem(record: object, environment: str) -> str:
+    """Why the verification record is not one this host can compare with: empty when it is."""
+    if not isinstance(record, dict) or record.get('contract') != RECOVERY_RECORD_CONTRACT:
+        return f'{RECOVERY_RECORD} is not a contract {RECOVERY_RECORD_CONTRACT} record'
+    if record.get('environment') != environment:
+        return f'{RECOVERY_RECORD} was verified for another environment'
+    salt, recorded = record.get('fingerprint_salt'), record.get('fingerprints')
+    if not isinstance(salt, str) or not RECOVERY_SALT.fullmatch(salt) or not isinstance(recorded, dict):
+        return f'{RECOVERY_RECORD} has no usable fingerprint salt and fingerprints'
+    artifacts = record.get('artifacts')
+    absent = [source for source in RECOVERY_ARTIFACT_SOURCES if not isinstance(artifacts, dict) or source not in artifacts]
+    return f'{RECOVERY_RECORD} has no verified {" or ".join(absent)} artifact' if absent else ''
+
+
+def check_recovery_record(ctx: Context) -> Status:
+    """A6.1e: a verified bundle exists and still matches the keys on this host. Fingerprints are compared, never values; a
+    key added or changed since the export changes its fingerprint (or adds one), so the bundle is then older than the key."""
+    config = ctx.config()
+    if config is None:
+        return NEEDS_CONFIG
+    if inspect(ctx.host, RECOVERY_RECORD, REGULAR_FILE) is None:
+        return missing(f'{RECOVERY_RECORD} is absent')
+    try:
+        record = json.loads(ctx.host.read_text(RECOVERY_RECORD))
+    except json.JSONDecodeError:
+        return missing(f'{RECOVERY_RECORD} is not valid JSON')
+    problem = recovery_record_problem(record, ctx.environment)
+    if problem:
+        return missing(problem)
+    try:
+        current = ctx.host.recovery_fingerprints(config, ctx.environment, record['fingerprint_salt'])
+    except ItemError as error:
+        return missing(f'the keys on this host cannot be collected: {error}')
+    recorded = record['fingerprints']
+    changed = sorted(name for name, value in current.items() if recorded.get(name) != value)
+    unknown = len(set(recorded) - set(current))
+    problems = ([f'changed since the verified export: {", ".join(changed)}'] if changed else []) + (
+        [f'{unknown} recorded entries are no longer in use'] if unknown else [])
+    return missing('; '.join(problems)) if problems else OK
+
+
+def container_oom_problem(ctx: Context, service: str, project: str | None) -> str:
+    """The applied value, read from the kernel: ``docker inspect`` shows the requested one, and rootless Docker cannot set a negative one."""
+    filters = [f'label={COMPOSE_SERVICE_LABEL}={service}'] + ([f'label={COMPOSE_PROJECT_LABEL}={project}'] if project else [])
+    code, output = ctx.host.run(['docker', 'ps', '--quiet', *[part for found in filters for part in ('--filter', found)]])
+    containers = output.split() if code == 0 else []
+    if not containers:
+        return f'no running {service} container'
+    for container in containers:
+        code, output = ctx.host.run(['docker', 'inspect', '--format', '{{.State.Pid}}', container])
+        pid = output.strip()
+        if code != 0 or not pid.isdigit() or int(pid) == 0:
+            return f'the {service} container has no process'
+        score = ctx.host.read_text(f'/proc/{pid}/oom_score_adj').strip()
+        if not score.lstrip('-').isdigit() or int(score) >= 0:
+            return f'the {service} container runs with oom_score_adj {score}, not below zero'
+    return ''
+
+
+def check_database_oom(ctx: Context) -> Status:
+    """A8.8: both databases are protected from the out-of-memory killer (`deploy/odoo_sizing.py`, `docs/operations/odoo-sizing.md`)."""
+    config = ctx.config()
+    if config is None:
+        return NEEDS_CONFIG
+    problems = [problem for problem in (container_oom_problem(ctx, TENANT_DATABASE_SERVICE, config['LIWAN_RELEASE_PROJECT']),
+                                        container_oom_problem(ctx, CONTROL_DATABASE_SERVICE, None)) if problem]
+    return missing('; '.join(problems)) if problems else OK
+
+
 REGISTRY: list[Item] = [
     Item('release-config', check_release_config,
          'write /etc/liwan-release/<environment>.env (A4.4) as root, mode 0600, with the keys of release/README.md "Config"'),
@@ -1770,6 +1977,18 @@ REGISTRY: list[Item] = [
          'id all digits), <LIWAN_CONTROL_STATE_DIR>/restore-registry and AI_TOKEN_KEY (A4.16 to A4.23)'),
     Item('shared-worker-unit', check_worker_unit, f'install and enable {SHARED_WORKER_UNIT} without starting it (A6.1)',
          apply_worker_unit),
+    Item('alert-channel', check_alert_channel,
+         'put the keys of one complete LIWAN_ALERT_* channel, email or Telegram, in the release config (A4.10)'),
+    Item('effect-gate-scope', check_effect_gate_scope,
+         'the loaded liwan-effect@.service must run effect_gate with --scope local, and neither /etc/liwan/effect.env nor '
+         f'{SHARED_WORKER_ENV_FILE} may name a prune key, LIWAN_TELEPHONY_ADMIN_TOKEN or LIWAN_TELEPHONY_AGENT_URL (A6.1, A6.1d)'),
+    Item('effect-network-socket', check_effect_network_socket, f'install and enable {EFFECT_NETWORK_SOCKET} (A6.1d)'),
+    *[timer_item(unit) for unit in READINESS_TIMERS],
+    Item('tenant-backup-unit', check_tenant_backup_unit,
+         f'install the current {TENANT_BACKUP_UNIT} (its three RuntimeDirectory lines) and run systemctl daemon-reload (A6.4)'),
+    Item('control-backup-unit', check_control_backup_unit,
+         f'install the current liwan-control-backup@.service, run systemctl daemon-reload and keep the marker directory of '
+         f'{CONTROL_BACKUP_ENV_FILE} inside {CONTROL_BACKUP_STATE_ROOT} (A6.5)'),
     Item('post-run-shared-files', check_shared_file_owners,
          f'shared.compose.json and shared.env must be 0640 root:{DOCKER_GROUP} (or 0600 root or {WORKER_USER}), '
          'writable by neither group nor other (A8.2a)', post_run=True),
@@ -1785,6 +2004,11 @@ REGISTRY: list[Item] = [
     Item('post-run-host-network', check_host_network, 'only the Openship edge may use the host network (A8.4b)', post_run=True),
     Item('post-run-edge-answer', check_edge_answer, 'the prospect host must answer with valid TLS (A8.5)', post_run=True),
     Item('post-run-worker-ticks', check_worker_ticks, 'the shared worker must be active and ticking (A8.7)', post_run=True),
+    Item('post-run-recovery-record', check_recovery_record,
+         f'export the recovery bundle and verify it against a tenant and a control-plane artifact; the record {RECOVERY_RECORD} '
+         'must match the keys now on the host (A6.1e)', post_run=True),
+    Item('post-run-database-oom', check_database_oom,
+         'the tenant and control databases must run with a negative oom_score_adj (A8.8)', post_run=True),
 ]
 
 

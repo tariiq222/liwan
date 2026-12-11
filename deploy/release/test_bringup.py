@@ -35,7 +35,9 @@ CONFIG_TEXT = (f'LIWAN_RELEASE_PROJECT=liwan-shared-staging\nLIWAN_SHARED_ENV_FI
                'LIWAN_RELEASE_PG_DUMP=/usr/bin/pg_dump\nLIWAN_RELEASE_PG_HOST=127.0.0.1\n'
                'LIWAN_RELEASE_CONTROL_PG_HOST=127.0.0.1\nLIWAN_RELEASE_ODOO_DATA_DIR=/var/lib/docker/volumes/x/_data\n'
                f'LIWAN_RELEASE_DISK_PATH=/var/lib/docker\nPGPASSFILE=/etc/liwan-release/pgpass\n'
-               f'LIWAN_RELEASE_PROOF_KEY_FILE={PROOF_KEY}\nLIWAN_RELEASE_PROOF_DIR={PROOF_DIR}\n')
+               f'LIWAN_RELEASE_PROOF_KEY_FILE={PROOF_KEY}\nLIWAN_RELEASE_PROOF_DIR={PROOF_DIR}\n'
+               'LIWAN_ALERT_SMTP_HOST=smtp.example.test\nLIWAN_ALERT_SMTP_FROM=alerts@example.test\n'
+               'LIWAN_ALERT_SMTP_TO=ops@example.test\n')
 USAGE_KEY = 'ab' * 32
 SECRET_RING = 'k1:' + 'A' * 43 + '='
 # A4.16 to A4.23: the operator values the served stack uses, each one as the env template declares it.
@@ -65,6 +67,18 @@ WORKER_UNIT_PATH = f'{SYSTEMD}/{WORKER_UNIT}'
 PERMIT = '/var/lib/liwan-release/worker-permit'
 # The owner pool's directory under the pool root (`pools.PoolPaths`): the state files of the release live here.
 POOL_ROOT, POOL_STATE = f'{STATE}/pools', f'{STATE}/pools/default/state'
+# The loaded gate unit as `systemctl show --property=ExecStart` prints it, and the three lines the backup units carry.
+EFFECT_EXEC = ('{ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 -E -s -B -m tools.shared_saas_lifecycle.effect_gate '
+               '--scope local ; ignore_errors=no ; start_time=[n/a] }')
+RECORD = str(bringup.RECOVERY_RECORD)
+CONTROL_BACKUP_ENV = str(bringup.CONTROL_BACKUP_ENV_FILE)
+CONTROL_BACKUP_ENV_TEXT = ('LIWAN_CONTROL_BACKUP_WORK_ROOT=/var/lib/liwan-control-backup/work\n'
+                           'LIWAN_CONTROL_BACKUP_STATE_DIR=/var/lib/liwan-control-backup/work.state\n')
+# The fingerprints the recovery check compares: what the fake host "holds now" and what the record of the last export says.
+FINGERPRINTS = {'LIWAN_SECRET_KEYS': '0123456789abcdef', 'backup-key:k1': 'fedcba9876543210'}
+RECORD_SALT = '0f1e2d3c4b5a69788796a5b4c3d2e1f0'
+RECORD_TEXT = json.dumps({'contract': 2, 'environment': 'staging', 'fingerprint_salt': RECORD_SALT,
+                          'artifacts': {'control-plane': {}, 'tenant': {}}, 'fingerprints': FINGERPRINTS})
 # The five rules of A3.6, as the arguments after the chain name.
 FIREWALL_RULES = [
     ['DOCKER-USER', '-i', 'liwan-dbhost', '-m', 'conntrack', '--ctstate', 'NEW', '-j', 'DROP'],
@@ -121,6 +135,12 @@ class FakeHost:
         self.scratches: list[str] = []  # the real directories a check was handed, in order
         # A host whose openssl can make and use an Ed25519 key; an empty host is the one that may lack it.
         self.openssl_ed25519 = False
+        # The loaded units `systemctl show` answers for, by name: their properties.
+        self.loaded_units: dict[str, dict[str, str]] = {}
+        # The running database containers (`docker ps --quiet` by service label), their pid and the kernel's oom_score_adj.
+        self.database_containers: dict[str, list[str]] = {}
+        self.fingerprints: dict[str, str] = {}
+        self.pids: dict[str, int] = {}
 
     # --- reads
     def euid(self):
@@ -187,6 +207,9 @@ class FakeHost:
 
     def meminfo(self):
         return self.memory
+
+    def recovery_fingerprints(self, config, environment, salt):
+        return dict(self.fingerprints)
 
     def hand_out(self, space: str) -> int:
         handed = getattr(self, space)
@@ -256,6 +279,11 @@ class FakeHost:
             return self.systemctl(argv)
         elif command == 'busctl' and argv[-1] == 'Conditions':
             return 0, json.dumps({'type': 'a(sbbsi)', 'data': self.worker_conditions})
+        elif command == 'docker' and argv[1:3] == ['ps', '--quiet']:
+            service = next(part for part in argv if part.startswith('label=com.docker.compose.service=')).split('=')[-1]
+            return 0, ''.join(f'{container}\n' for container in self.database_containers.get(service, []))
+        elif command == 'docker' and argv[1] == 'inspect' and argv[-1] in self.pids:
+            return 0, f'{self.pids[argv[-1]]}\n'
         elif command == 'sh':
             return self.firewall_script(argv)
         elif command.endswith('init-host.sh'):
@@ -288,6 +316,11 @@ class FakeHost:
             condition = unit.get('Unit', 'ConditionPathExists', fallback='')
             self.worker_conditions = [['ConditionPathExists', False, False, condition, 0]] if condition else []
             self.worker_mounts = unit.get('Unit', 'RequiresMountsFor', fallback='')
+        if argv[1] == 'show' and argv[-1] in self.loaded_units:
+            wanted = argv[2].removeprefix('--property=').split(',')
+            return 0, ''.join(f'{key}={self.loaded_units[argv[-1]].get(key, "")}\n' for key in wanted if key != 'LoadState') + 'LoadState=loaded\n'
+        if argv[1] == 'show':
+            return 0, 'LoadState=not-found\n'
         if argv[1] == 'is-enabled':
             return (0, 'enabled\n') if argv[2] in self.enabled else (1, 'disabled\n')
         if argv[1] == 'is-active':
@@ -366,6 +399,16 @@ def seeded_host(euid: int = 0) -> FakeHost:
     host.versions = {'node': 'v22.3.0', 'npm': '10.8.1', 'pg_dump': 'pg_dump (PostgreSQL) 16.4', 'git': 'git version 2.43.0',
                      'python3': 'Python 3.12.3'}
     host.openssl_ed25519 = True
+    host.enabled |= {*bringup.READINESS_TIMERS, bringup.EFFECT_NETWORK_SOCKET}
+    host.loaded_units = {bringup.EFFECT_UNIT: {'ExecStart': EFFECT_EXEC},
+                         bringup.TENANT_BACKUP_UNIT: dict(bringup.BACKUP_LOCK_RUNTIME),
+                         bringup.CONTROL_BACKUP_UNIT: dict(bringup.BACKUP_LOCK_RUNTIME)}
+    host.files[CONTROL_BACKUP_ENV] = regular(0o600, text=CONTROL_BACKUP_ENV_TEXT)
+    host.files[RECORD] = regular(0o600, text=RECORD_TEXT)
+    host.fingerprints = dict(FINGERPRINTS)
+    host.database_containers = {'db': ['dbid'], 'control-db': ['cpid']}
+    host.pids = {'dbid': 4001, 'cpid': 4002}
+    host.files.update({'/proc/4001/oom_score_adj': regular(text='-900\n'), '/proc/4002/oom_score_adj': regular(text='-900\n')})
     return host
 
 
@@ -2092,6 +2135,211 @@ class TenantStorageItemsTest(unittest.TestCase):
         _, second = run(host, '--apply')
         self.assertEqual({'ok'}, set(statuses(second).values()))
         self.assertEqual([], host.mutations)
+
+
+class ReadinessGatesTest(unittest.TestCase):
+    """The gates of package 10: alert channel, timers, effect boundary, backup units, recovery record, database OOM score."""
+
+    def line(self, host, name, *args):
+        return line_of(run(host, *args)[1], name)
+
+    def post(self, host, name):
+        return self.line(host, name, '--post-run')
+
+    def config(self, host, text):
+        host.files[CONFIG] = regular(0o600, text=text)
+
+    def test_every_gate_is_in_the_registry_and_passes_on_the_prepared_host(self):
+        gates = ['alert-channel', 'effect-gate-scope', 'effect-network-socket', 'timer-control-backup',
+                 'timer-control-backup-daily', 'timer-tenant-backup', 'timer-host-checks', 'timer-host-watch',
+                 'tenant-backup-unit', 'control-backup-unit']
+        post = ['post-run-recovery-record', 'post-run-database-oom']
+        by_name = {item.name: item for item in bringup.REGISTRY}
+        self.assertTrue(all(not by_name[name].post_run for name in gates))
+        self.assertTrue(all(by_name[name].post_run for name in post))
+        host = seeded_host()
+        found = statuses(run(host, '--post-run')[1])
+        self.assertEqual({'ok'}, {found[name] for name in gates + post})
+
+    def test_alert_channel_passes_with_email_or_telegram_alone(self):
+        host = seeded_host()
+        self.config(host, CONFIG_TEXT.replace('LIWAN_ALERT_SMTP_', 'X_'))
+        self.assertTrue(self.line(host, 'alert-channel').startswith('MISSING'))
+        self.config(host, CONFIG_TEXT.replace('LIWAN_ALERT_SMTP_', 'X_') + 'LIWAN_ALERT_TELEGRAM_BOT_TOKEN=t\nLIWAN_ALERT_TELEGRAM_CHAT_ID=1\n')
+        self.assertEqual('ok alert-channel', self.line(host, 'alert-channel'))
+
+    def test_alert_channel_is_missing_when_none_is_set_or_one_is_partial_and_never_prints_a_value(self):
+        for name, text in (('none', CONFIG_TEXT.replace('LIWAN_ALERT_SMTP_', 'X_')),
+                           ('email without a recipient', CONFIG_TEXT.replace('LIWAN_ALERT_SMTP_TO=ops@example.test\n', '')),
+                           ('telegram without a chat', CONFIG_TEXT.replace('LIWAN_ALERT_SMTP_', 'X_') + f'LIWAN_ALERT_TELEGRAM_BOT_TOKEN={SECRET}\n'),
+                           ('user without a password', CONFIG_TEXT + f'LIWAN_ALERT_SMTP_PASSWORD={SECRET}\n')):
+            with self.subTest(name):
+                host = seeded_host()
+                self.config(host, text)
+                line = self.line(host, 'alert-channel')
+                self.assertTrue(line.startswith('MISSING alert-channel:'), line)
+                self.assertNotIn(SECRET, line)
+        host = seeded_host()
+        self.config(host, CONFIG_TEXT.replace('LIWAN_ALERT_SMTP_TO=ops@example.test\n', ''))
+        self.assertIn('LIWAN_ALERT_SMTP_TO', self.line(host, 'alert-channel'))
+
+    def test_each_timer_must_be_enabled(self):
+        for unit in bringup.READINESS_TIMERS:
+            with self.subTest(unit):
+                host = seeded_host()
+                name = f'timer-{unit.removeprefix("liwan-").removesuffix(".timer")}'
+                self.assertEqual(f'ok {name}', self.line(host, name))
+                host.enabled.discard(unit)
+                self.assertIn(f'{unit} is not enabled', self.line(host, name))
+        self.assertNotIn('liwan-control-backup-check.timer', bringup.READINESS_TIMERS)
+
+    def test_the_gate_with_docker_must_run_with_the_local_scope(self):
+        for name, exec_start in (('network scope', EFFECT_EXEC.replace('--scope local', '--scope network')),
+                                 ('no scope', EFFECT_EXEC.replace(' --scope local', '')),
+                                 ('scope not last', EFFECT_EXEC.replace('--scope local', '--scope local --extra')),
+                                 ('no argv', '{ path=/usr/bin/python3 }'), ('nothing', '')):
+            with self.subTest(name):
+                host = seeded_host()
+                host.loaded_units[bringup.EFFECT_UNIT]['ExecStart'] = exec_start
+                line = self.line(host, 'effect-gate-scope')
+                self.assertTrue(line.startswith('MISSING effect-gate-scope:'), line)
+                self.assertIn('--scope local', line)
+        host = seeded_host()
+        del host.loaded_units[bringup.EFFECT_UNIT]
+        self.assertIn('has not loaded liwan-effect@.service', self.line(host, 'effect-gate-scope'))
+
+    def test_effect_and_worker_env_files_never_name_a_network_secret(self):
+        for path in ('/etc/liwan/effect.env', '/etc/liwan/shared-worker.env'):
+            for key in bringup.NETWORK_ONLY_ENV:
+                with self.subTest(path=path, key=key):
+                    host = seeded_host()
+                    host.files[path] = regular(0o600, text=f'LIWAN_BACKUP_KEY_ID=k1\n{key}={SECRET}\n')
+                    line = self.line(host, 'effect-gate-scope')
+                    self.assertTrue(line.startswith('MISSING effect-gate-scope:'), line)
+                    self.assertIn(f'{path} names {key}', line)
+                    self.assertNotIn(SECRET, line)
+
+    def test_empty_values_and_the_network_env_file_are_not_a_problem(self):
+        host = seeded_host()
+        host.files['/etc/liwan/effect.env'] = regular(0o600, text='LIWAN_BACKUP_KEY_ID=k1\nLIWAN_BACKUP_S3_PRUNE_ACCESS_KEY=\n')
+        host.files['/etc/liwan/shared-worker.env'] = regular(0o600, text='LIWAN_TENANT_DELETION_ENABLED=true\n')
+        host.files['/etc/liwan/effect-network.env'] = regular(0o600, text=f'LIWAN_TELEPHONY_ADMIN_TOKEN={SECRET}\n')
+        self.assertEqual('ok effect-gate-scope', self.line(host, 'effect-gate-scope'))
+
+    def test_the_network_gate_socket_must_be_enabled(self):
+        host = seeded_host()
+        self.assertEqual('ok effect-network-socket', self.line(host, 'effect-network-socket'))
+        host.enabled.discard('liwan-effect-network.socket')
+        self.assertIn('liwan-effect-network.socket is not enabled', self.line(host, 'effect-network-socket'))
+
+    def test_the_loaded_backup_units_carry_the_three_runtime_directory_lines(self):
+        for item, unit in (('tenant-backup-unit', bringup.TENANT_BACKUP_UNIT), ('control-backup-unit', bringup.CONTROL_BACKUP_UNIT)):
+            for key, wrong in (('RuntimeDirectory', ''), ('RuntimeDirectoryMode', '0755'), ('RuntimeDirectoryPreserve', 'no')):
+                with self.subTest(unit=unit, key=key):
+                    host = seeded_host()
+                    host.loaded_units[unit][key] = wrong
+                    line = self.line(host, item)
+                    self.assertTrue(line.startswith(f'MISSING {item}:'), line)
+                    self.assertIn(f'loaded {unit} lacks {key}={bringup.BACKUP_LOCK_RUNTIME[key]}', line)
+            with self.subTest(unit=unit, loaded=False):
+                host = seeded_host()
+                del host.loaded_units[unit]
+                self.assertIn(f'systemd has not loaded {unit}', self.line(host, item))
+
+    def test_the_control_backup_marker_directory_stays_inside_the_unit_state_directory(self):
+        work = 'LIWAN_CONTROL_BACKUP_WORK_ROOT=/var/lib/liwan-control-backup/work\n'
+        for name, text, ok in (
+                ('set inside', work + 'LIWAN_CONTROL_BACKUP_STATE_DIR=/var/lib/liwan-control-backup/work.state\n', True),
+                ('default from the work root', work, True),
+                ('set outside', work + 'LIWAN_CONTROL_BACKUP_STATE_DIR=/var/tmp/marker\n', False),
+                ('set by a path that climbs out', work + 'LIWAN_CONTROL_BACKUP_STATE_DIR=/var/lib/liwan-control-backup/../x\n', False),
+                ('default outside', 'LIWAN_CONTROL_BACKUP_WORK_ROOT=/var/tmp/work\n', False),
+                ('neither set', 'LIWAN_BACKUP_KEY_ID=k1\n', False)):
+            with self.subTest(name):
+                host = seeded_host()
+                host.files[CONTROL_BACKUP_ENV] = regular(0o600, text=text)
+                line = self.line(host, 'control-backup-unit')
+                self.assertEqual(ok, line == 'ok control-backup-unit', line)
+                self.assertNotIn('/var/tmp', line)
+        host = seeded_host()
+        del host.files[CONTROL_BACKUP_ENV]
+        self.assertIn(f'{CONTROL_BACKUP_ENV} does not exist', self.line(host, 'control-backup-unit'))
+
+    def test_recovery_record_constants_match_the_bundle_tool(self):
+        from deploy import recovery_bundle
+        self.assertEqual((recovery_bundle.VERIFICATION_RECORD_PATH, recovery_bundle.RECORD_CONTRACT),
+                         (bringup.RECOVERY_RECORD, bringup.RECOVERY_RECORD_CONTRACT))
+        self.assertEqual({'control-plane', 'tenant'}, set(bringup.RECOVERY_ARTIFACT_SOURCES))
+
+    def test_recovery_record_must_exist_be_readable_and_describe_this_host(self):
+        def record(**change):
+            return json.dumps({**json.loads(RECORD_TEXT), **change})
+
+        for name, text in (('not json', '{'), ('a list', '[]'), ('old contract', record(contract=1)),
+                           ('other environment', record(environment='production')),
+                           ('no salt', record(fingerprint_salt=None)), ('salt that is not hex', record(fingerprint_salt='zz')),
+                           ('no fingerprints', record(fingerprints=[])),
+                           ('no control-plane artifact', record(artifacts={'tenant': {}})),
+                           ('no artifacts', record(artifacts=[]))):
+            with self.subTest(name):
+                host = seeded_host()
+                host.files[RECORD] = regular(0o600, text=text)
+                self.assertTrue(self.post(host, 'post-run-recovery-record').startswith('MISSING post-run-recovery-record:'))
+        host = seeded_host()
+        del host.files[RECORD]
+        self.assertIn(f'{RECORD} is absent', self.post(host, 'post-run-recovery-record'))
+
+    def test_a_key_changed_after_the_export_is_named_without_its_value(self):
+        host = seeded_host()
+        host.fingerprints = {**FINGERPRINTS, 'backup-key:k1': SECRET, 'backup-key:k2': 'aaaaaaaaaaaaaaaa'}
+        line = self.post(host, 'post-run-recovery-record')
+        self.assertIn('(changed since the verified export: backup-key:k1, backup-key:k2)', line)
+        self.assertNotIn(SECRET, line)
+        host.fingerprints = {'LIWAN_SECRET_KEYS': FINGERPRINTS['LIWAN_SECRET_KEYS']}
+        self.assertIn('1 recorded entries are no longer in use', self.post(host, 'post-run-recovery-record'))
+
+    def test_a_host_whose_keys_cannot_be_collected_is_missing_not_ok(self):
+        host = seeded_host()
+
+        def refuse(config, environment, salt):
+            raise bringup.ItemError('AI_TOKEN_KEY is missing, blank or a placeholder')
+        host.recovery_fingerprints = refuse
+        line = self.post(host, 'post-run-recovery-record')
+        self.assertTrue(line.startswith('MISSING post-run-recovery-record:'), line)
+        self.assertIn('(the keys on this host cannot be collected: AI_TOKEN_KEY', line)
+
+    def test_the_real_host_turns_a_refused_collection_into_an_item_error(self):
+        with self.assertRaises(bringup.ItemError):
+            bringup.Host().recovery_fingerprints({'LIWAN_SHARED_ENV_FILE': '/nonexistent/shared.env'}, 'staging', 'ab')
+
+    def test_both_databases_must_run_with_a_negative_oom_score(self):
+        for name, change in (('control db unprotected', {'/proc/4002/oom_score_adj': '0\n'}),
+                             ('tenant db positive', {'/proc/4001/oom_score_adj': '500\n'}),
+                             ('not a number', {'/proc/4001/oom_score_adj': 'x\n'})):
+            with self.subTest(name):
+                host = seeded_host()
+                for path, text in change.items():
+                    host.files[path] = regular(text=text)
+                line = self.post(host, 'post-run-database-oom')
+                self.assertTrue(line.startswith('MISSING post-run-database-oom:'), line)
+                self.assertIn('not below zero', line)
+        for name, change in (('no tenant db', {'db': []}), ('no control db', {'control-db': []})):
+            with self.subTest(name):
+                host = seeded_host()
+                host.database_containers.update(change)
+                self.assertIn('no running', self.post(host, 'post-run-database-oom'))
+        host = seeded_host()
+        host.pids['dbid'] = 0
+        self.assertIn('has no process', self.post(host, 'post-run-database-oom'))
+
+    def test_the_tenant_database_is_looked_up_in_the_release_project_and_the_kernel_value_is_read(self):
+        host = seeded_host()
+        run(host, '--post-run')
+        ps = [call for call in host.calls if call[:3] == ['docker', 'ps', '--quiet']]
+        self.assertIn(['docker', 'ps', '--quiet', '--filter', 'label=com.docker.compose.service=db', '--filter',
+                       'label=com.docker.compose.project=liwan-shared-staging'], ps)
+        self.assertIn(['docker', 'ps', '--quiet', '--filter', 'label=com.docker.compose.service=control-db'], ps)
+        self.assertIn(['docker', 'inspect', '--format', '{{.State.Pid}}', 'dbid'], host.calls)
 
 
 class RealHostTest(unittest.TestCase):
