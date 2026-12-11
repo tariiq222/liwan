@@ -8,6 +8,15 @@ LiwanOS permits ZATCA onboarding and submission in the developer sandbox, the FA
 - Record the certificate validity from the certificate and plan against the 30, 7, 1 and 0 day notifications. ZATCA describes renewal before expiry, but the pinned Odoo journal rejects it until expiry (D3, 2026-12-09), so plan for the outage window on the expiry day: prepare a production OTP from the FATOORA portal and onboard the journal again that day. LiwanOS refuses an earlier onboarding of a production journal (422 `zatca_certificate_still_valid`, with the exact end), except for a certificate ZATCA refuses (401 or 403, the `unauthorized` state, for example after a revocation in FATOORA): onboard that journal again with a new production OTP at once, then send the refused documents again. [ZATCA detailed technical guideline](https://www.zatca.gov.sa/en/E-Invoicing/Introduction/Guidelines/Documents/E-invoicing-Detailed-Technical-Guideline.pdf)
 - The customer acknowledges the responsibility split in the product before switching to production: it owns portal access, OTPs, revocation and invoice data; LiwanOS owns signing, chaining, XML generation and submission behavior. A sandbox result is not ZATCA approval.
 
+## Onboarding a journal again
+
+- A journal is one EGS unit. Onboarding it again, after its certificate ended or ZATCA refused it, keeps the invoice counter (ICV) going: the next document takes the counter the journal had reached, or the number above the last document in the chain if that is higher. The counter never restarts at 1, and no number goes to two documents.
+- In simulation and production the previous-invoice hash also goes on from the last document ZATCA answered; the sandbox always sends the initial hash. Stock refuses to onboard a journal while a document waits for an answer, so resolve those first. A document sent after the onboarding and left unanswered holds the next one back, as before.
+- Documents released by the onboarding (the ones ZATCA refused for their certificate, 401 or 403) give their number up and take a new one when they are sent again. A document ZATCA rejected with a validation error gave its number up earlier; that number is not handed out again either.
+- Switching the company to a later environment (sandbox to simulation or production) resets the hash, so the first document of the new environment carries the initial hash. The counter still goes on from the journal's last number.
+- LiwanOS onboards the journal again through the full onboarding (new compliance and production certificates). It does not use the renewal call: it cannot follow an environment switch or a revocation.
+- Before the first production document, confirm the counter continuing past 1 with ZATCA on the simulation environment.
+
 ## Recover a tenant after data loss
 
 1. Freeze ZATCA submissions and document generation for the affected EGS units while preserving the current database, filestore and incident logs. Identify the exact tenant, company and sales journal. Keep the original backup read-only. A restored copy must have network submissions disabled.
