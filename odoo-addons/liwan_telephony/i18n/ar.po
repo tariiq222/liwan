@@ -106,3 +106,8 @@ msgstr "يجب أن تكون وجهة خارج الدوام مفعّلة."
 #: code:addons/liwan_telephony/controllers/telephony_lines.py:0
 msgid "followBusinessHours must be a boolean"
 msgstr "يجب أن تكون قيمة اتّباع ساعات العمل نعم أو لا."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/controllers/telephony_lines.py:0
+msgid "The trunk is still being reloaded. Test the line again in a few moments."
+msgstr "ما زال الخط قيد إعادة التحميل. أعد اختبار الخط بعد لحظات."

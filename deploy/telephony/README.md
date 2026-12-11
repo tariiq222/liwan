@@ -154,7 +154,8 @@ runs a repeatable transaction that adds company ownership to lines, extensions a
 opt-in (default `false`), the line's durable `gateway_reload_pending` flag (default `false`; `PUT /lines/{id}` sets it
 when the trunk gateway changed and clears it after FreeSWITCH reloaded the gateway, so a failed reload is retried on the
 next request; the line's `gateway_token` UUID, replaced by every write, lets the clear apply only to the write that was
-reloaded), and `fs_business_hours`. It preserves existing lines, passwords, sessions, routes, queues
+reloaded; a reload still running 3 s after the request arrived leaves the flag set and answers
+`gateway_reload_pending: true`), and `fs_business_hours`. It preserves existing lines, passwords, sessions, routes, queues
 and recording policy; do not remove the volume for this upgrade. A schedule is local to `(tenant_id, company_id)`;
 its positive revision prevents an older signed retry from replacing a newer policy. `apps/pbx-agent/tests/test_hours_postgres.py`
 runs the upgrade three times on a throwaway PostgreSQL cluster and compares the result with `postgres/01-schema.sql`.

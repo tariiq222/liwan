@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -49,9 +50,19 @@ class FakeEsl:
     def __init__(self, answers: dict[str, str | Exception] | None = None) -> None:
         self.answers: dict[str, str | Exception] = dict(answers or {})
         self.commands: list[str] = []
+        self.gates: dict[str, threading.Event] = {}
+        self.blocked = threading.Event()
+
+    def hold(self, cmd: str) -> threading.Event:
+        """Make ``cmd`` block, like a hung FreeSWITCH, until the returned event is set (the wait gives up after 10 s)."""
+        self.gates[cmd] = threading.Event()
+        return self.gates[cmd]
 
     def __call__(self, cmd: str) -> str:
         self.commands.append(cmd)
+        if cmd in self.gates:
+            self.blocked.set()
+            self.gates[cmd].wait(timeout=10)
         if cmd in self.answers:
             answer = self.answers[cmd]
             if isinstance(answer, Exception):

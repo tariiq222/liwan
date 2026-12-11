@@ -453,14 +453,20 @@ class TelephonyLinesController(http.Controller):
         line = get_visible_record('liwan.telephony.line', line_id)
         agent = request.env['liwan.telephony.agent']
         line._liwan_push_routing_dependencies(after_commit=False)
-        agent._liwan_request('PUT', f'/lines/{line.id}', {**line._liwan_agent_payload(), 'reload_gateway': True})
-        answer = agent._liwan_request('POST', f'/lines/{line.id}/test', {'database': request.env.cr.dbname})
-        state = answer.get('state')
-        if state not in TEST_RESULT_STATES:
-            raise ApiError(502, 'bad_gateway', AGENT_BAD_ANSWER)
-        detail = answer.get('detail')
-        if detail is not None and not isinstance(detail, str):
-            raise ApiError(502, 'bad_gateway', AGENT_BAD_ANSWER)
+        synced = agent._liwan_request('PUT', f'/lines/{line.id}', {**line._liwan_agent_payload(), 'reload_gateway': True})
+        if synced.get('gateway_reload_pending') is True:
+            # The trunk is still being reloaded: FreeSWITCH may not have the gateway yet, or still hold the old one, so a
+            # test now would report a state that is not this line's. Not registered yet is the honest answer.
+            state = 'unregistered'
+            detail = request.env._('The trunk is still being reloaded. Test the line again in a few moments.')
+        else:
+            answer = agent._liwan_request('POST', f'/lines/{line.id}/test', {'database': request.env.cr.dbname})
+            state = answer.get('state')
+            if state not in TEST_RESULT_STATES:
+                raise ApiError(502, 'bad_gateway', AGENT_BAD_ANSWER)
+            detail = answer.get('detail')
+            if detail is not None and not isinstance(detail, str):
+                raise ApiError(502, 'bad_gateway', AGENT_BAD_ANSWER)
         line.write({
             'state': state,
             'state_detail': detail[:STATE_DETAIL_MAX_LENGTH] if detail else False,

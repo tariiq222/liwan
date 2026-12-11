@@ -8,10 +8,13 @@ Every request verifies ``X-Liwan-Telephony-Timestamp``, ``X-Liwan-Telephony-Sign
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import secrets
+import threading
 import time
+import weakref
 from typing import TYPE_CHECKING, Literal, TypeVar
 
 from fastapi import FastAPI, HTTPException, Request
@@ -61,6 +64,12 @@ LINK_CLOCK_TOLERANCE_SECONDS = 300
 MAX_RECORDING_DELETIONS = 500
 # Odoo's shortest retention is one day: a sweep cutoff younger than that, clock drift aside, is refused.
 MIN_SWEEP_AGE_SECONDS = 86400 - 300
+# Odoo waits ``AGENT_TIMEOUT_SECONDS = 5`` (liwan_telephony ``agent_client.py``) for a line sync and rolls its own save back on
+# a timeout. The route therefore answers within this many seconds of arriving, counted from the start of the handler: the
+# verification and the cell write use part of it and the FreeSWITCH phase after the write gets what is left. A reload still
+# running then is answered as pending and finishes in the background. Only this wait is bounded: the verification and the cell
+# write themselves are not (the cell database's own connect timeout is 5 s), so a slow cell can still exceed Odoo's wait.
+LINE_SYNC_BUDGET_SECONDS = 3.0
 
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
 
@@ -326,12 +335,87 @@ def _require_record_id(raw: str) -> int:
     return value
 
 
-async def _reload_gateway(esl: EslClient, tenant_id: str, line_id: int) -> bool:
+def _reload_gateway(esl: EslClient, tenant_id: str, line_id: int) -> bool:
     """Kill the line's gateway, reload the trunk ACL and rescan the external profile; ``False`` at the first step that fails."""
-    for step, arguments in ((esl.kill_gateway, (tenant_id, line_id)), (esl.reload_acl, ()), (esl.rescan_external, ())):
-        if not await run_in_threadpool(step, *arguments):
+    return esl.kill_gateway(tenant_id, line_id) and esl.reload_acl() and esl.rescan_external()
+
+
+class _LineLocks:
+    """One lock per ``(tenant, line)``, so the FreeSWITCH phases of one line run one after another.
+
+    A lock lives only while a phase holds or waits for it (the registry keeps weak references), so it never outgrows the
+    reloads in flight.
+    """
+
+    def __init__(self) -> None:
+        self._guard = threading.Lock()
+        self._locks: weakref.WeakValueDictionary[tuple[str, int], threading.Lock] = weakref.WeakValueDictionary()
+
+    def get(self, tenant_id: str, line_id: int) -> threading.Lock:
+        with self._guard:
+            lock = self._locks.get((tenant_id, line_id))
+            if lock is None:
+                lock = self._locks[(tenant_id, line_id)] = threading.Lock()
+            return lock
+
+
+def _remaining_budget(started: float, now: float) -> float:
+    """What is left of ``LINE_SYNC_BUDGET_SECONDS`` for a request that began at ``started`` (monotonic seconds)."""
+    return max(0.0, LINE_SYNC_BUDGET_SECONDS - (now - started))
+
+
+def _reload_after_write(
+    esl: EslClient, store: CellStore, locks: _LineLocks, tenant_id: str, line_id: int, body: LineSyncRequest,
+    reload_token: str | None,
+) -> bool:
+    """The FreeSWITCH phase after a line write; ``True`` when a reload is still owed. Blocking: run it in a thread.
+
+    A pending reload (``reload_token`` set: a changed or newly unrendered gateway, or one an earlier request failed to reload)
+    always runs; an unchanged trunk is re-registered only when asked for, or when FreeSWITCH lost its gateway an earlier rescan
+    never loaded. Only a reload with a ``reload_token`` is owed durably (the ``gateway_reload_pending`` flag): the other two
+    triggers are re-derived from the request, so a repeated request or the next sync finds the gateway missing again.
+
+    Phases of one line run one at a time, so a second reload never kills the gateway between the first one's rescan and its
+    flag clear; the phase that runs last reads the line's current row.
+    """
+    with locks.get(tenant_id, line_id):
+        try:
+            reload_now = reload_token is not None
+            if not reload_now and body.mode == "a" and body.active and body.provider_host:
+                reload_now = body.reload_gateway or esl.gateway_state(tenant_id, line_id, auth_method=body.auth_method) is None
+            if not reload_now:
+                return False
+            if not _reload_gateway(esl, tenant_id, line_id):
+                return True
+            if reload_token is not None:
+                store.clear_gateway_reload(tenant_id, line_id=line_id, token=reload_token)
             return False
-    return True
+        except (EslError, CellStoreError):
+            # An ESL step failed, or FreeSWITCH reloaded but the flag could not be cleared: either way it stays set.
+            return True
+
+
+def _watch_reload(tenant_id: str, line_id: int, phase: asyncio.Future[bool]) -> Callable[[], None]:
+    """Log an unexpected error of ``phase`` (nobody awaits it); the returned function marks the request as answered.
+
+    Attached as soon as the phase exists, so a request cancelled while it waits cannot orphan the phase. An error that ends
+    the phase before the answer is logged as ``unexpected``, one that ends it after the answer as ``late``.
+    """
+    answered = False
+
+    def log_error(done: asyncio.Future[bool]) -> None:
+        if not done.cancelled() and (error := done.exception()) is not None:
+            log.error(
+                "%s gateway reload failed tenant=%s line=%s error=%s",
+                "late" if answered else "unexpected", tenant_id, line_id, type(error).__name__,
+            )
+
+    def mark_answered() -> None:
+        nonlocal answered
+        answered = True
+
+    phase.add_done_callback(log_error)
+    return mark_answered
 
 
 def _require_call_ids(linkedids: list[str]) -> list[str]:
@@ -403,6 +487,7 @@ def register_odoo_routes(
 ) -> None:
     """Mount all 19 private Odoo -> pbx-agent routes on ``app``."""
     rec_store = object_store if object_store is not None else S3RecordingStore(clock=clock)
+    line_locks = _LineLocks()
 
     @app.post("/registration", response_model=RegistrationAnswer)
     async def registration(request: Request) -> RegistrationAnswer:
@@ -601,6 +686,7 @@ def register_odoo_routes(
 
     @app.put("/lines/{line_id}")
     async def sync_line(line_id: str, request: Request) -> dict:
+        started = time.monotonic()
         now = clock()
         raw_body, tenant = await _verify_reverse(request, settings, now=now, queue=queue)
         body = _parse_body(raw_body, LineSyncRequest, tenant)
@@ -642,28 +728,24 @@ def register_odoo_routes(
             )
         except CellStoreError as error:
             raise HTTPException(status_code=502) from error
-        # The line is stored: whatever happens to FreeSWITCH from here, Odoo must see a success, or it rolls back its own
-        # save and the cell keeps a line Odoo does not have. A reload that did not complete stays owed in the durable flag.
-        # A pending reload (a changed or newly unrendered gateway, or one an earlier request failed to reload) always runs;
-        # an unchanged trunk is re-registered only when asked for, or when FreeSWITCH lost its gateway an earlier rescan never loaded.
-        reload_pending = False
-        try:
-            reload_now = reload_token is not None
-            if not reload_now and body.mode == "a" and body.active and body.provider_host:
-                reload_now = body.reload_gateway or await run_in_threadpool(
-                    esl.gateway_state, tenant.tenant_id, parsed_id, auth_method=body.auth_method,
-                ) is None
-            if reload_now:
-                reload_pending = not await _reload_gateway(esl, tenant.tenant_id, parsed_id)
-                if not reload_pending and reload_token is not None:
-                    await run_in_threadpool(
-                        store.clear_gateway_reload, tenant.tenant_id, line_id=parsed_id, token=reload_token,
-                    )
-        except (EslError, CellStoreError):
-            # An ESL step failed, or FreeSWITCH reloaded but the flag could not be cleared: either way it stays set.
+        # The line is stored: whatever happens to FreeSWITCH from here, Odoo must see a success within its own timeout, or it
+        # rolls back its save and the cell keeps a line Odoo does not have. A reload that did not complete stays owed.
+        phase = asyncio.ensure_future(run_in_threadpool(
+            _reload_after_write, esl, store, line_locks, tenant.tenant_id, parsed_id, body, reload_token,
+        ))
+        mark_answered = _watch_reload(tenant.tenant_id, parsed_id, phase)
+        await asyncio.wait({phase}, timeout=_remaining_budget(started, time.monotonic()))
+        if phase.done():
+            # An unexpected error was logged by the watcher; the line is stored all the same, so the reload is still owed.
+            reload_pending = phase.exception() is not None or phase.result()
+            if reload_pending:
+                log.warning("gateway reload still pending tenant=%s line=%s", tenant.tenant_id, parsed_id)
+        else:
+            # A thread cannot be cancelled: it finishes on its own. Its late clear carries the write's token, so it never
+            # clears the flag of a newer write, and a second reload of the line waits for it on the line's lock.
             reload_pending = True
-        if reload_pending:
-            log.warning("gateway reload still pending tenant=%s line=%s", tenant.tenant_id, parsed_id)
+            log.warning("gateway reload passed its deadline tenant=%s line=%s", tenant.tenant_id, parsed_id)
+        mark_answered()
         return {
             "synced": True,
             "endpoint": tenant.gateway_name(parsed_id) if body.mode == "a" else f"line_{parsed_id}",

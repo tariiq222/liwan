@@ -8,6 +8,7 @@ import logging
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -20,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from pbx_agent.app import create_app  # noqa: E402
 from pbx_agent.esl import EslClient, EslError  # noqa: E402
 from pbx_agent.ingest import EslIngest  # noqa: E402
+from pbx_agent.odoo_routes import _remaining_budget  # noqa: E402
 from pbx_agent.queue import EventQueue  # noqa: E402
 from pbx_agent.signing import reverse_headers, verify_recording_token  # noqa: E402
 
@@ -329,6 +331,154 @@ class OdooRoutesTest(unittest.TestCase):
         self.store.fail_on.clear()
         self.assertEqual(self.sync_trunk(auth_password="other"), self.RELOAD_COMMANDS)
         self.assertNotIn(("acme", 7), self.store.gateway_reload_pending)
+
+    def hold_reload(self, cmd: str, *, deadline: float = 0.3):
+        """Block ``cmd`` on the fake FreeSWITCH and shorten the request budget; answer the event that releases it."""
+        gate = self.esl.hold(cmd)
+        self.addCleanup(gate.set)
+        patcher = mock.patch("pbx_agent.odoo_routes.LINE_SYNC_BUDGET_SECONDS", deadline)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return gate
+
+    def put_trunk_timed(self, **changes: object):
+        started = time.monotonic()
+        response, _ = self.put_trunk(**changes)
+        self.assertLess(time.monotonic() - started, 2.0)
+        self.assertTrue(self.esl.blocked.is_set())
+        return response
+
+    @staticmethod
+    def wait_until(condition, timeout: float = 5.0) -> None:
+        end = time.monotonic() + timeout
+        while not condition() and time.monotonic() < end:
+            time.sleep(0.01)
+        assert condition(), "condition not reached in time"
+
+    def cleared(self) -> bool:
+        return any(name == "clear_gateway_reload" for name, _ in self.store.calls)
+
+    def test_a_reload_past_the_deadline_answers_pending_and_the_late_finish_clears_the_flag(self) -> None:
+        self.sync_trunk()
+        gate = self.hold_reload(self.RELOAD_COMMANDS[0])
+        with self.assertLogs("pbx_agent.odoo_routes", level="WARNING") as logs:
+            response = self.put_trunk_timed(auth_password="changed")
+        self.assertEqual((response.status_code, response.json()["gateway_reload_pending"]), (200, True))
+        self.assertEqual(self.store.lines[("acme", 7)].auth_password, "changed")
+        # The write owes the reload durably, so the next request retries it even if this thread never finishes.
+        self.assertIn(("acme", 7), self.store.gateway_reload_pending)
+        self.assertIn("deadline tenant=acme line=7", logs.output[0])
+        self.assertNotIn("changed", logs.output[0])
+        gate.set()
+        self.wait_until(lambda: ("acme", 7) not in self.store.gateway_reload_pending)
+
+    def test_a_late_reload_does_not_clear_the_flag_of_a_newer_write(self) -> None:
+        self.sync_trunk()
+        gate = self.hold_reload(self.RELOAD_COMMANDS[0])
+        self.assertEqual(self.put_trunk_timed(auth_password="s1").json()["gateway_reload_pending"], True)
+        self.store.upsert_line("acme", **self.trunk_row(auth_password="s2"))
+        gate.set()
+        self.wait_until(self.cleared)
+        self.assertIn(("acme", 7), self.store.gateway_reload_pending)
+
+    def test_a_retry_while_the_first_reload_is_still_blocked_ends_with_the_flag_cleared(self) -> None:
+        self.sync_trunk()
+        gate = self.hold_reload(self.RELOAD_COMMANDS[0])
+        self.assertEqual(self.put_trunk_timed(auth_password="s1").json()["gateway_reload_pending"], True)
+        # The identical request owes the same reload: it takes a new token and also runs past the deadline.
+        self.assertEqual(self.put_trunk_timed(auth_password="s1").json()["gateway_reload_pending"], True)
+        gate.set()
+        # Both reloads finish; only the one holding the newest token clears the flag.
+        self.wait_until(lambda: ("acme", 7) not in self.store.gateway_reload_pending)
+        self.wait_until(lambda: sum(c == "reloadacl" for c in self.esl.commands) >= 2)
+        self.assertEqual(self.sync_trunk(auth_password="s1"), [])
+
+    def test_a_forced_reload_past_the_deadline_answers_pending_and_finishes_late(self) -> None:
+        self.sync_trunk()
+        gate = self.hold_reload(self.RELOAD_COMMANDS[0])
+        response = self.put_trunk_timed(reload_gateway=True)
+        self.assertEqual((response.status_code, response.json()["gateway_reload_pending"]), (200, True))
+        # The request is its own retry: nothing about the line changed, so no durable flag is owed.
+        self.assertNotIn(("acme", 7), self.store.gateway_reload_pending)
+        gate.set()
+        self.wait_until(lambda: self.esl.commands[-1] == self.RELOAD_COMMANDS[-1])
+        self.assertEqual(self.sync_trunk(reload_gateway=True), self.RELOAD_COMMANDS)
+
+    def test_a_missing_gateway_check_past_the_deadline_answers_pending_and_the_next_sync_repeats_it(self) -> None:
+        self.sync_trunk()
+        status = "sofia status gateway t_acme_line_7"
+        self.esl.answers[status] = "Invalid Gateway!"
+        gate = self.hold_reload(status)
+        response = self.put_trunk_timed()
+        self.assertEqual((response.status_code, response.json()["gateway_reload_pending"]), (200, True))
+        # The check is stateless: while the gateway is missing, every sync reloads it, so no durable flag is needed.
+        self.assertNotIn(("acme", 7), self.store.gateway_reload_pending)
+        gate.set()
+        self.wait_until(lambda: self.esl.commands[-1] == self.RELOAD_COMMANDS[-1])
+        del self.esl.gates[status]
+        self.assertEqual(self.sync_trunk(), self.RELOAD_COMMANDS)
+
+    def test_an_unexpected_error_in_a_late_reload_is_logged_not_lost(self) -> None:
+        self.sync_trunk()
+        gate = self.hold_reload(self.RELOAD_COMMANDS[0])
+        self.esl.answers[self.RELOAD_COMMANDS[0]] = RuntimeError("boom")
+        with self.assertLogs("pbx_agent.odoo_routes", level="ERROR") as logs:
+            response = self.put_trunk_timed(auth_password="changed")
+            self.assertEqual(response.json()["gateway_reload_pending"], True)
+            gate.set()
+            self.wait_until(lambda: bool(logs.records))
+        self.assertIn("late gateway reload failed tenant=acme line=7 error=RuntimeError", logs.output[0])
+        self.assertIn(("acme", 7), self.store.gateway_reload_pending)
+
+    def test_the_budget_left_for_the_reload_is_what_the_write_did_not_use(self) -> None:
+        with mock.patch("pbx_agent.odoo_routes.LINE_SYNC_BUDGET_SECONDS", 3.0):
+            self.assertEqual(_remaining_budget(100.0, 100.0), 3.0)
+            self.assertAlmostEqual(_remaining_budget(100.0, 101.25), 1.75)
+            self.assertEqual(_remaining_budget(100.0, 103.0), 0.0)
+            self.assertEqual(_remaining_budget(100.0, 107.0), 0.0)
+
+    def test_a_slow_write_shortens_the_wait_for_the_reload(self) -> None:
+        self.sync_trunk()
+        self.hold_reload(self.RELOAD_COMMANDS[0], deadline=0.7)
+        real_upsert = self.store.upsert_line
+
+        def slow_upsert(*args: object, **kwargs: object):
+            time.sleep(0.4)
+            return real_upsert(*args, **kwargs)
+
+        started = time.monotonic()
+        with mock.patch.object(self.store, "upsert_line", slow_upsert):
+            response, _ = self.put_trunk(auth_password="changed")
+        elapsed = time.monotonic() - started
+        self.assertEqual((response.status_code, response.json()["gateway_reload_pending"]), (200, True))
+        # The 0.4 s write counts against the 0.7 s budget: waiting the full budget after it would take 1.1 s.
+        self.assertLess(elapsed, 0.95)
+
+    def test_reloads_of_one_line_run_one_after_the_other(self) -> None:
+        self.sync_trunk()
+        gate = self.hold_reload(self.RELOAD_COMMANDS[0])
+        self.assertEqual(self.put_trunk_timed(auth_password="s1").json()["gateway_reload_pending"], True)
+        # The first reload is stuck on its kill (the command list was cleared by the next request): the second one waits for
+        # the line's lock and sends nothing yet.
+        second, started_meanwhile = self.put_trunk(auth_password="s2")
+        self.assertEqual((second.status_code, second.json()["gateway_reload_pending"]), (200, True))
+        self.assertEqual(started_meanwhile, [])
+        gate.set()
+        self.wait_until(lambda: len(self.esl.commands) >= 5 and ("acme", 7) not in self.store.gateway_reload_pending)
+        # The first reload finishes its acl and rescan before the second kills the gateway, and the last one leaves it loaded.
+        self.assertEqual(self.esl.commands[:2], self.RELOAD_COMMANDS[1:])
+        self.assertEqual(self.esl.commands[2:], self.RELOAD_COMMANDS)
+        self.assertEqual(self.store.lines[("acme", 7)].auth_password, "s2")
+
+    def test_an_unexpected_error_before_the_deadline_still_answers_200_pending(self) -> None:
+        self.sync_trunk()
+        self.esl.answers[self.RELOAD_COMMANDS[0]] = RuntimeError("boom")
+        with self.assertLogs("pbx_agent.odoo_routes", level="ERROR") as logs:
+            response, _ = self.put_trunk(auth_password="changed")
+        self.assertEqual((response.status_code, response.json()["gateway_reload_pending"]), (200, True))
+        self.assertEqual(logs.output, ["ERROR:pbx_agent.odoo_routes:unexpected gateway reload failed tenant=acme line=7 error=RuntimeError"])
+        self.assertEqual(self.store.lines[("acme", 7)].auth_password, "changed")
+        self.assertIn(("acme", 7), self.store.gateway_reload_pending)
 
     def test_a_store_failure_writing_the_line_still_answers_502_and_touches_nothing(self) -> None:
         self.store.fail_on.add("upsert_line")

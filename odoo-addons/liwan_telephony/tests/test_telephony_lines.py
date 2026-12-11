@@ -573,6 +573,37 @@ class TestTelephonyLines(LiwanTelephonyCase):
             response_plan.update(bad)
             assert_refused(self, self.api('POST', f'{LINES}/{second.id}/test'), 502, 'bad_gateway')
 
+    def test_line_test_does_not_read_the_gateway_while_its_reload_is_pending(self):
+        self.set_agent()
+        calls = []
+        sync_answer = {'synced': True, 'gateway_reload_pending': True}
+
+        def handle(method, url, payload, headers):
+            calls.append((method, url))
+            if url.endswith('/test'):
+                return {'state': 'connected', 'detail': 'Registered with provider'}
+            return dict(sync_answer)
+
+        self.patch_agent(handle)
+        self.line.write({'state': 'connected', 'state_detail': 'Registered with provider'})
+
+        # The agent is still reloading the trunk: no test is sent, the line is not registered yet and never the default.
+        pending = self.api('POST', f'{LINES}/{self.line.id}/test')
+        self.assertEqual(pending.status_code, 200, pending.text)
+        body = pending.json()
+        self.assertEqual((body['state'], body['isDefaultOutbound']), ('unregistered', False))
+        self.assertEqual(body['stateDetail'], 'The trunk is still being reloaded. Test the line again in a few moments.')
+        self.assertIsNotNone(body['lastTestedAt'])
+        self.assertEqual(calls, [('PUT', f'{AGENT_URL}/lines/{self.line.id}')])
+        self.assertFalse(self.env['liwan.telephony.line'].search_count([('is_default_outbound', '=', True)]))
+
+        # A reload that finished answers pending false: the test runs as before.
+        sync_answer['gateway_reload_pending'] = False
+        calls.clear()
+        done = self.api('POST', f'{LINES}/{self.line.id}/test')
+        self.assertEqual((done.status_code, done.json()['state'], done.json()['isDefaultOutbound']), (200, 'connected', True))
+        self.assertEqual([c[0] for c in calls], ['PUT', 'POST', 'PUT'])
+
     def test_connection_field_changes_reset_state_and_default_outbound(self):
         self.line.write({'state': 'connected', 'state_detail': 'OK', 'is_default_outbound': True})
 
