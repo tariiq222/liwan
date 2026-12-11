@@ -172973,7 +172973,7 @@
           }
         },
         "security": [],
-        "summary": "The image of a listed catalog item, JPEG or PNG; an unknown or unlisted item and a wrong token answer the same 404.",
+        "summary": "The image of a listed catalog item, JPEG or PNG; an unknown or unlisted item, an item without a token and a wrong token answer the same 404.",
         "tags": [
           "liwan_inbox"
         ],
