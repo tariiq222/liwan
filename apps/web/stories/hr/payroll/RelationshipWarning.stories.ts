@@ -7,14 +7,16 @@ const meta = {
   title: 'HR/Payroll/RelationshipWarning',
   component: RelationshipWarning,
   parameters: {
-    ...storyContext('apps/web/app/components/hr/payroll/CompensationSection.vue:44', 'تنبيه غير مانع يظهر حين يختار العميل نوع علاقة غير «موظف»: الاحتساب يطبق التأمينات وحماية الأجور ونهاية الخدمة كما هي، ولا يمنع المسير ولا الصرف.'),
+    ...storyContext('apps/web/app/components/hr/payroll/CompensationSection.vue:45', 'تنبيه غير مانع يظهر حين يختار العميل نوع علاقة غير «موظف»: النص يبيّن هل تُحتسب التأمينات ونهاية الخدمة للشخص بحسب المفتاح، وحماية الأجور تبقى، ولا يمنع المسير ولا الصرف.'),
   },
-  args: { relationship: 'independent_contractor' },
+  args: { relationship: 'independent_contractor', statutoryBenefits: false },
 } satisfies Meta<typeof RelationshipWarning>
 
 export default meta
 type Story = StoryObj<typeof meta>
 
-export const Contractor: Story = { name: 'متعاقد مستقل' }
+export const Contractor: Story = { name: 'متعاقد مستقل بلا تأمينات' }
 
-export const Employee: Story = { name: 'موظف (لا تنبيه)', args: { relationship: 'employee' } }
+export const ContractorWithBenefits: Story = { name: 'متعاقد مستقل بتأمينات مفعّلة', args: { statutoryBenefits: true } }
+
+export const Employee: Story = { name: 'موظف (لا تنبيه)', args: { relationship: 'employee', statutoryBenefits: true } }

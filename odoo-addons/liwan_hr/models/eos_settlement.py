@@ -12,7 +12,6 @@ from .payroll_math import (
     continuous_service_start,
     covered_periods,
     day_amount,
-    eos_award,
     money,
     service_years,
     unpaid_leave_service_days,
@@ -221,7 +220,8 @@ class LiwanHrPayrollEosSettlement(models.Model):
                 code, self.env._('%(name)s has no contract starting on a date.', name=employee.name),
                 field='employee_id', details={'employee_id': employee.id},
             )
-        wage = calculator._liwan_compensation(employee)._liwan_fixed_wage()
+        compensation = calculator._liwan_compensation(employee)
+        wage = compensation._liwan_fixed_wage()
         settings = self.env['liwan.hr.payroll.settings']._liwan_for_company(employee.company_id)
         years = self._liwan_service_years(employee, start, day, settings=settings)
         leave_days = self._liwan_leave_days(employee, settings, day)
@@ -231,7 +231,7 @@ class LiwanHrPayrollEosSettlement(models.Model):
             'service_years': years,
             'eos_wage': wage,
             'case': case,
-            'award': eos_award(wage, years, case),
+            'award': compensation._liwan_eos_award(years, case),
             'leave_days': leave_days,
             'leave_amount': day_amount(wage, leave_days, settings.day_divisor),
         }

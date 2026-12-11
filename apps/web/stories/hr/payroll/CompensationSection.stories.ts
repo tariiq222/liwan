@@ -26,6 +26,7 @@ const meta = {
       gosi_registration_date: '2024-01-01',
       nationality: { id: 186, name: 'السعودية', code: 'SA' },
       relationship_type: 'employee',
+      statutory_benefits_apply: true,
       currency: 'SAR',
     },
     canManage: true,
@@ -45,7 +46,12 @@ export const Recorded: Story = { name: 'مسجّلة' }
 
 export const Contractor: Story = {
   name: 'متعاقد مستقل مع تنبيه',
-  args: { compensation: { ...meta.args.compensation, relationship_type: 'independent_contractor' } },
+  args: { compensation: { ...meta.args.compensation, relationship_type: 'independent_contractor', statutory_benefits_apply: false } },
+}
+
+export const ContractorWithBenefits: Story = {
+  name: 'متعاقد مستقل بتأمينات مفعّلة',
+  args: { compensation: { ...meta.args.compensation, relationship_type: 'independent_contractor', statutory_benefits_apply: true } },
 }
 
 export const ReadOnly: Story = { name: 'قراءة فقط', args: { canManage: false } }

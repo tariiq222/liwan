@@ -21,5 +21,6 @@
   },
   "other_allowance": 0.0,
   "relationship_type": "employee",
+  "statutory_benefits_apply": true,
   "transport_allowance": 1000.0
 }

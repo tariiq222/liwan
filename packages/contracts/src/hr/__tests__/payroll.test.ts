@@ -57,6 +57,7 @@ const COMPENSATION = {
   gosi_registration_date: '2024-01-01',
   nationality: { id: 186, name: 'السعودية', code: 'SA' },
   relationship_type: 'employee',
+  statutory_benefits_apply: true,
   currency: 'SAR',
 }
 
@@ -70,6 +71,7 @@ const WRITE = {
   gosi_number: '123456789',
   gosi_registration_date: '2024-01-01',
   relationship_type: 'employee',
+  statutory_benefits_apply: true,
 }
 
 describe('HrCompensationSchema', () => {
@@ -87,6 +89,13 @@ describe('HrCompensationSchema', () => {
       expect(HrCompensationSchema.safeParse({ ...COMPENSATION, relationship_type }).success).toBe(true)
     }
     expect(HrCompensationWriteSchema.safeParse({ ...WRITE, relationship_type: 'intern' }).success).toBe(false)
+  })
+
+  it('carries the statutory-benefits switch as a required boolean', () => {
+    expect(HrCompensationSchema.safeParse({ ...COMPENSATION, statutory_benefits_apply: false }).success).toBe(true)
+    const { statutory_benefits_apply: _omit, ...rest } = COMPENSATION
+    expect(HrCompensationSchema.safeParse(rest).success).toBe(false)
+    expect(HrCompensationSchema.safeParse({ ...COMPENSATION, statutory_benefits_apply: 'yes' }).success).toBe(false)
   })
 })
 
@@ -118,6 +127,14 @@ describe('HrCompensationWriteSchema', () => {
     const { basic_wage: _omit, ...rest } = WRITE
     expect(HrCompensationWriteSchema.safeParse(rest).success).toBe(false)
     expect(HrCompensationWriteSchema.safeParse({ ...WRITE, fixed_wage: 1 }).success).toBe(false)
+  })
+
+  it('accepts either boolean for the statutory-benefits switch and refuses a missing or non-boolean one', () => {
+    expect(HrCompensationWriteSchema.safeParse({ ...WRITE, statutory_benefits_apply: false }).success).toBe(true)
+    const { statutory_benefits_apply: _omit, ...rest } = WRITE
+    expect(HrCompensationWriteSchema.safeParse(rest).success).toBe(false)
+    expect(HrCompensationWriteSchema.safeParse({ ...WRITE, statutory_benefits_apply: 1 }).success).toBe(false)
+    expect(HrCompensationWriteSchema.safeParse({ ...WRITE, statutory_benefits_apply: null }).success).toBe(false)
   })
 })
 

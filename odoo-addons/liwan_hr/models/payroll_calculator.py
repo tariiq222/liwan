@@ -21,6 +21,13 @@ from odoo.addons.liwan_hr.rules import LiwanHrRule
 ABSENCE_INPUT = 'WV_ABSENCE_DAYS'
 NO_AMOUNTS = (Decimal(0), Decimal(0))
 SETTLEMENT_KEYS = ('award', 'leave_amount', 'open_deductions')
+NO_GOSI = {
+    'nationality_class': False,
+    'contributory_wage': Decimal(0),
+    'branches': {},
+    'employee_total': Decimal(0),
+    'employer_total': Decimal(0),
+}
 
 
 class LiwanHrPayrollCalculator(models.AbstractModel):
@@ -31,7 +38,13 @@ class LiwanHrPayrollCalculator(models.AbstractModel):
 
     @api.model
     def _liwan_gosi_class(self, nationality_source, compensation, day):
-        """Classify the supplied nationality and registration effective on ``day``."""
+        """Classify the supplied nationality and registration effective on ``day``; False when GOSI does not apply.
+
+        This is the one place payroll reads ``statutory_benefits_apply`` for GOSI: a person it excludes has no
+        class, no rate lookup and none of the registration or nationality refusals.
+        """
+        if not compensation.statutory_benefits_apply:
+            return False
         registration_date = effective_registration_date(compensation.gosi_registration_date, day)
         try:
             return nationality_class(nationality_source.country_id.code, registration_date)
@@ -53,8 +66,10 @@ class LiwanHrPayrollCalculator(models.AbstractModel):
 
     @api.model
     def _liwan_gosi(self, nationality_source, compensation, day, ratio, *, covered_through=None):
-        """Value coverage using the supplied nationality, at rates effective at period end."""
+        """Value coverage using the supplied nationality, at rates effective at period end; ``NO_GOSI`` when excluded."""
         gosi_class = self._liwan_gosi_class(nationality_source, compensation, covered_through or day)
+        if not gosi_class:
+            return NO_GOSI
         rates = self.env['liwan.hr.gosi.rate']._liwan_rates_for(gosi_class, day)
         if not rates:
             employee = compensation.employee_id
