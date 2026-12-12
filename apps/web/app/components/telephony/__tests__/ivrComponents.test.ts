@@ -156,13 +156,13 @@ describe('IVR editor draft interactions',()=>{
 })
 
 import { useIvrWorkspace } from '../../../composables/telephony/useIvrWorkspace'
-async function mountWorkspacePage(allowed = true) {
+async function mountWorkspacePage(allowed = true, conflict = false) {
  const filename=new URL('../TelephonyIvrWorkspace.vue',import.meta.url).pathname
  const code=ts.transpileModule(compileScript(parse(readFileSync(filename,'utf8'),{filename}).descriptor,{id:'workspace-page',inlineTemplate:true}).content,{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText
  const initial={revision:3,draft:routing.emptyIvr(),active:routing.emptyIvr(),pending:false}
  const stored=Vue.ref(initial)
  const api=vi.fn(async(path:string,options:{method?:string;body?:any})=>{
-  if(path==='/api/v1/telephony/ivr' && options.method==='PUT')return{...stored.value,revision:4,draft:options.body.draft}
+  if(path==='/api/v1/telephony/ivr' && options.method==='PUT'){if(conflict)throw new ApiError(409,'conflict','Concurrent update');return{...stored.value,revision:4,draft:options.body.draft}}
   if(path==='/api/v1/telephony/ivr/activate')return{...stored.value,pending:true}
   if(path==='/api/v1/telephony/ivr')return stored.value
   if(path==='/api/v1/telephony/business-hours')return{timezone:'Asia/Riyadh',weekly:[],exceptions:[],closedDestination:null}
@@ -221,6 +221,22 @@ describe('routed IVR workspace API integration',()=>{
   expect(screen.stored.value.active.closedPromptId).toBeNull()
   expect(screen.queries[0].refetchInterval({state:{data:screen.stored.value}})).toBe(2500)
   expect(byId(screen.root,'draft-guard').props['data-dirty']).toBe(false)
+  screen.app.unmount()
+ })
+ it('shows one conflict notice and keeps local edits until explicit reload',async()=>{
+  const screen=await mountWorkspacePage(true,true)
+  byId(screen.root,'edit-draft').props.onClick();await Vue.nextTick()
+  byId(screen.root,'ivr-save').props.onClick();await new Promise(resolve=>setTimeout(resolve));await Vue.nextTick()
+  expect(all(screen.root).filter(item=>item.props.description==='app.settingsConflict')).toHaveLength(1)
+  expect(all(screen.root).some(item=>item.props.description==='Concurrent update')).toBe(false)
+  expect(all(screen.root).some(item=>item.text==='telephony.ivr.saveFirst')).toBe(false)
+  expect(byId(screen.root,'draft-guard').props['data-dirty']).toBe(true)
+  expect(byId(screen.root,'ivr-save').props.disabled).toBe(true)
+  const reload=all(screen.root).find(item=>item.type==='button' && item.text==='app.reloadCurrent')!
+  expect(reload.props.disabled).toBe(false)
+  reload.props.onClick();await new Promise(resolve=>setTimeout(resolve));await Vue.nextTick()
+  expect(byId(screen.root,'draft-guard').props['data-dirty']).toBe(false)
+  expect(all(screen.root).some(item=>item.props.description==='app.settingsConflict')).toBe(false)
   screen.app.unmount()
  })
  it('does not fetch private IVR data or show an editor without management access',async()=>{

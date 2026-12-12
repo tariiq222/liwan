@@ -92,17 +92,17 @@ async function confirmActivation() {
               <UButton type="button" class="min-h-11 justify-center sm:min-h-0" icon="i-lucide-check" :label="t('telephony.ivr.activateShort')" :aria-label="t(source.pending ? 'telephony.ivr.retryActivation' : 'telephony.ivr.activate')" :loading="activating" :disabled="!canActivate" data-testid="ivr-activate" @click="confirming = true" />
             </div>
           </div>
-          <p v-if="state.dirty" class="mt-2 text-xs text-muted">{{ t('telephony.ivr.saveFirst') }}</p>
+          <p v-if="state.dirty && !state.conflict" class="mt-2 text-xs text-muted">{{ t('telephony.ivr.saveFirst') }}</p>
           <SharedInlineConfirm v-if="confirming" color="primary" class="mt-4" :title="t('telephony.ivr.confirmTitle')" :description="t('telephony.ivr.confirmHint')" :confirm-label="t('telephony.ivr.activate')" :pending="activating" @confirm="confirmActivation" @cancel="confirming = false">
             <div class="mt-4 max-h-64 overflow-auto"><TelephonyIvrReview :config="source.draft" :prompts="prompts.data.value?.items ?? []" :extensions="extensionOptions" :queues="queueOptions" /></div>
             <UButton type="button" color="neutral" variant="link" :label="t('telephony.ivr.compareVersions')" @click="currentTab = 'review'; confirming = false" />
           </SharedInlineConfirm>
         </SharedSubCard>
         <UAlert v-if="stale" color="warning" variant="subtle" :description="t('telephony.ivr.refreshFailed')"><template #actions><UButton type="button" color="neutral" variant="outline" :label="t('telephony.ivr.retry')" :disabled="!hydrated" @click="retry" /></template></UAlert>
-        <UAlert v-if="state.message" role="alert" color="error" variant="subtle" :description="state.message" />
+        <UAlert v-if="state.message && !state.conflict" role="alert" color="error" variant="subtle" :description="state.message" />
         <UAlert v-if="state.conflict" role="alert" color="warning" variant="subtle" :description="t('app.settingsConflict')"><template #actions><UButton type="button" color="neutral" variant="outline" :label="t('app.reloadCurrent')" :disabled="!hydrated || state.reloading" @click="reload" /></template></UAlert>
         <UAlert v-if="state.reloadFailed" role="alert" color="error" variant="subtle" :description="t('app.reloadFailed')" />
-        <UAlert v-if="activationError" role="alert" color="error" variant="subtle" :title="t('telephony.ivr.activationFailed')" :description="activationError" />
+        <UAlert v-if="activationError && !state.conflict" role="alert" color="error" variant="subtle" :title="t('telephony.ivr.activationFailed')" :description="activationError" />
         <div class="min-w-0"><UTabs v-model="currentTab" :items="workspaceTabs" :content="false" :ui="{ list: 'w-full', trigger: 'flex-1 min-w-0 px-2', leadingIcon: 'hidden sm:block', label: 'whitespace-nowrap' }" data-testid="ivr-workspace-tabs" /></div>
         <TelephonyIvrEditor v-show="currentTab === 'routing' || currentTab === 'simulator'" :view="currentTab === 'simulator' ? 'simulator' : 'routing'" v-model="draft" :active="source.active" :lines="lines.data.value?.items ?? []" :hours="hours.data.value" :prompts="prompts.data.value?.items ?? []" :extensions="extensionOptions" :queues="queueOptions" :disabled="locked" @preview="preview" @routing="currentTab = 'routing'" />
         <div v-show="currentTab === 'review'" class="grid items-start gap-(--liwan-gap-card) lg:grid-cols-2">
