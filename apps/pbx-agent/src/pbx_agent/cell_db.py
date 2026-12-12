@@ -52,6 +52,11 @@ UPSERT_EXTENSION_SQL = (
     "ON CONFLICT (tenant_id, extension) DO UPDATE SET active = EXCLUDED.active, "
     "company_id = COALESCE(EXCLUDED.company_id, fs_extensions.company_id)"
 )
+UPSERT_SESSION_EXTENSION_SQL = (
+    "INSERT INTO fs_extensions (tenant_id, extension, active, company_id) VALUES (%s, %s, TRUE, %s) "
+    "ON CONFLICT (tenant_id, extension) DO UPDATE SET active=TRUE, company_id=EXCLUDED.company_id "
+    "WHERE fs_extensions.company_id IS NULL OR fs_extensions.company_id=EXCLUDED.company_id"
+)
 SELECT_EXTENSION_ACTIVE_SQL = "SELECT active FROM fs_extensions WHERE tenant_id = %s AND extension = %s"
 
 UPSERT_SESSION_SQL = (
@@ -281,6 +286,10 @@ class CellStoreError(RuntimeError):
     """A failed ``cell-db`` operation. Never includes the DSN, credentials or database error text."""
 
 
+class SessionOwnershipConflict(CellStoreError):
+    """Session issuance cannot move an existing extension to a different company."""
+
+
 class QueueRevisionConflict(ValueError):
     """A stale, conflicting or deleted queue projection cannot replace current policy."""
 
@@ -482,6 +491,7 @@ class CellStore(Protocol):
         password: str,
         expires_at: float,
         drop_auth_ids: Sequence[str] = (),
+        company_id: int | None = None,
     ) -> None: ...
 
     def revoke_extension_sessions(
@@ -885,9 +895,13 @@ class PostgresCellStore:
         password: str,
         expires_at: float,
         drop_auth_ids: Sequence[str] = (),
+        company_id: int | None = None,
     ) -> None:
         def write(conn: Any) -> None:
-            conn.execute(UPSERT_EXTENSION_SQL, (tenant_id, extension, True, None))
+            if company_id is None:
+                conn.execute(UPSERT_EXTENSION_SQL, (tenant_id, extension, True, None))
+            elif conn.execute(UPSERT_SESSION_EXTENSION_SQL, (tenant_id, extension, company_id)).rowcount != 1:
+                raise SessionOwnershipConflict("extension company ownership differs")
             conn.execute(UPSERT_SESSION_SQL, (tenant_id, auth_id, extension, auth_username, password, int(expires_at)))
             for dropped in drop_auth_ids:
                 conn.execute(DELETE_SESSION_BY_AUTH_SQL, (tenant_id, extension, dropped))
@@ -904,6 +918,8 @@ class PostgresCellStore:
         with self._cache_lock:
             snap = self._tenant_cache(tenant_id)
             snap.extensions[extension] = True
+            if company_id is not None:
+                snap.extension_companies[extension] = company_id
             snap.sessions[auth_id] = row
             for dropped in drop_auth_ids:
                 snap.sessions.pop(dropped, None)

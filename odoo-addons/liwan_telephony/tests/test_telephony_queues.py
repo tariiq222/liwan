@@ -496,10 +496,13 @@ class TestTelephonyQueueAgentPush(LiwanTelephonyQueueCase):
         database = self.env.cr.dbname
         self.assertEqual({method for method, _url, _body in sent}, {'PUT'})
         paths = [url.removeprefix(AGENT_URL) for _method, url, _body in sent]
-        self.assertEqual(paths[0], '/queues/config')
-        self.assertCountEqual(
-            paths[1:4], [f'/queues/{queue.id}' for queue in (self.queue, archived, branch_queue)],
-        )
+        ownership = {path: body for path, (_method, _url, body) in zip(paths, sent, strict=True) if path.startswith('/extensions/')}
+        self.assertEqual(set(ownership), {'/extensions/1001', '/extensions/1002', '/extensions/1008', '/extensions/3001'})
+        self.assertEqual(ownership['/extensions/3001']['company_id'], branch_extension.company_id.id)
+        self.assertFalse(ownership['/extensions/1008']['active'])
+        queue_paths = [path for path in paths if path.startswith('/queues/')]
+        self.assertEqual(queue_paths[0], '/queues/config')
+        self.assertCountEqual(queue_paths[1:], [f'/queues/{queue.id}' for queue in (self.queue, archived, branch_queue)])
         statuses = {
             path: body for path, (_method, _url, body) in zip(paths, sent, strict=True)
             if path.startswith('/agents/')
@@ -512,14 +515,22 @@ class TestTelephonyQueueAgentPush(LiwanTelephonyQueueCase):
                 (branch_extension.number, 'offline'),
             )
         })
-        self.assertEqual(len(paths), 7)
+        self.assertEqual(len(paths), 12)
 
-    def test_without_the_queues_feature_the_resync_sends_nothing(self):
+    def test_without_queues_or_hours_the_resync_still_repairs_all_ownership(self):
         set_feature(self, QUEUES_FEATURE, False)
+        archived = self.env['liwan.telephony.extension'].create({'number': '1008', 'active': False})
         sent = self.record_agent()
         self.env['liwan.telephony.cron']._liwan_resync_queues()
         self.env.cr.postcommit.run()
-        self.assertEqual(sent, [])
+        paths = {url.removeprefix(AGENT_URL): body for _method, url, body in sent}
+        self.assertEqual(set(paths), {f'/extensions/{row.number}' for row in (self.extension, self.spare_extension, archived)}
+                         | {f'/lines/{self.line.id}'})
+        for row in (self.extension, self.spare_extension, archived):
+            self.assertEqual(paths[f'/extensions/{row.number}'], {
+                'database': self.env.cr.dbname, 'company_id': row.company_id.id, 'active': bool(row.active),
+            })
+        self.assertEqual(paths[f'/lines/{self.line.id}']['company_id'], self.company.id)
 
     def follow_business_hours(self):
         """A company schedule, and the first number of the main line following it."""
@@ -537,27 +548,27 @@ class TestTelephonyQueueAgentPush(LiwanTelephonyQueueCase):
         self.env['liwan.telephony.cron']._liwan_resync_queues()
         self.env.cr.postcommit.run()
         paths = [url.removeprefix(AGENT_URL) for _method, url, _body in sent]
-        self.assertCountEqual(paths[:3], [f'/lines/{line.id}' for line in (self.line, other, archived)])
-        self.assertEqual(paths[3:], [f'/routing/hours/{self.company.id}'])
-        for _method, _url, body in sent[:3]:
+        self.assertEqual(paths[:2], ['/extensions/1001', '/extensions/1002'])
+        self.assertCountEqual(paths[2:5], [f'/lines/{line.id}' for line in (self.line, other, archived)])
+        self.assertEqual(paths[5:], [f'/routing/hours/{self.company.id}'])
+        for _method, _url, body in sent[2:5]:
             self.assertFalse(any(route['follow_business_hours'] for route in body['routes']))
 
-    def test_a_company_without_a_schedule_gets_no_line_from_the_resync(self):
+    def test_companies_without_schedules_are_repaired_alongside_scheduled_companies(self):
         set_feature(self, QUEUES_FEATURE, False)
         set_feature(self, IVR_FEATURE)
+        branch, branch_extension, _queue = self.make_branch()
+        self.env['liwan.telephony.business.hours'].create({'company_id': branch.id, 'closed_type': 'hangup'})
+        branch_line = self.env['liwan.telephony.line'].create({'name': 'Branch trunk', 'kind': 'sip_trunk', 'company_id': branch.id})
         sent = self.record_agent()
         self.env['liwan.telephony.cron']._liwan_resync_queues()
         self.env.cr.postcommit.run()
-        self.assertEqual(sent, [])
-        branch, _extension, _queue = self.make_branch()
-        self.env['liwan.telephony.business.hours'].create({'company_id': branch.id, 'closed_type': 'hangup'})
-        branch_line = self.env['liwan.telephony.line'].create({'name': 'Branch trunk', 'kind': 'sip_trunk', 'company_id': branch.id})
-        self.env['liwan.telephony.cron']._liwan_resync_queues()
-        self.env.cr.postcommit.run()
-        self.assertEqual(
-            [url.removeprefix(AGENT_URL) for _method, url, _body in sent],
-            [f'/lines/{branch_line.id}', f'/routing/hours/{branch.id}'],
-        )
+        paths = {url.removeprefix(AGENT_URL): body for _method, url, body in sent}
+        self.assertEqual(set(paths), {'/extensions/1001', '/extensions/1002', f'/extensions/{branch_extension.number}',
+                                     f'/lines/{self.line.id}', f'/lines/{branch_line.id}', f'/routing/hours/{branch.id}'})
+        self.assertEqual(paths[f'/lines/{self.line.id}']['company_id'], self.company.id)
+        self.assertEqual(paths[f'/lines/{branch_line.id}']['company_id'], branch.id)
+        self.assertEqual(paths[f'/extensions/{branch_extension.number}']['company_id'], branch.id)
 
     def test_the_resync_sends_a_followed_line_with_its_dependencies_while_the_ivr_feature_is_on(self):
         set_feature(self, QUEUES_FEATURE, False)
@@ -570,13 +581,14 @@ class TestTelephonyQueueAgentPush(LiwanTelephonyQueueCase):
         paths = [url.removeprefix(AGENT_URL) for _method, url, _body in sent]
         # The followed line sends the schedule as its dependency, so the run does not send it a second time.
         self.assertEqual(paths, [
+            f'/extensions/{self.extension.number}', f'/extensions/{self.spare_extension.number}',
             f'/extensions/{self.extension.number}',
             f'/routing/hours/{self.company.id}',
             f'/lines/{self.line.id}',
             f'/lines/{other.id}',
         ])
         self.assertEqual(hours.company_id, self.company)
-        self.assertTrue(sent[2][2]['routes'][0]['follow_business_hours'])
+        self.assertTrue(sent[4][2]['routes'][0]['follow_business_hours'])
 
     def test_the_resync_tells_the_cell_false_for_a_followed_line_once_the_ivr_feature_is_withdrawn(self):
         set_feature(self, QUEUES_FEATURE, False)
@@ -587,11 +599,12 @@ class TestTelephonyQueueAgentPush(LiwanTelephonyQueueCase):
         self.env['liwan.telephony.cron']._liwan_resync_queues()
         self.env.cr.postcommit.run()
         self.assertEqual([(method, url.removeprefix(AGENT_URL)) for method, url, _body in sent], [
+            ('PUT', f'/extensions/{self.extension.number}'), ('PUT', f'/extensions/{self.spare_extension.number}'),
             ('PUT', f'/lines/{self.line.id}'),
             ('PUT', f'/routing/hours/{self.company.id}'),
         ])
         self.assertEqual(
-            sent[0][2]['routes'],
+            sent[2][2]['routes'],
             [{'did': LINE_NUMBERS[0], 'target_type': 'extension', 'target': '1001', 'follow_business_hours': False}],
         )
 
@@ -603,8 +616,9 @@ class TestTelephonyQueueAgentPush(LiwanTelephonyQueueCase):
         self.env['liwan.telephony.cron']._liwan_resync_queues()
         self.env.cr.postcommit.run()
         paths = [url.removeprefix(AGENT_URL) for _method, url, _body in sent]
-        self.assertEqual(paths[:3], [f'/lines/{self.line.id}', f'/routing/hours/{self.company.id}', '/queues/config'])
-        self.assertEqual(len(paths), 6)
+        self.assertEqual(paths[:5], [f'/extensions/{self.extension.number}', f'/extensions/{self.spare_extension.number}',
+                                         f'/lines/{self.line.id}', f'/routing/hours/{self.company.id}', '/queues/config'])
+        self.assertEqual(len(paths), 8)
 
     def test_the_resync_is_scheduled(self):
         set_feature(self, QUEUES_FEATURE)

@@ -21,6 +21,7 @@ from pbx_agent.cell_db import (  # noqa: E402
     QueueMemberRow,
     QueueRevisionConflict,
     QueueRow,
+    SessionOwnershipConflict,
     RecordingConfigRow,
     TenantPurgeResult,
     _select_ip_did_match,
@@ -179,6 +180,7 @@ class FakeCellStore:
         password: str,
         expires_at: float,
         drop_auth_ids: Sequence[str] = (),
+        company_id: int | None = None,
     ) -> None:
         payload: dict[str, object] = {
             "tenant_id": tenant_id,
@@ -191,6 +193,11 @@ class FakeCellStore:
         }
         self.calls.append(("upsert_extension_session", payload))
         self._check_failure("upsert_extension_session")
+        existing_company = self.extension_companies.get((tenant_id, extension))
+        if company_id is not None and existing_company not in (None, company_id):
+            raise SessionOwnershipConflict("extension company ownership differs")
+        if company_id is not None:
+            self.extension_companies[(tenant_id, extension)] = company_id
         self.extensions[(tenant_id, extension)] = True
         self.sessions[(tenant_id, auth_id)] = ExtensionSessionRow(
             tenant_id=tenant_id,

@@ -113,3 +113,17 @@ class CallbackPostgresTest(unittest.TestCase):
         with self.assertRaises(hours_pg.psycopg.errors.UniqueViolation):
             self.conn.execute("INSERT INTO fs_lines (tenant_id,line_id,company_id,kind,mode,auth_method,is_default_outbound) "
                               "VALUES ('acme',11,1,'sip_trunk','a','ip',TRUE)")
+
+
+    def test_session_seeds_null_company_and_rejects_reassignment_in_same_transaction(self):
+        from pbx_agent.cell_db import SessionOwnershipConflict
+        self.store.sync_tenants([make_tenant("acme")])
+        self.store.set_extension_active("acme", extension="1001", active=True)
+        self.store.upsert_extension_session("acme", extension="1001", company_id=7, auth_id="a", auth_username="1001-a",
+                                            password="test-secret", expires_at=1700000100)
+        self.assertEqual(self.store.get_extension_company("acme", extension="1001"), 7)
+        with self.assertRaises(SessionOwnershipConflict):
+            self.store.upsert_extension_session("acme", extension="1001", company_id=8, auth_id="b", auth_username="1001-b",
+                                                password="unissued-secret", expires_at=1700000100)
+        self.assertEqual(self.conn.execute("SELECT auth_username FROM fs_extension_sessions").fetchall(), [("1001-a",)])
+        self.assertEqual(self.conn.execute("SELECT company_id FROM fs_extensions").fetchall(), [(7,)])

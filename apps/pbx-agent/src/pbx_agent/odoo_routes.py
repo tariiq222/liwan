@@ -23,7 +23,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError, model_validator
 
 from pbx_agent.callcenter import agent_name
-from pbx_agent.cell_db import CellStoreError, LineRouteRow, QueueMemberRow, QueueRevisionConflict, QueueRow
+from pbx_agent.cell_db import CellStoreError, LineRouteRow, QueueMemberRow, QueueRevisionConflict, QueueRow, SessionOwnershipConflict
 from pbx_agent.destinations import E164_PATTERN, EXTENSION_NUMBER, TARGET_PATTERNS
 from pbx_agent.esl import EslError
 from pbx_agent.hours import BusinessHoursRequest
@@ -81,6 +81,7 @@ class RegistrationRequest(BaseModel):
 
     extension: str = Field(pattern=r"^[0-9]{2,10}$")
     database: str = Field(min_length=1, max_length=64)
+    company_id: StrictInt | None = Field(default=None, gt=0)
 
 
 class RegistrationAnswer(BaseModel):
@@ -520,7 +521,9 @@ def register_odoo_routes(
         body = _parse_body(raw_body, RegistrationRequest, tenant)
         extension = _require_extension(body.extension)
         try:
-            issued = await run_in_threadpool(sessions.issue, tenant, extension, now=now)
+            issued = await run_in_threadpool(sessions.issue, tenant, extension, company_id=body.company_id, now=now)
+        except SessionOwnershipConflict as error:
+            raise HTTPException(status_code=409, detail="extension_company_conflict") from error
         except CellStoreError as error:
             raise HTTPException(status_code=502) from error
         return RegistrationAnswer(

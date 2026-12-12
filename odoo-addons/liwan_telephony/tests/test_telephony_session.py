@@ -105,7 +105,7 @@ class TestTelephonySession(LiwanTelephonyCase):
         self.assertEqual(
             payload,
             json.dumps(
-                {'database': self.env.cr.dbname, 'extension': '1001'},
+                {'database': self.env.cr.dbname, 'extension': '1001', 'company_id': self.company.id},
                 sort_keys=True, separators=(',', ':'), ensure_ascii=False,
             ).encode('utf-8'),
         )
@@ -115,6 +115,19 @@ class TestTelephonySession(LiwanTelephonyCase):
             headers[SIGNATURE_HEADER],
             _liwan_sign_reverse(AGENT_KEY, headers[TIMESTAMP_HEADER], 'POST', '/registration', payload),
         )
+
+    def test_client_session_body_cannot_select_another_extension_or_company(self):
+        self.set_agent()
+        sent = []
+        self.patch_agent(lambda method, url, payload, headers: (
+            sent.append(json.loads(payload)) or _valid_session_reply()
+        ))
+        refused = self.api('POST', SESSION, json={'extension': '9999', 'company_id': self.company.id + 1000})
+        assert_refused(self, refused, 404, 'not_found')
+        self.assertEqual(sent, [])
+        response = self.api('POST', SESSION, json={'extension': '9999'})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(sent, [{'database': self.env.cr.dbname, 'extension': self.extension.number, 'company_id': self.company.id}])
 
     def test_events_key_root_derives_reverse_key_and_invalid_keys_stay_unconfigured(self):
         self.set_agent(reverse_key=AGENT_KEY, key_root=EVENTS_KEY_ROOT)

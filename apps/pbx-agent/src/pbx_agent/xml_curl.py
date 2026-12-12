@@ -833,15 +833,23 @@ def _render_tenant_dialplan(
     if not is_outbound_destination_allowed(dest, international_calls=tenant.international_calls):
         return _reject_dialplan(tenant.context, settings.unavailable_sound, "CALL_REJECTED")
 
-    auth_extension = (params.get("variable_effective_caller_id_number") or params.get("variable_user_name") or "").strip()
-    company_id = store.get_extension_company(tenant.tenant_id, extension=auth_extension)
+    auth_username = (params.get("variable_sip_auth_username") or params.get("variable_user_name") or "").strip()
+    auth_extension = None
+    if auth_username:
+        authenticated = store.list_active_sessions(tenant.tenant_id, auth_username=auth_username, now=now)
+        if not authenticated:
+            return _reject_dialplan(tenant.context, settings.unavailable_sound, "NORMAL_TEMPORARY_FAILURE")
+        auth_extension = authenticated[0].extension
+    # Caller-ID belongs to the caller; only an authenticated credential's extension selects a company.
+    company_id = None if auth_extension is None else store.get_extension_company(tenant.tenant_id, extension=auth_extension)
     line = store.get_default_outbound_line(tenant.tenant_id, company_id=company_id)
     if line is None or not line.active or line.tenant_id != tenant.tenant_id:
         return _reject_dialplan(tenant.context, settings.unavailable_sound, "NORMAL_TEMPORARY_FAILURE")
 
     # Key per-extension limits strictly on authenticated channel identity, never untrusted Caller-ID.
     auth_identity = (
-        params.get("variable_effective_caller_id_number")
+        auth_extension
+        or params.get("variable_effective_caller_id_number")
         or params.get("variable_user_name")
         or "unknown"
     ).strip()

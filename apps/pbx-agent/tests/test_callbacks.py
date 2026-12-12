@@ -444,9 +444,11 @@ class CallbackRuntimeTest(unittest.TestCase):
     def test_ordinary_outgoing_and_queue_fallback_use_their_own_company_default(self):
         from pbx_agent.xml_curl import render_xml_curl
         self.store.lines[("acme",1)] = replace(self.line,line_id=1,company_id=2)
-        self.store.extension_companies[("acme","1001")] = 1
+        self.store.upsert_extension_session("acme",extension="1001",company_id=1,auth_id="normal",auth_username="1001-auth",
+                                            password="fixture-secret",expires_at=self.now+120)
         base = {"section":"dialplan", "Unique-ID": SOURCE, "Caller-Context":self.tenant.context,
-                "variable_domain_name":self.tenant.domain, "variable_effective_caller_id_number":"1001"}
+                "variable_domain_name":self.tenant.domain, "variable_effective_caller_id_number":"1001",
+                "variable_sip_auth_username":"1001-auth"}
         xml = render_xml_curl({**base,"Caller-Destination-Number":"+966501234567"},
                               settings=self.settings,store=self.store,clock=lambda:self.now)
         self.assertIn("sofia/gateway/t_acme_line_2/+966501234567",xml)
@@ -466,6 +468,22 @@ class CallbackRuntimeTest(unittest.TestCase):
                                     "variable_liwan_callback_offer_token":self.callbacks.token(self.tenant,row,"offer")})
         self.assertIn("${uuid_break(${uuid})}",xml)
         self.assertLess(xml.index('application="playback"'),xml.index("${uuid_break(${uuid})}"))
+
+    def test_authenticated_session_identity_wins_over_spoofed_client_caller_id(self):
+        from pbx_agent.sessions import SessionManager
+        from pbx_agent.xml_curl import render_xml_curl
+        sessions = SessionManager(self.settings,self.store,clock=lambda:self.now)
+        self.addCleanup(sessions.close)
+        issued = sessions.issue(self.tenant,"1001",company_id=1,now=self.now)
+        self.store.lines[("acme",1)] = replace(self.line,line_id=1,company_id=2)
+        self.store.extension_companies[("acme","2002")] = 2
+        params = {"section":"dialplan", "Caller-Context":self.tenant.context,
+                  "Caller-Destination-Number":"+966501234567", "variable_domain_name":self.tenant.domain,
+                  "variable_sip_auth_username":issued.auth_username,"variable_user_name":issued.auth_username,
+                  "variable_effective_caller_id_number":"2002","Caller-Caller-ID-Number":"2002"}
+        xml = render_xml_curl(params,settings=self.settings,store=self.store,clock=lambda:self.now)
+        self.assertIn("sofia/gateway/t_acme_line_2/+966501234567",xml)
+        self.assertNotIn("t_acme_line_1",xml)
 
 
 class CallbackRoutesTest(unittest.TestCase):
