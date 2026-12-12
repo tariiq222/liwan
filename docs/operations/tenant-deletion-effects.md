@@ -133,7 +133,33 @@ The control-plane worker holds none of them, and neither does the docker-capable
 
 `deploy/control-plane/shared-worker.env.example` names none of them, and the deployment test `deploy/test_shared_worker_deployment.py` fails if it does; it also fails if the docker-capable unit names one. A host that still has them in `shared-worker.env` or `effect.env` is refused at the door: the worker (and any control-plane service) stops at startup with a named error, and the docker gate refuses every request with `network_secrets_present`. Move them to `effect-network.env` (A6.1d). **Do this before the release that delivers this change:** the unit installed from the previous release runs the new code as the `local` instance, so a host that still has a prune key in `/etc/liwan/effect.env` answers `network_secrets_present` to every effect (backups, provisioning, usage) from the first release on, until the keys are moved. Run the `grep` of A6.1d first; it must print nothing.
 
-**Residual.** This change takes the secrets out of the worker; it does not take the decision out of the worker. With the deletion flag on, the gate acts on the tenant id and database named in the request, and the permit is answered by the caller, so a compromised worker can still ask for a purge of any tenant and have it run. Closing that is a separate change, and the flag stays off until then. With the flag off a compromised worker can ask for a purge and cannot run one, and it cannot read the prune key or the agent token.
+**Arming (the deletion ledger).** The secrets are out of the worker; the decision is tied to a record the worker cannot write. The gate keeps a ledger in `<state>/deletion-ledger/<tenantId>.json` (owned by `liwan-effect`, directory 0700, file 0600, written by the local gate instance only, read by both). An entry holds the `requestId`, the control tenant id, the `tenantId`, the `database`, the off-site prefix and the time the gate armed it, taken from the gate's own clock.
+
+- Arm: when a deletion request becomes `due`, the runner asks the local gate to arm the tenant (`tenant_deletion_arm_effect`, operation `arm`; `disarm` and `status` also exist). The arm is audited as `tenant_deletion.armed`. Arming is refused in the network scope (`effect_scope_refused`).
+- Wait: every real destructive request (both purges, every drop stage, storage drop) is refused until the entry is at least `LIWAN_TENANT_DELETION_ARM_HOURS` old (default 72, the length of the existing last-call hold, so a normal deletion sees no extra delay). An entry older than `LIWAN_TENANT_DELETION_ARM_TTL_HOURS` no longer counts and the tenant must be armed again with a new `requestId`, which restarts the clock.
+- Bindings: the request must match the entry on `requestId`, `database` and off-site prefix wherever the request carries them. Storage `drop` is bound by `tenantId` and `database` only.
+- Cap: at most `LIWAN_TENANT_DELETION_MAX_ARMED` tenants (default 3) may be armed at once.
+- Order of checks: schema, scope, the flag (`deletion_disabled`), then the ledger. With the flag off every real destructive request still answers `deletion_disabled`; arming works with the flag off, and dry runs ignore the ledger.
+
+| Refusal code | Meaning |
+| --- | --- |
+| `deletion_unarmed` | No entry for the tenant, or the entry is past its TTL or was disarmed. |
+| `deletion_arm_maturing` | The entry is younger than `LIWAN_TENANT_DELETION_ARM_HOURS`. |
+| `deletion_binding_mismatch` | `requestId`, `database` or off-site prefix differs from the entry. |
+| `deletion_arm_limit` | Arming would exceed `LIWAN_TENANT_DELETION_MAX_ARMED`. |
+
+A ledger that is a link, belongs to another account or is group- or world-writable is refused with `runtime_untrusted`. The runner defers a deletion that is unarmed or still maturing at the preflight, before access is stopped, so nothing is half done.
+
+Operator actions, on the host as root:
+
+- See who is armed: `ls -l /srv/liwan/control/state/deletion-ledger/`, then `cat` an entry for its `armedAt` and `requestId`. A tenant that is armed and has no deletion request in the vendor console is the sign of a forged arm.
+- Remove an entry: `rm /srv/liwan/control/state/deletion-ledger/<tenantId>.json`. The tenant is unarmed from then on; the next `due` pass arms it again only if its deletion request is still due.
+- Stop all real deletions at once: unset `LIWAN_TENANT_DELETION_ENABLED` in `/etc/liwan/effect.env`. It is checked before the ledger.
+- Tune the three variables in `/etc/liwan/effect.env` (read by both gate instances); see [environment bring-up](environment-bringup.md) (A3.2, A6.1).
+
+No alert fires when a tenant is armed yet; the operator finds out by looking at the directory. An out-of-band alert from the host checks is planned and not built.
+
+**Residual risk.** A compromised worker can still arm any tenant and then wait out the delay; the defences are the cap, the operator's flag and a look at the ledger. It can always block deletions. Compromise of the `liwan-effect` account or of root defeats every option here. A request withdrawn before `stop_access` keeps its entry until the TTL, unless the worker disarms it honestly. A per-tenant approval by vendor staff, in a root-owned file, would be stronger but would make every customer deletion wait for staff; it was not chosen.
 
 ## Which gate serves which effect
 

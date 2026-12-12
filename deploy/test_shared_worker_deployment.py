@@ -430,9 +430,23 @@ class EffectBoundaryUnits(unittest.TestCase):
         hidden = {path.rsplit('/', 1)[1] for value in self.values(self.network['Service'], 'InaccessiblePaths') for path in value.split()
                   if path.startswith('-/srv/liwan/control/state/')}
         self.assertEqual({'tenant-telephony', 'offsite-drill'}, used)
-        self.assertEqual(names - used, hidden)
+        # The ledger is the one state directory the network instance reads but never writes: neither hidden nor writable (ProtectSystem=strict).
+        self.assertEqual(names - used - {'deletion-ledger'}, hidden)
+        self.assertNotIn('deletion-ledger', hidden)
         writable = [path.lstrip('-') for value in self.values(self.network['Service'], 'ReadWritePaths') for path in value.split()]
         self.assertEqual(['/srv/liwan/control/state/' + name for name in sorted(used)], sorted(writable))
+        self.assertNotIn('deletion-ledger', ' '.join(writable))
+
+    def test_the_deletion_ledger_directory_is_created_private_and_documented_for_both_gates(self):
+        init_host = (CONTROL / 'init-host.sh').read_text(encoding='utf-8')
+        self.assertIn(' deletion-ledger:0700 ', init_host)  # an effect-account directory like the neighbouring state directories
+        for unit in (EFFECT_UNIT, NETWORK_UNIT):
+            self.assertIn('deletion-ledger', unit.read_text(encoding='utf-8'))
+        # The local instance can write the whole state directory; the network instance only reads the ledger.
+        self.assertEqual(['/srv/liwan/control/state'], self.values(self.effect['Service'], 'ReadWritePaths'))
+        header = EFFECT_UNIT.read_text(encoding='utf-8')
+        for name, default in (('ARM_HOURS', '72'), ('ARM_TTL_HOURS', '408'), ('MAX_ARMED', '3')):
+            self.assertIn(f'LIWAN_TENANT_DELETION_{name} ({default})', header)
 
     def test_the_staging_instructions_name_every_path_setting_and_the_verification_shows_both(self):
         # Every InaccessiblePaths= entry starts with `-`, so a staging host that rewrites ReadWritePaths= only ignores the rest without an error.

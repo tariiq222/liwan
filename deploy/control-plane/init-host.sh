@@ -357,7 +357,7 @@ done
 # initialised before the boundary converges; the effect subdirectories are created when absent and otherwise only checked.
 if [[ "$(id -u)" == 0 ]]; then
   EFFECT_UID="$(id -u "$EFFECT")"
-  for entry in reservations:0700 credentials:0700 classifications:0755 restore-effects:0700 reconfigure:0700 runtime-gate-history:0700 tenant-storage:0700 tenant-telephony:0700 offsite-drill:0700 backups:0750 backup-locks:0700; do
+  for entry in reservations:0700 credentials:0700 classifications:0755 restore-effects:0700 reconfigure:0700 runtime-gate-history:0700 tenant-storage:0700 tenant-telephony:0700 offsite-drill:0700 deletion-ledger:0700 backups:0750 backup-locks:0700; do
     directory="$STATE/${entry%%:*}"
     if [[ -e "$directory" || -L "$directory" ]]; then
       plain "$directory" d
