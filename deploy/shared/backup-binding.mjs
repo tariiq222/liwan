@@ -16,12 +16,11 @@ try {
     }
     process.stdout.write(JSON.stringify([...live.values()]))
   } else {
-    // Suspension blocks requests, not protection of the tenant’s existing data, so a capture ignores `enabled`; it is
-    // reported for the restore under the original name, which accepts a disabled tenant and refuses an enabled one that is served.
+    // Suspension blocks requests, not protection of the tenant’s existing data: `enabled` is deliberately ignored.
     const target = Object.values(hosts).find(row => row.tenantId === tenantId)
     if (!target) throw new Error('tenant not bound')
     // A retired tenant (its workspace is being or has been deleted) is still resolved so the pipeline can name the outcome; only the pipeline refuses it.
-    process.stdout.write(JSON.stringify({ database: target.database, filestore: target.filestore, enabled: target.enabled === true, retired: target.retired === true }))
+    process.stdout.write(JSON.stringify({ database: target.database, filestore: target.filestore, retired: target.retired === true }))
   }
 } catch {
   process.stderr.write('tenant registry is unavailable or the tenant has no published binding\n')

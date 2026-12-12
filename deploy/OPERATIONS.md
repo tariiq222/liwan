@@ -800,36 +800,60 @@ Run it as root, with `LIWAN_TENANT_REGISTRY_PATH`, `LIWAN_BACKUP_KEYRING_DIR`, `
 `LIWAN_BACKUP_S3_*` variables set as for `fetch`. There is no flag for another database, another artifact kind or the
 control plane; `--captured-at` picks an older retention artifact and a `candidate` copy is refused. Only the `db`
 service of the stack should be running: the command starts nothing, and how the stack is started before and after it
-belongs to the host rebuild runbook.
+belongs to the host rebuild runbook. The state directory holds the decrypted artifact while the command runs, so it needs
+about four times the size of the archive free.
 
 It refuses, with exit 2 and nothing created, written or removed, unless every one of these holds, checked in this order:
 
 1. The tenant has a published, non-retired binding in the registry.
-2. The authenticated manifest names this tenant, and, after the artifact is fetched and decrypted into a private work
-   directory under the state directory, its own `db_name` equals the binding's database and its digests match.
+2. The authenticated manifest names this tenant.
 3. Nothing else holds the database: the exclusive backup hold is taken without waiting. A release or a running capture
    holding it ends the run with exit 75 and no change.
-4. Nothing serves the tenant: the binding is disabled, or the compose `odoo` and `proxy` services have no running
-   container, and no `-effect-` container of the project is running.
+4. Odoo is not running at all: no container of the compose `odoo` or `proxy` service, and no `-effect-` container of the
+   project, is in any state but `exited` or `dead` (a running, restarting, paused or created one refuses). Whether the
+   registry enables the tenant does not matter: the shared Odoo takes its databases from `CONNECT` grants, and its cron
+   would act on the half-restored database as soon as the restore grants `CONNECT` to `odoo`.
 5. The database is absent from `pg_database` and `/var/lib/odoo/filestore/<database>` does not exist.
 6. `<state dir>/classifications/<database>.json` is absent, or is byte for byte the classification provisioning writes.
+7. The artifact is fetched and decrypted into a private work directory under the state directory, and then its own
+   `db_name` equals the binding's database and its digests match. A work directory
+   `.restore-original-<database>-*` left by a killed run is removed first when it is a real directory owned by the user
+   running the command with mode 0700, and refused by name otherwise; the work directory of another database is never touched.
 
-It then creates the database as the admin role, closes it to `PUBLIC`, restores the dump as the runtime role `odoo` (so
-every object belongs to `odoo` and the grants name the roles of this host), restores the AI schema, unpacks the files
-into the filestore with the same member checks as the console restore, and reads the result back: every release module
-installed and none stuck, every referenced attachment present with its size and SHA-1, no digest mismatch. Only then is
-the classification file written, last. Capture refuses a tenant that has an attachment in a per-tenant bucket
+The command then reserves the record, creates the database as the admin role, closes it to `PUBLIC`, restores the dump
+as the runtime role `odoo` (so every object belongs to `odoo` and the grants name the roles of this host), restores the AI
+schema, unpacks the files into the filestore with the same member checks as the console restore, and reads the result back:
+every module of the current release installed and none stuck, every referenced attachment present with its size and SHA-1,
+no digest mismatch. It checks again that no `odoo` or `proxy` container can run before the database is created and again
+before the classification file is written; if one appeared, the run is removed and ends with exit 3. Only then is the
+classification file written, last. Capture refuses a tenant that has an attachment in a per-tenant bucket
 (`<code>://<key>`), so an artifact holds none; if a restored row names one anyway, the record counts it in
 `bucket_references`, no bucket is read and the restore is not verified.
 
 If a stage or the read-back fails, the command drops the database and removes the files this run created, never anything
-that existed before it, and exits 3 with the failure in the record. Exit 0 means restored and verified. A run killed
-by SIGKILL leaves its `started` record and whatever it had created; remove those by hand before running it again.
+that existed before it, and exits 3 with the failure in the record. A create that times out may still have created the
+database: the rollback looks it up and drops it, and names `database_unconfirmed` in `rollback_incomplete` when it cannot
+tell. Exit 0 means restored and verified. Exit 4 means restored and verified but the final record could not be written:
+the record is the JSON on stdout (`record_written` is false in it) and the file at `--record` still says `started`.
+
+SIGTERM, SIGHUP (a dropped ssh session) and SIGINT end the run through the same clean-up: the running stage container is
+force-removed, what the run created is removed, the decrypted work directory is deleted, the record says
+`failure: {stage: terminated, reason: <signal>}` and the exit is 3; further signals are ignored while it cleans up. SIGKILL
+(or a power loss) leaves everything as it was: the `started` record, the decrypted artifact and files of the customer in
+`<state dir>/.restore-original-<database>-*`, and whatever database and files had been created, with `CONNECT` granted to
+`odoo`. Do not start Odoo; delete the work directory (`rm -rf` that one directory, it holds customer data), drop the
+database and remove `/var/lib/odoo/filestore/<database>` by hand, then run the command again. The next run also removes
+its own database's stale work directory, but never the database or the files.
 
 The record (`--record`, a new file, no secret in it) and the same JSON on stdout hold the tenant, database, artifact key and
 capture time, the operator (`SUDO_USER`, else `LOGNAME`), the reason, the host, start and end times, the elapsed seconds,
-the data-loss window (run start minus capture time), the checks and `restore_verified`. The HTTP readiness probe and the
-release upgrade of an artifact captured on an older release stay runbook steps after the stack is started.
+the data-loss window (run start minus capture time), the checks and `restore_verified`. The HTTP readiness probe stays a
+runbook step after the stack is started.
+
+Known gap: the read-back requires every module of the release the host runs now (`tools/catalog_check.py
+--release-modules`). An artifact captured before a release that added a `liwan_` module is therefore restored, found
+short of that module, removed again and reported with exit 3, so the host must run the release that took the artifact.
+Restoring onto a newer release needs a step that upgrades the restored database first; this command has none yet.
 
 ## Alerts (owner decisions 2026-11-06)
 

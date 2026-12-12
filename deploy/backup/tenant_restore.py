@@ -18,12 +18,15 @@ import os
 import re
 import secrets
 import shlex
+import shutil
+import signal
 import socket
+import stat
 import subprocess
 import tarfile
 import tempfile
 import time
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path, PurePosixPath
@@ -258,10 +261,17 @@ FILESTORE_ROOT = '/var/lib/odoo/filestore'
 RUNTIME_CONFIG_KEYS = frozenset({'schemaVersion', 'projectName', 'composeFile', 'envFile', 'stateDir', 'domainSuffix'})
 PROJECT_NAME_RE = re.compile(r'^liwan-(?:saas|shared)-[a-z0-9-]{3,48}$')
 MAX_REASON_CHARACTERS = 500
-# Services whose running container means somebody may be served from, or writing into, the tenant.
+# Services whose container, in any state that can run, means somebody may be served from, or writing into, the tenant:
+# the shared Odoo picks its databases from `CONNECT` grants, not from the registry, so a disabled tenant is no protection.
 SERVING_SERVICES = ('odoo', 'proxy')
 EFFECT_CONTAINER_MARK = '-effect-'
 COMPOSE_PROJECT_LABEL = 'com.docker.compose.project'
+COMPOSE_SERVICE_LABEL = 'com.docker.compose.service'
+# Every other container state (running, restarting, paused, created, removing) is one that can run or come back.
+STOPPED_STATES = ('exited', 'dead')
+TERMINATION_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+WORK_DIRECTORY_PREFIX = '.restore-original-'
+WORK_DIRECTORY_MODE = 0o700
 STAGE_TIMEOUT_SECONDS = RTO_SECONDS
 # The PostgreSQL clients run inside a `db` container, so the password reaches libpq through the service environment only.
 ADMIN_CLIENT_SCRIPT = 'set -eu; export PGPASSWORD="$POSTGRES_PASSWORD"; exec "$@"'
@@ -271,6 +281,17 @@ SQL_ATTACHMENT_ROWS = ("SELECT coalesce(json_agg(json_build_array(id, store_fnam
 # The only stderr words that reach a record: what a stage says on purpose, never the text around them.
 REFUSAL_WORDS = ('ai_password_missing', 'ai_data_without_role', 'ai_archive_unreadable', 'attachment_path',
                  'attachment_missing', 'attachment_bytes', 'target_exists', 'archive_limit', 'path_invalid')
+
+
+class RestoreTerminated(BaseException):
+    """A termination signal arrived; the run removes what it created, records it and ends.
+
+    Not an ``Exception``: it is a request to stop, which no handler of errors may swallow.
+    """
+
+    def __init__(self, signum: int) -> None:
+        super().__init__(signum)
+        self.signal_name = signal.Signals(signum).name
 
 
 class RestoreStageError(BackupError):
@@ -396,6 +417,7 @@ class _Created:
     """What this run has made so far: the only things a rollback may remove."""
 
     database: bool = False
+    database_unconfirmed: bool = False  # the create stage ended without an answer: the database may or may not exist
     files: bool = False
     classification: bool = False
     problems: list[str] = field(default_factory=list)
@@ -413,17 +435,24 @@ class _Stack:
             done = self.runner(argv, input=input, stdin=stdin, capture_output=True, text=True, check=False,
                                shell=False, timeout=STAGE_TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired:
-            if name is not None:
-                # Best effort: the container is usually gone already, and the timeout is what gets reported.
-                with suppress(OSError, subprocess.TimeoutExpired):
-                    self.runner(['docker', 'rm', '--force', name], capture_output=True, text=True, check=False, shell=False)
+            self.remove_container(name)
             raise RestoreStageError(stage, 'timeout') from None
         except OSError:
             raise RestoreStageError(stage, 'command_unavailable') from None
+        except BaseException:
+            # A termination signal: the compose client dies with the run, but its named container would keep writing.
+            self.remove_container(name)
+            raise
         if done.returncode != 0:
             words = [word for word in REFUSAL_WORDS if word in (getattr(done, 'stderr', '') or '')]
             raise RestoreStageError(stage, words[0] if words else f'exit_{done.returncode}')
         return done.stdout or ''
+
+    def remove_container(self, name: str | None) -> None:
+        """Force-remove the named stage container; best effort, the container is usually gone already."""
+        if name is not None:
+            with suppress(OSError, subprocess.TimeoutExpired):
+                self.runner(['docker', 'rm', '--force', name], capture_output=True, text=True, check=False, shell=False)
 
     def helper(self, service: str, stage: str, entrypoint: str, command: list[str], *,
                input: str | None = None, stdin=None) -> str:
@@ -444,13 +473,23 @@ class _Stack:
         argv = ['psql', '-h', DB_SERVICE, '-U', role, '-d', database, '-At', '-v', 'ON_ERROR_STOP=1', '-c', sql]
         return self.helper(DB_SERVICE, stage, '/bin/sh', ['-c', client, 'sh', *argv])
 
-    def running_serving_containers(self) -> list[str]:
-        argv = [*self.runtime.compose(), 'ps', '--status', 'running', '-q', *SERVING_SERVICES]
-        return self.run(argv, 'serving-check').split()
+    def containers_that_can_run(self) -> list[tuple[str, str]]:
+        """``(name, compose service)`` of every container of the project that is not exited or dead."""
+        argv = ['docker', 'ps', '-a', '--filter', f'label={COMPOSE_PROJECT_LABEL}={self.runtime.project_name}', '--format',
+                '{{.Names}}|{{.Label "' + COMPOSE_SERVICE_LABEL + '"}}|{{.State}}']
+        found = []
+        for line in self.run(argv, 'container-check').splitlines():
+            if not line.strip():
+                continue
+            parts = line.split('|')
+            require(len(parts) == 3, 'the container list could not be read')
+            name, service, state = parts
+            if state not in STOPPED_STATES:
+                found.append((name, service))
+        return found
 
-    def running_effect_containers(self) -> list[str]:
-        argv = ['docker', 'ps', '--filter', f'label={COMPOSE_PROJECT_LABEL}={self.runtime.project_name}', '--format', '{{.Names}}']
-        return [name for name in self.run(argv, 'effect-check').split() if EFFECT_CONTAINER_MARK in name]
+    def serving_containers(self) -> list[str]:
+        return [name for name, service in self.containers_that_can_run() if service in SERVING_SERVICES]
 
     def database_exists(self, database: str) -> bool:
         answer = self.psql('exists-db', POSTGRES_ADMIN_ROLE, 'postgres',
@@ -459,7 +498,10 @@ class _Stack:
         return answer == '1'
 
     def filestore_exists(self, database: str) -> bool:
-        answer = json.loads(self.odoo_script('exists-files', filestore_exists_script(database)) or 'null')
+        try:
+            answer = json.loads(self.odoo_script('exists-files', filestore_exists_script(database)) or 'null')
+        except ValueError:
+            answer = None
         require(isinstance(answer, bool), 'the filestore could not be inspected')
         return answer
 
@@ -478,11 +520,43 @@ def _select_artifact(store: ObjectStore, tenant: str, captured_at: str | None):
     return chosen
 
 
+def _failure_of(error: BaseException) -> dict[str, str]:
+    """What a record says about a failure: the stage and a stable reason; for an OS error its type, never its text."""
+    if isinstance(error, OSError):
+        return {'stage': 'restore', 'reason': type(error).__name__}
+    return {'stage': getattr(error, 'stage', 'restore'), 'reason': getattr(error, 'reason', str(error))}
+
+
 def _atomic_replace(path: Path, payload: Mapping[str, object]) -> None:
     temporary = path.with_name(f'.{path.name}.tmp')
     temporary.unlink(missing_ok=True)
     write_new_file(temporary, (json.dumps(payload, indent=2, sort_keys=True) + '\n').encode(), 0o644)
     os.replace(temporary, path)
+
+
+def _ignore_termination() -> None:
+    """Further termination signals are ignored, so the clean-up that follows the first one is never cut short."""
+    for number in TERMINATION_SIGNALS:
+        signal.signal(number, signal.SIG_IGN)
+
+
+@contextmanager
+def _terminating_on_signal():
+    """SIGTERM, SIGHUP (a dropped ssh session) and SIGINT raise :class:`RestoreTerminated` instead of ending the process.
+
+    The first one ends the run through its own clean-up (a ``finally`` that removes the decrypted work directory, the
+    rollback, the record); every later one is ignored. The previous handlers come back when the block ends.
+    """
+    def terminate(signum, _frame):
+        _ignore_termination()
+        raise RestoreTerminated(signum)
+
+    previous = {number: signal.signal(number, terminate) for number in TERMINATION_SIGNALS}
+    try:
+        yield
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler if handler is not None else signal.SIG_DFL)
 
 
 def restore_original(
@@ -511,8 +585,10 @@ def restore_original(
     if hold.acquire([database], wait_seconds=0):
         raise BackupHeldError(database)
     try:
-        return _OriginalRestore(request, database, _Stack(request.runtime, runner), store, keyring, runner, as_utc(now), clock,
-                                os.environ if environ is None else environ, hostname or socket.gethostname()).run(ref)
+        with _terminating_on_signal():
+            return _OriginalRestore(request, database, _Stack(request.runtime, runner), store, keyring, runner, as_utc(now),
+                                    clock, os.environ if environ is None else environ,
+                                    hostname or socket.gethostname()).run(ref)
     finally:
         hold.release()
 
@@ -532,13 +608,18 @@ class _OriginalRestore:
     # -- refusals: nothing is created, written or removed before they have all passed ---------------------------------
 
     def require_not_served(self) -> None:
-        enabled = self.request.binding['enabled']
-        require(isinstance(enabled, bool), 'the registry binding is malformed')
-        require(not self.stack.running_effect_containers(), 'an effect container of the project is running')
-        if not enabled:
-            return  # a disabled tenant takes no requests; the guard refuses its host
-        require(not self.stack.running_serving_containers(),
-                'the tenant is enabled and odoo or proxy is running: disable it in the registry or stop them first')
+        """Nothing that can run may be around: a registry that disables the tenant does not stop the shared Odoo's cron."""
+        live = self.stack.containers_that_can_run()
+        require(not [name for name, _service in live if EFFECT_CONTAINER_MARK in name],
+                'an effect container of the project is not stopped')
+        require(not [name for name, service in live if service in SERVING_SERVICES],
+                'a container of the odoo or proxy service is not stopped (running, restarting, paused or created): '
+                'stop it first, whatever the registry says about the tenant')
+
+    def require_still_not_served(self) -> None:
+        """The same check again, once the database can be reached: a started Odoo would act on a half-restored database."""
+        if self.stack.serving_containers():
+            raise RestoreStageError('container-check', 'odoo_appeared')
 
     def require_empty(self) -> None:
         require(not self.stack.database_exists(self.database), f'database {self.database} already exists')
@@ -548,12 +629,20 @@ class _OriginalRestore:
         path = self.classification_path
         if not os.path.lexists(path):
             return
-        require(path.is_file() and not path.is_symlink() and path.read_bytes() == classification_bytes(self.database),
-                f'{path} exists and is not the classification of {self.database}')
+        try:
+            same = path.is_file() and not path.is_symlink() and path.read_bytes() == classification_bytes(self.database)
+        except OSError as error:
+            raise BackupError(f'{path} cannot be read: {error.strerror}') from error
+        require(same, f'{path} exists and is not the classification of {self.database}')
 
     def fetch_and_check(self, ref, work: Path):
         """The artifact in the private work directory, checked against the registry and against its own digests."""
-        fetched = fetch_artifact(self.store, ref, work / 'artifact', keyring=self.keyring, runner=self.runner)
+        try:
+            fetched = fetch_artifact(self.store, ref, work / 'artifact', keyring=self.keyring, runner=self.runner)
+        except OSError as error:
+            raise BackupError(
+                f'the artifact could not be fetched into the state directory: {error.strerror} '
+                '(it needs about four times the size of the archive free)') from error
         source_manifest = load_manifest_integrity(fetched.artifact_dir / MANIFEST_NAME)
         require(source_manifest['db_name'] == self.database,
                 'the artifact was captured from another database than the one the registry binds')
@@ -564,12 +653,31 @@ class _OriginalRestore:
 
     # -- the run ---------------------------------------------------------------------------------------------------------
 
+    def remove_stale_work_directories(self) -> None:
+        """Remove the decrypted work directory a killed run of THIS database left, or refuse and name it.
+
+        The exclusive hold means no other run of this database is alive, so a directory with this database's name
+        pattern is an earlier crash's, and it is removed only when it is a real directory (no link) owned by the user
+        running this command with mode 0700. Anything else with that name is refused, never deleted. A work directory of
+        another database belongs to a run that may be alive and is never touched.
+        """
+        for entry in sorted(self.request.runtime.state_dir.glob(f'{WORK_DIRECTORY_PREFIX}{self.database}-*')):
+            info = entry.lstat()
+            require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == WORK_DIRECTORY_MODE,
+                    f'{entry} looks like the work directory of an earlier run but is not provably this command\'s: '
+                    'check it and remove it by hand')
+            try:
+                shutil.rmtree(entry)
+            except OSError as error:
+                raise BackupError(f'cannot remove the stale work directory {entry}: {error.strerror}') from error
+
     def run(self, ref) -> dict[str, object]:
         self.require_not_served()
         self.require_empty()
         self.require_classification_free()
+        self.remove_stale_work_directories()
         try:
-            work = tempfile.TemporaryDirectory(prefix='.restore-original-', dir=self.request.runtime.state_dir)
+            work = tempfile.TemporaryDirectory(prefix=f'{WORK_DIRECTORY_PREFIX}{self.database}-', dir=self.request.runtime.state_dir)
         except OSError as error:
             raise BackupError('cannot create the private work directory in the state directory') from error
         with work:
@@ -586,27 +694,42 @@ class _OriginalRestore:
             checks = self.restore_and_verify(fetched, integrity, work)
             verified = bool(checks['verified'])
             if verified:
+                self.require_still_not_served()
                 self.write_classification()
         except (BackupError, OSError) as error:
-            verified = False
-            failure = {'stage': getattr(error, 'stage', 'restore'), 'reason': getattr(error, 'reason', str(error))}
+            verified, failure = False, _failure_of(error)
+        except RestoreTerminated as stop:
+            verified, failure = False, {'stage': 'terminated', 'reason': stop.signal_name}
         except BaseException:
+            _ignore_termination()
             self.rollback()
             raise
+        # The outcome is decided: nothing may cut the rollback and the record short from here on.
+        _ignore_termination()
         if not verified:
             self.rollback()
         return self.finish(fetched, verified, failure, checks)
 
     def restore_and_verify(self, fetched, integrity, work: Path) -> dict[str, object]:
         artifact_dir, database, stack = fetched.artifact_dir, self.database, self.stack
-        stack.db_script('create', create_database_script(database, DB_SERVICE), database)
+        self.require_still_not_served()
+        try:
+            stack.db_script('create', create_database_script(database, DB_SERVICE), database)
+        except RestoreStageError as error:
+            # A create that ended without an answer may have created the database: the rollback looks.
+            self.created.database_unconfirmed = error.reason in ('timeout', 'command_unavailable')
+            raise
         self.created.database = True
         with (artifact_dir / DATABASE_MEMBER).open('rb') as dump:
             stack.db_script('restore-db', restore_database_script(database, DB_SERVICE), database, stdin=dump)
         with (artifact_dir / DATABASE_MEMBER).open('rb') as dump:
             stack.db_script('restore-ai', restore_ai_script(DB_SERVICE), database, stdin=dump)
         self.unpack_files(artifact_dir, work)
-        return read_back(self.query, self.missing_attachments, integrity)
+        try:
+            return read_back(self.query, self.missing_attachments, integrity)
+        except (ValueError, TypeError, KeyError, IndexError) as error:
+            # An answer that is not what the query promised (a count that is no number, rows that are no JSON).
+            raise RestoreStageError('verify', f'unreadable_answer_{type(error).__name__}') from error
 
     def unpack_files(self, artifact_dir: Path, work: Path) -> None:
         objects = artifact_dir / OBJECTS_DIRECTORY
@@ -648,6 +771,12 @@ class _OriginalRestore:
 
     def rollback(self) -> None:
         """Remove exactly what this run created; a step that cannot be undone is named in the record."""
+        if self.created.database_unconfirmed and not self.created.database:
+            # The database was absent under the hold when the run began, so one that is there now is this run's.
+            try:
+                self.created.database = self.stack.database_exists(self.database)
+            except BackupError:
+                self.created.problems.append('database_unconfirmed')
         steps = ((self.created.classification, 'classification', lambda: self.classification_path.unlink(missing_ok=True)),
                  (self.created.files, 'filestore',
                   lambda: self.stack.odoo_script('remove-files', remove_filestore_script(self.database))),
@@ -661,8 +790,12 @@ class _OriginalRestore:
                     self.created.problems.append(name)
 
     def finish(self, fetched, verified: bool, failure, checks) -> dict[str, object]:
+        """The final record, replacing the reserved one. A verified restore stays even when the record cannot be written."""
         record = json.loads(self._record_bytes('restored' if verified else 'not_verified', failure, verified, fetched, checks))
-        _atomic_replace(self.request.record_path, record)
+        try:
+            _atomic_replace(self.request.record_path, record)
+        except OSError:
+            record['record_written'] = False
         return record
 
     def _record_bytes(self, status: str, failure, verified: bool, fetched, checks) -> bytes:
@@ -681,7 +814,6 @@ class _OriginalRestore:
             'operator': self.environ.get('SUDO_USER') or self.environ.get('LOGNAME') or 'unknown',
             'reason': self.request.reason,
             'hostname': self.hostname,
-            'binding_enabled': self.request.binding['enabled'],
             'started_at': self.started_at.isoformat(),
             'finished_at': finished_at.isoformat(),
             'elapsed_seconds': elapsed,
@@ -692,5 +824,6 @@ class _OriginalRestore:
             'failure': failure,
             'rollback_incomplete': self.created.problems,
             'restore_verified': verified,
+            'record_written': True,
         }
         return (json.dumps(payload, indent=2, sort_keys=True) + '\n').encode()

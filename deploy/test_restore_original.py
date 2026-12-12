@@ -12,7 +12,9 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import re
+import signal
 import subprocess
 import sys
 import tarfile
@@ -27,6 +29,7 @@ from deploy.backup import artifact, cli, tenant_restore, verify
 from deploy.backup.cli import EXIT_HELD, EXIT_NOT_VERIFIED, EXIT_OK, EXIT_REFUSED, main
 from deploy.backup.errors import BackupError
 from deploy.backup.lock import ReleaseHold, lock_directory
+from deploy.backup.cli import EXIT_RECORD_UNWRITTEN
 from deploy.backup.tenant_restore import RestoreRequest, load_runtime_config
 
 TENANT = test_backup.TENANT
@@ -50,11 +53,18 @@ class Stack:
 
     def __init__(self, root: Path) -> None:
         self.root = root
-        self.running_serving: list[str] = []
-        self.running_effects: list[str] = []
+        self.containers: list[tuple[str, str, str]] = []  # (name, compose service, state)
         self.database_exists = False
         self.files_exist = False
         self.fail: dict[str, str] = {}
+        self.fail_on_call: dict[str, int] = {}  # stage -> the call number (1 is the first) that fails
+        self.timeout: set[str] = set()
+        self.after: dict[str, object] = {}  # stage -> a callable that runs once the stage has succeeded
+        self.removed: list[str] = []
+        self.counts: dict[str, int] = {}
+        self.stuck_answer = '0\n'
+        self.files_answer: str | None = None
+        self.create_takes_effect = True
         self.attachments = ATTACHMENT + '\n'
         self.calls: list[tuple[str, list[str]]] = []
         self.classification_seen: list[bool] = []
@@ -73,28 +83,35 @@ class Stack:
         if Path(arguments[0]).name == artifact.OPENSSL_BINARY:
             options = {name: value for name, value in kwargs.items() if name != 'check'}
             return subprocess.run(argv, check=False, **options)
-        if arguments[:2] == ['docker', 'ps']:
-            self.calls.append(('effect-check', arguments))
-            return Completed(stdout='\n'.join(self.running_effects))
+        if arguments[:3] == ['docker', 'ps', '-a']:
+            self.calls.append(('container-check', arguments))
+            return Completed(stdout='\n'.join('|'.join(row) for row in self.containers))
         if arguments[:2] == ['docker', 'rm']:
+            self.removed.append(arguments[-1])
             return Completed()
-        if '--status' in arguments:
-            self.calls.append(('serving-check', arguments))
-            return Completed(stdout='\n'.join(self.running_serving))
         stage = self.NAME.search(arguments[arguments.index('--name') + 1]).group(1)
         self.calls.append((stage, arguments))
         self.classification_seen.append(self.classification.exists())
-        if stage in self.fail:
-            return Completed(returncode=1, stderr=self.fail[stage])
-        return Completed(stdout=self.answer(stage, arguments, kwargs))
+        self.counts[stage] = self.counts.get(stage, 0) + 1
+        if stage in self.timeout:
+            self.answer(stage, arguments, kwargs)  # the work happened, the answer never came
+            raise subprocess.TimeoutExpired(arguments, 1)
+        if stage in self.fail or self.fail_on_call.get(stage) == self.counts[stage]:
+            return Completed(returncode=1, stderr=self.fail.get(stage, 'something'))
+        answer = self.answer(stage, arguments, kwargs)
+        if stage in self.after:
+            self.after[stage]()
+        return Completed(stdout=answer)
 
     def answer(self, stage: str, arguments: list[str], kwargs) -> str:
         if stage == 'exists-db':
             return '1\n' if self.database_exists else '0\n'
         if stage == 'exists-files':
+            if self.files_answer is not None:
+                return self.files_answer
             return json.dumps(self.files_exist) + '\n'
         if stage == 'create':
-            self.database_exists = True
+            self.database_exists = self.create_takes_effect
         elif stage == 'drop':
             self.database_exists = False
         elif stage == 'unpack':
@@ -110,7 +127,7 @@ class Stack:
         if sql == verify.SQL_INSTALLED_NAMES:
             return MODULES
         if sql == verify.SQL_STUCK:
-            return '0\n'
+            return self.stuck_answer
         if sql == verify.SQL_ATTACHMENTS:
             return self.attachments
         assert sql == tenant_restore.SQL_ATTACHMENT_ROWS
@@ -145,6 +162,8 @@ class RestoreCase(test_backup.PipelineCase):
         self.record.parent.mkdir()
         self.registry_enabled = True
         self.registry_database = DATABASE
+        self.addCleanup(self.assert_signal_handlers_restored, {number: signal.getsignal(number) for number in (
+            signal.SIGTERM, signal.SIGHUP, signal.SIGINT)})
 
     def environment(self) -> dict[str, str]:
         registry = self.root / 'registry.json'
@@ -177,6 +196,9 @@ class RestoreCase(test_backup.PipelineCase):
         self.assertFalse(self.record.exists())
         self.assertFalse(self.stack.classification.exists())
         self.assertEqual([path.name for path in self.state.iterdir()], [])
+
+    def assert_signal_handlers_restored(self, before) -> None:
+        self.assertEqual({number: signal.getsignal(number) for number in before}, before)
 
     def assert_nothing_left(self) -> None:
         self.assertFalse(self.stack.database_exists)
@@ -220,24 +242,48 @@ class TestPreconditions(RestoreCase):
         self.assertEqual(self.stack.calls, [])
         self.assertFalse(self.record.exists())
 
-    def test_an_enabled_tenant_with_odoo_running_is_refused(self):
-        self.stack.running_serving = ['abc123']
-        code, _stdout, stderr = self.run_main()
-        self.assert_refused_with_nothing_done(code, stderr, message='is enabled and odoo or proxy is running')
-        self.assertNotIn('exists-db', self.stack.stages())
+    def test_an_odoo_or_proxy_container_that_can_run_is_refused_whatever_the_registry_says(self):
+        for service in ('odoo', 'proxy'):
+            for state in ('running', 'restarting', 'paused', 'created'):
+                for enabled in (True, False):
+                    with self.subTest(service=service, state=state, enabled=enabled):
+                        self.registry_enabled = enabled
+                        self.stack.calls.clear()
+                        self.stack.containers = [(f'{PROJECT}-{service}-1', service, state)]
+                        code, _stdout, stderr = self.run_main()
+                        self.assert_refused_with_nothing_done(code, stderr, message='is not stopped')
+                        self.assertNotIn('exists-db', self.stack.stages())
 
-    def test_a_disabled_tenant_is_accepted_with_odoo_running(self):
-        self.registry_enabled = False
-        self.stack.running_serving = ['abc123']
+    def test_stopped_containers_and_other_services_do_not_refuse(self):
+        self.stack.containers = [(f'{PROJECT}-odoo-1', 'odoo', 'exited'), (f'{PROJECT}-proxy-1', 'proxy', 'dead'),
+                                 (f'{PROJECT}-db-1', 'db', 'running'), (f'{PROJECT}-web-1', 'web', 'running')]
         code, _stdout, stderr = self.run_main()
         self.assertEqual((code, stderr), (EXIT_OK, ''))
-        self.assertNotIn('serving-check', self.stack.stages())
 
-    def test_a_running_effect_container_is_refused_even_for_a_disabled_tenant(self):
-        self.registry_enabled = False
-        self.stack.running_effects = [f'{PROJECT}-effect-0a1b2c3d-capture', f'{PROJECT}-odoo-1']
-        code, _stdout, stderr = self.run_main()
-        self.assert_refused_with_nothing_done(code, stderr, message='an effect container of the project is running')
+    def test_an_effect_container_that_can_run_is_refused(self):
+        for state in ('running', 'restarting', 'paused', 'created'):
+            with self.subTest(state=state):
+                self.stack.containers = [(f'{PROJECT}-effect-0a1b2c3d-capture', '', state)]
+                code, _stdout, stderr = self.run_main()
+                self.assert_refused_with_nothing_done(code, stderr, message='an effect container of the project is not stopped')
+
+    def test_odoo_appearing_before_the_database_is_created_ends_the_run_without_creating_it(self):
+        self.stack.after['exists-files'] = lambda: self.stack.containers.append((f'{PROJECT}-odoo-1', 'odoo', 'running'))
+        code, stdout, _stderr = self.run_main()
+        self.assertEqual(code, EXIT_NOT_VERIFIED)
+        self.assertEqual(json.loads(stdout)['failure'], {'stage': 'container-check', 'reason': 'odoo_appeared'})
+        self.assertNotIn('create', self.stack.stages())
+        self.assert_nothing_left()
+
+    def test_odoo_appearing_before_the_classification_is_written_removes_the_restore(self):
+        self.stack.after['unpack'] = lambda: self.stack.containers.append((f'{PROJECT}-odoo-1', 'odoo', 'restarting'))
+        code, stdout, _stderr = self.run_main()
+        self.assertEqual(code, EXIT_NOT_VERIFIED)
+        record = json.loads(stdout)
+        self.assertEqual((record['restore_verified'], record['failure']), (False, {'stage': 'container-check', 'reason': 'odoo_appeared'}))
+        self.assertIn('drop', self.stack.stages())
+        self.assertIn('remove-files', self.stack.stages())
+        self.assert_nothing_left()
 
     def test_an_existing_database_is_refused_and_never_dropped(self):
         self.stack.database_exists = True
@@ -272,7 +318,7 @@ class TestPreconditions(RestoreCase):
         self.registry_database = 'liwan_other'
         code, _stdout, stderr = self.run_main()
         self.assert_refused_with_nothing_done(code, stderr, message='another database than the one the registry binds')
-        self.assertTrue(set(self.stack.stages()) <= {'effect-check', 'exists-db', 'exists-files', 'serving-check'})
+        self.assertTrue(set(self.stack.stages()) <= {'container-check', 'exists-db', 'exists-files'})
         self.assertEqual([path for path in self.state.iterdir()], [])
 
     def test_an_artifact_that_does_not_match_its_pinned_digests_is_refused_before_any_create(self):
@@ -312,8 +358,8 @@ class TestRestore(RestoreCase):
         code, stdout, stderr = self.run_main()
         self.assertEqual((code, stderr), (EXIT_OK, ''))
         self.assertEqual(self.stack.stages(), [
-            'effect-check', 'serving-check', 'exists-db', 'exists-files', 'create', 'restore-db', 'restore-ai', 'unpack',
-            'verify-query', 'verify-query', 'verify-query', 'verify-query', 'check-files',
+            'container-check', 'exists-db', 'exists-files', 'container-check', 'create', 'restore-db', 'restore-ai', 'unpack',
+            'verify-query', 'verify-query', 'verify-query', 'verify-query', 'check-files', 'container-check',
         ])
         self.assertNotIn('drop', self.stack.stages())
         # The classification file is absent through every stage of the run and present at the end.
@@ -331,11 +377,11 @@ class TestRestore(RestoreCase):
         record = json.loads(self.record.read_text(encoding='utf-8'))
         self.assertEqual({key: record[key] for key in (
             'status', 'tenant', 'database', 'operator', 'reason', 'restore_verified', 'bucket_references',
-            'classification_written', 'failure', 'rollback_incomplete', 'binding_enabled',
+            'classification_written', 'failure', 'rollback_incomplete', 'record_written',
         )}, {
             'status': 'restored', 'tenant': TENANT, 'database': DATABASE, 'operator': 'operator-one',
             'reason': 'the host was rebuilt', 'restore_verified': True, 'bucket_references': 0,
-            'classification_written': True, 'failure': None, 'rollback_incomplete': [], 'binding_enabled': True,
+            'classification_written': True, 'failure': None, 'rollback_incomplete': [], 'record_written': True,
         })
         self.assertTrue(record['artifact_key'].startswith(f'{TENANT}/hourly/'))
         self.assertEqual(record['artifact_captured_at'], self.manifest.captured_at.isoformat())
@@ -428,6 +474,179 @@ class TestRestore(RestoreCase):
         self.assert_nothing_left()
 
 
+class TestFaults(RestoreCase):
+    def send(self, signum: int):
+        return lambda: os.kill(os.getpid(), signum)
+
+    def test_a_termination_signal_mid_stage_removes_everything_and_records_the_failure(self):
+        for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            with self.subTest(signal=signum.name):
+                self.stack.database_exists = self.stack.files_exist = False
+                self.stack.removed.clear()
+                self.stack.after.clear()
+                self.record.unlink(missing_ok=True)
+                self.stack.after['restore-db'] = self.send(signum)
+                code, stdout, _stderr = self.run_main()
+                self.assertEqual(code, EXIT_NOT_VERIFIED)
+                record = json.loads(stdout)
+                self.assertEqual((record['status'], record['failure']), ('not_verified', {'stage': 'terminated', 'reason': signum.name}))
+                self.assertEqual(json.loads(self.record.read_text(encoding='utf-8')), record)
+                self.assertTrue(self.stack.removed and self.stack.removed[0].endswith('-restore-db'))
+                self.assertIn('drop', self.stack.stages())
+                self.assert_nothing_left()
+
+    def test_a_second_signal_during_the_clean_up_is_ignored(self):
+        self.stack.after['restore-db'] = self.send(signal.SIGTERM)
+        self.stack.after['drop'] = self.send(signal.SIGTERM)
+        code, stdout, _stderr = self.run_main()
+        self.assertEqual(code, EXIT_NOT_VERIFIED)
+        self.assertEqual(json.loads(stdout)['rollback_incomplete'], [])
+        self.assert_nothing_left()
+
+    def test_a_signal_before_anything_is_created_ends_the_run_cleanly(self):
+        self.stack.after['exists-db'] = self.send(signal.SIGTERM)
+        code, _stdout, stderr = self.run_main()
+        self.assertEqual(code, EXIT_NOT_VERIFIED)
+        self.assertIn('terminated by SIGTERM', stderr)
+        self.assertFalse({'create', 'unpack'} & set(self.stack.stages()))
+        self.assertFalse(self.record.exists())
+        self.assertEqual(list(self.state.iterdir()), [])
+
+    def test_a_stale_work_directory_of_this_database_is_removed_and_another_databases_is_not(self):
+        stale = self.state / f'.restore-original-{DATABASE}-abc123'
+        other = self.state / '.restore-original-liwan_other-abc123'
+        for directory in (stale, other):
+            directory.mkdir(mode=0o700)
+            directory.chmod(0o700)
+            (directory / 'database.dump').write_bytes(b'decrypted customer data')
+        code, _stdout, stderr = self.run_main()
+        self.assertEqual((code, stderr), (EXIT_OK, ''))
+        self.assertFalse(stale.exists())
+        self.assertTrue(other.exists())
+
+    def test_a_work_directory_that_is_not_provably_this_commands_is_refused_and_kept(self):
+        loose = self.state / f'.restore-original-{DATABASE}-loose'
+        loose.mkdir()
+        loose.chmod(0o755)
+        code, _stdout, stderr = self.run_main()
+        self.assertEqual(code, EXIT_REFUSED)
+        self.assertIn(str(loose), stderr)
+        self.assertTrue(loose.exists())
+        loose.rmdir()
+        link = self.state / f'.restore-original-{DATABASE}-link'
+        link.symlink_to(self.root)
+        code, _stdout, stderr = self.run_main()
+        self.assertEqual(code, EXIT_REFUSED)
+        self.assertTrue(link.is_symlink())
+        self.assertNotIn('create', self.stack.stages())
+
+    def test_an_answer_that_is_not_what_the_query_promised_ends_in_exit_3_with_the_record_updated(self):
+        self.stack.stuck_answer = 'not a number\n'
+        code, stdout, _stderr = self.run_main()
+        self.assertEqual(code, EXIT_NOT_VERIFIED)
+        record = json.loads(stdout)
+        self.assertEqual(record['failure'], {'stage': 'verify', 'reason': 'unreadable_answer_ValueError'})
+        self.assertEqual(json.loads(self.record.read_text(encoding='utf-8'))['status'], 'not_verified')
+        self.assert_nothing_left()
+
+    def test_a_filestore_answer_that_is_not_json_is_a_refusal(self):
+        self.stack.files_answer = 'oops'
+        code, _stdout, stderr = self.run_main()
+        self.assert_refused_with_nothing_done(code, stderr, message='could not be inspected')
+
+    def test_a_fetch_that_runs_out_of_disk_is_a_refusal_not_a_traceback(self):
+        with mock.patch.object(tenant_restore, 'fetch_artifact', side_effect=OSError(28, 'No space left on device')):
+            code, _stdout, stderr = self.run_main()
+        self.assert_refused_with_nothing_done(code, stderr, message='No space left on device')
+
+    def test_a_create_that_times_out_after_creating_the_database_is_dropped(self):
+        self.stack.timeout = {'create'}
+        code, stdout, _stderr = self.run_main()
+        self.assertEqual(code, EXIT_NOT_VERIFIED)
+        record = json.loads(stdout)
+        self.assertEqual(record['failure'], {'stage': 'create', 'reason': 'timeout'})
+        self.assertEqual(record['rollback_incomplete'], [])
+        self.assertIn('drop', self.stack.stages())
+        self.assertTrue(self.stack.removed[0].endswith('-create'))
+        self.assert_nothing_left()
+
+    def test_a_create_that_times_out_without_creating_anything_drops_nothing(self):
+        self.stack.timeout = {'create'}
+        self.stack.create_takes_effect = False
+        code, stdout, _stderr = self.run_main()
+        self.assertEqual(code, EXIT_NOT_VERIFIED)
+        self.assertEqual(json.loads(stdout)['rollback_incomplete'], [])
+        self.assertNotIn('drop', self.stack.stages())
+
+    def test_a_create_that_times_out_and_cannot_be_looked_up_is_an_unconfirmed_rollback(self):
+        self.stack.timeout = {'create'}
+        self.stack.fail_on_call = {'exists-db': 2}
+        code, stdout, _stderr = self.run_main()
+        self.assertEqual(code, EXIT_NOT_VERIFIED)
+        self.assertEqual(json.loads(stdout)['rollback_incomplete'], ['database_unconfirmed'])
+        self.assertNotIn('drop', self.stack.stages())
+
+    def test_a_verified_restore_whose_record_cannot_be_written_exits_4_and_prints_the_record(self):
+        with mock.patch.object(tenant_restore, '_atomic_replace', side_effect=OSError(28, 'No space left on device')):
+            code, stdout, stderr = self.run_main()
+        self.assertEqual(code, EXIT_RECORD_UNWRITTEN)
+        record = json.loads(stdout)
+        self.assertEqual((record['restore_verified'], record['record_written'], record['status']), (True, False, 'restored'))
+        self.assertIn('could not be written', stderr)
+        self.assertTrue(self.stack.database_exists and self.stack.files_exist)
+        self.assertTrue(self.stack.classification.exists())
+        self.assertEqual(json.loads(self.record.read_text(encoding='utf-8'))['status'], 'started')
+
+    def test_a_restore_that_does_not_verify_and_cannot_write_its_record_still_exits_3(self):
+        self.stack.fail['restore-db'] = 'boom'
+        with mock.patch.object(tenant_restore, '_atomic_replace', side_effect=OSError(28, 'No space left on device')):
+            code, stdout, _stderr = self.run_main()
+        self.assertEqual((code, json.loads(stdout)['record_written']), (EXIT_NOT_VERIFIED, False))
+        self.assert_nothing_left()
+
+
+class TestPrecedence(RestoreCase):
+    """When several refusals hold at once, the documented order decides which one the operator sees."""
+
+    def test_the_documented_order(self):
+        hold = ReleaseHold(lock_directory())
+        self.stack.containers = [(f'{PROJECT}-odoo-1', 'odoo', 'running')]
+        self.stack.database_exists = self.stack.files_exist = True
+        self.stack.classification.parent.mkdir()
+        self.stack.classification.write_text('{}', encoding='utf-8')
+        self.assertEqual(hold.acquire([DATABASE], wait_seconds=0), [])
+        self.addCleanup(hold.release)
+        # 3 comes before 4: a held database is reported as held, whatever else is wrong.
+        self.assertEqual(self.run_main()[0], EXIT_HELD)
+        hold.release()
+        expected = (
+            ('is not stopped', lambda: self.stack.containers.clear()),                      # 4
+            ('already exists', lambda: setattr(self.stack, 'database_exists', False)),      # 5, database before files
+            ('filestore', lambda: setattr(self.stack, 'files_exist', False)),
+            ('is not the classification', lambda: self.stack.classification.write_bytes(
+                tenant_restore.classification_bytes(DATABASE))),                            # 6
+        )
+        for message, fix in expected:
+            code, _stdout, stderr = self.run_main()
+            self.assertEqual(code, EXIT_REFUSED, stderr)
+            self.assertIn(message, stderr)
+            fix()
+        self.assertEqual(self.run_main()[0], EXIT_OK)
+
+    def test_the_manifest_tenant_comes_before_the_hold_and_the_binding_comes_first(self):
+        key = artifact.artifact_prefix(TENANT, 'hourly', self.manifest.captured_at) + artifact.MANIFEST_NAME
+        self.store.delete(key)
+        self.store.put(key, replace(self.manifest, tenant='other').to_json(self.keyring).encode('utf-8'))
+        hold = ReleaseHold(lock_directory())
+        self.assertEqual(hold.acquire([DATABASE], wait_seconds=0), [])
+        self.addCleanup(hold.release)
+        code, _stdout, stderr = self.run_main()
+        self.assertEqual(code, EXIT_REFUSED)
+        self.assertIn('does not name the tenant asked for', stderr)
+        code, _stdout, stderr = self.run_main(tenant='gone')
+        self.assertIn('retired', stderr)
+
+
 def _fault_test(stage: str):
     def test(self):
         self.stack.fail[stage] = 'ai_password_missing' if stage == 'restore-ai' else 'something'
@@ -496,7 +715,7 @@ class TestPieces(unittest.TestCase):
     def test_the_reason_is_one_short_printable_line(self):
         with tempfile.TemporaryDirectory() as raw:
             runtime = tenant_restore.RuntimeConfig(PROJECT, Path(raw), Path(raw), Path(raw))
-            binding = {'database': 'liwan_a', 'filestore': 'liwan_a', 'enabled': False, 'retired': False}
+            binding = {'database': 'liwan_a', 'filestore': 'liwan_a', 'retired': False}
             for reason in ('', 'two\nlines', 'x' * 501):
                 with self.subTest(reason=reason), self.assertRaises(BackupError):
                     RestoreRequest(TENANT, binding, runtime, Path(raw) / 'record.json', reason)
@@ -504,7 +723,7 @@ class TestPieces(unittest.TestCase):
     def test_a_database_name_that_is_not_a_plain_identifier_is_refused_as_a_binding(self):
         with tempfile.TemporaryDirectory() as raw:
             runtime = tenant_restore.RuntimeConfig(PROJECT, Path(raw), Path(raw), Path(raw))
-            binding = {'database': 'Liwan-A', 'filestore': 'Liwan-A', 'enabled': False, 'retired': False}
+            binding = {'database': 'Liwan-A', 'filestore': 'Liwan-A', 'retired': False}
             request = RestoreRequest(TENANT, binding, runtime, Path(raw) / 'record.json', 'because')
             with self.assertRaises(BackupError):
                 _ = request.database
