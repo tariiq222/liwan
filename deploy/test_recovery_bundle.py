@@ -1785,6 +1785,91 @@ class TestRestoreKeys(BundleCase):
         self.name_ring(self.tenant_backup_env, other, 'k1')
         self.assert_refused("LIWAN_BACKUP_KEY_ID in the backup key environment tenant-backup.env is 'k1'")
 
+    # --- the env file rewrite -----------------------------------------------------------------------------
+
+    def test_a_crlf_file_stays_crlf_including_the_lines_appended(self):
+        self.rebuilt()
+        self.shared_env.write_bytes(self.shared_env.read_text().replace('\n', '\r\n').encode())
+        self.restored()
+        raw = self.shared_env.read_bytes()
+        self.assertNotIn(b'\n', raw.replace(b'\r\n', b''))
+        self.assertIn(b'AI_KEY_ENCRYPTION_KEYS=' + SECRETS['AI_KEY_ENCRYPTION_KEYS'].encode() + b'\r\n', raw)
+        self.assertEqual(common.parse_env_text(raw.decode())['LIWAN_SECRET_KEYS'], SECRETS['LIWAN_SECRET_KEYS'])
+
+    def test_a_file_without_a_final_newline_gets_its_appended_lines_on_their_own_lines(self):
+        self.rebuilt()
+        self.shared_env.write_text(self.shared_env.read_text().rstrip('\n'))
+        self.restored()
+        lines = self.shared_env.read_text().splitlines()
+        self.assertIn('OTHER_SETTING=keep me', lines)
+        self.assertIn(f'AI_KEY_ENCRYPTION_KEYS={SECRETS["AI_KEY_ENCRYPTION_KEYS"]}', lines)
+
+    def test_a_variable_on_the_last_line_without_a_newline_is_replaced_in_place(self):
+        self.rebuilt()
+        kept = [line for line in self.shared_env.read_text().splitlines() if not line.startswith('AI_TOKEN_KEY=')]
+        self.shared_env.write_text('\n'.join([*kept, 'AI_TOKEN_KEY=']))
+        self.restored()
+        self.assertEqual(self.shared_env.read_text().splitlines().count(f'AI_TOKEN_KEY={SECRETS["AI_TOKEN_KEY"]}'), 1)
+        self.assertEqual(common.parse_env_text(self.shared_env.read_text())['AI_TOKEN_KEY'], SECRETS['AI_TOKEN_KEY'])
+
+    def test_a_commented_out_assignment_is_left_alone_and_the_real_line_is_appended(self):
+        self.exported()
+        self.write_env_files(control={'PAYMENT_TOKEN_KEYS': None, 'PAYMENT_TOKEN_KEY_ID': None})
+        with self.control_env.open('a', encoding='utf-8') as handle:
+            handle.write('#PAYMENT_TOKEN_KEYS=p0:commented-out\n  # PAYMENT_TOKEN_KEY_ID=p0\n')
+        self.restored()
+        lines = self.control_env.read_text().splitlines()
+        self.assertIn('#PAYMENT_TOKEN_KEYS=p0:commented-out', lines)
+        self.assertIn('  # PAYMENT_TOKEN_KEY_ID=p0', lines)
+        self.assertIn(f'PAYMENT_TOKEN_KEYS={SECRETS["PAYMENT_TOKEN_KEYS"]}', lines)
+
+    def test_an_export_prefix_on_a_managed_variable_is_refused_by_name(self):
+        self.rebuilt()
+        with self.shared_env.open('a', encoding='utf-8') as handle:
+            handle.write('export AI_TOKEN_KEY=\n')
+        self.assert_refused('AI_TOKEN_KEY is assigned with an export prefix')
+        self.private_file(self.shared_env, self.shared_env.read_text().replace('export AI_TOKEN_KEY=\n', 'export OTHER=1\n'))
+        self.restored()
+        self.assertIn('export OTHER=1', self.shared_env.read_text().splitlines())
+
+    def test_a_value_with_any_character_outside_the_safe_set_is_refused_by_name(self):
+        self.exported()
+        self.output.unlink()
+        for character in ' "\'$#\\;&|<>()`!*%@^{}[]?\u00e9\t':
+            with self.subTest(character=character):
+                self.write_env_files(shared={'AI_TOKEN_KEY': f'token{character}0123456789abcdef0123456789'})
+                self.exported()
+                self.write_env_files(shared={'AI_TOKEN_KEY': ''})
+                self.assert_refused('AI_TOKEN_KEY holds a character restore-keys does not write')
+                self.output.unlink()
+
+    # --- reading what a less privileged account can swap ---------------------------------------------------
+
+    def test_a_link_or_a_fifo_in_place_of_a_file_is_refused_at_once(self):
+        target = self.root / 'host' / 'target'
+        target.write_text('x')
+        link, fifo = self.root / 'host' / 'link', self.root / 'host' / 'fifo'
+        link.symlink_to(target)
+        os.mkfifo(fifo)
+        for path in (link, fifo):
+            with self.subTest(path=path.name), self.assertRaisesRegex(
+                recovery_bundle.BackupError, 'must be a regular file that is not a link',
+            ):
+                recovery_bundle._read_file_and_info(path, 'the file', 100)
+
+    def test_a_file_that_grows_past_the_limit_while_it_is_read_is_refused(self):
+        big = self.root / 'host' / 'big'
+        big.write_bytes(b'x' * 101)
+        with self.assertRaisesRegex(recovery_bundle.BackupError, 'larger than 100 bytes'):
+            recovery_bundle._read_file_and_info(big, 'the file', 100)
+
+    def test_the_commit_does_not_open_a_staged_file_again_by_path(self):
+        self.rebuilt()
+        with mock.patch.object(common, 'sync_path', side_effect=AssertionError('reopened by path')), \
+                mock.patch.object(common, 'replace_synced', side_effect=AssertionError('reopened by path')):
+            self.restored()
+        self.assertEqual(self.host_collected()['items'], self.original['items'])
+
     # --- a failure part way, a signal, a result that does not read back --------------------------------------
 
     def test_a_failure_while_staging_leaves_every_file_as_it_was_at_each_step(self):
@@ -1830,6 +1915,77 @@ class TestRestoreKeys(BundleCase):
             self.reset_trees(saved)
             renames += 1
         self.assertEqual(renames, 9)
+
+    @contextlib.contextmanager
+    def failing_nth(self, owner: object, name: str, n: int):
+        """Make the n-th call (from 0) of ``owner.name`` raise; the write of the passphrase pipe is not counted."""
+        real, calls = getattr(owner, name), []
+
+        def wrapper(*args, **kwargs):
+            if args[1:2] != ((PASSPHRASE + '\n').encode(),):
+                if len(calls) == n:
+                    raise OSError(5, 'injected fault')
+                calls.append(args)
+            return real(*args, **kwargs)
+
+        with mock.patch.object(owner, name, wrapper):
+            yield
+
+    def sweep_faults(self, owner: object, name: str) -> int:
+        """Fail ``owner.name`` at each of its calls in turn: every file ends wholly old or wholly new, none is staged."""
+        self.rebuilt()
+        saved = self.save_trees()
+        before = self.tree_state()
+        self.restored()
+        final = self.tree_state()
+        self.reset_trees(saved)
+        failures = 0
+        while True:
+            with self.failing_nth(owner, name, failures):
+                code, out, _ = self.restore()
+            if code == 0:
+                return failures
+            self.assertEqual((code, out), (2, ''))
+            self.assertEqual(self.staged_leftovers(), [])
+            for path, state in self.tree_state().items():
+                self.assertIn(state[:2], (before.get(path, ())[:2], final.get(path, ())[:2]), f'{name} #{failures}')
+            self.restored()
+            self.assertEqual(self.host_collected()['items'], self.original['items'])
+            self.reset_trees(saved)
+            failures += 1
+
+    def test_a_failure_of_mkstemp_leaves_each_file_old_or_new(self):
+        self.assertGreaterEqual(self.sweep_faults(tempfile, 'mkstemp'), 9)
+
+    def test_a_failure_of_write_leaves_each_file_old_or_new(self):
+        self.assertGreaterEqual(self.sweep_faults(os, 'write'), 9)
+
+    def test_a_failure_of_fchmod_leaves_each_file_old_or_new(self):
+        self.assertGreaterEqual(self.sweep_faults(os, 'fchmod'), 9)
+
+    def test_a_failure_of_fsync_of_a_file_or_a_directory_leaves_each_file_old_or_new(self):
+        self.assertGreaterEqual(self.sweep_faults(os, 'fsync'), 18)
+
+    def test_a_termination_signal_while_a_file_is_being_staged_is_held_until_the_end(self):
+        self.rebuilt()
+        real_mkstemp, sent = tempfile.mkstemp, []
+
+        def mkstemp(*args, **kwargs):
+            created = real_mkstemp(*args, **kwargs)
+            if not sent:
+                sent.append(created[1])
+                os.kill(os.getpid(), signal.SIGTERM)  # lands between the creation and the caller's bookkeeping
+            return created
+
+        with mock.patch('tempfile.mkstemp', mkstemp):
+            code, _, err = self.restore()
+        self.assertEqual((code, err), (2, 'recovery_bundle: interrupted by SIGTERM\n'))
+        self.assertEqual(self.host_collected()['items'], self.original['items'])
+        self.assertEqual(self.staged_leftovers(), [])
+        self.assertTrue(sent)
+        restored_again = self.restore()
+        self.assertEqual(restored_again[0], 0)
+        self.assertEqual(restored_again[1].splitlines()[-1], 'recovery_bundle: restore-keys: 0 written, 0 replaced, 16 unchanged')
 
     def test_a_termination_signal_during_the_renames_is_held_until_they_are_done(self):
         self.rebuilt()

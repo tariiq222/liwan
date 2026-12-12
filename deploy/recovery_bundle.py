@@ -56,6 +56,7 @@ import argparse
 import base64
 import binascii
 import contextlib
+import errno
 import getpass
 import hashlib
 import hmac
@@ -79,6 +80,7 @@ from deploy.backup.cli import EXIT_OK, EXIT_REFUSED
 from deploy.backup.capture import CONTROL_PLANE_SOURCE
 from deploy.backup.errors import BackupError, require
 from deploy.backup.keyring import (
+    ALLOWED_KEY_FILE_MODES,
     KEY_ID_ENVIRONMENT_VARIABLE,
     KEYRING_DIRECTORY_MODE,
     KEYRING_ENVIRONMENT_VARIABLE,
@@ -170,6 +172,7 @@ INTERRUPTING_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 TENANT_SOURCE = 'tenant'
 # What ``restore-keys`` writes into an env file without quoting: the characters a key ring, a key id and a token carry.
 ENV_VALUE_CHARACTERS = re.compile(r'[A-Za-z0-9_:,.=+/~-]+')
+EXPORT_ASSIGNMENT = re.compile(r'\s*export\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*=')
 STAGED_FILE_PREFIX = '.restore-keys-'
 BACKUP_KEY_FILE_MODE = 0o600
 WRITTEN, REPLACED, UNCHANGED = 'written', 'replaced', 'unchanged'
@@ -325,31 +328,65 @@ class _UninterruptedTemporaryDirectory(tempfile.TemporaryDirectory):
         super()._cleanup(*args, **kwargs)
 
 
-def _commit_staged(staged: Sequence[tuple[Path, Path, Path | None]]) -> None:
-    """Move each staged file onto its target, one rename each; the file at ``unlink_first`` goes before its rename.
+def _sync_directory(path: Path) -> None:
+    """Flush a directory's entries to disk; opened as a directory and never through a link."""
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
-    A signal is held while this runs (``_DEFERRING_CODES``), so each target is wholly old or wholly new when the
-    command stops, and a second run finishes what a crash left.
+
+def _stage(change: _Change, ownership: HostOwnership) -> Path:
+    """The new content in a file beside its target, with its final owner and mode, flushed to disk; the target is untouched.
+
+    The file is created owner-only; its mode becomes the final one only after the owner is set. It is written and
+    flushed through the one descriptor, so nothing opens it again by path.
     """
-    for temporary, target, unlink_first in staged:
-        if unlink_first is not None:
-            unlink_first.unlink(missing_ok=True)
-            common.sync_path(target.parent)
-        common.replace_synced(temporary, target)
-
-
-def _remove_staged(staged: Sequence[tuple[Path, Path, Path | None]]) -> None:
-    """Remove every staged file that was not renamed; held against signals like the commit, so none is left behind."""
-    for temporary, _, _ in staged:
+    descriptor, name = tempfile.mkstemp(dir=change.path.parent, prefix=STAGED_FILE_PREFIX)
+    temporary = Path(name)
+    try:
+        remaining = memoryview(change.data)
+        while remaining:
+            remaining = remaining[os.write(descriptor, remaining):]
+        ownership.fchown(descriptor, change.uid, change.gid)
+        os.fchmod(descriptor, change.mode)
+        os.fsync(descriptor)
+    except BaseException:
         temporary.unlink(missing_ok=True)
+        raise
+    finally:
+        os.close(descriptor)
+    return temporary
+
+
+def _apply(changes: Sequence[_Change], ownership: HostOwnership) -> None:
+    """Stage every change, then commit with one rename each. A failure removes what was staged and rolls nothing back.
+
+    Termination signals are held for all of it (``_DEFERRING_CODES``), staging and cleanup included, so no staged file
+    is left behind by a signal and each target is wholly old or wholly new when the command stops. A second run finishes
+    what a failure left.
+    """
+    staged: list[tuple[Path, _Change]] = []
+    try:
+        for change in changes:
+            staged.append((_stage(change, ownership), change))
+        for temporary, change in staged:
+            if change.unlink_first is not None:
+                change.unlink_first.unlink(missing_ok=True)
+                _sync_directory(change.path.parent)
+            os.replace(temporary, change.path)
+            _sync_directory(change.path.parent)
+    finally:
+        for temporary, _ in staged:
+            temporary.unlink(missing_ok=True)
 
 
 _DEFERRING_CODES = frozenset({
     _signals_raise.__wrapped__.__code__,
     _UninterruptedTemporaryDirectory.__exit__.__code__,
     _UninterruptedTemporaryDirectory._cleanup.__func__.__code__,
-    _commit_staged.__code__,
-    _remove_staged.__code__,
+    _apply.__code__,
 })
 
 
@@ -408,36 +445,62 @@ def unseal(bundle: bytes, passphrase: bytes, *, runner: Callable[..., object] = 
 # --- collecting the recovery set ------------------------------------------------------------------------
 
 
-def _read_regular_file(path: Path, what: str, limit: int) -> bytes:
-    """The bytes of a regular file that is not a symlink, never larger than ``limit``."""
+def _read_file_and_info(path: Path, what: str, limit: int) -> tuple[bytes, os.stat_result]:
+    """The bytes of a regular file that is not a link, never larger than ``limit``, and its ``stat``, from one descriptor.
+
+    The file is opened without following a link and without blocking, and judged by ``fstat`` on that descriptor: a
+    link or a FIFO swapped into a directory that a less privileged account owns is refused, and cannot hold the command.
+    """
+    not_regular = f'{what} must be a regular file that is not a link: {path}'
     try:
-        info = path.lstat()
-        require(stat.S_ISREG(info.st_mode), f'{what} must be a regular file that is not a link: {path}')
-        require(info.st_size <= limit, f'{what} is larger than {limit} bytes: {path}')
-        return path.read_bytes()
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as error:
+        require(error.errno != errno.ELOOP, not_regular)
+        raise BackupError(f'{what} cannot be read: {path} ({error.strerror})') from error
+    try:
+        with os.fdopen(descriptor, 'rb') as handle:
+            info = os.fstat(handle.fileno())
+            require(stat.S_ISREG(info.st_mode), not_regular)
+            require(info.st_size <= limit, f'{what} is larger than {limit} bytes: {path}')
+            data = handle.read(limit + 1)
     except OSError as error:
         raise BackupError(f'{what} cannot be read: {path} ({error.strerror})') from error
+    require(len(data) <= limit, f'{what} is larger than {limit} bytes: {path}')
+    return data, info
 
 
-def _read_env(path: Path, what: str) -> dict[str, str]:
+def _read_regular_file(path: Path, what: str, limit: int) -> bytes:
+    return _read_file_and_info(path, what, limit)[0]
+
+
+def _read_text_and_info(path: Path, what: str) -> tuple[str, os.stat_result]:
+    data, info = _read_file_and_info(path, what, MAX_SECRET_FILE_BYTES)
     try:
-        return common.parse_env_text(_read_regular_file(path, what, MAX_SECRET_FILE_BYTES).decode('utf-8'))
+        return data.decode('utf-8'), info
     except UnicodeDecodeError as error:
         raise BackupError(f'{what} is not UTF-8 text: {path}') from error
 
 
 def _read_text_file(path: Path, what: str) -> str:
-    try:
-        return _read_regular_file(path, what, MAX_SECRET_FILE_BYTES).decode('utf-8')
-    except UnicodeDecodeError as error:
-        raise BackupError(f'{what} is not UTF-8 text: {path}') from error
+    return _read_text_and_info(path, what)[0]
+
+
+def _read_env(path: Path, what: str) -> dict[str, str]:
+    return common.parse_env_text(_read_text_file(path, what))
+
+
+def _is_real(value: str | None) -> bool:
+    """Whether a value is set, not blank and not a template placeholder."""
+    return value is not None and bool(value.strip()) and not any(marker in value for marker in PLACEHOLDER_MARKERS)
 
 
 def _require_real(name: str, value: str | None) -> str:
     """The value, unless it is absent, blank or a template placeholder. Only the name is ever reported."""
-    require(value is not None and bool(value.strip()), f'{name} is missing or empty')
+    require(
+        _is_real(value),
+        f'{name} is missing or empty' if value is None or not value.strip() else f'{name} is still a placeholder',
+    )
     assert value is not None
-    require(not any(marker in value for marker in PLACEHOLDER_MARKERS), f'{name} is still a placeholder')
     return value
 
 
@@ -923,11 +986,6 @@ class _Change:
     unlink_first: Path | None = None
 
 
-def _is_real(value: str | None) -> bool:
-    """Whether a value is set and not a template placeholder (the test of ``_require_real``, without the refusal)."""
-    return value is not None and bool(value.strip()) and not any(marker in value for marker in PLACEHOLDER_MARKERS)
-
-
 def _plain(path: Path, what: str, is_kind: Callable[[int], bool]) -> os.stat_result | None:
     """The ``lstat`` of ``path``: None when it is absent, a refusal when it is a link or not the kind named."""
     try:
@@ -952,6 +1010,20 @@ def _line_ending(line: str) -> str:
     return line[len(line.splitlines()[0]):]
 
 
+def _file_line_ending(lines: Sequence[str]) -> str:
+    """The line ending a file uses (its first one), so a line appended to a CRLF file is CRLF too."""
+    return next((ending for ending in map(_line_ending, lines) if ending), '\n')
+
+
+def _refuse_export_prefix(lines: Sequence[str], names: Sequence[str], where: Path) -> None:
+    """Refuse a file that assigns one of ``names`` as ``export NAME=value``: ``parse_env_text`` and the release tools of
+    this repository do not read that line, so a rewrite would leave two assignments of one variable."""
+    for line in lines:
+        match = EXPORT_ASSIGNMENT.match(line)
+        if match and match['name'] in names:
+            raise BackupError(f'{match["name"]} is assigned with an export prefix in {where}; remove the prefix first')
+
+
 def _assignment_lines(lines: Sequence[str], name: str) -> list[int]:
     """The indexes of the lines that assign ``name``, read as ``common.parse_env_text`` reads them."""
     found = []
@@ -973,9 +1045,10 @@ def _rewrite_env_text(text: str, wanted: Mapping[str, str], where: Path) -> str:
         if found:
             lines[found[0]] = f'{name}={value}{_line_ending(lines[found[0]])}'
         else:
+            ending = _file_line_ending(lines)
             if lines and not _line_ending(lines[-1]):
-                lines[-1] += '\n'
-            lines.append(f'{name}={value}\n')
+                lines[-1] += ending
+            lines.append(f'{name}={value}{ending}')
     rewritten = ''.join(lines)
     parsed = common.parse_env_text(rewritten)
     for name, value in wanted.items():
@@ -991,8 +1064,10 @@ def _plan_env_file(
     A ring that is absent, empty or a placeholder is written with its id. A real one must equal the bundle's, with its
     id: an operator's ring is never replaced.
     """
-    text = _read_text_file(path, what)
-    info = path.lstat()
+    text, info = _read_text_and_info(path, what)
+    _refuse_export_prefix(
+        text.splitlines(), [each for name, id_name in names for each in (name, id_name) if each is not None], path,
+    )
     host = common.parse_env_text(text)
     wanted: dict[str, str] = {}
     report: list[_Item] = []
@@ -1030,7 +1105,7 @@ def _plan_secret_file(
         assert created_as is not None
         mode, uid, gid = created_as
         return _Item(WRITTEN, name, path), _Change(path, data, mode, uid, gid)
-    current = _read_text_file(path, what)
+    current, info = _read_text_and_info(path, what)
     if (current if exact else current.strip()) == value:
         return _Item(UNCHANGED, name, path), None
     return _Item(REPLACED, name, path), _Change(path, data, stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid)
@@ -1083,8 +1158,11 @@ def _plan_backup_keys(
                 report.append(_Item(WRITTEN, item_name, path))
                 changes.append(_Change(path, key + b'\n', BACKUP_KEY_FILE_MODE, info.st_uid, info.st_gid))
                 continue
-            require(read_passphrase(path) == key,
+            held, key_info = _read_file_and_info(path, f'backup key {key_id!r}', MAX_SECRET_FILE_BYTES)
+            require(held.removesuffix(b'\n') == key,
                     f'backup key {key_id!r} in {directory} differs from the bundle; restore-keys never replaces a key')
+            require(stat.S_IMODE(key_info.st_mode) in ALLOWED_KEY_FILE_MODES,
+                    f'the key file of backup key {key_id!r} must have mode 0600 or 0400')
             report.append(_Item(UNCHANGED, item_name, path))
     return report, changes
 
@@ -1164,37 +1242,6 @@ def _plan_restore(
         _plain_directory(path.parent, f'the directory of {path.name}')
     require(len({change.path for change in changes}) == len(changes), 'two items of the bundle would be written to one file')
     return report, changes
-
-
-def _stage(change: _Change, ownership: HostOwnership) -> Path:
-    """The new content in a file beside its target, with its final owner and mode, flushed to disk; the target is untouched.
-
-    The file is created owner-only; its mode becomes the final one only after the owner is set.
-    """
-    descriptor, name = tempfile.mkstemp(dir=change.path.parent, prefix=STAGED_FILE_PREFIX)
-    temporary = Path(name)
-    try:
-        with os.fdopen(descriptor, 'wb') as handle:
-            handle.write(change.data)
-            handle.flush()
-            ownership.fchown(handle.fileno(), change.uid, change.gid)
-            os.fchmod(handle.fileno(), change.mode)
-            os.fsync(handle.fileno())
-    except BaseException:
-        temporary.unlink(missing_ok=True)
-        raise
-    return temporary
-
-
-def _apply(changes: Sequence[_Change], ownership: HostOwnership) -> None:
-    """Stage every change, then commit with one rename each. A failure removes what was staged and rolls nothing back."""
-    staged: list[tuple[Path, Path, Path | None]] = []
-    try:
-        for change in changes:
-            staged.append((_stage(change, ownership), change.path, change.unlink_first))
-        _commit_staged(staged)
-    finally:
-        _remove_staged(staged)
 
 
 def _require_read_back(
