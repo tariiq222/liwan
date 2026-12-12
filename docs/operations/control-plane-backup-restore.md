@@ -91,13 +91,17 @@ PYTHONPATH=. python3 -B deploy/control-plane/restore_control_plane.py restore \
   --expect-migration "$EXPECTED_MIGRATION"
 ```
 
-To restore into the empty `liwan_control` of a rebuilt host, stop the control plane services first, then add `--replace-empty` and use `--target-db liwan_control`. Only with that flag, a target that exists is checked and, when empty, dropped with a plain `DROP DATABASE` before the normal restore. Empty means all of these hold in the target itself:
+To restore into the empty `liwan_control` of a rebuilt host, stop the control plane services first, then add `--replace-empty` and use `--target-db liwan_control`. Only with that flag, a target that exists is renamed to a temporary name (`liwan_control_replace_<12 hex>`), checked and, when empty, dropped with a plain `DROP DATABASE` before the normal restore. The rename fails while any other session is connected, and nothing can connect to the old name after it, so no session can write between the check and the drop. Empty means none of these exists in the target itself:
 
-- no relation outside the system schemas: tables, views, sequences, materialized views, foreign tables, indexes and composite types;
-- no user schema other than `public`;
-- no other session connected to it.
+- a relation outside the system schemas: tables, views, sequences, materialized views, foreign tables, indexes and composite types;
+- a user schema other than `public`;
+- a function, or a user-defined type (the row and array types of relations are not counted twice);
+- an extension other than `plpgsql`, or a large object;
+- another session connected to it.
 
-Roles and grants that `ensure-roles.sh` set up do not count. If any of the three fails, or the check cannot be read, the restore exits 2 naming the database and what it found, and nothing is dropped. A session that connects after the check makes the drop fail (it is never forced), and the restore stops before it creates anything. The dropped database is recreated like any restore target: owner `liwan_control_owner`, no PUBLIC access, and `CONNECT` for the owner, app and health roles after verification. `control-plane-restore.json` names it in `target_db` and records `replaced_empty_database`; a later step can gate on `restore_verified` together with `target_db` equal to `liwan_control`. Without the flag an existing target is refused as before.
+Roles and grants that `ensure-roles.sh` set up do not count. If the rename fails, any of these exists, or the check cannot be read, the restore exits 2 naming the database and what it found, and nothing is dropped; after a failed check or a failed drop the database is renamed back to its original name. If that rename back also fails, the error gives the temporary name so the operator can find the database and rename it. The dropped database is recreated like any restore target: owner `liwan_control_owner`, no PUBLIC access, and `CONNECT` for the owner, app and health roles after verification. `control-plane-restore.json` names it in `target_db` and records `replaced_empty_database`; a later step can gate on `restore_verified` together with `target_db` equal to `liwan_control`. Without the flag an existing target is refused as before.
+
+Every restore removes the decrypted artifact (`<scratch-root>/fetched/`, which holds the plaintext dump) when it ends, whether it was verified, not verified or refused, and on SIGINT or SIGTERM. Only `control-plane-restore.json` stays in the scratch root. SIGKILL or a power loss cannot be caught and leaves `fetched/` behind: delete it by hand.
 
 The restore requires the bootstrap superuser and refuses missing or unsafe control roles before creating a database. It creates the target from `template0` with `OWNER liwan_control_owner` and with connections disabled. It removes PUBLIC database access and the owner's `CONNECT` before allowing superuser connections. It restores objects as `liwan_control_owner` and replays archived object ACLs in the same transaction as the data, without re-running the runtime grants migration.
 

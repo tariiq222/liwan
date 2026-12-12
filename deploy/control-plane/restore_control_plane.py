@@ -7,7 +7,8 @@ artifact is authenticated, decrypted and extracted by
 :func:`deploy.backup.recover.fetch_artifact`, restored with ``pg_restore`` into a
 database this run creates (an existing database is refused, never overwritten), then
 read back (``--replace-empty`` is the one exception: a target that exists and is proven empty, such as the
-empty ``liwan_control`` Compose creates with the volume of a new host, is dropped first):
+empty ``liwan_control`` Compose creates with the volume of a new host, is set aside, checked and dropped first).
+The decrypted artifact is removed when the run ends, on every exit path; only the record stays in the scratch root:
 
 * row counts of the key tables (customers, subscriptions, orders, invoices, payment
   attempts and events, credit and debit notes, the outbox, the audit log, the tenant
@@ -40,10 +41,13 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import uuid
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -68,9 +72,11 @@ from deploy.backup.manifest import as_utc
 from deploy.backup.store import build_store
 
 if TYPE_CHECKING:
+    from datetime import datetime
     from collections.abc import Callable, Mapping, Sequence
 
 RECORD_NAME = 'control-plane-restore.json'
+FETCHED_DIRECTORY = 'fetched'  # the decrypted artifact; removed when the run ends
 OWNER_ROLE = 'liwan_control_owner'
 APP_ROLE = 'liwan_control_app'
 HEALTH_ROLE = 'liwan_control_health'
@@ -203,15 +209,26 @@ PRIVILEGE_PARITY_SQL = f"""
     'unexpected', COALESCE((SELECT json_agg(d) FROM (TABLE actual_acl EXCEPT TABLE allowed_acl) d), '[]'::json),
     'missing', COALESCE((SELECT json_agg(d) FROM (TABLE required_acl EXCEPT TABLE actual_acl) d), '[]'::json))
 """
-# The target counts as empty when it holds no relation outside the system schemas (tables, views, sequences,
-# materialized views, foreign tables, indexes and composite types are all pg_class rows), no user schema besides
-# `public`, and no session besides the one asking. `pg_` is a reserved schema prefix (pg_catalog, pg_toast*,
-# pg_temp_*), so no user schema can hide behind it. Roles and grants are not relations and do not count.
-EMPTINESS_SQL = """SELECT json_build_object(
+# The target counts as empty when it holds none of: a relation outside the system schemas (tables, views, sequences,
+# materialized views, foreign tables, indexes and composite types are all pg_class rows), a user schema besides `public`,
+# a function, a user-defined type (the row and array types of relations are not counted twice), an extension besides
+# `plpgsql`, a large object, or a session besides the one asking. `pg_` is a reserved schema prefix (pg_catalog,
+# pg_toast*, pg_temp_*), so no user schema can hide behind it. Roles and grants are not objects of the database and do not count.
+_USER_NAMESPACE = "n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\\_%'"
+EMPTINESS_COUNTS = ('relations', 'schemas', 'functions', 'types', 'extensions', 'large_objects', 'sessions')
+EMPTINESS_SQL = f"""SELECT json_build_object(
   'relations', (SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-                 WHERE n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\\_%'),
-  'schemas', (SELECT count(*) FROM pg_catalog.pg_namespace
-               WHERE nspname NOT IN ('information_schema', 'public') AND nspname NOT LIKE 'pg\\_%'),
+                 WHERE {_USER_NAMESPACE}),
+  'schemas', (SELECT count(*) FROM pg_catalog.pg_namespace n
+               WHERE n.nspname <> 'public' AND {_USER_NAMESPACE}),
+  'functions', (SELECT count(*) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+                 WHERE {_USER_NAMESPACE}),
+  'types', (SELECT count(*) FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+             WHERE {_USER_NAMESPACE} AND t.typrelid = 0
+               AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_type e
+                                WHERE e.oid = t.typelem AND t.typcategory = 'A' AND e.typrelid <> 0)),
+  'extensions', (SELECT count(*) FROM pg_catalog.pg_extension WHERE extname <> 'plpgsql'),
+  'large_objects', (SELECT count(*) FROM pg_catalog.pg_largeobject_metadata),
   'sessions', (SELECT count(*) FROM pg_catalog.pg_stat_activity
                 WHERE datname = pg_catalog.current_database() AND backend_type = 'client backend'
                   AND pid <> pg_catalog.pg_backend_pid()))"""
@@ -366,25 +383,40 @@ def checks_for(observed: Mapping[str, object], compare: Mapping[str, object] | N
 def drop_if_empty(args: argparse.Namespace, target: str, runner: Callable[..., object]) -> bool:
     """Drop an existing target that is proven empty; False when there was none. Anything else is a refusal.
 
-    The proof is read from the target itself. The drop is a plain ``DROP DATABASE``: a session that connects
-    after the proof makes it fail, it is never terminated, and a failed drop leaves the database untouched.
+    The target is first renamed to a temporary name. PostgreSQL refuses the rename while any other session is
+    connected, and once it is renamed nothing can connect to the old name, so no session can write between the proof
+    and the drop. The proof is read from the renamed database, which is then dropped with a plain ``DROP DATABASE``
+    (never ``FORCE``). If the proof or the drop fails, the database is renamed back and left as it was; if that
+    rename also fails, the error names the temporary name so the operator can find the database.
     """
     connection = [args.psql, '-X', '-At', '-v', 'ON_ERROR_STOP=1', *_connection(args)]
-    exists = _run(runner, [*connection, '-d', 'postgres', '-c', database_exists_sql(target)],
-                  f'looking for {target}').strip()
+    admin = [*connection, '-d', 'postgres', '-c']
+    exists = _run(runner, [*admin, database_exists_sql(target)], f'looking for {target}').strip()
     _require(exists in ('t', 'f'), f'looking for {target} answered with neither true nor false')
     if exists == 'f':
         return False
+    parked = f'{target}_replace_{uuid.uuid4().hex[:12]}'
+    _run(runner, [*admin, f'ALTER DATABASE "{target}" RENAME TO "{parked}"'], f'setting {target} aside')
     try:
-        held = json.loads(_run(runner, [*connection, '-d', target, '-c', EMPTINESS_SQL],
-                               f'checking that {target} is empty'))
-        counts = {name: int(held[name]) for name in ('relations', 'schemas', 'sessions')}
-    except (ValueError, KeyError, TypeError) as error:
-        raise RestoreError(f'{target} answered the emptiness check with something unreadable') from error
-    _require(not any(counts.values()),
-             f'--replace-empty refuses {target}: it is not empty ({counts["relations"]} relations, '
-             f'{counts["schemas"]} user schemas besides public, {counts["sessions"]} other sessions); nothing was dropped')
-    _run(runner, [*connection, '-d', 'postgres', '-c', f'DROP DATABASE "{target}"'], f'dropping empty {target}')
+        try:
+            held = json.loads(_run(runner, [*connection, '-d', parked, '-c', EMPTINESS_SQL],
+                                   f'checking that {target} is empty'))
+            counts = {name: int(held[name]) for name in EMPTINESS_COUNTS}
+        except (ValueError, KeyError, TypeError) as error:
+            raise RestoreError(f'{target} answered the emptiness check with something unreadable') from error
+        _require(not any(counts.values()),
+                 f'--replace-empty refuses {target}: it is not empty ({counts["relations"]} relations, '
+                 f'{counts["schemas"]} user schemas besides public, {counts["functions"]} functions, '
+                 f'{counts["types"]} types, {counts["extensions"]} extensions besides plpgsql, '
+                 f'{counts["large_objects"]} large objects, {counts["sessions"]} other sessions); nothing was dropped')
+        _run(runner, [*admin, f'DROP DATABASE "{parked}"'], f'dropping empty {target}')
+    except RestoreError as failure:
+        try:
+            _run(runner, [*admin, f'ALTER DATABASE "{parked}" RENAME TO "{target}"'], f'renaming {parked} back')
+        except RestoreError as stuck:
+            raise RestoreError(f'{failure}; {stuck}: the database is still named {parked}, rename it back to '
+                               f'{target} before anything else') from failure
+        raise
     return True
 
 
@@ -395,12 +427,41 @@ def restore(args: argparse.Namespace, runner: Callable[..., object]) -> int:
     scratch = args.scratch_root
     _require(scratch.is_absolute() and not scratch.exists(), '--scratch-root must be a new absolute directory')
     scratch.mkdir(mode=0o700, parents=True)
+    previous_handler = _terminate_as_exit()
+    try:
+        return _restore(args, runner, started_at, began, target)
+    finally:
+        # The decrypted artifact never outlives the run, whatever stopped it. Only the record stays.
+        fetched = scratch / FETCHED_DIRECTORY
+        try:
+            if fetched.exists():
+                shutil.rmtree(fetched)
+        except OSError as error:
+            raise RestoreError(f'could not remove the decrypted artifact in {fetched}: {error}') from error
+        finally:
+            if previous_handler is not None:
+                signal.signal(signal.SIGTERM, previous_handler)
+
+
+def _terminate_as_exit() -> object | None:
+    """Make SIGTERM unwind like an exit so the cleanup above runs; SIGKILL cannot be caught. None off the main thread."""
+    if threading.current_thread() is not threading.main_thread():
+        return None
+
+    def _exit(signum: int, _frame: object) -> None:
+        raise SystemExit(128 + signum)
+    return signal.signal(signal.SIGTERM, _exit)
+
+
+def _restore(args: argparse.Namespace, runner: Callable[..., object], started_at: datetime, began: float,
+             target: str) -> int:
+    scratch = args.scratch_root
     store = build_store(args.store_root, os.environ)
     keyring = keyring_from_environment(os.environ)
     ref = recover.latest_artifact(store, CONTROL_PLANE_SOURCE)
     _require(ref is not None, f'the store holds no complete {CONTROL_PLANE_SOURCE} artifact to restore')
     fetched = recover.fetch_artifact(
-        store, ref, scratch / 'fetched', keyring=keyring, runner=runner,
+        store, ref, scratch / FETCHED_DIRECTORY, keyring=keyring, runner=runner,
     )
     require_database_only(fetched.artifact_dir)
     manifest = fetched.manifest
