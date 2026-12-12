@@ -1505,6 +1505,14 @@
       "schema": "TelephonySettingsSchema"
     },
     {
+      "name": "telephony/business-hours",
+      "addon": "liwan_telephony",
+      "method": "GET",
+      "route": "/api/v1/telephony/business-hours",
+      "status": 200,
+      "schema": "TelephonyBusinessHoursSchema"
+    },
+    {
       "name": "telephony/session",
       "addon": "liwan_telephony",
       "method": "POST",
@@ -1567,6 +1575,14 @@
       "route": "/api/v1/telephony/report-schedules/recipients",
       "status": 200,
       "schema": "TelephonyReportRecipientListSchema"
+    },
+    {
+      "name": "telephony/supervision",
+      "addon": "liwan_telephony",
+      "method": "GET",
+      "route": "/api/v1/telephony/supervision",
+      "status": 200,
+      "schema": "TelephonySupervisionSchema"
     }
   ]
 }

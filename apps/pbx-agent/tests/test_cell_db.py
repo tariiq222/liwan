@@ -14,6 +14,7 @@ from fakes import make_tenant, queue_row
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from pbx_agent.cell_db import (  # noqa: E402
+    CLEAR_GATEWAY_RELOAD_PENDING_SQL,
     DELETE_TENANT_AGENT_STATUS_SQL,
     DELETE_TENANT_EXTENSIONS_SQL,
     DELETE_TENANT_INBOUND_ROUTES_SQL,
@@ -29,9 +30,12 @@ from pbx_agent.cell_db import (  # noqa: E402
     UPSERT_SESSION_SQL,
     CellSchemaError,
     CellStoreError,
+    LineRouteRow,
     PostgresCellStore,
     parse_gateway_name,
 )
+
+LINE_TOKEN = "2f1c6c52-7d56-4f0e-9d3e-5b1f3d1c9a11"
 
 
 class _FakeResult:
@@ -79,6 +83,8 @@ class _FakeConn:
         for key, rows in self._replies.items():
             if key in sql:
                 return _FakeResult(rows)
+        if sql.startswith("INSERT INTO fs_lines"):
+            return _FakeResult([(LINE_TOKEN,)])  # the RETURNING gateway_token of the line write
         return _FakeResult()
 
 
@@ -137,7 +143,7 @@ class PostgresCellStoreTest(unittest.TestCase):
             max_concurrent=10,
             active=True,
             is_default_outbound=True,
-            routes=[("+966112223333", "extension", "1001")],
+            routes=[LineRouteRow("+966112223333", "extension", "1001")],
         )
         store.upsert_recording_config("acme", policy="always", announce=True)
         store.revoke_extension_sessions("acme", extension="1001", auth_ids=["1001_aaaa"])
@@ -192,7 +198,7 @@ class PostgresCellStoreTest(unittest.TestCase):
             max_concurrent=10,
             active=True,
             is_default_outbound=True,
-            routes=[("+966112223333", "extension", "1001")],
+            routes=[LineRouteRow("+966112223333", "extension", "1001")],
         )
         store.upsert_recording_config("acme", policy="always", announce=True)
 
@@ -254,7 +260,7 @@ class PostgresCellStoreTest(unittest.TestCase):
         replies = {
             "FROM fs_queue_members": [(4, "1001", 1), (4, "1002", 2), (5, "2001", 1)],
             "FROM fs_queues": [
-                ("acme", 4, "Support", "700", "ring_all", 300, 3, 0, "default", False, 45, "policy", "external", "+966500000000", True),
+                ("acme", 4, "Support", "700", "ring_all", 300, 3, 0, "default", False, 45, "policy", "external", "+966500000000", True, None),
             ],
         }
         store = PostgresCellStore("postgresql://u:p@host/db", connect=lambda _dsn, **_kw: _FakeConn([], replies))
@@ -289,7 +295,7 @@ class PostgresCellStoreTest(unittest.TestCase):
             max_concurrent=10,
             active=True,
             is_default_outbound=True,
-            routes=[("+966112223333", "extension", "1001")],
+            routes=[LineRouteRow("+966112223333", "extension", "1001")],
         )
         store.upsert_line(
             "acme",
@@ -448,6 +454,108 @@ class PostgresCellStoreTest(unittest.TestCase):
         db_up[0] = False
         self.assertEqual(store.list_active_sessions("acme", now=100.0), [])
         self.assertEqual(len(store.list_active_sessions("beta", now=100.0)), 1)
+
+
+TRUNK = {
+    "line_id": 5, "kind": "sip_trunk", "mode": "a", "auth_method": "credentials", "provider_host": "sip.provider.sa",
+    "provider_port": 5060, "auth_username": "acct", "auth_password": "pw", "outbound_format": None, "caller_id": None,
+    "max_concurrent": 10, "active": True, "is_default_outbound": False, "routes": [],
+}
+
+
+def _stored_trunk(*, pending: bool = False, **changes: Any) -> tuple[Any, ...]:
+    row = {**TRUNK, **changes}
+    return ("acme", row["line_id"], row["kind"], row["mode"], row["auth_method"], row["provider_host"], row["provider_port"],
+            row["auth_username"], row["auth_password"], row["outbound_format"], row["caller_id"], row["max_concurrent"],
+            row["active"], row["is_default_outbound"], None, pending)
+
+
+class LineGatewayChangeTest(unittest.TestCase):
+    def upsert(self, stored: tuple[Any, ...] | None, **changes: Any) -> tuple[bool, list[tuple[str, tuple[Any, ...]]]]:
+        executed: list[tuple[str, tuple[Any, ...]]] = []
+        replies = {"FOR UPDATE": [stored]} if stored is not None else {}
+        store = PostgresCellStore("postgresql://u:p@host/db", connect=lambda _dsn, **_kw: _FakeConn(executed, replies))
+        token = store.upsert_line("acme", **{**TRUNK, **changes})
+        self.assertIn(token, (None, LINE_TOKEN))  # the token of the write, only when a reload is owed
+        return token is not None, executed
+
+    def test_new_trunk_is_pending_and_the_row_is_read_before_it_is_written(self) -> None:
+        pending, executed = self.upsert(None)
+        self.assertTrue(pending)
+        self.assertIn("FOR UPDATE", executed[0][0])
+        self.assertTrue(executed[1][0].startswith("INSERT INTO fs_lines"))
+        self.assertTrue(executed[1][1][-1])
+
+    def test_a_line_without_a_rendered_gateway_is_never_pending(self) -> None:
+        for changes in ({"mode": "b"}, {"active": False}, {"provider_host": None}):
+            with self.subTest(changes=changes):
+                pending, executed = self.upsert(None, **changes)
+                self.assertFalse(pending)
+                self.assertFalse(executed[1][1][-1])
+
+    def test_only_gateway_defining_fields_make_the_reload_pending(self) -> None:
+        stored = _stored_trunk()
+        self.assertFalse(self.upsert(stored)[0])
+        self.assertFalse(self.upsert(stored, auth_password=None)[0])
+        self.assertFalse(self.upsert(stored, caller_id="+966112223333", max_concurrent=3, outbound_format="0", kind="mobile_gateway")[0])
+        for changes in ({"provider_host": "sip2.provider.sa"}, {"provider_port": 5070}, {"auth_password": "other"},
+                        {"auth_username": "other"}, {"auth_method": "ip"}, {"active": False}, {"mode": "b"}):
+            with self.subTest(changes=changes):
+                pending, executed = self.upsert(stored, **changes)
+                self.assertTrue(pending)
+                self.assertTrue(executed[1][1][-1])
+
+    def test_fields_the_gateway_does_not_render_do_not_make_it_pending(self) -> None:
+        stored = _stored_trunk(auth_method="ip", auth_username="x", auth_password="y")
+        self.assertFalse(self.upsert(stored, auth_method="ip", auth_username=None, auth_password="z")[0])
+        disabled = _stored_trunk(active=False, provider_host="old.provider.sa")
+        self.assertFalse(self.upsert(disabled, active=False)[0])
+
+    def test_a_reload_an_earlier_request_left_pending_stays_pending_until_cleared(self) -> None:
+        for changes in ({}, {"caller_id": "+966112223333"}, {"active": False}, {"mode": "b"}):
+            with self.subTest(changes=changes):
+                pending, executed = self.upsert(_stored_trunk(pending=True), **changes)
+                self.assertTrue(pending)
+                self.assertTrue(executed[1][1][-1])
+
+    def test_clearing_the_flag_is_scoped_to_the_tenant_line_and_write_token(self) -> None:
+        executed: list[tuple[str, tuple[Any, ...]]] = []
+        store = PostgresCellStore("postgresql://u:p@host/db", connect=lambda _dsn, **_kw: _FakeConn(executed))
+        store.clear_gateway_reload("acme", line_id=5, token=LINE_TOKEN)
+        self.assertEqual(executed, [(CLEAR_GATEWAY_RELOAD_PENDING_SQL, ("acme", 5, LINE_TOKEN))])
+        self.assertIn("tenant_id = %s AND line_id = %s AND gateway_token = %s", CLEAR_GATEWAY_RELOAD_PENDING_SQL)
+
+    def test_every_line_write_replaces_the_token_and_answers_it(self) -> None:
+        pending, executed = self.upsert(_stored_trunk(pending=True), caller_id="+966112223333")
+        self.assertTrue(pending)
+        self.assertIn("gateway_token = EXCLUDED.gateway_token", executed[1][0])
+        self.assertIn("RETURNING gateway_token", executed[1][0])
+
+
+class BusinessHoursAnswerTest(unittest.TestCase):
+    def hours(self, revision: int):
+        from pbx_agent.hours import BusinessHoursRequest
+        return BusinessHoursRequest.model_validate({
+            "database": "liwan_acme", "revision": revision, "timezone": "Asia/Riyadh", "weekly": [], "exceptions": [],
+            "closed_destination": {"type": "hangup", "target": None},
+        }).snapshot("acme", 1)
+
+    def test_upsert_answers_applied_and_the_stored_revision(self) -> None:
+        saved = self.hours(1_786_000_000_123_456)
+        policy = {"database": "liwan_acme", "timezone": "Asia/Riyadh", "weekly": [], "exceptions": [],
+                  "closed_destination": {"type": "hangup", "target": None}}
+        written = PostgresCellStore("postgresql://u:p@host/db", connect=lambda _dsn, **_kw: _FakeConn(
+            [], {"RETURNING tenant_id": [("acme", 1, saved.revision, policy)]}))
+        self.assertEqual(written.upsert_business_hours(saved), (True, saved.revision))
+        kept = PostgresCellStore("postgresql://u:p@host/db", connect=lambda _dsn, **_kw: _FakeConn(
+            [], {"SELECT revision FROM fs_business_hours": [(saved.revision + 5,)]}))
+        self.assertEqual(kept.upsert_business_hours(saved), (False, saved.revision + 5))
+        self.assertIsNone(kept.get_business_hours("acme", company_id=1))
+
+    def test_a_vanished_row_is_a_store_error(self) -> None:
+        store = PostgresCellStore("postgresql://u:p@host/db", connect=lambda _dsn, **_kw: _FakeConn([]))
+        with self.assertRaises(CellStoreError):
+            store.upsert_business_hours(self.hours(1))
 
 
 if __name__ == "__main__":

@@ -334,13 +334,17 @@
         "ring_all": "Ring all",
         "longest_idle": "Longest idle",
         "round_robin": "Round robin",
-        "sequential": "In order"
+        "sequential": "In order",
+        "random": "Random",
+        "fewest_calls": "Fewest calls"
       },
       "strategyHint": {
         "ring_all": "Every available extension rings at once; the fastest answers.",
         "longest_idle": "The call goes to whoever has been free the longest.",
         "round_robin": "Members take calls in turn.",
-        "sequential": "The first member rings, then the next one."
+        "sequential": "The first member rings, then the next one.",
+        "random": "An available member is chosen at random.",
+        "fewest_calls": "The call goes to the available member with the fewest answered queue calls."
       },
       "waitingTitle": "Waiting",
       "maxWaitSeconds": "Longest wait (seconds)",
@@ -386,6 +390,43 @@
       "deleteTitle": "Delete “{name}”?",
       "deleteDescription": "Anyone on a break for this reason stays on the break with no reason.",
       "deleteConfirm": "Delete reason"
+    },
+    "hours": {
+      "title": "Business hours",
+      "hint": "This schedule applies to incoming numbers in the current company that opt in. Users with telephony management permission may change it. Existing numbers keep their routing until each number opts in.",
+      "timezone": "Time zone",
+      "timezoneHint": "Weekdays, dates and times use this time zone, including daylight saving changes.",
+      "weekly": "Weekly schedule",
+      "timeHint": "Add one or more windows per day. Days without windows are closed. Enter 24-hour times (09:00); use 24:00 for the end of the day. Split overnight windows across the two days.",
+      "start": "From",
+      "end": "To",
+      "addWindow": "Add window",
+      "removeWindow": "Remove window",
+      "closed": "Closed",
+      "exceptions": "Date overrides",
+      "exceptionsHint": "A date’s windows replace its weekly schedule entirely. A date without windows is closed.",
+      "date": "Date",
+      "addException": "Add date override",
+      "removeException": "Remove date override",
+      "closedDestination": "Outside-hours destination",
+      "invalid": "Check the time zone, dates and destination. Every window must start before it ends; windows on the same day must not overlap and dates must be unique.",
+      "follow": "Follow business hours",
+      "followHint": "Outside the configured hours, calls use the closed destination. Turning this off keeps this number’s regular routing.",
+      "followWithdrawnHint": "Business hours are not part of your current plan. You can only switch this off; switching it back on needs the feature.",
+      "withdrawnNotice": "Business hours are not part of your current plan, so they are not applied to calls. The schedule below is read-only; turn business hours off to remove them from your numbers.",
+      "disable": "Turn off business hours",
+      "disableConfirm": "Confirm turn off",
+      "disableTitle": "Turn off business hours?",
+      "disableDescription": "No number will follow them and the closed destination is cleared. The schedule stays saved.",
+      "weekdays": {
+        "0": "Monday",
+        "1": "Tuesday",
+        "2": "Wednesday",
+        "3": "Thursday",
+        "4": "Friday",
+        "5": "Saturday",
+        "6": "Sunday"
+      }
     },
     "reports": {
       "title": "Queue performance",
@@ -474,6 +515,39 @@
       "delete": "Delete schedule",
       "deleteHint": "Future deliveries will stop. This does not delete call reports.",
       "saved": "Report schedule saved"
+    },
+    "supervision": {
+      "title": "Queue activity",
+      "description": "Anonymous queue measurements. Callers and recordings are not shown here.",
+      "waiting": "Waiting",
+      "active": "Connected",
+      "longestWait": "Longest wait",
+      "waitTime": "Waiting {seconds} seconds",
+      "connectedTime": "Connected {seconds} seconds",
+      "measuredAt": "Measured at {time}",
+      "unknownAgent": "Agent unavailable",
+      "unknownDuration": "Duration unavailable",
+      "seconds": "{seconds} s",
+      "noCalls": "No waiting or connected calls at this measurement.",
+      "empty": "No active queues in this company.",
+      "retry": "Refresh queue activity",
+      "loadFailed": "Queue activity could not be loaded.",
+      "refreshFailed": "Refresh failed. Previous measurements are no longer shown as current.",
+      "notCurrent": "This measurement is not current. Refresh to read queue activity.",
+      "total": "{total} queues",
+      "health": "Queue system",
+      "healthState": {
+        "ready": "Reachable at the latest measurement",
+        "unknown": "Reachability unknown",
+        "unavailable": "Unavailable"
+      },
+      "state": {
+        "ready": "Measured",
+        "warming": "Waiting for first measurement",
+        "stale": "Out of date",
+        "unavailable": "Unavailable"
+      },
+      "totalUnknown": "Queue count unavailable"
     }
   }
 }

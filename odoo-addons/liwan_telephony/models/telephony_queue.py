@@ -18,6 +18,8 @@ STRATEGIES = (
     ('longest_idle', 'Longest idle'),
     ('round_robin', 'Round robin'),
     ('sequential', 'In member order'),
+    ('random', 'Random'),
+    ('fewest_calls', 'Fewest calls'),
 )
 HOLD_MUSIC = (('default', 'Hold music'), ('ringback', 'Ringing tone'), ('silence', 'Silence'))
 QUEUE_RECORDING = (('policy', 'Follow the recording policy'), ('never', 'Never'))
@@ -157,11 +159,19 @@ class LiwanTelephonyQueue(models.Model):
                 field='noAnswerDestination',
             )
 
+    def write(self, vals):
+        if vals.get('active') is False and self.env['liwan.telephony.business.hours'].search_count([
+            ('closed_queue_id', 'in', self.ids),
+        ]):
+            raise ApiError(422, 'invalid', self.env._('Business hours route to this queue. Change the closed destination first.'))
+        return super().write(vals)
+
     def _liwan_agent_payload(self):
         """The ``PUT /queues/<id>`` payload sent to ``pbx-agent`` for this queue; an archived member is left out."""
         self.ensure_one()
         return {
             'database': self.env.cr.dbname,
+            'company_id': self.company_id.id,
             'name': self.name,
             'number': self.number,
             'strategy': self.strategy,

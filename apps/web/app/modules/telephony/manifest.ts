@@ -50,6 +50,7 @@ const manifest: AppManifest = {
     parts: [
       { id: 'lines', labelKey: 'telephony.settings.lines', icon: 'i-lucide-cable', capability: 'telephony.manage' },
       { id: 'extensions', labelKey: 'telephony.settings.extensions', icon: 'i-lucide-headset', capability: 'telephony.manage' },
+      { id: 'businessHours', labelKey: 'telephony.hours.title', icon: 'i-lucide-calendar-clock', capability: 'telephony.manage', feature: 'telephony.ivr' },
       { id: 'recording', labelKey: 'telephony.settings.recording', icon: 'i-lucide-mic', capability: 'telephony.manage' },
       { id: 'queues', labelKey: 'telephony.settings.queues', icon: 'i-lucide-users', capability: 'telephony.manage', feature: QUEUES_FEATURE },
       { id: 'queueSettings', labelKey: 'telephony.settings.queueSettings', icon: 'i-lucide-sliders-horizontal', capability: 'telephony.manage', feature: QUEUES_FEATURE },
