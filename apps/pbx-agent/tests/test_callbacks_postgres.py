@@ -17,6 +17,21 @@ class CallbackPostgresTest(unittest.TestCase):
     setUpClass = classmethod(hours_pg.HoursPostgresTest.setUpClass.__func__)
     setUp = hours_pg.HoursPostgresTest.setUp
 
+    def test_wait_estimate_flag_upgrade_default_revision_and_restart(self):
+        from pbx_agent.cell_db import QueueRevisionConflict
+        self.store.sync_tenants([make_tenant("acme")])
+        self.store.upsert_queue(replace(queue_row("acme"), callback_revision=1))
+        self.conn.execute("ALTER TABLE fs_queues DROP COLUMN wait_time_announcement")
+        for _ in range(2):
+            self.store.check_schema()
+        self.assertFalse(self.store.get_queue("acme", queue_id=4).wait_time_announcement)
+        self.store.upsert_queue(replace(queue_row("acme"), callback_revision=2, wait_time_announcement=True))
+        with self.assertRaises(QueueRevisionConflict):
+            self.store.upsert_queue(replace(queue_row("acme"), callback_revision=1))
+        restarted = PostgresCellStore(self.dsn)
+        self.addCleanup(restarted.close)
+        self.assertTrue(restarted.get_queue("acme", queue_id=4).wait_time_announcement)
+
     def test_concurrent_queue_revisions_never_restore_withdrawn_callback(self):
         from pbx_agent.cell_db import QueueRevisionConflict
         self.store.sync_tenants([make_tenant("acme")])

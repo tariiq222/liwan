@@ -82,6 +82,7 @@ class LiwanTelephonyQueue(models.Model):
         default=lambda self: self.env['liwan.telephony.settings']._liwan_current().queue_default_hold_music,
     )
     position_announcement = fields.Boolean(default=DEFAULT_POSITION_ANNOUNCEMENT)
+    wait_time_announcement = fields.Boolean(default=False)
     position_announcement_seconds = fields.Integer(required=True, default=DEFAULT_POSITION_ANNOUNCEMENT_SECONDS)
     recording = fields.Selection(QUEUE_RECORDING, required=True, default=DEFAULT_QUEUE_RECORDING)
     callback_enabled = fields.Boolean(default=False)
@@ -286,6 +287,7 @@ class LiwanTelephonyQueue(models.Model):
             'max_waiting_callers': self.max_waiting_callers,
             'hold_music': self.hold_music,
             'position_announcement': bool(self.position_announcement),
+            'wait_time_announcement': bool(self.wait_time_announcement),
             'position_announcement_seconds': self.position_announcement_seconds,
             'recording': self.recording,
             'no_answer': {'type': self.no_answer_type, 'target': self._liwan_no_answer_target()},

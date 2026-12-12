@@ -39,6 +39,7 @@ const QUEUE = {
   maxWaitingCallers: 0,
   holdMusic: 'default',
   positionAnnouncement: false,
+  waitTimeAnnouncement: false,
   positionAnnouncementSeconds: 45,
   recording: 'policy',
   callbackEnabled: false,
@@ -173,6 +174,15 @@ describe('TelephonyQueueSchema', () => {
     }
     expect(() => TelephonyQueueWriteSchema.parse({ callbackNumber: '+966500000077' })).toThrow()
     expect(TelephonyQueueWriteSchema.parse({ callbackEnabled: false })).toEqual({ callbackEnabled: false })
+  })
+
+  it('accepts opt-in wait estimates with the shared interval and rejects untyped flags', () => {
+    expect(TelephonyQueueSchema.parse({ ...QUEUE, waitTimeAnnouncement: true, positionAnnouncement: false }).waitTimeAnnouncement).toBe(true)
+    expect(TelephonyQueueWriteSchema.parse({ waitTimeAnnouncement: false })).toEqual({ waitTimeAnnouncement: false })
+    for (const value of [1, 'true', null]) {
+      expect(() => TelephonyQueueWriteSchema.parse({ waitTimeAnnouncement: value })).toThrow()
+    }
+    expect(TelephonyQueueWriteSchema.parse({})).toEqual({})
   })
 
   it('takes a partial write with ids in place of records', () => {

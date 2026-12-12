@@ -77,6 +77,88 @@ class TestTelephonyIvr(LiwanTelephonyQueueApiCase):
         self.publication()._liwan_sync()
         return sent
 
+    def nested_config(self, prompt_id, count=5):
+        config = self.config(prompt_id)
+        template = config['menus'][0]
+        config['menus'] = []
+        for index in range(count):
+            menu = copy.deepcopy(template)
+            menu['key'] = 'main' if index == 0 else f'level{index}'
+            menu['options'] = [{'digit': '1', 'destination': (
+                {'type': 'menu', 'menuKey': f'level{index + 1}'} if index < count - 1
+                else {'type': 'extension', 'extensionId': self.extension.id}
+            )}]
+            config['menus'].append(menu)
+        return config
+
+    def test_nested_menus_roundtrip_signed_activation_and_reference_protection(self):
+        config = self.nested_config(self.upload()['id'])
+        config['menus'][-1]['promptId'] = self.upload(name='Inner menu')['id']
+        staged = self.stage(config)
+        self.assertEqual(staged['draft'], config)
+        snapshot = self.publication().pending_id
+        first = snapshot.menu_ids.filtered(lambda row: row.key == 'main')
+        self.assertEqual(first.option_ids.target_menu_id.key, 'level1')
+        self.assertEqual(first.option_ids.target_menu_id.snapshot_id, snapshot)
+        sent = self.acknowledge()
+        self.assertEqual(sent[0][2]['menus'][0]['options'][0]['destination'], {'type': 'menu', 'target': 'level1'})
+        self.assertEqual(self.ok('GET', IVR)['active'], config)
+        assert_refused(self, self.api('DELETE', f"{PROMPTS}/{config['menus'][-1]['promptId']}"), 422, 'invalid', 'draft')
+        with self.assertRaises(ApiError):
+            first.option_ids.write({'target_menu_id': first.id})
+        # A saved reference cannot become a cross-snapshot target through public ORM mutation.
+        saved = self.ok('PUT', IVR, {'revision': self.ok('GET', IVR)['revision'], 'draft': EMPTY_CONFIG})
+        self.assertEqual(saved['active'], config)
+
+    def test_nested_menu_graph_rejects_cycles_missing_targets_and_excess_depth(self):
+        prompt_id = self.upload()['id']
+        config = self.nested_config(prompt_id)
+        cases = [self.nested_config(prompt_id, 6)]
+        for target in ('main', 'missing'):
+            changed = copy.deepcopy(config)
+            changed['menus'][0]['options'][0]['destination']['menuKey'] = target
+            cases.append(changed)
+        changed = copy.deepcopy(config)
+        changed['menus'][-1]['options'][0]['destination'] = {'type': 'menu', 'menuKey': 'main'}
+        cases.append(changed)
+        changed = copy.deepcopy(config)
+        changed['menus'][0]['fallback'] = {'type': 'menu', 'menuKey': 'level1'}
+        cases.append(changed)
+        changed = copy.deepcopy(config)
+        changed['menus'][0]['options'][0]['destination']['extensionId'] = self.extension.id
+        cases.append(changed)
+        for changed in cases:
+            changed['bindings'] = []  # Validation covers disconnected menus too.
+            assert_refused(self, self.api('PUT', IVR, json={'revision': 0, 'draft': changed}), 422, 'invalid', 'draft')
+
+    def test_nested_menu_dag_checks_longest_path_and_revalidates_activation(self):
+        config = self.nested_config(self.upload()['id'])
+        short = copy.deepcopy(config['menus'][0])
+        short['key'] = 'short'
+        short['options'][0]['destination']['menuKey'] = 'level4'
+        config['menus'] = [short, *reversed(config['menus'])]
+        saved = self.ok('PUT', IVR, {'revision': 0, 'draft': config})
+        self.assertEqual(saved['draft'], config)
+        # A different snapshot cannot supply the absent key to the next save.
+        missing = copy.deepcopy(config)
+        missing['menus'] = [short]
+        missing['bindings'] = []
+        assert_refused(self, self.api('PUT', IVR, json={'revision': saved['revision'], 'draft': missing}), 422, 'invalid', 'draft')
+        extra = copy.deepcopy(short)
+        extra['key'] = 'extra'
+        extra['options'][0]['destination']['menuKey'] = 'main'
+        excessive = copy.deepcopy(config)
+        excessive['menus'].append(extra)
+        assert_refused(self, self.api('PUT', IVR, json={'revision': saved['revision'], 'draft': excessive}), 422, 'invalid', 'draft')
+        # Deep terminal references retain the same capability/feature revalidation as root menus.
+        invalid_queue = copy.deepcopy(config)
+        invalid_queue['menus'][1]['options'][0]['destination'] = {'type': 'queue', 'queueId': self.queue.id}
+        saved = self.ok('PUT', IVR, {'revision': saved['revision'], 'draft': invalid_queue})
+        set_feature(self, 'telephony.queues', False)
+        assert_refused(self, self.api('POST', IVR + '/activate', json={'revision': saved['revision']}), 422, 'invalid', 'draft')
+        set_feature(self, 'telephony.queues')
+        self.ok('POST', IVR + '/activate', {'revision': saved['revision']})
+
     def test_audio_is_normalized_private_and_immutable(self):
         prompt = self.upload(contentBase64=wav_content(rate=44100, channels=2))
         self.assertEqual(prompt, {'id': prompt['id'], 'name': 'Welcome', 'durationMs': 1000})

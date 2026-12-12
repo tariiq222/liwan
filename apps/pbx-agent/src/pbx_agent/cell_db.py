@@ -159,8 +159,8 @@ UPSERT_QUEUE_SQL = (
     "INSERT INTO fs_queues ("
     "tenant_id, queue_id, name, number, strategy, max_wait_seconds, no_answer_retries, max_waiting_callers, "
     "hold_music, position_announcement, position_announcement_seconds, recording, no_answer_type, no_answer_target, active, company_id, "
-    "callback_enabled, callback_delay_seconds, callback_prompt, callback_revision, callback_expires_at"
-    ") VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s) "
+    "callback_enabled, callback_delay_seconds, callback_prompt, callback_revision, callback_expires_at, wait_time_announcement"
+    ") VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s) "
     "ON CONFLICT (tenant_id, queue_id) DO UPDATE SET "
     "name = EXCLUDED.name, number = EXCLUDED.number, strategy = EXCLUDED.strategy, "
     "max_wait_seconds = EXCLUDED.max_wait_seconds, no_answer_retries = EXCLUDED.no_answer_retries, "
@@ -170,12 +170,13 @@ UPSERT_QUEUE_SQL = (
     "no_answer_type = EXCLUDED.no_answer_type, no_answer_target = EXCLUDED.no_answer_target, active = EXCLUDED.active, "
     "company_id = EXCLUDED.company_id, callback_enabled = EXCLUDED.callback_enabled, "
     "callback_delay_seconds = EXCLUDED.callback_delay_seconds, callback_prompt = EXCLUDED.callback_prompt, "
-    "callback_revision = EXCLUDED.callback_revision, callback_expires_at = EXCLUDED.callback_expires_at"
+    "callback_revision = EXCLUDED.callback_revision, callback_expires_at = EXCLUDED.callback_expires_at, "
+    "wait_time_announcement = EXCLUDED.wait_time_announcement"
 )
 SELECT_QUEUES_SQL = (
     "SELECT tenant_id, queue_id, name, number, strategy, max_wait_seconds, no_answer_retries, max_waiting_callers, "
     "hold_music, position_announcement, position_announcement_seconds, recording, no_answer_type, no_answer_target, active, company_id, "
-    "callback_enabled, callback_delay_seconds, callback_prompt, callback_revision, callback_expires_at "
+    "callback_enabled, callback_delay_seconds, callback_prompt, callback_revision, callback_expires_at, wait_time_announcement "
     "FROM fs_queues WHERE tenant_id = %s ORDER BY queue_id"
 )
 DELETE_QUEUE_SQL = "DELETE FROM fs_queues WHERE tenant_id = %s AND queue_id = %s"
@@ -238,6 +239,7 @@ HOURS_SCHEMA_UPGRADE = (
     "ALTER TABLE fs_extensions ADD COLUMN IF NOT EXISTS company_id INTEGER CHECK (company_id > 0)",
     "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS company_id INTEGER CHECK (company_id > 0)",
     "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS callback_enabled BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS wait_time_announcement BOOLEAN NOT NULL DEFAULT FALSE",
     "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS callback_delay_seconds INTEGER NOT NULL DEFAULT 30 "
     "CHECK (callback_delay_seconds BETWEEN 15 AND 300)",
     "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS callback_prompt JSONB",
@@ -407,6 +409,7 @@ class QueueRow:
     callback_prompt: IvrPromptRef | None = None
     callback_revision: int = 0
     callback_expires_at: int = 0
+    wait_time_announcement: bool = False
 
 
 @dataclass(frozen=True)
@@ -1383,6 +1386,7 @@ class PostgresCellStore:
                     None if queue.callback_prompt is None else queue.callback_prompt.model_dump_json(),
                     queue.callback_revision,
                     queue.callback_expires_at,
+                    queue.wait_time_announcement,
                 ),
             )
             conn.execute(DELETE_QUEUE_MEMBERS_SQL, (queue.tenant_id, queue.queue_id))
@@ -1669,6 +1673,7 @@ def _queue_from_row(row: Any, members: Sequence[QueueMemberRow]) -> QueueRow:
         callback_prompt=None if row[18] is None else IvrPromptRef.model_validate(row[18]),
         callback_revision=int(row[19]),
         callback_expires_at=int(row[20]),
+        wait_time_announcement=bool(row[21]),
     )
 
 

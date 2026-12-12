@@ -8,6 +8,8 @@ def dump_prompt(prompt):
 
 
 def dump_ivr_destination(row):
+    if row.destination_type == 'menu':
+        return {'type': 'menu', 'menuKey': row.target_menu_id.key}
     if row.destination_type == 'hangup':
         return {'type': 'hangup'}
     return {'type': row.destination_type, f'{row.destination_type}Id': row.extension_id.id if row.destination_type == 'extension' else row.queue_id.id}

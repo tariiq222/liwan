@@ -17,6 +17,7 @@ def dump_queue(queue):
         'maxWaitingCallers': queue.max_waiting_callers,
         'holdMusic': queue.hold_music,
         'positionAnnouncement': queue.position_announcement,
+        'waitTimeAnnouncement': queue.wait_time_announcement,
         'positionAnnouncementSeconds': queue.position_announcement_seconds,
         'recording': queue.recording,
         'callbackEnabled': queue.callback_enabled,

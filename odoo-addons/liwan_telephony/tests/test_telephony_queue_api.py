@@ -86,6 +86,23 @@ class LiwanTelephonyQueueApiCase(LiwanTelephonyQueueCase):
 @tagged('post_install', '-at_install', 'liwan')
 class TestTelephonyQueueRoutes(LiwanTelephonyQueueApiCase):
 
+    def test_wait_estimate_is_optional_typed_and_requires_only_queues(self):
+        self.assertFalse(self.ok('GET', f'{QUEUES}/{self.queue.id}')['waitTimeAnnouncement'])
+        self.assertFalse(self.ok('GET', OPTIONS)['defaults']['waitTimeAnnouncement'])
+        set_feature(self, 'telephony.ivr', False)
+        path = f'{QUEUES}/{self.queue.id}'
+        updated = self.ok('PATCH', path, {'waitTimeAnnouncement': True, 'positionAnnouncementSeconds': 15})
+        self.assertTrue(updated['waitTimeAnnouncement'])
+        self.assertFalse(updated['positionAnnouncement'])
+        self.assertEqual(updated['positionAnnouncementSeconds'], 15)
+        self.assertTrue(self.queue._liwan_agent_payload()['wait_time_announcement'])
+        self.assertTrue(self.ok('PATCH', path, {'name': 'Renamed'})['waitTimeAnnouncement'])
+        for bad in (1, 'true', None):
+            assert_refused(self, self.api('PATCH', path, json={'waitTimeAnnouncement': bad}), 422, 'invalid', 'waitTimeAnnouncement')
+        self.assertFalse(self.ok('PATCH', path, {'waitTimeAnnouncement': False})['waitTimeAnnouncement'])
+        set_feature(self, QUEUES_FEATURE, False)
+        assert_refused(self, self.api('PATCH', path, json={'waitTimeAnnouncement': True}), 403, 'feature_not_included')
+
     def test_a_queue_is_listed_created_patched_and_deleted(self):
         pushed = self.record_calls('liwan.telephony.queue', '_liwan_queue_agent_push')
         deleted = self.record_calls('liwan.telephony.queue', '_liwan_queue_agent_delete')
@@ -101,6 +118,7 @@ class TestTelephonyQueueRoutes(LiwanTelephonyQueueApiCase):
             'maxWaitingCallers': 0,
             'holdMusic': 'default',
             'positionAnnouncement': False,
+            'waitTimeAnnouncement': False,
             'positionAnnouncementSeconds': 45,
             'callbackEnabled': False, 'callbackDelaySeconds': 30, 'callbackPromptId': None,
             'recording': 'policy',
@@ -123,6 +141,7 @@ class TestTelephonyQueueRoutes(LiwanTelephonyQueueApiCase):
             'maxWaitingCallers': 5,
             'holdMusic': 'ringback',
             'positionAnnouncement': True,
+            'waitTimeAnnouncement': True,
             'positionAnnouncementSeconds': 30,
             'callbackEnabled': False, 'callbackDelaySeconds': 30, 'callbackPromptId': None,
             'recording': 'never',

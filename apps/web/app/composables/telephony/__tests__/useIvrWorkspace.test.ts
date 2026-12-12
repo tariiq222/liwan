@@ -14,6 +14,15 @@ function setup() {
   return { source, writable, persist, publish, ...workspace }
 }
 describe('IVR workspace save and activation safety', () => {
+  it('keeps invalid submenu graphs away from persistence and activation', async () => {
+    const screen = setup()
+    screen.draft.value.menus = [{ key: 'main', name: 'Main', promptId: 4, timeoutSeconds: 5, attempts: 2, options: [{ digit: '1', destination: { type: 'menu', menuKey: 'main' } }], fallback: { type: 'hangup' } }]
+    expect(screen.valid.value).toBe(false)
+    await screen.save(); await screen.activate()
+    expect(screen.persist).not.toHaveBeenCalled()
+    expect(screen.publish).not.toHaveBeenCalled()
+    expect(screen.state.value.message).toBe('telephony.ivr.graphError.cycle')
+  })
   it('saves the draft with the loaded revision and publishes only the saved configuration', async () => {
     const screen = setup()
     screen.draft.value.closedPromptId = 7

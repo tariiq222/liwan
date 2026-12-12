@@ -296,3 +296,18 @@ msgstr "تدير الخدمة حالة إرسال إعدادات معاودة ا
 #: code:addons/liwan_telephony/models/telephony_prompt.py:0
 msgid "A queue callback uses this recording. Change it first."
 msgstr "تستخدم معاودة الاتصال في قائمة انتظار هذا التسجيل. غيّر الرسالة أولًا."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "Menu destinations must reference a menu in this configuration."
+msgstr "يجب أن تشير وجهات القوائم إلى قائمة ضمن هذا الإعداد."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "Menu destinations must not contain cycles."
+msgstr "لا يمكن أن تتضمن وجهات القوائم مسارات دائرية."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "Menu paths may contain at most five menus, including the first menu."
+msgstr "يمكن أن يتضمن المسار خمس قوائم بحد أقصى، شاملة القائمة الأولى."
