@@ -1,5 +1,4 @@
 import { describe, expect, it, beforeAll, beforeEach, afterAll } from 'vitest'
-import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -8,44 +7,16 @@ import { Pool } from 'pg'
 import { migrate } from '../db.js'
 import { removeAuditEvents } from './helpers/audit-events.js'
 import { RUNTIME_ROLE, roleUrl } from './helpers/control-roles.js'
+import { runAdminCli } from './helpers/admin-cli.js'
 
 const url = process.env.CONTROL_TEST_DATABASE_URL
-const root = fileURLToPath(new URL('../..', import.meta.url))
 // The import reads the catalog from the repository and runs the repository check against it.
 const repositoryRoot = fileURLToPath(new URL('../../../..', import.meta.url))
 // The CLI refuses a superuser URL, so it connects as the runtime role the migrated scratch database grants.
 let runtimeUrl = ''
 const linkPattern = /^http:\/\/localhost:3100\/enroll#[A-Za-z0-9_-]{43}\n$/
 
-function runCli(args: string[], env: Record<string, string | undefined> = {}): Promise<{ code: number | null; stdout: string; stderr: string }> {
-  return new Promise((resolve, reject) => {
-    const child = spawn('npx', ['tsx', 'src/admin.ts', ...args], {
-      cwd: root,
-      env: {
-        PATH: process.env.PATH,
-        HOME: process.env.HOME,
-        USER: process.env.USER,
-        CONTROL_DATABASE_URL: runtimeUrl,
-        CONTROL_INSTALLATION_ID: 'cli-test-installation',
-        CONTROL_SERVICE_KEY: 'k'.repeat(40),
-        ADMIN_SECRET_KEYS: `k1:${'s'.repeat(40)}`,
-        ADMIN_SECRET_KEY_ID: 'k1',
-        PAYMENT_TOKEN_KEYS: process.env.PAYMENT_TOKEN_KEYS,
-        PAYMENT_TOKEN_KEY_ID: process.env.PAYMENT_TOKEN_KEY_ID,
-        ADMIN_RP_ID: 'localhost',
-        ADMIN_ORIGIN: 'http://localhost:3100',
-        LIWAN_CLI_INVENTORY: '/tmp/liwan-cli-test/inventory.json',
-        LIWAN_CLI_STATE_DIR: '/tmp/liwan-cli-test/state',
-        LIWAN_REPOSITORY_ROOT: '/tmp/liwan-cli-test/repo',
-        ...env,
-      } as NodeJS.ProcessEnv,
-    })
-    let stdout = ''; let stderr = ''
-    child.stdout.on('data', (d) => { stdout += d }); child.stderr.on('data', (d) => { stderr += d })
-    child.on('error', reject)
-    child.on('close', (code) => resolve({ code, stdout, stderr }))
-  })
-}
+const runCli = (args: string[], env: Record<string, string | undefined> = {}) => runAdminCli(args, { databaseUrl: runtimeUrl, installationId: 'cli-test-installation', env })
 
 if (!url) describe.skip('admin CLI (requires CONTROL_TEST_DATABASE_URL)', () => {})
 else describe('admin CLI', () => {

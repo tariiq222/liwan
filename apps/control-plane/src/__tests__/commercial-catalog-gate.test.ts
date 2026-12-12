@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
-import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { migrate } from '../db.js'
 import { RUNTIME_ROLE, roleUrl } from './helpers/control-roles.js'
+import { runAdminCli } from './helpers/admin-cli.js'
 import { createApp } from '../http.js'
 import { assertCatalogCompatible, CatalogGateError } from '../commercial/catalog-gate.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
@@ -19,7 +19,6 @@ import { vendorSession } from './helpers/vendor-session.js'
 const suite = url ? describe.sequential : describe.skip
 // The CLI refuses a superuser URL, so it connects as the runtime role the migrated scratch database grants.
 let runtimeUrl = ''
-const controlPlaneRoot = fileURLToPath(new URL('../..', import.meta.url))
 const repositoryRoot = fileURLToPath(new URL('../../../..', import.meta.url))
 const REASON = 'Catalog compatibility gate test'
 const POLICY_NO_TAX = '6f1c3d8e-0000-4000-8000-000000000002'
@@ -50,37 +49,7 @@ type SolutionJson = {
   }>
 }
 
-function runCli(args: string[], env: Record<string, string | undefined> = {}): Promise<{ code: number | null; stdout: string; stderr: string }> {
-  return new Promise((resolve, reject) => {
-    const child = spawn('npx', ['tsx', 'src/admin.ts', ...args], {
-      cwd: controlPlaneRoot,
-      env: {
-        PATH: process.env.PATH,
-        HOME: process.env.HOME,
-        USER: process.env.USER,
-        CONTROL_DATABASE_URL: runtimeUrl,
-        CONTROL_INSTALLATION_ID: 'catalog-gate-cli-test',
-        CONTROL_SERVICE_KEY: 'k'.repeat(40),
-        ADMIN_SECRET_KEYS: `k1:${'s'.repeat(40)}`,
-        ADMIN_SECRET_KEY_ID: 'k1',
-        PAYMENT_TOKEN_KEYS: process.env.PAYMENT_TOKEN_KEYS,
-        PAYMENT_TOKEN_KEY_ID: process.env.PAYMENT_TOKEN_KEY_ID,
-        ADMIN_RP_ID: 'localhost',
-        ADMIN_ORIGIN: 'http://localhost:3100',
-        LIWAN_CLI_INVENTORY: '/tmp/liwan-cli-test/inventory.json',
-        LIWAN_CLI_STATE_DIR: '/tmp/liwan-cli-test/state',
-        LIWAN_REPOSITORY_ROOT: repositoryRoot,
-        ...env,
-      } as NodeJS.ProcessEnv,
-    })
-    let stdout = ''
-    let stderr = ''
-    child.stdout.on('data', d => { stdout += d })
-    child.stderr.on('data', d => { stderr += d })
-    child.on('error', reject)
-    child.on('close', code => resolve({ code, stdout, stderr }))
-  })
-}
+const runCli = (args: string[], env: Record<string, string | undefined> = {}) => runAdminCli(args, { databaseUrl: runtimeUrl, installationId: 'catalog-gate-cli-test', repositoryRoot, env })
 
 async function expectCatalogGateError(
   fn: () => Promise<unknown>,

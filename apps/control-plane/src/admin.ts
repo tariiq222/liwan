@@ -21,9 +21,11 @@ function adminOrThrow() {
   if (!config.admin) throw new Error('ADMIN_SECRET_KEYS, ADMIN_SECRET_KEY_ID, ADMIN_RP_ID and ADMIN_ORIGIN are required')
   return config.admin
 }
+/** The HTTP routes' rule (reasonRequestSchema): trim first, then 3-1000 characters. */
 function reason(text: string | undefined): string {
-  if (!text || text.trim().length < 3 || text.length > 1000) throw new Error('reason of 3-1000 characters required')
-  return text.trim()
+  const trimmed = text?.trim()
+  if (!trimmed || trimmed.length < 3 || trimmed.length > 1000) throw new Error('reason of 3-1000 characters required')
+  return trimmed
 }
 function uuid(text: string | undefined): string {
   if (!text || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(text)) throw new Error('UUID required')

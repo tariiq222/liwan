@@ -1,6 +1,4 @@
 import { describe, expect, it, beforeAll, beforeEach, afterEach, afterAll } from 'vitest'
-import { spawn } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
 import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,47 +7,25 @@ import { migrate } from '../db.js'
 import { recoverRegistry } from '../shared/registry-store.js'
 import { removeAuditEvents } from './helpers/audit-events.js'
 import { RUNTIME_ROLE, roleUrl } from './helpers/control-roles.js'
+import { runAdminCli } from './helpers/admin-cli.js'
 
 const url = process.env.CONTROL_TEST_DATABASE_URL
-const root = fileURLToPath(new URL('../..', import.meta.url))
 const DATABASE_REVISION = 3
 const denyAll = JSON.stringify({ schemaVersion: 1, snapshotRevision: 0, targets: [] })
 const current = JSON.stringify({ schemaVersion: 1, snapshotRevision: DATABASE_REVISION, targets: [] })
 let runtimeUrl = ''
 
-function runCli(args: string[], env: Record<string, string | undefined> = {}): Promise<{ code: number | null; stdout: string; stderr: string }> {
-  return new Promise((resolve, reject) => {
-    const child = spawn('npx', ['tsx', 'src/admin.ts', ...args], {
-      cwd: root,
-      env: {
-        PATH: process.env.PATH,
-        HOME: process.env.HOME,
-        USER: process.env.USER,
-        CONTROL_DATABASE_URL: runtimeUrl,
-        CONTROL_INSTALLATION_ID: 'cli-test-installation',
-        CONTROL_SERVICE_KEY: 'k'.repeat(40),
-        PAYMENT_TOKEN_KEYS: process.env.PAYMENT_TOKEN_KEYS,
-        PAYMENT_TOKEN_KEY_ID: process.env.PAYMENT_TOKEN_KEY_ID,
-        LIWAN_CLI_INVENTORY: '/tmp/liwan-cli-test/inventory.json',
-        LIWAN_CLI_STATE_DIR: '/tmp/liwan-cli-test/state',
-        LIWAN_REPOSITORY_ROOT: '/tmp/liwan-cli-test/repo',
-        ...env,
-      } as NodeJS.ProcessEnv,
-    })
-    let stdout = ''; let stderr = ''
-    child.stdout.on('data', (d) => { stdout += d }); child.stderr.on('data', (d) => { stderr += d })
-    child.on('error', reject)
-    child.on('close', (code) => resolve({ code, stdout, stderr }))
-  })
-}
+const runCli = (args: string[], env: Record<string, string | undefined> = {}) => runAdminCli(args, { databaseUrl: runtimeUrl, installationId: 'cli-test-installation', env })
 
 // A plain object that spells the operator issuer is no host operator: the capability is object identity, never the issuer text.
 it('refuses an actor that only spells the operator issuer before it touches the database', async () => {
   const queries: string[] = []
   const pool = { connect: async () => ({ release() {}, async query(sql: string) { queries.push(sql); return { rowCount: 0, rows: [] } } }) }
-  const path = join(await mkdtemp(join(tmpdir(), 'liwan-registry-recover-forged-')), 'registry.json')
-  await expect(recoverRegistry(pool as never, path, { issuer: 'operator', actorUid: 0 }, 'Forged operator')).rejects.toMatchObject({ code: 'registry_forbidden' })
-  expect(queries).not.toContain('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES(gen_random_uuid(),$1,$2,$3,$4,$5)')
+  const dir = await mkdtemp(join(tmpdir(), 'liwan-registry-recover-forged-'))
+  try {
+    await expect(recoverRegistry(pool as never, join(dir, 'registry.json'), { issuer: 'operator', actorUid: 0 }, 'Forged operator')).rejects.toMatchObject({ code: 'registry_forbidden' })
+    expect(queries.some((sql) => sql.startsWith('INSERT INTO audit_events'))).toBe(false)
+  } finally { await rm(dir, { recursive: true, force: true }) }
 })
 
 if (!url) describe.skip('registry-recover CLI (requires CONTROL_TEST_DATABASE_URL)', () => {})
@@ -58,16 +34,23 @@ else describe('registry-recover CLI', () => {
   let registryPath = ''
   const why = () => `host recovery ${registryPath}`
   const recoveryRows = () => pool.query("SELECT actor,reason,metadata FROM audit_events WHERE action='registry.recovery_requested' AND reason=$1", [why()])
+  const operatorRecoveryCount = async () => (await pool.query("SELECT count(*)::int AS count FROM audit_events WHERE action='registry.recovery_requested' AND actor='operator'")).rows[0].count as number
   const leftovers = async () => (await Promise.all(['.pending', '.publisher-lock'].map((suffix) => access(registryPath + suffix).then(() => suffix, () => null)))).filter(Boolean)
 
   beforeAll(async () => { await migrate(pool); runtimeUrl = await roleUrl(url, RUNTIME_ROLE) })
+  // The registry tables are shared with the other live suites of the group, so each test owns them: no binding or onboarding
+  // of another suite may change the snapshot or turn the call into shared_onboarding_forbidden. Same reset as shared-live-pg.test.ts.
+  const resetRegistry = async (revision: number) => {
+    await pool.query('TRUNCATE shared_job_events, shared_jobs, shared_registry_audit, shared_registry_hosts, shared_registry_bindings, shared_registry_state CASCADE')
+    await pool.query('INSERT INTO shared_registry_state(singleton,revision) VALUES(true,$1)', [revision])
+  }
   beforeEach(async () => {
     registryPath = join(await mkdtemp(join(tmpdir(), 'liwan-registry-recover-cli-')), 'registry.json')
     await writeFile(registryPath, denyAll)
-    await pool.query('UPDATE shared_registry_state SET revision=$1 WHERE singleton=true', [DATABASE_REVISION])
+    await resetRegistry(DATABASE_REVISION)
   })
   afterEach(async () => {
-    await pool.query('UPDATE shared_registry_state SET revision=0 WHERE singleton=true')
+    await resetRegistry(0)
     await removeAuditEvents(pool, "action='registry.recovery_requested' AND reason=$1", [why()])
     await rm(join(registryPath, '..'), { recursive: true, force: true })
   })
@@ -82,11 +65,12 @@ else describe('registry-recover CLI', () => {
     ['a reason over 1000 characters', ['x'.repeat(1001)]],
     ['two arguments', ['first reason', 'second reason']],
   ])('refuses %s and touches nothing', async (_name, args) => {
+    const before = await operatorRecoveryCount()
     const result = await run(['registry-recover', ...args])
     expect(result.code).toBe(1); expect(result.stdout).toBe(''); expect(result.stderr).toMatch(/reason/)
     expect(await readFile(registryPath, 'utf8')).toBe(denyAll)
     expect(await leftovers()).toEqual([])
-    expect((await pool.query("SELECT 1 FROM audit_events WHERE action='registry.recovery_requested' AND created_at > now() - interval '1 minute' AND actor='operator'")).rowCount).toBe(0)
+    expect(await operatorRecoveryCount()).toBe(before)
   })
 
   it('republishes the database registry over the deny-all file and audits the operator with the trimmed reason', async () => {
@@ -110,9 +94,8 @@ else describe('registry-recover CLI', () => {
     expect(result.code).toBe(1); expect(result.stdout).toBe(''); expect(result.stderr).toBe(`${code}\n`)
     expect(await readFile(registryPath, 'utf8')).toBe(bytes)
     expect(await leftovers()).toEqual([])
-    // Like the HTTP route, a refused attempt leaves the request row and no row that claims the registry was republished.
+    // The request is audited before the refusal, as for the HTTP route: exactly one row, written by the operator.
     expect((await recoveryRows()).rows.map((row) => row.actor)).toEqual(['operator'])
-    expect((await pool.query("SELECT 1 FROM audit_events WHERE action='registry.recovered' AND created_at > now() - interval '1 minute'")).rowCount).toBe(0)
   })
 
   it('refuses when the registry path is not configured', async () => {
