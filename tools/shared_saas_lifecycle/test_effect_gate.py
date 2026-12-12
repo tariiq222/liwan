@@ -16,6 +16,7 @@ import time
 import unittest
 from pathlib import Path
 
+from tools.shared_saas_lifecycle import deletion_ledger as ledger
 from tools.shared_saas_lifecycle import effect_gate as gate
 from tools.shared_saas_lifecycle import effect_schema as schema
 
@@ -30,6 +31,9 @@ FAKE_EFFECT = textwrap.dedent('''
         say({'permit': 'stage'})
         say({'got': json.loads(sys.stdin.readline())})
         sys.exit(3)
+    if mode == 'touch':
+        open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'started'), 'a').close()
+        say({'request': request})
     if mode == 'env':
         say({'env': dict(os.environ)})
     if mode == 'ignoreterm':
@@ -61,6 +65,7 @@ class GateCase(unittest.TestCase):
         self.root = Path(os.path.realpath(tempfile.mkdtemp()))
         self.addCleanup(lambda: __import__('shutil').rmtree(self.root, ignore_errors=True))
         self.euid = os.geteuid()
+        self.now = 1_800_000_000  # the gate's clock in tests: a test moves it by changing this
         os.chmod(self.root, 0o755)
         self.script = self.root / 'fake_effect.py'
         self.script.write_text(FAKE_EFFECT)
@@ -90,6 +95,13 @@ class GateCase(unittest.TestCase):
     def argv(self, module):
         return [sys.executable, str(self.script), module]
 
+    def arm(self, hours_ago=80, **over):
+        """The tenant's entry in the deletion ledger, written the way the gate's own account writes it (the default is matured)."""
+        entry = {'requestId': UUID_A, 'controlTenantId': UUID_C, 'tenantId': 'acme', 'database': 'liwan_acme', 'offsitePrefix': 'acme', **over}
+        (self.state / ledger.LEDGER_DIRECTORY).mkdir(mode=0o700, exist_ok=True)
+        ledger.write(str(self.state), ledger.new_entry(entry, self.now - hours_ago * 3600))
+        return entry
+
     def connect(self, head, request, env=None, grace=0.3, stop=None, **kwargs):
         """Runs one gate connection in a thread; returns an object to talk to it."""
         return Connection(self, head, request, self.env if env is None else env, grace, stop, kwargs)
@@ -108,8 +120,8 @@ class Connection:
         self.result = []
         self.buffer = b''
         self.thread = threading.Thread(target=lambda: self.result.append(gate.run(
-            self.in_r, self.out_w, env, stop=self.stop, effects=case.effects, argv=case.argv, grace=grace,
-            head_timeout=2, euid=kwargs.get('euid', case.euid), lstat=kwargs.get('lstat', case.lstat), validator=kwargs.get('validator', lambda _effect, request: request), scope=kwargs.get('scope', gate.LOCAL_SCOPE))))
+            self.in_r, self.out_w, env, stop=self.stop, effects=case.effects, grace=grace,
+            head_timeout=2, euid=kwargs.get('euid', case.euid), argv=kwargs.get('argv', case.argv), lstat=kwargs.get('lstat', case.lstat), clock=kwargs.get('clock', lambda: case.now), validator=kwargs.get('validator', lambda _effect, request: request), scope=kwargs.get('scope', gate.LOCAL_SCOPE))))
         self.thread.start()
         if head is not None:
             os.write(self.in_w, head if isinstance(head, bytes) else (json.dumps(head) + '\n').encode())
@@ -483,7 +495,9 @@ class RelayTests(GateCase):
                 self.assertEqual(names, set(child) & set(secrets))
         # The capture key can only put and get: it never reaches the purge, and the prune key never reaches another effect.
         self.assertNotIn('LIWAN_BACKUP_S3_ACCESS_KEY', set(gate.EFFECT_ENV['tenant_offsite_purge_effect']))
-        self.assertEqual({'tenant_offsite_purge_effect', 'tenant_telephony_effect'}, set(gate.EFFECT_ENV))
+        self.assertEqual({'tenant_offsite_purge_effect', 'tenant_telephony_effect', 'tenant_deletion_arm_effect'}, set(gate.EFFECT_ENV))
+        # the arm effect gets its three settings and nothing of the purges
+        self.assertEqual(set(ledger.SETTINGS_ENV), set(gate.EFFECT_ENV['tenant_deletion_arm_effect']))
 
 
 class DeletionSwitchTests(GateCase):
@@ -493,6 +507,7 @@ class DeletionSwitchTests(GateCase):
         self.effects['tenant_storage_effect'] = 'echo'
         self.effects['tenant_telephony_effect'] = 'echo'
         self.effects['tenant_offsite_purge_effect'] = 'echo'
+        self.arm()  # a matured entry for the tenant of every request below: these tests are about the flag and the scope
 
     def flagged(self):
         return dict(self.env, **{gate.DELETION_ENV: 'true'})
@@ -624,7 +639,7 @@ class DeletionSwitchTests(GateCase):
         conn.finish()
 
     def test_real_drop_passes_with_the_flag(self):
-        conn = self.connect({'effect': 'tenant_drop_effect'}, {'action': 'drop_database'}, env=dict(self.env, **{gate.DELETION_ENV: 'true'}))
+        conn = self.connect({'effect': 'tenant_drop_effect'}, drop_request(action='drop_database'), env=dict(self.env, **{gate.DELETION_ENV: 'true'}))
         self.assertIn('request', conn.read_line())
         conn.send({'proceed': True})
         conn.finish()
@@ -643,10 +658,7 @@ class DeletionSwitchTests(GateCase):
         self.assertEqual([{'error_code': 'deletion_disabled'}, {'exit': 2}], lines)
 
     def test_a_storage_drop_passes_with_the_flag(self):
-        conn = self.connect({'effect': 'tenant_storage_effect'},
-                            {'schemaVersion': 1, 'operation': 'drop', 'tenantId': 'acme',
-                             'database': 'liwan_scratch_' + 'a' * 32, 'requestId': '687674dc-5789-4a99-b151-12d69f010cc3'},
-                            env=dict(self.env, **{gate.DELETION_ENV: 'true'}))
+        conn = self.connect({'effect': 'tenant_storage_effect'}, storage_request(operation='drop'), env=dict(self.env, **{gate.DELETION_ENV: 'true'}))
         self.assertIn('request', conn.read_line())
         conn.send({'proceed': True})
         conn.finish()
@@ -659,6 +671,254 @@ class DeletionSwitchTests(GateCase):
             self.assertIn('request', conn.read_line(), operation)
             conn.send({'proceed': True})
             conn.finish()
+
+
+class DeletionArmedTests(GateCase):
+    """A real destructive request also needs the gate's own ledger entry for its tenant: bound to it, matured and not dead."""
+    HOUR = 3600
+
+    def setUp(self):
+        super().setUp()
+        for name in ('tenant_drop_effect', 'tenant_storage_effect', 'tenant_telephony_effect', 'tenant_offsite_purge_effect', 'tenant_deletion_arm_effect'):
+            self.effects[name] = 'touch'
+        self.flagged = dict(self.env, **{gate.DELETION_ENV: 'true'})
+        self.started = self.root / 'started'
+
+    def destructive(self, **drop_plan):
+        """Every real destructive request the control plane or a forger can send, with the scope that serves it."""
+        plan = {**drop_request()['plan'], **drop_plan}
+        stages = [('tenant_drop_effect', drop_request(action=stage, plan=plan), 'local') for stage in schema.DROP_STAGES]
+        return stages + [('tenant_storage_effect', storage_request(operation='drop'), 'local'),
+                         ('tenant_telephony_effect', telephony_request(operation='drop'), 'local'),
+                         ('tenant_telephony_effect', telephony_purge_request(), 'network'),
+                         ('tenant_offsite_purge_effect', offsite_request(), 'network')]
+
+    def refused_as(self, code, effect, request, scope='local', env=None, **kwargs):
+        lines, _ = self.converse({'effect': effect}, request, env=env or self.flagged, scope=scope, **kwargs)
+        self.assertEqual([{'error_code': code}, {'exit': 2}], lines, (effect, request))
+        self.assertFalse(self.started.exists(), (effect, request))  # the effect was never started
+
+    def reaches(self, effect, request, scope='local', env=None, **kwargs):
+        conn = self.connect({'effect': effect}, request, env=env or self.flagged, scope=scope, **kwargs)
+        self.assertIn('request', conn.read_line(), (effect, request))
+        conn.send({'proceed': True})
+        conn.finish()
+        self.assertTrue(self.started.exists())
+        self.started.unlink()
+
+    def test_without_an_entry_every_real_destructive_request_is_refused_and_nothing_starts(self):
+        for effect, request, scope in self.destructive():
+            with self.subTest(effect=effect, request=request):
+                self.refused_as('deletion_unarmed', effect, request, scope)
+
+    def test_a_forged_request_for_a_tenant_nobody_armed_is_refused(self):
+        self.arm()
+        forged = {'tenant_drop_effect': lambda r: {**r, 'plan': {**r['plan'], 'tenantId': 'victim'}},
+                  'tenant_storage_effect': lambda r: {**r, 'tenantId': 'victim'},
+                  'tenant_telephony_effect': lambda r: {**r, 'tenantId': 'victim'},
+                  'tenant_offsite_purge_effect': lambda r: {**r, 'tenantId': 'victim'}}
+        for effect, request, scope in self.destructive():
+            with self.subTest(effect=effect, request=request):
+                self.refused_as('deletion_unarmed', effect, forged[effect](request), scope)
+
+    def test_an_armed_matured_tenant_passes_every_destructive_request(self):
+        self.arm()
+        for effect, request, scope in self.destructive():
+            with self.subTest(effect=effect, request=request):
+                self.reaches(effect, request, scope)
+
+    def test_a_binding_that_differs_from_the_entry_is_refused(self):
+        self.arm()
+        drop = lambda **plan: [(e, r, s) for e, r, s in self.destructive(**plan) if e == 'tenant_drop_effect']
+        cases = [(e, r, s) for key, value in (('database', 'liwan_victim'), ('requestId', UUID_B), ('controlTenantId', UUID_B)) for e, r, s in drop(**{key: value})]
+        cases += [('tenant_storage_effect', storage_request(operation='drop', database='liwan_victim'), 'local'),
+                  ('tenant_telephony_effect', telephony_purge_request(database='liwan_victim'), 'network'),
+                  ('tenant_telephony_effect', telephony_purge_request(requestId=UUID_B), 'network'),
+                  ('tenant_offsite_purge_effect', offsite_request(requestId=UUID_B), 'network')]
+        for effect, request, scope in cases:
+            with self.subTest(effect=effect, request=request):
+                self.refused_as('deletion_binding_mismatch', effect, request, scope)
+
+    def test_an_off_site_prefix_that_is_not_the_armed_one_is_refused(self):
+        self.arm(offsitePrefix='other')
+        self.refused_as('deletion_binding_mismatch', 'tenant_offsite_purge_effect', offsite_request(), 'network')
+        self.reaches('tenant_storage_effect', storage_request(operation='drop'))  # the other bindings still match
+
+    def test_the_storage_and_telephony_drop_request_ids_are_not_bound(self):
+        # a storage drop's requestId is a storage claim id, and the telephony drop has no deletion request id
+        self.arm()
+        self.reaches('tenant_storage_effect', storage_request(operation='drop', requestId=UUID_B))
+        self.reaches('tenant_telephony_effect', telephony_request(operation='drop', requestId=UUID_B))
+
+    def test_an_entry_is_not_usable_before_its_delay_and_is_exactly_usable_after_it(self):
+        for hours_ago, code in ((0, 'deletion_arm_maturing'), (71, 'deletion_arm_maturing')):
+            self.arm(hours_ago=hours_ago)
+            for effect, request, scope in self.destructive():
+                with self.subTest(hours_ago=hours_ago, effect=effect):
+                    self.refused_as(code, effect, request, scope)
+        self.arm(hours_ago=72)
+        self.reaches('tenant_storage_effect', storage_request(operation='drop'))
+        self.arm(hours_ago=-1)  # a clock that went backwards: the entry is in the future, so it has not matured
+        self.refused_as('deletion_arm_maturing', 'tenant_storage_effect', storage_request(operation='drop'))
+
+    def test_the_delay_and_the_ttl_are_the_gates_own_settings(self):
+        self.arm(hours_ago=3)
+        self.refused_as('deletion_arm_maturing', 'tenant_storage_effect', storage_request(operation='drop'))
+        self.reaches('tenant_storage_effect', storage_request(operation='drop'), env=dict(self.flagged, LIWAN_TENANT_DELETION_ARM_HOURS='2'))
+        self.arm(hours_ago=11)  # past a 10 h TTL
+        self.refused_as('deletion_unarmed', 'tenant_storage_effect', storage_request(operation='drop'),
+                        env=dict(self.flagged, LIWAN_TENANT_DELETION_ARM_HOURS='2', LIWAN_TENANT_DELETION_ARM_TTL_HOURS='10'))
+
+    def test_an_entry_past_its_ttl_is_dead_and_the_default_ttl_is_the_delay_plus_fourteen_days(self):
+        self.arm(hours_ago=72 + 14 * 24 - 1)
+        self.reaches('tenant_storage_effect', storage_request(operation='drop'))
+        self.arm(hours_ago=72 + 14 * 24)
+        for effect, request, scope in self.destructive():
+            with self.subTest(effect=effect):
+                self.refused_as('deletion_unarmed', effect, request, scope)
+        self.now += 1  # time passing is what kills an entry, not the entry itself
+        self.arm(hours_ago=100)
+        self.reaches('tenant_storage_effect', storage_request(operation='drop'))
+        self.now += 400 * self.HOUR
+        self.refused_as('deletion_unarmed', 'tenant_storage_effect', storage_request(operation='drop'))
+
+    def test_a_replayed_request_after_disarm_or_with_another_request_id_is_refused(self):
+        self.arm()
+        self.reaches('tenant_offsite_purge_effect', offsite_request(), 'network')
+        (self.state / ledger.LEDGER_DIRECTORY / 'acme.json').unlink()  # disarm
+        self.refused_as('deletion_unarmed', 'tenant_offsite_purge_effect', offsite_request(), 'network')
+        self.arm(requestId=UUID_B, hours_ago=80)  # re-armed for a new deletion request
+        self.refused_as('deletion_binding_mismatch', 'tenant_offsite_purge_effect', offsite_request(requestId=UUID_A), 'network')
+        self.reaches('tenant_offsite_purge_effect', offsite_request(requestId=UUID_B), 'network')
+
+    def test_the_flag_is_checked_before_the_ledger_is_consulted(self):
+        # a tampered ledger and no entry both stay hidden behind deletion_disabled
+        (self.state / ledger.LEDGER_DIRECTORY).mkdir(mode=0o700)
+        (self.state / ledger.LEDGER_DIRECTORY / 'acme.json').write_text('not json')
+        os.chmod(self.state / ledger.LEDGER_DIRECTORY / 'acme.json', 0o666)
+        for effect, request, scope in self.destructive():
+            with self.subTest(effect=effect):
+                self.refused_as('deletion_disabled', effect, request, scope, env=self.env)
+        for effect, request, scope in self.destructive():
+            with self.subTest(effect=effect, armed='malformed settings'):
+                self.refused_as('deletion_disabled', effect, request, scope, env=dict(self.env, LIWAN_TENANT_DELETION_ARM_HOURS='x'))
+
+    def test_dry_runs_never_consult_the_ledger(self):
+        for effect, request, scope in self.destructive():
+            if effect == 'tenant_telephony_effect' and request['operation'] == 'drop':
+                continue  # a telephony drop has no dry run
+            with self.subTest(effect=effect, request=request):
+                self.reaches(effect, {**request, 'dryRun': True}, scope, env=self.env)
+        (self.state / ledger.LEDGER_DIRECTORY).mkdir(mode=0o700)
+        os.symlink('/etc/passwd', self.state / ledger.LEDGER_DIRECTORY / 'acme.json')
+        self.reaches('tenant_offsite_purge_effect', offsite_request(dryRun=True), 'network', env=self.env)
+
+    def test_the_effects_that_delete_nothing_never_consult_the_ledger(self):
+        for effect, request in (('tenant_storage_effect', storage_request(operation='verify')), ('tenant_telephony_effect', telephony_request(operation='suspend')),
+                                ('tenant_deletion_arm_effect', arm_request())):
+            with self.subTest(effect=effect):
+                self.reaches(effect, request, env=self.env)  # no flag, no entry
+
+    def test_arming_works_with_the_flag_off_and_only_in_the_local_scope(self):
+        for operation in ('arm', 'disarm', 'status'):
+            with self.subTest(operation=operation):
+                self.reaches('tenant_deletion_arm_effect', arm_request(operation=operation), env=self.env)
+                self.refused_as('effect_scope_refused', 'tenant_deletion_arm_effect', arm_request(operation=operation), 'network', env=self.flagged)
+
+    def test_the_arm_effect_gets_its_settings_and_no_other_gate_variable(self):
+        self.effects['tenant_deletion_arm_effect'] = 'env'
+        settings = {'LIWAN_TENANT_DELETION_ARM_HOURS': '5', 'LIWAN_TENANT_DELETION_ARM_TTL_HOURS': '50', 'LIWAN_TENANT_DELETION_MAX_ARMED': '2'}
+        lines, _ = self.converse({'effect': 'tenant_deletion_arm_effect'}, arm_request(), env=dict(self.flagged, **settings, SECRET_TOKEN='x'))
+        child = lines[0]['env']
+        self.assertEqual(settings, {name: child[name] for name in settings})
+        self.assertNotIn('SECRET_TOKEN', child)
+        self.assertNotIn(gate.DELETION_ENV, child)
+
+    def test_malformed_settings_are_a_named_refusal_and_never_a_default(self):
+        self.arm()
+        for name, value in (('LIWAN_TENANT_DELETION_ARM_HOURS', 'x'), ('LIWAN_TENANT_DELETION_ARM_HOURS', '0'), ('LIWAN_TENANT_DELETION_ARM_HOURS', '-1'),
+                            ('LIWAN_TENANT_DELETION_ARM_HOURS', ''), ('LIWAN_TENANT_DELETION_ARM_HOURS', '1.5'), ('LIWAN_TENANT_DELETION_ARM_HOURS', ' 72'),
+                            ('LIWAN_TENANT_DELETION_ARM_TTL_HOURS', 'x'), ('LIWAN_TENANT_DELETION_ARM_TTL_HOURS', '72'),
+                            ('LIWAN_TENANT_DELETION_MAX_ARMED', '0'), ('LIWAN_TENANT_DELETION_MAX_ARMED', 'many')):
+            with self.subTest(name=name, value=value):
+                self.refused_as('deletion_arm_settings_invalid', 'tenant_storage_effect', storage_request(operation='drop'), env=dict(self.flagged, **{name: value}))
+
+    def test_a_tampered_ledger_is_untrusted(self):
+        directory = self.state / ledger.LEDGER_DIRECTORY
+        entry = directory / 'acme.json'
+        request = storage_request(operation='drop')
+
+        def fresh():
+            if directory.is_symlink():
+                directory.unlink()
+            elif directory.exists():
+                __import__('shutil').rmtree(directory)
+            self.arm()
+
+        fresh()
+        os.chmod(entry, 0o620)  # group-writable
+        self.refused_as('runtime_untrusted', 'tenant_storage_effect', request)
+        fresh()
+        os.chmod(entry, 0o602)  # writable by other
+        self.refused_as('runtime_untrusted', 'tenant_storage_effect', request)
+        fresh()
+        entry.unlink()
+        os.symlink(self.root / 'elsewhere.json', entry)  # a link, even to a good body
+        (self.root / 'elsewhere.json').write_text(json.dumps(ledger.new_entry({'requestId': UUID_A, 'controlTenantId': UUID_C, 'tenantId': 'acme',
+                                                                                'database': 'liwan_acme', 'offsitePrefix': 'acme'}, 1)))
+        self.refused_as('runtime_untrusted', 'tenant_storage_effect', request)
+        fresh()
+        entry.write_text('{"requestId": "x"}')  # a body that does not fit
+        os.chmod(entry, 0o600)
+        self.refused_as('runtime_untrusted', 'tenant_storage_effect', request)
+        fresh()
+        (directory / 'victim.json').write_text(entry.read_text())  # acme's entry filed under another tenant's name
+        os.chmod(directory / 'victim.json', 0o600)
+        self.refused_as('runtime_untrusted', 'tenant_storage_effect', storage_request(operation='drop', tenantId='victim'))
+        fresh()
+        os.chmod(directory, 0o770)  # the directory itself is group-writable
+        self.refused_as('runtime_untrusted', 'tenant_storage_effect', request)
+        fresh()
+        os.rename(directory, self.root / 'real-ledger')
+        os.symlink(self.root / 'real-ledger', directory)  # the directory is a link to a good one
+        self.refused_as('runtime_untrusted', 'tenant_storage_effect', request)
+
+    def test_the_network_scope_checks_and_reads_the_ledger_too(self):
+        self.arm()
+        self.reaches('tenant_offsite_purge_effect', offsite_request(), 'network')
+        self.assertIn(ledger.LEDGER_DIRECTORY, gate.NETWORK_STATE_DIRS)
+        os.chmod(self.state / ledger.LEDGER_DIRECTORY, 0o770)
+        self.refused_as('runtime_untrusted', 'tenant_offsite_purge_effect', offsite_request(), 'network')
+
+    def test_the_legitimate_path_arm_then_wait_then_every_step_runs(self):
+        # the real arm effect writes the entry; the gate's clock (the test's) then passes the delay
+        self.effects['tenant_deletion_arm_effect'] = gate.EFFECTS['tenant_deletion_arm_effect']
+        lines, status = self.converse({'effect': 'tenant_deletion_arm_effect'}, arm_request(), env=self.env, argv=gate.child_argv)
+        self.assertEqual(0, status)
+        self.assertEqual('armed', lines[0]['result']['state'])
+        armed_at = lines[0]['result']['armedAt']
+        self.now = armed_at + 72 * self.HOUR - 1
+        for effect, request, scope in self.destructive():
+            self.refused_as('deletion_arm_maturing', effect, request, scope)
+        lines, _ = self.converse({'effect': 'tenant_deletion_arm_effect'}, arm_request(operation='status'), env=self.env, argv=gate.child_argv)
+        self.assertEqual(('maturing', armed_at), (lines[0]['result']['state'], lines[0]['result']['armedAt']))
+        self.now += 1
+        for effect, request, scope in self.destructive():
+            with self.subTest(effect=effect, request=request):
+                self.reaches(effect, request, scope)
+        # a disarm closes it again
+        lines, _ = self.converse({'effect': 'tenant_deletion_arm_effect'}, arm_request(operation='disarm'), env=self.env, argv=gate.child_argv)
+        self.assertEqual({'result': {'state': 'disarmed'}}, lines[0])
+        for effect, request, scope in self.destructive():
+            self.refused_as('deletion_unarmed', effect, request, scope)
+
+    def test_a_missing_tenant_name_is_refused_as_unarmed(self):
+        # a request that names no tenant cannot match any entry (the schema refuses it first in a real gate)
+        self.arm()
+        for effect, request in (('tenant_drop_effect', {'action': 'drop_database'}), ('tenant_drop_effect', {'action': 'drop_database', 'plan': 'x'}),
+                                ('tenant_storage_effect', {'operation': 'drop'}), ('tenant_storage_effect', {'operation': 'drop', 'tenantId': '../acme'})):
+            with self.subTest(effect=effect, request=request):
+                self.refused_as('deletion_unarmed', effect, request)
 
 
 def alive(pid):
@@ -846,7 +1106,16 @@ def telephony_purge_request(**over):
 
 
 def offsite_request(**over):
-    return {'action': 'purge', 'tenantId': 'acme', 'settleSeconds': 60, **over}
+    return {'action': 'purge', 'tenantId': 'acme', 'requestId': UUID_A, 'settleSeconds': 60, **over}
+
+
+def arm_request(**over):
+    operation = over.get('operation', 'arm')
+    request = {'schemaVersion': 1, 'operation': operation, 'tenantId': 'acme', 'requestId': UUID_A}
+    if operation != 'disarm':
+        request.update({'controlTenantId': UUID_C, 'database': 'liwan_acme', 'offsitePrefix': 'acme'})
+    request.update(over)
+    return request
 
 
 def at(request, path, value):
@@ -902,7 +1171,12 @@ IDENTIFIER_FIELDS = [
 ] + [
     ('tenant_telephony_effect', telephony_purge_request, path) for path in (('tenantId',), ('requestId',), ('database',))
 ] + [
-    ('tenant_offsite_purge_effect', offsite_request, path) for path in (('tenantId',), ('action',))
+    ('tenant_offsite_purge_effect', offsite_request, path) for path in (('tenantId',), ('requestId',), ('action',))
+] + [
+    ('tenant_deletion_arm_effect', arm_request, path) for path in (
+        ('tenantId',), ('requestId',), ('operation',), ('schemaVersion',), ('controlTenantId',), ('database',), ('offsitePrefix',))
+] + [
+    ('tenant_deletion_arm_effect', lambda: arm_request(operation='disarm'), path) for path in (('tenantId',), ('requestId',), ('operation',), ('schemaVersion',))
 ]
 
 VALID = [
@@ -937,6 +1211,9 @@ VALID = [
     ('tenant_telephony_effect', telephony_purge_request(dryRun=True)),
     ('tenant_offsite_purge_effect', offsite_request()),
     ('tenant_offsite_purge_effect', offsite_request(dryRun=True, settleSeconds=0)),
+    ('tenant_deletion_arm_effect', arm_request()),
+    ('tenant_deletion_arm_effect', arm_request(operation='status')),
+    ('tenant_deletion_arm_effect', arm_request(operation='disarm')),
 ]
 
 
@@ -1028,6 +1305,7 @@ class RequestSchemaTests(unittest.TestCase):
                                     ('tenant_storage_effect', storage_request, ('requestId',)),
                                     ('tenant_telephony_effect', telephony_purge_request, ('database',)),
                                     ('tenant_offsite_purge_effect', offsite_request, ('tenantId',)),
+                                    ('tenant_offsite_purge_effect', offsite_request, ('requestId',)),
                                     ('tenant_offsite_purge_effect', offsite_request, ('settleSeconds',))):
             with self.subTest(effect=effect, path=path):
                 self.refuses(effect, at(build(), path, DELETE))
@@ -1059,6 +1337,15 @@ class RequestSchemaTests(unittest.TestCase):
                 ('tenant_storage_effect', storage_request, ('requestId',), 'not-a-uuid'),
                 ('tenant_telephony_effect', telephony_purge_request, ('dryRun',), 'true'),
                 ('tenant_telephony_effect', telephony_purge_request, ('database',), 'Liwan_Acme'),
+                ('tenant_offsite_purge_effect', offsite_request, ('requestId',), 'not-a-uuid'),
+                ('tenant_offsite_purge_effect', offsite_request, ('requestId',), UUID_A.upper()),
+                ('tenant_deletion_arm_effect', arm_request, ('operation',), 'drop'),
+                ('tenant_deletion_arm_effect', arm_request, ('schemaVersion',), 2),
+                ('tenant_deletion_arm_effect', arm_request, ('tenantId',), '../acme'),
+                ('tenant_deletion_arm_effect', arm_request, ('offsitePrefix',), 'a/b'),
+                ('tenant_deletion_arm_effect', arm_request, ('database',), 'Liwan_Acme'),
+                ('tenant_deletion_arm_effect', arm_request, ('controlTenantId',), 'not-a-uuid'),
+                ('tenant_deletion_arm_effect', arm_request, ('requestId',), 'not-a-uuid'),
                 ('tenant_offsite_purge_effect', offsite_request, ('settleSeconds',), -1),
                 ('tenant_offsite_purge_effect', offsite_request, ('settleSeconds',), 3601),
                 ('tenant_offsite_purge_effect', offsite_request, ('settleSeconds',), True),
@@ -1104,6 +1391,13 @@ class RequestSchemaTests(unittest.TestCase):
             with self.subTest(operation=operation):
                 self.refuses('tenant_telephony_effect', telephony_request(operation=operation, database='liwan_acme'))
                 self.refuses('tenant_telephony_effect', telephony_request(operation=operation, dryRun=True))
+
+    def test_the_arm_request_carries_exactly_the_keys_of_its_operation(self):
+        # `disarm` names the tenant and the request only; `arm` and `status` carry the whole binding; nothing else, and no config
+        self.refuses('tenant_deletion_arm_effect', {**arm_request(operation='disarm'), 'database': 'liwan_acme'})
+        self.refuses('tenant_deletion_arm_effect', {**arm_request(), 'armedAt': 1})
+        self.refuses('tenant_deletion_arm_effect', {**arm_request(), 'config': {}})
+        self.refuses('tenant_deletion_arm_effect', {**arm_request(operation='status'), 'dryRun': True})
 
     def test_the_offsite_purge_request_cannot_name_a_bucket_or_a_key(self):
         for key in ('bucket', 'endpoint', 'accessKey', 'secretKey', 'storeRoot', 'prefix'):
@@ -1190,7 +1484,7 @@ class GateRequestSchemaTests(GateCase):
 class EntryPointTests(unittest.TestCase):
     def test_effect_map_is_exactly_the_registered_modules(self):
         self.assertEqual(sorted(gate.EFFECTS), ['admin_password_effect', 'odoo_backup', 'odoo_effect', 'subscription_effect',
-                                                'tenant_drop_effect', 'tenant_offsite_purge_effect', 'tenant_status_effect',
+                                                'tenant_deletion_arm_effect', 'tenant_drop_effect', 'tenant_offsite_purge_effect', 'tenant_status_effect',
                                                 'tenant_storage_effect', 'tenant_telephony_effect'])
         for name, module in gate.EFFECTS.items():
             self.assertEqual(module, 'tools.shared_saas_lifecycle.' + name)
@@ -1226,7 +1520,7 @@ class MainScopeWiringTests(unittest.TestCase):
         child.wait(timeout=20)
         return [json.loads(line) for line in data.splitlines()]
 
-    PURGE = ('tenant_offsite_purge_effect', {'action': 'purge', 'tenantId': 'acme', 'settleSeconds': 0, 'dryRun': True})
+    PURGE = ('tenant_offsite_purge_effect', {'action': 'purge', 'tenantId': 'acme', 'requestId': UUID_A, 'settleSeconds': 0, 'dryRun': True})
     ORDINARY = ('tenant_telephony_effect', telephony_request(operation='verify'))
     REFUSED_SCOPE = [{'error_code': 'effect_scope_refused'}, {'exit': 2}]
     PAST_SCOPE = [{'error_code': 'runtime_unconfigured'}, {'exit': 2}]

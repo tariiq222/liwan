@@ -27,8 +27,11 @@ CAPTURE_ONLY_ENV = {
 }
 
 
+REQUEST_ID = '687674dc-5789-4a99-b151-12d69f010cc3'
+
+
 def request(**over):
-    return {'action': 'purge', 'tenantId': 'acme', 'settleSeconds': 0, 'config': {}, **over}
+    return {'action': 'purge', 'tenantId': 'acme', 'requestId': REQUEST_ID, 'settleSeconds': 0, 'config': {}, **over}
 
 
 class Case(unittest.TestCase):
@@ -177,7 +180,10 @@ class PurgeTest(Case):
         for bad in (request(tenantId='control-plane'), request(tenantId=''), request(tenantId='a/b'), request(tenantId='Acme'),
                     request(tenantId='acme/'), request(tenantId=None), request(settleSeconds=-1), request(settleSeconds=3601),
                     request(settleSeconds=1.5), request(settleSeconds=True), request(settleSeconds='5'), request(dryRun='yes'),
-                    request(action='drop'), request(extra=1), {'action': 'purge', 'tenantId': 'acme', 'config': {}}, [], 'x'):
+                    request(action='drop'), request(extra=1), {'action': 'purge', 'tenantId': 'acme', 'config': {}}, [], 'x',
+                    # the deletion request id is required and a uuid: the gate compares it with the armed entry
+                    {key: value for key, value in request().items() if key != 'requestId'}, request(requestId=None), request(requestId=''),
+                    request(requestId='not-a-uuid'), request(requestId=REQUEST_ID.upper()), request(requestId=REQUEST_ID + 'x')):
             with self.subTest(bad=bad):
                 self.put('acme/a.tar')
                 self.assertEqual('request_invalid', self.code(bad))

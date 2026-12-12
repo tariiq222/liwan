@@ -12,6 +12,8 @@ own stdio (a pipe or a socketpair) and gives it `--scope` itself. One wire proto
     out  lines   the effect's own lines, relayed unchanged
     out  last    {"exit": <code>}          a socket carries no exit status
 
+A real deletion (`is_real_deletion`) is refused unless the gate's own flag is set (`deletion_disabled`) and its own deletion ledger holds a
+matching, matured entry for the tenant (`deletion_unarmed`, `deletion_binding_mismatch`, `deletion_arm_maturing`; `deletion_ledger.py`).
 The gate reads `config` from the file named by its own LIWAN_SHARED_RUNTIME_CONFIG, so the worker never
 chooses the compose file. A refusal is `{"error_code": <code>}` followed by `{"exit": 2}`; it never echoes the
 request, the config or an environment value. When the peer hangs up (stdin EOF before the effect finishes, or an
@@ -29,11 +31,12 @@ import sys
 import threading
 import time
 
+from tools.shared_saas_lifecycle import deletion_ledger
 from tools.shared_saas_lifecycle.effect_schema import SchemaError, validate
 
 EFFECTS = {name: 'tools.shared_saas_lifecycle.' + name for name in (
     'odoo_effect', 'odoo_backup', 'subscription_effect', 'admin_password_effect', 'tenant_status_effect', 'tenant_drop_effect',
-    'tenant_storage_effect', 'tenant_telephony_effect', 'tenant_offsite_purge_effect')}
+    'tenant_storage_effect', 'tenant_telephony_effect', 'tenant_offsite_purge_effect', 'tenant_deletion_arm_effect')}
 
 MAX_REQUEST = 65536
 MAX_HEAD_LINE = 1024
@@ -59,6 +62,7 @@ DROP_EFFECT = 'tenant_drop_effect'
 STORAGE_EFFECT = 'tenant_storage_effect'
 TELEPHONY_EFFECT = 'tenant_telephony_effect'
 OFFSITE_EFFECT = 'tenant_offsite_purge_effect'
+ARM_EFFECT = 'tenant_deletion_arm_effect'
 # The operations that remove something, per effect that has both kinds. The drop effect and the off-site purge have no other kind.
 DESTRUCTIVE_OPERATIONS = {STORAGE_EFFECT: ('drop',), TELEPHONY_EFFECT: ('drop', 'purge')}
 ALWAYS_DESTRUCTIVE = (DROP_EFFECT, OFFSITE_EFFECT)
@@ -81,13 +85,16 @@ EFFECT_ENV = {
     OFFSITE_EFFECT: ('LIWAN_BACKUP_S3_ENDPOINT', 'LIWAN_BACKUP_S3_REGION', 'LIWAN_BACKUP_S3_BUCKET',
                      'LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY', 'LIWAN_BACKUP_S3_PRUNE_SECRET_KEY', 'LIWAN_TENANT_DELETION_OFFSITE_STORE_ROOT'),
     TELEPHONY_EFFECT: ('LIWAN_TELEPHONY_AGENT_URL', 'LIWAN_TELEPHONY_ADMIN_TOKEN'),
+    ARM_EFFECT: deletion_ledger.SETTINGS_ENV,
 }
 DEFAULT_PATH = '/usr/bin:/bin'
 EFFECT_STATE_DIRS = ('reservations', 'credentials', 'classifications', 'restore-effects', 'reconfigure',
-                     'runtime-gate-history', 'tenant-storage', 'backups', 'tenant-telephony', BACKUP_LOCK_DIR_NAME)
-# The state directories the two network purges use: the telephony purge's lock directory and the off-site drill store root. Both are
-# ReadWritePaths= of the network unit, which follows a link, so the trust rule checks them like the others (a missing one is fine).
-NETWORK_STATE_DIRS = ('tenant-telephony', 'offsite-drill')
+                     'runtime-gate-history', 'tenant-storage', 'backups', 'tenant-telephony', deletion_ledger.LEDGER_DIRECTORY,
+                     BACKUP_LOCK_DIR_NAME)
+# The state directories the two network purges use: the telephony purge's lock directory and the off-site drill store root (both
+# ReadWritePaths= of the network unit, which follows a link) and the deletion ledger, which that instance only reads. The trust rule
+# checks them like the others (a missing one is fine).
+NETWORK_STATE_DIRS = ('tenant-telephony', 'offsite-drill', deletion_ledger.LEDGER_DIRECTORY)
 
 
 class Refusal(Exception):
@@ -273,14 +280,51 @@ def check_effect_scope(effect, request, scope, env):
         raise Refusal('effect_scope_refused')
 
 
-def check_deletion_switch(effect, request, env):
-    """A real deletion needs the flag in the gate's own unit; a compromised worker cannot supply it. Dry runs never change anything.
-    The storage effect's `drop` removes a tenant's bucket and IAM resources, the telephony effect's `drop` removes the
-    company's provisioning record and its `purge` empties the company's state in the telephony cell, and the off-site purge
-    deletes the tenant's backup objects, so all of them are deletions too."""
+def is_real_deletion(effect, request):
+    """A request that removes something. The storage effect's `drop` removes a tenant's bucket and IAM resources, the telephony effect's
+    `drop` removes the company's provisioning record and its `purge` empties the company's state in the telephony cell, the off-site
+    purge deletes the tenant's backup objects and every stage of the drop effect belongs to the final deletion, so all of them are
+    deletions. Dry runs never change anything."""
     destructive = effect in ALWAYS_DESTRUCTIVE or request.get('operation') in DESTRUCTIVE_OPERATIONS.get(effect, ())
-    if destructive and request.get('dryRun') is not True and env.get(DELETION_ENV) != 'true':
+    return destructive and request.get('dryRun') is not True
+
+
+def check_deletion_switch(effect, request, env):
+    """A real deletion needs the flag in the gate's own unit; a compromised worker cannot supply it."""
+    if is_real_deletion(effect, request) and env.get(DELETION_ENV) != 'true':
         raise Refusal('deletion_disabled')
+
+
+def deletion_binding(effect, request):
+    """What a real deletion request says about the deletion it belongs to, to compare with the tenant's armed entry: its tenant, and the
+    database, the deletion request and the control tenant wherever it carries them. The storage effect's `requestId` is a storage claim
+    id and the telephony `drop` has no deletion request id, so neither is bound; the off-site prefix is the tenant id the purge empties."""
+    if effect == DROP_EFFECT:
+        plan = request.get('plan') if isinstance(request.get('plan'), dict) else {}
+        return {key: plan.get(key) for key in ('tenantId', 'requestId', 'controlTenantId', 'database')}
+    if effect == OFFSITE_EFFECT:
+        return {'tenantId': request.get('tenantId'), 'offsitePrefix': request.get('tenantId'), 'requestId': request.get('requestId')}
+    binding = {'tenantId': request.get('tenantId')}
+    if effect == STORAGE_EFFECT or (effect == TELEPHONY_EFFECT and request.get('operation') == 'purge'):
+        binding['database'] = request.get('database')
+    if effect == TELEPHONY_EFFECT and request.get('operation') == 'purge':
+        binding['requestId'] = request.get('requestId')
+    return binding
+
+
+def check_deletion_armed(effect, request, env, state_dir, euid, now):
+    """A real deletion also needs the gate's own record that this tenant's deletion was armed (deletion_ledger.py), with the same
+    bindings, long enough ago and not too long ago. Without it a request that names any tenant and database would run: the control-plane
+    worker is not a root of trust. It runs after the flag, so a host with the flag off still answers `deletion_disabled` first."""
+    if not is_real_deletion(effect, request):
+        return
+    binding = deletion_binding(effect, request)
+    try:
+        config = deletion_ledger.settings(env)
+        entry = deletion_ledger.read(state_dir, binding['tenantId'], euid)
+        deletion_ledger.check(entry, binding, now, config)
+    except deletion_ledger.LedgerError as error:
+        raise Refusal(error.code) from None
 
 
 # ---- supervision --------------------------------------------------------------------------------------------------
@@ -421,7 +465,7 @@ def run(in_fd, out_fd, env, *, grace=KILL_GRACE, **kwargs):
 
 
 def _run(state, in_fd, out_fd, env, *, stop, scope, effects=EFFECTS, argv=child_argv, grace=KILL_GRACE, head_timeout=HEAD_TIMEOUT,
-        euid=None, lstat=os.lstat, validator=validate):
+        euid=None, lstat=os.lstat, validator=validate, clock=time.time):
     """The body of one connection; `state` records the effect process so `run` can stop it on an unexpected error."""
     euid = os.geteuid() if euid is None else euid
     reader = LineReader(in_fd, head_timeout)
@@ -432,6 +476,7 @@ def _run(state, in_fd, out_fd, env, *, stop, scope, effects=EFFECTS, argv=child_
         check_effect_scope(effect, request, scope, env)
         check_deletion_switch(effect, request, env)
         request['config'] = load_config(env, euid, lstat, scope)
+        check_deletion_armed(effect, request, env, request['config']['stateDir'], euid, int(clock()))
         try:
             child = subprocess.Popen(argv(effects[effect]), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL, env=child_env(env, effect, request['config']['stateDir'], scope),
