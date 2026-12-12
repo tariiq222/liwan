@@ -182,6 +182,34 @@ describe('the telephony queue surface without the queues feature', () => {
 })
 
 describe('the telephony queue form', () => {
+  it('uses one announcement interval for position and measured wait estimates and saves the choice', async () => {
+    const $api = vi.fn(async (path: string, options: { method?: string; body?: TelephonyQueueWrite }) => {
+      if (options.method === 'POST') return { ...options.body, id: 8, companyId: 1, members: [], noAnswerDestination: { type: 'hangup', extension: null, queue: null, announcement: null, number: null } }
+      if (path === '/api/v1/telephony/settings') return SETTINGS
+      if (path === '/api/v1/telephony/settings/options') return OPTIONS
+      if (path === '/api/v1/telephony/extensions') return EXTENSIONS
+      return { items: [], total: 0 }
+    })
+    const screen = mount('TelephonyQueueForm', { backTo: '/settings/apps/telephony#queues' }, $api)
+    await screen.settle()
+    expect(byTestId(screen.root, 'telephony-queue-wait-time').props.modelValue).toBe(false)
+    expect(byTestId(screen.root, 'telephony-queue-position-seconds')).toBeUndefined()
+    await screen.update('telephony-queue-wait-time', true)
+    expect(byTestId(screen.root, 'telephony-queue-position-seconds')).toBeDefined()
+    expect(byTestId(screen.root, 'telephony-queue-wait-time-help')).toBeDefined()
+    await screen.update('telephony-queue-position', true)
+    await screen.update('telephony-queue-wait-time', false)
+    expect(byTestId(screen.root, 'telephony-queue-position-seconds')).toBeDefined()
+    await screen.update('telephony-queue-wait-time', true)
+    await screen.update('telephony-queue-position-seconds', 60)
+    await screen.update('telephony-queue-name', 'Support')
+    await screen.update('telephony-queue-number', '6000')
+    byTestId(screen.root, 'telephony-queue-form').props.onSubmit({ preventDefault: vi.fn() })
+    await screen.settle()
+    expect($api.mock.calls.find(call => call[1]?.method === 'POST')![1].body).toMatchObject({ waitTimeAnnouncement: true, positionAnnouncement: true, positionAnnouncementSeconds: 60, callbackEnabled: false })
+    screen.app.unmount()
+  })
+
   it('requires consent audio then saves callback for the original caller only', async () => {
     const $api = vi.fn(async (path: string, options: { method?: string; body?: TelephonyQueueWrite }) => {
       if (options.method === 'POST') return { ...options.body, id: 8, companyId: 1, members: [], noAnswerDestination: { type: 'hangup', extension: null, queue: null, announcement: null, number: null } }
@@ -244,6 +272,7 @@ describe('the telephony queue form', () => {
       noAnswerRetries: 3,
       holdMusic: 'ringback',
       positionAnnouncement: false,
+      waitTimeAnnouncement: false,
       positionAnnouncementSeconds: 45,
       recording: 'policy',
       callbackEnabled: false, callbackDelaySeconds: 30, callbackPromptId: null,

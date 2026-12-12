@@ -39,7 +39,7 @@ import TelephonyDestinationField from './TelephonyDestinationField.vue'
 const FORM_FIELDS = new Set([
   'name', 'number', 'active', 'strategy', 'members', 'maxWaitSeconds', 'maxWaitingCallers', 'noAnswerRetries',
   'callbackEnabled', 'callbackDelaySeconds', 'callbackPromptId',
-  'holdMusic', 'positionAnnouncement', 'positionAnnouncementSeconds', 'recording', 'noAnswerDestination',
+  'holdMusic', 'waitTimeAnnouncement', 'positionAnnouncement', 'positionAnnouncementSeconds', 'recording', 'noAnswerDestination',
 ])
 
 const props = defineProps<{
@@ -84,6 +84,7 @@ const form = reactive({
   noAnswerRetries: props.queue?.noAnswerRetries ?? 3,
   holdMusic: (props.queue?.holdMusic ?? 'default') as TelephonyHoldMusic,
   positionAnnouncement: props.queue?.positionAnnouncement ?? false,
+  waitTimeAnnouncement: props.queue?.waitTimeAnnouncement ?? false,
   positionAnnouncementSeconds: props.queue?.positionAnnouncementSeconds ?? 45,
   callbackEnabled: props.queue?.callbackEnabled ?? false,
   callbackDelaySeconds: props.queue?.callbackDelaySeconds ?? 30,
@@ -115,6 +116,7 @@ watch(ready, (isReady) => {
     callbackEnabled: defaultOf(options.value, 'callbackEnabled', form.callbackEnabled),
     callbackDelaySeconds: defaultOf(options.value, 'callbackDelaySeconds', form.callbackDelaySeconds),
     positionAnnouncement: defaultOf(options.value, 'positionAnnouncement', form.positionAnnouncement),
+    waitTimeAnnouncement: defaultOf(options.value, 'waitTimeAnnouncement', form.waitTimeAnnouncement),
     positionAnnouncementSeconds: defaultOf(options.value, 'positionAnnouncementSeconds', form.positionAnnouncementSeconds),
     recording: defaultOf<string>(options.value, 'recording', form.recording) as TelephonyQueueRecording,
   })
@@ -195,6 +197,7 @@ function buildPayload(): TelephonyQueueWrite {
     noAnswerRetries: form.noAnswerRetries,
     holdMusic: form.holdMusic,
     positionAnnouncement: form.positionAnnouncement,
+    waitTimeAnnouncement: form.waitTimeAnnouncement,
     positionAnnouncementSeconds: form.positionAnnouncementSeconds,
     recording: form.recording,
     callbackEnabled: form.callbackEnabled,
@@ -325,7 +328,11 @@ async function submit() {
           <SharedSettingRow :label="t('telephony.queue.positionAnnouncement')" :description="t('telephony.queue.positionAnnouncementHint')">
             <USwitch v-model="form.positionAnnouncement" :aria-label="t('telephony.queue.positionAnnouncement')" :disabled="locked" data-testid="telephony-queue-position" />
           </SharedSettingRow>
-          <UFormField v-if="form.positionAnnouncement" name="queue-position-seconds" :label="t('telephony.queue.positionAnnouncementSeconds')" :error="fieldErrors.positionAnnouncementSeconds">
+          <SharedSettingRow :label="t('telephony.queue.waitTimeAnnouncement')" :description="t('telephony.queue.waitTimeAnnouncementHint')">
+            <USwitch v-model="form.waitTimeAnnouncement" :aria-label="t('telephony.queue.waitTimeAnnouncement')" :disabled="locked" data-testid="telephony-queue-wait-time" />
+          </SharedSettingRow>
+          <UAlert v-if="form.waitTimeAnnouncement" color="neutral" variant="subtle" icon="i-lucide-info" :title="t('telephony.queue.waitTimeMeasured')" :description="t('telephony.queue.waitTimeRequirements')" data-testid="telephony-queue-wait-time-help" />
+          <UFormField v-if="form.positionAnnouncement || form.waitTimeAnnouncement" name="queue-position-seconds" :label="t('telephony.queue.positionAnnouncementSeconds')" :error="fieldErrors.positionAnnouncementSeconds">
             <UInputNumber v-model="form.positionAnnouncementSeconds" class="w-full" v-bind="rangeOf(options, 'positionAnnouncementSeconds')" :disabled="locked" data-testid="telephony-queue-position-seconds" />
           </UFormField>
         </div>
