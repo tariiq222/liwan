@@ -29,7 +29,10 @@ from deploy import recovery_bundle
 from deploy.backup import artifact
 from deploy.backup.keyring import Keyring
 from deploy.backup.manifest import BackupManifest
+from deploy.backup.recover import fetch_artifact
+from deploy.release import bringup, common, pools
 from deploy.release.release import CONFIG_KEYS, Paths, load_config
+from deploy.s3_client import FilesystemStore
 
 REAL_KDF_ITERATIONS = recovery_bundle.KDF_ITERATIONS
 PASSPHRASE = 'correct horse battery staple'
@@ -54,6 +57,23 @@ ENCODED_BACKUP_KEYS = {key_id: base64.b64encode(line.encode()).decode() for key_
 ALL_SECRET_VALUES = [*SECRETS.values(), *BACKUP_KEYS.values(), *ENCODED_BACKUP_KEYS.values(), PEM_BODY]
 
 
+class FakeOwnership:
+    """The seam of ``restore-keys``: a test is not root, so the owner each staged file is given is recorded, not set."""
+
+    def __init__(self) -> None:
+        self.effective_uid = 0
+        self.owners: list[tuple[int, int]] = []
+        self.fail_at: int | None = None
+
+    def euid(self) -> int:
+        return self.effective_uid
+
+    def fchown(self, descriptor: int, uid: int, gid: int) -> None:
+        if self.fail_at is not None and len(self.owners) == self.fail_at:
+            raise OSError(1, 'injected fault')
+        self.owners.append((uid, gid))
+
+
 class BundleCase(unittest.TestCase):
     def setUp(self) -> None:
         handlers = {number: signal.getsignal(number) for number in recovery_bundle.INTERRUPTING_SIGNALS}
@@ -64,7 +84,8 @@ class BundleCase(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.root = Path(tempfile.mkdtemp(prefix='recovery-test-')).resolve()
         self.addCleanup(shutil.rmtree, self.root, True)
-        self.paths = Paths(config_root=self.root / 'etc-liwan-release')
+        self.paths = Paths(config_root=self.root / 'etc-liwan-release', state_root=self.root / 'state-root')
+        self.ownership = FakeOwnership()
         self.record = self.root / 'state' / 'recovery-key-verification.json'
         self.record.parent.mkdir()
         self.output = self.root / 'out' / 'bundle.enc'
@@ -159,7 +180,7 @@ class BundleCase(unittest.TestCase):
             code = recovery_bundle.main(
                 [*argv, '--passphrase-fd', str(self.passphrase_fd(passphrase))],
                 paths=self.paths, record_path=self.record, runner=runner,
-                ring_env_files=[self.tenant_backup_env, self.effect_env],
+                ring_env_files=[self.tenant_backup_env, self.effect_env], ownership=self.ownership,
             )
         return code, out.getvalue(), err.getvalue()
 
@@ -207,6 +228,49 @@ class BundleCase(unittest.TestCase):
         )
         (directory / artifact.MANIFEST_NAME).write_text(manifest.to_json(ring), encoding='utf-8')
         return directory
+
+    # --- a rebuilt host ----------------------------------------------------------------------------------
+
+    def fresh_host(self) -> None:
+        """What bring-up leaves on a rebuilt host: placeholder rings, new generated secrets, empty ring directories."""
+        for key_id in BACKUP_KEYS:
+            (self.ring_dir / key_id).unlink()
+        self.write_env_files(
+            shared={'LIWAN_SECRET_KEYS': 'REPLACE_WITH_ring', 'AI_KEY_ENCRYPTION_KEYS': None, 'AI_TOKEN_KEY': ''},
+            control={'ADMIN_SECRET_KEYS': 'change-me', 'ADMIN_SECRET_KEY_ID': 'k1', 'PAYMENT_TOKEN_KEYS': ''},
+        )
+        self.shared_env.chmod(0o640)
+        with self.shared_env.open('a', encoding='utf-8') as handle:
+            handle.write('# an operator line\nOTHER_SETTING=keep me\n')
+        for name in recovery_bundle.PASSWORD_FILES:
+            path = self.private_dir / name
+            path.chmod(0o600)
+            path.write_text(f'generated-{name}-value\n', encoding='utf-8')
+            path.chmod(0o400)
+        (self.storage_dir / 'oci_naming_key').unlink()
+        self.proof_key.write_text(PEM.replace(PEM_BODY, 'MC4CAQAwBQYDK2VwBCIEIgeneratedProofKeyBytes0000000000000'))
+        self.private_file(Path(f'{self.proof_key}.pub'), 'generated public key\n').chmod(0o644)
+
+    def tree_state(self) -> dict[str, tuple[bytes, int, int]]:
+        """Content, mode and mtime of every file of the fake host and its config, and so every file a run adds or touches."""
+        state = {}
+        for base in (self.root / 'host', self.root / 'etc-liwan-release', self.root / 'etc-liwan'):
+            for path in sorted(base.rglob('*')):
+                info = path.lstat()
+                if stat.S_ISREG(info.st_mode):
+                    state[str(path)] = (path.read_bytes(), stat.S_IMODE(info.st_mode), info.st_mtime_ns)
+        return state
+
+    def host_collected(self) -> dict[str, object]:
+        return recovery_bundle.collect(
+            load_config(self.paths, 'production'), 'production',
+            ring_env_files=[self.tenant_backup_env, self.effect_env],
+        )
+
+    def restore(self, *extra: str, passphrase: str = PASSPHRASE) -> tuple[int, str, str]:
+        return self.run_command(
+            ['restore-keys', '--environment', 'production', '--bundle', str(self.output), *extra], passphrase,
+        )
 
     def assert_no_secret(self, *texts: str) -> None:
         for text in texts:
@@ -1345,6 +1409,463 @@ class TestFirstReviewFixes(BundleCase):
         self.assert_no_secret(self.record.read_text())
 
 
+class TestRestoreKeys(BundleCase):
+    """``restore-keys`` puts a bundle's keys back on a rebuilt host, refuses before writing, and never prints a value."""
+
+    MANAGED = {name for ring, current, _ in recovery_bundle.RINGS for name in (ring, current)} | {'AI_TOKEN_KEY'}
+
+    def rebuilt(self) -> Path:
+        """Export from the working host, make one real artifact, then turn the host into a freshly brought-up one."""
+        self.exported()
+        fetched = self.make_artifact()
+        self.original = self.host_collected()
+        self.fresh_host()
+        return fetched
+
+    def restored(self) -> str:
+        code, out, err = self.restore()
+        self.assertEqual((code, err), (0, ''), out)
+        return out
+
+    def assert_refused(self, message: str, *args: str, passphrase: str = PASSPHRASE) -> str:
+        """A refusal: exit 2, one stderr line holding ``message``, nothing on stdout, every file as it was."""
+        before = self.tree_state()
+        code, out, err = self.restore(*args, passphrase=passphrase)
+        self.assertEqual(code, 2, out)
+        self.assertEqual(out, '')
+        self.assertIn(message, err)
+        self.assertEqual(err.count('\n'), 1)
+        self.assertEqual(self.tree_state(), before)
+        self.assertEqual(self.staged_leftovers(), [])
+        self.assert_no_secret(err)
+        return err
+
+    def unmanaged(self, lines: list[str]) -> list[str]:
+        """The lines of an env file that no key of the bundle owns."""
+        return [line for line in lines if line.split('=')[0] not in self.MANAGED]
+
+    def mode_of(self, path: Path) -> int:
+        return stat.S_IMODE(path.stat().st_mode)
+
+    def staged_leftovers(self) -> list[Path]:
+        return sorted(path for base in (self.root / 'host', self.root / 'etc-liwan-release')
+                      for path in base.rglob(f'{recovery_bundle.STAGED_FILE_PREFIX}*'))
+
+    def second_ring(self, directory_name: str, files: dict[str, str]) -> Path:
+        directory = self.root / 'host' / directory_name
+        directory.mkdir(parents=True)
+        directory.chmod(0o700)
+        for key_id, line in files.items():
+            self.private_file(directory / key_id, line + '\n')
+        return directory
+
+    def name_ring(self, env_file: Path, directory: Path, current_id: str) -> None:
+        self.private_file(env_file, f'LIWAN_BACKUP_KEYRING_DIR={directory}\nLIWAN_BACKUP_KEY_ID={current_id}\n')
+
+    def with_tenant_ring(self) -> Path:
+        """A second source: the tenant backups seal with their own ring, named in ``tenant-backup.env``."""
+        other = self.second_ring('tenant-backup-keys', {'k5': 'backup-key-five-0123456789abcdef012'})
+        self.name_ring(self.tenant_backup_env, other, 'k5')
+        return other
+
+    def save_trees(self) -> Path:
+        saved = self.root / 'saved'
+        for name in ('host', 'etc-liwan-release', 'etc-liwan'):
+            if (self.root / name).exists():
+                shutil.copytree(self.root / name, saved / name)
+        return saved
+
+    def reset_trees(self, saved: Path) -> None:
+        for tree in saved.iterdir():
+            shutil.rmtree(self.root / tree.name)
+            shutil.copytree(tree, self.root / tree.name)
+
+    # --- the restore itself ------------------------------------------------------------------------------
+
+    def test_a_fresh_host_gets_every_item_back_and_the_restored_ring_opens_the_artifact(self):
+        fetched = self.rebuilt()
+        out = self.restored()
+        collected = self.host_collected()
+        self.assertEqual(collected['items'], self.original['items'])
+        self.assertEqual(collected['backup_keyring'], self.original['backup_keyring'])
+        store = FilesystemStore(fetched)
+        with tempfile.TemporaryDirectory(dir=self.root) as unpack:
+            opened = fetch_artifact(
+                store, recovery_bundle._artifact_ref(store), Path(unpack) / 'artifact', keyring=Keyring(self.ring_dir, 'k1'),
+            )
+        self.assertEqual(opened.manifest.tenant, 'acme')
+        code, _, err = self.verify(fetched, extra=['--no-record'])
+        self.assertEqual((code, err), (0, ''))
+        self.assert_no_secret(out)
+
+    def test_the_report_names_each_item_and_what_happened_to_it(self):
+        self.rebuilt()
+        lines = self.restored().splitlines()
+        self.assertEqual(lines[-1], 'recovery_bundle: restore-keys: 5 written, 11 replaced, 0 unchanged')
+        self.assertEqual(len(lines), 17)
+        for line in (
+            f'replaced LIWAN_SECRET_KEYS {self.shared_env}', f'written AI_KEY_ENCRYPTION_KEYS {self.shared_env}',
+            f'replaced AI_TOKEN_KEY {self.shared_env}', f'replaced ADMIN_SECRET_KEY_ID {self.control_env}',
+            f'replaced control-db-password {self.private_dir / "control-db-password"}',
+            f'written oci_naming_key {self.storage_dir / "oci_naming_key"}',
+            f'replaced release-proof-signing-key {self.proof_key}',
+            f'written backup-key:k1 {self.ring_dir / "k1"}', f'written backup-key:k2 {self.ring_dir / "k2"}',
+        ):
+            self.assertIn(line, lines)
+
+    def test_the_env_files_keep_their_other_lines_their_mode_and_their_owner(self):
+        self.rebuilt()
+        before = self.shared_env.read_text().splitlines()
+        info = self.shared_env.stat()
+        self.restored()
+        after = self.shared_env.read_text().splitlines()
+        after_info = self.shared_env.stat()
+        self.assertEqual((stat.S_IMODE(after_info.st_mode), after_info.st_uid, after_info.st_gid),
+                         (0o640, info.st_uid, info.st_gid))
+        self.assertEqual(self.unmanaged(after), self.unmanaged(before))
+        self.assertIn('OTHER_SETTING=keep me', after)
+        self.assertEqual(before.index('LIWAN_SECRET_KEYS=REPLACE_WITH_ring'),
+                         after.index(f'LIWAN_SECRET_KEYS={SECRETS["LIWAN_SECRET_KEYS"]}'))
+        self.assertEqual(common.parse_env_text(self.shared_env.read_text())['AI_KEY_ENCRYPTION_KEY_ID'], 'i1')
+
+    def test_a_ring_that_was_absent_is_appended_with_its_id(self):
+        self.exported()
+        self.write_env_files(control={'PAYMENT_TOKEN_KEYS': None, 'PAYMENT_TOKEN_KEY_ID': None})
+        out = self.restored()
+        self.assertIn(f'written PAYMENT_TOKEN_KEYS {self.control_env}', out)
+        self.assertEqual(common.parse_env_text(self.control_env.read_text())['PAYMENT_TOKEN_KEY_ID'], 'p1')
+
+    def test_files_get_the_modes_and_owners_bring_up_gives_them(self):
+        self.rebuilt()
+        self.restored()
+        for name in recovery_bundle.PASSWORD_FILES:
+            self.assertEqual(self.mode_of(self.private_dir / name), 0o400)
+        self.assertEqual(self.mode_of(self.storage_dir / 'oci_naming_key'), bringup.TENANT_STORAGE_FILE_MODE)
+        self.assertEqual(self.mode_of(self.ring_dir), 0o700)
+        for key_id in BACKUP_KEYS:
+            self.assertEqual(self.mode_of(self.ring_dir / key_id), 0o600)
+        self.assertEqual(len(self.ownership.owners), 9)
+        self.assertEqual(self.ownership.owners.count((bringup.TENANT_STORAGE_FILE_UID, bringup.TENANT_STORAGE_FILE_UID)), 1)
+        ring = self.ring_dir.stat()
+        self.assertGreaterEqual(self.ownership.owners.count((ring.st_uid, ring.st_gid)), 2)
+
+    def test_the_proof_key_replaces_the_generated_one_and_its_stale_public_key_is_removed(self):
+        self.rebuilt()
+        public = Path(f'{self.proof_key}.pub')
+        self.assertTrue(public.exists())
+        self.restored()
+        self.assertEqual(self.proof_key.read_text(), PEM)
+        self.assertEqual(stat.S_IMODE(self.proof_key.stat().st_mode), 0o600)
+        self.assertFalse(public.exists())
+
+    def test_an_absent_proof_key_is_written_as_root_with_mode_0600(self):
+        self.rebuilt()
+        self.proof_key.unlink()
+        Path(f'{self.proof_key}.pub').unlink()
+        self.restored()
+        self.assertEqual(stat.S_IMODE(self.proof_key.stat().st_mode), bringup.PROOF_KEY_MODE)
+        self.assertIn((bringup.ROOT_UID, bringup.ROOT_UID), self.ownership.owners)
+
+    def test_a_second_run_changes_nothing(self):
+        self.rebuilt()
+        self.restored()
+        before = self.tree_state()
+        self.ownership.owners.clear()
+        out = self.restored()
+        self.assertEqual(self.tree_state(), before)
+        self.assertEqual(self.ownership.owners, [])
+        self.assertEqual(out.splitlines()[-1], 'recovery_bundle: restore-keys: 0 written, 0 replaced, 16 unchanged')
+        self.assertNotRegex(out, r'(?m)^(written|replaced) ')
+
+    def test_a_host_that_already_holds_the_bundles_keys_is_left_alone(self):
+        self.exported()
+        before = self.tree_state()
+        out = self.restored()
+        self.assertEqual(self.tree_state(), before)
+        self.assertNotRegex(out, r'(?m)^(written|replaced) ')
+
+    def test_a_dry_run_prints_the_plan_and_writes_nothing(self):
+        self.rebuilt()
+        before = self.tree_state()
+        self.ownership.effective_uid = 1000  # a dry run needs no root
+        code, out, err = self.restore('--dry-run')
+        self.assertEqual((code, err), (0, ''))
+        self.assertEqual(self.tree_state(), before)
+        self.assertIn(f'written oci_naming_key {self.storage_dir / "oci_naming_key"}', out)
+        self.assertEqual(out.splitlines()[-1],
+                         'recovery_bundle: restore-keys: 5 written, 11 replaced, 0 unchanged (dry run, nothing written)')
+        self.assertEqual(self.ownership.owners, [])
+
+    def test_each_source_ring_gets_the_keys_its_source_named(self):
+        other = self.with_tenant_ring()
+        self.exported()
+        original = self.host_collected()
+        (other / 'k5').unlink()
+        for key_id in BACKUP_KEYS:
+            (self.ring_dir / key_id).unlink()
+        self.restored()
+        self.assertEqual(self.host_collected()['backup_keyring'], original['backup_keyring'])
+        self.assertEqual(sorted(path.name for path in other.iterdir()), ['k5'])
+        self.assertEqual(sorted(path.name for path in self.ring_dir.iterdir()), ['k1', 'k2'])
+
+    def test_a_ring_env_file_is_never_edited(self):
+        other = self.with_tenant_ring()
+        self.exported()
+        self.fresh_host()
+        (other / 'k5').unlink()
+        before = self.tenant_backup_env.read_bytes()
+        self.restored()
+        self.assertEqual(self.tenant_backup_env.read_bytes(), before)
+
+    # --- the refusals: a, the bundle -----------------------------------------------------------------------
+
+    def test_a_wrong_passphrase_or_a_changed_bundle_is_refused(self):
+        self.rebuilt()
+        self.assert_refused('bundle authentication failed', passphrase='another long passphrase here')
+        raw = bytearray(self.output.read_bytes())
+        raw[-40] ^= 1
+        self.output.write_bytes(bytes(raw))
+        self.assert_refused('bundle authentication failed')
+
+    def test_a_bundle_exported_for_another_environment_is_refused(self):
+        shutil.copy(self.release_config, self.release_config.with_name('staging.env'))
+        code, _, err = self.run_command(['export', '--environment', 'staging', '--output', str(self.output)])
+        self.assertEqual((code, err), (0, ''))
+        self.assert_refused("exported for environment 'staging', not 'production'")
+
+    # --- b, a host that served a release -------------------------------------------------------------------
+
+    def test_a_host_that_served_a_release_is_refused(self):
+        self.rebuilt()
+        served = pools.plan(load_config(self.paths, 'production'), 'production',
+                            self.paths.state_root).owner_paths.state / 'served.json'
+        served.parent.mkdir(parents=True)
+        served.write_text('{}')
+        self.assert_refused('has served a release')
+
+    def test_a_pre_pool_served_record_is_refused_too(self):
+        self.rebuilt()
+        served = self.paths.state_root / 'production' / 'served.json'
+        served.parent.mkdir(parents=True)
+        served.write_text('{}')
+        self.assert_refused('has served a release')
+
+    def test_a_host_whose_release_state_cannot_be_judged_is_refused(self):
+        self.rebuilt()
+        self.private_file(self.release_config, self.release_config.read_text() + 'LIWAN_RELEASE_OWNER_POOL=elsewhere\n')
+        self.assert_refused('cannot be judged')
+
+    def test_a_run_that_is_not_root_is_refused(self):
+        self.rebuilt()
+        self.ownership.effective_uid = 1000
+        self.assert_refused('must run as root')
+
+    # --- c, the chain and links ----------------------------------------------------------------------------
+
+    def test_a_missing_chain_file_or_setting_is_refused(self):
+        self.rebuilt()
+        moved = self.control_env.with_name('control.moved')
+        self.control_env.rename(moved)
+        self.assert_refused('the control env file cannot be read')
+        moved.rename(self.control_env)
+        self.write_env_files(shared={'LIWAN_CONTROL_PRIVATE_DIR': None})
+        self.assert_refused('LIWAN_CONTROL_PRIVATE_DIR is missing or empty')
+
+    def test_a_password_file_that_is_a_link_is_refused(self):
+        self.rebuilt()
+        path = self.private_dir / 'control-db-owner-password'
+        real = self.private_dir / 'real-password'
+        path.chmod(0o600)
+        path.rename(real)
+        path.symlink_to(real)
+        self.assert_refused('must be a regular file that is not a link')
+
+    def test_a_directory_that_is_a_link_is_refused(self):
+        self.rebuilt()
+        moved = self.root / 'host' / 'private-real'
+        self.private_dir.rename(moved)
+        self.private_dir.symlink_to(moved)
+        self.assert_refused('must be a directory that is not a link')
+
+    def test_a_ring_env_file_that_is_a_link_is_refused(self):
+        self.with_tenant_ring()
+        self.exported()
+        self.fresh_host()
+        real = self.tenant_backup_env.with_name('real.env')
+        self.tenant_backup_env.rename(real)
+        self.tenant_backup_env.symlink_to(real)
+        self.assert_refused('must be a regular file that is not a link')
+
+    # --- d, a directory or a file that bring-up should have made -------------------------------------------
+
+    def test_a_missing_directory_is_refused_and_never_created(self):
+        self.rebuilt()
+        moved = self.private_dir.with_name('private-moved')
+        self.private_dir.rename(moved)
+        self.assert_refused('does not exist; restore-keys never creates a directory')
+        self.assertFalse(self.private_dir.exists())
+        moved.rename(self.private_dir)
+        shutil.rmtree(self.storage_dir)
+        self.assert_refused('does not exist; restore-keys never creates a directory')
+        self.assertFalse(self.storage_dir.exists())
+
+    def test_a_missing_proof_key_directory_is_refused(self):
+        self.rebuilt()
+        shutil.rmtree(self.proof_key.parent)
+        self.assert_refused('does not exist; restore-keys never creates a directory')
+
+    def test_a_missing_password_file_asks_for_init_host(self):
+        self.rebuilt()
+        (self.private_dir / 'control-db-app-password').unlink()
+        self.assert_refused('run init-host.sh first')
+
+    def test_a_ring_directory_that_is_not_0700_or_is_missing_is_refused(self):
+        self.rebuilt()
+        self.ring_dir.chmod(0o755)
+        self.assert_refused('mode 0700')
+        self.ring_dir.chmod(0o700)
+        self.ring_dir.rmdir()
+        self.assert_refused('does not exist; restore-keys never creates a directory')
+
+    # --- e, a key the host already holds -------------------------------------------------------------------
+
+    def test_a_ring_or_token_an_operator_set_that_differs_is_refused_by_name_only(self):
+        self.rebuilt()
+        other = 'k1:another-value-0123456789abcdef0123456789abcdef'
+        for name, source in (('LIWAN_SECRET_KEYS', 'shared'), ('ADMIN_SECRET_KEYS', 'control'),
+                             ('PAYMENT_TOKEN_KEYS', 'control'), ('AI_KEY_ENCRYPTION_KEYS', 'shared'),
+                             ('AI_TOKEN_KEY', 'shared')):
+            with self.subTest(item=name):
+                self.write_env_files(**{source: {name: other}})
+                err = self.assert_refused(f'{name} in ')
+                self.assertNotIn('another-value', err)
+
+    def test_a_ring_whose_id_differs_from_the_bundle_is_refused(self):
+        self.rebuilt()
+        self.write_env_files(shared={'LIWAN_SECRET_KEY_ID': 'k0'})
+        self.assert_refused('LIWAN_SECRET_KEYS in ')
+
+    def test_a_backup_key_file_that_differs_is_refused(self):
+        self.rebuilt()
+        self.private_file(self.ring_dir / 'k2', 'a-different-backup-key-0123456789ab\n')
+        err = self.assert_refused("backup key 'k2' in ")
+        self.assertNotIn('a-different-backup-key', err)
+
+    def test_a_ring_holding_a_key_the_bundle_lacks_is_refused(self):
+        self.rebuilt()
+        self.private_file(self.ring_dir / 'k9', 'an-extra-backup-key-0123456789abcd\n')
+        self.assert_refused('holds key ids the bundle does not: k9')
+
+    def test_a_variable_assigned_twice_is_refused(self):
+        self.rebuilt()
+        with self.shared_env.open('a', encoding='utf-8') as handle:
+            handle.write('AI_TOKEN_KEY=\n')
+        self.assert_refused('AI_TOKEN_KEY is assigned on more than one line')
+
+    def test_a_value_the_env_file_cannot_hold_unquoted_is_refused_by_name(self):
+        self.write_env_files(shared={'AI_TOKEN_KEY': 'token-with-a-dollar-$-0123456789abcdef'})
+        self.exported()
+        self.fresh_host()
+        err = self.assert_refused('AI_TOKEN_KEY holds a character restore-keys does not write')
+        self.assertNotIn('token-with-a-dollar', err)
+
+    # --- f, the backup key sources -------------------------------------------------------------------------
+
+    def test_backup_sources_that_do_not_match_the_bundle_are_refused(self):
+        other = self.with_tenant_ring()
+        self.exported()
+        self.fresh_host()
+        (other / 'k5').unlink()
+        self.tenant_backup_env.unlink()
+        self.assert_refused('the bundle names release-config, tenant-backup.env; this host names release-config')
+        self.name_ring(self.tenant_backup_env, other, 'k5')
+        self.name_ring(self.effect_env, other, 'k5')
+        self.assert_refused('this host names effect.env, release-config, tenant-backup.env')
+        self.effect_env.unlink()
+        self.name_ring(self.tenant_backup_env, other, 'k1')
+        self.assert_refused("LIWAN_BACKUP_KEY_ID in the backup key environment tenant-backup.env is 'k1'")
+
+    # --- a failure part way, a signal, a result that does not read back --------------------------------------
+
+    def test_a_failure_while_staging_leaves_every_file_as_it_was_at_each_step(self):
+        self.rebuilt()
+        before = self.tree_state()
+        step = 0
+        while True:
+            self.ownership.owners.clear()
+            self.ownership.fail_at = step
+            code, out, _ = self.restore()
+            if code == 0:
+                break
+            self.assertEqual((code, out), (2, ''))
+            self.assertEqual(self.tree_state(), before, f'step {step}')
+            self.assertEqual(self.staged_leftovers(), [])
+            step += 1
+        self.assertEqual(step, 9)
+
+    def test_a_failure_during_the_renames_leaves_each_file_old_or_new_and_a_second_run_finishes(self):
+        self.rebuilt()
+        saved = self.save_trees()
+        real_replace = os.replace
+        renames = 0
+        while True:
+            before, done = self.tree_state(), []
+
+            def failing(source, target, done=done, limit=renames):
+                if len(done) == limit:
+                    raise OSError(5, 'injected fault')
+                done.append(str(target))
+                return real_replace(source, target)
+
+            with mock.patch('os.replace', failing):
+                code, out, _ = self.restore()
+            if code == 0:
+                break
+            self.assertEqual((code, out), (2, ''))
+            self.assertEqual(self.staged_leftovers(), [])
+            after = self.tree_state()
+            self.assertEqual({path for path in after if after[path][:2] != before.get(path, ())[:2]}, set(done))
+            self.restored()
+            self.assertEqual(self.host_collected()['items'], self.original['items'])
+            self.reset_trees(saved)
+            renames += 1
+        self.assertEqual(renames, 9)
+
+    def test_a_termination_signal_during_the_renames_is_held_until_they_are_done(self):
+        self.rebuilt()
+        real_replace = os.replace
+        sent = []
+
+        def replacing(source, target):
+            if not sent:
+                sent.append(target)
+                os.kill(os.getpid(), signal.SIGTERM)
+            return real_replace(source, target)
+
+        with mock.patch('os.replace', replacing):
+            code, _, err = self.restore()
+        self.assertEqual((code, err), (2, 'recovery_bundle: interrupted by SIGTERM\n'))
+        self.assertEqual(self.host_collected()['items'], self.original['items'])
+        self.assertEqual(self.staged_leftovers(), [])
+
+    def test_a_host_that_differs_from_the_bundle_after_the_restore_is_refused_by_item_name(self):
+        self.rebuilt()
+        real_collect = recovery_bundle.collect
+
+        def drifting(*args, **kwargs):
+            payload = real_collect(*args, **kwargs)
+            payload['items']['AI_TOKEN_KEY'] = 'something-else'
+            payload['backup_keyring']['keys']['k2'] = 'c29tZXRoaW5nLWVsc2U='
+            return payload
+
+        with mock.patch.object(recovery_bundle, 'collect', drifting):
+            code, out, err = self.restore()
+        self.assertEqual(code, 2)
+        self.assertIn('still differs from the bundle in: AI_TOKEN_KEY, backup-key:k2', err)
+        self.assert_no_secret(out, err)
+        self.assertNotIn('something-else', err)
+
+
 class TestNoSecretOutput(BundleCase):
     def test_no_secret_reaches_stdout_or_stderr_on_any_path(self):
         outputs: list[str] = []
@@ -1355,6 +1876,11 @@ class TestNoSecretOutput(BundleCase):
         fetched = self.make_artifact()
         outputs += list(self.verify(fetched)[1:])
         outputs += list(self.verify(fetched, passphrase='wrong passphrase value')[1:])
+        outputs += list(self.restore()[1:])  # the working host already holds every key
+        self.fresh_host()
+        outputs += list(self.restore('--dry-run')[1:])
+        outputs += list(self.restore(passphrase='wrong passphrase value')[1:])
+        outputs += list(self.restore()[1:])  # the rebuilt host gets every key
         self.write_env_files(shared={'LIWAN_SECRET_KEYS': 'k1:REPLACE_WITH_x'})
         self.output.unlink()
         outputs += list(self.export()[1:])

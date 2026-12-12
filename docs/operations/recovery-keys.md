@@ -2,7 +2,7 @@
 
 A backup artifact is encrypted, and a restored control database is useless without the rings that seal its stored values. If the host is lost, the keys on it are lost too. `deploy/recovery_bundle.py` collects the whole recovery set into one passphrase-encrypted file, kept off the host, and proves that file can open a real backup.
 
-Status: implemented and covered by offline tests (`deploy/test_recovery_bundle.py`, real `openssl`, no server). The bring-up item `post-run-recovery-record` reads the verification record and compares its fingerprints with the keys now on the host (`environment-bringup.md`, row A6.1e). It has not been run on a staging or production host, and reading the keys back out of a bundle for a real recovery is not built: `verify` proves the bundle opens a backup, it does not write the keys back to disk.
+Status: implemented and covered by offline tests (`deploy/test_recovery_bundle.py`, real `openssl`, no server). The bring-up item `post-run-recovery-record` reads the verification record and compares its fingerprints with the keys now on the host (`environment-bringup.md`, row A6.1e). `verify` proves the bundle opens a backup; `restore-keys` (below) writes its keys back onto a rebuilt host. Neither has been run on a staging or production host. `restore-keys` is covered by offline tests only and is not yet drilled on a host: drills H9 and H11d do that.
 
 ## What the bundle holds
 
@@ -82,6 +82,43 @@ Fixed path: `/var/lib/liwan-release/recovery-key-verification.json` (constant `V
 `artifacts` holds the last verified artifact of each source, keyed `control-plane` or `tenant`; each entry has its own `verified_at`. A run of the same bundle (same `bundle_created_at`, same environment) adds its source to the map and replaces that source's entry. A newer bundle starts a fresh map, so after a re-export both sources are verified again. The top-level `verified_at` is the time of the last run. All times are UTC. Key ids are names, never keys. `environment` is the name the bundle was exported for; a check on a host compares it with its own. `fingerprints` holds one entry per item (every name in `ITEM_NAMES`) and one `backup-key:<id>` per backup key: the first 16 hex characters of HMAC-SHA256 under the fixed label `liwan-recovery-fingerprint-v1` and `fingerprint_salt`, a random value made for each record, so equal values in two environments or two records give different fingerprints. A value cannot be recovered from a fingerprint when it is random and long, which holds for the rings, the backup keys and the generated secrets; the code enforces a minimum length only for the rings (32 bytes) and the backup keys (16 bytes), so a hand-chosen weak password could be guessed. To find out whether the bundle is stale, the host check computes `fingerprints(collect(config, environment), record['fingerprint_salt'])` from `deploy/recovery_bundle.py` over its current files and compares; a difference names the item that changed since the export. The record does not claim the bundle is current by itself, only that this bundle opened this artifact on that date.
 
 A record is not silently replaced. If the existing record's `bundle_created_at` is later than the bundle being verified, its `environment` differs from the bundle's, or it cannot be read, `verify` refuses; `--replace-record` replaces it anyway (and starts the map again). The same applies to a record of the same bundle that has no `artifacts` map.
+
+## Restore the keys on a rebuilt host
+
+`restore-keys` writes the keys of a bundle onto a host that was rebuilt after a loss. It is not drilled yet; drills H9 and H11d prove it on a host, and until then only the offline tests cover it.
+
+```sh
+python3 -B -m deploy.recovery_bundle restore-keys --environment production --bundle /root/recovery-bundle.enc \
+    [--ring-env-file <the control-plane backup scheduler's env file>]... [--dry-run] [--passphrase-fd N]
+```
+
+Run it as root, after bring-up has created the host's files and before the control database starts for the first time (the bootstrap password is read only when the database volume is first initialised). The passphrase comes from the prompt or `--passphrase-fd`, as for `verify`, and is asked once. `--ring-env-file` names the same extra files as for `export`.
+
+The bundle (format version 2) records no path, mode or owner, so the targets come from the host's own chain, the one `export` follows: the release config `/etc/liwan-release/<environment>.env`, then the shared env file, the control env file and the ring env files. Modes and owners are those bring-up made.
+
+| Item | What `restore-keys` does |
+| --- | --- |
+| `LIWAN_SECRET_KEYS`, `AI_KEY_ENCRYPTION_KEYS`, `ADMIN_SECRET_KEYS`, `PAYMENT_TOKEN_KEYS` with their `*_KEY_ID`, and `AI_TOKEN_KEY` | Edits those lines in the shared env file or the control env file in place. A ring that is absent, empty or a placeholder is written together with its id. A line that holds a real value must already equal the bundle's (id included), or the run refuses. Every other line is kept byte for byte, and the file keeps its owner and mode. A variable absent from the file is appended. The new file is staged beside the old one and renamed over it. Values are written unquoted, so a value with a character outside `A-Za-z0-9_:,.=+/~-` is refused by name |
+| `control-db-password`, `control-db-owner-password`, `control-db-app-password` | Replaces the file `init-host.sh` generated when its content differs. The file keeps its owner and mode. An absent file is refused: run `init-host.sh` first |
+| `oci_naming_key` | Replaces the generated file when it differs, keeping its owner and mode. An absent file is written mode 0400, uid 10001 |
+| Release proof signing key | Replaces the generated key when it differs, keeping its owner and mode, and removes the `.pub` beside it first (`bringup.py --apply` derives it again from the restored key). An absent key is written mode 0600, owner root |
+| Backup keys | Each key id goes into the ring directory of the source that named it (the release config, `tenant-backup.env`, and so on), mode 0600, owner of that directory. The ring env files and the release config are never edited |
+
+Refusals. Each is one line on stderr, exit 2, naming items and paths and never a value, and each comes before anything is written.
+
+- a. The bundle does not open (wrong passphrase, changed bytes, wrong format), or it was exported for another environment than `--environment`.
+- b. The host has served a release (`served.json` exists in the owner pool's state directory, or in the pre-pool state directory), or its release state cannot be judged. There is no repair mode for a host that has served.
+- c. A file of the chain or one of its settings is missing, or a target or its directory is a link, or is not a regular file or directory.
+- d. A needed directory is missing (the control private directory, the tenant storage directory, the proof key's directory, a ring directory) or a ring directory is not mode 0700, or a control database password file is absent. `restore-keys` never creates a directory.
+- e. A key the host already holds differs from the bundle's: a real ring or `AI_TOKEN_KEY`, a ring whose id differs, an existing backup key file, or a ring directory that holds a key id the bundle does not. A variable assigned on two lines is refused too.
+- f. The host's backup key sources do not match the bundle's by name (a source the host lacks, or one the bundle lacks; name a missing scheduler file with `--ring-env-file`), or a source's `LIWAN_BACKUP_KEY_ID` differs from the bundle's current key id for it.
+- It also refuses when not run as root (a dry run needs no root).
+
+All or nothing. Every refusal runs first, then every file is staged next to its target with its final owner and mode and flushed, then the files are renamed one by one with SIGINT, SIGTERM and SIGHUP held until the last rename. If a rename fails, nothing is rolled back (a copy of the old secrets would be one more secret on the host): each file is then wholly old or wholly new, the staged files are removed, and running the command again finishes the rest. A second run that finds everything in place rewrites nothing and exits 0. Only SIGKILL or a power loss can leave a staged `.restore-keys-*` file next to a target; delete it by hand.
+
+Output is one line per item, `written`, `replaced` or `unchanged`, then the item name and its path, then a summary line. `--dry-run` prints the same plan and writes nothing. After the renames the command collects the host as `export` does and compares it with the bundle (items, backup keys, each source's current id and key ids); a difference exits 2 and names the items.
+
+After it runs: fill the `CONTROL_DATABASE_URL` values from the restored password files, run `bringup.py --apply`, then run `verify` with the same bundle and `bringup.py --post-run` (item `post-run-recovery-record`) to prove the host matches the bundle. `verify` and the verification record are unchanged by `restore-keys`.
 
 ## When to re-export
 
