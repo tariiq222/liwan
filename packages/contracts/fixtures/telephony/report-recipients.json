@@ -1,0 +1,13 @@
+{
+  "items": [
+    {
+      "id": 1,
+      "name": "Queue reader"
+    },
+    {
+      "id": 2,
+      "name": "Telephony Manager"
+    }
+  ],
+  "total": 2
+}

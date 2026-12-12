@@ -794,6 +794,22 @@
       "handler": "delete_queue",
       "no_capability_reason": null
     },
+    "DELETE /api/v1/telephony/report-schedules/{schedule_id}": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.supervise",
+        "telephony.use"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.queues"
+      ],
+      "handler": "delete",
+      "no_capability_reason": null
+    },
     "DELETE /api/v1/telephony/session": {
       "addon": "liwan_telephony",
       "auth": "user",
@@ -7351,6 +7367,38 @@
       "handler": "get_queue",
       "no_capability_reason": null
     },
+    "GET /api/v1/telephony/report-schedules": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.supervise",
+        "telephony.use"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.queues"
+      ],
+      "handler": "schedules",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/telephony/report-schedules/recipients": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.supervise",
+        "telephony.use"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.queues"
+      ],
+      "handler": "recipients",
+      "no_capability_reason": null
+    },
     "GET /api/v1/telephony/settings": {
       "addon": "liwan_telephony",
       "auth": "user",
@@ -9468,6 +9516,22 @@
         "telephony.queues"
       ],
       "handler": "patch_queue",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/telephony/report-schedules/{schedule_id}": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.supervise",
+        "telephony.use"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.queues"
+      ],
+      "handler": "update",
       "no_capability_reason": null
     },
     "PATCH /api/v1/telephony/settings": {
@@ -15328,6 +15392,22 @@
         "telephony.queues"
       ],
       "handler": "create_queue",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/telephony/report-schedules": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.supervise",
+        "telephony.use"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.queues"
+      ],
+      "handler": "create",
       "no_capability_reason": null
     },
     "POST /api/v1/telephony/session": {

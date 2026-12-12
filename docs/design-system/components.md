@@ -678,3 +678,5 @@ Storybook هو فهرس المكونات الملزم، وقاعدة ما يُش
 | `apps/web/app/components/telephony/TelephonyBusinessHoursFields.vue` | محرر منطقة التوقيت وفترات أيام الأسبوع والاستثناءات بتاريخ محلي ووجهة خارج الدوام | UFormField، UInput، UButton، TelephonyDestinationField |
 | `apps/web/app/components/telephony/TelephonyBusinessHoursSettingsCard.vue` | بطاقة ساعات الدوام في إعدادات الاتصالات لإدارة جدول الشركة ووجهة خارج الدوام | SharedSettingsCard، TelephonyBusinessHoursFields |
 | `apps/web/app/components/telephony/TelephonyQueueReportTable.vue` | عرض عدد المكالمات والرد والتخلي ومتوسط الانتظار والتحدث بحسب الطابور أو الموظف أو تاريخ المكالمة | SharedListCard، SharedDataTable |
+| `apps/web/app/components/telephony/TelephonyReportSchedulesCard.vue` | جداول تقارير الطوابير وموعد الإرسال القادم وحالة آخر تشغيل | SharedListCard، SharedDataTable، SharedStatusBadge، UButton |
+| `apps/web/app/components/telephony/TelephonyReportScheduleForm.vue` | ضبط توقيت تقرير دوري ونطاقه واختيار مستلمين مخولين داخل الشركة | SharedFormSection، SharedFormActions، SharedSettingRow، SharedUnsavedChanges، USelectMenu، UFormField، UInput، USelect، USwitch، UButton، UAlert |

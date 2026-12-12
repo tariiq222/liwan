@@ -34,10 +34,15 @@ def date_range(*, required=False):
     start, end = days['from'], days['to']
     if start and end and (end < start or (required and (end - start).days >= MAX_REPORT_DAYS)):
         raise ApiError(422, 'invalid', request.env._('Choose an ordered period of at most 92 days.'), field='to')
-    zone_name = request.env.user.tz or 'Asia/Riyadh'
+    explicit_zone = args.get('timeZone')
+    if explicit_zone is not None and (not isinstance(explicit_zone, str) or not 1 <= len(explicit_zone) <= 80):
+        raise ApiError(422, 'invalid', request.env._('Choose a valid IANA timezone.'), field='timeZone')
+    zone_name = explicit_zone if explicit_zone is not None else request.env.user.tz or 'Asia/Riyadh'
     try:
         zone = ZoneInfo(zone_name)
-    except ZoneInfoNotFoundError:
+    except (ZoneInfoNotFoundError, ValueError):
+        if explicit_zone is not None:
+            raise ApiError(422, 'invalid', request.env._('Choose a valid IANA timezone.'), field='timeZone') from None
         zone_name, zone = 'UTC', ZoneInfo('UTC')
     domain = []
     for day, operator in ((start, '>='), (end + timedelta(days=1) if end else None, '<')):

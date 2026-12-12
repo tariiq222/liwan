@@ -170,6 +170,10 @@ class LiwanTelephonyTenantExport(models.AbstractModel):
                 fields=CALL_FIELDS,
             ),
             model_dataset(
+                self.env, APP, 'telephony_report_schedules', 'Report schedules', 'liwan.telephony.report.schedule',
+                fields=('id', 'name', 'company_id', 'owner_id', 'frequency', 'time', 'timezone', 'queue_id', 'recipient_ids', 'active', 'create_date', 'write_date'),
+            ),
+            model_dataset(
                 self.env, APP, 'telephony_settings', 'Settings', 'liwan.telephony.settings',
                 fields=SETTINGS_FIELDS,
             ),
@@ -180,5 +184,6 @@ class LiwanTelephonyTenantExport(models.AbstractModel):
         return {
             **super()._liwan_export_technical_models(),
             'liwan.telephony.event': REASON_RUNTIME,
+            'liwan.telephony.report.attempt': REASON_LOG,
             'liwan.telephony.recording.access': REASON_LOG,
         }

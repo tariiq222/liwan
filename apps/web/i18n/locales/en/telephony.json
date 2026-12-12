@@ -456,12 +456,65 @@
       "talkSeconds": "Total talk (seconds)",
       "talkCount": "Calls measured for talk",
       "averageTalkSeconds": "Average talk (seconds)",
-      "recordingsAvailable": "Available recordings"
+      "recordingsAvailable": "Available recordings",
+      "timezone": "Report time zone",
+      "companyContextTitle": "Select the intended company",
+      "companyMismatch": "This report was sent for {company}. Select it using the company switcher, then reopen this link.",
+      "companyInvalid": "This report link has an invalid company reference. Select the company it was sent for using the company switcher, then reopen the original link from the message."
     },
     "recordingState": {
       "none": "Unavailable",
       "available": "Available for review",
       "expired": "Retention expired"
+    },
+    "schedules": {
+      "title": "Scheduled reports",
+      "description": "Your schedules deliver the previous complete period, using each recipient’s current report access.",
+      "create": "Schedule report",
+      "edit": "Edit report schedule",
+      "basics": "Delivery schedule",
+      "name": "Schedule name",
+      "frequencyLabel": "Frequency",
+      "frequency": {
+        "daily": "Daily",
+        "weekly": "Weekly",
+        "monthly": "Monthly"
+      },
+      "period": {
+        "daily": "Previous calendar day",
+        "weekly": "Every Monday, for the previous Monday–Sunday",
+        "monthly": "First day of the month, for the previous calendar month"
+      },
+      "time": "Delivery time",
+      "timezone": "Time zone",
+      "timezoneHint": "IANA time zone, for example Asia/Riyadh. The reporting period follows this zone.",
+      "active": "Enable delivery",
+      "activation": "Delivery",
+      "activeHint": "New schedules start paused. Resuming schedules sends future periods only; missed reports are not sent.",
+      "enabled": "Enabled",
+      "paused": "Paused",
+      "recipients": "Recipients",
+      "recipientsHint": "Choose up to 20 active users in this company who may already view reports. Access is checked at every send; each recipient receives only their permitted summary. No external addresses, customer numbers or recordings.",
+      "nameRequired": "Enter a name of 1–80 characters.",
+      "timeInvalid": "Enter a valid time.",
+      "timezoneInvalid": "Enter a valid IANA time zone.",
+      "recipientsRequired": "Choose 1–20 distinct permitted recipients.",
+      "recipientsFailed": "Could not load permitted recipients. Retry to search.",
+      "queuesFailed": "Could not load call queues.",
+      "empty": "No scheduled reports yet",
+      "lastStatus": "Last delivery",
+      "nextRun": "Next delivery",
+      "noNextRun": "Not scheduled",
+      "status": {
+        "never": "No delivery yet",
+        "queued": "Queued",
+        "partial": "Partially queued",
+        "skipped": "Skipped",
+        "failed": "Could not deliver"
+      },
+      "delete": "Delete schedule",
+      "deleteHint": "Future deliveries will stop. This does not delete call reports.",
+      "saved": "Report schedule saved"
     },
     "supervision": {
       "title": "Queue activity",

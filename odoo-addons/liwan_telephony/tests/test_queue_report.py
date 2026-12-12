@@ -78,6 +78,32 @@ class TestQueueReport(LiwanTelephonyCase):
         self.assertNotIn('linkedid', response.text)
         self.assertNotIn('url', response.text)
 
+    def test_explicit_timezone_link_keeps_scheduled_period_and_refuses_unknown_zones(self):
+        self.make_call('report-explicit-before', started_at='2026-11-24 22:00:00', wait_seconds=5)
+        self.make_call('report-explicit-after', started_at='2026-11-25 23:00:00', wait_seconds=25)
+        default = self.api('GET', REPORT + PERIOD).json()
+        self.assertEqual((default['timeZone'], default['summary']['total']), ('Asia/Riyadh', 1))
+        explicit = self.api('GET', REPORT + PERIOD + '&timeZone=UTC').json()
+        self.assertEqual((explicit['timeZone'], explicit['summary']['total']), ('UTC', 1))
+        self.assertEqual((default['summary']['waitSeconds'], explicit['summary']['waitSeconds']), (5, 25))
+        self.assertEqual(explicit['byDate'][0]['date'], '2026-11-25')
+        for zone in ('Unknown/Zone', '', '/etc/passwd'):
+            assert_refused(self, self.api('GET', REPORT + PERIOD + '&timeZone=' + zone), 422, 'invalid', 'timeZone')
+
+    def test_explicit_company_pin_must_match_without_switching_or_exposing_data(self):
+        self.make_call('report-company-pin')
+        current = self.company.id
+        self.assertEqual(self.api('GET', REPORT + PERIOD + f'&companyId={current}').json()['summary']['total'], 1)
+        foreign = self.env['res.company'].create({'name': 'Pinned foreign company'})
+        # Even a company the actor belongs to cannot be selected implicitly by a protected link.
+        self.manager.company_ids = [Command.link(foreign.id)]
+        assert_refused(self, self.api('GET', REPORT + PERIOD + f'&companyId={foreign.id}'), 403, 'forbidden', 'companyId')
+        for value in ('', '0', '-1', 'abc', '1.0', 'true', '01', '1e0', '9007199254740992'):
+            assert_refused(self, self.api('GET', REPORT + PERIOD + '&companyId=' + value), 422, 'invalid', 'companyId')
+        for duplicate in (current, foreign.id):
+            assert_refused(self, self.api('GET', REPORT + PERIOD + f'&companyId={current}&companyId={duplicate}'), 422, 'invalid', 'companyId')
+        self.assertEqual(self.api('GET', REPORT + PERIOD).json()['summary']['total'], 1)
+
     def test_civil_date_boundaries_are_in_user_timezone(self):
         included = self.make_call('report-midnight', started_at='2026-11-24 21:00:00')
         self.make_call('report-next', started_at='2026-11-25 21:00:00')

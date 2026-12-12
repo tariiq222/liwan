@@ -1,0 +1,26 @@
+{
+  "items": [
+    {
+      "active": true,
+      "frequency": "daily",
+      "id": 1,
+      "lastRunAt": null,
+      "lastStatus": "never",
+      "name": "Daily",
+      "nextRunAt": "2026-01-01T00:00:00Z",
+      "queue": {
+        "id": 2,
+        "name": "Support"
+      },
+      "recipients": [
+        {
+          "id": 3,
+          "name": "Queue reader"
+        }
+      ],
+      "time": "08:00",
+      "timezone": "Asia/Riyadh"
+    }
+  ],
+  "total": 1
+}
