@@ -450,7 +450,6 @@
       "scope": "Company settings. Menus replace direct routing only for their bound numbers. Business hours remain optional for each number.",
       "diagram": "Call flow",
       "diagramControls": "Call flow view controls",
-      "diagramHint": "Select any step or branch to edit it. Drag empty space to pan. Tab selects steps.",
       "pathList": "Browse steps on mobile",
       "empty": "No call paths yet",
       "emptyHint": "Add an incoming number in telephony settings or create a menu.",

@@ -44,7 +44,10 @@ REASON_TEXTS = {
 # What the export never contains whatever the application: stated so the archive does not look complete when it is not.
 GENERAL_NOT_INCLUDED = (
     {'item': 'chatter_history', 'reason': 'Messages, followers and notifications of the chatter are not exported.'},
-    {'item': 'binary_field_images', 'reason': 'Images stored in a record field (avatars, logos) are not exported; files attached to records are.'},
+    {
+        'item': 'binary_field_files',
+        'reason': 'Images and audio stored in a record field (avatars, logos, voice recordings) are not exported; files attached to records are.',
+    },
     {'item': 'translations', 'reason': 'Translated texts are exported in the language of the export only.'},
 )
 
