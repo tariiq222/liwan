@@ -2,6 +2,7 @@ import { isCommercialEnrollmentActor, requireCommercialEnrollmentAuthority } fro
 import { isTenantDeletionActor, requireTenantDeletionAuthority } from './tenant-deletion-authority.js'
 import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
+import { lstat, readFile } from 'node:fs/promises'
 import { withPublicationLock, beginPublication, completePublication } from './registry-publisher.js'
 import { prepareCommercialRestorePublication, revalidateCommercialRestorePublication, type CommercialRestoreRunner } from './shared-backup.js'
 import { actorHolds, actorLabel } from '../admin-auth/grants.js'
@@ -139,8 +140,32 @@ export async function recoverRegistry(pool: Pool, path: string, actor: RegistryA
     const current = await snapshot(client)
     await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES(gen_random_uuid(),$1,$2,$3,$4,$5)', [actorLabel(actor),'registry.recovery_requested','shared-registry',reason,{ snapshotRevision: current.snapshotRevision }])
     await client.query('COMMIT')
-    // Recovery requires an existing barrier; it cannot overwrite a healthy publication.
+    // An existing barrier is finished as it stands. Without one, only a missing file or one behind the
+    // database may be published over; a file at or above the database revision is never overwritten.
+    if (!await fileExists(`${path}.pending`)) await startRecoveryBarrier(path, current.snapshotRevision)
     await completePublication(path, current)
     return current
   }))
+}
+async function fileExists(path: string) {
+  try { await lstat(path); return true } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return false
+    throw error
+  }
+}
+/** The published file's snapshot revision, or null when the file is missing. A file that is not a snapshot is refused, never replaced. */
+async function publishedRevision(path: string) {
+  let bytes: string
+  try { bytes = await readFile(path, 'utf8') } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return null
+    throw new RegistryError('registry_file_unreadable')
+  }
+  try { return revision.parse((JSON.parse(bytes) as { snapshotRevision?: unknown }).snapshotRevision) } catch { throw new RegistryError('registry_file_unreadable') }
+}
+/** No barrier exists (the host was rebuilt, or the file was lost): start one and let `completePublication` write the database snapshot. */
+async function startRecoveryBarrier(path: string, databaseRevision: number) {
+  const published = await publishedRevision(path)
+  if (published !== null && published > databaseRevision) throw new RegistryError('registry_ahead_of_database')
+  if (published === databaseRevision || databaseRevision < 1) throw new RegistryError('registry_recovery_not_needed')
+  await beginPublication(path, databaseRevision)
 }

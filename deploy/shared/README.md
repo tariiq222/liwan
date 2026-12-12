@@ -265,6 +265,21 @@ node deploy/shared/registry-recover.mjs --registry <stateDir>/registry.json --re
 #     the durable authority agree. The guard keeps answering 503 until then; restart it afterwards (step 3).
 ```
 
+Recovery on an empty or rebuilt host. After the control-plane database is restored on a new host, `init-host.sh` has
+written a deny-all registry file at revision 0 and no barrier exists. `POST /v1/registry/recover` then starts its own
+barrier (`{"snapshotRevision":N}`, N the database revision), writes the database snapshot over the file and clears the
+barrier. The file is also republished when it is missing. If that call dies after starting the barrier, calling it
+again finishes the barrier it left. The route refuses, and leaves the file and the database untouched, in three cases
+with no barrier:
+
+- the file's `snapshotRevision` equals the database revision: `registry_recovery_not_needed` (the registry is current);
+- the file's `snapshotRevision` is above the database revision: `registry_ahead_of_database` (the file carries
+  authority the database lacks, so an operator must find out why before anything is overwritten);
+- the file is not a registry snapshot: `registry_file_unreadable`.
+
+A database at revision 0 with no file also answers `registry_recovery_not_needed`: no file already means no tenant is
+routed. Every authorized call, refused or not, writes the `registry.recovery_requested` audit event.
+
 `node --test deploy/shared/registry-recover.test.mjs` covers this offline: recovery leaves the registry bytes
 unchanged, refuses an invalid registry, refuses a registry behind the barrier or a barrier with no revision (and
 keeps both marker files), clears one whose registry carries the revision, and releases a stale publisher lock
