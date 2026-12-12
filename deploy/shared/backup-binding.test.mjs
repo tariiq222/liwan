@@ -24,16 +24,16 @@ function resolve(tenantId) {
   } finally { rmSync(dir, { recursive: true, force: true }) }
 }
 
-test('an enabled tenant resolves as not retired, and a target without the field behaves the same', () => {
-  assert.deepEqual(resolve('live'), { status: 0, out: { database: 'liwan_live', filestore: 'liwan_live', retired: false } })
+test('an enabled tenant resolves as enabled and not retired, and a target without the retired field behaves the same', () => {
+  assert.deepEqual(resolve('live'), { status: 0, out: { database: 'liwan_live', filestore: 'liwan_live', enabled: true, retired: false } })
 })
 
-test('a suspended tenant still resolves, so it keeps being backed up', () => {
-  assert.deepEqual(resolve('paused'), { status: 0, out: { database: 'liwan_paused', filestore: 'liwan_paused', retired: false } })
+test('a suspended tenant still resolves, reported as not enabled, so it keeps being backed up', () => {
+  assert.deepEqual(resolve('paused'), { status: 0, out: { database: 'liwan_paused', filestore: 'liwan_paused', enabled: false, retired: false } })
 })
 
 test('a retired tenant resolves and is marked retired for the pipeline to refuse', () => {
-  assert.deepEqual(resolve('gone'), { status: 0, out: { database: 'liwan_gone', filestore: 'liwan_gone', retired: true } })
+  assert.deepEqual(resolve('gone'), { status: 0, out: { database: 'liwan_gone', filestore: 'liwan_gone', enabled: false, retired: true } })
 })
 
 test('an unbound tenant exits 2 with no output', () => {

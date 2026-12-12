@@ -782,6 +782,55 @@ python3 -B -m deploy.backup drill --tenant <tenant-id> \
   --pg-host <scratch-host> --pg-user <scratch-role>
 ```
 
+## Restore under the original name (`restore-original`)
+
+`python3 -B -m deploy.backup restore-original` rebuilds one tenant on a host that lost its database and filestore: it
+restores the tenant's newest retention artifact under the database name and filestore that the published registry binding
+names, into the live `db` service, with the same recipe as the console restore (`deploy/backup/tenant_restore.py`). It is
+**not yet drilled on a host**: the tests fake compose and PostgreSQL, so run it first on staging and record the time it
+takes before relying on it for an incident.
+
+```sh
+python3 -B -m deploy.backup restore-original --tenant <tenant-id> \
+  --runtime-config <config dir>/shared-runtime.json --record /absolute/new/path/restore-<tenant-id>.json \
+  --reason "<why, one line>" [--captured-at <YYYY-MM-DDTHHMMSSZ>] [--store-root <dir>]
+```
+
+Run it as root, with `LIWAN_TENANT_REGISTRY_PATH`, `LIWAN_BACKUP_KEYRING_DIR`, `LIWAN_BACKUP_KEY_ID` and the
+`LIWAN_BACKUP_S3_*` variables set as for `fetch`. There is no flag for another database, another artifact kind or the
+control plane; `--captured-at` picks an older retention artifact and a `candidate` copy is refused. Only the `db`
+service of the stack should be running: the command starts nothing, and how the stack is started before and after it
+belongs to the host rebuild runbook.
+
+It refuses, with exit 2 and nothing created, written or removed, unless every one of these holds, checked in this order:
+
+1. The tenant has a published, non-retired binding in the registry.
+2. The authenticated manifest names this tenant, and, after the artifact is fetched and decrypted into a private work
+   directory under the state directory, its own `db_name` equals the binding's database and its digests match.
+3. Nothing else holds the database: the exclusive backup hold is taken without waiting. A release or a running capture
+   holding it ends the run with exit 75 and no change.
+4. Nothing serves the tenant: the binding is disabled, or the compose `odoo` and `proxy` services have no running
+   container, and no `-effect-` container of the project is running.
+5. The database is absent from `pg_database` and `/var/lib/odoo/filestore/<database>` does not exist.
+6. `<state dir>/classifications/<database>.json` is absent, or is byte for byte the classification provisioning writes.
+
+It then creates the database as the admin role, closes it to `PUBLIC`, restores the dump as the runtime role `odoo` (so
+every object belongs to `odoo` and the grants name the roles of this host), restores the AI schema, unpacks the files
+into the filestore with the same member checks as the console restore, and reads the result back: every release module
+installed and none stuck, every referenced attachment present with its size and SHA-1, no digest mismatch. Only then is
+the classification file written, last. Capture refuses a tenant that has an attachment in a per-tenant bucket
+(`<code>://<key>`), so an artifact holds none; if a restored row names one anyway, the record counts it in
+`bucket_references`, no bucket is read and the restore is not verified.
+
+If a stage or the read-back fails, the command drops the database and removes the files this run created, never anything
+that existed before it, and exits 3 with the failure in the record. Exit 0 means restored and verified. A run killed
+by SIGKILL leaves its `started` record and whatever it had created; remove those by hand before running it again.
+
+The record (`--record`, a new file, no secret in it) and the same JSON on stdout hold the tenant, database, artifact key and
+capture time, the operator (`SUDO_USER`, else `LOGNAME`), the reason, the host, start and end times, the elapsed seconds,
+the data-loss window (run start minus capture time), the checks and `restore_verified`. The HTTP readiness probe and the
+release upgrade of an artifact captured on an older release stay runbook steps after the stack is started.
+
 ## Alerts (owner decisions 2026-11-06)
 
 Alerts reach the owner by **email and Telegram** (never WhatsApp). `deploy/alerts.py`
