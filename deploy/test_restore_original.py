@@ -59,6 +59,7 @@ class Stack:
         self.fail: dict[str, str] = {}
         self.fail_on_call: dict[str, int] = {}  # stage -> the call number (1 is the first) that fails
         self.timeout: set[str] = set()
+        self.unavailable: set[str] = set()
         self.after: dict[str, object] = {}  # stage -> a callable that runs once the stage has succeeded
         self.removed: list[str] = []
         self.counts: dict[str, int] = {}
@@ -93,6 +94,8 @@ class Stack:
         self.calls.append((stage, arguments))
         self.classification_seen.append(self.classification.exists())
         self.counts[stage] = self.counts.get(stage, 0) + 1
+        if stage in self.unavailable:
+            raise OSError(2, 'docker: not found')
         if stage in self.timeout:
             self.answer(stage, arguments, kwargs)  # the work happened, the answer never came
             raise subprocess.TimeoutExpired(arguments, 1)
@@ -271,7 +274,35 @@ class TestPreconditions(RestoreCase):
         self.stack.after['exists-files'] = lambda: self.stack.containers.append((f'{PROJECT}-odoo-1', 'odoo', 'running'))
         code, stdout, _stderr = self.run_main()
         self.assertEqual(code, EXIT_NOT_VERIFIED)
-        self.assertEqual(json.loads(stdout)['failure'], {'stage': 'container-check', 'reason': 'odoo_appeared'})
+        failure = json.loads(stdout)['failure']
+        self.assertEqual(failure['stage'], 'pre-create-check')
+        self.assertIn('is not stopped', failure['reason'])
+        self.assertNotIn('create', self.stack.stages())
+        self.assert_nothing_left()
+
+    def test_a_database_that_appears_during_the_fetch_is_refused_before_the_create_and_never_dropped(self):
+        self.stack.after['exists-files'] = lambda: setattr(self.stack, 'database_exists', True)
+        code, stdout, _stderr = self.run_main()
+        self.assertEqual(code, EXIT_NOT_VERIFIED)
+        failure = json.loads(stdout)['failure']
+        self.assertEqual(failure['stage'], 'pre-create-check')
+        self.assertIn('already exists', failure['reason'])
+        self.assertFalse({'create', 'drop', 'remove-files'} & set(self.stack.stages()))
+        self.assertTrue(self.stack.database_exists)
+
+    def test_a_filestore_that_appears_during_the_fetch_is_refused_before_the_create_and_never_removed(self):
+        self.stack.after['exists-db'] = lambda: setattr(self.stack, 'files_exist', self.stack.counts['exists-db'] > 1)
+        code, stdout, _stderr = self.run_main()
+        self.assertEqual(code, EXIT_NOT_VERIFIED)
+        self.assertIn('filestore', json.loads(stdout)['failure']['reason'])
+        self.assertFalse({'create', 'drop', 'remove-files', 'unpack'} & set(self.stack.stages()))
+        self.assertTrue(self.stack.files_exist)
+
+    def test_an_effect_container_that_appears_during_the_fetch_is_refused_before_the_create(self):
+        self.stack.after['exists-files'] = lambda: self.stack.containers.append((f'{PROJECT}-effect-0a1b2c3d-provision', '', 'running'))
+        code, stdout, _stderr = self.run_main()
+        self.assertEqual(code, EXIT_NOT_VERIFIED)
+        self.assertIn('an effect container of the project is not stopped', json.loads(stdout)['failure']['reason'])
         self.assertNotIn('create', self.stack.stages())
         self.assert_nothing_left()
 
@@ -358,7 +389,7 @@ class TestRestore(RestoreCase):
         code, stdout, stderr = self.run_main()
         self.assertEqual((code, stderr), (EXIT_OK, ''))
         self.assertEqual(self.stack.stages(), [
-            'container-check', 'exists-db', 'exists-files', 'container-check', 'create', 'restore-db', 'restore-ai', 'unpack',
+            'container-check', 'exists-db', 'exists-files', 'container-check', 'exists-db', 'exists-files', 'create', 'restore-db', 'restore-ai', 'unpack',
             'verify-query', 'verify-query', 'verify-query', 'verify-query', 'check-files', 'container-check',
         ])
         self.assertNotIn('drop', self.stack.stages())
@@ -559,32 +590,45 @@ class TestFaults(RestoreCase):
             code, _stdout, stderr = self.run_main()
         self.assert_refused_with_nothing_done(code, stderr, message='No space left on device')
 
-    def test_a_create_that_times_out_after_creating_the_database_is_dropped(self):
+    def test_a_create_that_times_out_is_reported_and_the_database_is_left_alone(self):
         self.stack.timeout = {'create'}
-        code, stdout, _stderr = self.run_main()
+        code, stdout, stderr = self.run_main()
         self.assertEqual(code, EXIT_NOT_VERIFIED)
         record = json.loads(stdout)
         self.assertEqual(record['failure'], {'stage': 'create', 'reason': 'timeout'})
-        self.assertEqual(record['rollback_incomplete'], [])
-        self.assertIn('drop', self.stack.stages())
+        self.assertEqual(record['rollback_incomplete'], ['database_unconfirmed'])
+        self.assertIn('database_unconfirmed', stderr)
+        self.assertNotIn('drop', self.stack.stages())
         self.assertTrue(self.stack.removed[0].endswith('-create'))
-        self.assert_nothing_left()
+        self.assertTrue(self.stack.database_exists)
 
-    def test_a_create_that_times_out_without_creating_anything_drops_nothing(self):
-        self.stack.timeout = {'create'}
-        self.stack.create_takes_effect = False
+    def test_a_create_that_cannot_start_docker_records_nothing_about_the_database(self):
+        self.stack.unavailable = {'create'}
+        self.stack.database_exists = False
         code, stdout, _stderr = self.run_main()
         self.assertEqual(code, EXIT_NOT_VERIFIED)
-        self.assertEqual(json.loads(stdout)['rollback_incomplete'], [])
+        record = json.loads(stdout)
+        self.assertEqual(record['failure'], {'stage': 'create', 'reason': 'command_unavailable'})
+        self.assertEqual(record['rollback_incomplete'], [])
         self.assertNotIn('drop', self.stack.stages())
 
-    def test_a_create_that_times_out_and_cannot_be_looked_up_is_an_unconfirmed_rollback(self):
-        self.stack.timeout = {'create'}
-        self.stack.fail_on_call = {'exists-db': 2}
-        code, stdout, _stderr = self.run_main()
+    def test_a_signal_during_the_create_stage_is_reported_as_unconfirmed_not_as_removed(self):
+        self.stack.after['create'] = self.send(signal.SIGTERM)
+        code, stdout, stderr = self.run_main()
         self.assertEqual(code, EXIT_NOT_VERIFIED)
-        self.assertEqual(json.loads(stdout)['rollback_incomplete'], ['database_unconfirmed'])
+        record = json.loads(stdout)
+        self.assertEqual(record['failure'], {'stage': 'terminated', 'reason': 'SIGTERM'})
+        self.assertEqual(record['rollback_incomplete'], ['database_unconfirmed'])
+        self.assertIn('not everything this run created could be removed or confirmed', stderr)
         self.assertNotIn('drop', self.stack.stages())
+        self.assertTrue(self.stack.database_exists)
+
+    def test_a_database_created_by_this_runs_own_create_is_dropped_when_a_later_stage_fails(self):
+        self.stack.fail['restore-db'] = 'boom'
+        code, stdout, _stderr = self.run_main()
+        self.assertEqual((code, json.loads(stdout)['rollback_incomplete']), (EXIT_NOT_VERIFIED, []))
+        self.assertIn('drop', self.stack.stages())
+        self.assertFalse(self.stack.database_exists)
 
     def test_a_verified_restore_whose_record_cannot_be_written_exits_4_and_prints_the_record(self):
         with mock.patch.object(tenant_restore, '_atomic_replace', side_effect=OSError(28, 'No space left on device')):

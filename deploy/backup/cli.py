@@ -185,7 +185,7 @@ def main(
         _write_json({**error.report.as_dict(), 'status': 'incomplete'})
         return EXIT_NOT_VERIFIED
     except RestoreTerminated as error:
-        sys.stderr.write(f'backup_pipeline: restore-original was terminated by {error.signal_name}; what it had created was removed\n')
+        sys.stderr.write(f'backup_pipeline: restore-original was terminated by {error.signal_name}\n')
         return EXIT_NOT_VERIFIED
     except BackupHeldError as error:
         sys.stderr.write(f'backup_pipeline: {error}\n')
@@ -433,6 +433,9 @@ def _run_restore_original(args: argparse.Namespace, runner, _tools) -> int:
         runner=runner,
     )
     _write_json(record)
+    if record['rollback_incomplete']:
+        sys.stderr.write('backup_pipeline: not everything this run created could be removed or confirmed: '
+                         f'{", ".join(record["rollback_incomplete"])}; see rollback_incomplete in the record\n')
     if not record['record_written']:
         sys.stderr.write('backup_pipeline: the record could not be written; the JSON on stdout is the record\n')
     if not record['restore_verified']:

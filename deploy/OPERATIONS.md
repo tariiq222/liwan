@@ -824,16 +824,21 @@ The command then reserves the record, creates the database as the admin role, cl
 as the runtime role `odoo` (so every object belongs to `odoo` and the grants name the roles of this host), restores the AI
 schema, unpacks the files into the filestore with the same member checks as the console restore, and reads the result back:
 every module of the current release installed and none stuck, every referenced attachment present with its size and SHA-1,
-no digest mismatch. It checks again that no `odoo` or `proxy` container can run before the database is created and again
-before the classification file is written; if one appeared, the run is removed and ends with exit 3. Only then is the
+no digest mismatch. Once the artifact is fetched, which can take a long time, it repeats checks 4 and 5 (no `odoo`, `proxy`
+or `-effect-` container that can run, and no database or filestore of that name) immediately before the database is
+created, because the hold keeps out releases and captures only, not a provisioning effect for the same name. It checks
+the `odoo` and `proxy` containers once more before the classification file is written. A refusal at either point removes
+what the run created and ends with exit 3. Only then is the
 classification file written, last. Capture refuses a tenant that has an attachment in a per-tenant bucket
 (`<code>://<key>`), so an artifact holds none; if a restored row names one anyway, the record counts it in
 `bucket_references`, no bucket is read and the restore is not verified.
 
 If a stage or the read-back fails, the command drops the database and removes the files this run created, never anything
-that existed before it, and exits 3 with the failure in the record. A create that times out may still have created the
-database: the rollback looks it up and drops it, and names `database_unconfirmed` in `rollback_incomplete` when it cannot
-tell. Exit 0 means restored and verified. Exit 4 means restored and verified but the final record could not be written:
+that existed before it, and exits 3 with the failure in the record. The database is dropped only when this run's own create
+stage succeeded. A create that times out, or is ended by a signal, may or may not have run its `CREATE`, and nothing proves
+a database of that name is this run's, so it is never dropped on a guess: `database_unconfirmed` is named in
+`rollback_incomplete`, a line says so on stderr, and the operator looks at the database and drops it if it is the half-made
+one. A create that could not start docker (`command_unavailable`) ran nothing and records nothing about the database. Exit 0 means restored and verified. Exit 4 means restored and verified but the final record could not be written:
 the record is the JSON on stdout (`record_written` is false in it) and the file at `--record` still says `started`.
 
 SIGTERM, SIGHUP (a dropped ssh session) and SIGINT end the run through the same clean-up: the running stage container is
@@ -841,7 +846,8 @@ force-removed, what the run created is removed, the decrypted work directory is 
 `failure: {stage: terminated, reason: <signal>}` and the exit is 3; further signals are ignored while it cleans up. SIGKILL
 (or a power loss) leaves everything as it was: the `started` record, the decrypted artifact and files of the customer in
 `<state dir>/.restore-original-<database>-*`, and whatever database and files had been created, with `CONNECT` granted to
-`odoo`. Do not start Odoo; delete the work directory (`rm -rf` that one directory, it holds customer data), drop the
+`odoo`. Do not start Odoo (if Odoo is started between the two checks anyway, its cron acts on the restored database, and may
+send queued mail, before the second check rolls the restore back; that cannot be undone); delete the work directory (`rm -rf` that one directory, it holds customer data), drop the
 database and remove `/var/lib/odoo/filestore/<database>` by hand, then run the command again. The next run also removes
 its own database's stale work directory, but never the database or the files.
 

@@ -417,7 +417,7 @@ class _Created:
     """What this run has made so far: the only things a rollback may remove."""
 
     database: bool = False
-    database_unconfirmed: bool = False  # the create stage ended without an answer: the database may or may not exist
+    database_unconfirmed: bool = False  # the create stage ended without an answer: left alone, never dropped on a guess
     files: bool = False
     classification: bool = False
     problems: list[str] = field(default_factory=list)
@@ -621,6 +621,20 @@ class _OriginalRestore:
         if self.stack.serving_containers():
             raise RestoreStageError('container-check', 'odoo_appeared')
 
+    def recheck_before_create(self) -> None:
+        """Every check of the start again, now that the artifact is fetched: the hours since may have changed the host.
+
+        The hold excludes releases and captures only; a provisioning effect for the same name, or a started Odoo, is not
+        kept out by it. A refusal here creates nothing, and the run ends through the rollback with exit 3.
+        """
+        try:
+            self.require_not_served()
+            self.require_empty()
+        except RestoreStageError:
+            raise
+        except BackupError as error:
+            raise RestoreStageError('pre-create-check', str(error)) from error
+
     def require_empty(self) -> None:
         require(not self.stack.database_exists(self.database), f'database {self.database} already exists')
         require(not self.stack.filestore_exists(self.database), f'the filestore of {self.database} already exists')
@@ -712,12 +726,17 @@ class _OriginalRestore:
 
     def restore_and_verify(self, fetched, integrity, work: Path) -> dict[str, object]:
         artifact_dir, database, stack = fetched.artifact_dir, self.database, self.stack
-        self.require_still_not_served()
+        self.recheck_before_create()
         try:
             stack.db_script('create', create_database_script(database, DB_SERVICE), database)
         except RestoreStageError as error:
-            # A create that ended without an answer may have created the database: the rollback looks.
-            self.created.database_unconfirmed = error.reason in ('timeout', 'command_unavailable')
+            # A create that timed out may have run its CREATE; nothing proves the database is this run's (the hold does not
+            # exclude a provisioning effect), so it is reported and left to the operator. `command_unavailable` means docker
+            # never started: no CREATE ran and nothing is to be said about the database.
+            self.created.database_unconfirmed = error.reason == 'timeout'
+            raise
+        except RestoreTerminated:
+            self.created.database_unconfirmed = True  # the signal may have come after the CREATE and before compose answered
             raise
         self.created.database = True
         with (artifact_dir / DATABASE_MEMBER).open('rb') as dump:
@@ -772,11 +791,7 @@ class _OriginalRestore:
     def rollback(self) -> None:
         """Remove exactly what this run created; a step that cannot be undone is named in the record."""
         if self.created.database_unconfirmed and not self.created.database:
-            # The database was absent under the hold when the run began, so one that is there now is this run's.
-            try:
-                self.created.database = self.stack.database_exists(self.database)
-            except BackupError:
-                self.created.problems.append('database_unconfirmed')
+            self.created.problems.append('database_unconfirmed')
         steps = ((self.created.classification, 'classification', lambda: self.classification_path.unlink(missing_ok=True)),
                  (self.created.files, 'filestore',
                   lambda: self.stack.odoo_script('remove-files', remove_filestore_script(self.database))),
