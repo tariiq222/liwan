@@ -483,17 +483,11 @@
       "simulatorHint": "Uses this draft without placing a call or spending credits. Enter wall time in the company timezone: {timezone}.",
       "simulatorDigits": "Digits in attempt order",
       "digitsHint": "1,9",
-      "activation": "Review and activate",
-      "activationHint": "Save a draft first. Activation synchronizes routing and its greetings together; the previous active configuration remains in service until synchronization succeeds.",
       "saveDraft": "Save draft",
       "activate": "Activate saved draft",
       "retryActivation": "Retry synchronization",
-      "pending": "Synchronization pending — previous active routing is retained",
-      "active": "Current routing is synchronized",
       "revision": "Saved configuration revision: {revision}",
-      "limits": "At most five menus per path, 32 menus and eight distinct prompts per activation, with no more than 16 MB of synchronized audio.",
       "invalid": "Check all menu names, ready greetings, unique digits, destinations, timeout (2–30 seconds), attempts (1–3) and the limit of 8 greetings.",
-      "reviewMenu": "{name} · greeting: {prompt} · timeout: {timeout} · attempts: {attempts}",
       "emptyActivation": "No menus in the saved draft. Activation restores direct routing for unbound numbers.",
       "activationFailed": "Could not activate — previous routing remains active",
       "saveFirst": "Save these local edits before activating.",
@@ -518,12 +512,7 @@
       "controls": {
         "zoom-in": "Zoom in",
         "zoom-out": "Zoom out",
-        "fit": "Fit view",
-        "pan-start": "Pan to start",
-        "pan-end": "Pan to end",
-        "pan-up": "Pan up",
-        "pan-down": "Pan down",
-        "reset": "Readable size 100%"
+        "fit": "Fit view"
       },
       "reason": {
         "invalid": "Check the local date, time and menu routing.",
@@ -572,7 +561,6 @@
         "depth": "Each path allows at most five menus, including the entry menu. Choose a shorter path.",
         "missing": "A destination references a menu missing from this draft. Choose an existing menu."
       },
-      "levelHint": "This view shows one menu at a readable size. Select a submenu destination to open it; choose All paths to inspect the complete graph.",
       "menuTrail": "Menu navigation trail",
       "previousMenu": "Previous menu",
       "canvasHint": "Select a destination to open it. Drag or scroll to explore.",
