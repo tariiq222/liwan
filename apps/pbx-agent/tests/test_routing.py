@@ -234,3 +234,31 @@ class RoutingEventsTest(unittest.TestCase):
             "Unique-ID": "11111111-1111-4111-8111-111111111111", "Caller-Context": "tenant_acme",
             "Caller-Destination-Number": ROUTING_CONTINUATION}, database="liwan_acme", now=1700000000)["call"]
         self.assertIsNone(call["dialed_exten"])
+
+
+class RoutingGraphTest(unittest.TestCase):
+    def test_shared_descendants_are_validated_once_without_weakening_cycle_rejection(self):
+        from fakes import FakeCellStore
+
+        from pbx_agent.routing import ExtensionRoutingRequest
+
+        class CountingStore(FakeCellStore):
+            routing_reads = 0
+
+            def get_extension_routing(self, tenant_id, *, extension):
+                self.routing_reads += 1
+                return super().get_extension_routing(tenant_id, extension=extension)
+
+        store = CountingStore()
+        for number in range(1001, 1012):
+            extension = str(number)
+            store.set_extension_active("acme", extension=extension, active=True, company_id=1)
+            destination = None if number == 1011 else {"type": "extension", "target": str(number + 1)}
+            store.routing[("acme", extension)] = ExtensionRoutingRequest.model_validate(payload(
+                dnd_destination=destination, no_answer_destination=destination)).snapshot("acme", extension)
+            store.routing_cleared.discard(("acme", extension))
+        source = store.routing[("acme", "1001")]
+        source = ExtensionRoutingRequest.model_validate({**source.policy.model_dump(), "revision": 2}).snapshot("acme", "1001")
+        store.upsert_extension_routing(source)
+        self.assertEqual(store.routing[("acme", "1001")], source)
+        self.assertLessEqual(store.routing_reads, 11)

@@ -603,7 +603,7 @@
       "extensionOption": "Extension {number} · {name}",
       "queueOption": "Queue {number} · {name}",
       "pending": "Synchronization pending",
-      "pendingHint": "Your preferences are saved. The phone system has not confirmed them yet; previous preferences remain in effect until synchronization finishes.",
+      "pendingHint": "Your preferences are saved. Waiting for confirmation that they are applied to your extension and queues.",
       "synced": "Synchronized",
       "statusUnknown": "Status unavailable",
       "dndApplied": "Do not disturb is active for your extension and queue offers.",

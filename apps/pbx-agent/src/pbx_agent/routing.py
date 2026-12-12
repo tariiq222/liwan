@@ -70,10 +70,14 @@ def validate_routing(store, row):
     if not store.destination_belongs_to_company(tenant, company_id=company, target_type="extension", target=row.extension):
         raise ValueError("routing extension must be active in the same company")
 
+    completed = set()
+
     def walk(kind, target, path):
         node = kind, target
         if node in path:
             raise ValueError("internal routing cycle")
+        if node in completed:
+            return
         if not store.destination_belongs_to_company(tenant, company_id=company, target_type=kind, target=target):
             raise ValueError("destination must be active in the same company")
         if kind == "extension":
@@ -86,6 +90,7 @@ def validate_routing(store, row):
             queue = store.get_queue(tenant, queue_id=int(target))
             if queue.no_answer_type in {"extension", "queue"}:
                 walk(queue.no_answer_type, queue.no_answer_target, {*path, node})
+        completed.add(node)
 
     walk("extension", row.extension, set())
 
