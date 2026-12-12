@@ -6,6 +6,7 @@
   release.py rollback --environment <name> [--pool <id>]   clear a halt and finish the rollback of an unfinished run
   release.py prune-snapshots --environment <name> [--pool <id>]   drop the kept snapshots of a committed release once their grace period ended
   release.py emergency-restore --environment <name> --release <commit|tag> [--pool <id>]   restore the kept snapshots of a committed release
+  release.py rebuild  --environment <name> --tag <tag>   bring a host rebuilt after a loss, whose restored control plane lists tenants, back to serving; run twice
 
 A host serves one pool today (``deploy/release/pools.py``): the release upgrades the pools in sequence with the owner's
 pool first, a failing pool stops the remaining ones and rolls back only itself, and a pool that already committed keeps
@@ -18,8 +19,9 @@ candidate and its release document (the image ``liwan-release:<commit>`` in the 
 the read-only credentials in ``LIWAN_GHCR_READ_USER``, ``LIWAN_GHCR_READ_TOKEN`` and, optionally,
 ``LIWAN_GITHUB_READ_TOKEN`` (the source repository is public today). The command never waits for
 input. The last log line is ``RESULT: committed <commit>``, ``RESULT: rolled back <reason>``, ``RESULT: nothing to do``,
-``RESULT: refused <reason>``, ``RESULT: halted <reason>`` or ``RESULT: incomplete <commit> <reason>``; the exit code
-is 0 (committed, nothing to do), 2 (refused), 3 (halted), 4 (rolled back or incomplete) or 5 (rollback failed).
+``RESULT: refused <reason>``, ``RESULT: halted <reason>``, ``RESULT: waiting <commit> restore`` or ``RESULT: incomplete <commit> <reason>``;
+the exit code is 0 (committed, nothing to do), 2 (refused), 3 (halted, or waiting for the operator's restores), 4 (rolled back or
+incomplete) or 5 (rollback failed).
 
 An environment with both ``LIWAN_RELEASE_REQUIRE_PROOF_URL`` and ``LIWAN_RELEASE_PROOF_PUBLIC_KEY`` applies a candidate
 only with the staging proof that another environment served it (``deploy/release/proof.py``): the proof is fetched before
@@ -124,12 +126,25 @@ WORKER_DRAIN_SECONDS = 310  # the unit allows 300 seconds for SIGTERM; leave tim
 EDGE_PROBE_SECONDS = 10
 MAINTENANCE_MOUNT = '/srv/liwan-maintenance'
 MAINTENANCE_PHASES = ('stopping', 'snapshotted', 'upgrading', 'starting', 'opening')
-PRE_SNAPSHOT_PHASES = ('verified', 'quiescing', 'captured')
+PRE_SNAPSHOT_PHASES = ('verified', 'restoring', 'quiescing', 'captured')
 # From `opened` on, customers can write to the new release: a failure never rolls back, the next run resumes.
 POST_OPEN_PHASES = ('opened', 'committed', 'cleanup')
 ROLLBACK_PHASES = ('upgrading', 'starting', 'rolling_back')
 CLASSIFICATION_DIR = '/run/liwan-runtime/classifications'
 SMOKE_MARKER = 'UPGRADE_SMOKE_OK'
+# A rebuild brings a host that was lost and rebuilt, whose restored control plane lists tenants, back to serving (README, "Rebuild").
+# Its run record says so, and its first call ends in the phase where the operator restores the control plane and every tenant.
+REBUILD_MODE = 'rebuild'
+RESTORING_PHASE = 'restoring'
+# What the operator's restores leave under ``runs/<commit>/restore/`` of the pool state: one record per tenant named
+# ``<tenantId>.json`` by ``deploy/backup/tenant_restore.py`` and the control plane's own by ``restore_control_plane.py``.
+CONTROL_RESTORE_RECORD = 'control/control-plane-restore.json'
+# Piped into an Odoo shell on every restored tenant database before anything upgrades: it refuses a database whose installed
+# LiwanOS modules are newer than the checkout, prints the marker when none is.
+RESTORED_VERSION_SCRIPT = 'deploy/odoo/restored_version_check.py'
+RESTORED_VERSION_MARKER = 'RESTORED_VERSION_OK'
+RESTORED_VERSION_REFUSAL = 'RESTORED_VERSION_REFUSED '
+RESTORED_VERSION_TIMEOUT_SECONDS = 300  # the Odoo shell loads one registry; a guard above its start
 # With two or more tenants one of them is upgraded and probed alone before any other is touched (README, "The canary tenant").
 CANARY_KEY = 'LIWAN_RELEASE_CANARY_TENANT'
 CANARY_PROBE_SCRIPT = 'deploy/odoo/canary_probe.py'
@@ -206,6 +221,10 @@ def runtime_role_failure_output(output: str) -> bool:
     """Whether a failed role check names a problem with the host's volume — a rule of RUNTIME_ROLE_RULES, or a missing,
     unloggable or wrongly authenticated admin role — rather than a transient connection error the next run can retry."""
     return any(reason in output for reason, _ in RUNTIME_ROLE_RULES) or bool(ROLE_PROBLEM_OUTPUT.search(output))
+
+
+def rebuilding(run: dict) -> bool:
+    return run.get('mode') == REBUILD_MODE
 
 
 class FencePersistenceError(ReleaseError):
@@ -427,18 +446,14 @@ class Releaser:
         pools.migrate(self.paths.state_root / self.environment, self.plan, self.log, current=self.paths.current)
         self.require_current_symlink()
         unfinished = self.read_run()
+        if unfinished is not None and rebuilding(unfinished):
+            raise ReleaseError('rebuild_in_progress', EXIT_REFUSED,
+                               'a rebuild is unfinished: finish it with "rebuild", or abandon it with "rollback"')
         halted = read_json(self.file('halted.json'))
         if halted is not None:
             self.log('halted: fix the cause, then run "rollback" to finish and clear it')
             return self.finish(EXIT_HALTED, f'halted {halted.get("reason", "unknown")}')
-        self.state.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.state.chmod(0o700)
-        self.docker_config.mkdir(exist_ok=True, mode=0o700)
-        self.docker_config.chmod(0o700)
-        github_token = self.environ.get(GITHUB_TOKEN_VAR) or None
-        self.source = Source(tag, self.state, credential, github_token, self.run_command, self.log,
-                             self.child_env)
-        self.source.login()
+        self.open_source(tag, credential)
         if unfinished is not None:  # an unfinished emergency restore needs its snapshots, expired or not
             return self.resume(unfinished)
         self.drop_expired_grace()
@@ -448,10 +463,34 @@ class Releaser:
             return self.finish(EXIT_OK, 'nothing to do: no release tag exists')
         if served is not None and served['commit'] == candidate['commit']:
             return self.finish(EXIT_OK, f'nothing to do: serving {served["commit"]}')
+        if (failed := self.failed_before(candidate)) is not None:
+            return failed
+        run = self.candidate_run(candidate, served)
+        self.set_phase(run, 'verified')
+        return self.forward(run)
+
+    def open_source(self, tag: str | None, credential: Credential) -> None:
+        """The pool's state directory and private docker config, and the source of this command, logged in to the registry."""
+        self.state.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.state.chmod(0o700)
+        self.docker_config.mkdir(exist_ok=True, mode=0o700)
+        self.docker_config.chmod(0o700)
+        github_token = self.environ.get(GITHUB_TOKEN_VAR) or None
+        self.source = Source(tag, self.state, credential, github_token, self.run_command, self.log,
+                             self.child_env)
+        self.source.login()
+
+    def failed_before(self, candidate: dict) -> int | None:
+        """The answer for a candidate that failed after the stop and has not been cleared by ``rollback``, else None."""
         failed = read_json(self.file('failed.json'))
         if failed is not None and failed['commit'] == candidate['commit']:
             return self.finish(EXIT_HALTED, f'nothing to do: {failed["commit"]} failed before ({failed["reason"]}); '
                                'run "rollback" to try it again')
+        return None
+
+    def candidate_run(self, candidate: dict, served: dict | None) -> dict:
+        """The run record of a candidate that passed every check before anything is prepared: fetched, on main, its staging
+        proof verified before the document image is pulled, and the document itself."""
         self.source.fetch(candidate['commit'])
         self.source.refuse_older(candidate, served)
         self.source.require_on_main(candidate)
@@ -459,10 +498,8 @@ class Releaser:
         document = self.source.document(candidate, self.platform.removeprefix('linux/'))
         digest = proof.document_digest(self.source.document_bytes)
         self.require_proof(candidate, digest, fetched)
-        run = {**candidate, 'document': document, 'releaseDocumentDigest': digest, 'previous': served,
-               'previousReleaseEnv': self.current_release_env(), 'startedAt': now()}
-        self.set_phase(run, 'verified')
-        return self.forward(run)
+        return {**candidate, 'document': document, 'releaseDocumentDigest': digest, 'previous': served,
+                'previousReleaseEnv': self.current_release_env(), 'startedAt': now()}
 
     # --- the staging proof ------------------------------------------------------------------------------
     def proof_config(self) -> tuple[str, str] | None:
@@ -577,10 +614,19 @@ class Releaser:
             return self.roll_back(run, run.get('failure', 'interrupted'))
         return self.forward(run)
 
-    def forward(self, run: dict) -> int:
-        steps = (('verified', self.prepare), ('quiescing', self.quiesce), ('captured', self.capture), ('stopping', self.stop),
+    def forward_steps(self, run: dict) -> list:
+        """The phases of a run in order, each with the step that does its work. A rebuild prepares the host for the operator's
+        restores in `verified` and waits in `restoring`, a phase with no work of its own; every phase after it is the ordinary
+        one."""
+        steps = [('verified', self.prepare), ('quiescing', self.quiesce), ('captured', self.capture), ('stopping', self.stop),
                  ('snapshotted', self.snapshot), ('upgrading', self.upgrade), ('starting', self.start),
-                 ('opening', self.open), ('opened', self.prepare_commit), ('committed', self.commit), ('cleanup', self.cleanup))
+                 ('opening', self.open), ('opened', self.prepare_commit), ('committed', self.commit), ('cleanup', self.cleanup)]
+        if rebuilding(run):
+            steps[:1] = [('verified', self.prepare_rebuild), (RESTORING_PHASE, None)]
+        return steps
+
+    def forward(self, run: dict) -> int:
+        steps = self.forward_steps(run)
         names = [name for name, _ in steps]
         initial = run['phase']
         for name, step in steps[names.index(initial):]:
@@ -593,6 +639,8 @@ class Releaser:
                     raise
                 if name == 'opened':  # the point of no rollback: nothing of this run touches a database again
                     self.release_hold()
+            if name == RESTORING_PHASE:  # the first call of a rebuild ends here; the second call starts the next phase
+                return self.finish(EXIT_HALTED, f'waiting {run["commit"]} restore')
             if name in MAINTENANCE_PHASES:
                 self.enter_maintenance()
             try:
@@ -689,6 +737,16 @@ class Releaser:
         self.drop_grace('the release being prepared replaces it')  # its snapshots would count against the disk check below
         self.check_disk(run, target)
 
+    def prepare_rebuild(self, run: dict) -> None:
+        """The ordinary prepare, then only what the operator's restores need: the release's env, the shared compose file the
+        restore tools read, the ``current`` link, the tenant database and the control database up, and the control roles. No
+        application starts and no worker permit is written."""
+        self.prepare(run)
+        checkout = self.checkout(run['commit'])
+        self.activate(run['commit'], run['document']['release']['odooCommit'])
+        self.start_database(checkout, {'tenants': []})  # the registry is not recovered yet: only the role rules are checked
+        self.ensure_control_roles(checkout)
+
     def pull(self, image: str) -> None:
         """One image, a bounded number of attempts each with a timeout: a stuck or reset connection must not stall the run."""
         for attempt in range(1, PULL_ATTEMPTS + 1):
@@ -779,7 +837,7 @@ class Releaser:
         self.fence_worker()
         self.drain_worker()
         run['tenants'] = self.tenants(self.checkout(run['commit']))
-        if run['previous'] is None and run['tenants']:
+        if run['previous'] is None and run['tenants'] and not rebuilding(run):  # a rebuild's tenants are the ones it restored
             raise ReleaseError('bootstrap_with_tenants', EXIT_REFUSED)
         run['canary'] = self.resolve_canary(run['tenants'])
         self.save_run(run)
@@ -836,6 +894,8 @@ class Releaser:
         """Encrypted disaster copy of every tenant and the control plane, through the existing pipeline, then the control
         migration rehearsed on that copy. Both happen before anything enters maintenance."""
         if run['previous'] is None:
+            if rebuilding(run):  # nothing to copy, but the canary closes the other tenants through the databases it holds
+                self.take_hold(run)
             return  # first deploy: no stack has run, so there is no data to copy
         self.assert_runtime_role(self.pool.current.resolve(), run)  # refused before anything but the worker stopped
         self.take_hold(run)  # before the captures: a timer capture running now is waited for, and a later one yields
@@ -1516,7 +1576,7 @@ class Releaser:
         """The control plane after the tenants it serves: roles, migration, the AI control tables and the catalog."""
         self.ensure_control_roles(checkout)
         migrate = self.control_compose(checkout) + ['--profile', 'migrate', 'run', '--rm', '--pull', 'never', '-T']
-        if run['previous'] is None:
+        if run['previous'] is None and not rebuilding(run):  # a rebuild migrates the control database it restored, never an empty one
             migrate += ['-e', f'{CONTROL_ALLOW_EMPTY_DATABASE}=1']  # the host's first deploy: it has no control database yet
         try:
             self.log_schema_versions(self.run_command(migrate + [CONTROL_MIGRATE_SERVICE], env=self.child_env)[1])
@@ -1567,6 +1627,11 @@ class Releaser:
     def odoo_run(self, checkout: Path, database: str, args: list[str], stdin: str | None = None) -> str:
         return self.run_command(self.odoo_command(checkout, database, args), stdin=stdin, env=self.child_env)[1]
 
+    @staticmethod
+    def odoo_shell_args(database: str) -> list[str]:
+        """The arguments of an Odoo shell on ``database``, which reads its script from standard input."""
+        return ['shell', '-c', '/etc/odoo/odoo.conf', '-d', database, '--no-http']
+
     def upgrade_tenant(self, run: dict, checkout: Path, database: str, modules: str) -> None:
         log = self.file(f'runs/{run["commit"]}/upgrade-{database}.log')
         try:
@@ -1581,8 +1646,7 @@ class Releaser:
             raise ReleaseError('upgrade_log_rejected')
         smoke = (checkout / 'deploy/odoo/upgrade_smoke.py').read_text(encoding='utf-8')
         try:
-            output = self.odoo_run(checkout, database, ['shell', '-c', '/etc/odoo/odoo.conf', '-d', database,
-                                                        '--no-http'], stdin=smoke)
+            output = self.odoo_run(checkout, database, self.odoo_shell_args(database), stdin=smoke)
         except CommandFailed:
             raise ReleaseError('upgrade_smoke_failed') from None
         if SMOKE_MARKER not in output:
@@ -1601,36 +1665,43 @@ class Releaser:
         self.probe_api_and_cron(checkout, canary)
         self.log(f'canary {canary["tenantId"]} passed')
 
-    def probe_sign_in(self, checkout: Path, canary: dict) -> None:
-        """The sign-in page of the canary, asked of the running `web` container: the proxy is down and the marker is set."""
-        command = self.compose(checkout) + ['exec', '-T', 'web', 'node', '-e', SIGN_IN_PROBE_SCRIPT, canary['tenantId']]
-        self.require_probe_marker(command, None, SIGN_IN_MARKER, SIGN_IN_TIMEOUT_SECONDS, 'sign-in page')
+    def probe_sign_in(self, checkout: Path, tenant: dict) -> None:
+        """The sign-in page of a tenant (the canary, or each enabled tenant of a rebuild), asked of the running `web` container:
+        the proxy is down and the marker is set."""
+        command = self.compose(checkout) + ['exec', '-T', 'web', 'node', '-e', SIGN_IN_PROBE_SCRIPT, tenant['tenantId']]
+        self.require_probe_marker(command, None, SIGN_IN_MARKER, SIGN_IN_TIMEOUT_SECONDS,
+                                  f'sign-in page of tenant {tenant["tenantId"]}')
 
-    def probe_api_and_cron(self, checkout: Path, canary: dict) -> None:
-        """The candidate's own ``canary_probe.py`` piped into an Odoo shell on the canary database, like the upgrade smoke: it
+    def probe_api_and_cron(self, checkout: Path, tenant: dict) -> None:
+        """The candidate's own ``canary_probe.py`` piped into an Odoo shell on the tenant's database, like the upgrade smoke: it
         reads the API's ``me`` answer as an internal user and waits for the cron worker to run a job (the script bounds
         that wait itself). It prints markers and the names of what failed, never a value."""
         script = (checkout / CANARY_PROBE_SCRIPT).read_text(encoding='utf-8')
-        database = canary['database']
-        command = self.odoo_command(checkout, database, ['shell', '-c', '/etc/odoo/odoo.conf', '-d', database, '--no-http'])
-        self.require_probe_marker(command, script, CANARY_MARKER, CANARY_PROBE_TIMEOUT_SECONDS, 'API and cron probe')
+        database = tenant['database']
+        command = self.odoo_command(checkout, database, self.odoo_shell_args(database))
+        self.require_probe_marker(command, script, CANARY_MARKER, CANARY_PROBE_TIMEOUT_SECONDS,
+                                  f'API and cron probe of tenant {tenant["tenantId"]}')
 
     def require_probe_marker(self, command: list[str], stdin: str | None, marker: str, timeout: float, what: str) -> None:
         """Run one probe command: it passes only when it exits 0 and prints ``marker`` on a line of its own. A timeout, a
-        failure and a silent success all end the release as ``canary_probe_failed``. Of its output only the marker lines the
-        probe scripts print are logged: they name what failed and never carry a value."""
+        failure and a silent success all end the release as ``canary_probe_failed``, a rebuild's probes of every enabled
+        tenant included. Of its output only the marker lines the probe scripts print are logged: they name what failed and
+        never carry a value."""
         code, output = self.run_command(command, stdin=stdin, env=self.child_env, check=False, timeout=timeout)
         for line in output.splitlines():
             if line.startswith(('CANARY_PROBE', 'CANARY_SIGN_IN')):
                 self.log(line)
         if code != 0 or marker not in output.split():
             reason = 'timed out' if code == TIMED_OUT else f'exited {code}' if code != 0 else 'printed no success marker'
-            raise ReleaseError('canary_probe_failed', detail=f'the {what} of the canary tenant {reason}')
+            raise ReleaseError('canary_probe_failed', detail=f'the {what} {reason}')
+
+    def start_database(self, checkout: Path, run: dict) -> None:
+        self.run_command(self.compose(checkout) + [*UP, 'db'])
+        self.assert_runtime_role(checkout, run)  # before any application connects
 
     def start_private(self, checkout: Path, run: dict) -> None:
         command = self.compose(checkout)
-        self.run_command(command + [*UP, 'db'])
-        self.assert_runtime_role(checkout, run)  # before any application connects
+        self.start_database(checkout, run)
         # The control project creates three networks the shared stack joins as external.
         self.run_command(self.control_compose(checkout) + [*UP, *CONTROL_SERVICES])
         self.run_command(command + [*UP, *APP_SERVICES])
@@ -1643,6 +1714,11 @@ class Releaser:
             self.start_private(checkout, run)
         except CommandFailed:
             raise ReleaseError('health_check_failed') from None
+        if rebuilding(run):  # the canary of an ordinary release is probed alone; a rebuild proves every tenant it brings back
+            for tenant in run['tenants']:
+                if tenant['enabled']:
+                    self.probe_sign_in(checkout, tenant)
+                    self.probe_api_and_cron(checkout, tenant)
 
     def require_maintenance_gate(self, command: list[str]) -> None:
         # Compose's model contains secrets. Capture it without logging stdout, including on failure.
@@ -2136,6 +2212,135 @@ class Releaser:
                         control=control)
         return int(oid) if oid else None
 
+    # --- rebuild -----------------------------------------------------------------------------------------
+    def rebuild(self) -> int:
+        """Operator command, run twice with the same command line. The first call prepares the host and ends ``waiting``; the
+        operator then restores the control plane, recovers the registry and restores every tenant; the second call checks
+        all of it, refusing with nothing changed when anything is missing, and then runs the ordinary upgrade, start, probes,
+        open and commit. A call that finds a rebuild past the wait resumes it like ``run`` resumes its own."""
+        tag = explicit_tag(self.shared_env().get(TAG_POLICY_KEY), self.tag, rebuild=True)
+        credential = Credential.from_environment(self.environ)
+        self.platform = f'linux/{host_architecture(self.machine)}'
+        self.require_worker_fence()
+        pools.migrate(self.paths.state_root / self.environment, self.plan, self.log, current=self.paths.current)
+        self.require_current_symlink()
+        unfinished = self.read_run()
+        self.require_rebuildable(unfinished)
+        if unfinished is None:
+            return self.begin_rebuild(tag, credential)
+        if unfinished['ref'] != f'refs/tags/{tag}':
+            raise ReleaseError('rebuild_tag_mismatch', EXIT_REFUSED,
+                               f'the unfinished rebuild is of {unfinished["ref"].removeprefix("refs/tags/")}, not {tag}')
+        if unfinished['phase'] != RESTORING_PHASE:
+            self.open_source(tag, credential)
+            return self.resume(unfinished)
+        self.require_restored(unfinished)
+        self.set_phase(unfinished, 'quiescing')
+        return self.forward(unfinished)
+
+    def require_rebuildable(self, unfinished: dict | None) -> None:
+        """A rebuild is for a host that serves nothing: no served release, no halt record and no ordinary run in flight."""
+        if unfinished is not None:
+            if not rebuilding(unfinished):
+                raise ReleaseError('run_unfinished', EXIT_REFUSED, 'an ordinary run is unfinished: finish it with "run" or "rollback" first')
+        elif self.file('served.json').exists():
+            raise ReleaseError('rebuild_host_serves', EXIT_REFUSED,
+                               'this host serves a release (served.json exists); a rebuild is for a host that serves none')
+        if self.file('halted.json').exists():
+            raise ReleaseError('halt_record_present', EXIT_REFUSED, 'a halt record exists: fix its cause and run "rollback" first')
+
+    def begin_rebuild(self, tag: str, credential: Credential) -> int:
+        """The first call: the candidate passes every check an ordinary run applies, the staging proof included, then the host is prepared."""
+        self.open_source(tag, credential)
+        candidate = self.source.candidate()  # a named tag: GitHub has it or the command refuses
+        if (failed := self.failed_before(candidate)) is not None:
+            return failed
+        run = {**self.candidate_run(candidate, None), 'mode': REBUILD_MODE}
+        self.set_phase(run, 'verified')
+        return self.forward(run)
+
+    def restore_record(self, run: dict, name: str) -> dict | None:
+        """One record the operator's restores left for this run: None when it is not there, a refusal when it is not JSON."""
+        path = self.file(f'runs/{run["commit"]}/restore/{name}')
+        try:
+            record = read_json(path)
+        except (OSError, ValueError):
+            raise ReleaseError('restore_record_unreadable', EXIT_REFUSED, f'{path} is not a readable JSON record') from None
+        if record is not None and not isinstance(record, dict):
+            raise ReleaseError('restore_record_unreadable', EXIT_REFUSED, f'{path} is not a JSON object')
+        return record
+
+    def require_restored(self, run: dict) -> None:
+        """Everything the second call needs before it upgrades anything, each refused with nothing changed: the registry lists
+        tenants; each has a verified record of its own restore, its database and its filestore; the control plane's restore
+        is verified for ``liwan_control``; the canary is configured; no restored tenant is newer than this checkout. Only
+        reads and the version check, which changes nothing, run here."""
+        checkout = self.checkout(run['commit'])
+        try:
+            tenants = self.tenants(checkout)
+            if not tenants:
+                raise ReleaseError('rebuild_no_tenants', EXIT_REFUSED,
+                                   'the registry lists no tenant: recover it from the restored control plane first')
+            for tenant in tenants:
+                self.require_tenant_restored(run, checkout, tenant)
+            self.require_control_restored(run)
+            self.resolve_canary(tenants)
+            for tenant in tenants:
+                self.require_restored_version(checkout, tenant)
+        except CommandFailed as error:
+            raise ReleaseError('rebuild_gate_failed', EXIT_REFUSED, f'{error}; nothing was changed') from None
+        self.log(f'{len(tenants)} restored tenants and the control plane are verified')
+
+    def require_tenant_restored(self, run: dict, checkout: Path, tenant: dict) -> None:
+        tenant_id, database = tenant['tenantId'], tenant['database']
+        if Path(tenant_id).name != tenant_id or tenant_id in ('.', '..'):
+            raise ReleaseError('invalid_tenant_registry', EXIT_REFUSED, f'tenant id {tenant_id!r} is not a file name')
+        record = self.restore_record(run, f'{tenant_id}.json')
+        if record is None:
+            path = self.file(f'runs/{run["commit"]}/restore/{tenant_id}.json')
+            raise ReleaseError('tenant_restore_record_missing', EXIT_REFUSED,
+                               f'no restore record for tenant {tenant_id}: run restore-original with --record {path}')
+        references = record.get('bucket_references')
+        if (record.get('restore_verified') is not True or record.get('tenant') != tenant_id
+                or record.get('database') != database or type(references) is not int):
+            raise ReleaseError('tenant_restore_unverified', EXIT_REFUSED,
+                               f'the restore record of tenant {tenant_id} does not show a verified restore of {database}')
+        if references != 0:
+            raise ReleaseError('tenant_restore_bucket_references', EXIT_REFUSED,
+                               f'the restored database of tenant {tenant_id} points at {references} objects in a bucket '
+                               'this host cannot read back')
+        if self.database_oid(checkout, database, False) is None:
+            raise ReleaseError('tenant_database_missing', EXIT_REFUSED, f'database {database} of tenant {tenant_id} does not exist')
+        if not Path(tenant['filestore']).is_dir():
+            raise ReleaseError('tenant_filestore_missing', EXIT_REFUSED, f'the filestore of tenant {tenant_id} is missing')
+
+    def require_control_restored(self, run: dict) -> None:
+        """``restore_control_plane.py`` left a verified record for the database the release migrates. An empty
+        ``liwan_control`` exists on every new host, so only the record tells it from a restored one."""
+        record = self.restore_record(run, CONTROL_RESTORE_RECORD)
+        if record is None:
+            raise ReleaseError('control_restore_missing', EXIT_REFUSED, 'no record of a control plane restore: restore it first')
+        if record.get('restore_verified') is not True or record.get('target_db') != CONTROL_DB:
+            raise ReleaseError('control_restore_unverified', EXIT_REFUSED,
+                               f'the control plane restore record does not show a verified restore into {CONTROL_DB}')
+
+    def require_restored_version(self, checkout: Path, tenant: dict) -> None:
+        """The candidate's own version check, piped into an Odoo shell on the restored database: it passes only when it exits 0
+        and prints its marker, and the lines it refuses with name modules and versions, never a value."""
+        script = (checkout / RESTORED_VERSION_SCRIPT).read_text(encoding='utf-8')
+        database = tenant['database']
+        code, output = self.run_command(self.odoo_command(checkout, database, self.odoo_shell_args(database)), stdin=script,
+                                        env=self.child_env, check=False, timeout=RESTORED_VERSION_TIMEOUT_SECONDS)
+        lines = [line.strip() for line in output.splitlines()]
+        refused = [line for line in lines if line.startswith(RESTORED_VERSION_REFUSAL)]
+        for line in refused:
+            self.log(f'tenant {tenant["tenantId"]}: {line}')
+        if code != 0 or refused or RESTORED_VERSION_MARKER not in lines:
+            reason = 'timed out' if code == TIMED_OUT else f'exited {code}' if code != 0 else 'did not accept the database'
+            raise ReleaseError('restored_version_refused', EXIT_REFUSED,
+                               f'the version check of tenant {tenant["tenantId"]} {reason}: the restored database may be newer '
+                               f'than {checkout.name}, so rebuild with the release it was running')
+
     # --- status and rollback commands ------------------------------------------------------------------
     def rollback(self) -> int:
         """Operator command: clear the halt and failed-candidate records and finish the rollback of the unfinished run, if there is one."""
@@ -2289,19 +2494,19 @@ def run_pools(releasers: list[Releaser]) -> int:
 
 
 def lock_busy(releaser: Releaser, command: str) -> int:
-    """Another run holds a lock: every command but the emergency restore has nothing to do. The restore was asked for by name
-    and must not look done, so it is refused."""
-    if command == 'emergency-restore':
-        raise ReleaseError('lock_held', EXIT_REFUSED, 'another run holds the lock: start the restore when it has ended')
+    """Another run holds a lock: every command but the emergency restore and the rebuild has nothing to do. Those two were
+    asked for by name and must not look done, so they are refused."""
+    if command in ('emergency-restore', 'rebuild'):
+        raise ReleaseError('lock_held', EXIT_REFUSED, f'another run holds the lock: start the {command} when it has ended')
     return releaser.finish(EXIT_OK, 'nothing to do: another run holds the lock')
 
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=(__doc__ or '').split('\n', 1)[0])
-    parser.add_argument('command', choices=('run', 'status', 'rollback', 'prune-snapshots', 'emergency-restore'))
+    parser.add_argument('command', choices=('run', 'status', 'rollback', 'prune-snapshots', 'emergency-restore', 'rebuild'))
     parser.add_argument('--environment', required=True)
-    parser.add_argument('--tag', action='append', help='production only: the release/19.0.X.Y.Z tag to apply (once)')
-    parser.add_argument('--pool', help='every command but run: the pool to report, roll back, prune or restore')
+    parser.add_argument('--tag', action='append', help='production, and required by rebuild on every environment: the release/19.0.X.Y.Z tag to apply (once)')
+    parser.add_argument('--pool', help='every command but run and rebuild: the pool to report, roll back, prune or restore')
     parser.add_argument('--release', help='emergency-restore only, and required there: the commit or tag whose snapshots are restored')
     return parser.parse_args(argv)
 
@@ -2317,11 +2522,11 @@ def main(argv=None, paths: Paths | None = None, runner=None, log=None, environ: 
         if len(tags) > 1:
             raise ReleaseError('tag_repeated', EXIT_REFUSED, '--tag may be given once')
         tag = tags[0] if tags else None
-        if tag is not None and args.command != 'run':
-            raise ReleaseError('tag_not_allowed', EXIT_REFUSED, '--tag belongs to the run command only')
-        if args.pool is not None and args.command == 'run':
+        if tag is not None and args.command not in ('run', 'rebuild'):
+            raise ReleaseError('tag_not_allowed', EXIT_REFUSED, '--tag belongs to the run and rebuild commands only')
+        if args.pool is not None and args.command in ('run', 'rebuild'):
             raise ReleaseError('pool_not_allowed', EXIT_REFUSED,
-                               '--pool belongs to every command but run; run applies every pool in its order')
+                               '--pool belongs to every command but run and rebuild; they apply the host\'s pools in their order')
         if args.command == 'emergency-restore' and args.release is None:
             raise ReleaseError('release_required', EXIT_REFUSED, 'emergency-restore needs --release <commit|tag>: the release it restores from')
         if args.command != 'emergency-restore' and args.release is not None:
@@ -2333,7 +2538,12 @@ def main(argv=None, paths: Paths | None = None, runner=None, log=None, environ: 
             report = status_report(plan, args.pool)  # read-only: it must answer while a run holds the lock
             sys.stdout.write(json.dumps(report, indent=2, sort_keys=True) + '\n')
             return EXIT_HALTED if any(entry['halted'] for entry in report['pools'].values()) else EXIT_OK
-        selected = plan.ordered_paths() if args.command == 'run' else [rollback_target(plan, args.pool)]
+        if args.command == 'run':
+            selected = plan.ordered_paths()
+        elif args.command == 'rebuild':
+            selected = [plan.owner_paths]  # one host serves one pool: its rebuild is that pool's first release
+        else:
+            selected = [rollback_target(plan, args.pool)]
         releaser_runner = runner or Runner(log)
         releasers = [Releaser(args.environment, config, paths, releaser_runner, log, environ,
                               machine or platform.machine(), tag=tag, plan=plan, pool=pool) for pool in selected]
@@ -2351,7 +2561,7 @@ def main(argv=None, paths: Paths | None = None, runner=None, log=None, environ: 
             if args.command == 'run':
                 return run_pools(releasers)
             releaser = releasers[0]
-            operation = {'rollback': releaser.rollback, 'prune-snapshots': releaser.prune_snapshots,
+            operation = {'rollback': releaser.rollback, 'prune-snapshots': releaser.prune_snapshots, 'rebuild': releaser.rebuild,
                          'emergency-restore': lambda: releaser.emergency_restore(args.release)}[args.command]
             with Lock(releaser.file('lock')) as pool_held:
                 if not pool_held:

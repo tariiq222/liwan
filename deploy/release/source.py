@@ -86,11 +86,13 @@ def tag_order(tag: str) -> tuple[int, int, int]:
     return release_version(tag) or (-1, -1, -1)
 
 
-def explicit_tag(policy: str | None, tag: str | None) -> str | None:
-    """The release tag an `explicit` environment was told to apply. It never picks one itself; a `highest` one takes none."""
+def explicit_tag(policy: str | None, tag: str | None, *, rebuild: bool = False) -> str | None:
+    """The release tag an `explicit` environment was told to apply. It never picks one itself; a `highest` one takes none.
+    A rebuild is the one exception: it names its release whatever the policy says, because the highest tag is not the
+    release the lost host served."""
     if policy not in TAG_POLICIES:
         raise ReleaseError('invalid_tag_policy', EXIT_REFUSED, f'set {TAG_POLICY_KEY} to one of {list(TAG_POLICIES)}')
-    if policy == 'highest':
+    if policy == 'highest' and not rebuild:
         if tag is not None:
             raise ReleaseError('tag_not_allowed', EXIT_REFUSED, f'--tag is only for an environment with {TAG_POLICY_KEY}=explicit')
         return None
