@@ -75,7 +75,7 @@ Prerequisites: a PostgreSQL 16 server and matching `psql` and `pg_restore`, the 
 
 Use the bootstrap administrator as `--pg-user` (`liwan_control` on the shipped Compose definitions). Before restoring, use `ensure-roles.sh` without `--database` to provision `liwan_control_owner`, `liwan_control_app`, and `liwan_control_health` in the target cluster. Set the two password-file variables to private files from the operator's secret store. Roles named by the archived object ACLs must already exist in the target cluster.
 
-Run from the repository root. Set `PGHOST` to the new server and `EXPECTED_MIGRATION` to the highest migration of the control plane build you will run (the largest number in `apps/control-plane/src/migrations/`). Choose a target database name that does not exist; Compose creates `liwan_control` on first start, and a restore never replaces it.
+Run from the repository root. Set `PGHOST` to the new server and `EXPECTED_MIGRATION` to the highest migration of the control plane build you will run (the largest number in `apps/control-plane/src/migrations/`). Choose a target database name that does not exist. Compose creates an empty `liwan_control` when the volume of a new host is first made, and a plain restore never replaces an existing database; on that host use `--replace-empty` (below) and restore straight into `liwan_control`.
 
 ```sh
 export LIWAN_CONTROL_OWNER_PASSWORD_FILE=/path/to/owner-password-file
@@ -91,13 +91,21 @@ PYTHONPATH=. python3 -B deploy/control-plane/restore_control_plane.py restore \
   --expect-migration "$EXPECTED_MIGRATION"
 ```
 
+To restore into the empty `liwan_control` of a rebuilt host, stop the control plane services first, then add `--replace-empty` and use `--target-db liwan_control`. Only with that flag, a target that exists is checked and, when empty, dropped with a plain `DROP DATABASE` before the normal restore. Empty means all of these hold in the target itself:
+
+- no relation outside the system schemas: tables, views, sequences, materialized views, foreign tables, indexes and composite types;
+- no user schema other than `public`;
+- no other session connected to it.
+
+Roles and grants that `ensure-roles.sh` set up do not count. If any of the three fails, or the check cannot be read, the restore exits 2 naming the database and what it found, and nothing is dropped. A session that connects after the check makes the drop fail (it is never forced), and the restore stops before it creates anything. The dropped database is recreated like any restore target: owner `liwan_control_owner`, no PUBLIC access, and `CONNECT` for the owner, app and health roles after verification. `control-plane-restore.json` names it in `target_db` and records `replaced_empty_database`; a later step can gate on `restore_verified` together with `target_db` equal to `liwan_control`. Without the flag an existing target is refused as before.
+
 The restore requires the bootstrap superuser and refuses missing or unsafe control roles before creating a database. It creates the target from `template0` with `OWNER liwan_control_owner` and with connections disabled. It removes PUBLIC database access and the owner's `CONNECT` before allowing superuser connections. It restores objects as `liwan_control_owner` and replays archived object ACLs in the same transaction as the data, without re-running the runtime grants migration.
 
 The target remains isolated until every check passes. The restore then grants `CONNECT` to the owner, and to the app and health roles only from migration 87. The record names the roles opened in `control_role_connect_grantees`. `pg_restore` skips database-level ACLs when it does not create the database. If the source uses a dedicated backup role with `pg_read_all_data`, re-grant that role `CONNECT` after isolation checks and before resuming backup captures. Never grant PUBLIC `CONNECT` or `TEMP`.
 
 If the backup predates the build, omit `--expect-migration` for the restore. Run `npm -w apps/control-plane run migrate` with the owner's `CONTROL_MIGRATION_DATABASE_URL` pointing to the restored database. If the restored schema was older than migration 87, revoke the owner's database `CONNECT` after migrating, then use the isolated verification and reopening steps below. Otherwise verify with the same connection and target options and the required `--expect-migration`. Point the runtime `CONTROL_DATABASE_URL` at the restored database as `liwan_control_app`, not as the owner or bootstrap administrator.
 
-The script refuses missing or tampered artifacts, artifacts with tenant objects, existing targets, and protected database names such as `odoo19`, `production`, `postgres` and `template1`. It writes `control-plane-restore.json` with UTC `started_at` and `finished_at`. It exits 0 verified, 3 not verified, 2 refused. The verification reads back:
+The script refuses missing or tampered artifacts, artifacts with tenant objects, existing targets (unless `--replace-empty` proves one empty), and protected database names such as `odoo19`, `production`, `postgres` and `template1`. It writes `control-plane-restore.json` with UTC `started_at` and `finished_at`. It exits 0 verified, 3 not verified, 2 refused. The verification reads back:
 
 - row counts of `tenants`, `customers`, `subscriptions`, `orders`, `invoices`, `invoice_lines`, `invoice_adjustments`, `payment_attempts`, `payment_events`, `commercial_outbox`, `audit_events`, `shared_registry_bindings`, `vendor_accounts`;
 - the `invoice_number_seq` position, which must be ahead of the highest issued invoice number (`NSQ-<year>-<serial>`), together with the latest invoice number;

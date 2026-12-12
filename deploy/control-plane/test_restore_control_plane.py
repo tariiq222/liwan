@@ -23,12 +23,14 @@ from restore_control_plane import (
     EXIT_NOT_VERIFIED,
     EXIT_OK,
     EXIT_REFUSED,
+    EMPTINESS_SQL,
     STAMP_PRESENT_SQL,
     STAMP_SQL,
     VERIFY_ISOLATED_SQL,
     VERIFY_SQL,
     RestoreError,
     checks_for,
+    database_exists_sql,
     main,
     require_database_only,
 )
@@ -74,13 +76,18 @@ class Completed:
 class ScriptedTools:
     """Answers psql and pg_restore like the real tools; openssl and pg_dump run for real or write the dump."""
 
-    def __init__(self, *, observed=None, source=None, create_fails=False, has_state_table=True, roles_valid=True) -> None:
+    def __init__(self, *, observed=None, source=None, create_fails=False, has_state_table=True, roles_valid=True,
+                 existing=(), held=None, emptiness_fails=False, drop_fails=False) -> None:
         self.calls: list[list[str]] = []
         self._observed = observed or OBSERVED
         self._source = source or OBSERVED
         self._create_fails = create_fails
         self._has_state_table = has_state_table
         self._roles_valid = roles_valid
+        self._existing = set(existing)
+        self._held = held or {'relations': 0, 'schemas': 0, 'sessions': 0}
+        self._emptiness_fails = emptiness_fails
+        self._drop_fails = drop_fails
         self.control_role_connect_granted = False
 
     def __call__(self, argv, **kwargs):
@@ -94,6 +101,14 @@ class ScriptedTools:
             return Completed()
         if name == 'pg_restore':
             return Completed()
+        statement = argv[argv.index('-c') + 1] if '-c' in argv else ''
+        if statement.startswith('SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_database'):
+            return Completed(stdout='t\n' if any(statement == database_exists_sql(name) for name in self._existing) else 'f\n')
+        if statement == EMPTINESS_SQL:
+            return Completed(1, stderr='ERROR:  permission denied\n') if self._emptiness_fails else Completed(
+                stdout=json.dumps(self._held))
+        if statement.startswith('DROP DATABASE'):
+            return Completed(1, stderr='ERROR:  database is being accessed by other users\n') if self._drop_fails else Completed()
         if '-c' in argv and argv[argv.index('-c') + 1].startswith('CREATE DATABASE'):
             return Completed(1, stderr='ERROR:  database already exists\n') if self._create_fails else Completed()
         if '-d' in argv and argv[argv.index('-d') + 1] == 'postgres' and '-At' in argv:
@@ -316,6 +331,92 @@ class TestRestore(RestoreCase):
         self.assertEqual(code, EXIT_REFUSED)
         self.assertIn('already exists', stderr)
         self.assertEqual(tools.calls_to('pg_restore'), [])
+
+    def drops(self, tools):
+        return [call for call in tools.calls_to('psql') if '-c' in call and call[call.index('-c') + 1].startswith('DROP DATABASE')]
+
+    def test_replace_empty_drops_an_empty_existing_target_then_restores_and_records_its_name(self):
+        tools = ScriptedTools(existing=['liwan_control'])
+        code, _stdout, stderr = self.run_restore(tools, '--replace-empty', target='liwan_control')
+        self.assertEqual((code, stderr), (EXIT_OK, ''))
+        statements = [call[call.index('-c') + 1] for call in tools.calls_to('psql') if '-c' in call]
+        drop = statements.index('DROP DATABASE "liwan_control"')
+        create = next(i for i, text in enumerate(statements) if text.startswith('CREATE DATABASE "liwan_control" OWNER'))
+        self.assertIn(EMPTINESS_SQL, statements[:drop])
+        self.assertLess(drop, create)
+        self.assertEqual(len(self.drops(tools)), 1)
+        self.assertNotIn('FORCE', statements[drop])
+        record = json.loads((self.root / 'scratch' / 'control-plane-restore.json').read_text(encoding='utf-8'))
+        self.assertEqual((record['target_db'], record['restore_verified'], record['replaced_empty_database']),
+                         ('liwan_control', True, True))
+
+    def test_replace_empty_refuses_a_target_that_holds_a_table_and_drops_nothing(self):
+        tools = ScriptedTools(existing=['liwan_control'], held={'relations': 1, 'schemas': 0, 'sessions': 0})
+        code, _stdout, stderr = self.run_restore(tools, '--replace-empty', target='liwan_control')
+        self.assertEqual(code, EXIT_REFUSED)
+        self.assertIn('--replace-empty refuses liwan_control: it is not empty (1 relations', stderr)
+        self.assertEqual(self.drops(tools), [])
+        self.assertEqual(tools.calls_to('pg_restore'), [])
+
+    def test_replace_empty_refuses_a_target_that_holds_only_an_empty_user_schema(self):
+        tools = ScriptedTools(existing=['liwan_control'], held={'relations': 0, 'schemas': 1, 'sessions': 0})
+        code, _stdout, stderr = self.run_restore(tools, '--replace-empty', target='liwan_control')
+        self.assertEqual(code, EXIT_REFUSED)
+        self.assertIn('1 user schemas besides public', stderr)
+        self.assertEqual(self.drops(tools), [])
+
+    def test_replace_empty_refuses_a_target_another_session_is_connected_to(self):
+        tools = ScriptedTools(existing=['liwan_control'], held={'relations': 0, 'schemas': 0, 'sessions': 2})
+        code, _stdout, stderr = self.run_restore(tools, '--replace-empty', target='liwan_control')
+        self.assertEqual(code, EXIT_REFUSED)
+        self.assertIn('2 other sessions', stderr)
+        self.assertEqual(self.drops(tools), [])
+
+    def test_a_session_that_connects_after_the_check_fails_the_plain_drop_and_nothing_is_restored(self):
+        tools = ScriptedTools(existing=['liwan_control'], drop_fails=True)
+        code, _stdout, stderr = self.run_restore(tools, '--replace-empty', target='liwan_control')
+        self.assertEqual(code, EXIT_REFUSED)
+        self.assertIn('dropping empty liwan_control failed: ERROR:  database is being accessed by other users', stderr)
+        self.assertEqual(tools.calls_to('pg_restore'), [])
+        self.assertFalse(any('CREATE DATABASE' in call[call.index('-c') + 1] for call in tools.calls_to('psql') if '-c' in call))
+
+    def test_replace_empty_refuses_when_the_emptiness_query_fails(self):
+        tools = ScriptedTools(existing=['liwan_control'], emptiness_fails=True)
+        code, _stdout, stderr = self.run_restore(tools, '--replace-empty', target='liwan_control')
+        self.assertEqual(code, EXIT_REFUSED)
+        self.assertIn('checking that liwan_control is empty failed', stderr)
+        self.assertEqual(self.drops(tools), [])
+
+    def test_replace_empty_refuses_an_emptiness_answer_it_cannot_read(self):
+        class Garbled(ScriptedTools):
+            def __call__(self, argv, **kwargs):
+                if EMPTINESS_SQL in [str(argument) for argument in argv]:
+                    return Completed(stdout='{}\n')
+                return super().__call__(argv, **kwargs)
+
+        tools = Garbled(existing=['liwan_control'])
+        code, _stdout, stderr = self.run_restore(tools, '--replace-empty', target='liwan_control')
+        self.assertEqual(code, EXIT_REFUSED)
+        self.assertIn('unreadable', stderr)
+        self.assertEqual(self.drops(tools), [])
+
+    def test_replace_empty_without_an_existing_target_is_a_plain_restore(self):
+        tools = ScriptedTools()
+        code, _stdout, stderr = self.run_restore(tools, '--replace-empty', target='liwan_control')
+        self.assertEqual((code, stderr), (EXIT_OK, ''))
+        self.assertEqual(self.drops(tools), [])
+        record = json.loads((self.root / 'scratch' / 'control-plane-restore.json').read_text(encoding='utf-8'))
+        self.assertEqual((record['target_db'], record['replaced_empty_database']), ('liwan_control', False))
+
+    def test_without_the_flag_an_existing_target_is_refused_and_no_existence_check_or_drop_runs(self):
+        tools = ScriptedTools(existing=['liwan_control'], create_fails=True)
+        code, _stdout, stderr = self.run_restore(tools, target='liwan_control')
+        self.assertEqual(code, EXIT_REFUSED)
+        self.assertIn('already exists', stderr)
+        statements = [call[call.index('-c') + 1] for call in tools.calls_to('psql') if '-c' in call]
+        self.assertEqual(self.drops(tools), [])
+        self.assertNotIn(EMPTINESS_SQL, statements)
+        self.assertFalse(any('pg_catalog.pg_database' in text for text in statements))
 
     def test_a_tampered_artifact_is_refused_before_any_database_is_touched(self):
         (artifact,) = self.bucket.rglob(ARTIFACT_CIPHERTEXT_NAME)

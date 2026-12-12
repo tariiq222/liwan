@@ -6,7 +6,8 @@ pipeline restores into a NEW database and carries the billing truth it should. T
 artifact is authenticated, decrypted and extracted by
 :func:`deploy.backup.recover.fetch_artifact`, restored with ``pg_restore`` into a
 database this run creates (an existing database is refused, never overwritten), then
-read back:
+read back (``--replace-empty`` is the one exception: a target that exists and is proven empty, such as the
+empty ``liwan_control`` Compose creates with the volume of a new host, is dropped first):
 
 * row counts of the key tables (customers, subscriptions, orders, invoices, payment
   attempts and events, credit and debit notes, the outbox, the audit log, the tenant
@@ -202,6 +203,22 @@ PRIVILEGE_PARITY_SQL = f"""
     'unexpected', COALESCE((SELECT json_agg(d) FROM (TABLE actual_acl EXCEPT TABLE allowed_acl) d), '[]'::json),
     'missing', COALESCE((SELECT json_agg(d) FROM (TABLE required_acl EXCEPT TABLE actual_acl) d), '[]'::json))
 """
+# The target counts as empty when it holds no relation outside the system schemas (tables, views, sequences,
+# materialized views, foreign tables, indexes and composite types are all pg_class rows), no user schema besides
+# `public`, and no session besides the one asking. `pg_` is a reserved schema prefix (pg_catalog, pg_toast*,
+# pg_temp_*), so no user schema can hide behind it. Roles and grants are not relations and do not count.
+EMPTINESS_SQL = """SELECT json_build_object(
+  'relations', (SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                 WHERE n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\\_%'),
+  'schemas', (SELECT count(*) FROM pg_catalog.pg_namespace
+               WHERE nspname NOT IN ('information_schema', 'public') AND nspname NOT LIKE 'pg\\_%'),
+  'sessions', (SELECT count(*) FROM pg_catalog.pg_stat_activity
+                WHERE datname = pg_catalog.current_database() AND backend_type = 'client backend'
+                  AND pid <> pg_catalog.pg_backend_pid()))"""
+
+
+def database_exists_sql(name: str) -> str:
+    return f"SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_database WHERE datname = '{name}')"
 
 
 def _verification_sql(*, isolated: bool) -> str:
@@ -346,6 +363,31 @@ def checks_for(observed: Mapping[str, object], compare: Mapping[str, object] | N
     return checks
 
 
+def drop_if_empty(args: argparse.Namespace, target: str, runner: Callable[..., object]) -> bool:
+    """Drop an existing target that is proven empty; False when there was none. Anything else is a refusal.
+
+    The proof is read from the target itself. The drop is a plain ``DROP DATABASE``: a session that connects
+    after the proof makes it fail, it is never terminated, and a failed drop leaves the database untouched.
+    """
+    connection = [args.psql, '-X', '-At', '-v', 'ON_ERROR_STOP=1', *_connection(args)]
+    exists = _run(runner, [*connection, '-d', 'postgres', '-c', database_exists_sql(target)],
+                  f'looking for {target}').strip()
+    _require(exists in ('t', 'f'), f'looking for {target} answered with neither true nor false')
+    if exists == 'f':
+        return False
+    try:
+        held = json.loads(_run(runner, [*connection, '-d', target, '-c', EMPTINESS_SQL],
+                               f'checking that {target} is empty'))
+        counts = {name: int(held[name]) for name in ('relations', 'schemas', 'sessions')}
+    except (ValueError, KeyError, TypeError) as error:
+        raise RestoreError(f'{target} answered the emptiness check with something unreadable') from error
+    _require(not any(counts.values()),
+             f'--replace-empty refuses {target}: it is not empty ({counts["relations"]} relations, '
+             f'{counts["schemas"]} user schemas besides public, {counts["sessions"]} other sessions); nothing was dropped')
+    _run(runner, [*connection, '-d', 'postgres', '-c', f'DROP DATABASE "{target}"'], f'dropping empty {target}')
+    return True
+
+
 def restore(args: argparse.Namespace, runner: Callable[..., object]) -> int:
     started_at = as_utc(None)
     began = time.monotonic()
@@ -372,6 +414,7 @@ def restore(args: argparse.Namespace, runner: Callable[..., object]) -> int:
     preflight = _run(runner, [*admin, '-At', '-c', RESTORE_PREFLIGHT_SQL], 'checking control database roles')
     _require(preflight.strip() == 't', 'missing or unsafe control database roles; provision them with ensure-roles.sh '
              'and connect as the bootstrap superuser')
+    replaced_empty = drop_if_empty(args, target, runner) if args.replace_empty else False
     _run(runner, [*admin, '-c', f'CREATE DATABASE "{target}" OWNER "{owner}" TEMPLATE template0 ALLOW_CONNECTIONS false'],
          f'creating {target}')
     # pg_restore does not replay the database ACL on a renamed target. Lock out every
@@ -415,6 +458,7 @@ def restore(args: argparse.Namespace, runner: Callable[..., object]) -> int:
         'rpo_ok': rpo_ok,
         'rto_ok': rto_ok,
         'target_db': target,
+        'replaced_empty_database': replaced_empty,
         'restored_at_stamped': stamped,
         'checks': checks,
         'observed': observed,
@@ -469,6 +513,9 @@ def build_parser() -> argparse.ArgumentParser:
             command.add_argument('--scratch-root', required=True, type=Path, help='a new private directory')
             command.add_argument('--store-root', type=Path, help='a filesystem store instead of the bucket')
             command.add_argument('--pg-restore', default=shutil.which('pg_restore'))
+            command.add_argument('--replace-empty', action='store_true',
+                                 help='drop the target first when it exists and is proven empty (no relation, no user '
+                                      'schema besides public, no other session); a target that holds anything is refused')
             command.add_argument('--owner-role', choices=(OWNER_ROLE,), default=OWNER_ROLE,
                                  help='the role that will own the restored database and objects (default: %(default)s)')
         else:
