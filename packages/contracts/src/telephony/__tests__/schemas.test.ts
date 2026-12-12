@@ -57,6 +57,7 @@ const LINE = {
   numbers: [
     {
       number: '+966112223334',
+      followBusinessHours: false,
       destination: {
         type: 'extension',
         extension: { id: 2, number: '1001', userName: 'Agent' },
@@ -225,7 +226,7 @@ describe('the extension and line shapes', () => {
       kind: 'mobile_gateway',
       mode: 'b',
       providerHost: '192.0.2.10',
-      numbers: [{ number: '+966112223334', destination: null }],
+      numbers: [{ number: '+966112223334', destination: null, followBusinessHours: false }],
       state: 'failed',
       stateDetail: '403 Forbidden',
     }).stateDetail).toBe('403 Forbidden')
@@ -259,13 +260,13 @@ describe('the extension and line shapes', () => {
     const number = '+966112223334'
     const empty = { extension: null, queue: null, announcement: null, number: null }
     const queue = { ...empty, type: 'queue', queue: { id: 8, name: 'Support' } }
-    expect(TelephonyLineNumberSchema.parse({ number, destination: queue }).destination?.type).toBe('queue')
+    expect(TelephonyLineNumberSchema.parse({ number, followBusinessHours: false, destination: queue }).destination?.type).toBe('queue')
     for (const destination of [
       { ...empty, type: 'hangup' },
       { ...empty, type: 'announcement', announcement: 'closed' },
       { ...empty, type: 'external', number },
     ]) {
-      expect(() => TelephonyLineNumberSchema.parse({ number, destination })).toThrow()
+      expect(() => TelephonyLineNumberSchema.parse({ number, followBusinessHours: false, destination })).toThrow()
     }
 
     for (const destination of [{ type: 'extension', extensionId: 2 }, { type: 'queue', queueId: 8 }, null]) {

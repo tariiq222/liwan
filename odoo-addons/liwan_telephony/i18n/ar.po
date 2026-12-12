@@ -1,0 +1,278 @@
+# Translation of Liwan telephony business hours.
+msgid ""
+msgstr ""
+"Project-Id-Version: Odoo Server 19.0\n"
+"PO-Revision-Date: 2026-12-11 13:00+0300\n"
+"Last-Translator: Liwan\n"
+"Language-Team: Arabic\n"
+"Language: ar\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=6; plural=n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 && n%100<=10 ? 3 : n%100>=11 && n%100<=99 ? 4 : 5;\n"
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_business_hours.py:0
+msgid "Windows must be increasing local minutes without overlap."
+msgstr "يجب أن تكون الفترات بالدقائق المحلية وبترتيب تصاعدي دون تداخل."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_business_hours.py:0
+#: code:addons/liwan_telephony/controllers/telephony_business_hours.py:0
+msgid "timezone must be an IANA timezone."
+msgstr "اختر منطقة زمنية صحيحة من قاعدة IANA."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_business_hours.py:0
+msgid "The closed destination must be active and belong to this company."
+msgstr "يجب أن تكون وجهة خارج الدوام مفعّلة وتابعة لهذه الشركة."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_business_hours.py:0
+msgid "A number follows these hours. Configure its closed destination first."
+msgstr "يوجد رقم يتّبع هذا الجدول. اضبط وجهة خارج الدوام أولًا."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_business_hours.py:0
+msgid "A number follows these business hours. Change the number first."
+msgstr "يوجد رقم يتّبع ساعات العمل هذه. عدّل إعداد الرقم أولًا."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_line.py:0
+msgid "Configure a closed destination before following business hours."
+msgstr "اضبط وجهة خارج الدوام قبل تفعيل اتّباع ساعات العمل."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_queue.py:0
+msgid "Business hours route to this queue. Change the closed destination first."
+msgstr "توجّه ساعات العمل إلى هذا الطابور. غيّر وجهة خارج الدوام أولًا."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_extension.py:0
+msgid "Business hours route to this extension. Change the closed destination first."
+msgstr "توجّه ساعات العمل إلى هذه التحويلة. غيّر وجهة خارج الدوام أولًا."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/controllers/telephony_business_hours.py:0
+msgid "Windows must be a bounded list."
+msgstr "تجاوزت الفترات الحد المسموح أو لم تُرسل في قائمة صحيحة."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/controllers/telephony_business_hours.py:0
+msgid "Every window carries local startMinute and endMinute, and a weekday for weekly windows."
+msgstr "يجب أن تتضمن كل فترة دقيقة البداية والنهاية، ويوم الأسبوع للفترات الأسبوعية."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/controllers/telephony_business_hours.py:0
+msgid "day must be Monday 0 to Sunday 6."
+msgstr "يجب أن يكون اليوم من 0 للاثنين إلى 6 للأحد."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/controllers/telephony_business_hours.py:0
+msgid "Local minutes must be integers."
+msgstr "يجب أن تكون الدقائق المحلية أعدادًا صحيحة."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/controllers/telephony_business_hours.py:0
+msgid "A complete schedule is required."
+msgstr "يجب إرسال جدول ساعات العمل كاملًا."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/controllers/telephony_business_hours.py:0
+msgid "exceptions must be a bounded list."
+msgstr "تجاوزت الاستثناءات الحد المسموح أو لم تُرسل في قائمة صحيحة."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/controllers/telephony_business_hours.py:0
+msgid "Each exception carries date and windows."
+msgstr "يجب أن يتضمن كل استثناء تاريخًا وفترات عمل."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/controllers/telephony_business_hours.py:0
+msgid "date must be an ISO calendar date."
+msgstr "يجب أن يكون التاريخ صحيحًا بالتنسيق سنة-شهر-يوم."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/controllers/telephony_business_hours.py:0
+msgid "Exception dates must be unique."
+msgstr "لا يمكن تكرار تاريخ الاستثناء."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/controllers/telephony_business_hours.py:0
+msgid "The closed destination must be active."
+msgstr "يجب أن تكون وجهة خارج الدوام مفعّلة."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/controllers/telephony_lines.py:0
+msgid "followBusinessHours must be a boolean"
+msgstr "يجب أن تكون قيمة اتّباع ساعات العمل نعم أو لا."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/controllers/telephony_lines.py:0
+msgid "The trunk is still being reloaded. Test the line again in a few moments."
+msgstr "ما زال الخط قيد إعادة التحميل. أعد اختبار الخط بعد لحظات."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "A complete IVR configuration with the documented fields is required."
+msgstr "أرسل إعداد الرد الآلي كاملًا بالحقول المطلوبة."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "References must be positive integer ids."
+msgstr "يجب أن تكون المعرّفات أعدادًا صحيحة موجبة."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "Every referenced recording and destination must be active and belong to this company."
+msgstr "يجب أن تكون كل التسجيلات والوجهات المحددة مفعّلة وتابعة لهذه الشركة."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "Choose an internal queue or extension destination."
+msgstr "اختر طابورًا أو تحويلة داخلية للوجهة."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "The selected queue requires the queues feature."
+msgstr "يتطلب الطابور المحدد تفعيل ميزة الطوابير."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "Use at most 32 menus and 1000 number bindings."
+msgstr "الحد الأقصى 32 قائمة و1000 ربط للأرقام."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "An activation may use at most eight distinct recordings."
+msgstr "يمكن للتفعيل الواحد استخدام ثمانية تسجيلات مختلفة بحد أقصى."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "An IVR draft, active or pending configuration uses this destination or number. Change it first."
+msgstr "تستخدم مسودة الرد الآلي أو إعداداته المفعّلة أو المعلّقة هذه الوجهة أو الرقم. عدّل المرجع أولًا."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "Menu keys must be unique safe identifiers of at most 48 characters."
+msgstr "يجب أن تكون مفاتيح القوائم فريدة وبصيغة آمنة لا تتجاوز 48 حرفًا."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "Menu names must contain 1 to 80 characters."
+msgstr "يجب أن يتكون اسم القائمة من حرف إلى 80 حرفًا."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "Choose a timeout of 2 to 30 seconds and 1 to 3 total attempts."
+msgstr "اختر مهلة من ثانيتين إلى 30 ثانية، ومحاولة واحدة إلى ثلاث محاولات إجمالًا."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "Each menu needs 1 to 10 digit options."
+msgstr "تحتاج كل قائمة إلى خيار رقمي واحد إلى عشرة خيارات."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "Each unique number binding must reference an existing menu."
+msgstr "يجب أن يكون ربط الرقم فريدًا ويشير إلى قائمة موجودة."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "The number must have an active direct destination on the selected company line before binding an IVR menu."
+msgstr "اضبط وجهة مباشرة مفعّلة للرقم على خط الشركة المحدد قبل ربط قائمة الرد الآلي."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "Use the IVR editor to change this configuration."
+msgstr "استخدم محرر الرد الآلي لتعديل هذا الإعداد."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "revision must be a nonnegative integer."
+msgstr "يجب أن يكون رقم المراجعة عددًا صحيحًا لا يقل عن الصفر."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "The IVR changed. Reload it before saving."
+msgstr "تغيّر إعداد الرد الآلي. أعد تحميله قبل الحفظ."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "The pending activation limit is reached. Retry the pending activation or clear the draft before editing again."
+msgstr "بلغت التفعيلات المعلّقة الحد الأقصى. أعد محاولة التفعيل المعلّق أو أفرغ المسودة قبل تعديلها مجددًا."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "The activation exceeds eight recordings or the 16 MiB routing limit."
+msgstr "تجاوز التفعيل ثمانية تسجيلات أو حد بيانات التوجيه البالغ 16 ميبيبايت."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "Menu digits must be unique digits from 0 to 9."
+msgstr "يجب أن تكون مفاتيح القائمة أرقامًا فريدة من 0 إلى 9."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "An IVR edit is in progress. Try again."
+msgstr "يجري تعديل الرد الآلي الآن. حاول مرة أخرى."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "Another IVR edit is in progress. Try again."
+msgstr "يجري تعديل آخر للرد الآلي الآن. حاول مرة أخرى."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_prompt.py:0
+msgid "Choose a WAV or MP3 recording."
+msgstr "اختر تسجيلًا بصيغة WAV أو MP3."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_prompt.py:0
+msgid "Recordings must be at most 5 MiB."
+msgstr "الحد الأقصى لحجم التسجيل خمسة ميبيبايت."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_prompt.py:0
+msgid "Recordings are immutable. Upload a replacement."
+msgstr "لا يمكن تعديل التسجيل المحفوظ. ارفع تسجيلًا بديلًا."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_prompt.py:0
+msgid "The recording is not valid base64."
+msgstr "بيانات التسجيل بترميز base64 غير صالحة."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_prompt.py:0
+msgid "The recording must contain WAV or MP3 audio."
+msgstr "يجب أن يحتوي الملف على صوت صالح بصيغة WAV أو MP3."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_prompt.py:0
+msgid "Audio conversion is unavailable. Contact your administrator."
+msgstr "تحويل الصوت غير متاح. تواصل مع المسؤول."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_prompt.py:0
+msgid "Choose a valid recording lasting at most 120 seconds."
+msgstr "اختر تسجيلًا صالحًا لا تزيد مدته على 120 ثانية."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_prompt.py:0
+msgid "Name must contain 1 to 80 characters."
+msgstr "يجب أن يتكون الاسم من حرف إلى 80 حرفًا."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_prompt.py:0
+msgid "Use the recording upload to create a recording."
+msgstr "استخدم رفع التسجيلات لإضافة تسجيل."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/controllers/telephony_ivr.py:0
+msgid "The recording was not found."
+msgstr "لم يُعثر على التسجيل."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "The telephony package is not configured for this company."
+msgstr "حزمة الاتصالات غير مهيّأة لهذه الشركة."

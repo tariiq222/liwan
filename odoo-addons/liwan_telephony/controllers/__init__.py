@@ -1,8 +1,10 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from . import (
     telephony_agents,
+    telephony_business_hours,
     telephony_calls,
     telephony_events,
+    telephony_ivr,
     telephony_lines,
     telephony_queues,
     telephony_recordings,

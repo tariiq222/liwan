@@ -82,9 +82,9 @@ const TRUNK: TelephonyLine = {
   providerPort: 5060,
   authUsername: 'stc-user',
   numbers: [
-    { number: '+966115000001', destination: TO_AHMED },
-    { number: '+966115000002', destination: null },
-    { number: '+966115000003', destination: TO_SUPPORT },
+    { number: '+966115000001', followBusinessHours: false, destination: TO_AHMED },
+    { number: '+966115000002', followBusinessHours: false, destination: null },
+    { number: '+966115000003', followBusinessHours: false, destination: TO_SUPPORT },
   ],
   outboundFormat: '0',
   callerId: '+966115000001',
@@ -243,6 +243,7 @@ function registerStubs(app: Vue.App) {
       ))
     },
   }))
+  app.component('SharedSettingRow', Vue.defineComponent({ setup(_, { slots }) { return () => Vue.h('div', null, slots.default?.()) } }))
   app.component('UFormField', Vue.defineComponent({
     props: ['label', 'help', 'error', 'name'],
     setup(props, { slots }) {
@@ -265,6 +266,12 @@ function registerStubs(app: Vue.App) {
         disabled: props.disabled,
         onInput: (event: { value: string }) => emit('update:modelValue', event.value),
       })
+    },
+  }))
+  app.component('USwitch', Vue.defineComponent({
+    props: ['modelValue', 'disabled'], emits: ['update:modelValue'],
+    setup(props, { attrs, emit }) {
+      return () => Vue.h('input', { ...attrs, checked: props.modelValue, disabled: props.disabled, onToggle: (value: boolean) => emit('update:modelValue', value) })
     },
   }))
   app.component('UInputNumber', Vue.defineComponent({
@@ -382,7 +389,8 @@ function loadLinesCard($api: ReturnType<typeof vi.fn>, canEdit: boolean, hydrate
   return { app, root, errors, hydrated, setQueryData: query.setQueryData }
 }
 
-function loadLineForm($api: ReturnType<typeof vi.fn>, props: { line?: TelephonyLine; backTo?: string; queues?: boolean } = {}, hydrated = Vue.ref(true)) {
+function loadLineForm($api: ReturnType<typeof vi.fn>, plainProps: { line?: TelephonyLine; backTo?: string; queues?: boolean; ivr?: boolean } = {}, hydrated = Vue.ref(true)) {
+  const props = Vue.reactive(plainProps)
   const query = fakeVueQuery()
   const onSaved = vi.fn()
   const baseGlobals = {
@@ -403,7 +411,7 @@ function loadLineForm($api: ReturnType<typeof vi.fn>, props: { line?: TelephonyL
     '@/composables/telephony/linePresentation': linePresentation,
     '@/composables/telephony/queuePresentation': presentation,
     '@/composables/telephony/useTelephonyProvisioning': { useTelephonyProvisioning },
-    '@/modules/registry': { hasFeature: () => props.queues === true },
+    '@/modules/registry': { hasFeature: (_me: unknown, feature: string) => feature === 'telephony.ivr' ? props.ivr === true : props.queues === true },
     './TelephonyDestinationField.vue': evalSfc(compiledDestinationField, { vue: Vue }, baseGlobals),
   }, baseGlobals)
 
@@ -415,7 +423,7 @@ function loadLineForm($api: ReturnType<typeof vi.fn>, props: { line?: TelephonyL
   registerStubs(app)
   const root = node()
   app.mount(root)
-  return { app, root, errors, hydrated, onSaved, setQueryData: query.setQueryData }
+  return { app, root, errors, hydrated, onSaved, props, setQueryData: query.setQueryData }
 }
 
 const settle = async (screen: { errors: unknown[] }) => {
@@ -552,7 +560,7 @@ describe('the telephony line create and edit form', () => {
       ...GATEWAY,
       id: 9,
       name: 'Branch GSM',
-      numbers: [{ number: '+966501112223', destination: TO_AHMED }],
+      numbers: [{ number: '+966501112223', followBusinessHours: false, destination: TO_AHMED }],
       provisioning: PROVISIONING,
     }
     const $api = vi.fn(async (path: string, options: { method?: string; body?: unknown }) => {
@@ -609,7 +617,7 @@ describe('the telephony line create and edit form', () => {
         body: {
           name: 'Branch GSM',
           kind: 'mobile_gateway',
-          numbers: [{ number: '+966501112223', destination: { type: 'extension', extensionId: 10 } }],
+          numbers: [{ number: '+966501112223', followBusinessHours: false, destination: { type: 'extension', extensionId: 10 } }],
           callerId: null,
           outboundFormat: null,
           maxConcurrent: 1,
@@ -663,6 +671,95 @@ describe('the telephony line create and edit form', () => {
     editGateway.app.unmount()
   })
 
+  it('retains DID business-hours opt-in when editing and lets the manager opt out', async () => {
+    const line = { ...TRUNK, numbers: [{ ...TRUNK.numbers[0]!, followBusinessHours: true }] }
+    const $api = vi.fn(async (path: string, options: { method?: string; body?: unknown }) => {
+      if (path === '/api/v1/telephony/extensions') return EXTENSIONS
+      if (path === '/api/v1/telephony/lines/host-info') return HOST_INFO
+      if (options.method === 'PATCH') return { ...line, provisioning: null }
+      throw new Error(`Unexpected call ${path}`)
+    })
+    const screen = loadLineForm($api, { line, ivr: true })
+    await settle(screen)
+    expect(byTestId(screen.root, 'telephony-line-number-hours-0')?.props.checked).toBe(true)
+    byTestId(screen.root, 'telephony-line-form')!.props.onSubmit({ preventDefault: vi.fn() })
+    await settle(screen)
+    expect($api.mock.calls.find(call => call[1]?.method === 'PATCH')?.[1].body).toMatchObject({ numbers: [{ followBusinessHours: true }] })
+    byTestId(screen.root, 'telephony-line-number-hours-0')!.props.onToggle(false)
+    await Vue.nextTick()
+    byTestId(screen.root, 'telephony-line-form')!.props.onSubmit({ preventDefault: vi.fn() })
+    await settle(screen)
+    expect($api.mock.calls.filter(call => call[1]?.method === 'PATCH').at(-1)?.[1].body).toMatchObject({ numbers: [{ followBusinessHours: false }] })
+    screen.app.unmount()
+
+    const withdrawn = loadLineForm($api, { line, ivr: false })
+    await settle(withdrawn)
+    expect(byTestId(withdrawn.root, 'telephony-line-number-hours-0')?.props.checked).toBe(true)
+    byTestId(withdrawn.root, 'telephony-line-form')!.props.onSubmit({ preventDefault: vi.fn() })
+    await settle(withdrawn)
+    expect($api.mock.calls.filter(call => call[1]?.method === 'PATCH').at(-1)?.[1].body).toMatchObject({ numbers: [{ followBusinessHours: true }] })
+    withdrawn.app.unmount()
+  })
+
+  it('without the feature offers the opt-in only on a stored following number and never sends a new one', async () => {
+    const line = { ...TRUNK, numbers: [{ ...TRUNK.numbers[0]!, followBusinessHours: true }] }
+    const $api = vi.fn(async (path: string, options: { method?: string; body?: unknown }) => {
+      if (path === '/api/v1/telephony/extensions') return EXTENSIONS
+      if (path === '/api/v1/telephony/lines/host-info') return HOST_INFO
+      if (options.method === 'PATCH') return { ...line, provisioning: null }
+      throw new Error(`Unexpected call ${path}`)
+    })
+    const patched = () => $api.mock.calls.filter(call => call[1]?.method === 'PATCH').at(-1)?.[1].body
+    const submit = async (screen: ReturnType<typeof loadLineForm>) => {
+      byTestId(screen.root, 'telephony-line-form')!.props.onSubmit({ preventDefault: vi.fn() })
+      await settle(screen)
+    }
+
+    const screen = loadLineForm($api, { line, ivr: false })
+    await settle(screen)
+    byTestId(screen.root, 'telephony-line-number-hours-0')!.props.onToggle(false)
+    await Vue.nextTick()
+    await submit(screen)
+    expect(patched()).toMatchObject({ numbers: [{ followBusinessHours: false }] })
+    screen.app.unmount()
+
+    const retyped = loadLineForm($api, { line, ivr: false })
+    await settle(retyped)
+    byTestId(retyped.root, 'telephony-line-number-input-0')!.props.onInput({ value: '+966115999999' })
+    await Vue.nextTick()
+    expect(byTestId(retyped.root, 'telephony-line-number-hours-0')).toBeUndefined()
+    await submit(retyped)
+    expect(patched()).toMatchObject({ numbers: [{ number: '+966115999999', followBusinessHours: false }] })
+    retyped.app.unmount()
+
+    const created = loadLineForm($api, { ivr: false })
+    await settle(created)
+    expect(byTestId(created.root, 'telephony-line-number-hours-0')).toBeUndefined()
+    created.app.unmount()
+  })
+
+  it('without the feature drops the opt-in toggle once the saved line no longer follows', async () => {
+    const line = { ...TRUNK, numbers: [{ ...TRUNK.numbers[0]!, followBusinessHours: true }] }
+    const saved = { ...TRUNK, numbers: [{ ...TRUNK.numbers[0]!, followBusinessHours: false }] }
+    const $api = vi.fn(async (path: string, options: { method?: string; body?: unknown }) => {
+      if (path === '/api/v1/telephony/extensions') return EXTENSIONS
+      if (path === '/api/v1/telephony/lines/host-info') return HOST_INFO
+      if (options.method === 'PATCH') return { ...saved, provisioning: null }
+      throw new Error(`Unexpected call ${path}`)
+    })
+    const screen = loadLineForm($api, { line, ivr: false })
+    await settle(screen)
+    byTestId(screen.root, 'telephony-line-number-hours-0')!.props.onToggle(false)
+    await Vue.nextTick()
+    byTestId(screen.root, 'telephony-line-form')!.props.onSubmit({ preventDefault: vi.fn() })
+    await settle(screen)
+    // The form stays mounted; the edit page hands it the saved line.
+    screen.props.line = saved
+    await settle(screen)
+    expect(byTestId(screen.root, 'telephony-line-number-hours-0')).toBeUndefined()
+    screen.app.unmount()
+  })
+
   it('routes a number to a queue when the tenant has the queues feature', async () => {
     const $api = vi.fn(async (path: string, options: { method?: string; body?: unknown }) => {
       if (path === '/api/v1/telephony/extensions') return EXTENSIONS
@@ -683,9 +780,9 @@ describe('the telephony line create and edit form', () => {
 
     const body = $api.mock.calls.find(call => call[1]?.method === 'PATCH')?.[1].body as { numbers: unknown[] }
     expect(body.numbers).toEqual([
-      { number: '+966115000001', destination: { type: 'extension', extensionId: 10 } },
-      { number: '+966115000002', destination: { type: 'queue', queueId: 8 } },
-      { number: '+966115000003', destination: { type: 'queue', queueId: 8 } },
+      { number: '+966115000001', followBusinessHours: false, destination: { type: 'extension', extensionId: 10 } },
+      { number: '+966115000002', followBusinessHours: false, destination: { type: 'queue', queueId: 8 } },
+      { number: '+966115000003', followBusinessHours: false, destination: { type: 'queue', queueId: 8 } },
     ])
     screen.app.unmount()
   })

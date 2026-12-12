@@ -13,7 +13,10 @@ from odoo.tests import mute_logger, new_test_user, tagged
 
 from .common import AGENT_URL, LINE_NUMBERS, LiwanTelephonyCase, set_feature
 from odoo.addons.liwan_api.controllers.common import ApiError
-from odoo.addons.liwan_telephony.models.feature_registry import QUEUES_FEATURE
+from odoo.addons.liwan_telephony.models.feature_registry import (
+    IVR_FEATURE,
+    QUEUES_FEATURE,
+)
 
 MIGRATION = Path(__file__).parents[1] / 'migrations' / '19.0.1.7.0' / 'post-typed_did_destination.py'
 BEFORE = '19.0.1.6.0'
@@ -187,8 +190,8 @@ class TestTelephonyQueueSchema(LiwanTelephonyQueueCase):
                 self.assert_database_refuses(lambda values=values: number.write(values))
         number.write({'destination_type': 'queue', 'queue_id': self.queue.id})
         self.assertEqual(self.line._liwan_agent_payload()['routes'], [
-            {'did': LINE_NUMBERS[0], 'target_type': 'extension', 'target': '1001'},
-            {'did': LINE_NUMBERS[1], 'target_type': 'queue', 'target': str(self.queue.id)},
+            {'did': LINE_NUMBERS[0], 'target_type': 'extension', 'target': '1001', 'follow_business_hours': False},
+            {'did': LINE_NUMBERS[1], 'target_type': 'queue', 'target': str(self.queue.id), 'follow_business_hours': False},
         ])
         self.queue.active = False
         self.assertEqual(
@@ -438,6 +441,7 @@ class TestTelephonyQueueAgentPush(LiwanTelephonyQueueCase):
         self.assertEqual(sent, [
             ('PUT', f'{AGENT_URL}/queues/{self.queue.id}', {
                 'database': self.env.cr.dbname,
+                'company_id': self.company.id,
                 'name': 'Support',
                 'number': '7001',
                 'strategy': 'longest_idle',
@@ -514,6 +518,91 @@ class TestTelephonyQueueAgentPush(LiwanTelephonyQueueCase):
         self.env['liwan.telephony.cron']._liwan_resync_queues()
         self.env.cr.postcommit.run()
         self.assertEqual(sent, [])
+
+    def follow_business_hours(self):
+        """A company schedule, and the first number of the main line following it."""
+        hours = self.env['liwan.telephony.business.hours'].create({'closed_type': 'hangup'})
+        self.line.number_ids[0].follow_business_hours = True
+        return hours
+
+    def test_the_resync_sends_every_line_of_a_company_with_a_schedule_then_the_schedule(self):
+        set_feature(self, QUEUES_FEATURE, False)
+        set_feature(self, IVR_FEATURE)
+        self.env['liwan.telephony.business.hours'].create({'closed_type': 'hangup'})
+        other = self.env['liwan.telephony.line'].create({'name': 'Plain trunk', 'kind': 'sip_trunk', 'provider_host': 'sip.plain.test'})
+        archived = self.env['liwan.telephony.line'].create({'name': 'Old trunk', 'kind': 'sip_trunk', 'provider_host': 'sip.old.test', 'active': False})
+        sent = self.record_agent()
+        self.env['liwan.telephony.cron']._liwan_resync_queues()
+        self.env.cr.postcommit.run()
+        paths = [url.removeprefix(AGENT_URL) for _method, url, _body in sent]
+        self.assertCountEqual(paths[:3], [f'/lines/{line.id}' for line in (self.line, other, archived)])
+        self.assertEqual(paths[3:], [f'/routing/hours/{self.company.id}'])
+        for _method, _url, body in sent[:3]:
+            self.assertFalse(any(route['follow_business_hours'] for route in body['routes']))
+
+    def test_a_company_without_a_schedule_gets_no_line_from_the_resync(self):
+        set_feature(self, QUEUES_FEATURE, False)
+        set_feature(self, IVR_FEATURE)
+        sent = self.record_agent()
+        self.env['liwan.telephony.cron']._liwan_resync_queues()
+        self.env.cr.postcommit.run()
+        self.assertEqual(sent, [])
+        branch, _extension, _queue = self.make_branch()
+        self.env['liwan.telephony.business.hours'].create({'company_id': branch.id, 'closed_type': 'hangup'})
+        branch_line = self.env['liwan.telephony.line'].create({'name': 'Branch trunk', 'kind': 'sip_trunk', 'company_id': branch.id})
+        self.env['liwan.telephony.cron']._liwan_resync_queues()
+        self.env.cr.postcommit.run()
+        self.assertEqual(
+            [url.removeprefix(AGENT_URL) for _method, url, _body in sent],
+            [f'/lines/{branch_line.id}', f'/routing/hours/{branch.id}'],
+        )
+
+    def test_the_resync_sends_a_followed_line_with_its_dependencies_while_the_ivr_feature_is_on(self):
+        set_feature(self, QUEUES_FEATURE, False)
+        set_feature(self, IVR_FEATURE)
+        hours = self.follow_business_hours()
+        other = self.env['liwan.telephony.line'].create({'name': 'Plain trunk', 'kind': 'sip_trunk', 'provider_host': 'sip.plain.test'})
+        sent = self.record_agent()
+        self.env['liwan.telephony.cron']._liwan_resync_queues()
+        self.env.cr.postcommit.run()
+        paths = [url.removeprefix(AGENT_URL) for _method, url, _body in sent]
+        # The followed line sends the schedule as its dependency, so the run does not send it a second time.
+        self.assertEqual(paths, [
+            f'/extensions/{self.extension.number}',
+            f'/routing/hours/{self.company.id}',
+            f'/lines/{self.line.id}',
+            f'/lines/{other.id}',
+        ])
+        self.assertEqual(hours.company_id, self.company)
+        self.assertTrue(sent[2][2]['routes'][0]['follow_business_hours'])
+
+    def test_the_resync_tells_the_cell_false_for_a_followed_line_once_the_ivr_feature_is_withdrawn(self):
+        set_feature(self, QUEUES_FEATURE, False)
+        set_feature(self, IVR_FEATURE)
+        self.follow_business_hours()
+        set_feature(self, IVR_FEATURE, False)
+        sent = self.record_agent()
+        self.env['liwan.telephony.cron']._liwan_resync_queues()
+        self.env.cr.postcommit.run()
+        self.assertEqual([(method, url.removeprefix(AGENT_URL)) for method, url, _body in sent], [
+            ('PUT', f'/lines/{self.line.id}'),
+            ('PUT', f'/routing/hours/{self.company.id}'),
+        ])
+        self.assertEqual(
+            sent[0][2]['routes'],
+            [{'did': LINE_NUMBERS[0], 'target_type': 'extension', 'target': '1001', 'follow_business_hours': False}],
+        )
+
+    def test_the_queues_resync_is_the_same_with_a_followed_line(self):
+        set_feature(self, QUEUES_FEATURE)
+        set_feature(self, IVR_FEATURE, False)
+        self.follow_business_hours()
+        sent = self.record_agent()
+        self.env['liwan.telephony.cron']._liwan_resync_queues()
+        self.env.cr.postcommit.run()
+        paths = [url.removeprefix(AGENT_URL) for _method, url, _body in sent]
+        self.assertEqual(paths[:3], [f'/lines/{self.line.id}', f'/routing/hours/{self.company.id}', '/queues/config'])
+        self.assertEqual(len(paths), 6)
 
     def test_the_resync_is_scheduled(self):
         set_feature(self, QUEUES_FEATURE)

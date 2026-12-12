@@ -26,6 +26,7 @@ from odoo.addons.liwan_api.controllers.common import (
 from odoo.addons.liwan_telephony.models.agent_client import AGENT_BAD_ANSWER
 from odoo.addons.liwan_telephony.models.feature_registry import (
     EVENTS_FEATURE,
+    IVR_FEATURE,
     QUEUES_FEATURE,
 )
 from odoo.addons.liwan_telephony.models.telephony_extension import EXTENSION_NUMBER
@@ -63,7 +64,7 @@ LINE_KEYS = frozenset({
     'name', 'kind', 'authMethod', 'providerHost', 'providerPort', 'authUsername', 'authPassword',
     'numbers', 'outboundFormat', 'callerId', 'maxConcurrent', 'isDefaultOutbound',
 })
-LINE_NUMBER_KEYS = frozenset({'number', 'destination'})
+LINE_NUMBER_KEYS = frozenset({'number', 'destination', 'followBusinessHours'})
 # The member of a destination write that names the target of each type; a hang-up has none.
 DESTINATION_MEMBERS = {
     'extension': 'extensionId',
@@ -175,7 +176,12 @@ def parse_destination(value, types, field):
     return kind, target
 
 
-def _numbers(value):
+def _numbers(value, following):
+    """The number entries of a write; ``following`` is the numbers of the line that already follow the business hours.
+
+    Turning the opt-in on needs the IVR feature; keeping or clearing it does not, so a line stays editable once the
+    feature is withdrawn.
+    """
     if not isinstance(value, list):
         _refuse('numbers', f'numbers must be a list of number entries, each in E.164, {E164_EXAMPLE}')
     seen = set()
@@ -189,6 +195,11 @@ def _numbers(value):
         if number in seen:
             _refuse('numbers', 'a number appears twice')
         seen.add(number)
+        follows = item.get('followBusinessHours', False)
+        if type(follows) is not bool:
+            _refuse('numbers', request.env._('followBusinessHours must be a boolean'))
+        if follows and number not in following:
+            request.env['liwan.entitlement.service'].require(IVR_FEATURE)
         destination = item.get('destination')
         kind, target = (
             (False, None) if destination is None
@@ -196,6 +207,7 @@ def _numbers(value):
         )
         entries.append({
             'number': number,
+            'follow_business_hours': follows,
             'destination_type': kind,
             'extension_id': target if kind == 'extension' else False,
             'queue_id': target if kind == 'queue' else False,
@@ -251,9 +263,13 @@ def parse_line(payload, creating, line=None):
     if 'authUsername' in payload:
         values['auth_username'] = _nullable(payload, 'authUsername', _username)
     if 'numbers' in payload:
+        following = frozenset(line.number_ids.filtered('follow_business_hours').mapped('number')) if line else frozenset()
+        entries = _numbers(payload['numbers'], following)
+        existing = {row.number: row for row in line.number_ids} if line else {}
+        retained = {entry['number'] for entry in entries}
         values['number_ids'] = [
-            Command.clear(),
-            *[Command.create(entry) for entry in _numbers(payload['numbers'])],
+            *[Command.delete(row.id) for number, row in existing.items() if number not in retained],
+            *[Command.update(existing[entry['number']].id, entry) if entry['number'] in existing else Command.create(entry) for entry in entries],
         ]
     if 'outboundFormat' in payload:
         values['outbound_format'] = _nullable(payload, 'outboundFormat', _dial_prefix) or False
@@ -372,12 +388,14 @@ class TelephonyLinesController(http.Controller):
         provisioning = None
         agent = request.env['liwan.telephony.agent']
         if auth_password is not None:
+            line._liwan_push_routing_dependencies(after_commit=False)
             agent._liwan_request(
                 'PUT', f'/lines/{line.id}', line._liwan_agent_payload(auth_password=auth_password),
             )
         elif agent._liwan_is_configured():
             if line.mode == 'b':
                 try:
+                    line._liwan_push_routing_dependencies(after_commit=False)
                     answer = agent._liwan_request(
                         'PUT', f'/lines/{line.id}', line._liwan_agent_payload(generate_credentials=True),
                     )
@@ -410,6 +428,7 @@ class TelephonyLinesController(http.Controller):
             line.flush_recordset()
         agent = request.env['liwan.telephony.agent']
         if auth_password is not None:
+            line._liwan_push_routing_dependencies(after_commit=False)
             agent._liwan_request(
                 'PUT', f'/lines/{line.id}', line._liwan_agent_payload(auth_password=auth_password),
             )
@@ -436,14 +455,21 @@ class TelephonyLinesController(http.Controller):
         """Sync the line to ``pbx-agent``, run a connectivity test, and record its result."""
         line = get_visible_record('liwan.telephony.line', line_id)
         agent = request.env['liwan.telephony.agent']
-        agent._liwan_request('PUT', f'/lines/{line.id}', line._liwan_agent_payload())
-        answer = agent._liwan_request('POST', f'/lines/{line.id}/test', {'database': request.env.cr.dbname})
-        state = answer.get('state')
-        if state not in TEST_RESULT_STATES:
-            raise ApiError(502, 'bad_gateway', AGENT_BAD_ANSWER)
-        detail = answer.get('detail')
-        if detail is not None and not isinstance(detail, str):
-            raise ApiError(502, 'bad_gateway', AGENT_BAD_ANSWER)
+        line._liwan_push_routing_dependencies(after_commit=False)
+        synced = agent._liwan_request('PUT', f'/lines/{line.id}', {**line._liwan_agent_payload(), 'reload_gateway': True})
+        if synced.get('gateway_reload_pending') is True:
+            # The trunk is still being reloaded: FreeSWITCH may not have the gateway yet, or still hold the old one, so a
+            # test now would report a state that is not this line's. Not registered yet is the honest answer.
+            state = 'unregistered'
+            detail = request.env._('The trunk is still being reloaded. Test the line again in a few moments.')
+        else:
+            answer = agent._liwan_request('POST', f'/lines/{line.id}/test', {'database': request.env.cr.dbname})
+            state = answer.get('state')
+            if state not in TEST_RESULT_STATES:
+                raise ApiError(502, 'bad_gateway', AGENT_BAD_ANSWER)
+            detail = answer.get('detail')
+            if detail is not None and not isinstance(detail, str):
+                raise ApiError(502, 'bad_gateway', AGENT_BAD_ANSWER)
         line.write({
             'state': state,
             'state_detail': detail[:STATE_DETAIL_MAX_LENGTH] if detail else False,
@@ -462,6 +488,7 @@ class TelephonyLinesController(http.Controller):
             line.write({'is_default_outbound': False})
             default_changed = True
         if default_changed:
+            line._liwan_push_routing_dependencies(after_commit=False)
             agent._liwan_request('PUT', f'/lines/{line.id}', line._liwan_agent_payload())
         return dump_line(line)
 
@@ -477,6 +504,7 @@ class TelephonyLinesController(http.Controller):
         line.write({'state': 'untested', 'state_detail': False, 'is_default_outbound': False})
         line.flush_recordset()
         agent = request.env['liwan.telephony.agent']
+        line._liwan_push_routing_dependencies(after_commit=False)
         answer = agent._liwan_request(
             'PUT', f'/lines/{line.id}', line._liwan_agent_payload(generate_credentials=True),
         )
@@ -526,6 +554,7 @@ class TelephonyLinesController(http.Controller):
         if agent._liwan_is_configured():
             agent._liwan_request('PUT', f'/extensions/{extension.number}', {
                 'database': request.env.cr.dbname,
+                'company_id': extension.company_id.id,
                 'active': True,
             })
         return dump_extension(extension)
@@ -567,6 +596,7 @@ class TelephonyLinesController(http.Controller):
             elif not was_active and next_active:
                 agent._liwan_request('PUT', f'/extensions/{extension.number}', {
                     'database': request.env.cr.dbname,
+                    'company_id': extension.company_id.id,
                     'active': True,
                 })
             elif was_active and next_active and old_user_id and next_user_id != old_user_id:

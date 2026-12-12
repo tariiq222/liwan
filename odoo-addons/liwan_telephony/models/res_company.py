@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
+from odoo.tools.sql import table_exists
 
 
 def lookup_order(user, first=None):
@@ -21,4 +22,6 @@ class LiwanTelephonyResCompany(models.Model):
         companies = super().create(vals_list)
         # Only an Odoo system administrator creates a company (liwan_core), so the write below is theirs to make.
         self.env['liwan.access.service']._liwan_sync_events_companies()
+        if self.env.registry.ready or table_exists(self.env.cr, 'liwan_telephony_routing_fence'):
+            self.env['liwan.telephony.routing.fence']._liwan_initialize(companies)
         return companies

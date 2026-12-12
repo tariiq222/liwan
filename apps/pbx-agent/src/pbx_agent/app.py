@@ -34,6 +34,7 @@ from pbx_agent.delivery import WORKER_STALE_SECONDS, Delivery
 from pbx_agent.esl import ConnectionState, EslClient, EslListener, EslTransport
 from pbx_agent.health import Liveness, snapshot
 from pbx_agent.ingest import EslIngest
+from pbx_agent.ivr import PromptMedia
 from pbx_agent.object_storage import ObjectStorageError, RecordingObjectStore, S3RecordingStore
 from pbx_agent.odoo_routes import register_odoo_routes
 from pbx_agent.queue import EventQueue
@@ -122,6 +123,8 @@ def create_app(
     def on_event(event: dict[str, str]) -> None:
         if event.get("Event-Name") in ("CUSTOM", "CHANNEL_BRIDGE"):
             callcenter.handle_event(event)
+            if event.get("Event-Name") == "CHANNEL_BRIDGE" and event.get("variable_liwan_auto_answered") == "true":
+                stream.handle(event, now=clock())
             return
         if event.get("Event-Name") == "CHANNEL_HANGUP_COMPLETE":
             callcenter.handle_event(event)
@@ -165,6 +168,7 @@ def create_app(
         except CellStoreError as exc:
             log.warning("initial tenant sync deferred: %s", type(exc).__name__)
         workers = [
+            threading.Thread(target=_ivr_media_loop, args=(settings, store, queue, stop_event), name="ivr-media", daemon=True),
             threading.Thread(
                 target=_sync_freeswitch_config_when_ready,
                 args=(esl, settings.listen_host, settings.listen_port, stop_event),
@@ -314,6 +318,19 @@ def create_app(
         return FileResponse(path, media_type=RECORDING_MEDIA_TYPE, headers={"Cache-Control": "no-store"})
 
     return app
+
+
+def _ivr_media_loop(settings: Settings, store: CellStore, queue: EventQueue, stop: threading.Event) -> None:
+    media = PromptMedia(settings.ivr_media_dir)
+    while not stop.is_set():
+        for tenant in settings.tenants.all():
+            if queue.is_tenant_purged(tenant.tenant_id):
+                continue
+            try:
+                media.sweep(store, tenant.tenant_id, now=time.time())
+            except (CellStoreError, OSError, ValueError) as error:
+                log.warning("IVR media sweep skipped tenant=%s: %s", tenant.tenant_id, type(error).__name__)
+        stop.wait(60)
 
 
 def _delivery_loop(delivery: Delivery, queue: EventQueue, stop: threading.Event, liveness: Liveness) -> None:

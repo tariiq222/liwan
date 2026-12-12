@@ -1,4 +1,4 @@
-import type { TelephonyBreakReason, TelephonyExtension, TelephonyQueue, TelephonySettings, TelephonySettingsOptions } from '@liwan/contracts'
+import type { TelephonyBusinessHours, TelephonyBusinessHoursWrite, TelephonyBreakReason, TelephonyExtension, TelephonyQueue, TelephonySettings, TelephonySettingsOptions } from '@liwan/contracts'
 import { http, HttpResponse } from 'msw'
 
 export const telephonyExtensions: TelephonyExtension[] = [
@@ -33,6 +33,13 @@ export const telephonyBreakReasons: TelephonyBreakReason[] = [
   { id: 2, name: 'غداء', active: true, sequence: 20 },
   { id: 3, name: 'تدريب', active: false, sequence: 30 },
 ]
+
+export const telephonyBusinessHours: TelephonyBusinessHours = {
+  timezone: 'Asia/Riyadh',
+  weekly: [{ day: 0, startMinute: 540, endMinute: 1020 }],
+  exceptions: [{ date: '2026-12-25', windows: [] }],
+  closedDestination: { ...hangup, type: 'announcement', announcement: 'closed' },
+}
 
 const settings: TelephonySettings = {
   recordingPolicy: 'always',
@@ -70,6 +77,20 @@ export function telephonyHandlers(scenario: { queues?: TelephonyQueue[]; breakRe
     : HttpResponse.json(body as Record<string, unknown>))
   return {
     msw: { handlers: { telephony: [
+      http.get('/api/v1/telephony/business-hours', read(telephonyBusinessHours)),
+      http.post('/api/v1/telephony/business-hours/disable', () => HttpResponse.json({ ...telephonyBusinessHours, closedDestination: null })),
+      http.put('/api/v1/telephony/business-hours', async ({ request }) => {
+        const values = await request.json() as TelephonyBusinessHoursWrite
+        const destination = values.closedDestination
+        const extension = telephonyExtensions.find(item => item.id === destination?.extensionId)
+        const queue = telephonyQueues.find(item => item.id === destination?.queueId)
+        return HttpResponse.json({ ...values, closedDestination: destination ? {
+          ...hangup, type: destination.type,
+          extension: extension ? { id: extension.id, number: extension.number, userName: extension.user?.name ?? null } : null,
+          queue: queue ? { id: queue.id, name: queue.name } : null,
+          announcement: destination.announcement ?? null,
+        } : null })
+      }),
       http.get('/api/v1/telephony/queues', read(list(scenario.queues ?? telephonyQueues))),
       http.get('/api/v1/telephony/extensions', read(list(telephonyExtensions))),
       http.get('/api/v1/telephony/settings', read(settings)),

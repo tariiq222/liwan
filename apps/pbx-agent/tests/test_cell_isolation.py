@@ -50,7 +50,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from pbx_agent.app import create_app  # noqa: E402
 from pbx_agent.callcenter import CallCenter  # noqa: E402
-from pbx_agent.cell_db import PostgresCellStore  # noqa: E402
+from pbx_agent.cell_db import LineRouteRow, PostgresCellStore  # noqa: E402
 from pbx_agent.delivery import Delivery  # noqa: E402
 from pbx_agent.esl import EslClient  # noqa: E402
 from pbx_agent.ingest import EslIngest  # noqa: E402
@@ -166,7 +166,7 @@ class MultiTenantCellIsolationTest(unittest.TestCase):
             max_concurrent=20,
             active=True,
             is_default_outbound=True,
-            routes=[("+966119999999", "extension", "1001")],
+            routes=[LineRouteRow("+966119999999", "extension", "1001")],
         )
         # Tenant A tries to dial a valid Saudi number: MUST be rejected, NEVER routed via t_beta_line_10!
         xml_a = render_xml_curl(
@@ -702,7 +702,7 @@ class MultiTenantCellIsolationTest(unittest.TestCase):
             max_concurrent=10,
             active=True,
             is_default_outbound=True,
-            routes=[("+966112223333", "extension", "1001")],
+            routes=[LineRouteRow("+966112223333", "extension", "1001")],
         )
         self.store.upsert_line(
             "beta",
@@ -719,7 +719,7 @@ class MultiTenantCellIsolationTest(unittest.TestCase):
             max_concurrent=10,
             active=True,
             is_default_outbound=True,
-            routes=[("+966112223333", "extension", "2001")],
+            routes=[LineRouteRow("+966112223333", "extension", "2001")],
         )
         # Inbound call arriving on Tenant A's dedicated static_ip routes strictly to Tenant A (never DoS'd by Tenant B!)
         xml_in = render_xml_curl(
@@ -1129,7 +1129,7 @@ class MultiTenantCellIsolationTest(unittest.TestCase):
                 max_concurrent=20,
                 active=True,
                 is_default_outbound=False,
-                routes=[(did, "queue", "4")],
+                routes=[LineRouteRow(did, "queue", "4")],
             )
         inside = {"section": "dialplan", "Caller-Context": "tenant_acme", "variable_domain_name": "acme.example.test"}
         public = {"section": "dialplan", "Caller-Context": "public"}

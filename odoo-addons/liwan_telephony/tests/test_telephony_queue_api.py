@@ -272,6 +272,7 @@ class TestTelephonyQueueRoutes(LiwanTelephonyQueueApiCase):
         ]})
         self.assertEqual(routed['numbers'], [{
             'number': LINE_NUMBERS[0],
+            'followBusinessHours': False,
             'destination': {**HANGUP, 'type': 'queue', 'queue': {'id': self.queue.id, 'name': 'Support'}},
         }])
         assert_refused(self, self.api('DELETE', path), 422, 'invalid')

@@ -207,6 +207,7 @@ class TelephonyQueuesController(http.Controller):
         deleted_id = queue.id
         if (
             request.env['liwan.telephony.line.number'].search_count([('queue_id', '=', deleted_id)])
+            or request.env['liwan.telephony.business.hours'].search_count([('closed_queue_id', '=', deleted_id)])
             or request.env['liwan.telephony.queue'].with_context(active_test=False).search_count(
                 [('no_answer_queue_id', '=', deleted_id)],
             )

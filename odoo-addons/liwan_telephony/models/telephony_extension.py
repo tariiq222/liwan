@@ -12,6 +12,7 @@ from odoo.exceptions import AccessError, ValidationError
 
 from .ir_rule import EVENTS_GROUP
 from .res_company import lookup_order
+from .telephony_ivr import guard_ivr_reference
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_core.models.protected_write import is_marked_write, marked
 
@@ -74,8 +75,16 @@ class LiwanTelephonyExtension(models.Model):
             raise ValidationError(self.env._('A queue already has this number.'))
 
     def write(self, vals):
+        if vals.get('active') is False or 'company_id' in vals or 'number' in vals:
+            guard_ivr_reference(self, 'extension')
         self._liwan_check_write_authority(vals)
+        if vals.get('active') is False and self.env['liwan.telephony.business.hours'].search_count([('closed_extension_id', 'in', self.ids)]):
+            raise ApiError(422, 'invalid', self.env._('Business hours route to this extension. Change the closed destination first.'))
         return super().write(vals)
+
+    def unlink(self):
+        guard_ivr_reference(self, 'extension')
+        return super().unlink()
 
     def _liwan_check_write_authority(self, vals):
         """Refuse a write by anyone who does not hold ``telephony.manage`` in the extension's company, unless it
@@ -138,6 +147,12 @@ class LiwanTelephonyExtension(models.Model):
             'break_reason_id': False,
             'agent_status_changed_at': changed_at,
             'agent_auto_reason': reason,
+        })
+
+    def _liwan_queue_agent_push(self):
+        self.ensure_one()
+        self.env['liwan.telephony.agent']._liwan_request_after_commit('PUT', f'/extensions/{self.number}', {
+            'database': self.env.cr.dbname, 'company_id': self.company_id.id, 'active': bool(self.active),
         })
 
     def _liwan_queue_agent_status_push(self):
