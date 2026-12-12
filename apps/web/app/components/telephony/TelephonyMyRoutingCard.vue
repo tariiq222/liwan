@@ -11,14 +11,14 @@ const { $api } = useApi()
 const hydrated = useHydrated()
 const queryClient = useQueryClient()
 const queryKey = ['telephony', 'my-routing'] as const
-const routing = useQuery({
+const routing = useQuery<TelephonyMyRouting>({
   queryKey,
   enabled: () => props.canEdit,
   refetchInterval: query => query.state.data?.pending ? 3_000 : false,
   retry: (attempt, error) => !(error instanceof ApiError && [403, 404].includes(error.status)) && attempt < 1,
-  queryFn: ({ signal }) => $api('/api/v1/telephony/my-routing', { schema: TelephonyMyRoutingSchema, signal }),
+  queryFn: ({ signal }) => $api<TelephonyMyRouting>('/api/v1/telephony/my-routing', { schema: TelephonyMyRoutingSchema, signal }),
 })
-interface Draft { doNotDisturb: boolean; ringSeconds: string | number; dndDestination: string; noAnswerDestination: string }
+interface Draft { doNotDisturb: boolean; ringSeconds: string; dndDestination: string; noAnswerDestination: string }
 const destinationValue = (value: TelephonyMyRoutingWrite['dndDestination']) => value ? `${value.type}:${value.id}` : 'none'
 const read = (value: TelephonyMyRouting | null): Draft => ({
   doNotDisturb: value?.doNotDisturb ?? false,
@@ -68,6 +68,9 @@ const { draft, state, save, revert, reload } = useSettingsForm<TelephonyMyRoutin
     return result.data ?? null
   },
 })
+function setRingSeconds(value: string | number | null | undefined) {
+  draft.value.ringSeconds = value == null ? '' : String(value)
+}
 const destinationError = (value: string) => invalid.value && !options.value.some(item => item.value === value) ? t('telephony.routing.invalid') : undefined
 const ringError = computed(() => {
   const seconds = Number(draft.value.ringSeconds)
@@ -106,7 +109,7 @@ async function saveRouting() { if (!locked.value) await save() }
             <USelect v-model="draft.noAnswerDestination" :items="options" :disabled="locked" class="w-full" data-testid="routing-no-answer-destination" />
           </UFormField>
           <UFormField v-if="draft.noAnswerDestination !== 'none'" name="ringSeconds" :label="t('telephony.routing.ringSeconds')" :description="t('telephony.routing.ringSecondsHint')" :error="ringError">
-            <UInput v-model="draft.ringSeconds" type="number" inputmode="numeric" :min="5" :max="60" :step="1" dir="ltr" :disabled="locked" class="w-full" data-testid="routing-ring-seconds" />
+            <UInput :model-value="draft.ringSeconds" type="number" inputmode="numeric" :min="5" :max="60" :step="1" dir="ltr" :disabled="locked" class="w-full" data-testid="routing-ring-seconds" @update:model-value="setRingSeconds" />
           </UFormField>
         </div>
       </SharedSettingsCard>

@@ -94,6 +94,18 @@ class RoutingPostgresTest(unittest.TestCase):
         with mock.patch.object(self.store, "_run", side_effect=CellStoreError("outage")):
             self.assertIsNone(self.store.get_extension_routing("acme", extension="1001"))
 
+    def test_typed_columns_own_company_and_revision_without_json_duplicates(self):
+        self.seed()
+        row = self.policy(revision=1800000000123456)
+        self.store.upsert_extension_routing(row)
+        company, revision, document = self.conn.execute(
+            "SELECT company_id,revision,policy FROM fs_extension_routing WHERE tenant_id='acme' AND extension='1001'").fetchone()
+        self.assertEqual((company, revision), (1, 1800000000123456))
+        self.assertNotIn("company_id", document)
+        self.assertNotIn("revision", document)
+        self.assertEqual(self.store.get_extension_routing("acme", extension="1001"), row)
+        self.store.upsert_extension_routing(row)
+
     def test_queue_era_upgrade_is_repeatable_and_preserves_data(self):
         self.seed()
         self.conn.execute("DROP TABLE fs_extension_routing")

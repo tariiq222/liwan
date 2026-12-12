@@ -80,6 +80,7 @@ describe('personal call routing', () => {
     field(screen.root, 'routing-dnd-destination').props.onInput('extension:11')
     field(screen.root, 'routing-no-answer-destination').props.onInput('queue:8'); await Vue.nextTick()
     field(screen.root, 'routing-ring-seconds').props.onInput(35); await Vue.nextTick()
+    expect(field(screen.root, 'routing-ring-seconds').props.value).toBe('35')
     field(screen.root, 'save').props.onClick(); await settle()
     expect(screen.$api).toHaveBeenCalledWith('/api/v1/telephony/my-routing', expect.objectContaining({ method: 'PATCH', body: { doNotDisturb: true, ringSeconds: 35, dndDestination: { type: 'extension', id: 11 }, noAnswerDestination: { type: 'queue', id: 8 } } }))
     expect(field(screen.root, 'routing-pending')).toBeTruthy()

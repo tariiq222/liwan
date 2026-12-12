@@ -780,13 +780,16 @@ class PostgresCellStore:
         with self._routing_lock_for(routing.tenant_id):
             from psycopg.types.json import Jsonb
 
+            policy = routing.policy.model_dump(exclude={"company_id", "revision"})
+
             def write(conn):
                 # Serialize tenant policy graph updates so concurrent settings cannot create a cycle.
                 conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (routing.tenant_id,))
-                current = conn.execute("SELECT revision, policy, cleared FROM fs_extension_routing WHERE tenant_id=%s AND extension=%s FOR UPDATE",
+                current = conn.execute("SELECT revision, policy, cleared, company_id FROM fs_extension_routing "
+                                       "WHERE tenant_id=%s AND extension=%s FOR UPDATE",
                                        (routing.tenant_id, routing.extension)).fetchone()
                 if current is not None and routing.revision <= current[0]:
-                    if current[0] == routing.revision and not current[2] and current[1] == routing.policy.model_dump():
+                    if current[0] == routing.revision and not current[2] and current[3] == routing.company_id and current[1] == policy:
                         return
                     raise RoutingRevisionConflict("routing revision has been superseded or changed")
                 validate_routing(self, routing)
@@ -794,7 +797,7 @@ class PostgresCellStore:
                              "VALUES (%s,%s,%s,%s,%s,FALSE) "
                              "ON CONFLICT (tenant_id,extension) DO UPDATE SET company_id=EXCLUDED.company_id, "
                              "revision=EXCLUDED.revision,policy=EXCLUDED.policy,cleared=FALSE",
-                             (routing.tenant_id, routing.extension, routing.company_id, routing.revision, Jsonb(routing.policy.model_dump())))
+                             (routing.tenant_id, routing.extension, routing.company_id, routing.revision, Jsonb(policy)))
             self._run(write, write=True)
             with self._cache_lock:
                 self._tenant_cache(routing.tenant_id).routing[routing.extension] = routing
@@ -803,10 +806,11 @@ class PostgresCellStore:
         with self._routing_lock_for(tenant_id):
             try:
                 row = self._run(lambda conn: conn.execute(
-                    "SELECT r.policy FROM fs_extension_routing r JOIN fs_extensions e USING (tenant_id,extension) "
+                    "SELECT r.company_id,r.revision,r.policy FROM fs_extension_routing r JOIN fs_extensions e USING (tenant_id,extension) "
                     "WHERE r.tenant_id=%s AND r.extension=%s AND NOT r.cleared AND e.active AND e.company_id=r.company_id",
                     (tenant_id, extension)).fetchone(), write=False)
-                routing = None if row is None else ExtensionRoutingRequest.model_validate(row[0]).snapshot(tenant_id, extension)
+                routing = None if row is None else ExtensionRoutingRequest.model_validate(
+                    {**row[2], "company_id": row[0], "revision": row[1]}).snapshot(tenant_id, extension)
             except CellStoreError:
                 with self._cache_lock:
                     return self._tenant_cache(tenant_id).routing.get(extension)
