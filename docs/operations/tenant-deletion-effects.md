@@ -135,10 +135,20 @@ The control-plane worker holds none of them, and neither does the docker-capable
 
 **Arming (the deletion ledger).** The secrets are out of the worker; the decision is tied to a record the worker cannot write. The gate keeps a ledger in `<state>/deletion-ledger/<tenantId>.json` (owned by `liwan-effect`, directory 0700, file 0600, written by the local gate instance only, read by both). An entry holds the `requestId`, the control tenant id, the `tenantId`, the `database`, the off-site prefix and the time the gate armed it, taken from the gate's own clock.
 
-- Arm: in every scheduler pass while `LIWAN_TENANT_DELETION_ENABLED` is on, the runner asks the local gate to arm each request that is `due` or `deleting` and not withdrawn (`tenant_deletion_arm_effect`, operation `arm`; `status` and `disarm` also exist), so a request is armed in the pass that follows its `due` mark. The gate answers `already_armed` to a request that is armed and keeps its clock; only a first arm (or a re-arm after the entry died or changed) is audited, as `tenant_deletion.armed`. A refusal such as `deletion_arm_limit` is logged and tried again on the next pass. Arming is refused in the network scope (`effect_scope_refused`).
+- Arm: in every scheduler pass while `LIWAN_TENANT_DELETION_ENABLED` is on, the runner asks the local gate to arm a request that is `deleting` (it passed its checks to get there; its entry may only have died unused), and a request that is `due` and not withdrawn once every pre-check of the preflight passes (`tenant_deletion_arm_effect`, operation `arm`; `status` and `disarm` also exist). A request blocked by a payment, a job or an undelivered notice takes none of the gate's seats. An ordinary deletion is clear at its `due` mark and is armed in the pass that follows it; one that was blocked starts its 72 hours when the block clears. The gate answers `already_armed` to a request that is armed and keeps its clock. The arm is audited as `tenant_deletion.armed`, once per entry: a pass that finds an entry with no event for the same request and `armedAt` (the audit write failed after the gate wrote the entry) writes it. When the gate has no free seat the request is stuck as `deletion_arm_limit` until one frees, and that mark clears when it arms. Any other refusal is logged and tried again on the next pass. Arming is refused in the network scope (`effect_scope_refused`).
 - Disarm: the runner removes the entry of every request that is withdrawn (before or after access was stopped) or `deleted`, audited as `tenant_deletion.disarmed`, so a request that will not run keeps no entry and a finished deletion gives its place back under the cap. The gate removes an entry only for the request that owns it.
-- Wait: every real destructive request (both purges, every drop stage, storage drop) is refused until the entry is at least `LIWAN_TENANT_DELETION_ARM_HOURS` old (default 72, the length of the final hold `TENANT_DELETION_HOLD_HOURS`, which starts at the `due` mark, so a normal deletion sees no extra delay beyond the pass that arms it). An entry older than `LIWAN_TENANT_DELETION_ARM_TTL_HOURS` no longer counts: the runner arms the tenant again on its next pass, which restarts the clock.
-- Bindings: the request must match the entry on `requestId`, `database` and off-site prefix wherever the request carries them. Storage `drop` is bound by `tenantId` and `database` only.
+- Wait: every real destructive request (both purges, every non-dry stage of the drop effect, storage `drop`, telephony `drop`) is refused until the entry is at least `LIWAN_TENANT_DELETION_ARM_HOURS` old (default 72, the length of the final hold `TENANT_DELETION_HOLD_HOURS`, which starts at the `due` mark, so a normal deletion sees no extra delay beyond the pass that arms it). An entry older than `LIWAN_TENANT_DELETION_ARM_TTL_HOURS` no longer counts: the runner arms the tenant again on its next pass, which restarts the clock.
+- Bindings: the entry holds `tenantId`, `requestId`, `controlTenantId`, `database` and the off-site prefix, and a request must match what the effect binds, in addition to its own tenant:
+
+  | Effect | Bound to the entry |
+  | --- | --- |
+  | Drop effect (every non-dry stage, `stamp_marker` included) | the plan's `requestId`, `controlTenantId` and `database` |
+  | Off-site purge | `requestId`, and the off-site prefix equal to `tenantId` |
+  | Telephony `purge` | `database` and `requestId` |
+  | Storage `drop` | `database` only (its `requestId` is a storage claim id) |
+  | Telephony `drop` | the tenant only |
+
+  Inside the drop effect, two further checks keep a plan from naming another tenant's files: a local backup named by the plan is removed only when its store holds this tenant's directory and nothing else (`backup_tenant_mismatch`), and what is left of a restore copy is removed only when the gate's own restore record names a backup of this tenant (`restore_copy_unbound`). They are checks of the effect, not of the ledger.
 - Cap: at most `LIWAN_TENANT_DELETION_MAX_ARMED` tenants (default 3) may be armed at once.
 - Order of checks: schema, scope, the flag (`deletion_disabled`), then the ledger. With the flag off every real destructive request still answers `deletion_disabled`; arming works with the flag off, and dry runs ignore the ledger.
 
@@ -146,14 +156,14 @@ The control-plane worker holds none of them, and neither does the docker-capable
 | --- | --- |
 | `deletion_unarmed` | No entry for the tenant, or the entry is past its TTL or was disarmed. |
 | `deletion_arm_maturing` | The entry is younger than `LIWAN_TENANT_DELETION_ARM_HOURS`. |
-| `deletion_binding_mismatch` | `requestId`, `database` or off-site prefix differs from the entry. |
+| `deletion_binding_mismatch` | A key the effect binds (see the table above) differs from the entry. |
 | `deletion_arm_limit` | Arming would exceed `LIWAN_TENANT_DELETION_MAX_ARMED`. |
 
 A ledger that is a link, belongs to another account or is group- or world-writable is refused with `runtime_untrusted`. The runner asks the gate for the entry's `status` before it does anything that needs it: at the start of the identity gate (so before the first real `stamp_marker`, which the gate counts as destructive), before `stop_access` and again before `commit`. A deletion that is `unarmed` (alerting the vendor as `deletion_unarmed`) or still `maturing` (`deletion_arm_maturing`, quiet, looked at again after 15 minutes) is deferred and a `mismatch` (`deletion_binding_mismatch`) defers and alerts as stuck, so nothing is stopped or committed and the request stays withdrawable. A destructive effect that the gate still refuses with one of these codes after the commit fails its step and backs off like any other refusal.
 
 Operator actions, on the host as root:
 
-- See who is armed: `ls -l /srv/liwan/control/state/deletion-ledger/`, then `cat` an entry for its `armedAt` and `requestId`. A tenant that is armed and has no deletion request in the vendor console is the sign of a forged arm.
+- See who is armed: `ls -l /srv/liwan/control/state/deletion-ledger/`, then `cat` an entry for its `armedAt` and `requestId`. This is a list, not proof. The worker holds the `liwan_control_app` role, so it can create a deletion request row and write the audit rows (`tenant_deletion.armed`, `tenant_deletion.disarmed`) that the console shows, and an armed tenant with a request in the console is not evidence that the customer asked. No signal outside the control database exists today that a person could trust against a compromised worker; the defences are the cap, the 72 hour delay, the operator's flag and the TTL.
 - Remove an entry: `rm /srv/liwan/control/state/deletion-ledger/<tenantId>.json`. The tenant is unarmed from then on; the next pass arms it again, with a new 72 hour clock, if its deletion request is still `due` or `deleting`.
 - Stop all real deletions at once: unset `LIWAN_TENANT_DELETION_ENABLED` in `/etc/liwan/effect.env`. It is checked before the ledger.
 - Tune the three variables in `/etc/liwan/effect.env` (read by both gate instances); see [environment bring-up](environment-bringup.md) (A3.2, A6.1).

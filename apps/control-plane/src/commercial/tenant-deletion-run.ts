@@ -204,6 +204,10 @@ function leaseOwned(ctx: Ctx, states: string[]): AssertOwned {
 
 type Gate = { defer: string; alert: boolean; evidence?: Record<string, unknown> } | { evidence: Record<string, unknown> }
 
+const ARM_LIMIT = 'deletion_arm_limit'
+/** The stuck code a due request carries while the gate has no free seat for it. */
+const ARM_LIMIT_STUCK = `preflight:${ARM_LIMIT}`
+
 /** The keys the gate's deletion ledger binds this deletion to: the same plan the effects receive, so a ledger entry names exactly what the runner will delete. */
 const armBindingOf = (plan: DeletionPlan): ArmBinding =>
   ({ tenantId: plan.effect.tenantId, requestId: plan.effect.requestId, controlTenantId: plan.effect.controlTenantId, database: plan.effect.database, offsitePrefix: plan.offsite.prefix })
@@ -217,7 +221,11 @@ async function armDeferral(ctx: Ctx, plan: DeletionPlan): Promise<Extract<Gate, 
   const status = await ctx.effects.status(armBindingOf(plan))
   if (status.state === 'armed') return null
   if (status.state === 'maturing') return { defer: 'deletion_arm_maturing', alert: false, evidence: { arm: status } }
-  return { defer: status.state === 'unarmed' ? 'deletion_unarmed' : 'deletion_binding_mismatch', alert: true, evidence: { arm: status } }
+  if (status.state === 'unarmed') {
+    const full = (await ctx.pool.query('SELECT 1 FROM tenant_deletion_requests WHERE id=$1 AND stuck_code=$2', [ctx.id, ARM_LIMIT_STUCK])).rowCount
+    return { defer: full ? ARM_LIMIT : 'deletion_unarmed', alert: true, evidence: { arm: status } }
+  }
+  return { defer: 'deletion_binding_mismatch', alert: true, evidence: { arm: status } }
 }
 
 /**
@@ -709,28 +717,63 @@ async function reinstate(ctx: Ctx): Promise<Outcome> {
   return { evidence: { published, restored: prior } }
 }
 
+/** Most gate calls one pass makes: a due request that is blocked costs only database checks. */
+const ARMS_PER_PASS = 20
+
 /**
- * Arms the gate's deletion ledger for every request that is `due` or `deleting` (not withdrawn), so the existing final hold is the gate's delay: a request is armed in the
- * scheduler pass that follows its `due` mark and matures `ARM_HOURS` (72) later, at the same time its hold ends. The gate answers `already_armed` to a request that is armed
- * and keeps its clock; only a first arm, or a replaced one, is audited. A refusal (the arm limit, an untrusted ledger) is logged and the request is tried again next pass; the
- * preflight reports it as `deletion_unarmed` when the hold ends. Never runs while the kill switch is off.
+ * Arms the gate's deletion ledger for the requests that can run: a `deleting` request (it passed its checks to get there, and its entry may only have died unused) and a `due`
+ * request once every pre-check of the preflight passes. A request blocked by a payment, a job or an undelivered notice takes none of the gate's few seats (`MAX_ARMED`), so a
+ * stalled request never keeps a deletable one from arming. The 72 hour delay then starts when the request is clear, in the scheduler pass that follows its `due` mark for an
+ * ordinary deletion, and ends with its hold; one that was blocked starts its delay when the block clears. The gate answers `already_armed` to a request that is armed and keeps its
+ * clock; the arm is audited once per entry (`recordArm`). A full gate stops the pass and marks the request stuck as `deletion_arm_limit` until a seat frees; any other refusal is
+ * logged and tried again next pass, and the preflight reports the request as `deletion_unarmed`. Never runs while the kill switch is off.
  */
 async function armDeletions(deps: TenantDeletionDeps): Promise<void> {
-  const rows = (await deps.pool.query(`SELECT id,customer_id FROM tenant_deletion_requests WHERE state IN ('due','deleting') AND withdrawn_at IS NULL ORDER BY due_marked_at,id LIMIT 20`)).rows as { id: string; customer_id: string }[]
+  const rows = (await deps.pool.query(`SELECT * FROM tenant_deletion_requests WHERE state IN ('due','deleting') AND withdrawn_at IS NULL ORDER BY (state='due'),due_marked_at,id`)).rows as Row[]
+  let asked = 0
   for (const row of rows) {
-    if (deps.signal?.aborted) break
+    if (deps.signal?.aborted || asked >= ARMS_PER_PASS) break
     try {
+      const tenantId: string | null = (await deps.pool.query('SELECT tenant_id FROM customers WHERE id=$1', [row.customer_id])).rows[0]?.tenant_id ?? null
+      if (row.state === 'due' && (await deletionPrechecks(deps.pool, row, tenantId)).blocked_by) continue
       const plan = await buildDeletionPlan(deps.pool, row).catch(() => null)
       // No binding yet: the preflight defers with `binding_found`, and the next pass arms it once there is one.
       if (!plan) continue
+      asked++
       const armed = await deps.effects.arm(armBindingOf(plan))
-      if (armed.state === 'armed') await transaction(deps.pool, async client => {
-        await lockCustomerDeletion(client, row.customer_id)
-        await audited(client, SYSTEM, 'tenant_deletion.armed', row.customer_id, '', { request_id: row.id, tenant_id: plan.effect.tenantId, database: plan.effect.database,
-          armed_at: armed.armedAt, mature_at: armed.matureAt, expires_at: armed.expiresAt })
-      })
-    } catch (error) { try { deps.log?.(`tenant deletion ${row.id} arm failed`, error) } catch { /* never throw */ } }
+      await recordArm(deps, row, plan, armed)
+    } catch (error) {
+      try { deps.log?.(`tenant deletion ${row.id} arm failed`, error) } catch { /* never throw */ }
+      if (error instanceof Error && error.message === ARM_LIMIT) {
+        await markArmLimit(deps, row)
+        break
+      }
+    }
   }
+}
+
+/** Writes the `tenant_deletion.armed` event of an entry unless the same entry (request and gate time) already has one, and clears the full-gate stuck mark. A first write that failed after the gate wrote the entry is repaired by the next pass, because the gate then answers `already_armed`. */
+async function recordArm(deps: TenantDeletionDeps, row: Row, plan: DeletionPlan, armed: { armedAt: number; matureAt: number; expiresAt: number }): Promise<void> {
+  await transaction(deps.pool, async client => {
+    await lockCustomerDeletion(client, row.customer_id)
+    const recorded = (await client.query(`SELECT 1 FROM audit_events WHERE action='tenant_deletion.armed' AND subject=$1 AND metadata->>'request_id'=$2 AND metadata->>'armed_at'=$3`,
+      [row.customer_id, row.id, String(armed.armedAt)])).rowCount
+    if (!recorded) await audited(client, SYSTEM, 'tenant_deletion.armed', row.customer_id, '', { request_id: row.id, tenant_id: plan.effect.tenantId, database: plan.effect.database,
+      armed_at: armed.armedAt, mature_at: armed.matureAt, expires_at: armed.expiresAt })
+    await client.query('UPDATE tenant_deletion_requests SET stuck_at=NULL,stuck_code=NULL WHERE id=$1 AND stuck_code=$2', [row.id, ARM_LIMIT_STUCK])
+  })
+}
+
+/** A due request the gate has no seat for is stuck as `deletion_arm_limit`: an operator sees why it waits instead of a `deletion_unarmed` that looks like tampering. */
+async function markArmLimit(deps: TenantDeletionDeps, row: Row): Promise<void> {
+  if (row.state !== 'due') return
+  try {
+    await transaction(deps.pool, async client => {
+      await lockCustomerDeletion(client, row.customer_id)
+      const locked = (await client.query('SELECT * FROM tenant_deletion_requests WHERE id=$1 AND state=$2 AND withdrawn_at IS NULL FOR UPDATE', [row.id, 'due'])).rows[0]
+      if (locked) await markStuck(client, locked, 'preflight', ARM_LIMIT)
+    })
+  } catch (error) { try { deps.log?.(`tenant deletion ${row.id} arm limit mark failed`, error) } catch { /* never throw */ } }
 }
 
 /**

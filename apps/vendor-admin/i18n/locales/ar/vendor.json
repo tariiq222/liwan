@@ -1663,6 +1663,7 @@
             "deletion_lease_lost": "فقد المنفّذ حق تنفيذ الحذف",
             "deletion_state_changed": "تغيّرت حالة طلب الحذف أثناء التنفيذ",
             "deletion_unarmed": "الحذف غير مفعّل في بوابة التنفيذ",
+            "deletion_arm_limit": "لا يوجد مكان شاغر في بوابة التنفيذ لتفعيل هذا الحذف، وينتظر حتى ينتهي حذف آخر",
             "deletion_arm_maturing": "الحذف مفعّل في البوابة ولم تنتهِ مهلتها بعد",
             "deletion_binding_mismatch": "سجل البوابة لهذا الحذف يخص طلبًا أو مساحة أخرى",
             "deletion_worker_stopping": "منفّذ الحذف يتوقف",

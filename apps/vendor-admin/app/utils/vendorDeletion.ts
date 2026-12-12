@@ -47,6 +47,7 @@ const DELETION_CODES = [
   'database_missing',
   'database_name_invalid',
   'database_still_present',
+  'deletion_arm_limit',
   'deletion_arm_maturing',
   'deletion_authority_lost',
   'deletion_binding_mismatch',
