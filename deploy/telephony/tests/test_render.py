@@ -1043,6 +1043,18 @@ class CellSchemaAndComposeHardening(unittest.TestCase):
         for config in (compose, local):
             self.assertIn('./sounds:/usr/share/freeswitch/sounds/liwan:ro', config['services']['freeswitch']['volumes'])
 
+    def test_ivr_media_volume_is_shared_without_sharing_agent_state_or_write_access(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, compose = self.render_compose(directory)
+        services = compose['services']
+        target = '/var/lib/pbx-agent/ivr-media'
+        self.assertIn(f'telephony_ivr_media:{target}:ro', services['freeswitch']['volumes'])
+        self.assertIn(f'telephony_ivr_media:{target}', services['pbx-agent']['volumes'])
+        self.assertIn(f'telephony_ivr_media:{target}', services['volumes-init']['volumes'])
+        self.assertFalse(any(mount.startswith('telephony_agent_state:') for mount in services['freeswitch']['volumes']))
+        self.assertIn(target, services['volumes-init']['command'][0])
+        self.assertIn('telephony_ivr_media', compose['volumes'])
+
     def test_local_compose_override_binds_only_loopback_and_never_publishes_esl(self):
         local = yaml.load((PACKAGE / 'compose.local.yml').read_text(encoding='utf-8'), Loader=ComposeLoader)
         self.assertIn('freeswitch', local['services'])

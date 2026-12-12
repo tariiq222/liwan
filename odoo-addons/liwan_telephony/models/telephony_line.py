@@ -16,6 +16,7 @@ import re
 from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 
+from .telephony_ivr import guard_ivr_reference
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_telephony.models.feature_registry import IVR_FEATURE
 
@@ -104,6 +105,15 @@ class LiwanTelephonyLine(models.Model):
             'generate_credentials': bool(generate_credentials),
             'routes': [route for row in self.number_ids if (route := row._liwan_agent_route())],
         }
+
+    def write(self, vals):
+        if vals.get('active') is False or 'company_id' in vals:
+            guard_ivr_reference(self, 'line')
+        return super().write(vals)
+
+    def unlink(self):
+        guard_ivr_reference(self, 'line')
+        return super().unlink()
 
     def _liwan_set_default_outbound(self):
         """Mark this line as the sole default outbound line of its company."""
@@ -218,6 +228,27 @@ class LiwanTelephonyLineNumber(models.Model):
         " AND (queue_id IS NOT NULL) = (destination_type IS NOT DISTINCT FROM 'queue'))",
         'A line number routes to the target its destination type names.',
     )
+
+    def write(self, vals):
+        for row in self:
+            changed_identity = any(key in vals and vals[key] != (row.line_id.id if key == 'line_id' else row.number) for key in ('number', 'line_id'))
+            invalid_route = False
+            if {'destination_type', 'extension_id', 'queue_id'} & set(vals):
+                kind = vals.get('destination_type', row.destination_type)
+                if kind == 'extension':
+                    target = self.env['liwan.telephony.extension'].browse(vals.get('extension_id', row.extension_id.id))
+                elif kind == 'queue':
+                    target = self.env['liwan.telephony.queue'].browse(vals.get('queue_id', row.queue_id.id))
+                else:
+                    target = False
+                invalid_route = not target or not target.active or target.company_id != row.company_id
+            if changed_identity or invalid_route:
+                guard_ivr_reference(row, 'number')
+        return super().write(vals)
+
+    def unlink(self):
+        guard_ivr_reference(self, 'number')
+        return super().unlink()
 
     @api.constrains('extension_id', 'queue_id', 'company_id')
     def _check_destination_company(self):

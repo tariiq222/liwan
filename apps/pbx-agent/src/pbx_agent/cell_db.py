@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from pydantic import ValidationError
 
 from pbx_agent.hours import BusinessHoursRow
+from pbx_agent.ivr import IvrRevisionConflict, IvrRow
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -232,6 +233,21 @@ HOURS_SCHEMA_UPGRADE = (
     "policy JSONB NOT NULL, PRIMARY KEY (tenant_id, company_id))",
 )
 
+IVR_SCHEMA_SQL = (
+    "CREATE TABLE IF NOT EXISTS fs_ivr ("
+    "tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE, "
+    "company_id INTEGER NOT NULL CHECK (company_id > 0), revision BIGINT NOT NULL CHECK (revision > 0), "
+    "policy JSONB NOT NULL, PRIMARY KEY (tenant_id, company_id))"
+)
+UPSERT_IVR_SQL = (
+    "INSERT INTO fs_ivr (tenant_id, company_id, revision, policy) VALUES (%s, %s, %s, %s::jsonb) "
+    "ON CONFLICT (tenant_id, company_id) DO UPDATE SET revision = EXCLUDED.revision, policy = EXCLUDED.policy "
+    "WHERE fs_ivr.revision < EXCLUDED.revision RETURNING tenant_id, company_id, revision, policy"
+)
+SELECT_IVR_SQL = "SELECT tenant_id, company_id, revision, policy FROM fs_ivr WHERE tenant_id = %s AND company_id = %s"
+SELECT_TENANT_IVR_SQL = "SELECT tenant_id, company_id, revision, policy FROM fs_ivr WHERE tenant_id = %s"
+
+
 SELECT_OLD_ROUTE_COLUMN_SQL = (
     "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() "
     "AND table_name = 'fs_inbound_routes' AND column_name = 'target_extension'"
@@ -412,6 +428,12 @@ class CellStore(Protocol):
 
     def sync_tenants(self, tenants: Sequence[TenantConfig]) -> None: ...
 
+    def upsert_ivr(self, ivr: IvrRow) -> tuple[bool, int]: ...
+
+    def get_ivr(self, tenant_id: str, *, company_id: int) -> IvrRow | None: ...
+
+    def list_ivr(self, tenant_id: str) -> tuple[IvrRow, ...]: ...
+
     def upsert_business_hours(self, hours: BusinessHoursRow) -> tuple[bool, int]: ...
 
     def get_business_hours(self, tenant_id: str, *, company_id: int) -> BusinessHoursRow | None: ...
@@ -552,6 +574,7 @@ class _TenantSnapshot:
     extensions: dict[str, bool] = field(default_factory=dict)
     extension_companies: dict[str, int] = field(default_factory=dict)
     business_hours: dict[int, BusinessHoursRow] = field(default_factory=dict)
+    ivr: dict[int, IvrRow] = field(default_factory=dict)
     sessions: dict[str, ExtensionSessionRow] = field(default_factory=dict)
     lines: dict[int, LineRow] = field(default_factory=dict)
     inbound_routes: dict[str, tuple[int, str, str]] = field(default_factory=dict)
@@ -664,7 +687,7 @@ class PostgresCellStore:
         return True
 
     def check_schema(self) -> None:
-        """Validate the queue-era layout, then apply the repeatable business-hours upgrade."""
+        """Validate the queue-era layout, then apply repeatable hours and IVR upgrades."""
         if self._run(lambda conn: conn.execute(SELECT_OLD_ROUTE_COLUMN_SQL).fetchone(), write=False) is not None:
             raise CellSchemaError(
                 "cell-db has the old schema (column fs_inbound_routes.target_extension): recreate the cell-db volume "
@@ -672,10 +695,60 @@ class PostgresCellStore:
             )
 
         def upgrade(conn: Any) -> None:
-            for statement in HOURS_SCHEMA_UPGRADE:
+            for statement in (*HOURS_SCHEMA_UPGRADE, IVR_SCHEMA_SQL):
                 conn.execute(statement)
 
         self._run(upgrade, write=True)
+
+    def upsert_ivr(self, ivr: IvrRow) -> tuple[bool, int]:
+        def write(conn: Any):
+            row = conn.execute(UPSERT_IVR_SQL, (ivr.tenant_id, ivr.company_id, ivr.revision,
+                               ivr.model_dump_json(exclude={"tenant_id", "company_id", "revision"}))).fetchone()
+            if row is not None:
+                return _ivr_from_row(row), True
+            stored = conn.execute(SELECT_IVR_SQL, (ivr.tenant_id, ivr.company_id)).fetchone()
+            if stored is None:
+                raise CellStoreError("cell database operation failed")
+            current = _ivr_from_row(stored)
+            if current.revision == ivr.revision and current != ivr:
+                raise IvrRevisionConflict("activation revision has different content")
+            return current, False
+        saved, applied = self._run(write, write=True)
+        with self._cache_lock:
+            snapshots = self._tenant_cache(saved.tenant_id).ivr
+            current = snapshots.get(saved.company_id)
+            if current is None or saved.revision >= current.revision:
+                snapshots[saved.company_id] = saved
+        return applied, saved.revision
+
+    def get_ivr(self, tenant_id: str, *, company_id: int) -> IvrRow | None:
+        try:
+            row = self._run(lambda conn: conn.execute(SELECT_IVR_SQL, (tenant_id, company_id)).fetchone(), write=False)
+        except CellStoreError:
+            with self._cache_lock:
+                cached = self._cache.get(tenant_id)
+                return None if cached is None else cached.ivr.get(company_id)
+        try:
+            snapshot = None if row is None else _ivr_from_row(row)
+        except (ValidationError, TypeError, ValueError):
+            log.warning("invalid IVR snapshot for tenant %s company %s", tenant_id, company_id)
+            with self._cache_lock:
+                cached = self._cache.get(tenant_id)
+                return None if cached is None else cached.ivr.get(company_id)
+        with self._cache_lock:
+            snapshots = self._tenant_cache(tenant_id).ivr
+            current = snapshots.get(company_id)
+            if snapshot is None:
+                snapshots.pop(company_id, None)
+            elif current is None or snapshot.revision >= current.revision:
+                snapshots[company_id] = snapshot
+            else:
+                snapshot = current
+        return snapshot
+
+    def list_ivr(self, tenant_id: str) -> tuple[IvrRow, ...]:
+        rows = self._run(lambda conn: conn.execute(SELECT_TENANT_IVR_SQL, (tenant_id,)).fetchall(), write=False)
+        return tuple(_ivr_from_row(row) for row in rows)
 
     def upsert_business_hours(self, hours: BusinessHoursRow) -> tuple[bool, int]:
         """Store ``hours`` when its revision is greater; answer ``(applied, revision now stored)``."""
@@ -1354,6 +1427,7 @@ class PostgresCellStore:
             line_ids = tuple(int(r[0]) for r in line_rows)
             deleted = 0
             for sql in (
+                "DELETE FROM fs_ivr WHERE tenant_id = %s",
                 DELETE_TENANT_INBOUND_ROUTES_SQL,
                 DELETE_TENANT_LINES_SQL,
                 DELETE_TENANT_SESSIONS_SQL,
@@ -1379,6 +1453,10 @@ class PostgresCellStore:
         with self._cache_lock:
             self._cache.pop(tenant_id, None)
         return result
+
+
+def _ivr_from_row(row: Any) -> IvrRow:
+    return IvrRow.model_validate({**row[3], "tenant_id": row[0], "company_id": row[1], "revision": row[2]})
 
 
 def _hours_from_row(row: Any) -> BusinessHoursRow:

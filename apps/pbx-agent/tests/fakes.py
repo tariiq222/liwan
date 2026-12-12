@@ -114,6 +114,7 @@ class FakeCellStore:
         self.calls: list[tuple[str, dict[str, object]]] = []
         self.tenants: dict[str, dict[str, str]] = {}
         self.business_hours: dict[tuple[str, int], BusinessHoursRow] = {}
+        self.ivr = {}
         self.extension_companies: dict[tuple[str, str], int] = {}
         self.extensions: dict[tuple[str, str], bool] = {}
         self.sessions: dict[tuple[str, str], ExtensionSessionRow] = {}
@@ -130,6 +131,25 @@ class FakeCellStore:
     def _check_failure(self, op: str) -> None:
         if op in self.fail_on:
             raise CellStoreError("cell database operation failed")
+
+    def upsert_ivr(self, ivr):
+        self._check_failure("upsert_ivr")
+        current = self.ivr.get((ivr.tenant_id, ivr.company_id))
+        if current is not None and current.revision >= ivr.revision:
+            if current.revision == ivr.revision and current != ivr:
+                from pbx_agent.ivr import IvrRevisionConflict
+                raise IvrRevisionConflict("activation revision has different content")
+            return False, current.revision
+        self.ivr[(ivr.tenant_id, ivr.company_id)] = ivr
+        return True, ivr.revision
+
+    def get_ivr(self, tenant_id, *, company_id):
+        self._check_failure("get_ivr")
+        return self.ivr.get((tenant_id, company_id))
+
+    def list_ivr(self, tenant_id):
+        self._check_failure("list_ivr")
+        return tuple(row for (tid, _), row in self.ivr.items() if tid == tenant_id)
 
     def reachable(self) -> bool:
         return self.is_reachable
@@ -362,7 +382,7 @@ class FakeCellStore:
         deleted = 0
         for mapping in (
             self.inbound_routes, self.lines, self.sessions, self.extensions, self.queues,
-            self.agent_statuses, self.business_hours, self.extension_companies,
+            self.agent_statuses, self.business_hours, self.extension_companies, self.ivr,
         ):
             keys = [k for k in mapping if k[0] == tenant_id]
             for k in keys:

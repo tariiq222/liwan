@@ -91,5 +91,35 @@
             <field name="model_id" ref="model_liwan_telephony_hours_exception_window"/>
             <field name="domain_force">[('company_id', '=', company_id)]</field>
         </record>
+        <record id="liwan_telephony_prompt_company_rule" model="ir.rule">
+            <field name="name">liwan.telephony.prompt: current company</field>
+            <field name="model_id" ref="model_liwan_telephony_prompt"/>
+            <field name="domain_force">[('company_id', '=', company_id)]</field>
+        </record>
+        <record id="liwan_telephony_ivr_company_rule" model="ir.rule">
+            <field name="name">liwan.telephony.ivr: current company</field>
+            <field name="model_id" ref="model_liwan_telephony_ivr"/>
+            <field name="domain_force">[('company_id', '=', company_id)]</field>
+        </record>
+        <record id="liwan_telephony_ivr_snapshot_company_rule" model="ir.rule">
+            <field name="name">liwan.telephony.ivr.snapshot: current company</field>
+            <field name="model_id" ref="model_liwan_telephony_ivr_snapshot"/>
+            <field name="domain_force">[('company_id', '=', company_id)]</field>
+        </record>
+        <record id="liwan_telephony_ivr_menu_company_rule" model="ir.rule">
+            <field name="name">liwan.telephony.ivr.menu: current company</field>
+            <field name="model_id" ref="model_liwan_telephony_ivr_menu"/>
+            <field name="domain_force">[('company_id', '=', company_id)]</field>
+        </record>
+        <record id="liwan_telephony_ivr_option_company_rule" model="ir.rule">
+            <field name="name">liwan.telephony.ivr.option: current company</field>
+            <field name="model_id" ref="model_liwan_telephony_ivr_option"/>
+            <field name="domain_force">[('company_id', '=', company_id)]</field>
+        </record>
+        <record id="liwan_telephony_ivr_binding_company_rule" model="ir.rule">
+            <field name="name">liwan.telephony.ivr.binding: current company</field>
+            <field name="model_id" ref="model_liwan_telephony_ivr_binding"/>
+            <field name="domain_force">[('company_id', '=', company_id)]</field>
+        </record>
     </data>
 </odoo>

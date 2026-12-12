@@ -25,6 +25,7 @@ const manifest: AppManifest = {
   landing: [{ path: '/calls', capability: 'telephony.use' }],
   isNavActive: (path, target) => (target === '/calls' && path === '/calls/agents' ? false : undefined),
   routeCapabilities: [
+    { pattern: /^\/settings\/apps\/telephony\/ivr$/, capability: 'telephony.manage', feature: 'telephony.ivr' },
     { pattern: /^\/calls\/agents$/, capability: 'telephony.supervise', feature: QUEUES_FEATURE },
     { pattern: /^\/calls(?:\/|$)/, capability: 'telephony.use' },
     { pattern: /^\/settings\/apps\/telephony\/lines\/(?:new|[^/]+\/edit)$/, capability: 'telephony.manage' },
@@ -43,6 +44,7 @@ const manifest: AppManifest = {
       { id: 'lines', labelKey: 'telephony.settings.lines', icon: 'i-lucide-cable', capability: 'telephony.manage' },
       { id: 'extensions', labelKey: 'telephony.settings.extensions', icon: 'i-lucide-headset', capability: 'telephony.manage' },
       { id: 'businessHours', labelKey: 'telephony.hours.title', icon: 'i-lucide-calendar-clock', capability: 'telephony.manage', feature: 'telephony.ivr' },
+      { id: 'ivr', labelKey: 'telephony.ivr.title', icon: 'i-lucide-workflow', capability: 'telephony.manage', feature: 'telephony.ivr' },
       { id: 'recording', labelKey: 'telephony.settings.recording', icon: 'i-lucide-mic', capability: 'telephony.manage' },
       { id: 'queues', labelKey: 'telephony.settings.queues', icon: 'i-lucide-users', capability: 'telephony.manage', feature: QUEUES_FEATURE },
       { id: 'queueSettings', labelKey: 'telephony.settings.queueSettings', icon: 'i-lucide-sliders-horizontal', capability: 'telephony.manage', feature: QUEUES_FEATURE },

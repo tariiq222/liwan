@@ -10,6 +10,7 @@ from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 
 from .telephony_extension import EXTENSION_NUMBER, refuse_emergency_numbers
+from .telephony_ivr import guard_ivr_reference
 from .telephony_line import DID_DESTINATION_TYPES, E164
 from odoo.addons.liwan_api.controllers.common import ApiError
 
@@ -158,11 +159,17 @@ class LiwanTelephonyQueue(models.Model):
             )
 
     def write(self, vals):
+        if vals.get('active') is False or 'company_id' in vals:
+            guard_ivr_reference(self, 'queue')
         if vals.get('active') is False and self.env['liwan.telephony.business.hours'].search_count([
             ('closed_queue_id', 'in', self.ids),
         ]):
             raise ApiError(422, 'invalid', self.env._('Business hours route to this queue. Change the closed destination first.'))
         return super().write(vals)
+
+    def unlink(self):
+        guard_ivr_reference(self, 'queue')
+        return super().unlink()
 
     def _liwan_agent_payload(self):
         """The ``PUT /queues/<id>`` payload sent to ``pbx-agent`` for this queue; an archived member is left out."""

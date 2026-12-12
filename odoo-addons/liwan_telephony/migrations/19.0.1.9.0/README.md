@@ -1,0 +1,1 @@
+Adds company-owned immutable normalized audio and typed IVR draft/publication snapshots, menus, digit options and DID bindings. Existing DIDs have no IVR binding and retain direct routing. New tables and ACL/rules need no data backfill.

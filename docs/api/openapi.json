@@ -121317,6 +121317,1260 @@
         "maximum": 9007199254740991,
         "type": "integer"
       },
+      "TelephonyIvrActivateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "type": "object"
+      },
+      "TelephonyIvrBindingSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "lineId": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "menuKey": {
+            "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+            "type": "string"
+          },
+          "number": {
+            "pattern": "^\\+[1-9]\\d{6,14}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lineId",
+          "number",
+          "menuKey"
+        ],
+        "type": "object"
+      },
+      "TelephonyIvrConfigSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "bindings": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "lineId": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "menuKey": {
+                  "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+                  "type": "string"
+                },
+                "number": {
+                  "pattern": "^\\+[1-9]\\d{6,14}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "lineId",
+                "number",
+                "menuKey"
+              ],
+              "type": "object"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          },
+          "closedPromptId": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "menus": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "attempts": {
+                  "maximum": 3,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "fallback": {
+                  "anyOf": [
+                    {
+                      "oneOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "queueId": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "type": {
+                              "const": "queue",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "queueId"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "extensionId": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "type": {
+                              "const": "extension",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "extensionId"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "type": {
+                          "const": "hangup",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "key": {
+                  "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+                  "type": "string"
+                },
+                "name": {
+                  "maxLength": 80,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "options": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "destination": {
+                        "oneOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "queueId": {
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991,
+                                "type": "integer"
+                              },
+                              "type": {
+                                "const": "queue",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "queueId"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "extensionId": {
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991,
+                                "type": "integer"
+                              },
+                              "type": {
+                                "const": "extension",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "extensionId"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "digit": {
+                        "pattern": "^[0-9]$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "digit",
+                      "destination"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 10,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "promptId": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "timeoutSeconds": {
+                  "maximum": 30,
+                  "minimum": 2,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "key",
+                "name",
+                "promptId",
+                "timeoutSeconds",
+                "attempts",
+                "options",
+                "fallback"
+              ],
+              "type": "object"
+            },
+            "maxItems": 32,
+            "type": "array"
+          }
+        },
+        "required": [
+          "menus",
+          "bindings",
+          "closedPromptId"
+        ],
+        "type": "object"
+      },
+      "TelephonyIvrDestinationSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "queueId": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "type": {
+                "const": "queue",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "queueId"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "extensionId": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "type": {
+                "const": "extension",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "extensionId"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "TelephonyIvrFallbackSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "queueId": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "type": {
+                    "const": "queue",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "queueId"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "extensionId": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "type": {
+                    "const": "extension",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "extensionId"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "hangup",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "TelephonyIvrMenuSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "attempts": {
+            "maximum": 3,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "fallback": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "queueId": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "type": {
+                        "const": "queue",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "queueId"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "extensionId": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "type": {
+                        "const": "extension",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "extensionId"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "type": {
+                    "const": "hangup",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "key": {
+            "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "destination": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "queueId": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "type": {
+                          "const": "queue",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "queueId"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "extensionId": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "type": {
+                          "const": "extension",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "extensionId"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "digit": {
+                  "pattern": "^[0-9]$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "digit",
+                "destination"
+              ],
+              "type": "object"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "type": "array"
+          },
+          "promptId": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "timeoutSeconds": {
+            "maximum": 30,
+            "minimum": 2,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "promptId",
+          "timeoutSeconds",
+          "attempts",
+          "options",
+          "fallback"
+        ],
+        "type": "object"
+      },
+      "TelephonyIvrOptionSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "destination": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "queueId": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "type": {
+                    "const": "queue",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "queueId"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "extensionId": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "type": {
+                    "const": "extension",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "extensionId"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "digit": {
+            "pattern": "^[0-9]$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "digit",
+          "destination"
+        ],
+        "type": "object"
+      },
+      "TelephonyIvrSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "additionalProperties": false,
+            "properties": {
+              "bindings": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "lineId": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "menuKey": {
+                      "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+                      "type": "string"
+                    },
+                    "number": {
+                      "pattern": "^\\+[1-9]\\d{6,14}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "lineId",
+                    "number",
+                    "menuKey"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 1000,
+                "type": "array"
+              },
+              "closedPromptId": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "menus": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "attempts": {
+                      "maximum": 3,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "fallback": {
+                      "anyOf": [
+                        {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "queueId": {
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991,
+                                  "type": "integer"
+                                },
+                                "type": {
+                                  "const": "queue",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "queueId"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "extensionId": {
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991,
+                                  "type": "integer"
+                                },
+                                "type": {
+                                  "const": "extension",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "extensionId"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "type": {
+                              "const": "hangup",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "key": {
+                      "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+                      "type": "string"
+                    },
+                    "name": {
+                      "maxLength": 80,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "options": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "destination": {
+                            "oneOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "queueId": {
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  "type": {
+                                    "const": "queue",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "queueId"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "extensionId": {
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  "type": {
+                                    "const": "extension",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "extensionId"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          "digit": {
+                            "pattern": "^[0-9]$",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "digit",
+                          "destination"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 10,
+                      "minItems": 1,
+                      "type": "array"
+                    },
+                    "promptId": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "timeoutSeconds": {
+                      "maximum": 30,
+                      "minimum": 2,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "name",
+                    "promptId",
+                    "timeoutSeconds",
+                    "attempts",
+                    "options",
+                    "fallback"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 32,
+                "type": "array"
+              }
+            },
+            "required": [
+              "menus",
+              "bindings",
+              "closedPromptId"
+            ],
+            "type": "object"
+          },
+          "draft": {
+            "additionalProperties": false,
+            "properties": {
+              "bindings": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "lineId": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "menuKey": {
+                      "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+                      "type": "string"
+                    },
+                    "number": {
+                      "pattern": "^\\+[1-9]\\d{6,14}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "lineId",
+                    "number",
+                    "menuKey"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 1000,
+                "type": "array"
+              },
+              "closedPromptId": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "menus": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "attempts": {
+                      "maximum": 3,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "fallback": {
+                      "anyOf": [
+                        {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "queueId": {
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991,
+                                  "type": "integer"
+                                },
+                                "type": {
+                                  "const": "queue",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "queueId"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "extensionId": {
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991,
+                                  "type": "integer"
+                                },
+                                "type": {
+                                  "const": "extension",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "extensionId"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "type": {
+                              "const": "hangup",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "key": {
+                      "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+                      "type": "string"
+                    },
+                    "name": {
+                      "maxLength": 80,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "options": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "destination": {
+                            "oneOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "queueId": {
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  "type": {
+                                    "const": "queue",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "queueId"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "extensionId": {
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  "type": {
+                                    "const": "extension",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "extensionId"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          "digit": {
+                            "pattern": "^[0-9]$",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "digit",
+                          "destination"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 10,
+                      "minItems": 1,
+                      "type": "array"
+                    },
+                    "promptId": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "timeoutSeconds": {
+                      "maximum": 30,
+                      "minimum": 2,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "name",
+                    "promptId",
+                    "timeoutSeconds",
+                    "attempts",
+                    "options",
+                    "fallback"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 32,
+                "type": "array"
+              }
+            },
+            "required": [
+              "menus",
+              "bindings",
+              "closedPromptId"
+            ],
+            "type": "object"
+          },
+          "pending": {
+            "type": "boolean"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "draft",
+          "active",
+          "pending"
+        ],
+        "type": "object"
+      },
+      "TelephonyIvrWriteSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "draft": {
+            "additionalProperties": false,
+            "properties": {
+              "bindings": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "lineId": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "menuKey": {
+                      "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+                      "type": "string"
+                    },
+                    "number": {
+                      "pattern": "^\\+[1-9]\\d{6,14}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "lineId",
+                    "number",
+                    "menuKey"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 1000,
+                "type": "array"
+              },
+              "closedPromptId": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "menus": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "attempts": {
+                      "maximum": 3,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "fallback": {
+                      "anyOf": [
+                        {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "queueId": {
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991,
+                                  "type": "integer"
+                                },
+                                "type": {
+                                  "const": "queue",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "queueId"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "extensionId": {
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991,
+                                  "type": "integer"
+                                },
+                                "type": {
+                                  "const": "extension",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "extensionId"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "type": {
+                              "const": "hangup",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "key": {
+                      "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+                      "type": "string"
+                    },
+                    "name": {
+                      "maxLength": 80,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "options": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "destination": {
+                            "oneOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "queueId": {
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  "type": {
+                                    "const": "queue",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "queueId"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "extensionId": {
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  "type": {
+                                    "const": "extension",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "extensionId"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          "digit": {
+                            "pattern": "^[0-9]$",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "digit",
+                          "destination"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 10,
+                      "minItems": 1,
+                      "type": "array"
+                    },
+                    "promptId": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "timeoutSeconds": {
+                      "maximum": 30,
+                      "minimum": 2,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "name",
+                    "promptId",
+                    "timeoutSeconds",
+                    "attempts",
+                    "options",
+                    "fallback"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 32,
+                "type": "array"
+              }
+            },
+            "required": [
+              "menus",
+              "bindings",
+              "closedPromptId"
+            ],
+            "type": "object"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "draft"
+        ],
+        "type": "object"
+      },
       "TelephonyLineAuthMethodSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
@@ -122962,6 +124216,140 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "pattern": "^\\+[1-9]\\d{6,14}$",
         "type": "string"
+      },
+      "TelephonyPromptDeleteSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "deleted": {
+            "const": true,
+            "type": "boolean"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted",
+          "id"
+        ],
+        "type": "object"
+      },
+      "TelephonyPromptListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "durationMs": {
+                  "maximum": 120000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "maxLength": 80,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "durationMs"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "TelephonyPromptPreviewSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "contentBase64": {
+            "minLength": 4,
+            "type": "string"
+          }
+        },
+        "required": [
+          "contentBase64"
+        ],
+        "type": "object"
+      },
+      "TelephonyPromptSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "durationMs": {
+            "maximum": 120000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "durationMs"
+        ],
+        "type": "object"
+      },
+      "TelephonyPromptUploadSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "contentBase64": {
+            "maxLength": 6990508,
+            "minLength": 4,
+            "type": "string"
+          },
+          "filename": {
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "\\.(wav|mp3)$",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "filename",
+          "contentBase64"
+        ],
+        "type": "object"
       },
       "TelephonyQueueDeleteSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -177959,6 +179347,127 @@
         }
       }
     },
+    "/api/v1/telephony/ivr": {
+      "get": {
+        "operationId": "liwan_telephony.TelephonyIvrController.get_ivr.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_ivr",
+        "tags": [
+          "liwan_telephony"
+        ],
+        "x-liwan": {
+          "addon": "liwan_telephony",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "telephony",
+          "controller": "TelephonyIvrController",
+          "feature_keys": [
+            "telephony.enabled",
+            "telephony.ivr"
+          ],
+          "feature_operation": "read",
+          "handler": "get_ivr",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "put": {
+        "operationId": "liwan_telephony.TelephonyIvrController.save_ivr.put",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "save_ivr",
+        "tags": [
+          "liwan_telephony"
+        ],
+        "x-liwan": {
+          "addon": "liwan_telephony",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "telephony",
+          "controller": "TelephonyIvrController",
+          "feature_keys": [
+            "telephony.enabled",
+            "telephony.ivr"
+          ],
+          "feature_operation": "write",
+          "handler": "save_ivr",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/telephony/ivr/activate": {
+      "post": {
+        "operationId": "liwan_telephony.TelephonyIvrController.activate_ivr.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "activate_ivr",
+        "tags": [
+          "liwan_telephony"
+        ],
+        "x-liwan": {
+          "addon": "liwan_telephony",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "telephony",
+          "controller": "TelephonyIvrController",
+          "feature_keys": [
+            "telephony.enabled",
+            "telephony.ivr"
+          ],
+          "feature_operation": "write",
+          "handler": "activate_ivr",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/telephony/lines": {
       "get": {
         "operationId": "liwan_telephony.TelephonyLinesController.list_lines.get",
@@ -178373,6 +179882,194 @@
           ],
           "feature_operation": "read",
           "handler": "lookup",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/telephony/prompts": {
+      "get": {
+        "operationId": "liwan_telephony.TelephonyIvrController.list_prompts.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_prompts",
+        "tags": [
+          "liwan_telephony"
+        ],
+        "x-liwan": {
+          "addon": "liwan_telephony",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "telephony",
+          "controller": "TelephonyIvrController",
+          "feature_keys": [
+            "telephony.enabled",
+            "telephony.ivr"
+          ],
+          "feature_operation": "read",
+          "handler": "list_prompts",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_telephony.TelephonyIvrController.upload_prompt.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "upload_prompt",
+        "tags": [
+          "liwan_telephony"
+        ],
+        "x-liwan": {
+          "addon": "liwan_telephony",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "telephony",
+          "controller": "TelephonyIvrController",
+          "feature_keys": [
+            "telephony.enabled",
+            "telephony.ivr"
+          ],
+          "feature_operation": "write",
+          "handler": "upload_prompt",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/telephony/prompts/{prompt_id}": {
+      "delete": {
+        "operationId": "liwan_telephony.TelephonyIvrController.delete_prompt.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "prompt_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "delete_prompt",
+        "tags": [
+          "liwan_telephony"
+        ],
+        "x-liwan": {
+          "addon": "liwan_telephony",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "telephony",
+          "controller": "TelephonyIvrController",
+          "feature_keys": [
+            "telephony.enabled",
+            "telephony.ivr"
+          ],
+          "feature_operation": "write",
+          "handler": "delete_prompt",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/telephony/prompts/{prompt_id}/preview": {
+      "get": {
+        "operationId": "liwan_telephony.TelephonyIvrController.preview_prompt.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "prompt_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "preview_prompt",
+        "tags": [
+          "liwan_telephony"
+        ],
+        "x-liwan": {
+          "addon": "liwan_telephony",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "telephony",
+          "controller": "TelephonyIvrController",
+          "feature_keys": [
+            "telephony.enabled",
+            "telephony.ivr"
+          ],
+          "feature_operation": "read",
+          "handler": "preview_prompt",
           "readonly": true,
           "route_type": "json2"
         }

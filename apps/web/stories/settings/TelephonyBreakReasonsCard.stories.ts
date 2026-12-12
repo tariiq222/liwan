@@ -5,7 +5,7 @@ import { telephonyHandlers } from './telephonyHandlers'
 
 const meta = {
   title: 'Settings/TelephonyBreakReasonsCard', component: TelephonyBreakReasonsCard,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/apps/telephony.vue:42', 'قائمة أسباب الاستراحة.') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/apps/telephony.vue:43', 'قائمة أسباب الاستراحة.') },
   args: { id: 'breakReasons', canEdit: true },
   render: args => ({ components: { TelephonyBreakReasonsCard }, setup: () => ({ args }), template: '<div class="max-w-4xl"><TelephonyBreakReasonsCard v-bind="args" /></div>' }),
 } satisfies Meta<typeof TelephonyBreakReasonsCard>

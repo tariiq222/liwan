@@ -30,6 +30,7 @@ It holds no Odoo code, imports nothing from Odoo, never opens an Odoo database, 
 | `/recordings/sweep` | POST | private (Odoo) | Deletes up to 500 local recordings in THAT tenant's directory last written before `older_than` (refuses cutoffs younger than one day with `422`), skipping live calls and recordings still queued/in-flight for OCI upload, and answers `{"deleted": [...], "failed": [...]}` |
 | `/recordings/usage` | GET | private (Odoo) | Answers `{"bytes": n, "files": n}` for THAT tenant's local recordings directory (regular `<call_id>.wav` files only; unreadable directory errors instead of answering zero) |
 | `/lines/info` | GET | private (Odoo) | Returns the tenant's `sip_host`, `sip_port`, and `static_address` |
+| `/routing/ivr/{company_id}` | PUT | private (Odoo) | Validates a full company IVR snapshot, stages normalized prompts, and atomically advances its revision; identical retries report the stored revision, conflicting equal revisions return 409 |
 | `/routing/hours/{company_id}` | PUT | private (Odoo) | Stores a validated IANA-zone weekly schedule, local-date overrides and same-company closed destination; signed database identity and monotonic revision are enforced; answers `{applied, revision, company_id}` |
 | `/lines/{line_id}` | PUT | private (Odoo) | Upserts the tenant's line, inbound DID routes (`{did, target_type: extension\|queue, target}`), and default outbound flag in `cell-db`, and reloads its external gateway only when the trunk changed, a reload is pending or FreeSWITCH lost the gateway; stops waiting for FreeSWITCH 3 s after the request arrived |
 | `/lines/{line_id}` | DELETE | private (Odoo) | Removes the tenant's line and routes from `cell-db` and kills its Sofia gateway |
@@ -39,6 +40,30 @@ It holds no Odoo code, imports nothing from Odoo, never opens an Odoo database, 
 | `/queues/config` | PUT | private (Odoo) | Writes the tenant's agent ring time, wrap-up time and missed-call limit and applies them to its agents |
 | `/agents/{extension}/status` | PUT | private (Odoo) | Stores the status (`available`/`break`/`offline`) requested for an agent of the tenant and applies it |
 | `/agents/state` | GET | private (Odoo) | Answers `{"agents": [{"extension", "device_registered", "engine_state"}]}` for the tenant's active extensions, queue members and agents with a status; `engine_state` is the `mod_callcenter` agent state, or `null` for an extension that is no agent; `502` when FreeSWITCH or `cell-db` is unreachable |
+
+## Local IVR
+
+The signed IVR endpoint accepts at most 16 MiB raw JSON and eight referenced prompts. WAV media must already be
+mono 8 kHz, 16-bit PCM and at most 120 seconds; Odoo owns upload normalization. Each menu accepts one digit,
+2–30 seconds of input waiting, and 1–3 total attempts. All bound DIDs and extension/queue destinations must be
+active in the same tenant and company. A bound DID retains its direct route so withdrawing the menu restores it.
+
+Hours are selected after authenticating either ingress mode. An open-hours menu overrides the direct route;
+a closed-hours prompt precedes the existing closed destination. FreeSWITCH runs `play_and_get_digits` locally,
+then a signed tenant/call-UUID-bound continuation selects the destination. A call keeps its signed menu while a
+new activation is published. Missing media follows the menu fallback. A separate scheduler group bounds time in
+the menu even if inbound RTP stops; only that group is canceled when the caller leaves the menu.
+
+Prompt files live under `<queue_path.parent>/ivr-media/<tenant>/<sha256>.wav`. The dedicated Compose volume is
+writable by the agent and read-only in FreeSWITCH; it exposes no agent queue or credentials. `cell-db` stores only
+prompt id, digest filename and duration metadata. A 60-second worker retains current media and collects retired
+or failed-publication media after a one-hour grace. Tenant purge removes its media and snapshot. Publication,
+sweeping and deletion share a tenant lock, and lifecycle tombstones prevent a racing publication from recreating data.
+
+Automatic prompt answer is marked `liwan_auto_answered`; it is not a human answer. Extension recording starts
+on the destination leg's answer, with early media ignored. The caller's bridge event/CDR bridge timestamp supplies
+the human answer time. Queue entry starts queue waiting, and its agent answer continues to use the call-center
+answer event. Destination legs do not create duplicate calls or include IVR prompts in recordings.
 
 ## Call queues
 
