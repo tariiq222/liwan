@@ -226,6 +226,7 @@ class QueueSyncRequest(BaseModel):
     max_waiting_callers: StrictInt = Field(ge=0, le=500)
     hold_music: Literal["default", "ringback", "silence"]
     position_announcement: StrictBool
+    wait_time_announcement: StrictBool = False
     position_announcement_seconds: StrictInt = Field(ge=15, le=300)
     recording: Literal["policy", "never"]
     no_answer: QueueNoAnswer
@@ -893,6 +894,7 @@ def register_odoo_routes(
             max_waiting_callers=body.max_waiting_callers,
             hold_music=body.hold_music,
             position_announcement=body.position_announcement,
+            wait_time_announcement=body.wait_time_announcement,
             position_announcement_seconds=body.position_announcement_seconds,
             recording=body.recording,
             no_answer_type=body.no_answer.type,

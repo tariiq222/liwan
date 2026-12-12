@@ -62,7 +62,10 @@ QUEUE_RANGES = {
     'maxWaitingCallers': ('max_waiting_callers', MAX_WAITING_CALLERS_RANGE),
     'positionAnnouncementSeconds': ('position_announcement_seconds', POSITION_ANNOUNCEMENT_SECONDS_RANGE),
 }
-QUEUE_FLAGS = {'callbackEnabled': 'callback_enabled', 'active': 'active', 'positionAnnouncement': 'position_announcement'}
+QUEUE_FLAGS = {
+    'callbackEnabled': 'callback_enabled', 'active': 'active',
+    'positionAnnouncement': 'position_announcement', 'waitTimeAnnouncement': 'wait_time_announcement',
+}
 QUEUE_KEYS = frozenset({'name', 'number', 'members', 'noAnswerDestination', 'callbackPromptId', *QUEUE_CHOICES, *QUEUE_RANGES, *QUEUE_FLAGS})
 MEMBER_KEYS = frozenset({'extensionId', 'position'})
 # The largest value the position column holds.

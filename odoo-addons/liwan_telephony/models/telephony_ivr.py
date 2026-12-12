@@ -70,6 +70,12 @@ def parse_destination(env, value, *, fallback=False):
     if kind == 'hangup' and fallback:
         strict_keys(env, value, {'type'})
         return {'destination_type': 'hangup'}
+    if kind == 'menu' and not fallback:
+        strict_keys(env, value, {'type', 'menuKey'})
+        key = value['menuKey']
+        if not isinstance(key, str) or not KEY_PATTERN.fullmatch(key):
+            invalid(env._('Menu destinations must reference a menu in this configuration.'))
+        return {'destination_type': 'menu', 'target_menu_key': key}
     if kind not in ('queue', 'extension'):
         invalid(env._('Choose an internal queue or extension destination.'))
     target_key = 'queueId' if kind == 'queue' else 'extensionId'
@@ -78,6 +84,33 @@ def parse_destination(env, value, *, fallback=False):
     if kind == 'queue' and not env['liwan.entitlement.service']._liwan_feature_included('telephony.queues'):
         invalid(env._('The selected queue requires the queues feature.'))
     return {'destination_type': kind, f'{kind}_id': target.id}
+
+
+def validate_menu_graph(env, menus):
+    by_key = {menu['key']: menu for menu in menus}
+    visiting, depths = set(), {}
+
+    def depth(key):
+        if key in visiting:
+            invalid(env._('Menu destinations must not contain cycles.'))
+        if key not in by_key:
+            invalid(env._('Menu destinations must reference a menu in this configuration.'))
+        if key in depths:
+            return depths[key]
+        visiting.add(key)
+        longest = 1
+        for option in by_key[key]['options']:
+            destination = option['destination']
+            if destination['type'] == 'menu':
+                longest = max(longest, 1 + depth(destination['menuKey']))
+        visiting.remove(key)
+        if longest > 5:
+            invalid(env._('Menu paths may contain at most five menus, including the first menu.'))
+        depths[key] = longest
+        return longest
+
+    for menu in menus:
+        depth(menu['key'])
 
 
 def parse_config(env, value):
@@ -113,6 +146,7 @@ def parse_config(env, value):
             'key': key, 'name': name.strip(), 'prompt_id': prompt.id, 'timeout_seconds': menu['timeoutSeconds'],
             'attempts': menu['attempts'], 'option_ids': option_values, **parse_destination(env, menu['fallback'], fallback=True),
         }))
+    validate_menu_graph(env, menus)
     closed = value['closedPromptId']
     if closed is not None:
         closed = owned(env, 'liwan.telephony.prompt', closed).id
@@ -137,6 +171,8 @@ def parse_config(env, value):
 
 
 def cell_destination(row):
+    if row.destination_type == 'menu':
+        return {'type': 'menu', 'target': row.target_menu_id.key}
     return {'type': row.destination_type, 'target': row.extension_id.number if row.destination_type == 'extension' else str(row.queue_id.id) if row.destination_type == 'queue' else None}
 
 
@@ -261,9 +297,26 @@ class LiwanOSTelephonyIvr(models.Model):
             raise ApiError(409, 'conflict', self.env._('The IVR changed. Reload it before saving.'), field='revision')
 
     def _liwan_snapshot(self, config, *, values=None):
-        return self.env['liwan.telephony.ivr.snapshot'].with_context(_liwan_ivr_mutation=_IVR_TOKEN).create({
-            'ivr_id': self.id, 'company_id': self.company_id.id, **(parse_config(self.env, config) if values is None else values),
+        values = parse_config(self.env, config) if values is None else values
+        menu_values, options = [], {}
+        for command in values['menu_ids']:
+            menu = dict(command[2])
+            options[menu['key']] = menu.pop('option_ids')
+            menu_values.append(Command.create(menu))
+        snapshot = self.env['liwan.telephony.ivr.snapshot'].with_context(_liwan_ivr_mutation=_IVR_TOKEN).create({
+            'ivr_id': self.id, 'company_id': self.company_id.id, **values, 'menu_ids': menu_values,
         })
+        # All menus exist before resolving forward references inside this immutable snapshot.
+        menus = {menu.key: menu for menu in snapshot.menu_ids}
+        option_values = []
+        for key, commands in options.items():
+            for command in commands:
+                option = dict(command[2])
+                if option['destination_type'] == 'menu':
+                    option['target_menu_id'] = menus[option.pop('target_menu_key')].id
+                option_values.append({'menu_id': menus[key].id, **option})
+        self.env['liwan.telephony.ivr.option'].with_context(_liwan_ivr_mutation=_IVR_TOKEN).create(option_values)
+        return snapshot
 
     def _liwan_save(self, revision, draft):
         self._liwan_compare(revision)
@@ -502,9 +555,21 @@ class LiwanOSTelephonyIvrOption(models.Model):
 
     menu_id = fields.Many2one('liwan.telephony.ivr.menu', required=True, ondelete='cascade', index=True)
     company_id = fields.Many2one(related='menu_id.company_id', store=True, index=True)
+    destination_type = fields.Selection(selection_add=[('menu', 'Menu')], ondelete={'menu': 'cascade'})
+    target_menu_id = fields.Many2one('liwan.telephony.ivr.menu', ondelete='cascade', check_company=True, index=True)
     digit = fields.Char(required=True)
+    _menu_target_matches_type = models.Constraint(
+        "CHECK((target_menu_id IS NOT NULL) = (destination_type = 'menu'))",
+        'A menu destination needs exactly one target menu.',
+    )
     _digit_unique = models.Constraint('UNIQUE(menu_id, digit)', 'Digits are unique in a menu.')
     _digit_valid = models.Constraint("CHECK(digit ~ '^[0-9]$' AND destination_type != 'hangup')", 'A digit must lead to an internal destination.')
+
+    @api.constrains('target_menu_id', 'menu_id')
+    def _check_target_snapshot(self):
+        for option in self:
+            if option.target_menu_id and option.target_menu_id.snapshot_id != option.menu_id.snapshot_id:
+                invalid(self.env._('Menu destinations must reference a menu in this configuration.'))
 
 
 class LiwanOSTelephonyIvrBinding(models.Model):

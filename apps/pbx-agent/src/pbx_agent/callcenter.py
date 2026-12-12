@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import re
+import secrets
 import threading
 import time
 from collections import OrderedDict
@@ -23,6 +24,7 @@ from pbx_agent.esl import EslError
 from pbx_agent.events import NO_ANSWER_PREFIX, QUEUE_NAME, agent_break_event
 from pbx_agent.recordings import recording_gate, recording_target
 from pbx_agent.signing import CALL_ID
+from pbx_agent.wait_estimate import MAX_ACTIVE_CALLS, WaitEstimates
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection
@@ -67,6 +69,9 @@ BRIDGE_CALLER_HEADERS = ("Unique-ID", "Bridge-A-Unique-ID", "Bridge-B-Unique-ID"
 
 # Operator-provided, like every other prompt in the cell's sounds directory.
 POSITION_PROMPT = "/usr/share/freeswitch/sounds/liwan/position/{position}.wav"
+WAIT_PROMPT = "/usr/share/freeswitch/sounds/liwan/wait/{minutes}.wav"
+QUEUE_ANNOUNCEMENT = "liwan_queue_announcement"
+ANNOUNCEMENT_GUARD_SECONDS = 10
 
 TICK_SECONDS = 5
 REGISTRATION_REFRESH_SECONDS = 30
@@ -133,6 +138,8 @@ class CallCenter:
         self._missed: dict[tuple[str, str], int] = {}
         # Callers an agent answered whose bridge to that agent is not up yet.
         self._unbridged: dict[str, tuple[TenantConfig, int]] = {}
+        self._estimates = WaitEstimates()
+        self._announcements: dict[str, tuple[str, int, float, str]] = {}
         self._status: dict[str, str] = {}
         # Makes storing an agent's status and updating ``_pending_breaks`` one step. ``_apply_lock`` is never taken
         # while holding it, so the event listener cannot end up waiting for a rebuild.
@@ -184,6 +191,7 @@ class CallCenter:
     def purge_tenant(self, tenant: TenantConfig) -> None:
         """Remove a purged tenant from the engine; raises ``EslError`` so the purge is retried."""
         with self._lock:
+            self._announcements = {caller: row for caller, row in self._announcements.items() if row[0] != tenant.tenant_id}
             for key in [k for k in self._waiting if k[0] == tenant.tenant_id]:
                 del self._waiting[key]
             for key in [k for k in self._missed if k[0] == tenant.tenant_id]:
@@ -191,6 +199,7 @@ class CallCenter:
             self._pending_breaks = {k for k in self._pending_breaks if k[0] != tenant.tenant_id}
             for caller in [c for c, (owner, _) in self._unbridged.items() if owner.tenant_id == tenant.tenant_id]:
                 del self._unbridged[caller]
+        self._estimates.clear(tenant.tenant_id)
         with self._apply_lock:
             if self._esl.module_loaded(MODULE):
                 self._sync_tenant(tenant, reload_ids=())
@@ -336,6 +345,8 @@ class CallCenter:
         """Forget the answered calls waiting for their bridge: one missed while disconnected never arrives."""
         with self._lock:
             self._unbridged.clear()
+            self._announcements.clear()
+        self._estimates.clear()
 
     def handle_event(self, event: dict[str, str]) -> None:
         """React to a queue engine or device registration ``CUSTOM`` ESL event, a ``CHANNEL_BRIDGE`` or a
@@ -344,9 +355,11 @@ class CallCenter:
             self._on_bridge(event)
             return
         if event.get("Event-Name") == "CHANNEL_HANGUP_COMPLETE":
+            self._estimates.completed(event.get("Unique-ID", ""), now=self._clock())
             # A caller who hung up is never bridged.
             with self._lock:
                 self._unbridged.pop(event.get("Unique-ID", ""), None)
+                self._announcements.pop(event.get("Unique-ID", ""), None)
             return
         subclass = event.get("Event-Subclass", "")
         if subclass == EVENT_SUBCLASS:
@@ -418,6 +431,9 @@ class CallCenter:
                 return
             tenant, queue_id = self._unbridged.pop(caller)
         self._record_answered_call(tenant, queue_id, caller)
+        queue = self._store.get_queue(tenant.tenant_id, queue_id=queue_id)
+        if queue is not None and queue.wait_time_announcement and not self._is_callback_member(caller):
+            self._estimates.bridged(tenant.tenant_id, queue_id, caller, now=self._clock())
 
     def _record_answered_call(self, tenant: TenantConfig, queue_id: int, caller: str) -> None:
         """Start recording a queue call once it is bridged; a missing or failed announcement means no recording.
@@ -556,6 +572,7 @@ class CallCenter:
 
     def _announce_positions(self, now: float) -> None:
         with self._lock:
+            self._announcements = {call: row for call, row in self._announcements.items() if row[2] > now}
             snapshot = {
                 key: sorted(members.items(), key=lambda item: item[1].joined_at)
                 for key, members in self._waiting.items()
@@ -563,13 +580,95 @@ class CallCenter:
             }
         for (tenant_id, queue_id), members in snapshot.items():
             queue = self._store.get_queue(tenant_id, queue_id=queue_id)
-            if queue is None or not queue.position_announcement:
+            if queue is None or not queue.active or not (queue.position_announcement or queue.wait_time_announcement):
                 continue
             for position, (caller, member) in enumerate(members, start=1):
                 if now - member.announced_at < queue.position_announcement_seconds:
                     continue
                 member.announced_at = now
                 try:
-                    self._esl.broadcast(caller, POSITION_PROMPT.format(position=position), "aleg")
+                    if queue.wait_time_announcement:
+                        self._schedule_announcement(tenant_id, queue_id, caller, now=now)
+                    else:
+                        self._esl.broadcast(caller, POSITION_PROMPT.format(position=position), "aleg")
                 except EslError as exc:
                     log.warning("position prompt failed: tenant %s call %s (%s)", tenant_id, caller, type(exc).__name__)
+
+    def _schedule_announcement(self, tenant_id, queue_id, caller, *, now):
+        tenant = self._settings.tenants.by_tenant_id(tenant_id)
+        if tenant is None or self._queue.is_tenant_purged(tenant_id) or not CALL_ID.fullmatch(caller) or self._is_callback_member(caller):
+            return
+        token = secrets.token_hex(16)
+        with self._lock:
+            self._announcements = {call: row for call, row in self._announcements.items() if row[2] > now}
+            if caller in self._announcements or len(self._announcements) >= MAX_ACTIVE_CALLS:
+                return
+            self._announcements[caller] = (tenant_id, queue_id, now + ANNOUNCEMENT_GUARD_SECONDS, token)
+        self._esl.set_channel_var(caller, "liwan_queue_announcement_token", token)
+        self._esl.execute_extension(caller, QUEUE_ANNOUNCEMENT, tenant.context)
+
+    def render_announcement(self, tenant, params):
+        """Called by the event-locked channel extension, immediately before playing any queue audio."""
+        from pbx_agent.xml_curl import NOT_FOUND_XML, _action, _dialplan_xml
+
+        caller = params.get("Unique-ID") or params.get("variable_uuid") or ""
+        token = params.get("variable_liwan_queue_announcement_token", "")
+        now = self._clock()
+        with self._lock:
+            pending = self._announcements.get(caller)
+            if (pending is None or pending[0] != tenant.tenant_id or pending[2] <= now
+                    or not secrets.compare_digest(pending[3], token)):
+                return NOT_FOUND_XML
+            del self._announcements[caller]
+        queue_id = pending[1]
+        empty = _dialplan_xml(tenant.context, "queue_announcement_skipped", [])
+        if self._queue.is_tenant_purged(tenant.tenant_id) or self._is_callback_member(caller):
+            return empty
+        queue = self._store.get_queue(tenant.tenant_id, queue_id=queue_id)
+        if queue is None or not queue.active or not queue.wait_time_announcement:
+            return empty
+        try:
+            for name in ("cc_agent_found", "cc_agent_bridged", "bridge_uuid", "liwan_callback_internal", "liwan_callback_offer_token"):
+                value = params.get("variable_" + name) or self._esl.run(f"uuid_getvar {caller} {name}")
+                if (name in {"cc_agent_found", "cc_agent_bridged", "liwan_callback_internal"} and value == "true"
+                        or name in {"bridge_uuid", "liwan_callback_offer_token"} and value not in {"", "_undef_", "false"}):
+                    return empty
+            name = queue_name(tenant, queue_id)
+            members = [row for row in _table(self._esl.run(f"callcenter_config queue list members {name}"))
+                       if row.get("queue") == name and row.get("state") in WAITING_MEMBER_STATES
+                       and CALL_ID.fullmatch(row.get("session_uuid", ""))]
+            members.sort(key=lambda row: float(row.get("joined_epoch") or now))
+            position = next((index for index, row in enumerate(members, start=1) if row["session_uuid"] == caller), None)
+            if position is None:
+                return empty
+            prompts = [POSITION_PROMPT.format(position=position)] if queue.position_announcement else []
+            minutes = self._estimated_wait_minutes(tenant, queue, members, position, now=now)
+            if minutes is not None:
+                prompts.append(WAIT_PROMPT.format(minutes=minutes))
+            return _dialplan_xml(tenant.context, "queue_announcement", [
+                _action("unset", "liwan_queue_announcement_token"),
+                *(_action("playback", prompt) for prompt in prompts if self._esl.sound_available(prompt)),
+            ])
+        except (EslError, ValueError) as error:
+            log.warning("queue announcement skipped: tenant %s call %s (%s)", tenant.tenant_id, caller, type(error).__name__)
+            return empty
+
+    def _estimated_wait_minutes(self, tenant, queue, members, position, *, now):
+        try:
+            registered = self._esl.registered_users()
+            configured = {agent_name(tenant, member.extension) for member in queue.members}
+            agents = [row for row in self._list(tenant, "agent list", "name")
+                      if row.get("name") in configured & registered and row.get("status") == "Available"
+                      and row.get("state") in {"Waiting", "Receiving", "In a queue call", "Idle"}]
+            wrap_up = self._config(tenant.tenant_id).wrap_up_seconds
+            busy = sum(row.get("state") in {"Receiving", "In a queue call"}
+                       or float(row.get("last_bridge_end") or 0) + wrap_up > now for row in agents)
+            joined = float(members[position - 1].get("joined_epoch") or 0)
+            if not 0 < joined <= now:
+                return None
+            return self._estimates.minutes(tenant.tenant_id, queue.queue_id, now=now, ahead=position - 1,
+                                              staff=len(agents), busy=busy, wrap_up_seconds=wrap_up,
+                                              remaining_seconds=queue.max_wait_seconds - (now - joined))
+        except (EslError, ValueError) as error:
+            log.warning("wait estimate skipped: tenant %s queue %s (%s)", tenant.tenant_id, queue.queue_id, type(error).__name__)
+            return None

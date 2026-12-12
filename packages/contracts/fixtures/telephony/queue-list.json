@@ -22,6 +22,7 @@
       "noAnswerRetries": 3,
       "number": "7801",
       "positionAnnouncement": false,
+      "waitTimeAnnouncement": false,
       "positionAnnouncementSeconds": 45,
       "recording": "policy",
       "strategy": "longest_idle"

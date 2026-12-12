@@ -3,11 +3,12 @@ import { TelephonyIdSchema, TelephonyNumberSchema } from './shared'
 const NameSchema = z.string().trim().min(1).max(80)
 const KeySchema = z.string().regex(/^[a-zA-Z0-9_-]{1,48}$/)
 const RevisionSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
-export const TelephonyIvrDestinationSchema = z.discriminatedUnion('type', [
+const TerminalDestinationSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('queue'), queueId: TelephonyIdSchema }),
   z.strictObject({ type: z.literal('extension'), extensionId: TelephonyIdSchema }),
 ])
-export const TelephonyIvrFallbackSchema = z.union([TelephonyIvrDestinationSchema, z.strictObject({ type: z.literal('hangup') })])
+export const TelephonyIvrDestinationSchema = z.union([TerminalDestinationSchema, z.strictObject({ type: z.literal('menu'), menuKey: KeySchema })])
+export const TelephonyIvrFallbackSchema = z.union([TerminalDestinationSchema, z.strictObject({ type: z.literal('hangup') })])
 export const TelephonyIvrOptionSchema = z.strictObject({ digit: z.string().regex(/^[0-9]$/), destination: TelephonyIvrDestinationSchema })
 export const TelephonyIvrMenuSchema = z.strictObject({
   key: KeySchema, name: NameSchema, promptId: TelephonyIdSchema,
@@ -15,12 +16,36 @@ export const TelephonyIvrMenuSchema = z.strictObject({
   options: z.array(TelephonyIvrOptionSchema).min(1).max(10).refine(items => new Set(items.map(item => item.digit)).size === items.length, 'digits must be unique'),
   fallback: TelephonyIvrFallbackSchema,
 })
+function validateMenuGraph(menus: z.infer<typeof TelephonyIvrMenuSchema>[], context: z.RefinementCtx) {
+  const byKey = new Map(menus.map(menu => [menu.key, menu]))
+  const visiting = new Set<string>()
+  const depths = new Map<string, number>()
+  const depth = (key: string): number => {
+    if (visiting.has(key)) throw new Error('menu destinations must not contain cycles')
+    const menu = byKey.get(key)
+    if (!menu) throw new Error('menu destinations must reference a menu in this configuration')
+    const cached = depths.get(key)
+    if (cached !== undefined) return cached
+    visiting.add(key)
+    let longest = 1
+    for (const option of menu.options) {
+      if (option.destination.type === 'menu') longest = Math.max(longest, 1 + depth(option.destination.menuKey))
+    }
+    visiting.delete(key)
+    if (longest > 5) throw new Error('menu paths may contain at most five menus')
+    depths.set(key, longest)
+    return longest
+  }
+  try { for (const menu of menus) depth(menu.key) }
+  catch (error) { context.addIssue({ code: 'custom', path: ['menus'], message: (error as Error).message }) }
+}
 export const TelephonyIvrBindingSchema = z.strictObject({ lineId: TelephonyIdSchema, number: TelephonyNumberSchema, menuKey: KeySchema })
 export const TelephonyIvrConfigSchema = z.strictObject({
   menus: z.array(TelephonyIvrMenuSchema).max(32), bindings: z.array(TelephonyIvrBindingSchema).max(1000), closedPromptId: TelephonyIdSchema.nullable(),
 }).refine(value => new Set(value.menus.map(menu => menu.key)).size === value.menus.length, 'menu keys must be unique')
   .refine(value => new Set(value.bindings.map(binding => `${binding.lineId}:${binding.number}`)).size === value.bindings.length, 'bindings must be unique')
   .refine(value => value.bindings.every(binding => value.menus.some(menu => menu.key === binding.menuKey)), 'bindings must reference a menu')
+  .superRefine((value, context) => validateMenuGraph(value.menus, context))
   .refine(value => new Set([...value.menus.map(menu => menu.promptId), ...(value.closedPromptId ? [value.closedPromptId] : [])]).size <= 8, 'at most eight distinct prompts')
 export const TelephonyIvrSchema = z.strictObject({ revision: RevisionSchema, draft: TelephonyIvrConfigSchema, active: TelephonyIvrConfigSchema, pending: z.boolean() })
 export const TelephonyIvrWriteSchema = z.strictObject({ revision: RevisionSchema, draft: TelephonyIvrConfigSchema })

@@ -69,6 +69,7 @@ QUEUE_FIELDS = (
     'max_waiting_callers',
     'hold_music',
     'position_announcement',
+    'wait_time_announcement',
     'position_announcement_seconds',
     'recording',
     'no_answer_type',

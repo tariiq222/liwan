@@ -252,6 +252,7 @@ def create_app(
         waiting_count=callcenter.waiting_count,
         sound_available=esl.sound_available,
         callbacks=callbacks,
+        announcements=callcenter,
     )
     register_admin_routes(app, settings, sessions, store, esl=esl, queue=queue, callcenter=callcenter, ingest=stream, callbacks=callbacks)
 

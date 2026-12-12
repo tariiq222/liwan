@@ -50,11 +50,17 @@ active in the same tenant and company. A bound DID retains its direct route so w
 
 Hours are selected after authenticating either ingress mode. An open-hours menu overrides the direct route;
 a closed-hours prompt precedes the existing closed destination. FreeSWITCH runs `play_and_get_digits` locally,
-then a signed tenant/call-UUID-bound continuation selects the destination. A call keeps its signed menu while a
-new activation is published. Missing media follows the menu fallback. A separate scheduler group bounds time in
+then a signed tenant/call-UUID-bound continuation selects the destination. Menu options may select a submenu;
+every path is acyclic and contains at most five menus including entry. Fallbacks remain extension/queue/hangup.
+A compact continuation binds the original revision, local snapshot digest, current menu and depth, with a fixed
+one-hour expiry from ingress. Each level uses its own input attempts and timeout. A call keeps its original graph
+and immutable audio while a new activation is published. Missing media follows that menu's fallback. A separate scheduler group bounds time in
 the menu even if inbound RTP stops; only that group is canceled when the caller leaves the menu.
 
-Prompt files live under `<queue_path.parent>/ivr-media/<tenant>/<sha256>.wav`. The dedicated Compose volume is
+Prompt files live under `<queue_path.parent>/ivr-media/<tenant>/<sha256>.wav`; retained validated graph metadata is
+`snapshot-<sha256>.json` in that directory. Existing validated DB snapshots are materialized after verifying their
+audio digests, under the tenant purge lock. Retired metadata and media are collected after the one-hour call window.
+The dedicated Compose volume is
 writable by the agent and read-only in FreeSWITCH; it exposes no agent queue or credentials. `cell-db` stores only
 prompt id, digest filename and duration metadata. A 60-second worker retains current media and collects retired
 or failed-publication media after a one-hour grace. Tenant purge removes its media and snapshot. Publication,

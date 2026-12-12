@@ -1,0 +1,3 @@
+IVR digit options gain a nullable target_menu_id relation and the menu destination selection. Odoo adds the relation and exact-target constraint during upgrade; existing queue and extension options have no submenu target and need no data conversion. Existing fallback destinations stay terminal. Menus resolve only within their immutable snapshot and every saved or activated graph is validated for missing references, cycles and the five-menu path limit.
+
+Queues gain wait_time_announcement with default false, including existing queues. This opt-in uses the existing position_announcement_seconds interval and has no IVR dependency. Odoo creates the column with its declared default; no data conversion is needed. Tenant exports retain this queue policy.
