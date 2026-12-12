@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import type { TableColumn } from '@nuxt/ui'
+import { useDocumentVisibility, useTimestamp } from '@vueuse/core'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
   TelephonyAgentListSchema,
   TelephonyAgentSchema,
   TelephonyBreakReasonListSchema,
+  TelephonySupervisionSchema,
   type TelephonyAgent,
   type TelephonyAgentList,
 } from '@liwan/contracts'
@@ -28,6 +30,22 @@ const { $api } = useApi()
 const { me } = useMe()
 const hydrated = useHydrated()
 const queryClient = useQueryClient()
+
+const queuePage = ref(1)
+const queuePageSize = 20
+const visibility = useDocumentVisibility()
+const now = useTimestamp({ interval: 1000 })
+const queueEnabled = computed(() => canUse(me.value, 'telephony.supervise') && hasFeature(me.value, TELEPHONY_QUEUES_FEATURE) && visibility.value === 'visible')
+const supervision = useQuery({
+  queryKey: computed(() => ['telephony', 'supervision', queuePage.value]),
+  enabled: queueEnabled,
+  refetchInterval: computed(() => visibility.value === 'visible' ? REFRESH_MS : false),
+  refetchIntervalInBackground: false,
+  queryFn: ({ signal }) => $api('/api/v1/telephony/supervision', {
+    query: { limit: queuePageSize, offset: (queuePage.value - 1) * queuePageSize }, schema: TelephonySupervisionSchema, signal,
+  }),
+})
+const queuePages = computed(() => Math.max(queuePage.value, Math.ceil((supervision.data.value?.total ?? 0) / queuePageSize)))
 
 const agents = useQuery({
   queryKey: AGENTS_KEY,
@@ -91,6 +109,26 @@ const columns = computed<TableColumn<TelephonyAgent>[]>(() => [
   <SharedListPage :title="t('telephony.agent.title')" :description="t('telephony.agent.description')">
     <UAlert v-if="managedByAgent" color="neutral" variant="subtle" icon="i-lucide-info" :title="t('telephony.agent.managedByAgent')" data-testid="agents-managed-by-agent" />
     <UAlert v-if="failure" role="alert" color="error" variant="subtle" :title="t('app.saveFailed')" :description="failure" data-testid="agents-error" />
+
+    <TelephonyQueueOverview
+      :snapshot="supervision.data.value"
+      :loading="supervision.isFetching.value"
+      :error="supervision.isError.value"
+      :now="now"
+      :time-zone="me?.tz"
+      @retry="supervision.refetch()"
+    >
+      <template #footer>
+        <SharedListFooter
+          v-if="queuePages > 1"
+          :count-label="supervision.data.value ? t('telephony.supervision.total', { total: supervision.data.value.total }) : t('telephony.supervision.totalUnknown')"
+          :page="queuePage"
+          :pages="queuePages"
+          :disabled="!hydrated || supervision.isFetching.value"
+          @update:page="queuePage = $event"
+        />
+      </template>
+    </TelephonyQueueOverview>
 
     <SharedListCard>
       <SharedDataTable

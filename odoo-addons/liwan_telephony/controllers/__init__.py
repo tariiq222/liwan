@@ -8,4 +8,5 @@ from . import (
     telephony_recordings,
     telephony_session,
     telephony_settings,
+    telephony_supervision,
 )

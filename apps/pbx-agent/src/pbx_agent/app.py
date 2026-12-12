@@ -7,7 +7,7 @@ Routes served:
 * ``GET /health`` (private operator surface): cell ESL reachability/stream, ``cell-db`` reachability, tenant
   count, recordings disk free space, queue depth, pending uploads, delivery freshness and background worker liveness.
 * ``POST /fs/xml-curl`` (cell-internal FreeSWITCH ``mod_xml_curl``): authenticated with ``X-Liwan-FS-Secret``.
-* 19 private Odoo -> cell-agent routes authenticated per tenant with reverse-direction HMAC-SHA256.
+* 20 private Odoo -> cell-agent routes authenticated per tenant with reverse-direction HMAC-SHA256.
 """
 
 from __future__ import annotations
@@ -37,6 +37,7 @@ from pbx_agent.ingest import EslIngest
 from pbx_agent.object_storage import ObjectStorageError, RecordingObjectStore, S3RecordingStore
 from pbx_agent.odoo_routes import register_odoo_routes
 from pbx_agent.queue import EventQueue
+from pbx_agent.queue_status import QueueStatus
 from pbx_agent.reconcile import Reconciler
 from pbx_agent.recordings import UPLOAD_STALE_SECONDS, UPLOAD_TICK_SECONDS, RecordingUploader, recording_path
 from pbx_agent.sessions import REAP_STALE_SECONDS, REAP_TICK_SECONDS, SessionManager
@@ -117,6 +118,11 @@ def create_app(
 
     callcenter = CallCenter(settings, store, esl, queue, clock=clock)
 
+    # Status probes have their own short transport and worker, separate from live queue actions.
+    status_esl = esl if esl_client is not None else EslClient(
+        EslTransport(settings.esl_host, settings.esl_port, settings.esl_password, timeout=1.0)
+    )
+    queue_status = QueueStatus(store, status_esl, clock=clock)
     stop_event = threading.Event()
 
     def on_event(event: dict[str, str]) -> None:
@@ -209,6 +215,7 @@ def create_app(
                 daemon=True,
             ),
         ]
+        workers.append(threading.Thread(target=_queue_status_loop, args=(queue_status, stop_event), name="queue-status", daemon=True))
         for worker in workers:
             worker.start()
         try:
@@ -231,6 +238,7 @@ def create_app(
         live_call=stream.live_call,
         esl=esl,
         callcenter=callcenter,
+        queue_status=queue_status,
         object_store=rec_store,
         queue=queue,
         clock=clock,
@@ -244,7 +252,7 @@ def create_app(
         waiting_count=callcenter.waiting_count,
         sound_available=esl.sound_available,
     )
-    register_admin_routes(app, settings, sessions, store, esl=esl, queue=queue, callcenter=callcenter, ingest=stream)
+    register_admin_routes(app, settings, sessions, store, esl=esl, queue=queue, callcenter=callcenter, ingest=stream, queue_status=queue_status)
 
     @app.get("/health")
     async def health() -> dict:
@@ -453,3 +461,11 @@ def _pending_upload_count(queue: EventQueue) -> int | None:
         return queue.pending_upload_count()
     except sqlite3.Error:
         return None
+
+
+def _queue_status_loop(status: QueueStatus, stop: threading.Event) -> None:
+    while not stop.wait(1):
+        try:
+            status.refresh()
+        except Exception as exc:  # noqa: BLE001 — failed snapshots become stale and the next sweep retries
+            log.warning("queue status pass skipped: %s", type(exc).__name__)
