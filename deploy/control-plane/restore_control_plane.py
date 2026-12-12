@@ -6,7 +6,9 @@ pipeline restores into a NEW database and carries the billing truth it should. T
 artifact is authenticated, decrypted and extracted by
 :func:`deploy.backup.recover.fetch_artifact`, restored with ``pg_restore`` into a
 database this run creates (an existing database is refused, never overwritten), then
-read back:
+read back (``--replace-empty`` is the one exception: a target that exists and is proven empty, such as the
+empty ``liwan_control`` Compose creates with the volume of a new host, is set aside, checked and dropped first).
+The decrypted artifact is removed when the run ends, on every exit path; only the record stays in the scratch root:
 
 * row counts of the key tables (customers, subscriptions, orders, invoices, payment
   attempts and events, credit and debit notes, the outbox, the audit log, the tenant
@@ -39,10 +41,13 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import uuid
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -67,9 +72,11 @@ from deploy.backup.manifest import as_utc
 from deploy.backup.store import build_store
 
 if TYPE_CHECKING:
+    from datetime import datetime
     from collections.abc import Callable, Mapping, Sequence
 
 RECORD_NAME = 'control-plane-restore.json'
+FETCHED_DIRECTORY = 'fetched'  # the decrypted artifact; removed when the run ends
 OWNER_ROLE = 'liwan_control_owner'
 APP_ROLE = 'liwan_control_app'
 HEALTH_ROLE = 'liwan_control_health'
@@ -202,6 +209,33 @@ PRIVILEGE_PARITY_SQL = f"""
     'unexpected', COALESCE((SELECT json_agg(d) FROM (TABLE actual_acl EXCEPT TABLE allowed_acl) d), '[]'::json),
     'missing', COALESCE((SELECT json_agg(d) FROM (TABLE required_acl EXCEPT TABLE actual_acl) d), '[]'::json))
 """
+# The target counts as empty when it holds none of: a relation outside the system schemas (tables, views, sequences,
+# materialized views, foreign tables, indexes and composite types are all pg_class rows), a user schema besides `public`,
+# a function, a user-defined type (the row and array types of relations are not counted twice), an extension besides
+# `plpgsql`, a large object, or a session besides the one asking. `pg_` is a reserved schema prefix (pg_catalog,
+# pg_toast*, pg_temp_*), so no user schema can hide behind it. Roles and grants are not objects of the database and do not count.
+_USER_NAMESPACE = "n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\\_%'"
+EMPTINESS_COUNTS = ('relations', 'schemas', 'functions', 'types', 'extensions', 'large_objects', 'sessions')
+EMPTINESS_SQL = f"""SELECT json_build_object(
+  'relations', (SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                 WHERE {_USER_NAMESPACE}),
+  'schemas', (SELECT count(*) FROM pg_catalog.pg_namespace n
+               WHERE n.nspname <> 'public' AND {_USER_NAMESPACE}),
+  'functions', (SELECT count(*) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+                 WHERE {_USER_NAMESPACE}),
+  'types', (SELECT count(*) FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+             WHERE {_USER_NAMESPACE} AND t.typrelid = 0
+               AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_type e
+                                WHERE e.oid = t.typelem AND t.typcategory = 'A' AND e.typrelid <> 0)),
+  'extensions', (SELECT count(*) FROM pg_catalog.pg_extension WHERE extname <> 'plpgsql'),
+  'large_objects', (SELECT count(*) FROM pg_catalog.pg_largeobject_metadata),
+  'sessions', (SELECT count(*) FROM pg_catalog.pg_stat_activity
+                WHERE datname = pg_catalog.current_database() AND backend_type = 'client backend'
+                  AND pid <> pg_catalog.pg_backend_pid()))"""
+
+
+def database_exists_sql(name: str) -> str:
+    return f"SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_database WHERE datname = '{name}')"
 
 
 def _verification_sql(*, isolated: bool) -> str:
@@ -346,6 +380,60 @@ def checks_for(observed: Mapping[str, object], compare: Mapping[str, object] | N
     return checks
 
 
+def leftover_databases_sql(target: str) -> str:
+    """The databases a --replace-empty run set aside under ``<target>_replace_<hex>`` and never put back."""
+    pattern = target.replace('_', '\\_') + '\\_replace\\_%'
+    return f"SELECT datname FROM pg_catalog.pg_database WHERE datname LIKE '{pattern}' ORDER BY datname"
+
+
+def drop_if_empty(args: argparse.Namespace, target: str, runner: Callable[..., object]) -> bool:
+    """Drop an existing target that is proven empty; False when there was none. Anything else is a refusal.
+
+    The target is first renamed to a temporary name. PostgreSQL refuses the rename while any other session is
+    connected, and once it is renamed nothing can connect to the old name, so no session can write between the proof
+    and the drop. The proof is read from the renamed database, which is then dropped with a plain ``DROP DATABASE``
+    (never ``FORCE``). If the proof or the drop fails, the database is renamed back and left as it was; if that
+    rename also fails, the error names the temporary name so the operator can find the database. Any exit before
+    the drop, a signal included, renames it back and then re-raises. When the target is absent but such a temporary
+    database is left over, the run refuses naming it: the operator decides, the tool never creates a fresh target
+    beside hidden data.
+    """
+    connection = [args.psql, '-X', '-At', '-v', 'ON_ERROR_STOP=1', *_connection(args)]
+    admin = [*connection, '-d', 'postgres', '-c']
+    exists = _run(runner, [*admin, database_exists_sql(target)], f'looking for {target}').strip()
+    _require(exists in ('t', 'f'), f'looking for {target} answered with neither true nor false')
+    if exists == 'f':
+        left = _run(runner, [*admin, leftover_databases_sql(target)], f'looking for leftovers of {target}').split()
+        _require(not left, f'--replace-empty refuses: {target} is absent but {", ".join(left)} is left over from an '
+                 f'interrupted run and may hold the original data; inspect it and rename it back to {target} or drop it')
+        return False
+    parked = f'{target}_replace_{uuid.uuid4().hex[:12]}'
+    _run(runner, [*admin, f'ALTER DATABASE "{target}" RENAME TO "{parked}"'], f'setting {target} aside')
+    try:
+        try:
+            held = json.loads(_run(runner, [*connection, '-d', parked, '-c', EMPTINESS_SQL],
+                                   f'checking that {target} is empty'))
+            counts = {name: int(held[name]) for name in EMPTINESS_COUNTS}
+        except (ValueError, KeyError, TypeError) as error:
+            raise RestoreError(f'{target} answered the emptiness check with something unreadable') from error
+        _require(not any(counts.values()),
+                 f'--replace-empty refuses {target}: it is not empty ({counts["relations"]} relations, '
+                 f'{counts["schemas"]} user schemas besides public, {counts["functions"]} functions, '
+                 f'{counts["types"]} types, {counts["extensions"]} extensions besides plpgsql, '
+                 f'{counts["large_objects"]} large objects, {counts["sessions"]} other sessions); nothing was dropped')
+        _run(runner, [*admin, f'DROP DATABASE "{parked}"'], f'dropping empty {target}')
+    except BaseException as failure:
+        # Reached for a refusal and for SystemExit or KeyboardInterrupt alike; nothing was dropped on this path.
+        try:
+            _run(runner, [*admin, f'ALTER DATABASE "{parked}" RENAME TO "{target}"'], f'renaming {parked} back')
+        except RestoreError as stuck:
+            cause = failure if isinstance(failure, RestoreError) else type(failure).__name__
+            raise RestoreError(f'{cause}; {stuck}: the database is still named {parked}, rename it back to '
+                               f'{target} before anything else') from failure
+        raise
+    return True
+
+
 def restore(args: argparse.Namespace, runner: Callable[..., object]) -> int:
     started_at = as_utc(None)
     began = time.monotonic()
@@ -353,12 +441,41 @@ def restore(args: argparse.Namespace, runner: Callable[..., object]) -> int:
     scratch = args.scratch_root
     _require(scratch.is_absolute() and not scratch.exists(), '--scratch-root must be a new absolute directory')
     scratch.mkdir(mode=0o700, parents=True)
+    previous_handler = _terminate_as_exit()
+    try:
+        return _restore(args, runner, started_at, began, target)
+    finally:
+        # The decrypted artifact never outlives the run, whatever stopped it. Only the record stays.
+        fetched = scratch / FETCHED_DIRECTORY
+        try:
+            if fetched.exists():
+                shutil.rmtree(fetched)
+        except OSError as error:
+            raise RestoreError(f'could not remove the decrypted artifact in {fetched}: {error}') from error
+        finally:
+            if previous_handler is not None:
+                signal.signal(signal.SIGTERM, previous_handler)
+
+
+def _terminate_as_exit() -> object | None:
+    """Make SIGTERM unwind like an exit so the cleanup above runs; SIGKILL cannot be caught. None off the main thread."""
+    if threading.current_thread() is not threading.main_thread():
+        return None
+
+    def _exit(signum: int, _frame: object) -> None:
+        raise SystemExit(128 + signum)
+    return signal.signal(signal.SIGTERM, _exit)
+
+
+def _restore(args: argparse.Namespace, runner: Callable[..., object], started_at: datetime, began: float,
+             target: str) -> int:
+    scratch = args.scratch_root
     store = build_store(args.store_root, os.environ)
     keyring = keyring_from_environment(os.environ)
     ref = recover.latest_artifact(store, CONTROL_PLANE_SOURCE)
     _require(ref is not None, f'the store holds no complete {CONTROL_PLANE_SOURCE} artifact to restore')
     fetched = recover.fetch_artifact(
-        store, ref, scratch / 'fetched', keyring=keyring, runner=runner,
+        store, ref, scratch / FETCHED_DIRECTORY, keyring=keyring, runner=runner,
     )
     require_database_only(fetched.artifact_dir)
     manifest = fetched.manifest
@@ -372,6 +489,7 @@ def restore(args: argparse.Namespace, runner: Callable[..., object]) -> int:
     preflight = _run(runner, [*admin, '-At', '-c', RESTORE_PREFLIGHT_SQL], 'checking control database roles')
     _require(preflight.strip() == 't', 'missing or unsafe control database roles; provision them with ensure-roles.sh '
              'and connect as the bootstrap superuser')
+    replaced_empty = drop_if_empty(args, target, runner) if args.replace_empty else False
     _run(runner, [*admin, '-c', f'CREATE DATABASE "{target}" OWNER "{owner}" TEMPLATE template0 ALLOW_CONNECTIONS false'],
          f'creating {target}')
     # pg_restore does not replay the database ACL on a renamed target. Lock out every
@@ -415,6 +533,7 @@ def restore(args: argparse.Namespace, runner: Callable[..., object]) -> int:
         'rpo_ok': rpo_ok,
         'rto_ok': rto_ok,
         'target_db': target,
+        'replaced_empty_database': replaced_empty,
         'restored_at_stamped': stamped,
         'checks': checks,
         'observed': observed,
@@ -469,6 +588,9 @@ def build_parser() -> argparse.ArgumentParser:
             command.add_argument('--scratch-root', required=True, type=Path, help='a new private directory')
             command.add_argument('--store-root', type=Path, help='a filesystem store instead of the bucket')
             command.add_argument('--pg-restore', default=shutil.which('pg_restore'))
+            command.add_argument('--replace-empty', action='store_true',
+                                 help='drop the target first when it exists and is proven empty (no relation, no user '
+                                      'schema besides public, no other session); a target that holds anything is refused')
             command.add_argument('--owner-role', choices=(OWNER_ROLE,), default=OWNER_ROLE,
                                  help='the role that will own the restored database and objects (default: %(default)s)')
         else:

@@ -11,6 +11,7 @@ python3 -B /opt/liwan/current/deploy/release/release.py status   --environment s
 python3 -B /opt/liwan/current/deploy/release/release.py rollback --environment staging --pool default
 python3 -B /opt/liwan/current/deploy/release/release.py prune-snapshots --environment staging
 python3 -B /opt/liwan/current/deploy/release/release.py emergency-restore --environment production --release release/19.0.X.Y.Z
+python3 -B /opt/liwan/current/deploy/release/release.py rebuild  --environment production --tag release/19.0.X.Y.Z   # a rebuilt host; run twice, see "Rebuild"
 ```
 
 `run` applies every pool the environment declares, in order, the owner's pool first (`deploy/release/pools.py`): a pool that
@@ -60,7 +61,8 @@ The production job command is `release.py run --environment production --tag <ta
 with `RESULT: refused tag_required`; a tag that does not match `release/19.0.X.Y.Z` is refused as
 `invalid_tag`, and one GitHub does not have as `tag_not_found`, all before any fetch or image pull. The given tag then
 passes every check below unchanged, even when a higher tag exists. This closes "production takes the highest tag".
-`--tag` is refused for a `highest` environment (`tag_not_allowed`) and for `status` and `rollback`.
+`--tag` is refused for a `highest` environment (`tag_not_allowed`) and for every command but `run` and `rebuild`. `rebuild` always needs
+its tag, under either policy (see "Rebuild").
 
 Staging's run is still confirmed by hand by the owner and the coordinator before the word «انشر على الإنتاج», because
 the proof establishes that staging served the commit, not that it passed its checks. The gate around it is built end to
@@ -626,6 +628,7 @@ The last log line of every run starts with `RESULT:`.
 | `RESULT: refused staging_proof_missing` | 2 | no proof of the candidate could be fetched; nothing changed |
 | `RESULT: refused staging_proof_invalid` | 2 | a proof arrived but does not sign this tag, commit and document; nothing changed |
 | `RESULT: halted <reason>` | 3, 4 or 5 | stopped; see Halted |
+| `RESULT: waiting <commit> restore` | 3 | the first call of `rebuild` prepared the host and waits for the operator's restores; no halt record is written |
 | `RESULT: rolled back <reason>` | 4 | the previous release is served again (`canary_probe_failed`: the canary tenant failed its probe and no other tenant was upgraded; `emergency_restore`: the kept snapshots were restored after a commit) |
 | `RESULT: pruned the snapshots of <commit>` | 0 | `prune-snapshots` dropped the kept snapshots of an ended grace period; `nothing to do: ...` when none are kept or the period is still running |
 | `RESULT: incomplete <commit> <reason>` | 4 | `opened` or later, and a last step failed (for example `worker_not_ready`, `release_proof_failed`), or a resumed run that could not prove the candidate serves (`candidate_ingress_not_ready`): the next run resumes it. Also a resumed run from `stopping`, `snapshotted` or `opening` that could not prove the worker drained: the site then stays in maintenance with no permit until the next run gets past the drain |
@@ -984,6 +987,86 @@ Install the `liwan-shared-worker.service` unit of this checkout before the first
 permit and started the worker. `run` refuses `worker_unit_unfenced` when the unit systemd has loaded is another one.
 The control-plane migration needs no manual start of `control-db`: `docker compose run` starts the dependency and waits
 until it is healthy.
+
+## Rebuild
+
+`rebuild` brings a host that was lost and rebuilt back to serving when its restored control plane already lists tenants.
+`run` cannot: a host with no served release is a first deploy, and a first deploy refuses a registry that lists tenants
+(`bootstrap_with_tenants`). The command is not drilled on a host yet; its steps are covered only by the fake-command tests in
+`deploy/release/test_rebuild.py`, and the time it needs for `-u` and the probes on about 40 tenants is not measured.
+
+```sh
+python3 -B /opt/liwan/current/deploy/release/release.py rebuild --environment <env> --tag release/19.0.X.Y.Z
+```
+
+The same command line runs twice, with the operator's restores between the calls. The operator names the release with `--tag`
+under any tag policy, because the highest tag is not necessarily the one the lost host served. The newest `release-...`
+catalog version in the restored control database and staging's job history name it. The staging proof is checked exactly as
+for `run`, before the document image is pulled, and nothing skips it.
+
+**First call.** Refused (exit 2, nothing changed) when `served.json` exists (`rebuild_host_serves`), a halt record exists
+(`halt_record_present`) or an ordinary run is unfinished (`run_unfinished`). Otherwise it runs `prepare` unchanged, writes
+`release.env`, the shared compose file and the `current` link (`activate`), starts only `db` and `control-db`, and makes
+the control roles. It records the run as mode `rebuild`, phase `restoring`, and ends with `RESULT: waiting <commit> restore`
+(exit 3, no halt record). No application starts and no worker permit is written. A first call that was killed resumes
+from its journal when the same command is run again, and a rebuild that was abandoned with `rollback` starts over from this call.
+
+**Between the calls** the operator restores the control plane into `liwan_control`, recovers the registry, and restores
+each tenant with `restore-original`. `<pool state>` is `/var/lib/liwan-release/<env>/pools/default/state`.
+
+- Create the record directory first: `mkdir -p <pool state>/runs/<commit>/restore`. `restore-original` needs the parent of
+  its `--record` path to exist and writes each tenant's record to `<pool state>/runs/<commit>/restore/<tenantId>.json`.
+- The control plane restore (`restore_control_plane.py restore --target-db liwan_control --replace-empty`) takes
+  `--scratch-root <pool state>/runs/<commit>/restore/control`, a path that must not exist yet. Its record is then
+  `<pool state>/runs/<commit>/restore/control/control-plane-restore.json`, which the second call reads.
+
+**Second call.** With the run at `restoring`, the same command checks everything before it changes anything. Each refusal is
+exit 2, leaves the journal as it was and issues only reads and the version check:
+
+| Reason | What is wrong |
+| --- | --- |
+| `rebuild_tag_mismatch` | `--tag` is not the tag of the unfinished rebuild |
+| `rebuild_no_tenants` | the registry lists no tenant |
+| `restore_record_unreadable` | a record is not a JSON object |
+| `tenant_restore_record_missing` | a non-retired tenant has no record |
+| `tenant_restore_unverified` | the record lacks `restore_verified: true`, or its `tenant` or `database` is not the registry's, or `bucket_references` is not a number |
+| `tenant_restore_bucket_references` | `bucket_references` is not 0: the restored database points at objects in a bucket |
+| `tenant_database_missing`, `tenant_filestore_missing` | the database is not in `pg_database`, or its filestore folder is missing |
+| `control_restore_missing`, `control_restore_unverified` | no control plane record, or it lacks `restore_verified: true` and `target_db` `liwan_control` (an empty `liwan_control` exists on every new host, so only the record tells it from a restored one) |
+| `canary_required`, `canary_unknown`, `canary_disabled` | the canary config of two or more tenants, as in "The canary tenant" |
+| `tenant_database_closed` | a tenant database does not accept connections (`datallowconn` is false); the message gives the `ALTER DATABASE ... ALLOW_CONNECTIONS true` that opens it |
+| `runtime_role_rejected` | the role check of `run` (a plain login runtime role that owns no tenant database and holds no `CREATE` on one besides its owner) fails on a restored database; it runs here, before any Odoo shell opens one |
+| `restored_version_refused` | `deploy/odoo/restored_version_check.py`, piped into an Odoo shell on each tenant database, did not exit 0 and print `RESTORED_VERSION_OK` alone on a line, or printed a `RESTORED_VERSION_REFUSED` line: a tenant has an installed module (every installed module with a manifest in this checkout) newer than this checkout, or one the checkout lacks. Rebuild with the release the host was running |
+| `rebuild_gate_failed` | a read it needs (the database list) failed |
+
+When all pass, the run continues with the ordinary steps and nothing of its own: the canary, `upgrade` (`-u` and `-i`, the log
+guard and the smoke check of every tenant, then the control migration, which never sets `CONTROL_ALLOW_EMPTY_DATABASE`),
+`start`, the sign-in and API and cron probes of every enabled tenant, `open`, the commit with `served.json` and the worker
+permit, the proof and the cleanup. Neither `served.json` nor the permit is written before the probes pass.
+
+A failure before the open halts like a first deploy: the stack stops, then the databases the canary had closed are opened again
+(after the stop, so no cron of the candidate picks one up on the old schema), the halt record is written, and nothing is served.
+If opening one fails, the halt is `tenant_reopen_failed` (exit 5) with the stack still stopped, and `rollback` repeats it. Run `rollback`, then the first call again (the restored databases,
+filestores and records stay), then the second call. A tenant whose upgrade was half applied is dropped and restored again by
+hand first. A rebuild killed before the upgrade resumes with the same command and takes the backup hold again; one killed at or
+after `opened` resumes the same way and ends `committed`.
+
+**A failure during or after the control migration.** The rebuild takes no snapshot of `liwan_control` and the run keeps no
+note that its migration started, so the second call cannot tell a restored control database from one the failed attempt already
+migrated: the record still says verified. A halt in `starting`, or in `upgrading` with the `control-migrate` command in the
+log, leaves it migrated. Do this by hand before the second call:
+
+1. `rollback`, then the first call again (it starts `control-db` and leaves the control services stopped).
+2. Drop the database as the bootstrap superuser, in the form the release uses for its own queries:
+   `docker compose -p liwan-control -f /opt/liwan/current/deploy/control-plane/compose.production.yml -f /opt/liwan/current/deploy/control-plane/compose.host-link.yml --env-file <LIWAN_SHARED_ENV_FILE> --env-file <pool state>/release.env exec -T control-db psql -U liwan_control -d postgres -c 'DROP DATABASE liwan_control WITH (FORCE)'`.
+3. Remove the old record: `rm -r <pool state>/runs/<commit>/restore/control` (`--scratch-root` refuses a path that exists).
+4. Restore the control plane again into `liwan_control` as above (the database is gone, so the restore creates it; with
+   `--replace-empty` it also accepts a database that exists and is empty), and check the registry still lists the same tenants.
+5. The second call. While a rebuild is unfinished `run` refuses with `rebuild_in_progress`, and `rollback`
+cancels a rebuild that waits in `restoring` or has not stopped anything yet.
+
+Still manual: choosing the tag, the control plane restore and its reconcile, the registry recovery, the `restore-original`
+loop, the backup timers, the Openship route and DNS, the credentials of outside providers and the loss report.
 
 ## Edge check (staging host)
 
