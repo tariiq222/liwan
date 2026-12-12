@@ -35,6 +35,7 @@ It holds no Odoo code, imports nothing from Odoo, never opens an Odoo database, 
 | `/lines/{line_id}/test` | POST | private (Odoo) | Checks FreeSWITCH ESL reachability and live Sofia gateway / mode-b registration state |
 | `/queues/{queue_id}` | PUT | private (Odoo) | Upserts the tenant's call queue and replaces its member list in `cell-db`, then applies it to `mod_callcenter` |
 | `/queues/{queue_id}` | DELETE | private (Odoo) | Removes the tenant's queue and its members from `cell-db` and `mod_callcenter` |
+| `/queues/status` | POST | private (Odoo) | Reads anonymous cached measurements for up to 50 explicitly requested active tenant queues. First read warms the independent bounded snapshot worker; stale/unavailable states carry no current counts. Caller/channel identifiers, phone numbers and SIP details never leave this route. |
 | `/queues/config` | PUT | private (Odoo) | Writes the tenant's agent ring time, wrap-up time and missed-call limit and applies them to its agents |
 | `/agents/{extension}/status` | PUT | private (Odoo) | Stores the status (`available`/`break`/`offline`) requested for an agent of the tenant and applies it |
 | `/agents/state` | GET | private (Odoo) | Answers `{"agents": [{"extension", "device_registered", "engine_state"}]}` for the tenant's active extensions, queue members and agents with a status; `engine_state` is the `mod_callcenter` agent state, or `null` for an extension that is no agent; `502` when FreeSWITCH or `cell-db` is unreachable |

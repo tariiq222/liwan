@@ -1,0 +1,31 @@
+{
+  "cellState": "ready",
+  "items": [
+    {
+      "activeCalls": [
+        {
+          "agent": {
+            "id": 1,
+            "name": "Telephony Manager"
+          },
+          "connectedSeconds": 60
+        },
+        {
+          "agent": null,
+          "connectedSeconds": null
+        }
+      ],
+      "measuredAt": "2026-01-01T00:00:00.462325Z",
+      "queue": {
+        "id": 1,
+        "name": "Support"
+      },
+      "state": "ready",
+      "waitingSeconds": [
+        25,
+        4
+      ]
+    }
+  ],
+  "total": 1
+}

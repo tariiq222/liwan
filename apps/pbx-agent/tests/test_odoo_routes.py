@@ -1,4 +1,4 @@
-"""All 19 private Odoo -> pbx-agent routes, GET /pbx/recordings/<token>, GET /health, and POST /fs/xml-curl."""
+"""All 20 private Odoo -> pbx-agent routes, GET /pbx/recordings/<token>, GET /health, and POST /fs/xml-curl."""
 
 from __future__ import annotations
 
@@ -89,6 +89,19 @@ class OdooRoutesTest(unittest.TestCase):
             clock=lambda: self.now,
         )
         self.client = stack.enter_context(TestClient(app))
+
+    def test_queue_status_is_signed_bounded_and_tenant_local(self):
+        signed_request(self.client, "PUT", "/queues/4", payload=queue_payload())
+        body = {"database": "liwan_acme", "queue_ids": [4]}
+        response = signed_request(self.client, "POST", "/queues/status", payload=body)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["queues"][0]["queue_id"], 4)
+        self.assertIn(response.json()["queues"][0]["state"], ["warming", "ready"])
+        self.assertEqual(signed_request(self.client, "POST", "/queues/status", payload=body, key=OTHER).status_code, 401)
+        self.assertEqual(signed_request(self.client, "POST", "/queues/status", payload={**body, "database": "foreign"}).status_code, 403)
+        self.assertEqual(signed_request(self.client, "POST", "/queues/status", payload={**body, "queue_ids": [999]}).status_code, 403)
+        for ids in ([4, 4], list(range(1, 52)), [True], ["4"]):
+            self.assertEqual(signed_request(self.client, "POST", "/queues/status", payload={**body, "queue_ids": ids}).status_code, 422)
 
     def test_auth_rejects_bad_signature_and_unknown_database(self) -> None:
         resp = signed_request(self.client, "GET", "/lines/info", key=OTHER)

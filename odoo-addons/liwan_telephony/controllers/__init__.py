@@ -9,4 +9,5 @@ from . import (
     telephony_reports,
     telephony_session,
     telephony_settings,
+    telephony_supervision,
 )

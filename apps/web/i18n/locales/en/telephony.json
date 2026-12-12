@@ -425,6 +425,39 @@
       "none": "Unavailable",
       "available": "Available for review",
       "expired": "Retention expired"
+    },
+    "supervision": {
+      "title": "Queue activity",
+      "description": "Anonymous queue measurements. Callers and recordings are not shown here.",
+      "waiting": "Waiting",
+      "active": "Connected",
+      "longestWait": "Longest wait",
+      "waitTime": "Waiting {seconds} seconds",
+      "connectedTime": "Connected {seconds} seconds",
+      "measuredAt": "Measured at {time}",
+      "unknownAgent": "Agent unavailable",
+      "unknownDuration": "Duration unavailable",
+      "seconds": "{seconds} s",
+      "noCalls": "No waiting or connected calls at this measurement.",
+      "empty": "No active queues in this company.",
+      "retry": "Refresh queue activity",
+      "loadFailed": "Queue activity could not be loaded.",
+      "refreshFailed": "Refresh failed. Previous measurements are no longer shown as current.",
+      "notCurrent": "This measurement is not current. Refresh to read queue activity.",
+      "total": "{total} queues",
+      "health": "Queue system",
+      "healthState": {
+        "ready": "Reachable at the latest measurement",
+        "unknown": "Reachability unknown",
+        "unavailable": "Unavailable"
+      },
+      "state": {
+        "ready": "Measured",
+        "warming": "Waiting for first measurement",
+        "stale": "Out of date",
+        "unavailable": "Unavailable"
+      },
+      "totalUnknown": "Queue count unavailable"
     }
   }
 }

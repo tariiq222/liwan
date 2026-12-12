@@ -7365,6 +7365,21 @@
       "handler": "get_settings_options",
       "no_capability_reason": null
     },
+    "GET /api/v1/telephony/supervision": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.supervise"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.queues"
+      ],
+      "handler": "supervision",
+      "no_capability_reason": null
+    },
     "HEAD /api/v1/document-contexts/{kind}/{subject_id}/{document_id}/files/{file_id}/download": {
       "addon": "liwan_document_service",
       "auth": "user",
