@@ -10,6 +10,7 @@ const config = { installationId: 'del-gate', python: 'python3', repositoryRoot: 
 const runtime = { stateDir: '/tmp/liwan-del-gate-test' } as any
 const root = (path: string) => fileURLToPath(new URL(`../../../../${path}`, import.meta.url))
 const refused = (p: Promise<unknown>) => p.then(() => null, (e: any) => ({ code: e.code ?? e.message }))
+const REQUEST_ID = '6f1c2a54-0b3e-4d0a-9c53-1f7a0e8b2d41'
 const COUNTS = { cell_rows_deleted: 6, queue_rows_deleted: 3, sessions_deleted: 2, recordings_deleted: 1 }
 
 type Script = (request: any, write: (line: unknown) => void, nextLine: () => Promise<string>) => Promise<void>
@@ -48,7 +49,7 @@ const effectsOf = (gate: ReturnType<typeof fakeGate>, extra: { heartbeatMs?: num
 afterEach(() => { vi.unstubAllEnvs() })
 
 describe('the off-site purge runs only as an effect of the gate', () => {
-  const input = (assertOwned: () => Promise<void>) => ({ tenantId: 'tenant_a', settleSeconds: 60, dryRun: false, assertOwned })
+  const input = (assertOwned: () => Promise<void>) => ({ tenantId: 'tenant_a', requestId: REQUEST_ID, settleSeconds: 60, dryRun: false, assertOwned })
   const report = { state: 'empty', first_pass_deleted: 2, second_pass_deleted: 0, delete_errors: 0, remaining: 0 }
 
   it('asks the gate for its effect, not the backup command, and keeps the evidence shape', async () => {
@@ -56,13 +57,13 @@ describe('the off-site purge runs only as an effect of the gate', () => {
     let owned = 0
     expect(await effectsOf(gate).purgeOffsite(input(async () => { owned++ }))).toEqual(report)
     expect(gate.seen.effect).toBe('tenant_offsite_purge_effect')
-    expect(gate.seen.request).toEqual({ action: 'purge', dryRun: false, tenantId: 'tenant_a', settleSeconds: 60 })
+    expect(gate.seen.request).toEqual({ action: 'purge', dryRun: false, tenantId: 'tenant_a', requestId: REQUEST_ID, settleSeconds: 60 })
     expect(gate.seen.args).toEqual(['-E', '-s', '-B', '-m', 'tools.shared_saas_lifecycle.effect_gate', '--scope', 'network'])
     expect(owned).toBe(1)
   })
 
   it('passes the gate and effect refusals through by code, and anything else is script_failed', async () => {
-    for (const code of ['deletion_disabled', 'offsite_not_empty', 'offsite_purge_failed', 'authority_lost']) {
+    for (const code of ['deletion_disabled', 'deletion_unarmed', 'deletion_arm_maturing', 'deletion_binding_mismatch', 'offsite_not_empty', 'offsite_purge_failed', 'authority_lost']) {
       const gate = fakeGate(async (_r, write) => { write({ error_code: code }) })
       expect(await refused(effectsOf(gate).purgeOffsite(input(async () => {})))).toEqual({ code })
     }
@@ -91,15 +92,15 @@ describe('the off-site purge runs only as an effect of the gate', () => {
 })
 
 describe('the telephony purge runs only as an effect of the gate', () => {
-  const input = (assertOwned: () => Promise<void> = async () => {}) => ({ tenantId: 'acme', database: 'liwan_acme', dryRun: false, assertOwned })
+  const input = (assertOwned: () => Promise<void> = async () => {}) => ({ tenantId: 'acme', requestId: REQUEST_ID, database: 'liwan_acme', dryRun: false, assertOwned })
   const purged = { state: 'purged', ...COUNTS }
 
-  it('always names the tenant database in the request and maps the evidence', async () => {
+  it('always names the tenant database and the deletion request in the request and maps the evidence', async () => {
     const gate = fakeGate(permitted('purge-telephony', purged))
     let owned = 0
     expect(await effectsOf(gate).cleanTelephony(input(async () => { owned++ }))).toEqual(purged)
     expect(gate.seen.effect).toBe('tenant_telephony_effect')
-    expect(gate.seen.request).toEqual({ schemaVersion: 1, operation: 'purge', tenantId: 'acme', database: 'liwan_acme', dryRun: false, requestId: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/) })
+    expect(gate.seen.request).toEqual({ schemaVersion: 1, operation: 'purge', tenantId: 'acme', database: 'liwan_acme', dryRun: false, requestId: REQUEST_ID })
     expect(owned).toBe(1)
     const absent = fakeGate(permitted('purge-telephony', { state: 'absent', cell_rows_deleted: 0, queue_rows_deleted: 0, sessions_deleted: 0, recordings_deleted: 0 }))
     expect(await effectsOf(absent).cleanTelephony(input())).toMatchObject({ state: 'absent' })
@@ -120,7 +121,7 @@ describe('the telephony purge runs only as an effect of the gate', () => {
   })
 
   it('passes the gate and effect refusals through by code', async () => {
-    for (const code of ['deletion_disabled', 'telephony_settings_invalid', 'telephony_purge_unreachable', 'telephony_purge_failed']) {
+    for (const code of ['deletion_disabled', 'deletion_unarmed', 'deletion_arm_maturing', 'deletion_binding_mismatch', 'telephony_settings_invalid', 'telephony_purge_unreachable', 'telephony_purge_failed']) {
       const gate = fakeGate(async (_r, write) => { write({ error_code: code }) })
       expect(await refused(effectsOf(gate).cleanTelephony(input()))).toEqual({ code })
     }
@@ -143,37 +144,95 @@ describe('a dry run of the two purges, for the checks before the commit', () => 
 
   it('asks the gate for a dry run of the off-site purge without a permit and answers would_purge', async () => {
     const gate = fakeGate(async (_r, write) => { write({ result: { state: 'would_purge' } }) })
-    expect(await effectsOf(gate).purgeOffsite({ tenantId: 'tenant_a', settleSeconds: 60, dryRun: true, assertOwned: noOwner })).toEqual({ state: 'would_purge' })
+    expect(await effectsOf(gate).purgeOffsite({ tenantId: 'tenant_a', requestId: REQUEST_ID, settleSeconds: 60, dryRun: true, assertOwned: noOwner })).toEqual({ state: 'would_purge' })
     expect(gate.seen.effect).toBe('tenant_offsite_purge_effect')
-    expect(gate.seen.request).toEqual({ action: 'purge', dryRun: true, tenantId: 'tenant_a', settleSeconds: 60 })
+    expect(gate.seen.request).toEqual({ action: 'purge', dryRun: true, tenantId: 'tenant_a', requestId: REQUEST_ID, settleSeconds: 60 })
   })
 
   it('asks the gate for a dry run of the telephony purge and passes through would_purge and not_configured', async () => {
     for (const state of ['would_purge', 'not_configured']) {
       const gate = fakeGate(async (_r, write) => { write({ result: { state } }) })
-      expect(await effectsOf(gate).cleanTelephony({ tenantId: 'acme', database: 'liwan_acme', dryRun: true, assertOwned: noOwner })).toEqual({ state })
+      expect(await effectsOf(gate).cleanTelephony({ tenantId: 'acme', requestId: REQUEST_ID, database: 'liwan_acme', dryRun: true, assertOwned: noOwner })).toEqual({ state })
       expect(gate.seen.effect).toBe('tenant_telephony_effect')
-      expect(gate.seen.request).toMatchObject({ schemaVersion: 1, operation: 'purge', tenantId: 'acme', database: 'liwan_acme', dryRun: true })
+      expect(gate.seen.request).toMatchObject({ schemaVersion: 1, operation: 'purge', tenantId: 'acme', requestId: REQUEST_ID, database: 'liwan_acme', dryRun: true })
     }
   })
 
   it('refuses an answer a dry run never gives, so a real purge result cannot pass for a check', async () => {
     const off = fakeGate(async (_r, write) => { write({ result: { state: 'empty' } }) })
-    expect(await refused(effectsOf(off).purgeOffsite({ tenantId: 'tenant_a', settleSeconds: 60, dryRun: true, assertOwned: noOwner }))).toEqual({ code: 'offsite_purge_failed' })
+    expect(await refused(effectsOf(off).purgeOffsite({ tenantId: 'tenant_a', requestId: REQUEST_ID, settleSeconds: 60, dryRun: true, assertOwned: noOwner }))).toEqual({ code: 'offsite_purge_failed' })
     const tel = fakeGate(async (_r, write) => { write({ result: { state: 'purged', ...COUNTS } }) })
-    expect(await refused(effectsOf(tel).cleanTelephony({ tenantId: 'acme', database: 'liwan_acme', dryRun: true, assertOwned: noOwner }))).toEqual({ code: 'telephony_purge_failed' })
+    expect(await refused(effectsOf(tel).cleanTelephony({ tenantId: 'acme', requestId: REQUEST_ID, database: 'liwan_acme', dryRun: true, assertOwned: noOwner }))).toEqual({ code: 'telephony_purge_failed' })
   })
 
   it('carries the gate refusals of a dry run as they are: a refused scope, a missing prune key, a gate holding the secrets', async () => {
     for (const code of ['effect_scope_refused', 'offsite_purge_failed', 'network_secrets_present']) {
       const gate = fakeGate(async (_r, write) => { write({ error_code: code }) })
-      expect(await refused(effectsOf(gate).purgeOffsite({ tenantId: 'tenant_a', settleSeconds: 60, dryRun: true, assertOwned: noOwner })), code).toEqual({ code })
+      expect(await refused(effectsOf(gate).purgeOffsite({ tenantId: 'tenant_a', requestId: REQUEST_ID, settleSeconds: 60, dryRun: true, assertOwned: noOwner })), code).toEqual({ code })
+    }
+  })
+})
+
+describe('the deletion ledger of the gate: arm, disarm and status', () => {
+  const binding = { tenantId: 'acme', requestId: REQUEST_ID, controlTenantId: '0d9b5c7e-3a41-4f6e-8a52-7c1e9b3d6f08', database: 'liwan_acme', offsitePrefix: 'acme' }
+  const times = { armedAt: 1_800_000_000, matureAt: 1_800_259_200, expiresAt: 1_801_468_800 }
+
+  it('arms with exactly the contract keys, in the local scope, with no permit', async () => {
+    const gate = fakeGate(async (_r, write) => { write({ result: { state: 'armed', ...times } }) })
+    expect(await effectsOf(gate).arm(binding)).toEqual({ state: 'armed', ...times })
+    expect(gate.seen.effect).toBe('tenant_deletion_arm_effect')
+    expect(gate.seen.request).toEqual({ schemaVersion: 1, operation: 'arm', ...binding })
+    expect(gate.seen.request).not.toHaveProperty('config')
+    expect(gate.seen.args?.slice(-2)).toEqual(['--scope', 'local'])
+    const again = fakeGate(async (_r, write) => { write({ result: { state: 'already_armed', ...times } }) })
+    expect(await effectsOf(again).arm(binding)).toEqual({ state: 'already_armed', ...times })
+  })
+
+  it('asks for the status with the arm keys and maps every state, times only on a live entry', async () => {
+    for (const answer of [{ state: 'unarmed' }, { state: 'mismatch', ...times }, { state: 'maturing', ...times }, { state: 'armed', ...times }]) {
+      const gate = fakeGate(async (_r, write) => { write({ result: answer }) })
+      expect(await effectsOf(gate).status(binding)).toEqual(answer)
+      expect(gate.seen.request).toEqual({ schemaVersion: 1, operation: 'status', ...binding })
+    }
+  })
+
+  it('disarms with the tenant and the request only', async () => {
+    for (const state of ['disarmed', 'absent']) {
+      const gate = fakeGate(async (_r, write) => { write({ result: { state } }) })
+      expect(await effectsOf(gate).disarm({ tenantId: 'acme', requestId: REQUEST_ID })).toEqual({ state })
+      expect(gate.seen.request).toEqual({ schemaVersion: 1, operation: 'disarm', tenantId: 'acme', requestId: REQUEST_ID })
+    }
+  })
+
+  it('refuses an answer the contract does not give: an unknown state, a missing or extra key, a time that is not a number', async () => {
+    const bad = [{ state: 'ready', ...times }, { state: 'armed', armedAt: times.armedAt }, { state: 'armed', ...times, extra: 1 }, { state: 'armed', ...times, matureAt: '1' }, { state: 'unarmed', ...times }, {}]
+    for (const answer of bad) {
+      expect(await refused(effectsOf(fakeGate(async (_r, write) => { write({ result: answer }) })).status(binding)), JSON.stringify(answer)).toEqual({ code: 'arm_answer_invalid' })
+    }
+    expect(await refused(effectsOf(fakeGate(async (_r, write) => { write({ result: { state: 'maybe' } }) })).arm(binding))).toEqual({ code: 'arm_answer_invalid' })
+    expect(await refused(effectsOf(fakeGate(async (_r, write) => { write({ result: { state: 'gone' } }) })).disarm({ tenantId: 'acme', requestId: REQUEST_ID }))).toEqual({ code: 'arm_answer_invalid' })
+  })
+
+  it('passes the gate refusals through by code', async () => {
+    for (const code of ['deletion_arm_limit', 'deletion_arm_settings_invalid', 'runtime_untrusted', 'request_invalid', 'effect_scope_refused']) {
+      const gate = fakeGate(async (_r, write) => { write({ error_code: code }) })
+      expect(await refused(effectsOf(gate).arm(binding)), code).toEqual({ code })
+    }
+  })
+
+  it('goes to the main socket of the gate, never to the network instance that only reads the ledger', async () => {
+    const socketConfig = { ...config, effectSocket: '/run/liwan-effect.sock', effectNetworkSocket: '/run/liwan-effect-network.sock' }
+    for (const [answer, call] of [[{ state: 'armed', ...times }, (e: any) => e.arm(binding)], [{ state: 'unarmed' }, (e: any) => e.status(binding)], [{ state: 'absent' }, (e: any) => e.disarm({ tenantId: 'acme', requestId: REQUEST_ID })]] as const) {
+      const gate = fakeSocketGate(answer, { permit: false })
+      await call(createDeletionEffects(socketConfig as any, runtime, new AbortController().signal, { connect: gate.connect }))
+      expect(gate.connected).toEqual(['/run/liwan-effect.sock'])
     }
   })
 })
 
 /** A gate reached over a unix socket: records which path was connected and answers like the Python effect. */
-function fakeSocketGate(answer: unknown) {
+function fakeSocketGate(answer: unknown, options: { permit?: boolean } = {}) {
+  const permit = options.permit ?? true
   const connected: string[] = []
   const connect = ((path: string) => {
     connected.push(path)
@@ -187,8 +246,9 @@ function fakeSocketGate(answer: unknown) {
         let i: number
         while ((i = buffer.indexOf('\n')) >= 0) {
           const line = JSON.parse(buffer.slice(0, i)); buffer = buffer.slice(i + 1); lines++
-          if (lines === 2) setImmediate(() => send({ permit: 'purge' }))
-          else if (lines === 3 && line.proceed === true) setImmediate(() => { send({ result: answer }); send({ exit: 0 }); handlers.close?.() })
+          const finish = () => { send({ result: answer }); send({ exit: 0 }); handlers.close?.() }
+          if (lines === 2) setImmediate(() => permit ? send({ permit: 'purge' }) : finish())
+          else if (lines === 3 && line.proceed === true) setImmediate(finish)
         }
       } }
   }) as any
@@ -198,8 +258,8 @@ function fakeSocketGate(answer: unknown) {
 describe('the two purges go to the network instance of the gate', () => {
   const socketConfig = { ...config, effectSocket: '/run/liwan-effect.sock', effectNetworkSocket: '/run/liwan-effect-network.sock' }
   const effects = (cfg: unknown, connect: any) => createDeletionEffects(cfg as any, runtime, new AbortController().signal, { connect })
-  const offsite = { tenantId: 'tenant_a', settleSeconds: 1, dryRun: false, assertOwned: async () => {} }
-  const telephony = { tenantId: 'tenant_a', database: 'db_a', dryRun: false, assertOwned: async () => {} }
+  const offsite = { tenantId: 'tenant_a', requestId: REQUEST_ID, settleSeconds: 1, dryRun: false, assertOwned: async () => {} }
+  const telephony = { tenantId: 'tenant_a', requestId: REQUEST_ID, database: 'db_a', dryRun: false, assertOwned: async () => {} }
 
   it('connects the off-site purge and the telephony purge to the network socket only', async () => {
     const off = fakeSocketGate({ state: 'empty', first_pass_deleted: 0, second_pass_deleted: 0, delete_errors: 0, remaining: 0 })
@@ -226,7 +286,7 @@ describe('the two secrets and the deletion flag stay with the gate', () => {
   it('does not hand the worker environment to the gate it starts', async () => {
     for (const name of [...secrets, 'LIWAN_TELEPHONY_AGENT_URL', 'LIWAN_BACKUP_S3_BUCKET', 'LIWAN_TENANT_DELETION_OFFSITE_STORE_ROOT']) vi.stubEnv(name, 'worker-held-value')
     const gate = fakeGate(permitted('purge-offsite', { state: 'empty', first_pass_deleted: 0, second_pass_deleted: 0, delete_errors: 0, remaining: 0 }))
-    await effectsOf(gate, { env: { ...process.env } }).purgeOffsite({ tenantId: 'tenant_a', settleSeconds: 1, dryRun: false, assertOwned: async () => {} })
+    await effectsOf(gate, { env: { ...process.env } }).purgeOffsite({ tenantId: 'tenant_a', requestId: REQUEST_ID, settleSeconds: 1, dryRun: false, assertOwned: async () => {} })
     expect(Object.keys(gate.seen.env ?? {}).filter(name => name.startsWith('LIWAN_TELEPHONY') || name.startsWith('LIWAN_BACKUP_S3') || name.includes('DELETION'))).toEqual([])
   })
 

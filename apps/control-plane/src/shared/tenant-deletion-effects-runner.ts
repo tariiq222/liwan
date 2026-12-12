@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto'
 import { lstat, realpath, rm } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
+import { z } from 'zod'
 import type { Config } from '../config.js'
 import type { AssertOwned, DeletionEffects, DropStage } from '../commercial/tenant-deletion-effects.js'
 import { planDigestOf, type EffectPlan } from '../commercial/tenant-deletion-plan.js'
@@ -18,6 +18,16 @@ const RELAY_TIMEOUT_MS = 15_000
 const RELAY_TOKEN_MIN_BYTES = 32
 /** The agent call inside the gate effect has its own 30 s; this covers the permit round trip and the gate's start-up around it. */
 const TELEPHONY_TIMEOUT_MS = 2 * 60 * 1000
+/** The arm effect only reads and writes one small file in the gate's state directory. */
+const ARM_TIMEOUT_MS = 60 * 1000
+
+const armTimes = { armedAt: z.number().int().nonnegative(), matureAt: z.number().int().nonnegative(), expiresAt: z.number().int().nonnegative() }
+/** The answers of `tenant_deletion_arm_effect`, exactly as the gate gives them: any other key or state is a protocol fault. */
+const armAnswer = z.strictObject({ state: z.enum(['armed', 'already_armed']), ...armTimes })
+const disarmAnswer = z.strictObject({ state: z.enum(['disarmed', 'absent']) })
+const statusAnswer = z.union([z.strictObject({ state: z.literal('unarmed') }), z.strictObject({ state: z.enum(['mismatch', 'maturing', 'armed']), ...armTimes })])
+/** The arm effect asks for no permit and runs with no lease: it deletes nothing. */
+const noOwnership: AssertOwned = async () => {}
 
 /**
  * One effect behind the gate, with the permit protocol: a `{"permit": name}` line asks the control plane to re-check that it still owns the request
@@ -84,16 +94,27 @@ export function createDeletionEffects(config: Config, runtime: SharedRuntimeConf
   const env = options.env ?? process.env
   const backupRoot = options.backupRoot ?? join(runtime.stateDir, 'backups')
   const storageDrop = createTenantStorageDropRunner(config, { deps })
+  /** One request to the gate's arm effect (local scope: the network instance only reads the ledger it writes), its answer checked against the contract. */
+  const armEffect = async <T>(request: Record<string, unknown>, answer: z.ZodType<T>): Promise<T> => {
+    const result = await runPermitted({ deps, config, effect: 'tenant_deletion_arm_effect', assertOwned: noOwnership, signal, heartbeatMs: options.heartbeatMs, timeoutMs: ARM_TIMEOUT_MS,
+      request: { schemaVersion: 1, ...request } })
+    const parsed = answer.safeParse(result)
+    if (!parsed.success) throw Error('arm_answer_invalid')
+    return parsed.data
+  }
   return {
     stage: ({ stage, plan, planDigest, dryRun, assertOwned }) => {
       if (planDigestOf(plan) !== planDigest) throw Error('plan_digest_mismatch')
       return runPermitted({ deps, config, effect: 'tenant_drop_effect', assertOwned, signal, heartbeatMs: options.heartbeatMs,
         request: { action: stage satisfies DropStage, dryRun, plan: plan satisfies EffectPlan, planDigest } })
     },
+    arm: binding => armEffect({ operation: 'arm', ...binding }, armAnswer),
+    disarm: ({ tenantId, requestId }) => armEffect({ operation: 'disarm', tenantId, requestId }, disarmAnswer),
+    status: binding => armEffect({ operation: 'status', ...binding }, statusAnswer),
     /** The prune key and the bucket live in the environment of the gate's network instance: this runs its effect and holds neither. */
-    async purgeOffsite({ tenantId, settleSeconds, dryRun, assertOwned }) {
+    async purgeOffsite({ tenantId, requestId, settleSeconds, dryRun, assertOwned }) {
       const result = await runPermitted({ deps, config, effect: 'tenant_offsite_purge_effect', scope: 'network', assertOwned, signal, heartbeatMs: options.heartbeatMs, timeoutMs: OFFSITE_TIMEOUT_MS,
-        request: { action: 'purge', dryRun, tenantId, settleSeconds } })
+        request: { action: 'purge', dryRun, tenantId, requestId, settleSeconds } })
       if (dryRun) {
         if (result.state !== 'would_purge') throw Error('offsite_purge_failed')
         return { state: 'would_purge' }
@@ -116,10 +137,10 @@ export function createDeletionEffects(config: Config, runtime: SharedRuntimeConf
       if (typeof removed !== 'number' || !Number.isInteger(removed) || removed < 0) throw Error('relay_purge_failed')
       return { state: removed > 0 ? 'unbound' : 'absent' }
     },
-    /** The agent address and its admin token live in the environment of the gate's network instance: this runs its effect and holds neither. The request always names the tenant's database. */
-    async cleanTelephony({ tenantId, database, dryRun, assertOwned }) {
+    /** The agent address and its admin token live in the environment of the gate's network instance: this runs its effect and holds neither. The request always names the tenant's database and the deletion request, which the gate checks against its ledger entry. */
+    async cleanTelephony({ tenantId, requestId, database, dryRun, assertOwned }) {
       const body = await runPermitted({ deps, config, effect: 'tenant_telephony_effect', scope: 'network', assertOwned, signal, heartbeatMs: options.heartbeatMs, timeoutMs: TELEPHONY_TIMEOUT_MS,
-        request: { schemaVersion: 1, operation: 'purge', tenantId, database, requestId: randomUUID(), dryRun } })
+        request: { schemaVersion: 1, operation: 'purge', tenantId, database, requestId, dryRun } })
       if (body.state === 'not_configured') return { state: 'not_configured' }
       if (dryRun) {
         if (body.state !== 'would_purge') throw Error('telephony_purge_failed')

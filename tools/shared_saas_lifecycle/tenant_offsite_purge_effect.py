@@ -12,7 +12,8 @@ process that holds the bucket and the separate prune key (the only key that can 
 `LIWAN_TENANT_DELETION_OFFSITE_STORE_ROOT` for a filesystem store in an acceptance drill. The control plane's worker holds none of them.
 
 Request (`{"effect": "tenant_offsite_purge_effect"}` first, then, with the gate's `config` added):
-`{"action": "purge", "tenantId": <registry id>, "settleSeconds": <0..3600>, "dryRun": <bool, optional>}`.
+`{"action": "purge", "tenantId": <registry id>, "requestId": <the deletion request's uuid>, "settleSeconds": <0..3600>, "dryRun": <bool, optional>}`.
+The `requestId` is only what the gate compares with the tenant's armed deletion entry; the purge itself does not use it.
 
 A real purge asks the control plane for the permit `purge-offsite` once, before the first deletion (`odoo_effect.permit`: the control
 plane re-checks that it still owns the request). A dry run asks for none and changes nothing: it validates the tenant id and that the
@@ -29,6 +30,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import sys
 from pathlib import Path
@@ -42,7 +44,8 @@ from tools.shared_saas_lifecycle.odoo_effect import MAX_OUTPUT, EffectError, per
 STORE_ROOT_ENV = 'LIWAN_TENANT_DELETION_OFFSITE_STORE_ROOT'
 PURGE_PERMIT = 'purge-offsite'
 MAX_SETTLE_SECONDS = 3600
-REQUEST_KEYS = {'action', 'tenantId', 'settleSeconds', 'config'}
+REQUEST_KEYS = {'action', 'tenantId', 'requestId', 'settleSeconds', 'config'}
+REQUEST_ID_RE = re.compile(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}')
 PROBE_NAME = '.preflight-probe'  # no object is named like this, so the listing is one empty page
 ERROR_CODES = frozenset({'request_invalid', 'offsite_not_empty', 'offsite_purge_failed', 'offsite_unreachable', 'offsite_store_unwritable',
                          'authority_lost', 'script_failed'})
@@ -53,6 +56,7 @@ def validate_request(request):
             or request['action'] != 'purge' or not isinstance(request['config'], dict)
             or not isinstance(request['tenantId'], str) or not REGISTRY_TENANT_RE.fullmatch(request['tenantId'])
             or request['tenantId'] == CONTROL_PLANE_SOURCE
+            or not isinstance(request['requestId'], str) or not REQUEST_ID_RE.fullmatch(request['requestId'])
             or type(request['settleSeconds']) is not int or not 0 <= request['settleSeconds'] <= MAX_SETTLE_SECONDS
             or type(request.get('dryRun', False)) is not bool):
         raise EffectError('request_invalid')

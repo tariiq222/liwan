@@ -13,6 +13,8 @@
 # create entries in the state directory, and systemd follows a link in ReadWritePaths=). The leading `-` only tolerates a host that init-host.sh has not
 # reached yet. A drill root anywhere else needs its own ReadWritePaths= line in the host drop-in. The unit cannot see the other state directories or the
 # backup keyring, which the gate's trust rule skips for this scope.
+# It also reads <state>/deletion-ledger (the gate's record of armed tenants; written by the local instance only). That directory is not in
+# InaccessiblePaths= and not in ReadWritePaths=: ProtectSystem=strict leaves it read-only here, which is all the gate's armed check needs.
 # The off-site dry run of the preflight checks that the root is writable, so a path this unit cannot write stops the deletion before the commit.
 #
 # Staging: a host that runs /srv/liwan-staging rewrites /srv/liwan in LIWAN_SHARED_RUNTIME_CONFIG, ReadWritePaths= AND InaccessiblePaths= together.
