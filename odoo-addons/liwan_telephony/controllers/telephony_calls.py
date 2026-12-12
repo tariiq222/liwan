@@ -113,7 +113,10 @@ class TelephonyCallsController(http.Controller):
         """
         call = get_company_call(call_id)
         recording_access = can_listen()
-        return {**dump_call(call, recording_access=recording_access), 'canListen': recording_access}
+        return {
+            **dump_call(call, recording_access=recording_access, observed_wait_ids=call._liwan_observed_wait_ids()),
+            'canListen': recording_access,
+        }
 
     @http.route('/api/v1/telephony/lookup', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler

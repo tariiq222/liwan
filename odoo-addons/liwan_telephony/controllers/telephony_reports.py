@@ -33,13 +33,14 @@ def _metrics(recording_access):
             'recordingsAvailable': 0 if recording_access else None}
 
 
-def _add(metrics, call):
+def _add(metrics, call, observed_wait_ids):
     metrics['total'] += 1
     # answered_at records the human pickup; queue entry/IVR answering never counts as an agent answer.
     answered = bool(call.answered_at)
     metrics['answered' if answered else 'abandoned' if call.abandoned else 'other'] += 1
-    metrics['waitSeconds'] += max(0, call.wait_seconds)
-    metrics['waitCount'] += 1
+    if call.id in observed_wait_ids:
+        metrics['waitSeconds'] += max(0, call.wait_seconds)
+        metrics['waitCount'] += 1
     if answered and call.ended_at >= call.answered_at:
         metrics['talkSeconds'] += int((call.ended_at - call.answered_at).total_seconds())
         metrics['talkCount'] += 1
@@ -62,8 +63,8 @@ class TelephonyReportsController(http.Controller):
     def queue_report(self, **_):
         """All metrics use the caller's normal call-read rules, scoped to the current company.
 
-        The range is mandatory (at most 92 local calendar days). Wait denominator is every completed visible queue
-        call, including recorded zero waits. Talk denominator is the answered calls with a valid answer-to-end span.
+        The range is mandatory (at most 92 local calendar days). Wait denominator includes only observed waits,
+        including measured zero waits; an unobserved wait contributes neither seconds nor a measurement. Talk denominator is the answered calls with a valid answer-to-end span.
         Anonymised calls retain anonymous counts but never identify an agent or count an accessible recording.
         """
         env = request.env
@@ -83,6 +84,7 @@ class TelephonyReportsController(http.Controller):
         calls = env['liwan.telephony.call'].search_fetch(domain, REPORT_FIELDS, limit=MAX_REPORT_CALLS + 1)
         if len(calls) > MAX_REPORT_CALLS:
             raise ApiError(422, 'report_too_large', request.env._('Choose a shorter period or a queue or agent filter.'), field='from')
+        observed_wait_ids = calls._liwan_observed_wait_ids()
         recording_access = can_listen()
         summary = _metrics(recording_access)
         queues, agents, dates = {}, {}, {}
@@ -96,7 +98,7 @@ class TelephonyReportsController(http.Controller):
             employee = agents.setdefault(agent_key, {'agent': {'id': agent.id, 'name': agent.display_name} if agent else None, **_metrics(recording_access)})
             date_row = dates.setdefault(day, {'date': day, **_metrics(recording_access)})
             for metrics in (summary, queue, employee, date_row):
-                _add(metrics, call)
+                _add(metrics, call, observed_wait_ids)
         return {
             'from': start.isoformat(), 'to': end.isoformat(), 'timeZone': zone_name,
             'summary': _finish(summary),

@@ -6,6 +6,7 @@ from .common import (
     MANAGER_PASSWORD,
     PHONE_USER_PASSWORD,
     LiwanTelephonyCase,
+    LiwanTelephonyEventsCase,
     set_feature,
 )
 from .test_telephony_calls import assert_refused
@@ -153,3 +154,61 @@ class TestQueueReport(LiwanTelephonyCase):
         report = self.api('GET', REPORT + '?from=2026-11-01&to=2026-11-01').json()
         self.assertEqual(report['summary']['total'], 2)
         self.assertEqual(report['byDate'][0]['date'], '2026-11-01')
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestQueueReportWaitEvidence(LiwanTelephonyEventsCase):
+    """NULL is retained by actual ingress; Odoo's scalar Integer read alone loses this evidence."""
+
+    def setUp(self):
+        super().setUp()
+        set_feature(self, QUEUES_FEATURE)
+        self.manager.tz = 'Asia/Riyadh'
+        self.queue = self.env['liwan.telephony.queue'].create({'name': 'Observed waits', 'number': '7010'})
+        self.sign_in(self.manager, MANAGER_PASSWORD)
+
+    def ingress(self, key, wait, *, day='25'):
+        # The wire requires the key; null means the phone system supplied no measurement.
+        values = {
+            'state': 'ended', 'queue_id': self.queue.id, 'connected_number': '1001', 'dialed_exten': '1001',
+            'wait_seconds': wait,
+            'started_at': f'2026-11-{day}T09:00:00Z', 'answered_at': f'2026-11-{day}T09:00:30Z',
+            'ended_at': f'2026-11-{day}T09:02:00Z',
+        }
+        payload = self.make_envelope(key, linkedid=key, **values)
+        response = self.post_event(payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        return self.env['liwan.telephony.call'].browse(response.json()['callId'])
+
+    def test_unknown_wait_is_not_a_measured_zero_in_every_report_breakdown_or_call(self):
+        thirty = self.ingress('wait-evidence-thirty', 30)
+        missing = self.ingress('wait-evidence-omitted', None)
+        # SQL NULL survives ingress even though the scalar Integer API reads both NULL and zero as0.
+        evidence = self.env['liwan.telephony.call']._read_group(
+            [('id', 'in', [thirty.id, missing.id])], ['id'], ['wait_seconds:count'],
+        )
+        self.assertEqual({call.id: count for call, count in evidence}, {thirty.id: 1, missing.id: 0})
+        self.assertEqual(missing.wait_seconds, 0)
+        report = self.api('GET', REPORT + PERIOD).json()
+        for metrics in [report['summary'], *report['byQueue'], *report['byAgent'], *report['byDate']]:
+            self.assertEqual((metrics['total'], metrics['waitSeconds'], metrics['waitCount'], metrics['averageWaitSeconds']), (2, 30, 1, 30))
+        self.assertIsNone(self.api('GET', f'{CALLS}/{missing.id}').json()['waitSeconds'])
+        listed = self.api('GET', CALLS + PERIOD).json()['items']
+        self.assertIsNone(next(row for row in listed if row['id'] == missing.id)['waitSeconds'])
+        zero = self.ingress('wait-evidence-zero', 0)
+        report = self.api('GET', REPORT + PERIOD).json()
+        for metrics in [report['summary'], *report['byQueue'], *report['byAgent'], *report['byDate']]:
+            self.assertEqual((metrics['total'], metrics['waitSeconds'], metrics['waitCount'], metrics['averageWaitSeconds']), (3, 30, 2, 15))
+        self.assertEqual(self.api('GET', f'{CALLS}/{zero.id}').json()['waitSeconds'], 0)
+        # A later event that carries no observation preserves a measured zero.
+        payload = self.make_envelope('wait-evidence-zero-late', linkedid=zero.linkedid, queue_id=self.queue.id)
+        self.assertEqual(self.post_event(payload).status_code, 200)
+        self.assertEqual(self.api('GET', f'{CALLS}/{zero.id}').json()['waitSeconds'], 0)
+
+    def test_an_unknown_only_day_has_no_wait_average_and_keeps_known_days_separate(self):
+        self.ingress('wait-evidence-known-day', 30)
+        self.ingress('wait-evidence-unknown-day', None, day='26')
+        report = self.api('GET', REPORT + '?from=2026-11-25&to=2026-11-26').json()
+        self.assertEqual([(row['date'], row['waitCount'], row['averageWaitSeconds']) for row in report['byDate']], [
+            ('2026-11-25', 1, 30), ('2026-11-26', 0, None),
+        ])

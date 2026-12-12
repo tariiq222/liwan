@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { callDuration, callNumber, callParty, callTime, recordingAvailable } from '../../../components/telephony/callPresentation'
+import { callDuration, callNumber, callParty, callTime, callWait, recordingAvailable } from '../../../components/telephony/callPresentation'
 import { owningListBack } from '../../../utils/recordListOrigin'
 
 // The two call pages read the same helpers for what a call shows and where it goes back to; the pages themselves are
@@ -125,5 +125,14 @@ describe('recording review after a call', () => {
     expect(recordingAvailable({ state: 'ended', endedAt: null, recordingState: 'available' })).toBe(false)
     expect(recordingAvailable({ state: 'ended', endedAt: '2026-11-25T10:00:00Z', recordingState: 'available' })).toBe(true)
     expect(recordingAvailable({ state: 'ended', endedAt: '2026-11-25T10:00:00Z', recordingState: 'expired' })).toBe(false)
+  })
+})
+
+
+describe('queue wait presentation', () => {
+  it('keeps an unobserved wait empty and a measured zero visible', () => {
+    expect(callWait(null)).toBeNull()
+    expect(callWait(0)).toBe('0:00')
+    expect(callWait(30)).toBe('0:30')
   })
 })
