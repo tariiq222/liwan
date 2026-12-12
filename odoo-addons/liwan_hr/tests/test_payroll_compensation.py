@@ -9,14 +9,14 @@ from odoo.addons.liwan_hr.serializers.payroll.compensation import parse_compensa
 COMPENSATION_KEYS = {
     'employee', 'basic_wage', 'housing_allowance', 'transport_allowance', 'other_allowance',
     'fixed_wage', 'iban', 'bank', 'gosi_number', 'gosi_registration_date', 'nationality', 'relationship_type',
-    'currency',
+    'statutory_benefits_apply', 'currency',
 }
 SALARY_KEYS = {'basic_wage', 'housing_allowance', 'iban', 'gosi_number', 'compensation', 'wage'}
 VALID_IBAN = 'SA0380000000608010167519'
 PUT_BODY = {
     'basic_wage': 10000, 'housing_allowance': 2500, 'transport_allowance': 1000, 'other_allowance': 0,
     'iban': VALID_IBAN, 'bank_id': None, 'gosi_number': '123456789', 'gosi_registration_date': '2024-01-01',
-    'relationship_type': 'employee',
+    'relationship_type': 'employee', 'statutory_benefits_apply': True,
 }
 
 
@@ -218,3 +218,77 @@ class TestPayrollCompensation(PayrollCase):
             self.env['liwan.hr.compensation'].create({'employee_id': self.make_employee('Default').id, 'basic_wage': 1})
             .relationship_type, 'employee',
         )
+
+    def test_the_statutory_benefits_switch_is_read_and_written_through_the_api(self):
+        self._login(self.manager)
+        self.assertIs(self._get().json()['statutory_benefits_apply'], True)
+        for value in (False, True):
+            with self.subTest(value=value):
+                res = self._put({**PUT_BODY, 'relationship_type': 'consultant', 'statutory_benefits_apply': value})
+                self.assertEqual(res.status_code, 200, res.text)
+                self.assertIs(res.json()['statutory_benefits_apply'], value)
+                self.assertIs(self.env['liwan.hr.compensation'].search([('employee_id', '=', self.target.id)]).statutory_benefits_apply, value)
+        self._login(self.reader)
+        self.assertIs(self._get().json()['statutory_benefits_apply'], True)
+
+    def test_the_statutory_benefits_switch_is_required_and_boolean(self):
+        self._login(self.manager)
+        res = self._put({key: value for key, value in PUT_BODY.items() if key != 'statutory_benefits_apply'})
+        self.assertEqual((res.status_code, res.json()['field']), (422, 'statutory_benefits_apply'))
+        for value in ('yes', 1, 0, None):
+            with self.subTest(value=value):
+                res = self._put({**PUT_BODY, 'statutory_benefits_apply': value})
+                self.assertEqual((res.status_code, res.json()['code'], res.json()['field']), (422, 'invalid', 'statutory_benefits_apply'))
+        self.assertIs(self.env['liwan.hr.compensation'].search([('employee_id', '=', self.target.id)]).statutory_benefits_apply, True)
+
+    def test_a_reader_cannot_change_the_statutory_benefits_switch(self):
+        self._login(self.reader)
+        res = self._put({**PUT_BODY, 'statutory_benefits_apply': False})
+        self.assertEqual((res.status_code, res.json()['code']), (403, 'forbidden'))
+        self.assertIs(self.env['liwan.hr.compensation'].search([('employee_id', '=', self.target.id)]).statutory_benefits_apply, True)
+
+    def test_a_new_record_takes_the_switch_from_its_relationship_type(self):
+        Compensation = self.env['liwan.hr.compensation']
+        for relationship, expected in (
+            ('employee', True), ('independent_contractor', False), ('consultant', False), ('other_cooperation', False),
+        ):
+            with self.subTest(relationship=relationship):
+                employee = self.make_employee(f'Default {relationship}')
+                record = Compensation.create({'employee_id': employee.id, 'basic_wage': 1, 'relationship_type': relationship})
+                self.assertIs(record.statutory_benefits_apply, expected)
+        untyped = Compensation.create({'employee_id': self.make_employee('Default untyped').id, 'basic_wage': 1})
+        self.assertIs(untyped.statutory_benefits_apply, True)
+
+    def test_an_explicit_switch_wins_on_create_and_write(self):
+        Compensation = self.env['liwan.hr.compensation']
+        contractor = Compensation.create({
+            'employee_id': self.make_employee('Explicit on').id, 'basic_wage': 1,
+            'relationship_type': 'independent_contractor', 'statutory_benefits_apply': True,
+        })
+        self.assertIs(contractor.statutory_benefits_apply, True)
+        employee = Compensation.create({
+            'employee_id': self.make_employee('Explicit off').id, 'basic_wage': 1, 'statutory_benefits_apply': False,
+        })
+        self.assertIs(employee.statutory_benefits_apply, False)
+        employee.write({'relationship_type': 'consultant', 'statutory_benefits_apply': True})
+        self.assertIs(employee.statutory_benefits_apply, True)
+
+    def test_changing_the_relationship_type_resets_the_switch_to_the_new_default(self):
+        record = self.env['liwan.hr.compensation'].search([('employee_id', '=', self.target.id)])
+        record.write({'relationship_type': 'independent_contractor'})
+        self.assertIs(record.statutory_benefits_apply, False)
+        record.write({'relationship_type': 'employee'})
+        self.assertIs(record.statutory_benefits_apply, True)
+        record.write({'basic_wage': 11000})
+        self.assertIs(record.statutory_benefits_apply, True)
+
+    def test_a_write_that_keeps_the_type_keeps_a_manual_switch(self):
+        record = self.env['liwan.hr.compensation'].search([('employee_id', '=', self.target.id)])
+        record.write({'relationship_type': 'consultant', 'statutory_benefits_apply': True})
+        record.write({'relationship_type': 'consultant'})
+        self.assertIs(record.statutory_benefits_apply, True)
+        other = self.env['liwan.hr.compensation'].create({
+            'employee_id': self.make_employee('Mixed batch').id, 'basic_wage': 1,
+        })
+        (record | other).write({'relationship_type': 'consultant'})
+        self.assertEqual((record.statutory_benefits_apply, other.statutory_benefits_apply), (True, False))

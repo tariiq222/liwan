@@ -22,7 +22,7 @@ describe('tenant status runner', () => {
     const run = createTenantStatusRunner(pool, config, new AbortController().signal, { deps: { spawnChild: spawnChild as never } })
     const result = run({ tenant_id, status: 'suspended', suspension_reason: 'non_payment' })
     await vi.waitFor(() => expect(spawnChild).toHaveBeenCalled())
-    expect(spawnChild.mock.calls[0]).toMatchObject({ 0: 'python3', 1: ['-E', '-s', '-B', '-m', 'tools.shared_saas_lifecycle.effect_gate'] })
+    expect(spawnChild.mock.calls[0]).toMatchObject({ 0: 'python3', 1: ['-E', '-s', '-B', '-m', 'tools.shared_saas_lifecycle.effect_gate', '--scope', 'local'] })
     child.stdout.emit('data', JSON.stringify({ result: { status: 'suspended' } }) + '\n{"exit":0}\n'); child.emit('close', 0)
     expect(await result).toEqual({ status: 'suspended' })
     const [header, request] = stdin.join('').split('\n').filter(Boolean).map(line => JSON.parse(line))

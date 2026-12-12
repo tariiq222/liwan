@@ -9,6 +9,10 @@
 #   systemctl daemon-reload
 #   systemctl enable --now liwan-tenant-backup.timer
 #
+# Updating a host that already runs this unit: install it again and run `systemctl daemon-reload` before the next release, or that
+# release runs without the fence (the release creates the lock directory itself, but a capture of an older unit locks under its
+# private /tmp, which the release cannot see).
+#
 # Prerequisites this unit does not create:
 #   * /etc/liwan/tenant-backup.env, operator-owned, mode 0600, plain KEY=value lines (see the example file): the bucket, the capture key
 #     and the separate prune key, the backup keyring and current key id, the registry path, the capture paths and the LIWAN_ALERT_* channels. Values never
@@ -25,8 +29,18 @@ WorkingDirectory=/opt/liwan/current
 EnvironmentFile=/etc/liwan/tenant-backup.env
 ExecStart=/usr/bin/python3 -B -m deploy.backup.schedule
 StateDirectory=liwan-tenant-backup
+# The directory of the per-database lock and hold files (deploy/backup/lock.py: DEFAULT_LOCK_DIR = /run/<this name>). A release
+# reads the same path, so a release and a capture see one another through it; PrivateTmp below hides /tmp, never /run.
+# RuntimeDirectoryPreserve=yes is mandatory: without it systemd deletes the directory every time this oneshot stops.
+RuntimeDirectory=liwan-backup-locks
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 # A full run backs up every tenant in turn; this ceiling is far above the hour the next run starts in, so a hung capture is killed.
+# deploy/backup/schedule.py stops starting captures well before it (UNIT_TIMEOUT_SECONDS, asserted equal to this number by its test).
 TimeoutStartSec=3300
+# On the timeout systemd sends SIGTERM first; the run then alerts for every tenant it did not finish (one alert each) before it exits.
+# This is the time it has to do that before SIGKILL.
+TimeoutStopSec=300

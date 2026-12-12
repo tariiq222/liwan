@@ -1,0 +1,20 @@
+# Socket for the network instance of the tenant lifecycle effect gate. systemd listens here and starts one
+# liwan-effect-network@.service per connection (Accept=yes) as the `liwan-effect` account, WITHOUT docker. It
+# serves only the two purges that need the network (the off-site backup purge and the telephony cell purge);
+# the docker instance (liwan-effect.socket) refuses them and this one refuses everything else.
+# The control-plane worker connects as `liwan-worker` (group access to this socket).
+# Install next to the other units, see liwan-shared-worker.service.
+[Unit]
+Description=Liwan tenant lifecycle effect socket (network effects, no docker)
+Documentation=file:///opt/liwan/current/docs/operations/environment-bringup.md
+
+[Socket]
+ListenStream=/run/liwan-effect-network.sock
+SocketUser=root
+SocketGroup=liwan-worker
+SocketMode=0660
+Accept=yes
+MaxConnections=8
+
+[Install]
+WantedBy=sockets.target

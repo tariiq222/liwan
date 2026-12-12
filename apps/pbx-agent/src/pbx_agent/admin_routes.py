@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from pbx_agent.esl import EslClient
     from pbx_agent.ingest import EslIngest
     from pbx_agent.queue import EventQueue
+    from pbx_agent.queue_status import QueueStatus
     from pbx_agent.sessions import SessionManager
     from pbx_agent.settings import Settings
     from pbx_agent.tenants import TenantConfig
@@ -51,32 +52,31 @@ def _require_admin_token(request: Request, settings: Settings) -> None:
 
 def _resolve_target_tenant(
     tenant_id: str,
-    database: str | None,
+    database: str,
     settings: Settings,
     store: CellStore,
 ) -> tuple[str, TenantConfig | None]:
     """Verify tenant/database alignment so a purge can never target another tenant."""
     reg_tenant = settings.tenants.by_tenant_id(tenant_id)
     db_for_tenant = store.find_tenant_database(tenant_id)
-    if database is not None:
-        if reg_tenant is not None and reg_tenant.database != database:
-            raise HTTPException(status_code=409)
-        if db_for_tenant is not None and db_for_tenant != database:
-            raise HTTPException(status_code=409)
-        if reg_tenant is None and db_for_tenant is None:
-            reg_by_db = settings.tenants.by_database(database)
-            if reg_by_db is not None:
-                if len(settings.tenants) != 1 or reg_by_db.tenant_id != database:
-                    raise HTTPException(status_code=409)
-                cell_db_for_reg = store.find_tenant_database(reg_by_db.tenant_id)
-                if cell_db_for_reg is not None and cell_db_for_reg != database:
-                    raise HTTPException(status_code=409)
-                return reg_by_db.tenant_id, reg_by_db
-            tid_by_db = store.find_tenant_id_by_database(database)
-            if tid_by_db is not None:
-                if len(settings.tenants) != 1 or tid_by_db != database:
-                    raise HTTPException(status_code=409)
-                return tid_by_db, None
+    if reg_tenant is not None and reg_tenant.database != database:
+        raise HTTPException(status_code=409)
+    if db_for_tenant is not None and db_for_tenant != database:
+        raise HTTPException(status_code=409)
+    if reg_tenant is None and db_for_tenant is None:
+        reg_by_db = settings.tenants.by_database(database)
+        if reg_by_db is not None:
+            if len(settings.tenants) != 1 or reg_by_db.tenant_id != database:
+                raise HTTPException(status_code=409)
+            cell_db_for_reg = store.find_tenant_database(reg_by_db.tenant_id)
+            if cell_db_for_reg is not None and cell_db_for_reg != database:
+                raise HTTPException(status_code=409)
+            return reg_by_db.tenant_id, reg_by_db
+        tid_by_db = store.find_tenant_id_by_database(database)
+        if tid_by_db is not None:
+            if len(settings.tenants) != 1 or tid_by_db != database:
+                raise HTTPException(status_code=409)
+            return tid_by_db, None
     return tenant_id, reg_tenant
 
 
@@ -90,6 +90,7 @@ def register_admin_routes(
     queue: EventQueue,
     callcenter: CallCenter,
     ingest: EslIngest | None = None,
+    queue_status: QueueStatus | None = None,
 ) -> None:
     """Mount private control-plane tenant lifecycle routes on ``app``."""
 
@@ -103,15 +104,14 @@ def register_admin_routes(
         clean_tid = tenant_id.strip().lower()
         if not TENANT_ID.fullmatch(clean_tid):
             raise HTTPException(status_code=400)
-        clean_db: str | None = None
-        if database is not None and database != "":
-            if not DATABASE_NAME.fullmatch(database):
-                raise HTTPException(status_code=400)
-            clean_db = database
+        if not database:
+            raise HTTPException(status_code=422)
+        if not DATABASE_NAME.fullmatch(database):
+            raise HTTPException(status_code=400)
 
         try:
             effective_tid, reg_tenant = await run_in_threadpool(
-                _resolve_target_tenant, clean_tid, clean_db, settings, store
+                _resolve_target_tenant, clean_tid, database, settings, store
             )
             line_ids = await run_in_threadpool(store.list_tenant_line_ids, effective_tid)
         except CellStoreError as error:
@@ -120,6 +120,8 @@ def register_admin_routes(
         # Record durable purge tombstone and clear local SQLite queue (including pending_uploads) first so
         # Reconciler, EslIngest, Delivery, RecordingUploader, and mod_xml_curl immediately ignore this tenant.
         queue_rows_deleted = await run_in_threadpool(queue.purge_tenant, effective_tid)
+        if queue_status is not None:
+            queue_status.forget(effective_tid)
 
         # Fail closed on FreeSWITCH ESL errors BEFORE deleting fs_lines from cell_db so retries still know
         # which gateways must be killed and a failed ESL call never reports 200 purged.

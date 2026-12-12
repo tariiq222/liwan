@@ -206,14 +206,16 @@ type Gate = { defer: string; alert: true; evidence?: Record<string, unknown> } |
 
 /**
  * The gate that proves, before anything is stopped or committed, that the plan names this tenant's database and that every destructive stage would pass:
- * `verify` must answer `ok`, then a dry run of every destructive stage. Any refusal defers with its code and alerts the vendor; the request stays withdrawable.
+ * `verify` must answer `ok`, then a dry run of every destructive stage and of the two purges that run later through the network effect gate (off-site and telephony),
+ * so a missing network gate, a missing key or a refused scope stops the deletion here and not after the commit. Any refusal defers with its code and alerts the vendor; the request stays withdrawable.
  * `absent` is not acceptable here: a database already gone is expected only after the commit.
  *
  * A tenant with no marker is stamped only when it was created before the marker requirement (`control_plane_state.marker_required_since`, written by the migration that
  * introduced it) and only after a clean dry run of the stamp; the real stamp is audited with the database, the plan digest and the effect's own checks, and returned
  * as evidence for the step ledger. A newer tenant with no marker is a refusal for an operator, and nothing is written.
  */
-async function verifyIdentity(ctx: Ctx, effect: EffectPlan, assertOwned: AssertOwned): Promise<Gate> {
+async function verifyIdentity(ctx: Ctx, plan: DeletionPlan, assertOwned: AssertOwned): Promise<Gate> {
+  const effect = plan.effect
   const digest = planDigestOf(effect)
   const call = (stage: DropStage, dryRun: boolean) => ctx.effects.stage({ stage, plan: effect, planDigest: digest, dryRun, assertOwned })
   const evidence: Record<string, unknown> = {}
@@ -230,6 +232,8 @@ async function verifyIdentity(ctx: Ctx, effect: EffectPlan, assertOwned: AssertO
     }
     if (verdict.verdict !== 'ok') return { defer: verdict.verdict === 'absent' ? 'database_absent' : codeOf(Error(String(verdict.code))), alert: true, evidence: { verdict: verdict.verdict, checks: verdict.checks ?? null } }
     for (const stage of DESTRUCTIVE_STAGES) await call(stage, true)
+    await ctx.effects.purgeOffsite({ tenantId: plan.offsite.prefix, settleSeconds: OFFSITE_SETTLE_SECONDS, dryRun: true, assertOwned })
+    await ctx.effects.cleanTelephony({ tenantId: effect.tenantId, database: effect.database, dryRun: true, assertOwned })
   } catch (error) {
     if (error instanceof LeaseLost || (error instanceof Error && LEASE_CODES.includes(error.message))) throw new LeaseLost()
     return { defer: codeOf(error), alert: true }
@@ -264,7 +268,7 @@ async function preflight(ctx: Ctx): Promise<Outcome> {
   if (early.blocked_by) return { defer: early.blocked_by, evidence: { checks: early.checks } }
   let candidate: DeletionPlan
   try { candidate = await buildDeletionPlan(ctx.pool, peek) } catch { return { defer: 'binding_found' } }
-  const gate = await verifyIdentity(ctx, candidate.effect, leaseOwned(ctx, ['due']))
+  const gate = await verifyIdentity(ctx, candidate, leaseOwned(ctx, ['due']))
   if ('defer' in gate) return gate
   return withTx(ctx, async (client, row, tenantId) => {
     if (row.state === 'deleting') return { evidence: { resumed: true, plan_digest: row.plan_digest } }
@@ -411,6 +415,7 @@ async function cleanTelephony(ctx: Ctx): Promise<Outcome> {
   const result = await ctx.effects.cleanTelephony({
     tenantId: effect.tenantId,
     database: effect.database,
+    dryRun: false,
     assertOwned: ownership(ctx, row.plan_digest, true),
   })
   if (result.state === 'not_configured') return { skip: 'telephony_not_configured' }
@@ -464,7 +469,7 @@ async function commit(ctx: Ctx): Promise<Outcome> {
   if ((await currentRow(ctx)).committed_at) return { evidence: { resumed: true } }
   const refreshed = await refreshPlan(ctx)
   if ('defer' in refreshed) return refreshed
-  const gate = await verifyIdentity(ctx, planOf(refreshed.row).effect, ownership(ctx, refreshed.row.plan_digest, false))
+  const gate = await verifyIdentity(ctx, planOf(refreshed.row), ownership(ctx, refreshed.row.plan_digest, false))
   if ('defer' in gate) return gate
   return withTx(ctx, async (client, row, tenantId) => {
     if (row.state !== 'deleting' || row.withdrawn_at) throw new StateChanged()
@@ -591,7 +596,7 @@ async function purgeLocalBackups(ctx: Ctx): Promise<Outcome> {
 
 async function purgeOffsite(ctx: Ctx): Promise<Outcome> {
   const row = await currentRow(ctx)
-  return { evidence: await ctx.effects.purgeOffsite({ tenantId: planOf(row).offsite.prefix, settleSeconds: OFFSITE_SETTLE_SECONDS, assertOwned: ownership(ctx, row.plan_digest, true) }) }
+  return { evidence: await ctx.effects.purgeOffsite({ tenantId: planOf(row).offsite.prefix, settleSeconds: OFFSITE_SETTLE_SECONDS, dryRun: false, assertOwned: ownership(ctx, row.plan_digest, true) }) }
 }
 
 /** S12: the registry keeps what the design says (invoices, credit notes, payments, the audit trail, this request, the trial claim, the legal name) and drops the operational rows. */

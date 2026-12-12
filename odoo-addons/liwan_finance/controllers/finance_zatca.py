@@ -16,6 +16,7 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_feature,
 )
 from odoo.addons.liwan_finance.serializers.zatca import (
+    count_test_documents,
     dump_zatca_backlog,
     dump_zatca_journal,
     dump_zatca_overdue_reporting,
@@ -29,7 +30,7 @@ from odoo.addons.liwan_finance.serializers.zatca import (
 ZATCA_OTP = re.compile(r'\d{6}', re.ASCII)
 ONBOARD_FIELDS = frozenset({'otp'})
 MODE_CONFIRMATION = {'sandbox': 'SANDBOX', 'preprod': 'SIMULATION', 'prod': 'PRODUCTION'}
-MODE_FIELDS = frozenset({'mode', 'confirmation', 'acknowledge_responsibility'})
+MODE_FIELDS = frozenset({'mode', 'confirmation', 'acknowledge_responsibility', 'acknowledge_test_documents', 'test_documents'})
 # The documents the work list holds: nothing that ZATCA accepted. Each state is told by the same classification as a submission.
 WAITING_STATES = ('pending', 'retry', 'rejected', 'blocked', 'unauthorized')
 MAX_WAITING = 500
@@ -63,7 +64,18 @@ def _parse_mode_request(payload):
     acknowledged = payload.get('acknowledge_responsibility', False)
     if not isinstance(acknowledged, bool):
         raise ApiError(422, 'invalid', 'acknowledge_responsibility must be true or false', field='acknowledge_responsibility')
-    return mode, acknowledged
+    return mode, acknowledged, _parse_test_documents_acknowledgement(payload)
+
+
+def _parse_test_documents_acknowledgement(payload):
+    """The count of test documents the user acknowledged, or None when they did not acknowledge (the count alone is no acknowledgement)."""
+    acknowledged = payload.get('acknowledge_test_documents', False)
+    if not isinstance(acknowledged, bool):
+        raise ApiError(422, 'invalid', 'acknowledge_test_documents must be true or false', field='acknowledge_test_documents')
+    count = payload.get('test_documents')
+    if count is not None and (isinstance(count, bool) or not isinstance(count, int) or count < 0):
+        raise ApiError(422, 'invalid', 'test_documents must be a whole number of zero or more', field='test_documents')
+    return count if acknowledged else None
 
 
 def _submit(invoice_id, *, retry):
@@ -87,15 +99,16 @@ class FinanceZatcaController(http.Controller):
         company = request.env.company
         return {**dump_zatca_readiness(company),
                 'backlog': dump_zatca_backlog(company),
-                'overdue_reporting': dump_zatca_overdue_reporting(company)}
+                'overdue_reporting': dump_zatca_overdue_reporting(company),
+                'test_documents': count_test_documents(company)}
 
     @http.route('/api/v1/finance/zatca/mode', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
     @requires_capability('finance.zatca.environment')
     def request_mode(self, **payload):
-        mode, acknowledged = _parse_mode_request(payload)
-        return request.env['liwan.finance.zatca']._liwan_request_environment(mode, acknowledged)
+        mode, acknowledged, acknowledged_test_documents = _parse_mode_request(payload)
+        return request.env['liwan.finance.zatca']._liwan_request_environment(mode, acknowledged, acknowledged_test_documents)
 
     @http.route('/api/v1/finance/zatca/journals/<int:journal_id>/onboard', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler

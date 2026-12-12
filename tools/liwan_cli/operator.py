@@ -77,6 +77,8 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 # One backup package, called as a module of this checkout; ``PYTHONPATH`` carries the repository to the child.
 BACKUP_COMMAND = ['-B', '-m', 'deploy.backup']
 BACKUP_KEY_VARIABLES = ('LIWAN_BACKUP_KEYRING_DIR', 'LIWAN_BACKUP_KEY_ID')
+# deploy.backup.lock.LOCK_DIR_ENV: the operator is no root party, so its scratch captures lock under the entry's own backup root.
+BACKUP_LOCK_DIR_VARIABLE = 'LIWAN_BACKUP_LOCK_DIR'
 RELEASE_POSTGRES = REPOSITORY_ROOT / 'deploy' / 'release' / 'tenant_postgres.py'
 
 # The row lock and revision check are in the same Odoo transaction as the ORM
@@ -634,9 +636,9 @@ def _backup_argv(entry, *arguments):
     return [entry['python'], *BACKUP_COMMAND, *arguments]
 
 
-def _backup_env():
-    """The package's child environment: this checkout on the path, and the keyring when the operator holds one."""
-    env = {'PYTHONPATH': str(REPOSITORY_ROOT)}
+def _backup_env(entry):
+    """The package's child environment: this checkout on the path, a lock directory of the entry's own, and the keyring when the operator holds one."""
+    env = {'PYTHONPATH': str(REPOSITORY_ROOT), BACKUP_LOCK_DIR_VARIABLE: str(Path(entry['backup_root']) / 'locks')}
     for variable in BACKUP_KEY_VARIABLES:
         if os.environ.get(variable):
             env[variable] = os.environ[variable]
@@ -687,7 +689,7 @@ def _fetch_candidate(entry, runner, operation_id):
     code, _ = _run(runner, _backup_argv(
         entry, 'fetch', '--kind', 'candidate', '--tenant', entry['database'],
         '--store-root', str(_candidate_store(entry, operation_id)), '--destination', str(candidate),
-    ), entry, **_backup_env())
+    ), entry, **_backup_env(entry))
     if code != 0:
         _discard_candidate(candidate)
         return None
@@ -705,7 +707,7 @@ def _candidate_backup(entry, runner, operation_id):
         '--store-root', str(_candidate_store(entry, operation_id)),
         '--work-root', str(Path(entry['backup_root']) / 'work'), '--pg-dump', entry['pg_dump'],
         '--pg-host', entry['pg_host'], '--pg-port', str(entry['pg_port']), '--pg-user', entry['pg_user'],
-    ), entry, **_backup_env())
+    ), entry, **_backup_env(entry))
     if code != 0:
         return False
     candidate = _fetch_candidate(entry, runner, operation_id)

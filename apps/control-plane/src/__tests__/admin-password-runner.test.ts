@@ -30,7 +30,7 @@ describe('effect request', () => {
     const p = run(input, new AbortController().signal)
     await vi.waitFor(() => expect(spawnChild).toHaveBeenCalled())
     const [command, args, options] = spawnChild.mock.calls[0] as unknown as [string, string[], { env: Record<string, string>; detached: boolean }]
-    expect(command).toBe('python3'); expect(args).toEqual(['-E', '-s', '-B', '-m', 'tools.shared_saas_lifecycle.effect_gate']); expect(options.detached).toBe(true)
+    expect(command).toBe('python3'); expect(args).toEqual(['-E', '-s', '-B', '-m', 'tools.shared_saas_lifecycle.effect_gate', '--scope', 'local']); expect(options.detached).toBe(true)
     expect(JSON.stringify(options.env)).not.toMatch(/secret/)
     const [header, request] = written.join('').split('\n').filter(Boolean).map(line => JSON.parse(line))
     expect(header).toEqual({ effect: 'admin_password_effect' })

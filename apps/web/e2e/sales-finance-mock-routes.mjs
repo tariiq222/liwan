@@ -139,7 +139,7 @@ function financeDetail({ order, invoice }) {
     id: invoice.id, name: invoice.number, move_type: 'out_invoice', state: invoice.state, payment_state: base.payment_state, partner: { id: order.customer_id, name: order.customer_name }, journal: JOURNAL,
     invoice_date: base.invoice_date, invoice_date_due: base.invoice_date_due, payment_term: null, currency: 'SAR',
     amount_untaxed: round2(invoice.total / 1.15), amount_tax: round2(invoice.total - invoice.total / 1.15), amount_total: invoice.total, amount_residual: base.amount_residual,
-    ref: order.number, debit_origin: null, credit_origin: null, zatca: null,
+    ref: order.number, debit_origin: null, credit_origin: null, zatca: null, zatca_environment: null,
     lines: [{ id: invoice.id * 10, name: invoice.kind === 'down_payment' ? 'دفعة مقدمة' : order.number, product: null, account: null, quantity: 1, price_unit: invoice.total, discount: 0, taxes: [], price_subtotal: invoice.total, price_total: invoice.total, analytic_distribution: [], asset_profile: null, asset: null }],
     allowed_actions: FINANCE_ACTIONS[invoice.state], blocked_actions: [],
     source_order: { id: order.id, number: order.number },

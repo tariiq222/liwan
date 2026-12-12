@@ -55,6 +55,8 @@ const zatcaStatus = {
   ],
   overdue_reporting: 0,
   backlog: { to_send: 4, retry: 2, rejected: 1, blocked: 0 },
+  // The documents a test environment accepted: the environment switch asks the user to acknowledge them.
+  test_documents: 3,
 }
 
 // The e-invoices ZATCA has not accepted, oldest first, one per waiting state; the backlog counts above are the page's headline numbers.
@@ -74,6 +76,7 @@ const waiting = waitingStates.map(([state, mode], index) => ({
     retry_count: state === 'retry' ? 2 : 0,
     last_attempt_at: state === 'retry' ? '2026-09-11T08:00:00Z' : null,
     next_retry_at: state === 'retry' ? '2026-09-11T08:05:00Z' : null,
+    environment: 'sandbox',
   },
 }))
 function waitingDocuments(url) {

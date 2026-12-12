@@ -395,13 +395,13 @@ class TestTelephonyCalls(LiwanTelephonyCase):
             self.assertEqual((result.status_code, result.json()['code']), (403, 'feature_not_included'), path)
 
     def test_the_recording_sub_feature_off_answers_403_and_can_listen_is_false(self):
-        self.call.recording_state = 'available'
+        self.call.write({'recording_state': 'available', 'state': 'ended'})
         set_feature(self, RECORDING_FEATURE, False)
         assert_refused(self, self.api('GET', f'{CALLS}/{self.call.id}/recording'), 403, 'feature_not_included')
         self.assertFalse(self.api('GET', f'{CALLS}/{self.call.id}').json()['canListen'])
 
     def test_the_recording_link_needs_the_listen_capability_and_a_visible_call(self):
-        self.call.recording_state = 'available'
+        self.call.write({'recording_state': 'available', 'state': 'ended'})
         link = f'{CALLS}/{self.call.id}/recording'
         self.sign_in(self.phone_user, PHONE_USER_PASSWORD)
         assert_refused(self, self.api('GET', link), 403, 'forbidden')
@@ -423,8 +423,17 @@ class TestTelephonyCalls(LiwanTelephonyCase):
         hidden = self.api('GET', link)
         self.assertEqual((hidden.status_code, hidden.json()['code']), (404, 'not_found'), hidden.text)
 
+    def test_a_listen_grant_in_another_company_never_opens_own_recordings_here(self):
+        company, caller, _colleague = self.two_company_reader('telephony_other_listen')
+        own = self.create_call_in(company, '1764110000.11', caller, recording_state='available')
+        self.sign_in(caller, PHONE_USER_PASSWORD)
+        detail = self.api('GET', f'{CALLS}/{own.id}').json()
+        self.assertFalse(detail['canListen'])
+        self.assertEqual(detail['recordingState'], 'none')
+        assert_refused(self, self.api('GET', f'{CALLS}/{own.id}/recording'), 403, 'forbidden')
+
     def test_the_agent_failures_answer_fixed_messages(self):
-        self.call.recording_state = 'available'
+        self.call.write({'recording_state': 'available', 'state': 'ended'})
         link = f'{CALLS}/{self.call.id}/recording'
         unconfigured = self.api('GET', link)
         assert_refused(self, unconfigured, 503, 'unavailable')
@@ -480,7 +489,7 @@ class TestTelephonyCalls(LiwanTelephonyCase):
         }))
 
     def test_recording_link_works_in_read_only_modes_and_audit_is_immutable(self):
-        self.call.recording_state = 'available'
+        self.call.write({'recording_state': 'available', 'state': 'ended'})
         self.set_agent()
         self.patch_agent(lambda method, url, payload, headers: {
             'url': 'https://recordings.test/ro.wav', 'expiresInSeconds': 45,
