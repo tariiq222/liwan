@@ -1108,11 +1108,12 @@ class TestPayrollEos(PayrollCase):
             (2, float(eos_award(Decimal(10500), Decimal(2), 'resignation'))),
         )
 
-    def test_the_unpaid_leave_rule_drops_the_decimal_residue_of_a_spread_part_day(self):
-        # 19 full days, 3 days sharing half a day, then a half day: 20 days, not 20 plus a 28th-digit residue.
-        covered = {date(2026, 6, 1) + timedelta(days=offset): Decimal(1) for offset in range(19)}
-        covered.update({date(2026, 6, 20) + timedelta(days=offset): Decimal('0.5') / 3 for offset in range(3)})
-        covered[date(2026, 6, 23)] = Decimal('0.5')
+    def test_the_unpaid_leave_rule_drops_the_float_residue_of_hour_leave_fractions(self):
+        # 17 full days, 3 days of an hour leave's float fraction (5 / 6 of a day) and a half day: 20 days, not 20
+        # plus a residue of the float (3 x 0.8333333333333334 is 2.5000000000000002).
+        covered = {date(2026, 6, 1) + timedelta(days=offset): Decimal(1) for offset in range(17)}
+        covered.update({date(2026, 6, 18) + timedelta(days=offset): Decimal(str(5 / 6)) for offset in range(3)})
+        covered[date(2026, 6, 21)] = Decimal('0.5')
         self.assertGreater(sum(covered.values(), Decimal(0)), Decimal(20))
         window = (date(2024, 12, 1), date(2026, 11, 30))
         self.assertEqual(unpaid_leave_service_days(UNPAID_LEAVE_BEYOND_FREE, covered, *window), Decimal(0))

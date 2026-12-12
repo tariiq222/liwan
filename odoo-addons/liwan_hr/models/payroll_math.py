@@ -28,8 +28,9 @@ UNPAID_LEAVE_NONE = 'none'
 UNPAID_LEAVE_RULES = (UNPAID_LEAVE_BEYOND_FREE, UNPAID_LEAVE_ALL_DAYS, UNPAID_LEAVE_NONE)
 # Calendar days of one unpaid leave that still count as service under ``beyond_20_per_leave``.
 UNPAID_LEAVE_FREE_DAYS = 20
-# The precision unpaid leave days are summed to: a decimal residue (an hour leave's fraction of a day, a 2 / 3
-# share) must never reach a threshold comparison such as 20 days or an anniversary.
+# The precision unpaid leave days are summed to: an hour leave's fraction of a day arrives as an Odoo float
+# (``Decimal(str(1 / 3))``), and the decimal residue of such fractions must never reach a threshold comparison
+# such as 20 days or an anniversary.
 UNPAID_LEAVE_DAY_PRECISION = Decimal('0.0001')
 # Whether unpaid absence days (approved payslip inputs) cut the service years: they share the values of the
 # unpaid leave rule that mean the same thing.
