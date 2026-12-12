@@ -44,7 +44,7 @@ class TestRecordingLifecycle(LiwanTelephonyCase):
         super().setUp()
         set_feature(self, EVENTS_FEATURE)
         set_feature(self, RECORDING_FEATURE)
-        self.call.recording_state = 'available'
+        self.call.write({'recording_state': 'available', 'state': 'ended'})
         self.set_agent(AGENT_URL, AGENT_KEY)
         self.link = f'/api/v1/telephony/calls/{self.call.id}/recording'
         self.sent = []
