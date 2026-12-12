@@ -16,6 +16,7 @@ KEYS = (
     'telephony_break_reasons',
     'telephony_calls',
     'telephony_settings',
+    'telephony_report_schedules',
 )
 
 
@@ -95,5 +96,6 @@ class TestTelephonyTenantExport(TransactionCase):
         self.assertNotIn('auth_username', line_header)
         self.assertNotIn('state_detail', line_header)
         technical = self.env['liwan.tenant.export.hooks']._liwan_export_technical_models()
+        self.assertEqual(technical['liwan.telephony.report.attempt'], 'log')
         self.assertEqual(technical['liwan.telephony.event'], 'runtime_state')
         self.assertEqual(technical['liwan.telephony.recording.access'], 'log')

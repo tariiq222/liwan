@@ -15,6 +15,13 @@ class LiwanTelephonyIrRule(models.Model):
     @api.model
     def _liwan_fresh_company_domain(self, model_name, mode):
         domain = super()._liwan_fresh_company_domain(model_name, mode)
+        if model_name in ('liwan.telephony.report.schedule', 'liwan.telephony.report.attempt') and not self.env.su:
+            service = self.env['liwan.access.service']
+            use = service._liwan_operation_capability_company_ids('telephony.use')
+            supervise = service._liwan_operation_capability_company_ids('telephony.supervise')
+            entitlements = self.env['liwan.entitlement.service']
+            features = all(entitlements._liwan_feature_included(key) for key in ('telephony.enabled', 'telephony.queues'))
+            return domain & Domain('company_id', 'in', list(set(use) & set(supervise)) if features else [])
         if (model_name != 'liwan.telephony.call' or mode != 'read' or self.env.su
                 or self.env.user.has_group('base.group_system') or self.env.user.has_group(EVENTS_GROUP)):
             return domain

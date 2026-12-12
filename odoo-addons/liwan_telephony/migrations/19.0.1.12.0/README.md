@@ -1,0 +1,1 @@
+New internal report schedule and recipient-attempt tables start empty. Odoo creates their schema, constraints, ACLs and scheduler; no existing business data needs backfilling. Existing report calculations and call visibility are preserved.

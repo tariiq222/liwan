@@ -71,5 +71,15 @@
             <field name="groups" eval="[Command.set([ref('group_telephony_events')])]"/>
             <field name="domain_force">[(1, '=', 1)]</field>
         </record>
+        <record id="liwan_telephony_report_schedule_owner_rule" model="ir.rule">
+            <field name="name">Telephony report schedule: own current-company schedules</field>
+            <field name="model_id" ref="model_liwan_telephony_report_schedule"/>
+            <field name="domain_force">[('company_id', '=', company_id), ('owner_id', '=', user.id)]</field>
+        </record>
+        <record id="liwan_telephony_report_attempt_owner_rule" model="ir.rule">
+            <field name="name">Telephony report attempt: own current-company schedule</field>
+            <field name="model_id" ref="model_liwan_telephony_report_attempt"/>
+            <field name="domain_force">[('company_id', '=', company_id), ('schedule_id.owner_id', '=', user.id)]</field>
+        </record>
     </data>
 </odoo>

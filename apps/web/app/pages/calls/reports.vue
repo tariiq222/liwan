@@ -5,6 +5,7 @@ import type { KpiTile } from '@liwan/ui/app/utils/kpiTile'
 import { formatDate } from '@liwan/ui/app/utils/formatDate'
 import { reportCsv, reportFilters } from '@/components/telephony/queueReport'
 import TelephonyQueueReportTable from '@/components/telephony/TelephonyQueueReportTable.vue'
+import TelephonyReportSchedulesCard from '@/components/telephony/TelephonyReportSchedulesCard.vue'
 import { TELEPHONY_QUEUES_FEATURE, useTelephonyQueuesQuery } from '@/composables/telephony/queuePresentation'
 import { canUse, hasFeature } from '@/modules/registry'
 import { saveBlob } from '@/utils/saveBlob'
@@ -58,6 +59,7 @@ function exportCsv() {
     </template>
     <SharedForbiddenState v-if="!allowed" :description="t('telephony.reports.forbidden')" />
     <div v-else class="liwan-page-stack">
+      <TelephonyReportSchedulesCard />
       <SharedListCard>
         <template #filters>
           <SharedFilterBar embedded :active-count="activeCount" :disabled="!hydrated" @clear="update({ from: undefined, to: undefined, queueId: undefined, user_id: undefined })">
@@ -75,7 +77,7 @@ function exportCsv() {
             </SharedFilterField>
           </SharedFilterBar>
         </template>
-        <p class="p-(--liwan-card-pad) text-sm text-muted">{{ t('telephony.reports.method') }}</p>
+        <p class="p-(--liwan-card-pad) text-sm text-muted">{{ t('telephony.reports.method') }}<span v-if="filters.timeZone !== undefined" class="mt-2 block">{{ t('telephony.reports.timezone') }}: <bdi>{{ filters.timeZone }}</bdi></span></p>
       </SharedListCard>
       <SharedPageState :loading="report.isLoading.value" :error="report.error.value" @retry="report.refetch()">
         <template v-if="data">

@@ -30,3 +30,5 @@ access_queue_member_use,liwan.telephony.queue.member.employee,model_liwan_teleph
 access_queue_member_manage,liwan.telephony.queue.member.manage,model_liwan_telephony_queue_member,group_cap_telephony_manage,1,1,1,1
 access_break_reason_use,liwan.telephony.break.reason.employee,model_liwan_telephony_break_reason,group_cap_telephony_use,1,0,0,0
 access_break_reason_manage,liwan.telephony.break.reason.manage,model_liwan_telephony_break_reason,group_cap_telephony_manage,1,1,1,1
+access_report_schedule_supervise,liwan.telephony.report.schedule.supervise,model_liwan_telephony_report_schedule,group_cap_telephony_supervise,1,1,1,1
+access_report_attempt_system,liwan.telephony.report.attempt.system,model_liwan_telephony_report_attempt,base.group_system,1,0,0,0

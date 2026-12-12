@@ -9,6 +9,12 @@ describe('queue report filters and export', () => {
     expect(reportFilters({}, '2026-11-25')).toEqual({ from: '2026-11-01', to: '2026-11-25', queueId: undefined, user_id: undefined })
     expect(reportFilters({ from: '2026-10-10', to: '2026-10-20', queueId: '3', user_id: '4' }, '2026-11-25')).toEqual({ from: '2026-10-10', to: '2026-10-20', queueId: 3, user_id: 4 })
   })
+  it('preserves an explicit scheduled-report timezone and leaves validation to the API', () => {
+    expect(reportFilters({ from: '2026-12-01', to: '2026-12-11', timeZone: 'Asia/Riyadh', queueId: '8' }, '2026-12-12')).toEqual({ from: '2026-12-01', to: '2026-12-11', timeZone: 'Asia/Riyadh', queueId: 8, user_id: undefined })
+    expect(reportFilters({ timeZone: ['America/New_York', 'UTC'] }, '2026-12-12').timeZone).toBe('America/New_York')
+    expect(reportFilters({ timeZone: 'Wrong/Zone' }, '2026-12-12').timeZone).toBe('Wrong/Zone')
+    expect(reportFilters({}, '2026-12-12')).not.toHaveProperty('timeZone')
+  })
   it('exports aggregate values with BOM and escapes formulas, quotes, commas, and newlines', () => {
     const result = reportCsv({ from: '2026-11-25', to: '2026-11-25', timeZone: 'Asia/Riyadh', summary: metrics, byQueue: [{ queue: { id: 1, name: ' =SUM(1,2)\n"x"' }, ...metrics }], byAgent: [], byDate: [] }, key => key)
     expect(result.startsWith('\uFEFF')).toBe(true)

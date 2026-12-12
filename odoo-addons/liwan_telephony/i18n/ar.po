@@ -24,11 +24,101 @@ msgid "Choose an ordered period of at most 92 days."
 msgstr "اختر فترة مرتبة لا تتجاوز 92 يومًا."
 
 #. module: liwan_telephony
-#: code:addons/liwan_telephony/controllers/telephony_reports.py:0
+#: code:addons/liwan_telephony/models/telephony_report_service.py:0
 msgid "Queue supervision is required in the current company."
 msgstr "تحتاج إلى صلاحية الإشراف على قوائم الانتظار في الشركة الحالية."
 
 #. module: liwan_telephony
-#: code:addons/liwan_telephony/controllers/telephony_reports.py:0
+#: code:addons/liwan_telephony/models/telephony_report_service.py:0
 msgid "Choose a shorter period or a queue or agent filter."
 msgstr "اختر فترة أقصر أو حدد قائمة انتظار أو موظفًا."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_report_schedule.py:0
+msgid "Choose a valid report schedule value."
+msgstr "اختر قيمة صحيحة لجدول التقرير."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_report_schedule.py:0
+msgid "Choose a queue in the current company."
+msgstr "اختر قائمة انتظار في الشركة الحالية."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_report_schedule.py:0
+msgid "Choose authorized internal report recipients in this company."
+msgstr "اختر مستلمين داخليين يملكون صلاحية التقارير في هذه الشركة."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_report_schedule.py:0
+msgid "Schedule ownership and delivery state cannot be changed."
+msgstr "لا يمكن تغيير مالك الجدول أو حالة إرساله مباشرة."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_report_schedule.py:0
+msgid "This schedule is being processed. Try again shortly."
+msgstr "تجري معالجة هذا الجدول. حاول مجددًا بعد قليل."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_report_schedule.py:0
+msgid "Only the scheduler may process report schedules."
+msgstr "تقتصر معالجة جداول التقارير على المجدول."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_report_schedule.py:0
+msgid "Scheduled call queue report"
+msgstr "تقرير قوائم انتظار الاتصالات المجدول"
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_report_schedule.py:0
+msgid "<p>A scheduled call queue report is ready.</p>"
+msgstr "<p>تقرير قوائم انتظار الاتصالات المجدول جاهز.</p>"
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_report_schedule.py:0
+msgid "Total"
+msgstr "الإجمالي"
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_report_schedule.py:0
+msgid "Answered"
+msgstr "المكالمات المُجابة"
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_report_schedule.py:0
+msgid "Abandoned"
+msgstr "المكالمات المتروكة"
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_report_schedule.py:0
+msgid "Open protected report"
+msgstr "فتح التقرير المحمي"
+
+#. module: liwan_telephony
+#: model:ir.model.constraint,message:liwan_telephony.constraint_liwan_telephony_report_schedule_name_length
+msgid "A schedule name is 1 to 80 characters."
+msgstr "يتكون اسم الجدول من حرف واحد إلى 80 حرفًا."
+
+#. module: liwan_telephony
+#: model:ir.model.constraint,message:liwan_telephony.constraint_liwan_telephony_report_schedule_clock_format
+msgid "Use a time in HH:mm format."
+msgstr "استخدم وقتًا بصيغة HH:mm."
+
+#. module: liwan_telephony
+#: model:ir.model.constraint,message:liwan_telephony.constraint_liwan_telephony_report_schedule_revision_positive
+msgid "A schedule revision is positive."
+msgstr "يجب أن يكون رقم مراجعة الجدول موجبًا."
+
+#. module: liwan_telephony
+#: model:ir.model.constraint,message:liwan_telephony.constraint_liwan_telephony_report_attempt_occurrence_unique
+msgid "A recipient receives one report per scheduled occurrence."
+msgstr "يتلقى كل مستلم تقريرًا واحدًا لكل موعد مجدول."
+
+#. module: liwan_telephony
+#: model:ir.model.constraint,message:liwan_telephony.constraint_liwan_telephony_report_attempt_mail_unique
+msgid "An outgoing report belongs to one recipient attempt."
+msgstr "يرتبط كل تقرير صادر بمحاولة إرسال واحدة لمستلم واحد."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/controllers/telephony_dates.py:0
+msgid "Choose a valid IANA timezone."
+msgstr "اختر منطقة زمنية صحيحة من قاعدة IANA."

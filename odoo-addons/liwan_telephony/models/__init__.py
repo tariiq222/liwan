@@ -16,6 +16,9 @@ from . import (
     telephony_line,
     telephony_queue,
     telephony_recording_access,
+    telephony_report_mail,
+    telephony_report_schedule,
+    telephony_report_service,
     telephony_settings,
     tenant_export,
 )

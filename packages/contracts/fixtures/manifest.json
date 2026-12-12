@@ -1527,6 +1527,46 @@
       "route": "/api/v1/telephony/queue-report",
       "status": 200,
       "schema": "TelephonyQueueReportSchema"
+    },
+    {
+      "name": "telephony/report-schedule-list",
+      "addon": "liwan_telephony",
+      "method": "GET",
+      "route": "/api/v1/telephony/report-schedules",
+      "status": 200,
+      "schema": "TelephonyReportScheduleListSchema"
+    },
+    {
+      "name": "telephony/report-schedule-create",
+      "addon": "liwan_telephony",
+      "method": "POST",
+      "route": "/api/v1/telephony/report-schedules",
+      "status": 200,
+      "schema": "TelephonyReportScheduleSchema"
+    },
+    {
+      "name": "telephony/report-schedule-update",
+      "addon": "liwan_telephony",
+      "method": "PATCH",
+      "route": "/api/v1/telephony/report-schedules/{schedule_id}",
+      "status": 200,
+      "schema": "TelephonyReportScheduleSchema"
+    },
+    {
+      "name": "telephony/report-schedule-delete",
+      "addon": "liwan_telephony",
+      "method": "DELETE",
+      "route": "/api/v1/telephony/report-schedules/{schedule_id}",
+      "status": 200,
+      "schema": "TelephonyReportScheduleDeleteSchema"
+    },
+    {
+      "name": "telephony/report-recipients",
+      "addon": "liwan_telephony",
+      "method": "GET",
+      "route": "/api/v1/telephony/report-schedules/recipients",
+      "status": 200,
+      "schema": "TelephonyReportRecipientListSchema"
     }
   ]
 }

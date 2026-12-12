@@ -24,4 +24,14 @@
         <field name="interval_type">hours</field>
         <field name="active" eval="True"/>
     </record>
+    <record id="ir_cron_liwan_telephony_report_schedules" model="ir.cron">
+        <field name="name">Telephony: queue scheduled internal reports</field>
+        <field name="model_id" ref="model_liwan_telephony_report_schedule"/>
+        <field name="state">code</field>
+        <field name="code">model._liwan_process_due()</field>
+        <field name="user_id" ref="base.user_root"/>
+        <field name="interval_number">5</field>
+        <field name="interval_type">minutes</field>
+        <field name="active" eval="True"/>
+    </record>
 </odoo>

@@ -7,7 +7,8 @@ export function reportFilters(query: Record<string, unknown>, today: string) {
     const parsed = Number(text(value))
     return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined
   }
-  return { from: text(query.from) ?? `${today.slice(0, 7)}-01`, to: text(query.to) ?? today, queueId: id(query.queueId), user_id: id(query.user_id) }
+  const timeZone = text(query.timeZone)
+  return { ...(timeZone !== undefined ? { timeZone } : {}), from: text(query.from) ?? `${today.slice(0, 7)}-01`, to: text(query.to) ?? today, queueId: id(query.queueId), user_id: id(query.user_id) }
 }
 
 const METRICS = ['total', 'answered', 'abandoned', 'other', 'waitSeconds', 'waitCount', 'averageWaitSeconds', 'talkSeconds', 'talkCount', 'averageTalkSeconds', 'recordingsAvailable'] as const satisfies readonly (keyof TelephonyQueueMetrics)[]
