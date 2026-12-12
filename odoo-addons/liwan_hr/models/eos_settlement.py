@@ -1,6 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 
 from odoo import api, fields, models
@@ -142,15 +142,9 @@ class LiwanHrPayrollEosSettlement(models.Model):
         calculator = self.env['liwan.hr.payroll.calculator']
         covered = defaultdict(Decimal)
         for leave in leaves:
-            first = max(leave.request_date_from, start)
-            last = min(leave.request_date_to, day)
-            span = (last - first).days + 1
-            if span <= 0:
-                continue
-            # The leave's days inside the window, in the unit the salary deduction uses, spread over its days.
-            share = calculator._liwan_leave_days(leave, first, last) / span
-            for offset in range(span):
-                covered[first + timedelta(days=offset)] += share
+            # The leave's days inside the window, in the unit the salary deduction uses: a half-taken edge day is 0.5.
+            for leave_day, share in calculator._liwan_leave_day_shares(leave, start, day).items():
+                covered[leave_day] += share
         return unpaid_leave_service_days(settings.unpaid_leave_service_rule, covered, start, day)
 
     @api.model

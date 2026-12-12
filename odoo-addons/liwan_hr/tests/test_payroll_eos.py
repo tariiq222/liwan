@@ -818,6 +818,58 @@ class TestPayrollEos(PayrollCase):
                 leave = self._create_half_day_leave(employee, half_type, leave_day, leave_day, from_period, to_period)
                 self.assertEqual(calculator._liwan_leave_days(leave, leave_day, leave_day), Decimal(days))
 
+    def test_two_leaves_sharing_a_day_cut_the_service_by_the_days_the_salary_deducts(self):
+        half_type = self._half_day_type()
+        employee = self._rule_employee('Eos Shared Day')
+        # The morning of 3 June ends the first leave and its afternoon starts the second: 2.5 + 0.5 days.
+        self._create_half_day_leave(employee, half_type, date(2026, 6, 1), date(2026, 6, 3), 'am', 'am')
+        self._create_half_day_leave(employee, half_type, date(2026, 6, 3), date(2026, 6, 3), 'pm', 'pm')
+        settings = self.env['liwan.hr.payroll.settings']._liwan_for_company(self.env.company)
+        calculator = self.env['liwan.hr.payroll.calculator']
+        self.assertEqual(calculator._liwan_unpaid_days(employee, settings, [(date(2026, 6, 1), date(2026, 6, 30))]), 3)
+        window = (date(2023, 12, 1), DEPARTURE)
+        for rule, days in ((UNPAID_LEAVE_ALL_DAYS, 3), (UNPAID_LEAVE_BEYOND_FREE, 0), (UNPAID_LEAVE_NONE, 0)):
+            with self.subTest(rule=rule):
+                self._set_rule(rule)
+                settings = self.env['liwan.hr.payroll.settings']._liwan_for_company(self.env.company)
+                leaves = calculator._liwan_unpaid_leaves(employee, settings, [window])
+                self.assertEqual(
+                    self.env['liwan.hr.payroll.eos.settlement']._liwan_unpaid_leave_service_days(
+                        leaves, settings, *window,
+                    ),
+                    Decimal(days),
+                )
+        self._assert_service_cut_by_rule(employee, {
+            UNPAID_LEAVE_ALL_DAYS: 3, UNPAID_LEAVE_BEYOND_FREE: 0, UNPAID_LEAVE_NONE: 0,
+        })
+
+    def test_an_hour_leave_and_a_half_day_on_one_day_add_up_the_same_in_salary_and_service(self):
+        half_type = self._half_day_type()
+        hourly = self.env['hr.leave.type'].create({
+            'name': 'Eos hour unpaid', 'request_unit': 'hour', 'requires_allocation': False,
+        })
+        self.env['liwan.hr.payroll.settings']._liwan_save(self.env.company, {
+            'unpaid_leave_type_ids': [(6, 0, [half_type.id, hourly.id])], 'unpaid_leave_service_rule': UNPAID_LEAVE_ALL_DAYS,
+        })
+        employee = self._rule_employee('Eos Hour And Half')
+        self._create_half_day_leave(employee, half_type, date(2026, 6, 2), date(2026, 6, 2), 'am', 'am')
+        hour = self.env['hr.leave'].create({
+            'employee_id': employee.id, 'holiday_status_id': hourly.id,
+            'request_date_from': date(2026, 6, 2), 'request_date_to': date(2026, 6, 2),
+            'request_unit_hours': True, 'request_hour_from': 14, 'request_hour_to': 16,
+        })
+        hour.action_approve()
+        self.assertEqual((hour.state, hour.number_of_days), ('validate', 0.25))
+        settings = self.env['liwan.hr.payroll.settings']._liwan_for_company(self.env.company)
+        calculator = self.env['liwan.hr.payroll.calculator']
+        window = (date(2023, 12, 1), DEPARTURE)
+        leaves = calculator._liwan_unpaid_leaves(employee, settings, [window])
+        self.assertEqual(calculator._liwan_unpaid_days(employee, settings, [window]), Decimal('0.75'))
+        self.assertEqual(
+            self.env['liwan.hr.payroll.eos.settlement']._liwan_unpaid_leave_service_days(leaves, settings, *window),
+            Decimal('0.75'),
+        )
+
     def test_a_day_unit_leave_counts_every_calendar_day_whatever_its_period_fields(self):
         unpaid = self.env.ref('hr_holidays.leave_type_unpaid')
         employee = self._rule_employee('Eos Day Unit')
@@ -1030,7 +1082,7 @@ class TestPayrollEos(PayrollCase):
         # Three whole days (morning to afternoon) of a half-day type are three days, not half a day.
         self.assertEqual(service_days, Decimal(3))
 
-    def test_decimal_residue_of_a_spread_half_day_leave_never_crosses_the_resignation_threshold(self):
+    def test_a_run_of_exactly_20_leave_days_with_half_edges_never_crosses_the_resignation_threshold(self):
         half_type = self.env['hr.leave.type'].create({
             'name': 'Eos residue half-day unpaid', 'request_unit': 'half_day', 'requires_allocation': False,
         })
@@ -1042,8 +1094,8 @@ class TestPayrollEos(PayrollCase):
         employee = self.make_employee('Eos Residue Two Years', start=date(2024, 12, 1))
         self.set_compensation(employee, 8000, 2000, 500, iban=LEAVER_IBAN, gosi_registration_date=date(2020, 1, 1))
         # One run of 22 calendar days that holds exactly 20 leave days: two single half days (0.5 each), a 3-day
-        # leave of a half-day type from an afternoon to a morning (2 days, spread as 2 / 3 a day, whose decimal
-        # residue rounds up) and 17 full days.
+        # leave of a half-day type from an afternoon to a morning (0.5, 1 and 0.5 on its days) and 17 full days.
+        # Every day carries its exact share, so no rounding residue can push the run past 20.
         for day, period in ((1, 'am'), (2, 'pm')):
             self._create_half_day_leave(employee, half_type, date(2026, 6, day), date(2026, 6, day), period, period)
         self._create_half_day_leave(employee, half_type, date(2026, 6, 3), date(2026, 6, 5), 'pm', 'am')
