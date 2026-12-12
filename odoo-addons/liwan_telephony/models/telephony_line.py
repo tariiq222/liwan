@@ -16,7 +16,11 @@ import re
 from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 
-from .telephony_ivr import guard_ivr_reference
+from .telephony_ivr import (
+    guard_ivr_reference,
+    lock_ivr_publications,
+    lock_ivr_reference,
+)
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_telephony.models.feature_registry import IVR_FEATURE
 
@@ -230,6 +234,8 @@ class LiwanTelephonyLineNumber(models.Model):
     )
 
     def write(self, vals):
+        if {'number', 'line_id', 'destination_type', 'extension_id', 'queue_id'} & set(vals):
+            lock_ivr_publications(self)
         for row in self:
             changed_identity = any(key in vals and vals[key] != (row.line_id.id if key == 'line_id' else row.number) for key in ('number', 'line_id'))
             invalid_route = False
@@ -241,7 +247,12 @@ class LiwanTelephonyLineNumber(models.Model):
                     target = self.env['liwan.telephony.queue'].browse(vals.get('queue_id', row.queue_id.id))
                 else:
                     target = False
+                if target:
+                    lock_ivr_reference(target)
+                    target.invalidate_recordset(['active', 'company_id'])
                 invalid_route = not target or not target.active or target.company_id != row.company_id
+                if kind == 'queue' and not self.env['liwan.entitlement.service']._liwan_feature_included('telephony.queues'):
+                    invalid_route = True
             if changed_identity or invalid_route:
                 guard_ivr_reference(row, 'number')
         return super().write(vals)

@@ -9,7 +9,7 @@ import subprocess
 import wave
 from unittest.mock import patch
 
-from odoo.exceptions import AccessError
+from odoo.exceptions import AccessError, LockError
 from odoo.tests import tagged
 
 from .common import (
@@ -362,6 +362,44 @@ class TestTelephonyIvr(LiwanTelephonyQueueApiCase):
         self.assertEqual(len(sent[0][2]['bindings']), 2)
         self.assertEqual(gateway.mode, 'b')
         self.assertEqual(self.line.mode, 'a')
+
+    def test_reference_locks_refuse_concurrent_target_edits_before_draft_save(self):
+        config = self.config(self.upload()['id'])
+        with patch.object(type(self.extension), 'lock_for_update', side_effect=LockError('busy')):
+            assert_refused(self, self.api('PUT', IVR, json={'revision': 0, 'draft': config}), 409, 'conflict')
+        self.assertEqual(self.ok('GET', IVR)['draft'], EMPTY_CONFIG)
+        self.stage(config)
+        with patch.object(type(self.extension), 'lock_for_update', side_effect=LockError('busy')):
+            assert_refused(self, self.api('PATCH', f'/api/v1/telephony/lines/{self.line.id}', json={
+                'numbers': [{'number': LINE_NUMBERS[0], 'destination': {'type': 'extension', 'extensionId': self.spare_extension.id}}],
+            }), 409, 'conflict')
+        self.assertEqual(self.line.number_ids[0].extension_id, self.extension)
+
+    def test_queue_withdrawal_withdraws_ivr_and_refuses_new_queue_assignments(self):
+        config = self.config(self.upload()['id'])
+        self.stage(config)
+        self.acknowledge()
+        set_feature(self, 'telephony.queues', False)
+        sent = self.acknowledge()
+        self.assertEqual(sent[0][2]['menus'], [])
+        self.assertEqual(self.ok('GET', IVR)['active'], EMPTY_CONFIG)
+        assert_refused(self, self.api('PATCH', f'/api/v1/telephony/lines/{self.line.id}', json={
+            'numbers': [{'number': LINE_NUMBERS[0], 'destination': {'type': 'queue', 'queueId': self.queue.id}}],
+        }), 422, 'invalid', 'draft')
+        assert_refused(self, self.api('POST', IVR + '/activate', json={'revision': self.publication().revision}), 422, 'invalid', 'draft')
+
+    def test_withdrawn_queue_direct_route_cannot_underpin_an_extension_only_menu(self):
+        self.ok('PATCH', f'/api/v1/telephony/lines/{self.line.id}', {
+            'numbers': [{'number': LINE_NUMBERS[0], 'destination': {'type': 'queue', 'queueId': self.queue.id}}],
+        })
+        config = self.config(self.upload()['id'])
+        config['menus'][0]['options'] = [config['menus'][0]['options'][1]]
+        self.stage(config)
+        self.acknowledge()
+        set_feature(self, 'telephony.queues', False)
+        sent = self.acknowledge()
+        self.assertEqual(sent[0][2]['menus'], [])
+        assert_refused(self, self.api('PUT', IVR, json={'revision': self.publication().revision, 'draft': config}), 422, 'invalid', 'draft')
 
     def test_activation_payload_size_and_distinct_prompt_limits(self):
         config = self.config(self.upload()['id'])

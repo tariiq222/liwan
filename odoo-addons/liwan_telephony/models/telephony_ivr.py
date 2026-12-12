@@ -43,8 +43,19 @@ def positive_id(env, value):
     return value
 
 
+def lock_ivr_reference(records):
+    try:
+        records.lock_for_update(allow_referencing=True)
+    except LockError as error:
+        raise ApiError(409, 'conflict', records.env._('An IVR edit is in progress. Try again.')) from error
+
+
 def owned(env, model, value):
     row = env[model].search([('id', '=', positive_id(env, value)), ('company_id', '=', env.company.id)], limit=1)
+    if row:
+        lock_ivr_reference(row)
+        if 'active' in row._fields:
+            row.invalidate_recordset(['active'])
     if not row or ('active' in row._fields and not row.active):
         invalid(env._('Every referenced recording and destination must be active and belong to this company.'))
     return row
@@ -114,6 +125,8 @@ def parse_config(env, value):
         if not isinstance(number, str) or (line.id, number) in seen or not isinstance(key, str) or key not in keys:
             invalid(env._('Each unique number binding must reference an existing menu.'))
         row = line.number_ids.filtered(lambda item: item.number == number)
+        if row and row.destination_type == 'queue' and not env['liwan.entitlement.service']._liwan_feature_included('telephony.queues'):
+            invalid(env._('The selected queue requires the queues feature.'))
         if not row or not row._liwan_agent_route():
             invalid(env._('The number must have an active direct destination on the selected company line before binding an IVR menu.'))
         seen.add((line.id, number))
@@ -125,8 +138,8 @@ def cell_destination(row):
     return {'type': row.destination_type, 'target': row.extension_id.number if row.destination_type == 'extension' else str(row.queue_id.id) if row.destination_type == 'queue' else None}
 
 
-def guard_ivr_reference(records, kind):
-    """Serialize destination changes with publication; all retained drafts/active/pending refs are protected."""
+def lock_ivr_publications(records):
+    """Serialize reference edits with first publication creation and existing publications."""
     publications = records.env['liwan.telephony.ivr'].search([('company_id', 'in', records.company_id.ids)])
     publications._liwan_lock()
     missing = records.company_id - publications.company_id
@@ -135,6 +148,11 @@ def guard_ivr_reference(records, kind):
             missing.lock_for_update(allow_referencing=True)
         except LockError as error:
             raise ApiError(409, 'conflict', records.env._('An IVR edit is in progress. Try again.')) from error
+
+
+def guard_ivr_reference(records, kind):
+    """All retained drafts/active/pending references are protected from removal."""
+    lock_ivr_publications(records)
     if kind in ('extension', 'queue'):
         referenced = records.env['liwan.telephony.ivr.menu'].search_count([(f'{kind}_id', 'in', records.ids)]) or records.env['liwan.telephony.ivr.option'].search_count([(f'{kind}_id', 'in', records.ids)]) or records.env['liwan.telephony.ivr.binding'].search_count([(f'number_id.{kind}_id', 'in', records.ids)])
     elif kind == 'prompt':
@@ -287,7 +305,7 @@ class LiwanOSTelephonyIvr(models.Model):
         self.invalidate_recordset()
         if not (self.pending_id or self.active_id):
             return
-        if not self._liwan_feature_enabled() and not (self.pending_id or self.active_id)._liwan_empty():
+        if not self._liwan_snapshot_allowed(self.pending_id or self.active_id) and not (self.pending_id or self.active_id)._liwan_empty():
             self._liwan_stage(self._liwan_snapshot(EMPTY_CONFIG))
         snapshot = self.pending_id or self.active_id
         payload = snapshot._liwan_payload(int(self.cell_revision))
@@ -315,13 +333,19 @@ class LiwanOSTelephonyIvr(models.Model):
         service = self.env['liwan.entitlement.service']
         return service._liwan_feature_included(EVENTS_FEATURE) and service._liwan_feature_included(IVR_FEATURE)
 
+    def _liwan_snapshot_allowed(self, snapshot):
+        if not self._liwan_feature_enabled():
+            return False
+        queue_ids = snapshot.menu_ids.queue_id | snapshot.menu_ids.option_ids.queue_id | snapshot.binding_ids.number_id.queue_id
+        return not queue_ids or self.env['liwan.entitlement.service']._liwan_feature_included('telephony.queues')
+
     @api.model
     def _liwan_resync(self):
         """Withdraw the runtime menu when the feature goes away, without discarding the saved draft."""
-        enabled = self._liwan_feature_enabled()
         for row in self.search([]):
             row._liwan_lock()
-            if not enabled and ((row.pending_id and not row.pending_id._liwan_empty()) or (not row.pending_id and row.active_id and not row.active_id._liwan_empty())):
+            snapshot = row.pending_id or row.active_id
+            if snapshot and not row._liwan_snapshot_allowed(snapshot) and not snapshot._liwan_empty():
                 row._liwan_stage(row._liwan_snapshot(EMPTY_CONFIG))
             if row.pending_id or row.active_id:
                 row._liwan_queue_sync()
