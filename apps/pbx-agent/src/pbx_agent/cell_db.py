@@ -23,6 +23,7 @@ from pydantic import ValidationError
 
 from pbx_agent.hours import BusinessHoursRow
 from pbx_agent.ivr import IvrPromptRef, IvrRevisionConflict, IvrRow
+from pbx_agent.routing import ExtensionRoutingRequest, ExtensionRoutingRow, RoutingRevisionConflict, validate_routing
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -30,6 +31,18 @@ if TYPE_CHECKING:
     from pbx_agent.tenants import TenantConfig
 
 log = logging.getLogger(__name__)
+
+ROUTING_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS fs_extension_routing (
+    tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE,
+    extension VARCHAR(16) NOT NULL,
+    company_id INTEGER NOT NULL CHECK (company_id > 0),
+    revision BIGINT NOT NULL CHECK (revision > 0),
+    policy JSONB NOT NULL,
+    cleared BOOLEAN NOT NULL DEFAULT FALSE,
+    PRIMARY KEY (tenant_id, extension)
+)
+"""
 
 CONNECT_TIMEOUT_SECONDS = 5
 MAX_IDLE_CONNECTIONS = 4
@@ -468,6 +481,10 @@ def _select_ip_did_match(
 
 
 class CellStore(Protocol):
+    def upsert_extension_routing(self, routing: ExtensionRoutingRow) -> None: ...
+
+    def get_extension_routing(self, tenant_id: str, *, extension: str) -> ExtensionRoutingRow | None: ...
+
     """Multi-tenant storage boundary for ``cell-db``."""
 
     def sync_tenants(self, tenants: Sequence[TenantConfig]) -> None: ...
@@ -626,6 +643,8 @@ class _TenantSnapshot:
     extension_companies: dict[str, int] = field(default_factory=dict)
     business_hours: dict[int, BusinessHoursRow] = field(default_factory=dict)
     ivr: dict[int, IvrRow] = field(default_factory=dict)
+    routing: dict[str, ExtensionRoutingRow | None] = field(default_factory=dict)
+    routing_lock: Any = field(default_factory=threading.RLock, repr=False)
     sessions: dict[str, ExtensionSessionRow] = field(default_factory=dict)
     lines: dict[int, LineRow] = field(default_factory=dict)
     inbound_routes: dict[str, tuple[int, str, str]] = field(default_factory=dict)
@@ -667,6 +686,11 @@ class PostgresCellStore:
             snap = _TenantSnapshot()
             self._cache[tenant_id] = snap
         return snap
+
+    def _routing_lock_for(self, tenant_id: str):
+        """One reentrant lock per tenant; eviction on purge also releases its lock."""
+        with self._cache_lock:
+            return self._tenant_cache(tenant_id).routing_lock
 
     def _cache_line_metadata(self, line: LineRow) -> LineRow:
         """A gateway/directory metadata read must preserve the last validated DID routing snapshot."""
@@ -739,7 +763,7 @@ class PostgresCellStore:
         return True
 
     def check_schema(self) -> None:
-        """Validate the queue-era layout, then apply repeatable hours and IVR upgrades."""
+        """Validate the queue-era layout, then apply repeatable routing, hours and IVR upgrades."""
         if self._run(lambda conn: conn.execute(SELECT_OLD_ROUTE_COLUMN_SQL).fetchone(), write=False) is not None:
             raise CellSchemaError(
                 "cell-db has the old schema (column fs_inbound_routes.target_extension): recreate the cell-db volume "
@@ -747,10 +771,52 @@ class PostgresCellStore:
             )
 
         def upgrade(conn: Any) -> None:
-            for statement in (*HOURS_SCHEMA_UPGRADE, IVR_SCHEMA_SQL):
+            for statement in (*HOURS_SCHEMA_UPGRADE, IVR_SCHEMA_SQL, ROUTING_SCHEMA_SQL):
                 conn.execute(statement)
 
         self._run(upgrade, write=True)
+
+    def upsert_extension_routing(self, routing: ExtensionRoutingRow) -> None:
+        with self._routing_lock_for(routing.tenant_id):
+            from psycopg.types.json import Jsonb
+
+            policy = routing.policy.model_dump(exclude={"company_id", "revision"})
+
+            def write(conn):
+                # Serialize tenant policy graph updates so concurrent settings cannot create a cycle.
+                conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (routing.tenant_id,))
+                current = conn.execute("SELECT revision, policy, cleared, company_id FROM fs_extension_routing "
+                                       "WHERE tenant_id=%s AND extension=%s FOR UPDATE",
+                                       (routing.tenant_id, routing.extension)).fetchone()
+                if current is not None and routing.revision <= current[0]:
+                    if current[0] == routing.revision and not current[2] and current[3] == routing.company_id and current[1] == policy:
+                        return
+                    raise RoutingRevisionConflict("routing revision has been superseded or changed")
+                validate_routing(self, routing)
+                conn.execute("INSERT INTO fs_extension_routing (tenant_id,extension,company_id,revision,policy,cleared) "
+                             "VALUES (%s,%s,%s,%s,%s,FALSE) "
+                             "ON CONFLICT (tenant_id,extension) DO UPDATE SET company_id=EXCLUDED.company_id, "
+                             "revision=EXCLUDED.revision,policy=EXCLUDED.policy,cleared=FALSE",
+                             (routing.tenant_id, routing.extension, routing.company_id, routing.revision, Jsonb(policy)))
+            self._run(write, write=True)
+            with self._cache_lock:
+                self._tenant_cache(routing.tenant_id).routing[routing.extension] = routing
+
+    def get_extension_routing(self, tenant_id: str, *, extension: str) -> ExtensionRoutingRow | None:
+        with self._routing_lock_for(tenant_id):
+            try:
+                row = self._run(lambda conn: conn.execute(
+                    "SELECT r.company_id,r.revision,r.policy FROM fs_extension_routing r JOIN fs_extensions e USING (tenant_id,extension) "
+                    "WHERE r.tenant_id=%s AND r.extension=%s AND NOT r.cleared AND e.active AND e.company_id=r.company_id",
+                    (tenant_id, extension)).fetchone(), write=False)
+                routing = None if row is None else ExtensionRoutingRequest.model_validate(
+                    {**row[2], "company_id": row[0], "revision": row[1]}).snapshot(tenant_id, extension)
+            except CellStoreError:
+                with self._cache_lock:
+                    return self._tenant_cache(tenant_id).routing.get(extension)
+            with self._cache_lock:
+                self._tenant_cache(tenant_id).routing[extension] = routing
+            return routing
 
     def upsert_ivr(self, ivr: IvrRow) -> tuple[bool, int]:
         def write(conn: Any):
@@ -900,32 +966,34 @@ class PostgresCellStore:
         drop_auth_ids: Sequence[str] = (),
         company_id: int | None = None,
     ) -> None:
-        def write(conn: Any) -> None:
-            if company_id is None:
-                conn.execute(UPSERT_EXTENSION_SQL, (tenant_id, extension, True, None))
-            elif conn.execute(UPSERT_SESSION_EXTENSION_SQL, (tenant_id, extension, company_id)).rowcount != 1:
-                raise SessionOwnershipConflict("extension company ownership differs")
-            conn.execute(UPSERT_SESSION_SQL, (tenant_id, auth_id, extension, auth_username, password, int(expires_at)))
-            for dropped in drop_auth_ids:
-                conn.execute(DELETE_SESSION_BY_AUTH_SQL, (tenant_id, extension, dropped))
+        with self._routing_lock_for(tenant_id):
+            def write(conn: Any) -> None:
+                conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (tenant_id,))
+                if company_id is None:
+                    conn.execute(UPSERT_EXTENSION_SQL, (tenant_id, extension, True, None))
+                elif conn.execute(UPSERT_SESSION_EXTENSION_SQL, (tenant_id, extension, company_id)).rowcount != 1:
+                    raise SessionOwnershipConflict("extension company ownership differs")
+                conn.execute(UPSERT_SESSION_SQL, (tenant_id, auth_id, extension, auth_username, password, int(expires_at)))
+                for dropped in drop_auth_ids:
+                    conn.execute(DELETE_SESSION_BY_AUTH_SQL, (tenant_id, extension, dropped))
 
-        self._run(write, write=True)
-        row = ExtensionSessionRow(
-            tenant_id=tenant_id,
-            extension=extension,
-            auth_id=auth_id,
-            auth_username=auth_username,
-            password=password,
-            expires_at=expires_at,
-        )
-        with self._cache_lock:
-            snap = self._tenant_cache(tenant_id)
-            snap.extensions[extension] = True
-            if company_id is not None:
-                snap.extension_companies[extension] = company_id
-            snap.sessions[auth_id] = row
-            for dropped in drop_auth_ids:
-                snap.sessions.pop(dropped, None)
+            self._run(write, write=True)
+            row = ExtensionSessionRow(
+                tenant_id=tenant_id,
+                extension=extension,
+                auth_id=auth_id,
+                auth_username=auth_username,
+                password=password,
+                expires_at=expires_at,
+            )
+            with self._cache_lock:
+                snap = self._tenant_cache(tenant_id)
+                snap.extensions[extension] = True
+                if company_id is not None:
+                    snap.extension_companies[extension] = company_id
+                snap.sessions[auth_id] = row
+                for dropped in drop_auth_ids:
+                    snap.sessions.pop(dropped, None)
 
     def revoke_extension_sessions(
         self,
@@ -952,15 +1020,21 @@ class PostgresCellStore:
                     del snap.sessions[key]
 
     def set_extension_active(self, tenant_id: str, *, extension: str, active: bool, company_id: int | None = None) -> None:
-        def write(conn: Any) -> None:
-            conn.execute(UPSERT_EXTENSION_SQL, (tenant_id, extension, active, company_id))
+        with self._routing_lock_for(tenant_id):
+            def write(conn: Any) -> None:
+                conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (tenant_id,))
+                conn.execute("UPDATE fs_extension_routing SET cleared=TRUE WHERE tenant_id=%s AND extension=%s "
+                             "AND (NOT %s OR (%s::integer IS NOT NULL AND company_id<>%s))", (tenant_id, extension, active, company_id, company_id))
+                conn.execute(UPSERT_EXTENSION_SQL, (tenant_id, extension, active, company_id))
 
-        self._run(write, write=True)
-        with self._cache_lock:
-            snap = self._tenant_cache(tenant_id)
-            snap.extensions[extension] = active
-            if company_id is not None:
-                snap.extension_companies[extension] = company_id
+            self._run(write, write=True)
+            with self._cache_lock:
+                snap = self._tenant_cache(tenant_id)
+                if not active or (company_id is not None and snap.extension_companies.get(extension) != company_id):
+                    snap.routing[extension] = None
+                snap.extensions[extension] = active
+                if company_id is not None:
+                    snap.extension_companies[extension] = company_id
 
     def is_extension_active(self, tenant_id: str, *, extension: str) -> bool:
         try:
@@ -1561,39 +1635,42 @@ class PostgresCellStore:
 
     def purge_tenant(self, tenant_id: str) -> TenantPurgeResult:
         """Atomically delete every ``cell-db`` row belonging strictly to ``tenant_id`` and evict its cache."""
+        with self._routing_lock_for(tenant_id):
 
-        def write(conn: Any) -> TenantPurgeResult:
-            line_rows = conn.execute(SELECT_TENANT_LINE_IDS_SQL, (tenant_id,)).fetchall()
-            line_ids = tuple(int(r[0]) for r in line_rows)
-            deleted = 0
-            for sql in (
-                "DELETE FROM fs_ivr WHERE tenant_id = %s",
-                "DELETE FROM fs_queue_tombstones WHERE tenant_id = %s",
-                DELETE_TENANT_INBOUND_ROUTES_SQL,
-                DELETE_TENANT_LINES_SQL,
-                DELETE_TENANT_SESSIONS_SQL,
-                DELETE_TENANT_EXTENSIONS_SQL,
-                DELETE_TENANT_RECORDING_CONFIG_SQL,
-                DELETE_TENANT_QUEUE_MEMBERS_SQL,
-                DELETE_TENANT_QUEUES_SQL,
-                DELETE_TENANT_QUEUE_CONFIG_SQL,
-                DELETE_TENANT_AGENT_STATUS_SQL,
-            ):
-                cur = conn.execute(sql, (tenant_id,))
-                rc = getattr(cur, "rowcount", 0)
-                if isinstance(rc, int) and rc > 0:
-                    deleted += rc
-            tenant_cur = conn.execute(DELETE_TENANT_SQL, (tenant_id,))
-            tenant_rc = getattr(tenant_cur, "rowcount", 0)
-            if isinstance(tenant_rc, int) and tenant_rc > 0:
-                deleted += tenant_rc
-            existed = (isinstance(tenant_rc, int) and tenant_rc > 0) or deleted > 0
-            return TenantPurgeResult(existed=existed, line_ids=line_ids, rows_deleted=deleted)
+            def write(conn: Any) -> TenantPurgeResult:
+                conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (tenant_id,))
+                line_rows = conn.execute(SELECT_TENANT_LINE_IDS_SQL, (tenant_id,)).fetchall()
+                line_ids = tuple(int(r[0]) for r in line_rows)
+                deleted = 0
+                for sql in (
+                    "DELETE FROM fs_ivr WHERE tenant_id = %s",
+                    "DELETE FROM fs_extension_routing WHERE tenant_id = %s",
+                    "DELETE FROM fs_queue_tombstones WHERE tenant_id = %s",
+                    DELETE_TENANT_INBOUND_ROUTES_SQL,
+                    DELETE_TENANT_LINES_SQL,
+                    DELETE_TENANT_SESSIONS_SQL,
+                    DELETE_TENANT_EXTENSIONS_SQL,
+                    DELETE_TENANT_RECORDING_CONFIG_SQL,
+                    DELETE_TENANT_QUEUE_MEMBERS_SQL,
+                    DELETE_TENANT_QUEUES_SQL,
+                    DELETE_TENANT_QUEUE_CONFIG_SQL,
+                    DELETE_TENANT_AGENT_STATUS_SQL,
+                ):
+                    cur = conn.execute(sql, (tenant_id,))
+                    rc = getattr(cur, "rowcount", 0)
+                    if isinstance(rc, int) and rc > 0:
+                        deleted += rc
+                tenant_cur = conn.execute(DELETE_TENANT_SQL, (tenant_id,))
+                tenant_rc = getattr(tenant_cur, "rowcount", 0)
+                if isinstance(tenant_rc, int) and tenant_rc > 0:
+                    deleted += tenant_rc
+                existed = (isinstance(tenant_rc, int) and tenant_rc > 0) or deleted > 0
+                return TenantPurgeResult(existed=existed, line_ids=line_ids, rows_deleted=deleted)
 
-        result = self._run(write, write=True)
-        with self._cache_lock:
-            self._cache.pop(tenant_id, None)
-        return result
+            result = self._run(write, write=True)
+            with self._cache_lock:
+                self._cache.pop(tenant_id, None)
+            return result
 
 
 def _ivr_from_row(row: Any) -> IvrRow:

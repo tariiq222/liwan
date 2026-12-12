@@ -1575,6 +1575,22 @@
       "route": "/api/v1/telephony/queues/{id}",
       "status": 200,
       "schema": "TelephonyQueueSchema"
+    },
+    {
+      "name": "telephony/my-routing",
+      "addon": "liwan_telephony",
+      "method": "GET",
+      "route": "/api/v1/telephony/my-routing",
+      "status": 200,
+      "schema": "TelephonyMyRoutingSchema"
+    },
+    {
+      "name": "telephony/my-routing-write",
+      "addon": "liwan_telephony",
+      "method": "PATCH",
+      "route": "/api/v1/telephony/my-routing",
+      "status": 200,
+      "schema": "TelephonyMyRoutingSchema"
     }
   ]
 }

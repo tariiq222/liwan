@@ -7335,6 +7335,20 @@
       "handler": "lookup",
       "no_capability_reason": null
     },
+    "GET /api/v1/telephony/my-routing": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.use"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled"
+      ],
+      "handler": "get_my_routing",
+      "no_capability_reason": null
+    },
     "GET /api/v1/telephony/prompts": {
       "addon": "liwan_telephony",
       "auth": "user",
@@ -9482,6 +9496,20 @@
         "telephony.enabled"
       ],
       "handler": "patch_line",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/telephony/my-routing": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.use"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled"
+      ],
+      "handler": "patch_my_routing",
       "no_capability_reason": null
     },
     "PATCH /api/v1/telephony/queues/{queue_id}": {

@@ -17,6 +17,8 @@ from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import unquote
 
+from pbx_agent.routing import ROUTING_CONTINUATION
+
 ESL_STATES = {
     "CHANNEL_CREATE": "ringing",
     "CHANNEL_ANSWER": "answered",
@@ -362,7 +364,7 @@ def _envelope(
     wait_seconds: int | None = None,
     queue_outcome: str | None = None,
 ) -> dict:
-    if dialed_exten is not None and (dialed_exten.startswith(NO_ANSWER_PREFIX) or dialed_exten == "liwan_ivr_choice"):
+    if dialed_exten is not None and (dialed_exten.startswith(NO_ANSWER_PREFIX) or dialed_exten in {"liwan_ivr_choice", ROUTING_CONTINUATION}):
         dialed_exten = None
     return {
         "database": database,

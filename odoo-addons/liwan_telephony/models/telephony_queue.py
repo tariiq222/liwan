@@ -17,6 +17,7 @@ from .feature_registry import EVENTS_FEATURE, IVR_FEATURE, QUEUES_FEATURE
 from .telephony_extension import EXTENSION_NUMBER, refuse_emergency_numbers
 from .telephony_ivr import guard_ivr_reference, lock_ivr_reference
 from .telephony_line import DID_DESTINATION_TYPES, E164
+from .telephony_routing import guard_personal_reference
 from odoo.addons.liwan_api.controllers.common import ApiError
 
 STRATEGIES = (
@@ -251,18 +252,28 @@ class LiwanTelephonyQueue(models.Model):
     def write(self, vals):
         if {'callback_revision', 'callback_sync_pending', 'callback_sync_enabled', 'callback_expires_at'}.intersection(vals):
             raise ApiError(403, 'forbidden', self.env._('Callback delivery state is managed by the service.'))
-        if vals.get('active') is False or 'company_id' in vals:
-            guard_ivr_reference(self, 'queue')
+        changed_targets = self.filtered(lambda row: (vals.get('active') is False and row.active)
+            or row.company_id.id != vals.get('company_id', row.company_id.id)
+            or row.number != vals.get('number', row.number))
+        if changed_targets:
+            guard_personal_reference(changed_targets, 'queue')
+            guard_ivr_reference(changed_targets, 'queue')
         if vals.get('active') is False and self.env['liwan.telephony.business.hours'].search_count([
             ('closed_queue_id', 'in', self.ids),
         ]):
             raise ApiError(422, 'invalid', self.env._('Business hours route to this queue. Change the closed destination first.'))
+        routing_change = {'no_answer_type', 'no_answer_extension_id', 'no_answer_queue_id'}.intersection(vals)
+        if routing_change:
+            self.env['liwan.telephony.routing.fence']._liwan_acquire(self.company_id)
         result = super().write(vals)
+        if routing_change:
+            self.env['liwan.telephony.extension']._liwan_check_personal_cycles()
         if set(vals) - {'callback_revision', 'callback_sync_pending', 'callback_sync_enabled', 'callback_expires_at'}:
             self._liwan_mark_callback_pending()
         return result
 
     def unlink(self):
+        guard_personal_reference(self, 'queue')
         guard_ivr_reference(self, 'queue')
         return super().unlink()
 

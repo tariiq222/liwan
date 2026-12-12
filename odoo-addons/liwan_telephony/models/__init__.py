@@ -19,6 +19,7 @@ from . import (
     telephony_prompt,
     telephony_queue,
     telephony_recording_access,
+    telephony_routing,
     telephony_settings,
     tenant_export,
     tenant_profile,
