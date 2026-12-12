@@ -1796,6 +1796,14 @@ class TestRestoreKeys(BundleCase):
         self.assertIn(b'AI_KEY_ENCRYPTION_KEYS=' + SECRETS['AI_KEY_ENCRYPTION_KEYS'].encode() + b'\r\n', raw)
         self.assertEqual(common.parse_env_text(raw.decode())['LIWAN_SECRET_KEYS'], SECRETS['LIWAN_SECRET_KEYS'])
 
+    def test_a_separator_that_only_splitlines_knows_is_not_taken_as_the_files_line_ending(self):
+        self.rebuilt()
+        self.shared_env.write_text('FIRST=1\u2028' + self.shared_env.read_text(), encoding='utf-8')
+        self.restored()
+        compose_lines = self.shared_env.read_text(encoding='utf-8').split('\n')
+        self.assertIn(f'AI_KEY_ENCRYPTION_KEYS={SECRETS["AI_KEY_ENCRYPTION_KEYS"]}', compose_lines)
+        self.assertEqual(sum('\u2028' in line for line in compose_lines), 1)
+
     def test_a_file_without_a_final_newline_gets_its_appended_lines_on_their_own_lines(self):
         self.rebuilt()
         self.shared_env.write_text(self.shared_env.read_text().rstrip('\n'))

@@ -1011,8 +1011,11 @@ def _line_ending(line: str) -> str:
 
 
 def _file_line_ending(lines: Sequence[str]) -> str:
-    """The line ending a file uses (its first one), so a line appended to a CRLF file is CRLF too."""
-    return next((ending for ending in map(_line_ending, lines) if ending), '\n')
+    """The line ending a file uses (its first ``\\r\\n`` or ``\\n``), so a line appended to a CRLF file is CRLF too.
+
+    Other separators ``str.splitlines`` knows (U+2028 and the like) are not line ends to compose or systemd.
+    """
+    return next((ending for ending in map(_line_ending, lines) if ending in ('\r\n', '\n')), '\n')
 
 
 def _refuse_export_prefix(lines: Sequence[str], names: Sequence[str], where: Path) -> None:
@@ -1046,7 +1049,7 @@ def _rewrite_env_text(text: str, wanted: Mapping[str, str], where: Path) -> str:
             lines[found[0]] = f'{name}={value}{_line_ending(lines[found[0]])}'
         else:
             ending = _file_line_ending(lines)
-            if lines and not _line_ending(lines[-1]):
+            if lines and not lines[-1].endswith('\n'):
                 lines[-1] += ending
             lines.append(f'{name}={value}{ending}')
     rewritten = ''.join(lines)

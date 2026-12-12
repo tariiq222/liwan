@@ -134,11 +134,12 @@ A signal that arrives while the files are being written is held to the end of th
 
 ### After it runs
 
-`restore-keys` restores the items of the bundle and nothing that merely repeats one. Three places repeat a restored key or password and are not rewritten, and nothing checks them: neither the read-back, `verify` nor `bringup.py --post-run` reads them. Fix each by hand.
+`restore-keys` restores the items of the bundle and nothing that merely repeats one. Four places repeat a restored key or password and are not rewritten, and nothing checks them: neither the read-back, `verify` nor `bringup.py --post-run` reads them. Fix each by hand.
 
 - `PAYMENT_TOKEN_KEYS` and `PAYMENT_TOKEN_KEY_ID` in `/etc/liwan/shared-worker.env` must equal the control env file's restored values (`deploy/control-plane/shared-worker.env.example` says so). The tool restores the control env file only, and `collect()` reads only that one. If this is skipped, the shared worker holds another payment ring than the control API, and it cannot open payment tokens the API stored.
 - `CONTROL_MIGRATION_DATABASE_URL` in the file named by `LIWAN_CONTROL_MIGRATE_ENV_FILE` carries the content of `control-db-owner-password` (A4.6 of the runbook). If this is skipped, the migration cannot log in as the owner role.
 - `CONTROL_DATABASE_URL` in the control env file and in `shared-worker.env` (host `127.0.0.1`, port `15432` there) carries the content of `control-db-app-password`. If this is skipped, the control API and the worker cannot connect to the control database as the runtime role.
+- `/etc/liwan-release/pgpass` (the release config's `PGPASSFILE`) has a line for role `liwan_control` on port `15432` that repeats the content of `control-db-password` (`deploy/release/README.md`, "Config"). The release connects with it when it takes the control-plane backup and in the restore rehearsal of its migration pre-run. If this is skipped, the release fails with `backup_failed`. The line for the `postgres` role on port `15433` is the tenant database's own password, not in the bundle, and is not touched. A `restore_control_plane.py restore` run as `liwan_control` reads a pgpass too, so fix the line before that step.
 
 Then run `bringup.py --apply`, run `verify` with the same bundle once per artifact, and run `bringup.py --post-run` (item `post-run-recovery-record`) to compare the host with the bundle. `verify` and the verification record are unchanged by `restore-keys`.
 
