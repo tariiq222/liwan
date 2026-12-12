@@ -409,7 +409,6 @@ def drop_if_empty(args: argparse.Namespace, target: str, runner: Callable[..., o
         return False
     parked = f'{target}_replace_{uuid.uuid4().hex[:12]}'
     _run(runner, [*admin, f'ALTER DATABASE "{target}" RENAME TO "{parked}"'], f'setting {target} aside')
-    dropped = False
     try:
         try:
             held = json.loads(_run(runner, [*connection, '-d', parked, '-c', EMPTINESS_SQL],
@@ -423,7 +422,6 @@ def drop_if_empty(args: argparse.Namespace, target: str, runner: Callable[..., o
                  f'{counts["types"]} types, {counts["extensions"]} extensions besides plpgsql, '
                  f'{counts["large_objects"]} large objects, {counts["sessions"]} other sessions); nothing was dropped')
         _run(runner, [*admin, f'DROP DATABASE "{parked}"'], f'dropping empty {target}')
-        dropped = True
     except BaseException as failure:
         # Reached for a refusal and for SystemExit or KeyboardInterrupt alike; nothing was dropped on this path.
         try:
