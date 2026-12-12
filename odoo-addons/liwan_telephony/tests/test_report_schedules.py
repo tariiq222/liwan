@@ -240,11 +240,12 @@ class TestReportSchedules(LiwanTelephonyCase):
         self.assertFalse(everywhere.queue_id)
 
     def test_the_server_accepts_only_zones_the_contract_accepts(self):
-        for zone in ('Factory', 'Mars/Base', ''):
+        for zone in ('Factory', 'localtime', 'posixrules', 'Mars/Base', ''):
             assert_refused(self, self.api('POST', ROUTE, {**self.payload, 'timezone': zone}), 422, 'invalid', 'timezone')
         for field, value in (('name', ' '), ('name', 'x' * 81), ('time', '8:00')):
             assert_refused(self, self.api('POST', ROUTE, {**self.payload, field: value}), 422, 'invalid', field)
-        self.assertEqual(self.api('POST', ROUTE, {**self.payload, 'timezone': 'UTC'}).status_code, 200)
+        for zone in ('Asia/Riyadh', 'UTC', 'GMT'):
+            self.assertEqual(self.api('POST', ROUTE, {**self.payload, 'timezone': zone}).status_code, 200, zone)
 
     def test_the_recipient_picker_pages_only_authorized_recipients(self):
         everyone = self.api('GET', ROUTE + '/recipients').json()

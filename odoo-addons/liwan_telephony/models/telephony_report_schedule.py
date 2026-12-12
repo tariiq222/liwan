@@ -6,6 +6,7 @@ from functools import cache
 from urllib.parse import urlencode
 from zoneinfo import available_timezones
 
+import pytz
 from markupsafe import Markup
 
 from odoo import Command, api, fields, models
@@ -25,14 +26,13 @@ STATUSES = [('never', 'Never run'), ('queued', 'Queued'), ('partial', 'Partially
 EDITABLE = frozenset({'name', 'frequency', 'time', 'timezone', 'queue_id', 'recipient_ids', 'active'})
 CLOCK = re.compile(r'(?:[01]\d|2[0-3]):[0-5]\d')
 BATCH_SIZE = 50
-# ``Factory`` is the one name the tz database lists that the contract's ``Intl`` check rejects (verified against every
-# ``available_timezones()`` name); the server must never store a zone the contract cannot read back.
-NON_IANA_ZONES = frozenset({'Factory'})
 
 
 @cache
 def valid_timezones():
-    return frozenset(available_timezones()) - NON_IANA_ZONES
+    """Zones both pytz (the names Odoo offers for ``tz``) and the system tz database know; this leaves out pseudo-zones such as
+    ``Factory``, ``localtime`` and ``posixrules`` that the contract's ``Intl`` check rejects."""
+    return frozenset(pytz.all_timezones) & frozenset(available_timezones())
 
 
 class LiwanOSTelephonyReportSchedule(models.Model):
