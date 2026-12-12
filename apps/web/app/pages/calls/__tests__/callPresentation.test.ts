@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { callDuration, callNumber, callParty, callTime } from '../../../components/telephony/callPresentation'
+import { callDuration, callNumber, callParty, callTime, recordingAvailable } from '../../../components/telephony/callPresentation'
 import { owningListBack } from '../../../utils/recordListOrigin'
 
 // The two call pages read the same helpers for what a call shows and where it goes back to; the pages themselves are
@@ -116,5 +116,14 @@ describe('the two call pages', () => {
     expect(detail).toContain(':disabled="!hydrated || busy"')
     expect(detail).toContain('watch(id,')
     expect(detail).toContain('if (busy.value) return')
+  })
+})
+
+describe('recording review after a call', () => {
+  it('never treats an early recording-ready event as a finished recording', () => {
+    expect(recordingAvailable({ state: 'answered', endedAt: '2026-11-25T10:00:00Z', recordingState: 'available' })).toBe(false)
+    expect(recordingAvailable({ state: 'ended', endedAt: null, recordingState: 'available' })).toBe(false)
+    expect(recordingAvailable({ state: 'ended', endedAt: '2026-11-25T10:00:00Z', recordingState: 'available' })).toBe(true)
+    expect(recordingAvailable({ state: 'ended', endedAt: '2026-11-25T10:00:00Z', recordingState: 'expired' })).toBe(false)
   })
 })

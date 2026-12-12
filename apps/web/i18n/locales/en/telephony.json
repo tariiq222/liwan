@@ -23,7 +23,9 @@
       "allLines": "All lines",
       "allQueues": "All queues",
       "abandonedOnly": "Abandoned calls only",
-      "allCalls": "All calls"
+      "allCalls": "All calls",
+      "allRecordings": "All recording states",
+      "reviewRecording": "Review recording"
     },
     "direction": {
       "in": "Incoming",
@@ -384,6 +386,41 @@
       "deleteTitle": "Delete “{name}”?",
       "deleteDescription": "Anyone on a break for this reason stays on the break with no reason.",
       "deleteConfirm": "Delete reason"
+    },
+    "reports": {
+      "title": "Queue performance",
+      "description": "Review completed queue calls and service performance for the selected period.",
+      "from": "From date",
+      "to": "To date",
+      "export": "Download CSV",
+      "forbidden": "Queue supervision permission is required.",
+      "summary": "Service figures",
+      "breakdown": "Breakdown",
+      "name": "Name",
+      "byQueue": "By queue",
+      "byAgent": "By employee",
+      "byDate": "By day",
+      "unassigned": "Unassigned / anonymised",
+      "unavailable": "Unavailable",
+      "empty": "No completed queue calls in this period",
+      "method": "Completed calls with a known start are grouped by their start date in your time zone (up to 92 days). Answered means a human answered. Outcomes add up to total. Wait averages include every completed queue call and zero waits; talk averages use valid answer-to-end spans. Abandonment uses the company threshold recorded when the call ended. Anonymised calls retain counts without employee identity. Recording counts require listening permission.",
+      "denominator": "Denominator: {count}",
+      "total": "Total calls",
+      "answered": "Answered",
+      "abandoned": "Abandoned",
+      "other": "Other outcomes",
+      "waitSeconds": "Total wait (seconds)",
+      "waitCount": "Calls measured for wait",
+      "averageWaitSeconds": "Average wait (seconds)",
+      "talkSeconds": "Total talk (seconds)",
+      "talkCount": "Calls measured for talk",
+      "averageTalkSeconds": "Average talk (seconds)",
+      "recordingsAvailable": "Available recordings"
+    },
+    "recordingState": {
+      "none": "Unavailable",
+      "available": "Available for review",
+      "expired": "Retention expired"
     }
   }
 }

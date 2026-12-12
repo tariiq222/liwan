@@ -1,0 +1,86 @@
+{
+  "byAgent": [
+    {
+      "abandoned": 1,
+      "agent": null,
+      "answered": 0,
+      "averageTalkSeconds": null,
+      "averageWaitSeconds": 15.0,
+      "other": 1,
+      "recordingsAvailable": 0,
+      "talkCount": 0,
+      "talkSeconds": 0,
+      "total": 2,
+      "waitCount": 2,
+      "waitSeconds": 30
+    },
+    {
+      "abandoned": 0,
+      "agent": {
+        "id": 2,
+        "name": "Telephony Manager"
+      },
+      "answered": 1,
+      "averageTalkSeconds": 105.0,
+      "averageWaitSeconds": 15.0,
+      "other": 0,
+      "recordingsAvailable": 1,
+      "talkCount": 1,
+      "talkSeconds": 105,
+      "total": 1,
+      "waitCount": 1,
+      "waitSeconds": 15
+    }
+  ],
+  "byDate": [
+    {
+      "abandoned": 1,
+      "answered": 1,
+      "averageTalkSeconds": 105.0,
+      "averageWaitSeconds": 15.0,
+      "date": "2026-11-25",
+      "other": 1,
+      "recordingsAvailable": 1,
+      "talkCount": 1,
+      "talkSeconds": 105,
+      "total": 3,
+      "waitCount": 3,
+      "waitSeconds": 45
+    }
+  ],
+  "byQueue": [
+    {
+      "abandoned": 1,
+      "answered": 1,
+      "averageTalkSeconds": 105.0,
+      "averageWaitSeconds": 15.0,
+      "other": 1,
+      "queue": {
+        "id": 1,
+        "name": "Support"
+      },
+      "recordingsAvailable": 1,
+      "talkCount": 1,
+      "talkSeconds": 105,
+      "total": 3,
+      "waitCount": 3,
+      "waitSeconds": 45
+    }
+  ],
+  "from": "2026-11-25",
+  "summary": {
+    "abandoned": 1,
+    "answered": 1,
+    "averageTalkSeconds": 105.0,
+    "averageWaitSeconds": 15.0,
+    "other": 1,
+    "recordingsAvailable": 1,
+    "talkCount": 1,
+    "talkSeconds": 105,
+    "total": 3,
+    "waitCount": 3,
+    "waitSeconds": 45
+  },
+  "timeZone": "Asia/Riyadh",
+  "to": "2026-11-25"
+}

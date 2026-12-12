@@ -1,6 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo.addons.liwan_customers.models.access_service import CUSTOMERS_READ
 from odoo.addons.liwan_telephony.models.telephony_call import TERMINAL_STATES
+from odoo.addons.liwan_telephony.models.telephony_recording_access import (
+    recording_finished,
+)
 
 
 def _ref(record):
@@ -38,7 +41,7 @@ def _dt(value):
     return f'{text}Z'
 
 
-def dump_call(call):
+def dump_call(call, *, recording_access):
     """The one wire shape of a call (packages/contracts/src/telephony/call.ts).
 
     The remote number is sent as stored: E.164, or null when none could be normalized. The detail adds ``canListen``.
@@ -58,7 +61,7 @@ def dump_call(call):
         'answeredAt': _dt(call.answered_at),
         'endedAt': _dt(call.ended_at),
         'durationSeconds': call.duration_seconds if call.started_at and call.ended_at else None,
-        'recordingState': call.recording_state,
+        'recordingState': call.recording_state if recording_access and recording_finished(call) else 'none',
         'companyId': call.company_id.id,
         'line': _ref(call.line_id),
         'queue': _ref(call.queue_id),
@@ -67,5 +70,5 @@ def dump_call(call):
     }
 
 
-def dump_calls(calls):
-    return [dump_call(call) for call in calls]
+def dump_calls(calls, *, recording_access):
+    return [dump_call(call, recording_access=recording_access) for call in calls]
