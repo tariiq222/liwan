@@ -45,6 +45,8 @@ STRATEGIES = {
     "longest_idle": "longest-idle-agent",
     "round_robin": "round-robin",
     "sequential": "sequentially-by-agent-order",
+    "random": "random",
+    "fewest_calls": "agent-with-fewest-calls",
 }
 HOLD_MUSIC = {
     "default": "local_stream://liwan_default",

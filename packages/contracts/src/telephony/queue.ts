@@ -3,7 +3,7 @@ import { TelephonyDestinationSchema, TelephonyDestinationWriteSchema } from './d
 import { TelephonyExtensionNumberSchema, TelephonyExtensionRefSchema } from './extension'
 import { TelephonyCollectionSchema, TelephonyIdSchema } from './shared'
 
-export const TelephonyQueueStrategySchema = z.enum(['ring_all', 'longest_idle', 'round_robin', 'sequential'])
+export const TelephonyQueueStrategySchema = z.enum(['ring_all', 'longest_idle', 'round_robin', 'sequential', 'random', 'fewest_calls'])
 export const TelephonyHoldMusicSchema = z.enum(['default', 'ringback', 'silence'])
 // `policy` follows the database's recording settings.
 export const TelephonyQueueRecordingSchema = z.enum(['policy', 'never'])

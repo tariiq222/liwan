@@ -332,13 +332,17 @@
         "ring_all": "Ring all",
         "longest_idle": "Longest idle",
         "round_robin": "Round robin",
-        "sequential": "In order"
+        "sequential": "In order",
+        "random": "Random",
+        "fewest_calls": "Fewest calls"
       },
       "strategyHint": {
         "ring_all": "Every available extension rings at once; the fastest answers.",
         "longest_idle": "The call goes to whoever has been free the longest.",
         "round_robin": "Members take calls in turn.",
-        "sequential": "The first member rings, then the next one."
+        "sequential": "The first member rings, then the next one.",
+        "random": "An available member is chosen at random.",
+        "fewest_calls": "The call goes to the available member with the fewest answered queue calls."
       },
       "waitingTitle": "Waiting",
       "maxWaitSeconds": "Longest wait (seconds)",

@@ -184,7 +184,7 @@ class TestTelephonyQueueRoutes(LiwanTelephonyQueueApiCase):
             ({'number': '1001'}, 'number'),
             ({'number': '7900'}, 'number'),
             ({'active': 'yes'}, 'active'),
-            ({'strategy': 'random'}, 'strategy'),
+            ({'strategy': 'unknown'}, 'strategy'),
             ({'strategy': ['ring_all']}, 'strategy'),
             ({'holdMusic': 'jazz'}, 'holdMusic'),
             ({'recording': 'always'}, 'recording'),
@@ -508,7 +508,7 @@ class TestTelephonyQueueSettingsRoutes(LiwanTelephonyQueueApiCase):
         self.ok('PATCH', SETTINGS, {'recordingRetentionDays': 30})
         self.assertEqual(pushed, [self.settings.id])
         for payload, field in (
-            ({'queueDefaultStrategy': 'random'}, 'queueDefaultStrategy'),
+            ({'queueDefaultStrategy': 'unknown'}, 'queueDefaultStrategy'),
             ({'queueDefaultHoldMusic': None}, 'queueDefaultHoldMusic'),
             ({'agentStatusPolicy': 'nobody'}, 'agentStatusPolicy'),
             ({'queueRingSeconds': 4}, 'queueRingSeconds'),
@@ -520,12 +520,22 @@ class TestTelephonyQueueSettingsRoutes(LiwanTelephonyQueueApiCase):
             with self.subTest(payload=payload):
                 assert_refused(self, self.api('PATCH', SETTINGS, json=payload), 422, 'invalid', field)
 
+    def test_every_strategy_round_trips_in_the_queue_and_company_default(self):
+        for strategy in ('ring_all', 'longest_idle', 'round_robin', 'sequential', 'random', 'fewest_calls'):
+            with self.subTest(strategy=strategy):
+                saved = self.ok('PATCH', SETTINGS, {'queueDefaultStrategy': strategy})
+                self.assertEqual(saved['queueDefaultStrategy'], strategy)
+                self.assertEqual(self.ok('GET', SETTINGS)['queueDefaultStrategy'], strategy)
+                queue = self.ok('PATCH', f'{QUEUES}/{self.queue.id}', {'strategy': strategy})
+                self.assertEqual(queue['strategy'], strategy)
+                self.assertEqual(self.ok('GET', f'{QUEUES}/{self.queue.id}')['strategy'], strategy)
+
     def test_the_options_name_the_choices_defaults_and_bounds(self):
         self.sign_in(self.phone_user, PHONE_USER_PASSWORD)
         options = self.ok('GET', OPTIONS)
         self.assertEqual(set(options), {'enums', 'defaults', 'ranges'})
         self.assertEqual(options['enums'], {
-            'strategy': ['ring_all', 'longest_idle', 'round_robin', 'sequential'],
+            'strategy': ['ring_all', 'longest_idle', 'round_robin', 'sequential', 'random', 'fewest_calls'],
             'holdMusic': ['default', 'ringback', 'silence'],
             'agentStatusPolicy': ['agent', 'supervisor', 'both'],
             'recording': ['policy', 'never'],

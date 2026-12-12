@@ -204,7 +204,7 @@ class QueueSyncRequest(BaseModel):
     database: str = Field(min_length=1, max_length=64)
     name: str = Field(min_length=1, max_length=80)
     number: str = Field(pattern=r"^[0-9]{2,10}$")
-    strategy: Literal["ring_all", "longest_idle", "round_robin", "sequential"]
+    strategy: Literal["ring_all", "longest_idle", "round_robin", "sequential", "random", "fewest_calls"]
     max_wait_seconds: StrictInt = Field(ge=10, le=7200)
     no_answer_retries: StrictInt = Field(ge=0, le=20)
     max_waiting_callers: StrictInt = Field(ge=0, le=500)

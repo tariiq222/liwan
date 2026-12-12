@@ -50,7 +50,7 @@ const settings: TelephonySettings = {
 
 const options: TelephonySettingsOptions = {
   enums: {
-    strategy: ['ring_all', 'longest_idle', 'round_robin', 'sequential'],
+    strategy: ['ring_all', 'longest_idle', 'round_robin', 'sequential', 'random', 'fewest_calls'],
     holdMusic: ['default', 'ringback', 'silence'],
     agentStatusPolicy: ['agent', 'supervisor', 'both'],
     recording: ['policy', 'never'],
