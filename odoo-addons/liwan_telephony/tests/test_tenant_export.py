@@ -155,10 +155,18 @@ class TestTelephonyTenantExport(TransactionCase):
         option = write('liwan.telephony.ivr.option').create({
             'menu_id': menu.id, 'digit': '1', 'destination_type': 'queue', 'queue_id': queue.id,
         })
+        sub_menu = write('liwan.telephony.ivr.menu').create({
+            'snapshot_id': snapshot.id, 'key': 'sub', 'name': f'Sub {label}', 'prompt_id': prompt.id,
+            'timeout_seconds': 5, 'attempts': 2, 'destination_type': 'hangup',
+        })
+        menu_option = write('liwan.telephony.ivr.option').create({
+            'menu_id': menu.id, 'digit': '2', 'destination_type': 'menu', 'target_menu_id': sub_menu.id,
+        })
         binding = write('liwan.telephony.ivr.binding').create({'snapshot_id': snapshot.id, 'number_id': number.id, 'menu_key': 'main'})
         return {
             'telephony_prompts': prompt, 'telephony_ivrs': publication, 'telephony_ivr_snapshots': snapshot,
             'telephony_ivr_menus': menu, 'telephony_ivr_options': option, 'telephony_ivr_bindings': binding,
+            'menu_option': menu_option, 'sub_menu': sub_menu,
         }
 
     def test_ivr_menus_and_prompt_metadata_are_exported_without_audio_or_bookkeeping(self):
@@ -172,9 +180,14 @@ class TestTelephonyTenantExport(TransactionCase):
                 'id', 'snapshot_id', 'key', 'name', 'prompt_id', 'timeout_seconds', 'attempts', 'destination_type',
                 'extension_id', 'queue_id',
             ),
-            'telephony_ivr_options': ('id', 'menu_id', 'digit', 'destination_type', 'extension_id', 'queue_id'),
+            'telephony_ivr_options': ('id', 'menu_id', 'digit', 'destination_type', 'extension_id', 'queue_id', 'target_menu_id'),
             'telephony_ivr_bindings': ('id', 'snapshot_id', 'number_id', 'menu_key'),
         })
+        options = datasets['telephony_ivr_options']
+        option_ids = column(options, rows_of(options), 'id')
+        targets = column(options, rows_of(options), 'target_menu_id')
+        for rows in (mine, other):
+            self.assertEqual(targets[option_ids.index(rows['menu_option'].id)], rows['sub_menu'].id)
         for key in IVR_KEYS:
             ids = column(datasets[key], rows_of(datasets[key]), 'id')
             # The export covers every company of the tenant, like the other telephony datasets.

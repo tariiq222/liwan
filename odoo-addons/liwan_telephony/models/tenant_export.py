@@ -199,6 +199,7 @@ IVR_OPTION_FIELDS = (
     'destination_type',
     'extension_id',
     'queue_id',
+    'target_menu_id',
     'create_date',
     'write_date',
 )
