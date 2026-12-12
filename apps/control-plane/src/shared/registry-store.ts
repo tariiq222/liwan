@@ -18,7 +18,7 @@ export const registryTargetSchema = z.strictObject({
   retired: z.boolean().default(false),
 }).refine(t => t.database === t.filestore).refine(t => !(t.retired && t.enabled))
 /** The registry file the control plane publishes. `snapshot()` builds it and recovery validates the file on disk against it. */
-export const registrySnapshotSchema = z.strictObject({ schemaVersion: z.literal(1), snapshotRevision: revision, targets: z.array(registryTargetSchema) })
+const registrySnapshotSchema = z.strictObject({ schemaVersion: z.literal(1), snapshotRevision: revision, targets: z.array(registryTargetSchema) })
 export const registryMutationSchema = z.strictObject({ controlTenantId: z.uuid(), expectedSnapshotRevision: revision, target: registryTargetSchema, reason: z.string().trim().min(3).max(1000) })
 export type RegistryActor = { issuer: string; actorUid: number }
 export class RegistryError extends Error {
