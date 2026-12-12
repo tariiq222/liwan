@@ -122918,7 +122918,9 @@
                     "ring_all",
                     "longest_idle",
                     "round_robin",
-                    "sequential"
+                    "sequential",
+                    "random",
+                    "fewest_calls"
                   ],
                   "type": "string"
                 }
@@ -123808,7 +123810,9 @@
               "ring_all",
               "longest_idle",
               "round_robin",
-              "sequential"
+              "sequential",
+              "random",
+              "fewest_calls"
             ],
             "type": "string"
           }
@@ -123838,7 +123842,9 @@
           "ring_all",
           "longest_idle",
           "round_robin",
-          "sequential"
+          "sequential",
+          "random",
+          "fewest_calls"
         ],
         "type": "string"
       },
@@ -123965,7 +123971,9 @@
               "ring_all",
               "longest_idle",
               "round_robin",
-              "sequential"
+              "sequential",
+              "random",
+              "fewest_calls"
             ],
             "type": "string"
           }
@@ -124188,7 +124196,9 @@
                     "ring_all",
                     "longest_idle",
                     "round_robin",
-                    "sequential"
+                    "sequential",
+                    "random",
+                    "fewest_calls"
                   ],
                   "type": "string"
                 },
@@ -124277,7 +124287,9 @@
               "ring_all",
               "longest_idle",
               "round_robin",
-              "sequential"
+              "sequential",
+              "random",
+              "fewest_calls"
             ],
             "type": "string"
           },

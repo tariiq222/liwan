@@ -198,6 +198,34 @@ SELECT_OLD_ROUTE_COLUMN_SQL = (
     "AND table_name = 'fs_inbound_routes' AND column_name = 'target_extension'"
 )
 
+UPGRADE_QUEUE_STRATEGIES_SQL = """
+DO $upgrade$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'fs_queues'::regclass AND conname = 'fs_queues_strategy_check'
+          AND pg_get_constraintdef(oid) LIKE '%''random''%'
+          AND pg_get_constraintdef(oid) LIKE '%''fewest_calls''%'
+    ) THEN
+        PERFORM pg_advisory_xact_lock(hashtext('liwan.fs_queues.strategy'));
+        -- Another agent may have completed the upgrade while this transaction waited.
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid = 'fs_queues'::regclass AND conname = 'fs_queues_strategy_check'
+              AND pg_get_constraintdef(oid) LIKE '%''random''%'
+              AND pg_get_constraintdef(oid) LIKE '%''fewest_calls''%'
+        ) THEN
+            ALTER TABLE fs_queues
+                DROP CONSTRAINT IF EXISTS fs_queues_strategy_check,
+                ADD CONSTRAINT fs_queues_strategy_check CHECK (
+                    strategy IN ('ring_all', 'longest_idle', 'round_robin', 'sequential', 'random', 'fewest_calls')
+                );
+        END IF;
+    END IF;
+END
+$upgrade$;
+"""
+
 
 class CellStoreError(RuntimeError):
     """A failed ``cell-db`` operation. Never includes the DSN, credentials or database error text."""
@@ -579,12 +607,13 @@ class PostgresCellStore:
         return True
 
     def check_schema(self) -> None:
-        """Raise ``CellSchemaError`` on the old column layout: ``01-schema.sql`` only runs on a fresh volume."""
+        """Refuse the retired route layout and expand the queue CHECK once for existing cell volumes."""
         if self._run(lambda conn: conn.execute(SELECT_OLD_ROUTE_COLUMN_SQL).fetchone(), write=False) is not None:
             raise CellSchemaError(
                 "cell-db has the old schema (column fs_inbound_routes.target_extension): recreate the cell-db volume "
                 "as described in deploy/telephony/README.md"
             )
+        self._run(lambda conn: conn.execute(UPGRADE_QUEUE_STRATEGIES_SQL), write=True)
 
     def sync_tenants(self, tenants: Sequence[TenantConfig]) -> None:
         def write(conn: Any) -> None:

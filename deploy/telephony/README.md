@@ -149,8 +149,12 @@ SIP TLS is disabled by default (`LIWAN_TELEPHONY_SIP_TLS=false`), so `5061/tcp` 
 
 ## Upgrading a cell with an existing `cell-db` volume
 
-`postgres/01-schema.sql` runs only when PostgreSQL initialises an empty volume; there is no in-place upgrade. A volume
-created before call queues has the old `fs_inbound_routes.target_extension` column and lacks the queue tables, and
+`postgres/01-schema.sql` runs only when PostgreSQL initialises an empty volume. For an existing cell that already
+has call queues, `pbx-agent` expands the queue strategy CHECK at startup to accept `random` and `fewest_calls`,
+keeping all queue rows and settings. This idempotent update uses the existing table owner; it does not add grants.
+Only the first upgrade takes a table lock; subsequent starts inspect the constraint without altering it.
+
+A volume created before call queues has the old `fs_inbound_routes.target_extension` column and lacks the queue tables, and
 `pbx-agent` refuses to start on it. Recreate the volume `<LIWAN_TELEPHONY_CELL_ID>-telephony-cell-db` (shown for cell
 `cell-1`):
 

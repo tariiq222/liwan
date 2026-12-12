@@ -87,6 +87,16 @@ class TestTelephonyQueueSchema(LiwanTelephonyQueueCase):
             (other.strategy, other.max_waiting_callers, other.hold_music), ('ring_all', 12, 'silence'),
         )
 
+    def test_all_strategies_are_company_defaults_without_changing_existing_queues(self):
+        Queue = self.env['liwan.telephony.queue']
+        for index, strategy in enumerate(('ring_all', 'longest_idle', 'round_robin', 'sequential', 'random', 'fewest_calls')):
+            with self.subTest(strategy=strategy):
+                self.settings.queue_default_strategy = strategy
+                queue = Queue.create({'name': strategy, 'number': str(7100 + index)})
+                self.assertEqual(queue.strategy, strategy)
+                self.assertEqual(queue._liwan_agent_payload()['strategy'], strategy)
+                self.assertEqual(self.queue.strategy, 'longest_idle')
+
     def test_a_queue_number_is_unique_and_never_an_extension_number(self):
         branch, branch_extension, _branch_queue = self.make_branch()
         Queue = self.env['liwan.telephony.queue']
