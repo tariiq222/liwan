@@ -485,16 +485,17 @@ class LineGatewayChangeTest(unittest.TestCase):
     def test_new_trunk_is_pending_and_the_row_is_read_before_it_is_written(self) -> None:
         pending, executed = self.upsert(None)
         self.assertTrue(pending)
-        self.assertIn("FOR UPDATE", executed[0][0])
-        self.assertTrue(executed[1][0].startswith("INSERT INTO fs_lines"))
-        self.assertTrue(executed[1][1][-1])
+        self.assertIn("pg_advisory_xact_lock", executed[0][0])
+        self.assertIn("FOR UPDATE", executed[1][0])
+        self.assertTrue(executed[2][0].startswith("INSERT INTO fs_lines"))
+        self.assertTrue(executed[2][1][-1])
 
     def test_a_line_without_a_rendered_gateway_is_never_pending(self) -> None:
         for changes in ({"mode": "b"}, {"active": False}, {"provider_host": None}):
             with self.subTest(changes=changes):
                 pending, executed = self.upsert(None, **changes)
                 self.assertFalse(pending)
-                self.assertFalse(executed[1][1][-1])
+                self.assertFalse(next(params[-1] for sql, params in executed if sql.startswith("INSERT INTO fs_lines")))
 
     def test_only_gateway_defining_fields_make_the_reload_pending(self) -> None:
         stored = _stored_trunk()
@@ -506,7 +507,7 @@ class LineGatewayChangeTest(unittest.TestCase):
             with self.subTest(changes=changes):
                 pending, executed = self.upsert(stored, **changes)
                 self.assertTrue(pending)
-                self.assertTrue(executed[1][1][-1])
+                self.assertTrue(next(params[-1] for sql, params in executed if sql.startswith("INSERT INTO fs_lines")))
 
     def test_fields_the_gateway_does_not_render_do_not_make_it_pending(self) -> None:
         stored = _stored_trunk(auth_method="ip", auth_username="x", auth_password="y")
@@ -519,7 +520,7 @@ class LineGatewayChangeTest(unittest.TestCase):
             with self.subTest(changes=changes):
                 pending, executed = self.upsert(_stored_trunk(pending=True), **changes)
                 self.assertTrue(pending)
-                self.assertTrue(executed[1][1][-1])
+                self.assertTrue(next(params[-1] for sql, params in executed if sql.startswith("INSERT INTO fs_lines")))
 
     def test_clearing_the_flag_is_scoped_to_the_tenant_line_and_write_token(self) -> None:
         executed: list[tuple[str, tuple[Any, ...]]] = []
@@ -531,8 +532,8 @@ class LineGatewayChangeTest(unittest.TestCase):
     def test_every_line_write_replaces_the_token_and_answers_it(self) -> None:
         pending, executed = self.upsert(_stored_trunk(pending=True), caller_id="+966112223333")
         self.assertTrue(pending)
-        self.assertIn("gateway_token = EXCLUDED.gateway_token", executed[1][0])
-        self.assertIn("RETURNING gateway_token", executed[1][0])
+        self.assertIn("gateway_token = EXCLUDED.gateway_token", next(sql for sql, _ in executed if sql.startswith("INSERT INTO fs_lines")))
+        self.assertIn("RETURNING gateway_token", next(sql for sql, _ in executed if sql.startswith("INSERT INTO fs_lines")))
 
 
 class BusinessHoursAnswerTest(unittest.TestCase):

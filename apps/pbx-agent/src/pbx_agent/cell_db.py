@@ -91,7 +91,8 @@ CLEAR_GATEWAY_RELOAD_PENDING_SQL = (
     "WHERE tenant_id = %s AND line_id = %s AND gateway_token = %s::uuid"
 )
 CLEAR_OTHER_DEFAULT_OUTBOUND_SQL = (
-    "UPDATE fs_lines SET is_default_outbound = FALSE WHERE tenant_id = %s AND line_id <> %s AND is_default_outbound = TRUE"
+    "UPDATE fs_lines SET is_default_outbound = FALSE WHERE tenant_id = %s AND line_id <> %s "
+    "AND company_id IS NOT DISTINCT FROM %s AND is_default_outbound = TRUE"
 )
 DELETE_LINE_SQL = "DELETE FROM fs_lines WHERE tenant_id = %s AND line_id = %s"
 DELETE_LINE_ROUTES_SQL = "DELETE FROM fs_inbound_routes WHERE tenant_id = %s AND line_id = %s"
@@ -121,7 +122,8 @@ SELECT_ACTIVE_GATEWAYS_SQL = (
 SELECT_DEFAULT_OUTBOUND_SQL = (
     "SELECT tenant_id, line_id, kind, mode, auth_method, provider_host, provider_port, "
     "auth_username, auth_password, outbound_format, caller_id, max_concurrent, active, is_default_outbound, company_id "
-    "FROM fs_lines WHERE tenant_id = %s AND active = TRUE AND is_default_outbound = TRUE "
+    "FROM fs_lines WHERE tenant_id = %s AND company_id IS NOT DISTINCT FROM %s "
+    "AND active = TRUE AND is_default_outbound = TRUE "
     "ORDER BY line_id LIMIT 1"
 )
 SELECT_MODE_B_BY_USERNAME_SQL = (
@@ -239,6 +241,12 @@ HOURS_SCHEMA_UPGRADE = (
     "CREATE TABLE IF NOT EXISTS fs_queue_tombstones ("
     "tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE, "
     "queue_id INTEGER NOT NULL, PRIMARY KEY (tenant_id, queue_id))",
+    "LOCK TABLE fs_lines IN SHARE ROW EXCLUSIVE MODE",
+    "UPDATE fs_lines l SET is_default_outbound=FALSE WHERE l.active AND l.is_default_outbound AND EXISTS ("
+    "SELECT 1 FROM fs_lines other WHERE other.tenant_id=l.tenant_id AND other.company_id IS NOT DISTINCT FROM l.company_id "
+    "AND other.active AND other.is_default_outbound AND other.line_id<l.line_id)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_fs_lines_company_default ON fs_lines (tenant_id, COALESCE(company_id,0)) "
+    "WHERE active AND is_default_outbound",
     "CREATE INDEX IF NOT EXISTS idx_fs_lines_caller_id ON fs_lines (caller_id)",
     "CREATE INDEX IF NOT EXISTS idx_fs_routes_did ON fs_inbound_routes (did)",
     "ALTER TABLE fs_inbound_routes ADD COLUMN IF NOT EXISTS follow_business_hours BOOLEAN NOT NULL DEFAULT FALSE",
@@ -530,7 +538,9 @@ class CellStore(Protocol):
 
     def list_active_gateways(self) -> list[LineRow]: ...
 
-    def get_default_outbound_line(self, tenant_id: str) -> LineRow | None: ...
+    def get_default_outbound_line(self, tenant_id: str, *, company_id: int | None = None) -> LineRow | None: ...
+
+    def get_extension_company(self, tenant_id: str, *, extension: str) -> int | None: ...
 
     def find_mode_b_line_by_username(self, tenant_id: str, auth_username: str) -> LineRow | None: ...
 
@@ -632,6 +642,7 @@ class PostgresCellStore:
         self._idle_lock = threading.Lock()
         self._idle: list[Any] = []
         self._closed = False
+        self._line_write_lock = threading.Lock()
 
     def __repr__(self) -> str:
         """Never expose the DSN or embedded password."""
@@ -1022,76 +1033,79 @@ class PostgresCellStore:
         random ``gateway_token`` and answers it, so a slow reload of an earlier write cannot clear the flag a later write
         set (comparing the gateway columns instead would clear it when the row returns to the reloaded values).
         """
-        effective_default = bool(active and is_default_outbound)
+        with self._line_write_lock:
+            effective_default = bool(active and is_default_outbound)
 
-        def write(conn: Any) -> tuple[str | None, LineRow]:
-            existing_row = conn.execute(SELECT_LINE_FOR_UPDATE_SQL, (tenant_id, line_id)).fetchone()
-            existing = _line_from_row(existing_row, ()) if existing_row is not None else None
-            line = LineRow(
-                tenant_id=tenant_id,
-                line_id=line_id,
-                kind=kind,
-                mode=mode,
-                auth_method=auth_method,
-                provider_host=provider_host,
-                provider_port=provider_port,
-                auth_username=auth_username,
-                auth_password=auth_password if auth_password is not None else (existing.auth_password if existing else None),
-                outbound_format=outbound_format,
-                caller_id=caller_id,
-                max_concurrent=max_concurrent,
-                active=active,
-                is_default_outbound=effective_default,
-                routes=tuple(routes) if active else (),
-                company_id=company_id,
-            )
-            before = existing.gateway_signature if existing is not None else None
-            pending = (existing_row is not None and bool(existing_row[15])) or before != line.gateway_signature
-            if effective_default:
-                conn.execute(CLEAR_OTHER_DEFAULT_OUTBOUND_SQL, (tenant_id, line_id))
-            token = conn.execute(
-                UPSERT_LINE_SQL,
-                (
-                    tenant_id,
-                    line_id,
-                    kind,
-                    mode,
-                    auth_method,
-                    provider_host,
-                    provider_port,
-                    auth_username,
-                    auth_password,
-                    outbound_format,
-                    caller_id,
-                    max_concurrent,
-                    active,
-                    effective_default,
-                    company_id,
-                    pending,
-                ),
-            ).fetchone()[0]
-            conn.execute(DELETE_LINE_ROUTES_SQL, (tenant_id, line_id))
-            if active:
-                for route in routes:
-                    conn.execute(UPSERT_INBOUND_ROUTE_SQL, (
-                        tenant_id, route.did, line_id, route.target_type, route.target_ref, route.follow_business_hours,
-                    ))
-            return (str(token) if pending else None), line
+            def write(conn: Any) -> tuple[str | None, LineRow]:
+                # Serialize defaults even for two previously absent rows; the DB uniqueness index is the final guard.
+                conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s), -1)", (tenant_id,))
+                existing_row = conn.execute(SELECT_LINE_FOR_UPDATE_SQL, (tenant_id, line_id)).fetchone()
+                existing = _line_from_row(existing_row, ()) if existing_row is not None else None
+                line = LineRow(
+                    tenant_id=tenant_id,
+                    line_id=line_id,
+                    kind=kind,
+                    mode=mode,
+                    auth_method=auth_method,
+                    provider_host=provider_host,
+                    provider_port=provider_port,
+                    auth_username=auth_username,
+                    auth_password=auth_password if auth_password is not None else (existing.auth_password if existing else None),
+                    outbound_format=outbound_format,
+                    caller_id=caller_id,
+                    max_concurrent=max_concurrent,
+                    active=active,
+                    is_default_outbound=effective_default,
+                    routes=tuple(routes) if active else (),
+                    company_id=company_id,
+                )
+                before = existing.gateway_signature if existing is not None else None
+                pending = (existing_row is not None and bool(existing_row[15])) or before != line.gateway_signature
+                if effective_default:
+                    conn.execute(CLEAR_OTHER_DEFAULT_OUTBOUND_SQL, (tenant_id, line_id, company_id))
+                token = conn.execute(
+                    UPSERT_LINE_SQL,
+                    (
+                        tenant_id,
+                        line_id,
+                        kind,
+                        mode,
+                        auth_method,
+                        provider_host,
+                        provider_port,
+                        auth_username,
+                        auth_password,
+                        outbound_format,
+                        caller_id,
+                        max_concurrent,
+                        active,
+                        effective_default,
+                        company_id,
+                        pending,
+                    ),
+                ).fetchone()[0]
+                conn.execute(DELETE_LINE_ROUTES_SQL, (tenant_id, line_id))
+                if active:
+                    for route in routes:
+                        conn.execute(UPSERT_INBOUND_ROUTE_SQL, (
+                            tenant_id, route.did, line_id, route.target_type, route.target_ref, route.follow_business_hours,
+                        ))
+                return (str(token) if pending else None), line
 
-        reload_token, line = self._run(write, write=True)
-        with self._cache_lock:
-            snap = self._tenant_cache(tenant_id)
-            if effective_default:
-                for other_id, other_line in list(snap.lines.items()):
-                    if other_id != line_id and other_line.is_default_outbound:
-                        snap.lines[other_id] = _replace_default(other_line, False)
-            snap.lines[line_id] = line
-            for did in [k for k, v in snap.inbound_routes.items() if v[0] == line_id]:
-                del snap.inbound_routes[did]
-            if active:
-                for route in routes:
-                    snap.inbound_routes[route.did] = (line_id, route.target_type, route.target_ref)
-        return reload_token
+            reload_token, line = self._run(write, write=True)
+            with self._cache_lock:
+                snap = self._tenant_cache(tenant_id)
+                if effective_default:
+                    for other_id, other_line in list(snap.lines.items()):
+                        if other_id != line_id and other_line.company_id == company_id and other_line.is_default_outbound:
+                            snap.lines[other_id] = _replace_default(other_line, False)
+                snap.lines[line_id] = line
+                for did in [k for k, v in snap.inbound_routes.items() if v[0] == line_id]:
+                    del snap.inbound_routes[did]
+                if active:
+                    for route in routes:
+                        snap.inbound_routes[route.did] = (line_id, route.target_type, route.target_ref)
+            return reload_token
 
     def clear_gateway_reload(self, tenant_id: str, *, line_id: int, token: str) -> None:
         self._run(lambda conn: conn.execute(CLEAR_GATEWAY_RELOAD_PENDING_SQL, (tenant_id, line_id, token)), write=True)
@@ -1145,25 +1159,49 @@ class PostgresCellStore:
                 return cached
         return [self._cache_line_metadata(_line_from_row(row, ())) for row in rows]
 
-    def get_default_outbound_line(self, tenant_id: str) -> LineRow | None:
+    def get_default_outbound_line(self, tenant_id: str, *, company_id: int | None = None) -> LineRow | None:
         try:
-            row = self._run(lambda conn: conn.execute(SELECT_DEFAULT_OUTBOUND_SQL, (tenant_id,)).fetchone(), write=False)
+            row = self._run(lambda conn: conn.execute(SELECT_DEFAULT_OUTBOUND_SQL, (tenant_id, company_id)).fetchone(), write=False)
         except CellStoreError:
             with self._cache_lock:
                 snap = self._cache.get(tenant_id)
                 if snap is None:
                     return None
-                matches = [line for line in snap.lines.values() if line.active and line.is_default_outbound]
+                matches = [line for line in snap.lines.values()
+                           if line.active and line.is_default_outbound and line.company_id == company_id]
                 matches.sort(key=lambda item: item.line_id)
                 return matches[0] if matches else None
         if row is None:
             with self._cache_lock:
                 snap = self._tenant_cache(tenant_id)
                 for lid, cached_line in list(snap.lines.items()):
-                    if cached_line.is_default_outbound:
+                    if cached_line.is_default_outbound and cached_line.company_id == company_id:
                         snap.lines[lid] = _replace_default(cached_line, False)
             return None
-        return self._cache_line_metadata(_line_from_row(row, ()))
+        selected = self._cache_line_metadata(_line_from_row(row, ()))
+        with self._cache_lock:
+            snap = self._tenant_cache(tenant_id)
+            for line_id, other in list(snap.lines.items()):
+                if line_id != selected.line_id and other.company_id == company_id and other.is_default_outbound:
+                    snap.lines[line_id] = _replace_default(other, False)
+        return selected
+
+    def get_extension_company(self, tenant_id: str, *, extension: str) -> int | None:
+        """Resolve company from the authenticated extension, preserving only that tenant's offline cache."""
+        try:
+            row = self._run(lambda conn: conn.execute(SELECT_EXTENSION_COMPANY_SQL, (tenant_id, extension)).fetchone(), write=False)
+        except CellStoreError:
+            with self._cache_lock:
+                snap = self._cache.get(tenant_id)
+                return None if snap is None else snap.extension_companies.get(extension)
+        company = None if row is None or not row[0] or row[1] is None else int(row[1])
+        with self._cache_lock:
+            snap = self._tenant_cache(tenant_id)
+            if company is None:
+                snap.extension_companies.pop(extension, None)
+            else:
+                snap.extension_companies[extension] = company
+        return company
 
     def find_mode_b_line_by_username(self, tenant_id: str, auth_username: str) -> LineRow | None:
         try:
@@ -1471,6 +1509,7 @@ class PostgresCellStore:
             "ORDER BY m.position,m.extension) FROM fs_queue_members m WHERE m.tenant_id=q.tenant_id AND m.queue_id=q.queue_id),'[]') "
             "FROM fs_queues q JOIN fs_lines i ON i.tenant_id=q.tenant_id AND i.line_id=%s "
             "JOIN LATERAL (SELECT * FROM fs_lines l WHERE l.tenant_id=q.tenant_id "
+            "AND l.company_id IS NOT DISTINCT FROM q.company_id "
             "AND l.active=TRUE AND l.is_default_outbound=TRUE ORDER BY l.line_id LIMIT 1) o ON TRUE "
             "WHERE q.tenant_id=%s AND q.queue_id=%s"
         )

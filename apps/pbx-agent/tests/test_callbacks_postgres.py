@@ -1,6 +1,7 @@
 """Callback queue projection ordering and schema upgrade on an isolated PostgreSQL cluster."""
 from __future__ import annotations
 
+import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
@@ -55,3 +56,60 @@ class CallbackPostgresTest(unittest.TestCase):
         config, inbound, outbound = self.store.get_callback_policy("acme", queue_id=4, line_id=2)
         self.assertEqual((config.queue_id, config.callback_expires_at, inbound.line_id, outbound.line_id), (4, 1700000300, 2, 2))
         self.assertIsNone(self.store.get_callback_policy("beta", queue_id=4, line_id=2))
+
+
+    def write_line(self, line_id, company, *, store=None):
+        store = self.store if store is None else store
+        return store.upsert_line("acme", line_id=line_id, company_id=company, kind="sip_trunk", mode="a", auth_method="ip",
+                                      provider_host="127.0.0.2", provider_port=5060, auth_username=None, auth_password=None,
+                                      outbound_format=None, caller_id=None, max_concurrent=2, active=True,
+                                      is_default_outbound=True, routes=[])
+
+    def test_company_defaults_survive_concurrent_writes_without_same_scope_ambiguity(self):
+        self.store.sync_tenants([make_tenant("acme")])
+        stores = [PostgresCellStore(self.dsn) for _ in range(6)]
+        for store in stores:
+            self.addCleanup(store.close)
+        gate = threading.Barrier(6)
+        def write(item):
+            index, pair = item
+            gate.wait()
+            self.write_line(*pair, store=stores[index])
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(write, enumerate(((10,1), (11,1), (20,2), (21,2), (30,None), (31,None)))))
+        rows = self.conn.execute("SELECT company_id,count(*) FROM fs_lines WHERE active AND is_default_outbound "
+                                 "GROUP BY company_id ORDER BY company_id NULLS LAST").fetchall()
+        self.assertEqual(rows, [(1,1), (2,1), (None,1)])
+        for company in (1,2,None):
+            selected = self.store.get_default_outbound_line("acme", company_id=company)
+            self.assertEqual(selected.company_id, company)
+        self.store.upsert_queue(replace(queue_row("acme"), company_id=2, callback_revision=1))
+        config, incoming, outgoing = self.store.get_callback_policy("acme", queue_id=4, line_id=20)
+        self.assertEqual((config.company_id, incoming.company_id, outgoing.company_id), (2,2,2))
+        self.assertIsNone(self.store.get_default_outbound_line("acme", company_id=3))
+        self.connection_enabled = False
+        self.assertEqual(self.store.get_default_outbound_line("acme", company_id=1).company_id, 1)
+        self.assertEqual(self.store.get_default_outbound_line("acme", company_id=2).company_id, 2)
+        self.assertIsNone(self.store.get_default_outbound_line("acme", company_id=3))
+
+
+    def test_company_default_cache_refresh_clears_only_its_own_scope(self):
+        self.store.sync_tenants([make_tenant("acme")])
+        self.write_line(10,1)
+        self.write_line(20,2)
+        self.assertEqual(self.store.get_default_outbound_line("acme", company_id=1).line_id, 10)
+        other = PostgresCellStore(self.dsn)
+        self.addCleanup(other.close)
+        self.write_line(11,1,store=other)
+        self.assertEqual(self.store.get_default_outbound_line("acme", company_id=1).line_id, 11)
+        self.connection_enabled = False
+        self.assertEqual(self.store.get_default_outbound_line("acme", company_id=1).line_id, 11)
+        self.assertEqual(self.store.get_default_outbound_line("acme", company_id=2).line_id, 20)
+        self.assertIsNone(self.store.get_default_outbound_line("acme"))
+
+    def test_database_rejects_ambiguous_company_default_even_outside_store(self):
+        self.store.sync_tenants([make_tenant("acme")])
+        self.write_line(10,1)
+        with self.assertRaises(hours_pg.psycopg.errors.UniqueViolation):
+            self.conn.execute("INSERT INTO fs_lines (tenant_id,line_id,company_id,kind,mode,auth_method,is_default_outbound) "
+                              "VALUES ('acme',11,1,'sip_trunk','a','ip',TRUE)")

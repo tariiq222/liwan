@@ -298,7 +298,8 @@ class FakeCellStore:
         effective_default = bool(active and is_default_outbound)
         if effective_default:
             for (tid, lid), existing_line in list(self.lines.items()):
-                if tid == tenant_id and lid != line_id and existing_line.is_default_outbound:
+                if (tid == tenant_id and lid != line_id and existing_line.company_id == company_id
+                        and existing_line.is_default_outbound):
                     self.lines[(tid, lid)] = LineRow(
                         tenant_id=existing_line.tenant_id,
                         line_id=existing_line.line_id,
@@ -379,7 +380,7 @@ class FakeCellStore:
             raise CellStoreError("cell database unavailable")
         config = self.queues.get((tenant_id, queue_id))
         inbound = self.lines.get((tenant_id, line_id))
-        outbound = self.get_default_outbound_line(tenant_id)
+        outbound = self.get_default_outbound_line(tenant_id, company_id=None if config is None else config.company_id)
         return None if config is None or inbound is None or outbound is None else (config, inbound, outbound)
 
     def is_owned_phone(self, candidates: tuple[str, ...]) -> bool:
@@ -431,14 +432,17 @@ class FakeCellStore:
         rows.sort(key=lambda r: (r.tenant_id, r.line_id))
         return rows
 
-    def get_default_outbound_line(self, tenant_id: str) -> LineRow | None:
+    def get_default_outbound_line(self, tenant_id: str, *, company_id: int | None = None) -> LineRow | None:
         matches = [
             line
             for (tid, _lid), line in self.lines.items()
-            if tid == tenant_id and line.active and line.is_default_outbound
+            if tid == tenant_id and line.active and line.is_default_outbound and line.company_id == company_id
         ]
         matches.sort(key=lambda r: r.line_id)
         return matches[0] if matches else None
+
+    def get_extension_company(self, tenant_id: str, *, extension: str) -> int | None:
+        return self.extension_companies.get((tenant_id, extension))
 
     def find_mode_b_line_by_username(self, tenant_id: str, auth_username: str) -> LineRow | None:
         matches = [

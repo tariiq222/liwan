@@ -34,7 +34,7 @@ from xml.sax.saxutils import escape as xml_escape
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 
-from pbx_agent.callbacks import origin_token
+from pbx_agent.callbacks import PRIVATE_DESTINATIONS, origin_token
 from pbx_agent.callcenter import HOLD_MUSIC, NO_ANSWER_PREFIX, STRATEGIES, no_answer_destination, queue_name
 from pbx_agent.ivr import IVR_CHOICE, PromptMedia, continuation_token, verify_continuation
 from pbx_agent.recordings import recording_gate, recording_target
@@ -502,7 +502,7 @@ def _render_no_answer(
         else:
             actions.extend(unavailable)
     elif kind == "external":
-        line = store.get_default_outbound_line(tenant.tenant_id)
+        line = store.get_default_outbound_line(tenant.tenant_id, company_id=queue.company_id)
         if not is_outbound_destination_allowed(target, international_calls=tenant.international_calls):
             actions.extend(_reject_actions(settings.unavailable_sound, "CALL_REJECTED"))
         elif line is None or not line.active or line.tenant_id != tenant.tenant_id:
@@ -833,7 +833,9 @@ def _render_tenant_dialplan(
     if not is_outbound_destination_allowed(dest, international_calls=tenant.international_calls):
         return _reject_dialplan(tenant.context, settings.unavailable_sound, "CALL_REJECTED")
 
-    line = store.get_default_outbound_line(tenant.tenant_id)
+    auth_extension = (params.get("variable_effective_caller_id_number") or params.get("variable_user_name") or "").strip()
+    company_id = store.get_extension_company(tenant.tenant_id, extension=auth_extension)
+    line = store.get_default_outbound_line(tenant.tenant_id, company_id=company_id)
     if line is None or not line.active or line.tenant_id != tenant.tenant_id:
         return _reject_dialplan(tenant.context, settings.unavailable_sound, "NORMAL_TEMPORARY_FAILURE")
 
@@ -1253,7 +1255,9 @@ def render_xml_curl(
     if section == "directory":
         return _render_directory(params, settings=settings, store=store, now=clock(), is_tenant_purged=is_tenant_purged)
     if section == "dialplan":
-        context = (params.get("Caller-Context") or params.get("Hunt-Context") or "").strip()
+        private_hunt = (params.get("Hunt-Destination-Number") or "") in PRIVATE_DESTINATIONS
+        context = ((params.get("Hunt-Context") if private_hunt else None)
+                   or params.get("Caller-Context") or params.get("Hunt-Context") or "").strip()
         tenant = settings.tenants.by_context(context)
         domain = (params.get("variable_domain_name") or params.get("domain") or "").strip().lower()
         if (callbacks is not None and tenant is not None and domain == tenant.domain

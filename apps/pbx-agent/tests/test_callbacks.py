@@ -65,6 +65,8 @@ class CallbackRuntimeTest(unittest.TestCase):
         self.queue = EventQueue(self.settings.queue_path)
         self.addCleanup(self.queue.close)
         self.esl = FakeEsl()
+        self.esl.answers["callcenter_config queue list members q4@acme.example.test"] = (
+            "queue|session_uuid|state\nq4@acme.example.test|" + SOURCE + "|Waiting\n+OK")
         self.ledger = CallbackLedger(Path(self.temp.name) / "callbacks.sqlite3")
         self.addCleanup(self.ledger.close)
         self.callbacks = Callbacks(self.settings, self.store, EslClient(self.esl), self.queue,
@@ -97,6 +99,11 @@ class CallbackRuntimeTest(unittest.TestCase):
         self.callbacks.tick()
         row = self.ledger.get("acme", SOURCE)
         self.assertEqual(row.state, "offered")
+        from pbx_agent.callbacks import CALLBACK_OFFER
+        xml = self.callbacks.render(self.tenant, {"Caller-Destination-Number": CALLBACK_OFFER, "Unique-ID": SOURCE,
+                                    "variable_liwan_callback_offer_token": self.callbacks.token(self.tenant, row, "offer")})
+        self.assertIn("cc_exit_keys=1", xml)
+        self.assertIn('application="playback"', xml)
         return row
 
     def consent(self):
@@ -339,6 +346,126 @@ class CallbackRuntimeTest(unittest.TestCase):
         restarted.tick()
         self.assertFalse(self.ledger.get("acme", SOURCE).cleanup_pending)
         self.assertEqual(self.ledger.get("acme", SOURCE).state, "cancelled")
+
+    def test_answered_or_departed_original_is_never_offered_callback(self):
+        for outcome in ("pickup", "leave", "hangup", "bridge"):
+            with self.subTest(outcome=outcome):
+                self.ledger.purge("acme")
+                self.esl.commands.clear()
+                self.callbacks.handle_event(self.event("member-queue-start"))
+                if outcome == "pickup":
+                    self.callbacks.handle_event(self.event("bridge-agent-start"))
+                elif outcome == "leave":
+                    self.callbacks.handle_event(self.event("member-queue-end", **{"CC-Cause": "Cancel", "CC-Cancel-Reason": "TIMEOUT"}))
+                elif outcome == "hangup":
+                    self.callbacks.handle_event({"Event-Name": "CHANNEL_HANGUP_COMPLETE", "Unique-ID": SOURCE})
+                else:
+                    self.callbacks.handle_event({"Event-Name": "CHANNEL_BRIDGE", "Unique-ID": SOURCE,
+                                                 "Bridge-A-Unique-ID": SOURCE, "Bridge-B-Unique-ID": AGENT})
+                self.now += 31
+                self.callbacks.tick()
+                self.assertEqual(self.ledger.get("acme", SOURCE).state, "cancelled")
+                self.assertFalse(any(cmd.startswith("uuid_broadcast") for cmd in self.esl.commands))
+
+    def test_native_member_answered_without_event_prevents_offer(self):
+        self.callbacks.handle_event(self.event("member-queue-start"))
+        self.esl.answers["callcenter_config queue list members q4@acme.example.test"] = (
+            "queue|session_uuid|state\nq4@acme.example.test|" + SOURCE + "|Answered\n+OK")
+        self.now += 31
+        self.callbacks.tick()
+        self.assertEqual(self.ledger.get("acme", SOURCE).state, "cancelled")
+        self.assertFalse(any(cmd.startswith("uuid_broadcast") for cmd in self.esl.commands))
+
+    def test_key_exit_preserves_consent_but_pickup_after_offer_clears_keys(self):
+        row = self.offer()
+        self.callbacks.handle_event(self.event("member-queue-end", **{
+            "CC-Cause": "Cancel", "CC-Cancel-Reason": "EXIT_WITH_KEY", "variable_cc_exit_key": "1"}))
+        self.assertEqual(self.ledger.get("acme", SOURCE).state, "offered")
+        self.callbacks.handle_event(self.event("bridge-agent-start"))
+        self.assertEqual(self.ledger.get("acme", SOURCE).state, "cancelled")
+        self.assertIn("uuid_setvar " + SOURCE + " cc_exit_keys", self.esl.commands)
+        self.assertIn("uuid_setvar " + SOURCE + " liwan_callback_token", self.esl.commands)
+        self.assertNotEqual(row.state, self.ledger.get("acme", SOURCE).state)
+
+    def test_queued_offer_becomes_noop_when_human_bridge_wins_race(self):
+        from pbx_agent.callbacks import CALLBACK_OFFER
+        row = self.offer()
+        xml = self.callbacks.render(self.tenant, {
+            "Caller-Destination-Number": CALLBACK_OFFER, "Unique-ID": SOURCE,
+            "variable_liwan_callback_offer_token": self.callbacks.token(self.tenant, row, "offer"),
+            "variable_cc_agent_found": "true"})
+        self.assertNotIn('application="playback"', xml)
+        self.assertNotIn("cc_exit_keys=1", xml)
+
+    def test_rejoin_wait_deadline_is_cancelled_on_pickup_and_keeps_noanswer_route(self):
+        self.consent()
+        self.now += 11
+        self.callbacks.tick()
+        row = self.ledger.get("acme", SOURCE)
+        xml = self.callbacks._rejoin_xml(self.tenant, row, now=self.now)
+        self.assertNotIn('application="sched_hangup"', xml)
+        self.assertIn("cc_base_score=0", xml)
+        self.assertIn("liwan_noanswer_4 XML tenant_acme", xml)
+        self.callbacks.handle_event(self.event("bridge-agent-start"))
+        self.assertIn("sched_del liwan_callback_source_" + SOURCE, self.esl.commands)
+
+    def test_offer_execute_extension_uses_hunt_destination_and_context(self):
+        from pbx_agent.callbacks import CALLBACK_OFFER
+        from pbx_agent.xml_curl import render_xml_curl
+        row = self.offer()
+        xml = render_xml_curl({"section": "dialplan", "Unique-ID": SOURCE,
+                              "Caller-Destination-Number": "+966112345678", "Caller-Context": "public",
+                              "Hunt-Destination-Number": CALLBACK_OFFER, "Hunt-Context": self.tenant.context,
+                              "variable_domain_name": self.tenant.domain,
+                              "variable_liwan_callback_offer_token": self.callbacks.token(self.tenant, row, "offer")},
+                             settings=self.settings, store=self.store, callbacks=self.callbacks, clock=lambda: self.now)
+        self.assertIn('application="playback"', xml)
+        self.assertIn("cc_exit_keys=1", xml)
+        self.assertNotIn('application="callcenter"', xml)
+
+    def test_rejoin_deadline_rechecks_waiting_before_noanswer_transfer(self):
+        from pbx_agent.callbacks import CALLBACK_TIMEOUT
+        row = self.consent()
+        self.now += 11
+        self.callbacks.tick()
+        row = self.ledger.get("acme", SOURCE)
+        self.now = row.expires_at
+        params = {"Caller-Destination-Number": CALLBACK_TIMEOUT, "Unique-ID": SOURCE,
+                  "variable_liwan_callback_timeout_token": self.callbacks.token(self.tenant, row, "timeout")}
+        xml = self.callbacks.render(self.tenant, params)
+        self.assertIn("liwan_noanswer_4 XML tenant_acme", xml)
+        self.assertNotIn('application="hangup"', xml)
+        self.esl.answers["callcenter_config queue list members q4@acme.example.test"] = (
+            "queue|session_uuid|state\nq4@acme.example.test|" + SOURCE + "|Answered\n+OK")
+        raced = self.callbacks.render(self.tenant, params)
+        self.assertNotIn('application="transfer"', raced)
+        self.assertNotIn('application="hangup"', raced)
+
+    def test_ordinary_outgoing_and_queue_fallback_use_their_own_company_default(self):
+        from pbx_agent.xml_curl import render_xml_curl
+        self.store.lines[("acme",1)] = replace(self.line,line_id=1,company_id=2)
+        self.store.extension_companies[("acme","1001")] = 1
+        base = {"section":"dialplan", "Unique-ID": SOURCE, "Caller-Context":self.tenant.context,
+                "variable_domain_name":self.tenant.domain, "variable_effective_caller_id_number":"1001"}
+        xml = render_xml_curl({**base,"Caller-Destination-Number":"+966501234567"},
+                              settings=self.settings,store=self.store,clock=lambda:self.now)
+        self.assertIn("sofia/gateway/t_acme_line_2/+966501234567",xml)
+        self.store.upsert_queue(replace(self.config,no_answer_type="external",no_answer_target="+966501234567",callback_revision=2))
+        fallback = render_xml_curl({**base,"Caller-Destination-Number":"liwan_noanswer_4","variable_liwan_queue_id":"4"},
+                                   settings=self.settings,store=self.store,clock=lambda:self.now)
+        self.assertIn("sofia/gateway/t_acme_line_2/+966501234567",fallback)
+        self.store.lines[("acme",2)] = replace(self.line,is_default_outbound=False)
+        refused = render_xml_curl({**base,"Caller-Destination-Number":"+966501234567"},
+                                  settings=self.settings,store=self.store,clock=lambda:self.now)
+        self.assertNotIn("sofia/gateway",refused)
+
+    def test_offer_restarts_outer_hold_media_after_playing_so_new_exit_key_is_sampled(self):
+        from pbx_agent.callbacks import CALLBACK_OFFER
+        row = self.offer()
+        xml = self.callbacks.render(self.tenant, {"Caller-Destination-Number": CALLBACK_OFFER,"Unique-ID":SOURCE,
+                                    "variable_liwan_callback_offer_token":self.callbacks.token(self.tenant,row,"offer")})
+        self.assertIn("${uuid_break(${uuid})}",xml)
+        self.assertLess(xml.index('application="playback"'),xml.index("${uuid_break(${uuid})}"))
 
 
 class CallbackRoutesTest(unittest.TestCase):

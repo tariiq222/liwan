@@ -282,6 +282,13 @@ class EslClient:
         safe_uuid = _require_safe_token(channel_uuid, "channel_uuid")
         self.run(f"uuid_broadcast {safe_uuid} {_require_argument(path, 'path')} {_require_safe_token(legs, 'legs')}")
 
+    def execute_extension(self, channel_uuid: str, destination: str, context: str) -> None:
+        """Queue a fixed private extension as one event-locked application on the channel."""
+        safe_uuid = _require_safe_token(channel_uuid, "channel_uuid")
+        safe_destination = _require_safe_token(destination, "destination")
+        safe_context = _require_safe_token(context, "context")
+        self.run(f"uuid_broadcast {safe_uuid} 'execute_extension::{safe_destination} XML {safe_context}' aleg")
+
     def originate_callback_member(self, tenant, row, token: str) -> None:
         """One local loopback reservation, with fixed dialplan and immutable channel-bound continuity."""
         for value in (tenant.domain, tenant.context, tenant.tenant_id, row.source_uuid, row.anchor_uuid, token):

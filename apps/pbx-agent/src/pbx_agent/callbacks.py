@@ -34,7 +34,9 @@ CALLBACK_RETURN = "liwan_callback_return"
 CALLBACK_MEMBER = "liwan_callback_member"
 CALLBACK_DIAL = "liwan_callback_dial"
 CALLBACK_REJOIN = "liwan_callback_rejoin"
-PRIVATE_DESTINATIONS = frozenset({CALLBACK_RETURN, CALLBACK_MEMBER, CALLBACK_DIAL, CALLBACK_REJOIN})
+CALLBACK_OFFER = "liwan_callback_offer"
+CALLBACK_TIMEOUT = "liwan_callback_timeout"
+PRIVATE_DESTINATIONS = frozenset({CALLBACK_RETURN, CALLBACK_MEMBER, CALLBACK_DIAL, CALLBACK_REJOIN, CALLBACK_OFFER, CALLBACK_TIMEOUT})
 ORIGIN_SECONDS = 7200
 RESERVATION_SECONDS = 10
 COOLDOWN_SECONDS = 900
@@ -138,7 +140,8 @@ class CallbackLedger:
 
     def by_channel(self, channel: str) -> CallbackRequest | None:
         with self._lock:
-            row = self._db.execute("SELECT * FROM callbacks WHERE anchor_uuid=? OR member_uuid=?", (channel, channel)).fetchone()
+            row = self._db.execute("SELECT * FROM callbacks WHERE source_uuid=? OR anchor_uuid=? OR member_uuid=?",
+                                   (channel, channel, channel)).fetchone()
         return None if row is None else CallbackRequest(**dict(row))
 
     def active(self) -> list[CallbackRequest]:
@@ -206,6 +209,7 @@ class Callbacks:
         self.ledger = ledger if ledger is not None else CallbackLedger(settings.queue_path.parent / "callbacks.sqlite3")
         self.clock = clock
         self._swept_at = 0
+        self._source_lock = threading.RLock()
 
     def is_virtual(self, channel: str) -> bool:
         row = self.ledger.by_channel(channel)
@@ -218,7 +222,8 @@ class Callbacks:
     def _valid_token(self, tenant, row: CallbackRequest, token: str, purpose: str) -> bool:
         body = _verify(tenant, purpose, token)
         return body is not None and body == {"tenant": row.tenant_id, "source": row.source_uuid, "anchor": row.anchor_uuid,
-                                             "queue": row.queue_id, "exp": row.expires_at} and row.expires_at > self.clock()
+                                             "queue": row.queue_id, "exp": row.expires_at} and (
+            row.expires_at + (60 if purpose == "timeout" else 0) > self.clock())
 
     def _policy(self, tenant, row):
         if self.queue.is_tenant_purged(tenant.tenant_id):
@@ -249,6 +254,10 @@ class Callbacks:
         return path if path.is_file() and not path.is_symlink() else None
 
     def handle_event(self, event: dict[str, str]) -> None:
+        with self._source_lock:
+            self._handle_event(event)
+
+    def _handle_event(self, event: dict[str, str]) -> None:
         now = int(self.clock())
         if event.get("Event-Name") == "CUSTOM" and event.get("Event-Subclass") == "callcenter::info":
             match = QUEUE_NAME.fullmatch(event.get("CC-Queue", ""))
@@ -259,6 +268,17 @@ class Callbacks:
             row = self.ledger.by_channel(call_id)
             if row is not None:
                 if row.tenant_id != tenant.tenant_id or row.queue_id != int(match.group(1)):
+                    return
+                if row.source_uuid == call_id:
+                    action = event.get("CC-Action")
+                    if action == "bridge-agent-start":
+                        self._retire_source(row, "source_answered", now=now)
+                    elif action == "member-queue-end":
+                        key_exit = (event.get("CC-Cause") == "Cancel"
+                                    and event.get("CC-Cancel-Reason") == "EXIT_WITH_KEY"
+                                    and event.get("variable_cc_exit_key") == "1")
+                        if not key_exit:
+                            self._retire_source(row, "source_left", now=now)
                     return
                 if event.get("CC-Action") == "member-queue-start" and row.member_uuid == call_id:
                     self._confirm_member(tenant, row, now=now)
@@ -301,6 +321,9 @@ class Callbacks:
                 tenant = self.settings.tenants.by_tenant_id(row.tenant_id)
                 if tenant is None:
                     continue
+                if row.source_uuid in legs:
+                    self._retire_source(row, "source_answered", now=now)
+                    continue
                 if row.member_uuid in legs and row.agent_uuid in legs and row.state == "waiting":
                     if self._policy(tenant, row) is None or row.expires_at <= now:
                         self._finish(row, "cancelled", "policy_changed", now=now)
@@ -315,8 +338,55 @@ class Callbacks:
             call_id = event.get("Unique-ID", "")
             row = self.ledger.by_channel(call_id)
             if row is not None:
+                if row.source_uuid == call_id:
+                    self._retire_source(row, "source_hangup", now=now)
+                    return
                 result = "answered" if row.state == "connected" else event.get("Hangup-Cause", "not_answered")
                 self._finish(row, "completed" if row.state == "connected" else "failed", result, now=now)
+
+    def _clear_source_controls(self, row):
+        for variable in ("cc_exit_keys", "cc_exit_key", "liwan_callback_token", "liwan_callback_offer_token", "liwan_callback_timeout_token"):
+            try:
+                self.esl.run(f"uuid_setvar {row.source_uuid} {variable}")
+            except EslError:
+                log.debug("callback source control already unavailable tenant=%s call=%s", row.tenant_id, row.source_uuid)
+        self.esl.run(f"sched_del liwan_callback_source_{row.source_uuid}")
+
+    def _retire_source(self, row, reason: str, *, now: int):
+        # A confirmed/reserving request survives the caller's expected hangup. A late original pickup wins over reservation.
+        if self.ledger.transition(row, ("eligible", "offered"), "cancelled", now=now, result=reason):
+            self._clear_source_controls(row)
+        elif reason == "source_answered":
+            current = self.ledger.get(row.tenant_id, row.source_uuid)
+            if current is not None and current.state == "reserving":
+                self._finish(current, "cancelled", reason, now=now, restore_source=False)
+            self._clear_source_controls(row)
+        else:
+            self.esl.run(f"sched_del liwan_callback_source_{row.source_uuid}")
+
+    def _source_waiting(self, tenant, row, params=None) -> bool:
+        from pbx_agent.callcenter import _table, queue_name
+        params = params or {}
+        for name in ("cc_agent_found", "cc_agent_bridged", "bridge_uuid"):
+            value = params.get("variable_" + name) or self.esl.run(f"uuid_getvar {row.source_uuid} {name}")
+            if value == "true" or CALL_ID.fullmatch(value):
+                return False
+        members = _table(self.esl.run(f"callcenter_config queue list members {queue_name(tenant, row.queue_id)}"))
+        return any(member.get("session_uuid") == row.source_uuid and member.get("state") in {"Waiting", "Trying"}
+                   for member in members)
+
+    def _offer(self, tenant, row, *, now: int):
+        with self._source_lock:
+            current = self.ledger.get(row.tenant_id, row.source_uuid)
+            if current is None or current.state != "eligible":
+                return
+            if not self._source_waiting(tenant, row):
+                self._retire_source(row, "source_left", now=now)
+                return
+            if self.ledger.transition(row, ("eligible",), "offered", now=now):
+                self.esl.set_channel_var(row.source_uuid, "liwan_callback_offer_token", self.token(tenant, row, "offer"))
+                # FreeSWITCH's channel event-lock executes this guarded extension before any audio/DTMF is offered.
+                self.esl.execute_extension(row.source_uuid, CALLBACK_OFFER, tenant.context)
 
     def _confirm_member(self, tenant, row, *, now: int) -> None:
         from pbx_agent.callcenter import _table, queue_name
@@ -345,9 +415,9 @@ class Callbacks:
         else:
             self.esl.transfer(row.source_uuid, no_answer_destination(row.queue_id), tenant.context)
 
-    def _finish(self, row, state: str, result: str, *, now: int):
+    def _finish(self, row, state: str, result: str, *, now: int, restore_source: bool = True):
         current = self.ledger.get(row.tenant_id, row.source_uuid)
-        restore = current is not None and current.state == "reserving"
+        restore = restore_source and current is not None and current.state == "reserving"
         if self.ledger.transition(row, ACTIVE_STATES, state, now=now, result=result,
                                   cleanup_pending=True, restore_pending=restore):
             self._cleanup(self.ledger.get(row.tenant_id, row.source_uuid), now=now)
@@ -391,11 +461,7 @@ class Callbacks:
                     path = self._media_path(row, policy[0])
                     if path is None or not self.esl.sound_available(str(path)):
                         continue
-                    if self.ledger.transition(row, ("eligible",), "offered", now=now):
-                        self.esl.set_channel_var(row.source_uuid, "liwan_callback_token", self.token(tenant, row, "consent"))
-                        self.esl.set_channel_var(row.source_uuid, "cc_exit_keys", "1")
-                        self.esl.run(f"uuid_break {row.source_uuid}")
-                        self.esl.broadcast(row.source_uuid, str(path), "aleg")
+                    self._offer(tenant, row, now=now)
                 elif row.state == "reserving" and now - row.updated_at > RESERVATION_SECONDS:
                     self._finish(row, "failed", "reservation_timeout", now=now)
                 elif row.state == "reserving":
@@ -438,6 +504,10 @@ class Callbacks:
         PromptMedia(self.settings.callback_media_dir).purge(tenant_id)
 
     def render(self, tenant, params):
+        with self._source_lock:
+            return self._render(tenant, params)
+
+    def _render(self, tenant, params):
         # Imported lazily: ordinary dialplan rendering also mints callback origin proofs.
         from pbx_agent.callcenter import no_answer_destination, queue_name
         from pbx_agent.xml_curl import (
@@ -449,22 +519,45 @@ class Callbacks:
             _recording_actions,
             _tenant_call_actions,
         )
-        dest = params.get("Caller-Destination-Number") or params.get("Hunt-Destination-Number") or ""
+        hunt = params.get("Hunt-Destination-Number") or ""
+        dest = hunt if hunt in PRIVATE_DESTINATIONS else (params.get("Caller-Destination-Number") or hunt)
         if (dest.startswith(NO_ANSWER_PREFIX) and params.get("variable_cc_exit_key") == "1"
                 and params.get("variable_liwan_callback_token")):
             dest = CALLBACK_RETURN
         if dest not in PRIVATE_DESTINATIONS:
             return None
         call_id = params.get("Unique-ID") or params.get("variable_uuid") or ""
-        source = call_id if dest in {CALLBACK_RETURN, CALLBACK_REJOIN} else params.get("variable_liwan_callback_id", "")
+        source = (call_id if dest in {CALLBACK_RETURN, CALLBACK_REJOIN, CALLBACK_OFFER, CALLBACK_TIMEOUT}
+                  else params.get("variable_liwan_callback_id", ""))
         row = self.ledger.get(tenant.tenant_id, source)
         if row is None or not CALL_ID.fullmatch(call_id):
             return NOT_FOUND_XML
-        token = params.get("variable_liwan_callback_token", "")
-        purpose = {CALLBACK_RETURN: "consent", CALLBACK_REJOIN: "rejoin", CALLBACK_MEMBER: "member", CALLBACK_DIAL: "delivery"}[dest]
+        variable = {CALLBACK_OFFER: "variable_liwan_callback_offer_token", CALLBACK_TIMEOUT: "variable_liwan_callback_timeout_token"}
+        token = params.get(variable.get(dest, "variable_liwan_callback_token"), "")
+        purpose = {CALLBACK_RETURN: "consent", CALLBACK_REJOIN: "rejoin", CALLBACK_MEMBER: "member", CALLBACK_DIAL: "delivery",
+                   CALLBACK_OFFER: "offer", CALLBACK_TIMEOUT: "timeout"}[dest]
         if not self._valid_token(tenant, row, token, purpose):
             return NOT_FOUND_XML
         now = int(self.clock())
+        if dest in {CALLBACK_OFFER, CALLBACK_TIMEOUT}:
+            if not self._source_waiting(tenant, row, params):
+                self._retire_source(row, "source_answered", now=now)
+                return _dialplan_xml(tenant.context, "callback_source_finished", [])
+            if dest == CALLBACK_TIMEOUT:
+                if now < row.expires_at:
+                    return _dialplan_xml(tenant.context, "callback_still_waiting", [])
+                self._clear_source_controls(row)
+                return _dialplan_xml(tenant.context, "callback_wait_expired", [
+                    _action("set", "liwan_queue_outcome=timeout"),
+                    _action("transfer", f"{no_answer_destination(row.queue_id)} XML {tenant.context}")])
+            policy = self._policy(tenant, row)
+            path = None if policy is None else self._media_path(row, policy[0])
+            if row.state != "offered" or path is None:
+                return _dialplan_xml(tenant.context, "callback_offer_withdrawn", [])
+            return _dialplan_xml(tenant.context, "callback_offer", [
+                _action("set", f"liwan_callback_token={self.token(tenant, row, 'consent')}"),
+                _action("set", "cc_exit_keys=1"), _action("playback", str(path)),
+                _action("set", "liwan_callback_offer_break=${uuid_break(${uuid})}")])
         policy = self._policy(tenant, row)
         if dest == CALLBACK_RETURN:
             if params.get("variable_liwan_queue_id") != str(row.queue_id):
@@ -483,7 +576,7 @@ class Callbacks:
             try:
                 self.esl.originate_callback_member(tenant, row, self.token(tenant, row, "member"))
             except EslError:
-                self._finish(row, "failed", "reservation_failed", now=now)
+                self._finish(row, "failed", "reservation_failed", now=now, restore_source=False)
                 return self._rejoin_xml(tenant, row, now=now)
             return _dialplan_xml(tenant.context, "callback_reservation", [_action("unset", "cc_exit_keys"), _action("park", "")])
         if dest == CALLBACK_REJOIN:
@@ -528,13 +621,17 @@ class Callbacks:
         return NOT_FOUND_XML
 
     def _rejoin_xml(self, tenant, row, *, now: int):
-        from pbx_agent.callcenter import queue_name
+        from pbx_agent.callcenter import no_answer_destination, queue_name
         from pbx_agent.xml_curl import _action, _dialplan_xml
         config = self.store.get_queue(tenant.tenant_id, queue_id=row.queue_id)
         if config is None or not config.active:
             return _dialplan_xml(tenant.context, "callback_unavailable", [_action("hangup", "NORMAL_TEMPORARY_FAILURE")])
         return _dialplan_xml(tenant.context, "callback_rejoin", [
             _action("unset", "cc_exit_keys"), _action("unset", "cc_exit_key"), _action("unset", "liwan_callback_token"),
-            _action("set", f"cc_base_score={max(0, now - row.joined_at)}"),
-            _action("sched_hangup", f"+{max(1, row.expires_at - now)} ALLOTTED_TIMEOUT"),
-            _action("callcenter", queue_name(tenant, row.queue_id)), _action("hangup", "NORMAL_CLEARING")])
+            _action("set", "cc_base_score=0"),
+            _action("set", f"liwan_callback_timeout_token={self.token(tenant, row, 'timeout')}"),
+            _action("set", "liwan_callback_source_task=${sched_api(+" + str(max(1, row.expires_at - now))
+                    + f" liwan_callback_source_{row.source_uuid} uuid_broadcast ${{uuid}} "
+                    + f"'execute_extension::{CALLBACK_TIMEOUT} XML {tenant.context}' aleg)}}"),
+            _action("callcenter", queue_name(tenant, row.queue_id)),
+            _action("transfer", f"{no_answer_destination(row.queue_id)} XML {tenant.context}")])

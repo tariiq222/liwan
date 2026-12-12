@@ -57,6 +57,9 @@ CREATE TABLE IF NOT EXISTS fs_lines (
     PRIMARY KEY (tenant_id, line_id)
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS idx_fs_lines_company_default
+    ON fs_lines (tenant_id, COALESCE(company_id,0)) WHERE active AND is_default_outbound;
+
 CREATE TABLE IF NOT EXISTS fs_inbound_routes (
     tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE,
     did VARCHAR(32) NOT NULL,
