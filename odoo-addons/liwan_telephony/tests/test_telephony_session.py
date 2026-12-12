@@ -105,7 +105,7 @@ class TestTelephonySession(LiwanTelephonyCase):
         self.assertEqual(
             payload,
             json.dumps(
-                {'database': self.env.cr.dbname, 'extension': '1001'},
+                {'database': self.env.cr.dbname, 'extension': '1001', 'company_id': self.company.id},
                 sort_keys=True, separators=(',', ':'), ensure_ascii=False,
             ).encode('utf-8'),
         )
@@ -115,6 +115,21 @@ class TestTelephonySession(LiwanTelephonyCase):
             headers[SIGNATURE_HEADER],
             _liwan_sign_reverse(AGENT_KEY, headers[TIMESTAMP_HEADER], 'POST', '/registration', payload),
         )
+
+    def test_client_session_body_cannot_select_another_extension_or_company(self):
+        self.set_agent()
+        sent = []
+        self.patch_agent(lambda method, url, payload, headers: (
+            sent.append(json.loads(payload)) or _valid_session_reply()
+        ))
+        foreign = self.env['res.company'].create({'name': 'Other phone company'})
+        self.env['liwan.telephony.extension'].create({'number': '9999', 'company_id': foreign.id})
+        refused = self.api('POST', SESSION, json={'extension': '9999', 'company_id': foreign.id})
+        self.assertIn(refused.status_code, (403, 404), refused.text)
+        self.assertEqual(sent, [])
+        response = self.api('POST', SESSION, json={'extension': '9999'})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(sent, [{'database': self.env.cr.dbname, 'extension': self.extension.number, 'company_id': self.company.id}])
 
     def test_events_key_root_derives_reverse_key_and_invalid_keys_stay_unconfigured(self):
         self.set_agent(reverse_key=AGENT_KEY, key_root=EVENTS_KEY_ROOT)
@@ -294,7 +309,7 @@ class TestTelephonyExtensionPatch(LiwanTelephonyCase):
         self.assertEqual(len(sent), 2)
         method, url, payload, headers = sent[1]
         self.assertEqual((method, url), ('PUT', f'{AGENT_URL}/extensions/1002'))
-        self.assertEqual(json.loads(payload), {'database': self.env.cr.dbname, 'active': True})
+        self.assertEqual(json.loads(payload), {'database': self.env.cr.dbname, 'company_id': self.company.id, 'active': True})
         self.assertEqual(
             headers[SIGNATURE_HEADER],
             _liwan_sign_reverse(AGENT_KEY, headers[TIMESTAMP_HEADER], 'PUT', '/extensions/1002', payload),

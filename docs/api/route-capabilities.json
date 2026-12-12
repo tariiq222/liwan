@@ -779,6 +779,21 @@
       "handler": "delete_line",
       "no_capability_reason": null
     },
+    "DELETE /api/v1/telephony/prompts/{prompt_id}": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.ivr"
+      ],
+      "handler": "delete_prompt",
+      "no_capability_reason": null
+    },
     "DELETE /api/v1/telephony/queues/{queue_id}": {
       "addon": "liwan_telephony",
       "auth": "user",
@@ -7177,6 +7192,20 @@
       "handler": "list_break_reasons",
       "no_capability_reason": null
     },
+    "GET /api/v1/telephony/business-hours": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled"
+      ],
+      "handler": "get_business_hours",
+      "no_capability_reason": null
+    },
     "GET /api/v1/telephony/calls": {
       "addon": "liwan_telephony",
       "auth": "user",
@@ -7234,6 +7263,21 @@
       "handler": "list_extensions",
       "no_capability_reason": null
     },
+    "GET /api/v1/telephony/ivr": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.ivr"
+      ],
+      "handler": "get_ivr",
+      "no_capability_reason": null
+    },
     "GET /api/v1/telephony/lines": {
       "addon": "liwan_telephony",
       "auth": "user",
@@ -7289,6 +7333,36 @@
         "telephony.enabled"
       ],
       "handler": "lookup",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/telephony/prompts": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.ivr"
+      ],
+      "handler": "list_prompts",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/telephony/prompts/{prompt_id}/preview": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.ivr"
+      ],
+      "handler": "preview_prompt",
       "no_capability_reason": null
     },
     "GET /api/v1/telephony/queues": {
@@ -15188,6 +15262,20 @@
       "handler": "create_break_reason",
       "no_capability_reason": null
     },
+    "POST /api/v1/telephony/business-hours/disable": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled"
+      ],
+      "handler": "disable_business_hours",
+      "no_capability_reason": null
+    },
     "POST /api/v1/telephony/events": {
       "addon": "liwan_telephony",
       "auth": "telephony_events",
@@ -15212,6 +15300,21 @@
         "telephony.enabled"
       ],
       "handler": "create_extension",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/telephony/ivr/activate": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.ivr"
+      ],
+      "handler": "activate_ivr",
       "no_capability_reason": null
     },
     "POST /api/v1/telephony/lines": {
@@ -15254,6 +15357,21 @@
         "telephony.enabled"
       ],
       "handler": "test_line",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/telephony/prompts": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.ivr"
+      ],
+      "handler": "upload_prompt",
       "no_capability_reason": null
     },
     "POST /api/v1/telephony/queues": {
@@ -15529,6 +15647,36 @@
         "telephony.queues"
       ],
       "handler": "put_agent_status",
+      "no_capability_reason": null
+    },
+    "PUT /api/v1/telephony/business-hours": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.ivr"
+      ],
+      "handler": "put_business_hours",
+      "no_capability_reason": null
+    },
+    "PUT /api/v1/telephony/ivr": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.ivr"
+      ],
+      "handler": "save_ivr",
       "no_capability_reason": null
     }
   }

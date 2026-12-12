@@ -1,8 +1,11 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import base64
 import hashlib
 import hmac
+import io
 import json
 import time
+import wave
 
 from odoo.tests import new_test_user
 
@@ -34,6 +37,15 @@ LINE_SHAPE = frozenset({
     'state', 'stateDetail', 'lastTestedAt', 'isDefaultOutbound',
 })
 LINE_WRITE_SHAPE = LINE_SHAPE | frozenset({'provisioning'})
+
+
+def wav_content(*, seconds=1, rate=8000, channels=1):
+    """Bounded silent input for company-owned audio tests; no external media or service."""
+    output = io.BytesIO()
+    with wave.open(output, 'wb') as audio:
+        audio.setparams((channels, 2, rate, seconds * rate, 'NONE', 'not compressed'))
+        audio.writeframes(b'\0\0' * rate * seconds * channels)
+    return base64.b64encode(output.getvalue()).decode('ascii')
 
 
 def set_feature(case, key, enabled=True):

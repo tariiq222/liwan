@@ -39,7 +39,7 @@ RECORDING_READY = "ready"
 # The dialplan destination of a caller a queue gave up on is this prefix and the queue id: nobody dialed it.
 NO_ANSWER_PREFIX = "liwan_noanswer_"
 QUEUE_NAME = re.compile(r"q([1-9][0-9]{0,9})@(.+)")
-QUEUE_OUTCOMES = frozenset({"answered", "abandoned", "timeout", "overflow"})
+QUEUE_OUTCOMES = frozenset({"answered", "abandoned", "timeout", "overflow", "callback_requested"})
 
 
 def _is_outbound_numeric(destination: str) -> bool:
@@ -125,6 +125,14 @@ def esl_call_event(event: dict[str, Any], *, database: str, now: float) -> dict 
     """The Liwan event for a FreeSWITCH ESL channel event, or ``None`` for non-transition events."""
     event_name = event.get("Event-Name")
     state = ESL_STATES.get(event_name) if isinstance(event_name, str) else None
+    variables = _esl_variables(event)
+    auto_answered = variables.get("liwan_auto_answered") == "true"
+    if event_name == "CHANNEL_BRIDGE" and auto_answered and _positive_int(variables.get("liwan_queue_id")) is None:
+        state = "answered"
+    if variables.get("liwan_ivr_parent_uuid") or variables.get("liwan_callback_internal") == "true":
+        return None
+    if event_name == "CHANNEL_ANSWER" and auto_answered:
+        return None
     if state is None:
         return None
     uniqueid = _text(event.get("Unique-ID"))
@@ -138,7 +146,6 @@ def esl_call_event(event: dict[str, Any], *, database: str, now: float) -> dict 
         or parse_esl_time(event.get("Event-Date-GMT"))
         or iso_utc(now)
     )
-    variables = _esl_variables(event)
     if _is_agent_leg(variables):
         if state != "answered":
             return None
@@ -148,7 +155,7 @@ def esl_call_event(event: dict[str, Any], *, database: str, now: float) -> dict 
         return None
     context = (event.get("Caller-Context") or "").strip().lower()
     call_direction = (event.get("Call-Direction") or "").strip().lower()
-    dialed_exten = _text(event.get("Caller-Destination-Number"))
+    dialed_exten = _text(variables.get("liwan_inbound_did")) or _text(event.get("Caller-Destination-Number"))
     direction = _resolve_direction(
         event.get("variable_liwan_direction"),
         context,
@@ -178,6 +185,7 @@ def esl_call_event(event: dict[str, Any], *, database: str, now: float) -> dict 
         line_id=_positive_int(variables.get("liwan_line_id")),
     )
     ended_epoch = _epoch(variables.get("end_epoch")) or _epoch(occurred) if state == "ended" else None
+    _apply_auto_answer_facts(payload["call"], variables, bridge_event=event_name == "CHANNEL_BRIDGE", occurred=occurred)
     _apply_queue_facts(payload["call"], variables, ended_epoch=ended_epoch)
     return payload
 
@@ -190,7 +198,8 @@ def cdr_call_event(cdr: dict[str, Any], *, database: str, now: float) -> dict | 
     if not isinstance(variables, dict):
         return None
     uniqueid = _text(variables.get("uuid"))
-    if uniqueid is None or _is_agent_leg(variables):
+    if (uniqueid is None or _is_agent_leg(variables) or variables.get("liwan_ivr_parent_uuid")
+            or variables.get("liwan_callback_internal") == "true"):
         return None
     queued = _positive_int(variables.get("liwan_queue_id")) is not None
     linkedid = uniqueid if queued else _text(variables.get("call_uuid")) or uniqueid
@@ -198,7 +207,8 @@ def cdr_call_event(cdr: dict[str, Any], *, database: str, now: float) -> dict | 
     caller_profile = _cdr_caller_profile(cdr)
     context = (caller_profile.get("context") or "").strip().lower()
     call_direction = (variables.get("direction") or "").strip().lower()
-    dialed_exten = _text(caller_profile.get("destination_number")) or _text(variables.get("destination_number"))
+    dialed_exten = (_text(variables.get("liwan_inbound_did")) or _text(caller_profile.get("destination_number"))
+                    or _text(variables.get("destination_number")))
     direction = _resolve_direction(
         variables.get("liwan_direction"),
         context,
@@ -230,6 +240,7 @@ def cdr_call_event(cdr: dict[str, Any], *, database: str, now: float) -> dict | 
         ended_at=ended_at,
         line_id=_positive_int(variables.get("liwan_line_id")),
     )
+    _apply_auto_answer_facts(payload["call"], variables)
     _apply_queue_facts(payload["call"], variables, ended_epoch=_epoch(ended_at))
     return payload
 
@@ -288,6 +299,22 @@ def _agent_answer_event(
     )
 
 
+def _apply_auto_answer_facts(call: dict, variables: dict[str, Any], *, bridge_event: bool = False, occurred: str | None = None) -> None:
+    """Prompt playback answers the SIP channel; only a subsequent human bridge answers the business call.
+
+    IVR extension bridges ignore early media, so their bridge timestamp is a destination answer. Queue facts below use
+    the call-center agent timestamp instead. Destination legs are excluded in both ingress paths.
+    """
+    if variables.get("liwan_auto_answered") != "true":
+        return
+    call["answered_at"] = (parse_esl_time(variables.get("bridge_uepoch")) or parse_esl_time(variables.get("bridge_epoch"))
+                           or (occurred if bridge_event else None))
+    if call["answered_at"] is not None:
+        call["connected_number"] = _text(variables.get("liwan_ivr_extension")) or call["connected_number"]
+    else:
+        call["connected_number"] = None
+
+
 def _apply_queue_facts(call: dict, variables: dict[str, Any], *, ended_epoch: float | None) -> None:
     """Add what the caller's channel says about its time in a queue, and name the agent who answered."""
     queue_id = _positive_int(variables.get("liwan_queue_id"))
@@ -335,7 +362,7 @@ def _envelope(
     wait_seconds: int | None = None,
     queue_outcome: str | None = None,
 ) -> dict:
-    if dialed_exten is not None and dialed_exten.startswith(NO_ANSWER_PREFIX):
+    if dialed_exten is not None and (dialed_exten.startswith(NO_ANSWER_PREFIX) or dialed_exten == "liwan_ivr_choice"):
         dialed_exten = None
     return {
         "database": database,

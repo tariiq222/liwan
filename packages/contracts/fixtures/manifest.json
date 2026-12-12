@@ -1505,6 +1505,14 @@
       "schema": "TelephonySettingsSchema"
     },
     {
+      "name": "telephony/business-hours",
+      "addon": "liwan_telephony",
+      "method": "GET",
+      "route": "/api/v1/telephony/business-hours",
+      "status": 200,
+      "schema": "TelephonyBusinessHoursSchema"
+    },
+    {
       "name": "telephony/session",
       "addon": "liwan_telephony",
       "method": "POST",
@@ -1519,6 +1527,54 @@
       "route": "/api/v1/telephony/session",
       "status": 200,
       "schema": "TelephonySessionRevokeSchema"
+    },
+    {
+      "name": "telephony/ivr",
+      "addon": "liwan_telephony",
+      "method": "GET",
+      "route": "/api/v1/telephony/ivr",
+      "status": 200,
+      "schema": "TelephonyIvrSchema"
+    },
+    {
+      "name": "telephony/prompt-list",
+      "addon": "liwan_telephony",
+      "method": "GET",
+      "route": "/api/v1/telephony/prompts",
+      "status": 200,
+      "schema": "TelephonyPromptListSchema"
+    },
+    {
+      "name": "telephony/prompt-preview",
+      "addon": "liwan_telephony",
+      "method": "GET",
+      "route": "/api/v1/telephony/prompts/{id}/preview",
+      "status": 200,
+      "schema": "TelephonyPromptPreviewSchema"
+    },
+    {
+      "name": "telephony/prompt-delete",
+      "addon": "liwan_telephony",
+      "method": "DELETE",
+      "route": "/api/v1/telephony/prompts/{id}",
+      "status": 200,
+      "schema": "TelephonyPromptDeleteSchema"
+    },
+    {
+      "name": "telephony/queue-list",
+      "addon": "liwan_telephony",
+      "method": "GET",
+      "route": "/api/v1/telephony/queues",
+      "status": 200,
+      "schema": "TelephonyQueueListSchema"
+    },
+    {
+      "name": "telephony/queue-detail",
+      "addon": "liwan_telephony",
+      "method": "GET",
+      "route": "/api/v1/telephony/queues/{id}",
+      "status": 200,
+      "schema": "TelephonyQueueSchema"
     }
   ]
 }

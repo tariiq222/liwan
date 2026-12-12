@@ -30,3 +30,15 @@ access_queue_member_use,liwan.telephony.queue.member.employee,model_liwan_teleph
 access_queue_member_manage,liwan.telephony.queue.member.manage,model_liwan_telephony_queue_member,group_cap_telephony_manage,1,1,1,1
 access_break_reason_use,liwan.telephony.break.reason.employee,model_liwan_telephony_break_reason,group_cap_telephony_use,1,0,0,0
 access_break_reason_manage,liwan.telephony.break.reason.manage,model_liwan_telephony_break_reason,group_cap_telephony_manage,1,1,1,1
+access_business_hours_manage,liwan.telephony.business.hours.manage,model_liwan_telephony_business_hours,group_cap_telephony_manage,1,1,1,1
+access_hours_weekly_manage,liwan.telephony.hours.weekly.manage,model_liwan_telephony_hours_weekly,group_cap_telephony_manage,1,1,1,1
+access_hours_exception_manage,liwan.telephony.hours.exception.manage,model_liwan_telephony_hours_exception,group_cap_telephony_manage,1,1,1,1
+access_hours_exception_window_manage,liwan.telephony.hours.exception.window.manage,model_liwan_telephony_hours_exception_window,group_cap_telephony_manage,1,1,1,1
+access_prompt_manage,liwan.telephony.prompt.manage,model_liwan_telephony_prompt,group_cap_telephony_manage,1,1,1,1
+access_ivr_manage,liwan.telephony.ivr.manage,model_liwan_telephony_ivr,group_cap_telephony_manage,1,1,1,1
+access_ivr_snapshot_manage,liwan.telephony.ivr.snapshot.manage,model_liwan_telephony_ivr_snapshot,group_cap_telephony_manage,1,1,1,1
+access_ivr_menu_manage,liwan.telephony.ivr.menu.manage,model_liwan_telephony_ivr_menu,group_cap_telephony_manage,1,1,1,1
+access_ivr_option_manage,liwan.telephony.ivr.option.manage,model_liwan_telephony_ivr_option,group_cap_telephony_manage,1,1,1,1
+access_ivr_binding_manage,liwan.telephony.ivr.binding.manage,model_liwan_telephony_ivr_binding,group_cap_telephony_manage,1,1,1,1
+access_routing_fence_manage,liwan.telephony.routing.fence.manage,model_liwan_telephony_routing_fence,group_cap_telephony_manage,1,1,0,0
+access_routing_fence_initialize,liwan.telephony.routing.fence.initialize,model_liwan_telephony_routing_fence,base.group_system,1,1,1,0

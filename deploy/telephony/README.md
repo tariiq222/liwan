@@ -31,9 +31,16 @@ Two networks, named for `LIWAN_TELEPHONY_CELL_ID`:
 - `telephony_uplink`: carries provider SIP/RTP trunks, Odoo event delivery, and (when enabled) `coturn` relay traffic.
 
 `freeswitch` and `pbx-agent` run as uid/gid `10002` with `cap_drop: [ALL]` and `no-new-privileges:true`. A one-shot
-`volumes-init` job runs first with `network_mode: "none"` and only `CHOWN` + `DAC_OVERRIDE` to hand the four shared
+`volumes-init` job runs first with `network_mode: "none"` and only `CHOWN` + `DAC_OVERRIDE` to hand the shared
 volumes to `10002:10002`, then exits 0. `cell-db` runs as `postgres` with `read_only: true` and `cap_drop: [ALL]` on
 `telephony_internal` only.
+
+The dedicated `telephony_ivr_media` volume is mounted at `/var/lib/pbx-agent/ivr-media`: writable in `pbx-agent`,
+read-only in FreeSWITCH, and prepared by `volumes-init`. Keep it with the cell configuration database during
+backup/restore. The repeatable agent schema upgrade adds `fs_ivr` without recreating the database or changing
+existing lines, SIP sessions or recording policy. Signed Odoo replays repair missing immutable media files.
+Retired media is collected after one hour; deleting a tenant removes its media immediately. No additional
+FreeSWITCH module is needed: the existing `mod_dptools`, `mod_commands` and `mod_sndfile` supply IVR and scheduling.
 
 ## Multi-tenant isolation & dynamic configuration (`mod_xml_curl` + `cell-db`)
 
@@ -149,10 +156,20 @@ SIP TLS is disabled by default (`LIWAN_TELEPHONY_SIP_TLS=false`), so `5061/tcp` 
 
 ## Upgrading a cell with an existing `cell-db` volume
 
-`postgres/01-schema.sql` runs only when PostgreSQL initialises an empty volume; there is no in-place upgrade. A volume
-created before call queues has the old `fs_inbound_routes.target_extension` column and lacks the queue tables, and
-`pbx-agent` refuses to start on it. Recreate the volume `<LIWAN_TELEPHONY_CELL_ID>-telephony-cell-db` (shown for cell
-`cell-1`):
+`postgres/01-schema.sql` initializes a fresh volume. On an existing **call-queue-era** volume, `pbx-agent` startup
+runs a repeatable transaction that adds company ownership to lines, extensions and queues, the DID business-hours
+opt-in (default `false`), the line's durable `gateway_reload_pending` flag (default `false`; `PUT /lines/{id}` sets it
+when the trunk gateway changed and clears it after FreeSWITCH reloaded the gateway, so a failed reload is retried on the
+next request; the line's `gateway_token` UUID, replaced by every write, lets the clear apply only to the write that was
+reloaded; a reload still running 3 s after the request arrived leaves the flag set and answers
+`gateway_reload_pending: true`), and `fs_business_hours`. It preserves existing lines, passwords, sessions, routes, queues
+and recording policy; do not remove the volume for this upgrade. A schedule is local to `(tenant_id, company_id)`;
+its positive revision prevents an older signed retry from replacing a newer policy. `apps/pbx-agent/tests/test_hours_postgres.py`
+runs the upgrade three times on a throwaway PostgreSQL cluster and compares the result with `postgres/01-schema.sql`.
+
+A volume created **before call queues** still has `fs_inbound_routes.target_extension` and lacks queue tables;
+that older unsupported layout is refused before any hours migration. The following reset applies only to that
+pre-queue layout and removes its stored cell configuration. For cell `cell-1`:
 
 ```sh
 python3 -B deploy/telephony/render.py --env /etc/liwan/telephony/cell-1.env --out /var/lib/liwan-telephony --force
@@ -203,7 +220,7 @@ ruff check deploy/telephony
 | `freeswitch/autoload_configs/*.xml.template` | Minimal module list (`mod_hash`, `mod_json_cdr`, `mod_callcenter`, ...), `local_stream.conf` hold music, `acl.conf` (`liwan_esl` + `liwan_ip_trunks`), `mod_xml_curl`, internal-only ESL (`8021`), `json_cdr.conf`, and `switch.conf` RTP/session limits |
 | `freeswitch/sip_profiles/{internal,external}.xml.template` | Multi-tenant WebRTC (`:5066`, no `force-register-domain`) and standard SIP (`5060`/`5061`, `auth-calls=true`, `apply-inbound-acl=liwan_ip_trunks`) profiles |
 | `sounds/` | Operator-provided prompts and queue hold music, mounted read-only into FreeSWITCH |
-| `postgres/01-schema.sql` | Multi-tenant `cell-db` schema (`cell_tenants`, `fs_extensions`, `fs_extension_sessions`, `fs_lines`, `fs_inbound_routes`, `fs_recording_config`, `fs_queues`, `fs_queue_members`, `fs_queue_config`, `fs_agent_status`) |
+| `postgres/01-schema.sql` | Multi-tenant `cell-db` schema (`cell_tenants`, `fs_extensions`, `fs_extension_sessions`, `fs_lines`, `fs_inbound_routes`, `fs_recording_config`, `fs_queues`, `fs_queue_members`, `fs_queue_config`, `fs_agent_status`, `fs_business_hours`) |
 | `coturn/turnserver.conf.template` | Optional standalone TURN REST config restricted to `STATIC_ADDRESS` |
 | `edge/render_edge.py`, `edge/test_edge.py` | Shared Caddy edge snippet renderer (`freeswitch` + `agent`) and Caddy/header tests |
 | `test-page/index.html` | JsSIP local test tool (pinned CDN version with SRI) |

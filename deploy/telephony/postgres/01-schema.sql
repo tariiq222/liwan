@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS cell_tenants (
 CREATE TABLE IF NOT EXISTS fs_extensions (
     tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE,
     extension VARCHAR(16) NOT NULL,
+    company_id INTEGER CHECK (company_id > 0),
     active BOOLEAN NOT NULL DEFAULT TRUE,
     PRIMARY KEY (tenant_id, extension)
 );
@@ -38,6 +39,7 @@ CREATE INDEX IF NOT EXISTS idx_fs_extension_sessions_tenant_ext
 CREATE TABLE IF NOT EXISTS fs_lines (
     tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE,
     line_id INTEGER NOT NULL,
+    company_id INTEGER CHECK (company_id > 0),
     kind VARCHAR(32) NOT NULL,
     mode VARCHAR(4) NOT NULL,
     auth_method VARCHAR(32) NOT NULL,
@@ -50,8 +52,13 @@ CREATE TABLE IF NOT EXISTS fs_lines (
     max_concurrent INTEGER NOT NULL DEFAULT 1,
     active BOOLEAN NOT NULL DEFAULT TRUE,
     is_default_outbound BOOLEAN NOT NULL DEFAULT FALSE,
+    gateway_reload_pending BOOLEAN NOT NULL DEFAULT FALSE,
+    gateway_token UUID NOT NULL DEFAULT gen_random_uuid(),
     PRIMARY KEY (tenant_id, line_id)
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_fs_lines_company_default
+    ON fs_lines (tenant_id, COALESCE(company_id,0)) WHERE active AND is_default_outbound;
 
 CREATE TABLE IF NOT EXISTS fs_inbound_routes (
     tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE,
@@ -59,8 +66,12 @@ CREATE TABLE IF NOT EXISTS fs_inbound_routes (
     line_id INTEGER NOT NULL,
     target_type VARCHAR(16) NOT NULL CHECK (target_type IN ('extension', 'queue')),
     target_ref VARCHAR(32) NOT NULL,
+    follow_business_hours BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (tenant_id, did)
 );
+
+CREATE INDEX IF NOT EXISTS idx_fs_routes_did ON fs_inbound_routes (did);
+CREATE INDEX IF NOT EXISTS idx_fs_lines_caller_id ON fs_lines (caller_id);
 
 -- Per-tenant recording policy snapshot (design 4.4): read atomically by pbx-agent on mod_xml_curl dialplan requests.
 -- Missing row or unreachable cell-db fails closed and records nothing.
@@ -74,10 +85,16 @@ CREATE TABLE IF NOT EXISTS fs_recording_config (
 CREATE TABLE IF NOT EXISTS fs_queues (
     tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE,
     queue_id INTEGER NOT NULL,
+    company_id INTEGER CHECK (company_id > 0),
     name VARCHAR(80) NOT NULL,
     number VARCHAR(10) NOT NULL,
     strategy VARCHAR(16) NOT NULL CHECK (strategy IN ('ring_all', 'longest_idle', 'round_robin', 'sequential')),
     max_wait_seconds INTEGER NOT NULL,
+    callback_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    callback_delay_seconds INTEGER NOT NULL DEFAULT 30 CHECK (callback_delay_seconds BETWEEN 15 AND 300),
+    callback_prompt JSONB,
+    callback_revision BIGINT NOT NULL DEFAULT 0 CHECK (callback_revision >= 0),
+    callback_expires_at BIGINT NOT NULL DEFAULT 0 CHECK (callback_expires_at >= 0),
     no_answer_retries INTEGER NOT NULL,
     max_waiting_callers INTEGER NOT NULL,
     hold_music VARCHAR(16) NOT NULL CHECK (hold_music IN ('default', 'ringback', 'silence')),
@@ -90,6 +107,12 @@ CREATE TABLE IF NOT EXISTS fs_queues (
     active BOOLEAN NOT NULL,
     PRIMARY KEY (tenant_id, queue_id),
     CHECK ((no_answer_type = 'hangup') = (no_answer_target IS NULL))
+);
+
+CREATE TABLE IF NOT EXISTS fs_queue_tombstones (
+    tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE,
+    queue_id INTEGER NOT NULL,
+    PRIMARY KEY (tenant_id, queue_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_fs_queues_tenant_number
@@ -118,4 +141,22 @@ CREATE TABLE IF NOT EXISTS fs_agent_status (
     extension VARCHAR(16) NOT NULL,
     status VARCHAR(16) NOT NULL CHECK (status IN ('available', 'break', 'offline')),
     PRIMARY KEY (tenant_id, extension)
+);
+
+-- One validated company schedule per tenant; revision guards out-of-order signed updates.
+CREATE TABLE IF NOT EXISTS fs_business_hours (
+    tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE,
+    company_id INTEGER NOT NULL CHECK (company_id > 0),
+    revision BIGINT NOT NULL CHECK (revision > 0),
+    policy JSONB NOT NULL,
+    PRIMARY KEY (tenant_id, company_id)
+);
+
+-- Immutable validated company IVR activation; media contains only tenant-local content digest references.
+CREATE TABLE IF NOT EXISTS fs_ivr (
+    tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE,
+    company_id INTEGER NOT NULL CHECK (company_id > 0),
+    revision BIGINT NOT NULL CHECK (revision > 0),
+    policy JSONB NOT NULL,
+    PRIMARY KEY (tenant_id, company_id)
 );

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { useQueryClient } from '@tanstack/vue-query'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
   TelephonyQueueSchema,
+  TelephonyPromptListSchema,
   type TelephonyHoldMusic,
   type TelephonyQueue,
   type TelephonyQueueList,
@@ -37,10 +38,12 @@ import TelephonyDestinationField from './TelephonyDestinationField.vue'
  */
 const FORM_FIELDS = new Set([
   'name', 'number', 'active', 'strategy', 'members', 'maxWaitSeconds', 'maxWaitingCallers', 'noAnswerRetries',
+  'callbackEnabled', 'callbackDelaySeconds', 'callbackPromptId',
   'holdMusic', 'positionAnnouncement', 'positionAnnouncementSeconds', 'recording', 'noAnswerDestination',
 ])
 
 const props = defineProps<{
+  callbackAvailable?: boolean
   queue?: TelephonyQueue
   backTo: string
 }>()
@@ -55,13 +58,19 @@ const settingsQuery = useTelephonySettingsQuery()
 const optionsQuery = useTelephonyOptionsQuery()
 const extensionsQuery = useTelephonyExtensionsQuery()
 const queuesQuery = useTelephonyQueuesQuery()
-const sources = [settingsQuery, optionsQuery, extensionsQuery, queuesQuery]
-const ready = computed(() => sources.every(source => source.data.value !== undefined))
-const loadError = computed(() => (ready.value ? null : sources.find(source => source.error.value)?.error.value ?? null))
+const promptsQuery = useQuery({
+  queryKey: ['telephony', 'prompts'],
+  enabled: computed(() => Boolean(props.callbackAvailable)),
+  queryFn: ({ signal }) => $api('/api/v1/telephony/prompts', { schema: TelephonyPromptListSchema, signal }),
+})
+const promptItems = computed(() => (promptsQuery.data.value?.items ?? []).map(prompt => ({ value: String(prompt.id), label: prompt.name })))
+const sources = computed(() => [settingsQuery, optionsQuery, extensionsQuery, queuesQuery, ...(props.callbackAvailable ? [promptsQuery] : [])])
+const ready = computed(() => sources.value.every(source => source.data.value !== undefined))
+const loadError = computed(() => (ready.value ? null : sources.value.find(source => source.error.value)?.error.value ?? null))
 const options = computed(() => optionsQuery.data.value)
 
 function retry() {
-  for (const source of sources) void source.refetch()
+  for (const source of sources.value) void source.refetch()
 }
 
 const form = reactive({
@@ -76,6 +85,9 @@ const form = reactive({
   holdMusic: (props.queue?.holdMusic ?? 'default') as TelephonyHoldMusic,
   positionAnnouncement: props.queue?.positionAnnouncement ?? false,
   positionAnnouncementSeconds: props.queue?.positionAnnouncementSeconds ?? 45,
+  callbackEnabled: props.queue?.callbackEnabled ?? false,
+  callbackDelaySeconds: props.queue?.callbackDelaySeconds ?? 30,
+  callbackPromptId: props.queue?.callbackPromptId ? String(props.queue.callbackPromptId) : '',
   recording: (props.queue?.recording ?? 'policy') as TelephonyQueueRecording,
   noAnswer: destinationDraft(props.queue?.noAnswerDestination ?? null, 'hangup') as DestinationDraft,
 })
@@ -100,6 +112,8 @@ watch(ready, (isReady) => {
     maxWaitingCallers: settings.queueDefaultMaxWaitingCallers,
     maxWaitSeconds: defaultOf(options.value, 'maxWaitSeconds', form.maxWaitSeconds),
     noAnswerRetries: defaultOf(options.value, 'noAnswerRetries', form.noAnswerRetries),
+    callbackEnabled: defaultOf(options.value, 'callbackEnabled', form.callbackEnabled),
+    callbackDelaySeconds: defaultOf(options.value, 'callbackDelaySeconds', form.callbackDelaySeconds),
     positionAnnouncement: defaultOf(options.value, 'positionAnnouncement', form.positionAnnouncement),
     positionAnnouncementSeconds: defaultOf(options.value, 'positionAnnouncementSeconds', form.positionAnnouncementSeconds),
     recording: defaultOf<string>(options.value, 'recording', form.recording) as TelephonyQueueRecording,
@@ -163,6 +177,8 @@ const destinationQueues = computed(() => (queuesQuery.data.value?.items ?? [])
 function validate(): Record<string, string> {
   if (!form.name.trim()) return { name: t('telephony.queue.nameRequired') }
   if (!/^\d{2,10}$/.test(form.number.trim())) return { number: t('telephony.queue.numberInvalid') }
+  if (form.callbackEnabled && !form.callbackPromptId) return { callbackPromptId: t('telephony.queue.callbackPromptRequired') }
+  if (form.callbackEnabled && (form.callbackDelaySeconds < 15 || form.callbackDelaySeconds > 300 || form.callbackDelaySeconds >= form.maxWaitSeconds)) return { callbackDelaySeconds: t('telephony.queue.callbackDelayInvalid') }
   if (destinationIncomplete(form.noAnswer)) return { noAnswerDestination: t('telephony.destination.incomplete') }
   return {}
 }
@@ -181,6 +197,9 @@ function buildPayload(): TelephonyQueueWrite {
     positionAnnouncement: form.positionAnnouncement,
     positionAnnouncementSeconds: form.positionAnnouncementSeconds,
     recording: form.recording,
+    callbackEnabled: form.callbackEnabled,
+    callbackDelaySeconds: form.callbackDelaySeconds,
+    callbackPromptId: form.callbackPromptId ? Number(form.callbackPromptId) : null,
     noAnswerDestination: destinationWrite({ ...form.noAnswer, type: form.noAnswer.type === 'none' ? 'hangup' : form.noAnswer.type }),
   }
 }
@@ -309,6 +328,25 @@ async function submit() {
           <UFormField v-if="form.positionAnnouncement" name="queue-position-seconds" :label="t('telephony.queue.positionAnnouncementSeconds')" :error="fieldErrors.positionAnnouncementSeconds">
             <UInputNumber v-model="form.positionAnnouncementSeconds" class="w-full" v-bind="rangeOf(options, 'positionAnnouncementSeconds')" :disabled="locked" data-testid="telephony-queue-position-seconds" />
           </UFormField>
+        </div>
+      </SharedFormSection>
+
+      <SharedFormSection panel :title="t('telephony.queue.callbackTitle')" :description="t('telephony.queue.callbackHint')">
+        <div class="grid gap-(--liwan-gap-card)">
+          <UAlert v-if="!callbackAvailable" color="neutral" variant="subtle" :description="t('telephony.queue.callbackUnavailable')" />
+          <SharedSettingRow :label="t('telephony.queue.callbackEnabled')" :description="t('telephony.queue.callbackConsentHint')">
+            <USwitch v-model="form.callbackEnabled" :aria-label="t('telephony.queue.callbackEnabled')" :disabled="locked || (!callbackAvailable && !form.callbackEnabled)" data-testid="telephony-queue-callback-enabled" />
+          </SharedSettingRow>
+          <div v-if="form.callbackEnabled" class="liwan-auto-grid liwan-field-grid">
+            <UFormField name="queue-callback-delay" :label="t('telephony.queue.callbackDelaySeconds')" :help="t('telephony.queue.callbackDelayHint')" :error="fieldErrors.callbackDelaySeconds">
+              <UInputNumber v-model="form.callbackDelaySeconds" class="w-full" v-bind="rangeOf(options, 'callbackDelaySeconds')" :disabled="locked || !callbackAvailable" data-testid="telephony-queue-callback-delay" />
+            </UFormField>
+            <UFormField name="queue-callback-prompt" :label="t('telephony.queue.callbackPrompt')" required :error="fieldErrors.callbackPromptId">
+              <USelect v-model="form.callbackPromptId" :items="promptItems" :placeholder="t('telephony.queue.callbackPromptRequired')" class="w-full" :disabled="locked || !callbackAvailable" data-testid="telephony-queue-callback-prompt" />
+            </UFormField>
+          </div>
+          <UButton v-if="callbackAvailable" type="button" color="neutral" variant="link" :to="'/settings/apps/telephony/ivr'" :label="t('telephony.queue.callbackManagePrompts')" />
+          <UAlert v-if="fieldErrors.callbackEnabled" role="alert" color="error" variant="subtle" :description="fieldErrors.callbackEnabled" />
         </div>
       </SharedFormSection>
 

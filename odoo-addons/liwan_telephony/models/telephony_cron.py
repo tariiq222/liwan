@@ -3,8 +3,12 @@
 system its queues again.
 
 A queue push leaves after its save committed and a failure is only logged, so the pbx can hold another queue or agent
-status than the one Odoo shows. An hourly run sends the queue settings, every queue and every agent's status again,
-while the tenant has the queues feature.
+status than the one Odoo shows. An hourly run first reconciles every extension's active state and company ownership and every line (including
+archived records), even when no company uses queues or business hours. It then sends company schedules and IVR
+snapshots and, while queues are included, queue settings, queues and active agent statuses. This repairs pre-upgrade
+cell snapshots without guessing ownership from a caller's identity or another company's default line.
+The agent reloads a trunk's gateway only when the trunk's definition changed, a reload is still pending, or FreeSWITCH
+lost the gateway, so sending an unchanged line again is harmless.
 
 The agent holds the audio; Odoo holds the policy and the row's state. A daily run reads the database's one recording
 policy and asks the agent to delete one bounded batch of the recordings whose retention window has passed, then marks
@@ -56,14 +60,20 @@ class LiwanTelephonyCron(models.AbstractModel):
 
     @api.model
     def _liwan_resync_queues(self):
-        """Send the agent the queue settings, every queue (archived ones as inactive) and every active extension's
-        agent status, each as the idempotent PUT a save sends. A tenant without the queues feature is sent nothing.
+        """Reconcile all company ownership, then preserve queue settings -> queues -> agent-status ordering.
 
-        The settings and the queues leave first, so a status is applied to the members the agent should have.
+        Extension/line repair is independent of queue and business-hours features; queue business functions retain
+        their existing feature gate. Archived extensions are sent inactive so stale credentials are revoked.
         """
         if not self.env['liwan.telephony.agent']._liwan_is_configured():
             return
+        for extension in self.env['liwan.telephony.extension'].with_context(active_test=False).search([]):
+            extension._liwan_queue_agent_push()
+        self._liwan_resync_business_hours()
+        self.env['liwan.telephony.ivr']._liwan_resync()
         if not self.env['liwan.entitlement.service']._liwan_feature_included(QUEUES_FEATURE):
+            for queue in self.env['liwan.telephony.queue'].with_context(active_test=False).search([('callback_enabled', '=', True)]):
+                queue._liwan_queue_agent_push()
             return
         settings = self.env['liwan.telephony.settings']._liwan_current()
         if settings:
@@ -74,6 +84,17 @@ class LiwanTelephonyCron(models.AbstractModel):
             queue._liwan_queue_agent_push()
         for extension in self.env['liwan.telephony.extension'].search([]):
             extension._liwan_queue_agent_status_push()
+
+    @api.model
+    def _liwan_resync_business_hours(self):
+        """Resend all lines with verified company ownership, plus each schedule not sent as a line dependency."""
+        lines = self.env['liwan.telephony.line'].with_context(active_test=False).search([])
+        for line in lines:
+            line._liwan_queue_agent_push()
+        for hours in self.env['liwan.telephony.business.hours'].search([]):
+            company_lines = lines.filtered(lambda line: line.company_id == hours.company_id)
+            if not any(row._liwan_follows_business_hours() for row in company_lines.number_ids):
+                hours._liwan_queue_agent_push()
 
     @api.model
     def _liwan_expire_recordings(self):

@@ -29,6 +29,7 @@ from odoo.addons.liwan_telephony.models.agent_client import (
 from odoo.addons.liwan_telephony.models.feature_registry import (
     EVENTS_FEATURE,
     EXTENSIONS_LIMIT,
+    IVR_FEATURE,
 )
 
 LINES = '/api/v1/telephony/lines'
@@ -80,10 +81,12 @@ class TestTelephonyLines(LiwanTelephonyCase):
             'numbers': [
                 {
                     'number': LINE_NUMBERS[0],
+                    'followBusinessHours': False,
                     'destination': extension_destination(self.extension, self.manager.name),
                 },
                 {
                     'number': LINE_NUMBERS[1],
+                    'followBusinessHours': False,
                     'destination': None,
                 },
             ],
@@ -108,7 +111,7 @@ class TestTelephonyLines(LiwanTelephonyCase):
             'providerPort': 5061,
             'authUsername': '  gw_office  ',
             'numbers': [
-                {'number': '+966500000003', 'destination': to_extension(self.extension.id)},
+                {'number': '+966500000003', 'followBusinessHours': False, 'destination': to_extension(self.extension.id)},
                 {'number': '+966500000004'},
             ],
             'outboundFormat': '9665',
@@ -125,8 +128,8 @@ class TestTelephonyLines(LiwanTelephonyCase):
             ('mobile_gateway', 'b', 5061, 'gw_office'),
         )
         self.assertEqual(line['numbers'], [
-            {'number': '+966500000003', 'destination': extension_destination(self.extension, self.manager.name)},
-            {'number': '+966500000004', 'destination': None},
+            {'number': '+966500000003', 'followBusinessHours': False, 'destination': extension_destination(self.extension, self.manager.name)},
+            {'number': '+966500000004', 'followBusinessHours': False, 'destination': None},
         ])
         self.assertEqual(
             (line['outboundFormat'], line['callerId'], line['maxConcurrent']),
@@ -140,7 +143,7 @@ class TestTelephonyLines(LiwanTelephonyCase):
 
         patched = self.api('PATCH', f"{LINES}/{line['id']}", json={
             'name': 'Site gateway',
-            'numbers': [{'number': '+966500000009', 'destination': to_extension(self.spare_extension.id)}],
+            'numbers': [{'number': '+966500000009', 'followBusinessHours': False, 'destination': to_extension(self.spare_extension.id)}],
             'providerHost': None,
             'authUsername': '',
             'outboundFormat': '',
@@ -151,7 +154,7 @@ class TestTelephonyLines(LiwanTelephonyCase):
         self.assertIsNone(body['provisioning'])
         self.assertEqual(body['name'], 'Site gateway')
         self.assertEqual(body['numbers'], [
-            {'number': '+966500000009', 'destination': extension_destination(self.spare_extension, None)},
+            {'number': '+966500000009', 'followBusinessHours': False, 'destination': extension_destination(self.spare_extension, None)},
         ])
         self.assertEqual((body['providerHost'], body['authUsername'], body['outboundFormat']), (None, None, None))
 
@@ -307,6 +310,7 @@ class TestTelephonyLines(LiwanTelephonyCase):
         self.assertEqual((method, url), ('PUT', f"{AGENT_URL}/lines/{body['id']}"))
         self.assertEqual(payload, {
             'database': self.env.cr.dbname,
+            'company_id': self.company.id,
             'kind': 'sip_trunk',
             'mode': 'a',
             'auth_method': 'credentials',
@@ -320,7 +324,7 @@ class TestTelephonyLines(LiwanTelephonyCase):
             'active': True,
             'is_default_outbound': False,
             'generate_credentials': False,
-            'routes': [{'did': '+966500000010', 'target_type': 'extension', 'target': '1001'}],
+            'routes': [{'did': '+966500000010', 'target_type': 'extension', 'target': '1001', 'follow_business_hours': False}],
         })
         self.assertEqual(headers[DATABASE_HEADER], self.env.cr.dbname)
         self.assertEqual(
@@ -356,7 +360,7 @@ class TestTelephonyLines(LiwanTelephonyCase):
         })
         self.assertEqual(patched.status_code, 200, patched.text)
         payload = self.line._liwan_agent_payload()
-        self.assertEqual(payload['routes'], [{'did': LINE_NUMBERS[0], 'target_type': 'extension', 'target': '1001'}])
+        self.assertEqual(payload['routes'], [{'did': LINE_NUMBERS[0], 'target_type': 'extension', 'target': '1001', 'follow_business_hours': False}])
 
     def test_mode_b_create_provisions_credentials_once_and_falls_back_when_agent_offline(self):
         self.set_agent()
@@ -465,6 +469,21 @@ class TestTelephonyLines(LiwanTelephonyCase):
             self.env.cr.postcommit.run()
         self.assertIn(self.env.cr.dbname, logs.output[-1])
 
+    def test_a_line_push_answered_with_a_pending_gateway_reload_logs_a_warning(self):
+        self.set_agent()
+        for pending, logged in ((True, True), (False, False)):
+            with self.subTest(pending=pending):
+                self.patch_agent(lambda *_args, pending=pending: {'ok': True, 'gateway_reload_pending': pending})
+                self.line._liwan_queue_agent_push()
+                if logged:
+                    with self.assertLogs(AGENT_LOGGER, level='WARNING') as logs:
+                        self.env.cr.postcommit.run()
+                    self.assertIn(f'line {self.line.id}', logs.output[0])
+                    self.assertIn(self.env.cr.dbname, logs.output[0])
+                else:
+                    with self.assertNoLogs(AGENT_LOGGER, level='WARNING'):
+                        self.env.cr.postcommit.run()
+
     def test_delete_line_removes_record_and_numbers(self):
         created = self.api('POST', LINES, json={
             **NEW_LINE, 'numbers': [{'number': '+966500000055'}],
@@ -508,6 +527,9 @@ class TestTelephonyLines(LiwanTelephonyCase):
         self.assertIs(calls[0][2]['is_default_outbound'], False)
         self.assertEqual(calls[1][2], {'database': self.env.cr.dbname})
         self.assertIs(calls[2][2]['is_default_outbound'], True)
+        # Only the test action's own push forces a gateway reload; the follow-up sync does not.
+        self.assertIs(calls[0][2]['reload_gateway'], True)
+        self.assertNotIn('reload_gateway', calls[2][2])
 
         # Second line passing test does NOT steal default outbound (no second PUT).
         second = self.env['liwan.telephony.line'].create({'name': 'Backup trunk', 'kind': 'sip_trunk'})
@@ -550,6 +572,37 @@ class TestTelephonyLines(LiwanTelephonyCase):
             response_plan.clear()
             response_plan.update(bad)
             assert_refused(self, self.api('POST', f'{LINES}/{second.id}/test'), 502, 'bad_gateway')
+
+    def test_line_test_does_not_read_the_gateway_while_its_reload_is_pending(self):
+        self.set_agent()
+        calls = []
+        sync_answer = {'synced': True, 'gateway_reload_pending': True}
+
+        def handle(method, url, payload, headers):
+            calls.append((method, url))
+            if url.endswith('/test'):
+                return {'state': 'connected', 'detail': 'Registered with provider'}
+            return dict(sync_answer)
+
+        self.patch_agent(handle)
+        self.line.write({'state': 'connected', 'state_detail': 'Registered with provider'})
+
+        # The agent is still reloading the trunk: no test is sent, the line is not registered yet and never the default.
+        pending = self.api('POST', f'{LINES}/{self.line.id}/test')
+        self.assertEqual(pending.status_code, 200, pending.text)
+        body = pending.json()
+        self.assertEqual((body['state'], body['isDefaultOutbound']), ('unregistered', False))
+        self.assertEqual(body['stateDetail'], 'The trunk is still being reloaded. Test the line again in a few moments.')
+        self.assertIsNotNone(body['lastTestedAt'])
+        self.assertEqual(calls, [('PUT', f'{AGENT_URL}/lines/{self.line.id}')])
+        self.assertFalse(self.env['liwan.telephony.line'].search_count([('is_default_outbound', '=', True)]))
+
+        # A reload that finished answers pending false: the test runs as before.
+        sync_answer['gateway_reload_pending'] = False
+        calls.clear()
+        done = self.api('POST', f'{LINES}/{self.line.id}/test')
+        self.assertEqual((done.status_code, done.json()['state'], done.json()['isDefaultOutbound']), (200, 'connected', True))
+        self.assertEqual([c[0] for c in calls], ['PUT', 'POST', 'PUT'])
 
     def test_connection_field_changes_reset_state_and_default_outbound(self):
         self.line.write({'state': 'connected', 'state_detail': 'OK', 'is_default_outbound': True})
@@ -718,6 +771,108 @@ class TestTelephonyLines(LiwanTelephonyCase):
 
 
 @tagged('post_install', '-at_install', 'liwan')
+class TestTelephonyLineBusinessHoursFeature(LiwanTelephonyCase):
+    """The IVR feature is needed to turn a number's business-hours opt-in on, never to keep or clear it."""
+
+    def setUp(self):
+        super().setUp()
+        set_feature(self, EVENTS_FEATURE)
+        set_feature(self, IVR_FEATURE)
+        self.env['liwan.telephony.business.hours'].create({'closed_type': 'hangup'})
+        self.followed = self.line.number_ids[0]
+        self.followed.follow_business_hours = True
+        self.sign_in(self.manager, MANAGER_PASSWORD)
+        self.path = f'{LINES}/{self.line.id}'
+
+    def numbers(self, *, follow, extra=None):
+        """The line's two numbers, the first one carrying ``follow``, plus ``extra`` entries."""
+        return [
+            {'number': LINE_NUMBERS[0], 'followBusinessHours': follow, 'destination': to_extension(self.extension.id)},
+            {'number': LINE_NUMBERS[1], 'destination': None},
+            *(extra or []),
+        ]
+
+    def patch_numbers(self, numbers):
+        return self.api('PATCH', self.path, json={'numbers': numbers})
+
+    def record_agent(self):
+        """Configure the agent and return the list its requests are appended to."""
+        self.set_agent()
+        sent = []
+        self.patch_agent(lambda method, url, payload, headers: sent.append(
+            (method, url, json.loads(payload) if payload else None),
+        ) or {'ok': True})
+        return sent
+
+    def line_routes(self, sent):
+        """The routes of the last line PUT, after the save committed; the line is pushed once more from here because the
+        request's own push waits for a commit the test never reaches."""
+        self.line.invalidate_recordset()
+        self.line._liwan_queue_agent_push()
+        self.env.cr.postcommit.run()
+        puts = [body for method, url, body in sent if method == 'PUT' and url == f'{AGENT_URL}/lines/{self.line.id}']
+        self.assertTrue(puts, sent)
+        return puts[-1]['routes']
+
+    def test_a_followed_number_is_kept_while_the_feature_is_withdrawn_and_the_cell_gets_false(self):
+        set_feature(self, IVR_FEATURE, False)
+        sent = self.record_agent()
+        response = self.patch_numbers(self.numbers(follow=True))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()['numbers'][0]['followBusinessHours'])
+        self.assertTrue(self.line.number_ids.filtered(lambda row: row.number == LINE_NUMBERS[0]).follow_business_hours)
+        self.assertEqual(
+            self.line_routes(sent),
+            [{'did': LINE_NUMBERS[0], 'target_type': 'extension', 'target': '1001', 'follow_business_hours': False}],
+        )
+        self.assertEqual([url for _method, url, _body in sent if '/routing/hours/' in url or '/extensions/' in url], [])
+
+    def test_clearing_the_opt_in_needs_no_feature(self):
+        set_feature(self, IVR_FEATURE, False)
+        response = self.patch_numbers(self.numbers(follow=False))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(response.json()['numbers'][0]['followBusinessHours'])
+
+    def test_turning_the_opt_in_on_needs_the_feature(self):
+        self.followed.follow_business_hours = False
+        set_feature(self, IVR_FEATURE, False)
+        body = assert_refused(self, self.patch_numbers(self.numbers(follow=True)), 403, 'feature_not_included')
+        self.assertEqual(body['details'], {'reason': 'feature', 'feature': IVR_FEATURE})
+        self.assertFalse(self.followed.follow_business_hours)
+
+    def test_a_new_number_with_the_opt_in_needs_the_feature(self):
+        set_feature(self, IVR_FEATURE, False)
+        added = {'number': '+966500000020', 'followBusinessHours': True, 'destination': to_extension(self.extension.id)}
+        assert_refused(
+            self, self.patch_numbers(self.numbers(follow=True, extra=[added])), 403, 'feature_not_included',
+        )
+        self.assertEqual(len(self.line.number_ids), 2)
+
+    def test_creating_a_line_with_the_opt_in_needs_the_feature(self):
+        number = {'number': '+966500000020', 'followBusinessHours': True, 'destination': to_extension(self.extension.id)}
+        created = self.api('POST', LINES, json={**NEW_LINE, 'name': 'Opted in', 'numbers': [number]})
+        self.assertEqual(created.status_code, 200, created.text)
+        set_feature(self, IVR_FEATURE, False)
+        assert_refused(
+            self, self.api('POST', LINES, json={**NEW_LINE, 'name': 'Refused', 'numbers': [number]}),
+            403, 'feature_not_included',
+        )
+        self.assertFalse(self.env['liwan.telephony.line'].search([('name', '=', 'Refused')]))
+
+    def test_the_feature_back_makes_the_cell_receive_true_again(self):
+        set_feature(self, IVR_FEATURE, False)
+        self.assertEqual(self.patch_numbers(self.numbers(follow=True)).status_code, 200)
+        set_feature(self, IVR_FEATURE)
+        sent = self.record_agent()
+        response = self.patch_numbers(self.numbers(follow=True))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            self.line_routes(sent),
+            [{'did': LINE_NUMBERS[0], 'target_type': 'extension', 'target': '1001', 'follow_business_hours': True}],
+        )
+
+
+@tagged('post_install', '-at_install', 'liwan')
 class TestTelephonyExtensions(LiwanTelephonyCase):
 
     def setUp(self):
@@ -835,7 +990,7 @@ class TestTelephonyExtensions(LiwanTelephonyCase):
         self.assertEqual(len(sent), 1)
         method, url, payload, headers = sent[0]
         self.assertEqual((method, url), ('PUT', f'{AGENT_URL}/extensions/1007'))
-        self.assertEqual(json.loads(payload), {'database': self.env.cr.dbname, 'active': True})
+        self.assertEqual(json.loads(payload), {'database': self.env.cr.dbname, 'company_id': self.company.id, 'active': True})
         self.assertEqual(headers[DATABASE_HEADER], self.env.cr.dbname)
         self.assertEqual(
             headers[SIGNATURE_HEADER],
@@ -881,5 +1036,5 @@ class TestTelephonyExtensions(LiwanTelephonyCase):
         self.assertEqual(queued_lines, [self.line.id])
         self.assertEqual(
             self.line._liwan_agent_payload()['routes'],
-            [{'did': LINE_NUMBERS[0], 'target_type': 'extension', 'target': '1001'}],
+            [{'did': LINE_NUMBERS[0], 'target_type': 'extension', 'target': '1001', 'follow_business_hours': False}],
         )

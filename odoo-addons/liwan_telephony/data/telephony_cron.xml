@@ -13,7 +13,12 @@
         <field name="active" eval="True"/>
     </record>
 
-    <!-- Repairs a push the agent missed: the queue settings, the queues and the agent statuses of every company. -->
+    <!-- Repairs a push the agent missed: all extensions' active state/company ownership and all lines, including
+         companies without business hours or queues. Then company schedules and IVR snapshots are reconciled;
+         queue settings, queues and active agent statuses retain their queues-feature gate and ordering. A schedule
+         is sent as a dependency of each followed line, otherwise once after the company's lines. Sending an
+         unchanged line again is safe: the agent reloads a trunk only when its definition changed, a reload is still
+         pending, or FreeSWITCH lost the gateway. -->
     <record id="ir_cron_liwan_telephony_queue_resync" model="ir.cron">
         <field name="name">Telephony: resend queues and agent statuses</field>
         <field name="model_id" ref="model_liwan_telephony_cron"/>
@@ -22,6 +27,16 @@
         <field name="user_id" ref="base.user_root"/>
         <field name="interval_number">1</field>
         <field name="interval_type">hours</field>
+        <field name="active" eval="True"/>
+    </record>
+    <record id="ir_cron_liwan_telephony_callback_sync" model="ir.cron">
+        <field name="name">Telephony: retry callback policy delivery</field>
+        <field name="model_id" ref="model_liwan_telephony_queue"/>
+        <field name="state">code</field>
+        <field name="code">model._liwan_sync_callbacks()</field>
+        <field name="user_id" ref="base.user_root"/>
+        <field name="interval_number">1</field>
+        <field name="interval_type">minutes</field>
         <field name="active" eval="True"/>
     </record>
 </odoo>

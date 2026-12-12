@@ -41,6 +41,9 @@ const QUEUE = {
   positionAnnouncement: false,
   positionAnnouncementSeconds: 45,
   recording: 'policy',
+  callbackEnabled: false,
+  callbackDelaySeconds: 30,
+  callbackPromptId: null,
   noAnswerDestination: HANGUP,
   members: [{ extension: EXTENSION, position: 1 }],
 }
@@ -161,6 +164,15 @@ describe('TelephonyQueueSchema', () => {
     ]) {
       expect(() => TelephonyQueueSchema.parse({ ...QUEUE, ...change })).toThrow()
     }
+  })
+
+  it('validates callback policy without accepting an alternate caller number', () => {
+    expect(TelephonyQueueSchema.parse({ ...QUEUE, callbackEnabled: true, callbackPromptId: 9 }).callbackEnabled).toBe(true)
+    for (const change of [{ callbackDelaySeconds: 14 }, { callbackDelaySeconds: 301 }, { callbackPromptId: 0 }, { callbackEnabled: true }, { callbackEnabled: true, callbackPromptId: 9, callbackDelaySeconds: 300 }]) {
+      expect(() => TelephonyQueueSchema.parse({ ...QUEUE, ...change })).toThrow()
+    }
+    expect(() => TelephonyQueueWriteSchema.parse({ callbackNumber: '+966500000077' })).toThrow()
+    expect(TelephonyQueueWriteSchema.parse({ callbackEnabled: false })).toEqual({ callbackEnabled: false })
   })
 
   it('takes a partial write with ids in place of records', () => {

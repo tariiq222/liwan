@@ -20,6 +20,7 @@
 
     <!-- Call queues: callcenter.conf comes from pbx-agent via mod_xml_curl. -->
     <load module="mod_callcenter"/>
+    <load module="mod_loopback"/>
 
     <!-- Dialplan -->
     <load module="mod_dialplan_xml"/>

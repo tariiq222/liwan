@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { hasFeature } from '@/modules/registry'
 import { useQueryClient } from '@tanstack/vue-query'
 import { TelephonyQueueDeleteSchema, type TelephonyQueueList } from '@liwan/contracts'
 import TelephonyQueueForm from '@/components/telephony/TelephonyQueueForm.vue'
@@ -11,6 +12,8 @@ const route = useRoute()
 const { t } = useI18n()
 const { $api } = useApi()
 const { can } = useAccess()
+const { me } = useMe()
+const callbackAvailable = computed(() => hasFeature(me.value, 'telephony.ivr', true))
 const hydrated = useHydrated()
 const toast = useToast()
 const queryClient = useQueryClient()
@@ -76,7 +79,7 @@ function onSaved() {
 
     <SharedPageState v-else :loading="loading" :error="pageError" @retry="retry">
       <div v-if="queue" class="grid gap-(--liwan-gap-card)">
-        <TelephonyQueueForm :key="queue.id" :queue="queue" :back-to="BACK_TO" @saved="onSaved" />
+        <TelephonyQueueForm :callback-available="callbackAvailable" :key="queue.id" :queue="queue" :back-to="BACK_TO" @saved="onSaved" />
 
         <SharedRecordSection variant="panel" :title="t('telephony.queue.dangerTitle')" data-testid="telephony-queue-danger-card">
           <div class="grid gap-(--liwan-gap-card)">

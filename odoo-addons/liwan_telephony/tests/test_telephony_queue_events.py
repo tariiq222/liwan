@@ -145,6 +145,28 @@ class TestTelephonyQueueCallEvents(LiwanTelephonyQueueEventsCase):
         self.assertFalse(self.call_of('1764060000.8').abandoned)
         self.assertTrue(self.call_of('1764060001.0').abandoned)
 
+    def test_confirmed_callback_after_terminal_corrects_abandonment_and_survives_cdr(self):
+        linkedid = '1764060900.1'
+        self.applied(self.ended_event('cb-end', linkedid, wait_seconds=45, queue_outcome='abandoned'))
+        call = self.call_of(linkedid)
+        self.assertTrue(call.abandoned)
+        self.applied(self.ended_event('cb-confirmed', linkedid, wait_seconds=45, queue_outcome='callback_requested'))
+        self.assertFalse(call.abandoned)
+        self.assertEqual(call.queue_outcome, 'callback_requested')
+        cdr = self.ended_event('cb-cdr', linkedid, wait_seconds=45, queue_outcome='abandoned')
+        cdr.update(source='cdr', reconciled=True)
+        self.applied(cdr)
+        self.assertFalse(call.abandoned)
+        self.assertEqual(call.queue_outcome, 'callback_requested')
+
+    def test_reconciled_callback_is_not_abandoned_and_never_means_human_answered(self):
+        payload = self.ended_event('cb-reconciled', '1764060900.2', wait_seconds=60, queue_outcome='callback_requested')
+        payload.update(source='cdr', reconciled=True)
+        self.applied(payload)
+        call = self.call_of('1764060900.2')
+        self.assertEqual(call.queue_outcome, 'callback_requested')
+        self.assertFalse(call.abandoned or call.answered_at or call.extension_id)
+
     def test_ids_the_tenant_or_the_calls_company_does_not_hold_are_ignored(self):
         self.applied(self.ended_event(
             'x-1', '1764060000.9', queue_id=999999999, line_id=999999999, wait_seconds=30, queue_outcome='abandoned',

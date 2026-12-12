@@ -27,6 +27,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
 from pbx_agent.admin_routes import register_admin_routes
+from pbx_agent.callbacks import Callbacks
 from pbx_agent.callcenter import TICK_SECONDS as CALLCENTER_TICK_SECONDS
 from pbx_agent.callcenter import CallCenter
 from pbx_agent.cell_db import CellStore, CellStoreError, PostgresCellStore
@@ -34,6 +35,7 @@ from pbx_agent.delivery import WORKER_STALE_SECONDS, Delivery
 from pbx_agent.esl import ConnectionState, EslClient, EslListener, EslTransport
 from pbx_agent.health import Liveness, snapshot
 from pbx_agent.ingest import EslIngest
+from pbx_agent.ivr import PromptMedia
 from pbx_agent.object_storage import ObjectStorageError, RecordingObjectStore, S3RecordingStore
 from pbx_agent.odoo_routes import register_odoo_routes
 from pbx_agent.queue import EventQueue
@@ -115,13 +117,17 @@ def create_app(
     reaper_liveness = Liveness(stale_after=REAP_STALE_SECONDS)
     upload_liveness = Liveness(stale_after=UPLOAD_STALE_SECONDS)
 
-    callcenter = CallCenter(settings, store, esl, queue, clock=clock)
+    callbacks = Callbacks(settings, store, esl, queue, clock=clock)
+    callcenter = CallCenter(settings, store, esl, queue, clock=clock, is_callback_member=callbacks.is_virtual)
 
     stop_event = threading.Event()
 
     def on_event(event: dict[str, str]) -> None:
+        callbacks.handle_event(event)
         if event.get("Event-Name") in ("CUSTOM", "CHANNEL_BRIDGE"):
             callcenter.handle_event(event)
+            if event.get("Event-Name") == "CHANNEL_BRIDGE" and event.get("variable_liwan_auto_answered") == "true":
+                stream.handle(event, now=clock())
             return
         if event.get("Event-Name") == "CHANNEL_HANGUP_COMPLETE":
             callcenter.handle_event(event)
@@ -165,6 +171,7 @@ def create_app(
         except CellStoreError as exc:
             log.warning("initial tenant sync deferred: %s", type(exc).__name__)
         workers = [
+            threading.Thread(target=_ivr_media_loop, args=(settings, store, queue, stop_event), name="ivr-media", daemon=True),
             threading.Thread(
                 target=_sync_freeswitch_config_when_ready,
                 args=(esl, settings.listen_host, settings.listen_port, stop_event),
@@ -198,7 +205,7 @@ def create_app(
             ),
             threading.Thread(
                 target=_callcenter_loop,
-                args=(callcenter, stop_event),
+                args=(callcenter, stop_event, callbacks),
                 name="callcenter",
                 daemon=True,
             ),
@@ -219,6 +226,7 @@ def create_app(
                 worker.join(timeout=WORKER_JOIN_SECONDS)
             sessions.close()
             store.close()
+            callbacks.ledger.close()
             queue.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -243,8 +251,9 @@ def create_app(
         is_tenant_purged=queue.is_tenant_purged,
         waiting_count=callcenter.waiting_count,
         sound_available=esl.sound_available,
+        callbacks=callbacks,
     )
-    register_admin_routes(app, settings, sessions, store, esl=esl, queue=queue, callcenter=callcenter, ingest=stream)
+    register_admin_routes(app, settings, sessions, store, esl=esl, queue=queue, callcenter=callcenter, ingest=stream, callbacks=callbacks)
 
     @app.get("/health")
     async def health() -> dict:
@@ -316,6 +325,19 @@ def create_app(
     return app
 
 
+def _ivr_media_loop(settings: Settings, store: CellStore, queue: EventQueue, stop: threading.Event) -> None:
+    media = PromptMedia(settings.ivr_media_dir)
+    while not stop.is_set():
+        for tenant in settings.tenants.all():
+            if queue.is_tenant_purged(tenant.tenant_id):
+                continue
+            try:
+                media.sweep(store, tenant.tenant_id, now=time.time())
+            except (CellStoreError, OSError, ValueError) as error:
+                log.warning("IVR media sweep skipped tenant=%s: %s", tenant.tenant_id, type(error).__name__)
+        stop.wait(60)
+
+
 def _delivery_loop(delivery: Delivery, queue: EventQueue, stop: threading.Event, liveness: Liveness) -> None:
     last_prune = 0.0
     while not stop.is_set():
@@ -367,10 +389,12 @@ def _upload_loop(uploader: RecordingUploader, stop: threading.Event, liveness: L
         stop.wait(UPLOAD_TICK_SECONDS)
 
 
-def _callcenter_loop(callcenter: CallCenter, stop: threading.Event) -> None:
+def _callcenter_loop(callcenter: CallCenter, stop: threading.Event, callbacks=None) -> None:
     while not stop.wait(CALLCENTER_TICK_SECONDS):
         try:
             callcenter.tick()
+            if callbacks is not None:
+                callbacks.tick()
         except Exception as exc:  # noqa: BLE001 — one bad pass must not end the worker
             log.warning("queue engine pass skipped: %s", type(exc).__name__)
 

@@ -2,8 +2,8 @@
 """The browser session of one extension (design 4.1).
 
 The route proves the feature, the capability and the company, then asks the company's agent for a registration
-through ``liwan.telephony.agent``. The agent generates a new password for the extension and writes it to the Asterisk
-realtime database, and the value reaches the browser once. Odoo stores nothing: the extension model has no password
+through ``liwan.telephony.agent``. The agent generates a new password for the extension and writes it with verified company ownership to the FreeSWITCH cell
+database, and the value reaches the browser once. Odoo stores nothing: the extension model has no password
 field, and the reply is the only place the secret exists on this side.
 """
 import re
@@ -76,6 +76,7 @@ class TelephonySessionController(http.Controller):
             raise ApiError(404, 'not_found', 'This user has no extension in the current company.')
         answer = request.env['liwan.telephony.agent']._liwan_request('POST', '/registration', {
             'extension': extension.number,
+            'company_id': extension.company_id.id,
             'database': request.env.cr.dbname,
         })
         ws_url = answer.get('ws_url')

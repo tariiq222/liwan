@@ -46,7 +46,7 @@ export const TelephonyEventCallSchema = z
     line_id: TelephonyIdSchema.nullable(),
     queue_id: TelephonyIdSchema.nullable(),
     wait_seconds: z.number().int().nonnegative().nullable(),
-    queue_outcome: z.enum(['answered', 'abandoned', 'timeout', 'overflow']).nullable(),
+    queue_outcome: z.enum(['answered', 'abandoned', 'timeout', 'overflow', 'callback_requested']).nullable(),
   })
   .describe('One channel\'s transition as the agent saw it')
 

@@ -102,6 +102,7 @@ class TestTelephonyQueueRoutes(LiwanTelephonyQueueApiCase):
             'holdMusic': 'default',
             'positionAnnouncement': False,
             'positionAnnouncementSeconds': 45,
+            'callbackEnabled': False, 'callbackDelaySeconds': 30, 'callbackPromptId': None,
             'recording': 'policy',
             'noAnswerDestination': HANGUP,
             'members': [
@@ -123,6 +124,7 @@ class TestTelephonyQueueRoutes(LiwanTelephonyQueueApiCase):
             'holdMusic': 'ringback',
             'positionAnnouncement': True,
             'positionAnnouncementSeconds': 30,
+            'callbackEnabled': False, 'callbackDelaySeconds': 30, 'callbackPromptId': None,
             'recording': 'never',
         }
         created = self.ok('POST', QUEUES, {
@@ -272,6 +274,7 @@ class TestTelephonyQueueRoutes(LiwanTelephonyQueueApiCase):
         ]})
         self.assertEqual(routed['numbers'], [{
             'number': LINE_NUMBERS[0],
+            'followBusinessHours': False,
             'destination': {**HANGUP, 'type': 'queue', 'queue': {'id': self.queue.id, 'name': 'Support'}},
         }])
         assert_refused(self, self.api('DELETE', path), 422, 'invalid')

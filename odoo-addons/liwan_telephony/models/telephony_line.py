@@ -16,7 +16,13 @@ import re
 from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 
+from .telephony_ivr import (
+    guard_ivr_reference,
+    lock_ivr_publications,
+    lock_ivr_reference,
+)
 from odoo.addons.liwan_api.controllers.common import ApiError
+from odoo.addons.liwan_telephony.models.feature_registry import IVR_FEATURE
 
 KINDS = (
     ('sip_trunk', 'SIP trunk from a provider'),
@@ -87,6 +93,7 @@ class LiwanTelephonyLine(models.Model):
         self.ensure_one()
         return {
             'database': self.env.cr.dbname,
+            'company_id': self.company_id.id,
             'kind': self.kind,
             'mode': self.mode,
             'auth_method': self.auth_method,
@@ -102,6 +109,21 @@ class LiwanTelephonyLine(models.Model):
             'generate_credentials': bool(generate_credentials),
             'routes': [route for row in self.number_ids if (route := row._liwan_agent_route())],
         }
+
+    def write(self, vals):
+        if vals.get('active') is False or 'company_id' in vals:
+            guard_ivr_reference(self, 'line')
+        companies = self.company_id
+        result = super().write(vals)
+        if {'active', 'company_id', 'kind', 'is_default_outbound'}.intersection(vals):
+            self.env['liwan.telephony.queue'].with_context(active_test=False).search([
+                ('company_id', 'in', (companies | self.company_id).ids), ('callback_enabled', '=', True),
+            ])._liwan_mark_callback_pending()
+        return result
+
+    def unlink(self):
+        guard_ivr_reference(self, 'line')
+        return super().unlink()
 
     def _liwan_set_default_outbound(self):
         """Mark this line as the sole default outbound line of its company."""
@@ -119,9 +141,41 @@ class LiwanTelephonyLine(models.Model):
     def _liwan_queue_agent_push(self):
         """Queue syncing this line to ``pbx-agent`` once this transaction has committed."""
         self.ensure_one()
+        self._liwan_push_routing_dependencies()
+        line_id = self.id
+
+        def reload_pending(answer):
+            # The write succeeded; the agent retries the trunk's reload on the next push of this line.
+            if answer.get('gateway_reload_pending') is True:
+                return f'line {line_id} was saved but its trunk reload is pending until the next push of the line'
+            return None
+
         self.env['liwan.telephony.agent']._liwan_request_after_commit(
-            'PUT', f'/lines/{self.id}', self._liwan_agent_payload(),
+            'PUT', f'/lines/{line_id}', self._liwan_agent_payload(), check_answer=reload_pending,
         )
+
+    def _liwan_push_routing_dependencies(self, *, after_commit=True):
+        """Seed older cell snapshots' company ownership before accepting an opted-in DID."""
+        self.ensure_one()
+        followed = self.number_ids.filtered(lambda row: row._liwan_follows_business_hours())
+        if not followed:
+            return
+        hours = self.env['liwan.telephony.business.hours'].search([('company_id', '=', self.company_id.id)], limit=1)
+        extensions = followed.extension_id
+        queues = followed.queue_id
+        if not after_commit:
+            extensions |= hours.closed_extension_id
+            queues |= hours.closed_queue_id
+        agent = self.env['liwan.telephony.agent']
+        send = agent._liwan_request_after_commit if after_commit else agent._liwan_request
+        for extension in extensions:
+            send('PUT', f'/extensions/{extension.number}', {
+                'database': self.env.cr.dbname, 'company_id': extension.company_id.id, 'active': bool(extension.active),
+            })
+        for queue in queues:
+            send('PUT', f'/queues/{queue.id}', queue._liwan_agent_payload())
+        if after_commit and hours:
+            hours._liwan_queue_agent_push()
 
     @api.model
     def _liwan_queue_agent_delete(self, line_id):
@@ -167,6 +221,7 @@ class LiwanTelephonyLineNumber(models.Model):
 
     line_id = fields.Many2one('liwan.telephony.line', required=True, ondelete='cascade', index=True)
     number = fields.Char(required=True)
+    follow_business_hours = fields.Boolean(default=False)
     destination_type = fields.Selection(DID_DESTINATION_TYPES)
     extension_id = fields.Many2one('liwan.telephony.extension', ondelete='restrict', index=True)
     queue_id = fields.Many2one('liwan.telephony.queue', ondelete='restrict', index='btree_not_null')
@@ -184,6 +239,34 @@ class LiwanTelephonyLineNumber(models.Model):
         'A line number routes to the target its destination type names.',
     )
 
+    def write(self, vals):
+        if {'number', 'line_id', 'destination_type', 'extension_id', 'queue_id'} & set(vals):
+            lock_ivr_publications(self)
+        for row in self:
+            changed_identity = any(key in vals and vals[key] != (row.line_id.id if key == 'line_id' else row.number) for key in ('number', 'line_id'))
+            invalid_route = False
+            if {'destination_type', 'extension_id', 'queue_id'} & set(vals):
+                kind = vals.get('destination_type', row.destination_type)
+                if kind == 'extension':
+                    target = self.env['liwan.telephony.extension'].browse(vals.get('extension_id', row.extension_id.id))
+                elif kind == 'queue':
+                    target = self.env['liwan.telephony.queue'].browse(vals.get('queue_id', row.queue_id.id))
+                else:
+                    target = False
+                if target:
+                    lock_ivr_reference(target)
+                    target.invalidate_recordset(['active', 'company_id'])
+                invalid_route = not target or not target.active or target.company_id != row.company_id
+                if kind == 'queue' and not self.env['liwan.entitlement.service']._liwan_feature_included('telephony.queues'):
+                    invalid_route = True
+            if changed_identity or invalid_route:
+                guard_ivr_reference(row, 'number')
+        return super().write(vals)
+
+    def unlink(self):
+        guard_ivr_reference(self, 'number')
+        return super().unlink()
+
     @api.constrains('extension_id', 'queue_id', 'company_id')
     def _check_destination_company(self):
         for record in self:
@@ -192,6 +275,13 @@ class LiwanTelephonyLineNumber(models.Model):
                     raise ValidationError(
                         self.env._('The routed destination must belong to the same company as the line.'),
                     )
+
+    @api.constrains('follow_business_hours', 'company_id')
+    def _check_business_hours(self):
+        for row in self.filtered('follow_business_hours'):
+            hours = self.env['liwan.telephony.business.hours'].search([('company_id', '=', row.company_id.id)], limit=1)
+            if not hours.closed_type:
+                raise ApiError(422, 'invalid', self.env._('Configure a closed destination before following business hours.'), field='numbers')
 
     @api.constrains('number')
     def _check_number_is_not_a_no_answer_number(self):
@@ -212,4 +302,15 @@ class LiwanTelephonyLineNumber(models.Model):
             target = str(self.queue_id.id)
         else:
             return None
-        return {'did': self.number, 'target_type': self.destination_type, 'target': target}
+        return {
+            'did': self.number, 'target_type': self.destination_type, 'target': target,
+            'follow_business_hours': self._liwan_follows_business_hours(),
+        }
+
+    def _liwan_follows_business_hours(self):
+        """Whether the agent applies the business hours to this number: the stored opt-in while the tenant has the IVR
+        feature. Withdrawing the feature leaves the stored flag as it is, and the agent is told ``false``."""
+        self.ensure_one()
+        return bool(self.follow_business_hours) and self.env['liwan.entitlement.service']._liwan_feature_included(
+            IVR_FEATURE,
+        )

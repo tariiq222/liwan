@@ -182,6 +182,31 @@ describe('the telephony queue surface without the queues feature', () => {
 })
 
 describe('the telephony queue form', () => {
+  it('requires consent audio then saves callback for the original caller only', async () => {
+    const $api = vi.fn(async (path: string, options: { method?: string; body?: TelephonyQueueWrite }) => {
+      if (options.method === 'POST') return { ...options.body, id: 8, companyId: 1, members: [], noAnswerDestination: { type: 'hangup', extension: null, queue: null, announcement: null, number: null } }
+      if (path === '/api/v1/telephony/settings') return SETTINGS
+      if (path === '/api/v1/telephony/settings/options') return OPTIONS
+      if (path === '/api/v1/telephony/extensions') return EXTENSIONS
+      if (path === '/api/v1/telephony/prompts') return { items: [{ id: 4, name: 'Consent', durationMs: 1000 }], total: 1 }
+      return { items: [], total: 0 }
+    })
+    const screen = mount('TelephonyQueueForm', { backTo: '/settings/apps/telephony#queues', callbackAvailable: true }, $api)
+    await screen.settle()
+    await screen.update('telephony-queue-name', 'Support')
+    await screen.update('telephony-queue-number', '6000')
+    await screen.update('telephony-queue-callback-enabled', true)
+    byTestId(screen.root, 'telephony-queue-form').props.onSubmit({ preventDefault: vi.fn() })
+    await screen.settle()
+    expect($api.mock.calls.some(call => call[1]?.method === 'POST')).toBe(false)
+    await screen.update('telephony-queue-callback-prompt', '4')
+    await screen.update('telephony-queue-callback-delay', 60)
+    byTestId(screen.root, 'telephony-queue-form').props.onSubmit({ preventDefault: vi.fn() })
+    await screen.settle()
+    expect($api.mock.calls.find(call => call[1]?.method === 'POST')![1].body).toMatchObject({ callbackEnabled: true, callbackDelaySeconds: 60, callbackPromptId: 4 })
+    screen.app.unmount()
+  })
+
   it('starts a new queue from the defaults and posts a contract write with ordered members', async () => {
     const $api = vi.fn(async (path: string, options: { method?: string; body?: TelephonyQueueWrite }) => {
       if (options.method === 'POST') {
@@ -221,6 +246,7 @@ describe('the telephony queue form', () => {
       positionAnnouncement: false,
       positionAnnouncementSeconds: 45,
       recording: 'policy',
+      callbackEnabled: false, callbackDelaySeconds: 30, callbackPromptId: null,
       noAnswerDestination: { type: 'hangup' },
     })
     screen.app.unmount()

@@ -130,7 +130,7 @@ class SessionManager:
             if auth_id not in existing_ids:
                 return auth_id, f"{extension}-{slot}"
 
-    def issue(self, tenant: TenantConfig, extension: str, *, now: float | None = None) -> IssuedSession:
+    def issue(self, tenant: TenantConfig, extension: str, *, company_id: int | None = None, now: float | None = None) -> IssuedSession:
         """Mint a new session for ``(tenant, extension)``, keeping at most one preceding live session for overlap."""
         tenant_id = tenant.tenant_id
         with self._lock_for(tenant_id, extension):
@@ -174,6 +174,7 @@ class SessionManager:
                     password=password,
                     expires_at=expires_at,
                     drop_auth_ids=stale_ids,
+                    company_id=company_id,
                 )
             except CellStoreError:
                 # The commit may have reached cell-db all the same. Nobody was given this password, so its row stays

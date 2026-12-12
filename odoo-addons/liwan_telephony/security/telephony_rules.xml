@@ -71,5 +71,60 @@
             <field name="groups" eval="[Command.set([ref('group_telephony_events')])]"/>
             <field name="domain_force">[(1, '=', 1)]</field>
         </record>
+        <record id="liwan_telephony_business_hours_company_rule" model="ir.rule">
+            <field name="name">liwan.telephony.business.hours: current company</field>
+            <field name="model_id" ref="model_liwan_telephony_business_hours"/>
+            <field name="domain_force">[('company_id', '=', company_id)]</field>
+        </record>
+        <record id="liwan_telephony_hours_weekly_company_rule" model="ir.rule">
+            <field name="name">liwan.telephony.hours.weekly: current company</field>
+            <field name="model_id" ref="model_liwan_telephony_hours_weekly"/>
+            <field name="domain_force">[('company_id', '=', company_id)]</field>
+        </record>
+        <record id="liwan_telephony_hours_exception_company_rule" model="ir.rule">
+            <field name="name">liwan.telephony.hours.exception: current company</field>
+            <field name="model_id" ref="model_liwan_telephony_hours_exception"/>
+            <field name="domain_force">[('company_id', '=', company_id)]</field>
+        </record>
+        <record id="liwan_telephony_hours_exception_window_company_rule" model="ir.rule">
+            <field name="name">liwan.telephony.hours.exception.window: current company</field>
+            <field name="model_id" ref="model_liwan_telephony_hours_exception_window"/>
+            <field name="domain_force">[('company_id', '=', company_id)]</field>
+        </record>
+        <record id="liwan_telephony_prompt_company_rule" model="ir.rule">
+            <field name="name">liwan.telephony.prompt: current company</field>
+            <field name="model_id" ref="model_liwan_telephony_prompt"/>
+            <field name="domain_force">[('company_id', '=', company_id)]</field>
+        </record>
+        <record id="liwan_telephony_ivr_company_rule" model="ir.rule">
+            <field name="name">liwan.telephony.ivr: current company</field>
+            <field name="model_id" ref="model_liwan_telephony_ivr"/>
+            <field name="domain_force">[('company_id', '=', company_id)]</field>
+        </record>
+        <record id="liwan_telephony_ivr_snapshot_company_rule" model="ir.rule">
+            <field name="name">liwan.telephony.ivr.snapshot: current company</field>
+            <field name="model_id" ref="model_liwan_telephony_ivr_snapshot"/>
+            <field name="domain_force">[('company_id', '=', company_id)]</field>
+        </record>
+        <record id="liwan_telephony_ivr_menu_company_rule" model="ir.rule">
+            <field name="name">liwan.telephony.ivr.menu: current company</field>
+            <field name="model_id" ref="model_liwan_telephony_ivr_menu"/>
+            <field name="domain_force">[('company_id', '=', company_id)]</field>
+        </record>
+        <record id="liwan_telephony_ivr_option_company_rule" model="ir.rule">
+            <field name="name">liwan.telephony.ivr.option: current company</field>
+            <field name="model_id" ref="model_liwan_telephony_ivr_option"/>
+            <field name="domain_force">[('company_id', '=', company_id)]</field>
+        </record>
+        <record id="liwan_telephony_ivr_binding_company_rule" model="ir.rule">
+            <field name="name">liwan.telephony.ivr.binding: current company</field>
+            <field name="model_id" ref="model_liwan_telephony_ivr_binding"/>
+            <field name="domain_force">[('company_id', '=', company_id)]</field>
+        </record>
+        <record id="routing_fence_company_rule" model="ir.rule">
+            <field name="name">Telephony routing fence: current company</field>
+            <field name="model_id" ref="model_liwan_telephony_routing_fence"/>
+            <field name="domain_force">[(1, '=', 1)] if user.has_group('base.group_system') else [('company_id', '=', company_id)]</field>
+        </record>
     </data>
 </odoo>
