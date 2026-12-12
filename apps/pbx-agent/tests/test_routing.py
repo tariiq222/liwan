@@ -175,6 +175,15 @@ class RoutingIngressTest(unittest.TestCase):
         HoursIngressTest.policy(self, closed_destination={"type": "extension", "target": "1002"})
         self.assertIn(("hangup", "USER_BUSY"), HoursIngressTest.render(self, mode="b"))
 
+    def test_mismatched_ingress_company_cannot_bypass_recipient_dnd(self):
+        from test_hours import HoursIngressTest
+
+        self.settings_for()
+        HoursIngressTest.seed_line(self, company_id=2)
+        actions = HoursIngressTest.render(self)
+        self.assertFalse(any(app == "bridge" for app, _ in actions))
+        self.assertIn(("hangup", "NORMAL_TEMPORARY_FAILURE"), actions)
+
     def test_ivr_choice_respects_dnd_and_preserves_answered_caller_recording(self):
         import test_ivr
         from test_ivr import IvrIngressTest

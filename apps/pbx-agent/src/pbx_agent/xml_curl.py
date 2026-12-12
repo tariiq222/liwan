@@ -428,7 +428,7 @@ def _extension_dialplan(tenant, target, *, company_id, context, settings, store,
     actions = list(prefix or [])
     routing = store.get_extension_routing(tenant.tenant_id, extension=target)
     if routing is not None and routing.company_id != company_id:
-        routing = None
+        return _dialplan_xml(context, "personal_company_unavailable", [*actions, _action("hangup", "NORMAL_TEMPORARY_FAILURE")])
     if routing is not None and routing.do_not_disturb:
         destination = routing.policy.dnd_destination
         if destination is not None and not personal:
