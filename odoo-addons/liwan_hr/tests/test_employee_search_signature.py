@@ -4,11 +4,7 @@ from unittest.mock import patch
 from odoo.exceptions import AccessError
 from odoo.tests import TransactionCase, new_test_user, tagged
 
-from odoo.addons.liwan_hr.models.hr_employee import (
-    ACCESS_USER_CREATE_MARKER,
-    ACCESS_USER_WRITE_MARKER,
-    LiwanHrEmployee,
-)
+from odoo.addons.liwan_hr.models.hr_employee import LiwanHrEmployee
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -29,7 +25,7 @@ class TestEmployeeSearchSignature(TransactionCase):
             self.assertEqual(employees._search([], liwan_probe=True, active_test=False), 'query')
         self.assertEqual(seen, {'liwan_probe': True, 'active_test': False, 'bypass_access': False})
 
-    def test_an_extra_stock_keyword_skips_neither_the_capability_check_nor_the_company_pin(self):
+    def test_the_capability_gate_and_the_company_pin_hold_when_active_test_is_passed(self):
         company = self.env.company
         other_company = self.env['res.company'].create({'name': 'Search signature company B'})
         service = self.env['liwan.access.service']
@@ -43,11 +39,9 @@ class TestEmployeeSearchSignature(TransactionCase):
         own = self.env['hr.employee'].create({'name': 'Search own', 'company_id': company.id})
         foreign = self.env['hr.employee'].create({'name': 'Search foreign', 'company_id': other_company.id})
         domain = [('id', 'in', (own | foreign).ids)]
-        # Creating a user marks the transaction so the guard steps aside; clear the markers it leaves behind.
+        # The role assignment queues precommit work (capability groups, policy bump): run it before searching as that user.
         self.env.flush_all()
         self.env.cr.precommit.run()
-        for marker in (ACCESS_USER_CREATE_MARKER, ACCESS_USER_WRITE_MARKER):
-            self.env.cr.precommit.data.pop(marker, None)
 
         no_capability = self.env['hr.employee'].with_user(manager).with_context(
             allowed_company_ids=[other_company.id, company.id],
