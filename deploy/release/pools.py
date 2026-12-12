@@ -48,6 +48,11 @@ class PoolPaths:
         return self.state / 'release.env'
 
     @property
+    def grace(self) -> Path:
+        """The record of the pre-upgrade snapshots kept after a commit, until its grace period ends."""
+        return self.state / 'grace.json'
+
+    @property
     def maintenance(self) -> Path:
         """The directory ``LIWAN_MAINTENANCE_DIR`` of this pool's compose invocation names."""
         return self.state / 'maintenance'

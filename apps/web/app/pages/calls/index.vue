@@ -2,10 +2,10 @@
 import type { TableColumn } from '@nuxt/ui'
 import { useQuery } from '@tanstack/vue-query'
 import type { TelephonyCall } from '@liwan/contracts'
-import { TelephonyCallDirectionSchema, TelephonyCallListSchema, TelephonyCallStateSchema, TelephonyLineListSchema } from '@liwan/contracts'
+import { TelephonyCallDirectionSchema, TelephonyCallListSchema, TelephonyCallStateSchema, TelephonyRecordingStateSchema, TelephonyLineListSchema } from '@liwan/contracts'
 import { recordNumberHeader } from '@liwan/ui/app/utils/recordNumberHeader'
 import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
-import { CALL_STATE_TONE, callDuration, callNumber, callParty, callTime, callWait } from '@/components/telephony/callPresentation'
+import { CALL_STATE_TONE, callDuration, callNumber, callParty, callTime, callWait, recordingAvailable } from '@/components/telephony/callPresentation'
 import { TELEPHONY_LINES_KEY } from '@/composables/telephony/linePresentation'
 import { TELEPHONY_QUEUES_FEATURE, useTelephonyQueuesQuery } from '@/composables/telephony/queuePresentation'
 import { hasFeature } from '@/modules/registry'
@@ -28,6 +28,11 @@ const route = useRoute()
 const router = useRouter()
 const hydrated = useHydrated()
 const { me } = useMe()
+const { can } = useAccess()
+const recordingAllowed = computed(() => can('telephony.recordings.listen') && hasFeature(me.value, 'telephony.recording'))
+const recordingState = computed(() => recordingAllowed.value ? routeChoice(TelephonyRecordingStateSchema.options, route.query.recordingState) : undefined)
+const from = computed(() => firstQuery(route.query.from) || undefined)
+const to = computed(() => firstQuery(route.query.to) || undefined)
 
 /** The choice the URL names when the contract knows it; anything else reads as no filter. */
 function routeChoice<T extends string>(choices: readonly T[], value: unknown): T | undefined {
@@ -50,9 +55,12 @@ const offset = computed(() => Math.floor(parseOffset(route.query.offset) / PAGE_
 const timeZone = computed(() => me.value?.tz)
 
 const calls = useQuery({
-  queryKey: ['telephony', 'calls', direction, state, lineId, queueId, abandoned, offset],
+  queryKey: ['telephony', 'calls', direction, state, lineId, queueId, abandoned, recordingState, from, to, offset],
   queryFn: ({ signal }) => $api('/api/v1/telephony/calls', {
     query: {
+      recordingState: recordingState.value,
+      from: from.value,
+      to: to.value,
       direction: direction.value,
       state: state.value,
       lineId: lineId.value,
@@ -76,7 +84,9 @@ const items = computed(() => calls.data.value?.items ?? [])
 const total = computed(() => calls.data.value?.total ?? 0)
 const page = computed(() => offset.value / PAGE_SIZE + 1)
 const pages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
-const activeFilterCount = computed(() => [direction.value, state.value, lineId.value, queueId.value, abandoned.value].filter(Boolean).length)
+const activeFilterCount = computed(() => [direction.value, state.value, lineId.value, queueId.value, abandoned.value, recordingState.value, from.value, to.value].filter(Boolean).length)
+
+const recordingItems = computed(() => [{ value: ALL, label: t('telephony.calls.allRecordings') }, ...TelephonyRecordingStateSchema.options.map(value => ({ value, label: t(`telephony.recordingState.${value}`) }))])
 
 const directionItems = computed(() => [{ value: ALL, label: t('telephony.filter.all') }, ...DIRECTIONS.map(value => ({ value, label: t(`telephony.direction.${value}`) }))])
 const stateItems = computed(() => [{ value: ALL, label: t('telephony.filter.allStates') }, ...STATES.map(value => ({ value, label: t(`telephony.state.${value}`) }))])
@@ -88,13 +98,17 @@ const abandonedItems = computed(() => [{ value: ALL, label: t('telephony.calls.a
 function writeQuery(patch: Record<string, string | null | undefined>) {
   void router.replace({ query: { ...route.query, ...patch } })
 }
-function setFilter(key: 'direction' | 'state' | 'lineId' | 'queueId' | 'abandoned', value: string) {
+function setFilter(key: 'direction' | 'state' | 'lineId' | 'queueId' | 'abandoned' | 'recordingState', value: string) {
   if (!hydrated.value) return
   writeQuery({ [key]: value === ALL ? undefined : value, offset: undefined })
 }
+function setDate(key: 'from' | 'to', value: string | null) {
+  if (!hydrated.value) return
+  writeQuery({ [key]: value || undefined, offset: undefined })
+}
 function clearFilters() {
   if (!hydrated.value) return
-  writeQuery({ direction: undefined, state: undefined, lineId: undefined, queueId: undefined, abandoned: undefined, offset: undefined })
+  writeQuery({ direction: undefined, state: undefined, lineId: undefined, queueId: undefined, abandoned: undefined, recordingState: undefined, from: undefined, to: undefined, offset: undefined })
 }
 function setPage(next: number) {
   if (!hydrated.value || calls.isFetching.value || next < 1 || next > pages.value) return
@@ -125,6 +139,7 @@ const columns = computed<TableColumn<TelephonyCall>[]>(() => [
     : []),
   { accessorKey: 'user', header: t('telephony.column.user'), meta: { class: { th: 'text-start', td: 'whitespace-nowrap' } } },
   { accessorKey: 'state', header: t('telephony.column.state'), meta: { class: { th: 'w-32 text-start', td: 'w-32 whitespace-nowrap' } } },
+  ...(recordingAllowed.value ? [{ accessorKey: 'recordingState', header: t('telephony.calls.recording'), meta: { class: { th: 'text-start', td: 'whitespace-nowrap' } } }] : []),
   { accessorKey: 'durationSeconds', header: t('telephony.column.duration'), meta: { class: { th: 'w-24 text-end', td: 'w-24 whitespace-nowrap text-end' } } },
 ])
 </script>
@@ -134,6 +149,13 @@ const columns = computed<TableColumn<TelephonyCall>[]>(() => [
     <SharedListCard>
       <template #filters>
         <SharedFilterBar embedded class="w-full" :active-count="activeFilterCount" :disabled="!hydrated" @clear="clearFilters">
+          <SharedFilterField :label="t('telephony.reports.from')" for="calls-from">
+            <SharedDateField id="calls-from" :model-value="from ?? null" :max-value="to ?? null" :disabled="!hydrated" @update:model-value="setDate('from', $event)" />
+          </SharedFilterField>
+          <SharedFilterField :label="t('telephony.reports.to')" for="calls-to">
+            <SharedDateField id="calls-to" :model-value="to ?? null" :min-value="from ?? null" :disabled="!hydrated" @update:model-value="setDate('to', $event)" />
+          </SharedFilterField>
+          <USelect v-if="recordingAllowed" :model-value="recordingState ?? ALL" :items="recordingItems" class="w-full md:w-48" :aria-label="t('telephony.calls.recording')" :disabled="!hydrated" @update:model-value="value => setFilter('recordingState', String(value))" />
           <USelect
             :model-value="direction ?? ALL"
             :items="directionItems"
@@ -245,6 +267,10 @@ const columns = computed<TableColumn<TelephonyCall>[]>(() => [
             <SharedStatusBadge v-if="row.original.abandoned" size="sm" tone="warning" :label="t('telephony.calls.abandoned')" />
           </span>
         </template>
+        <template #recordingState-cell="{ row }">
+          <NuxtLink v-if="recordingAvailable(row.original)" :to="callTo(row.original.id)" class="font-medium text-primary hover:underline">{{ t('telephony.calls.reviewRecording') }}</NuxtLink>
+          <span v-else class="text-muted">{{ t(`telephony.recordingState.${row.original.recordingState}`) }}</span>
+        </template>
         <template #durationSeconds-cell="{ row }">
           <bdi v-if="callDuration(row.original.durationSeconds)" dir="ltr" class="tabular-nums">{{ callDuration(row.original.durationSeconds) }}</bdi>
           <template v-else><span aria-hidden="true" class="text-muted">—</span><span class="sr-only">{{ t('states.noValue') }}</span></template>
@@ -261,6 +287,7 @@ const columns = computed<TableColumn<TelephonyCall>[]>(() => [
                 <SharedStatusBadge size="sm" :tone="CALL_STATE_TONE[row.state]" :label="t(`telephony.state.${row.state}`)" />
               </span>
             </div>
+            <span v-if="recordingAllowed" class="text-sm text-muted">{{ t(recordingAvailable(row) ? 'telephony.calls.reviewRecording' : `telephony.recordingState.${row.recordingState}`) }}</span>
             <div class="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm text-muted">
               <span class="min-w-0 flex-1">
                 {{ t(`telephony.direction.${row.direction}`) }}

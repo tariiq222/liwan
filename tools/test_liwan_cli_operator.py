@@ -744,10 +744,12 @@ class OperatorCase(unittest.TestCase):
         store = self.data / 'filestore' / 'liwan_scratch_demo'
         store.mkdir(parents=True)
         commands = []
+        capture_env = []
 
         def runner(argv, env=None, stdin_text=None):
             commands.append(argv)
             if 'deploy.backup' in argv and 'capture' in argv:
+                capture_env.append(env)
                 Path(argv[argv.index('--store-root') + 1]).mkdir(parents=True)
                 return 0, '', ''
             if 'deploy.backup' in argv and 'fetch' in argv:
@@ -766,6 +768,8 @@ class OperatorCase(unittest.TestCase):
         self.assertEqual(backup_code, 0, backup)
         self.assertEqual(backup['consistency'], 'UNVERIFIED')
         self.assertFalse(backup['recovery_ready'])
+        # The operator is no root party: its capture locks in a directory of the entry's own, never the host's default.
+        self.assertEqual(capture_env[0]['LIWAN_BACKUP_LOCK_DIR'], str(self.backups / 'locks'))
         # Only the encrypted artifact stays: the plaintext copy exists while a check needs it, never after.
         self.assertTrue((self.backups / backup['operation_id'] / 'store').is_dir())
         self.assertFalse((self.backups / backup['operation_id'] / 'candidate').exists())

@@ -28,8 +28,9 @@ UNPAID_LEAVE_NONE = 'none'
 UNPAID_LEAVE_RULES = (UNPAID_LEAVE_BEYOND_FREE, UNPAID_LEAVE_ALL_DAYS, UNPAID_LEAVE_NONE)
 # Calendar days of one unpaid leave that still count as service under ``beyond_20_per_leave``.
 UNPAID_LEAVE_FREE_DAYS = 20
-# The precision unpaid leave days are summed to: spreading a part-day total over a leave's days leaves a decimal
-# residue (0.5 / 3 * 3), which must never reach a threshold comparison such as 20 days or an anniversary.
+# The precision unpaid leave days are summed to: an hour leave's fraction of a day arrives as an Odoo float
+# (``Decimal(str(1 / 3))``), and the decimal residue of such fractions must never reach a threshold comparison
+# such as 20 days or an anniversary.
 UNPAID_LEAVE_DAY_PRECISION = Decimal('0.0001')
 # Whether unpaid absence days (approved payslip inputs) cut the service years: they share the values of the
 # unpaid leave rule that mean the same thing.
@@ -133,15 +134,24 @@ def paid_days(month_start, month_end, covered_days, divisor):
     return min(covered_days, divisor)
 
 
-def overlap_days(leave_from, leave_to, window_start, window_end, half_day=False):
-    """Calendar days of a leave inside a window, inclusive; a half-day leave counts one half."""
+def leave_day_shares(leave_from, leave_to, window_start, window_end, half_first_day=False, half_last_day=False):
+    """The share of each calendar day of a leave inside a window: ``{day: Decimal}``, a whole day being 1.
+
+    ``half_first_day`` and ``half_last_day`` say the leave's own first or last day is only half taken; each counts
+    0.5 only when that edge day lies inside the window (a window that cuts the edge off counts whole days).
+    A one-day leave is a single edge: the caller flags it through ``half_first_day`` alone. The days a leave
+    covers are the sum of its shares.
+    """
     start = max(leave_from, window_start)
     end = min(leave_to, window_end)
     if end < start:
-        return Decimal(0)
-    if half_day:
-        return Decimal('0.5')
-    return Decimal((end - start).days + 1)
+        return {}
+    shares = {start + timedelta(days=offset): Decimal(1) for offset in range((end - start).days + 1)}
+    if half_first_day and start == leave_from:
+        shares[start] = Decimal('0.5')
+    if half_last_day and end == leave_to:
+        shares[end] = Decimal('0.5')
+    return shares
 
 
 def day_amount(monthly, days, divisor):

@@ -1,6 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 # ruff: noqa: BLE001, EM101, TRY301 -- an effect answers only with a code, and its last resort must catch everything
-"""Tenant telephony effect: one company's FreeSWITCH cell assignment and its on/off state.
+"""Tenant telephony effect: one company's FreeSWITCH cell assignment, its on/off state and the purge of its state in the cell.
 
 The provisioning side of a company's telephony cell assignment (`deploy/telephony/`) is the assignment the control
 plane decides: the target cell (`cellId`, `cellHost`), the company's isolated SIP domain (`domain`), and an optional
@@ -20,6 +20,12 @@ Operations, all idempotent:
 - `verify`: re-read the company record and answer it (`active`/`verified`, or `suspended`/`suspended` while telephony is
   disabled), changing nothing.
 - `suspend`: mark the company telephony-disabled, keeping every recorded value; `resume` marks it active again.
+- `purge`: ask the telephony cell's agent to empty everything the company left in the cell (cell rows, queue rows, sessions, local
+  recordings). It is the only operation that reaches the network: it calls `DELETE <agent>/internal/tenants/<tenantId>?database=<database>`
+  with the cell's admin token, and the request always names the company's database (`database` is required). The agent address
+  and the token (`LIWAN_TELEPHONY_AGENT_URL`, `LIWAN_TELEPHONY_ADMIN_TOKEN`) come from the gate's own environment and nowhere else;
+  neither set answers `not_configured`, one without the other or a malformed value is `telephony_settings_invalid`. `dryRun`
+  validates the settings and sends nothing (`would_purge`). The answer holds the agent's state and four counts, never a name.
 - `drop`: remove the company record, quarantine any `staticIp` it held under
   `<tenant-telephony>/quarantined-ips/<ip>.json` (blocking reuse until an operator clears it after confirming the
   carrier removed it from its allowlist — design §12.4), and write `<tenant-telephony>/<tenantId>.dropped`; the answer
@@ -35,14 +41,15 @@ retried. An `ensure` (and the quarantine+unlink step of `drop`) additionally tak
 static IP, and a dropped static IP has no unquarantined window. A record is written to a temporary sibling, forced to
 disk and renamed over its name, so a crash mid-write leaves the previous record whole instead of a partial one that
 every later `ensure` would refuse. A refusal is `{"error_code": ...}`: `request_invalid`, `existing_target_refused`,
-`state_missing`, `state_invalid`, `operation_in_progress`, `authority_lost`, `runtime_invalid`, `runtime_path_invalid`
-or `script_failed`. Every file access goes through `odoo_effect.no_symlink`, so a link in the state directory is
+`state_missing`, `state_invalid`, `operation_in_progress`, `authority_lost`, `runtime_invalid`, `runtime_path_invalid`,
+`telephony_settings_invalid`, `telephony_purge_unreachable`, `telephony_purge_failed` or `script_failed`. Every file access goes through `odoo_effect.no_symlink`, so a link in the state directory is
 refused, and the dropped marker and IP quarantine records are cleared only by an explicit operator action.
 """
 from __future__ import annotations
 
 import errno
 import fcntl
+import http.client
 import ipaddress
 import json
 import os
@@ -51,16 +58,20 @@ import signal
 import stat
 import sys
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from contextlib import contextmanager, suppress
 
 from tools.shared_saas_lifecycle import odoo_effect
 from tools.shared_saas_lifecycle.odoo_effect import MAX_OUTPUT, EffectError
 
-OPERATIONS = ('ensure', 'verify', 'suspend', 'resume', 'drop')
+OPERATIONS = ('ensure', 'verify', 'suspend', 'resume', 'drop', 'purge')
 FAILURE_CODES = frozenset({'existing_target_refused', 'state_missing', 'state_invalid'})
+PURGE_CODES = frozenset({'telephony_settings_invalid', 'telephony_purge_unreachable', 'telephony_purge_failed'})
 EFFECT_CODES = frozenset({'request_invalid', 'operation_in_progress', 'authority_lost', 'runtime_invalid', 'runtime_path_invalid',
                           'script_failed'})
-ERROR_CODES = FAILURE_CODES | EFFECT_CODES
+ERROR_CODES = FAILURE_CODES | PURGE_CODES | EFFECT_CODES
 STATE_DIRECTORY = 'tenant-telephony'  # beside `reservations`, `tenant-storage`...: owned by the effect account (init-host.sh), 0700
 QUARANTINED_IPS_DIRECTORY = 'quarantined-ips'  # dropped static IPs stay quarantined until an operator clears carrier allowlist
 ALLOCATION_LOCK = '.allocation.lock'  # one `ensure` or static-IP `drop` at a time across companies: domains and static IPs are unique
@@ -70,7 +81,17 @@ TENANT_ID = re.compile(r'[a-z][a-z0-9_-]{0,62}')
 CELL_ID = re.compile(r'[a-z][a-z0-9-]{0,31}')
 UUID = re.compile(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}')
 HOST = re.compile(r'(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+')
+DATABASE = re.compile(r'[a-z][a-z0-9_]{0,62}')
 REQUEST_KEYS = {'schemaVersion', 'operation', 'tenantId', 'requestId', 'config'}
+AGENT_URL_ENV = 'LIWAN_TELEPHONY_AGENT_URL'
+AGENT_TOKEN_ENV = 'LIWAN_TELEPHONY_ADMIN_TOKEN'
+AGENT_TOKEN_HEADER = 'x-liwan-pbx-admin-token'
+AGENT_TOKEN_MIN_BYTES = 32
+AGENT_TIMEOUT = 30
+MAX_AGENT_REPLY = 4096
+PURGE_PERMIT = 'purge-telephony'
+PURGE_STATES = ('purged', 'absent')
+PURGE_COUNTS = ('cell_rows_deleted', 'queue_rows_deleted', 'sessions_deleted', 'recordings_deleted')
 REQUIRED_ALLOCATION_KEYS = frozenset({'cellId', 'cellHost', 'domain'})
 OPTIONAL_ALLOCATION_KEYS = frozenset({'staticIp'})
 ALLOCATION_KEYS = ('cellId', 'cellHost', 'domain', 'staticIp')
@@ -113,17 +134,23 @@ def _normalize_allocation(value):
 
 
 def validate_request(request):
-    if (not isinstance(request, dict) or not REQUEST_KEYS <= set(request) <= REQUEST_KEYS | {'allocation'}
+    if (not isinstance(request, dict) or not REQUEST_KEYS <= set(request) <= REQUEST_KEYS | {'allocation', 'database', 'dryRun'}
             or not isinstance(request['config'], dict) or request['schemaVersion'] != STATE_SCHEMA_VERSION
             or request['operation'] not in OPERATIONS
             or not isinstance(request['tenantId'], str) or not TENANT_ID.fullmatch(request['tenantId'])
             or not isinstance(request['requestId'], str) or not UUID.fullmatch(request['requestId'])):
         refuse('request_invalid')
-    # `ensure` records the allocation it is given; every other operation reads the record already there.
-    if request['operation'] == 'ensure':
-        if not _allocation_ok(request.get('allocation')):
-            refuse('request_invalid')
-    elif 'allocation' in request:
+    # `ensure` records the allocation it is given, `purge` names the database it empties (and may be a dry run); every other
+    # operation reads the record already there and carries nothing more.
+    operation = request['operation']
+    if operation == 'ensure':
+        extra = {'allocation'} if _allocation_ok(request.get('allocation')) else None
+    elif operation == 'purge':
+        extra = ({'database'} if isinstance(request.get('database'), str) and DATABASE.fullmatch(request['database'])
+                 and type(request.get('dryRun', False)) is bool else None)
+    else:
+        extra = set()
+    if extra is None or set(request) - REQUEST_KEYS - {'dryRun'} != extra or ('dryRun' in request and operation != 'purge'):
         refuse('request_invalid')
     return request
 
@@ -298,15 +325,63 @@ def _foreign_target(state_dir, tenant_id, allocation):
     return False
 
 
+# ---- the telephony cell agent ---------------------------------------------------------------------------------------
+
+
+def agent_settings(environ):
+    """The agent's base address and admin token from the gate's environment, or None when neither is set (telephony is not
+    deployed here). One without the other, a non-http(s) address with credentials, a query or a fragment, or a token that is short or
+    holds whitespace is a misconfiguration and refuses."""
+    raw, token = environ.get(AGENT_URL_ENV), environ.get(AGENT_TOKEN_ENV)
+    if not raw and not token:
+        return None
+    try:
+        parts = urllib.parse.urlsplit(raw or '')
+        port = parts.port  # raises ValueError for a port that is not a number in range
+    except ValueError:
+        refuse('telephony_settings_invalid')
+    if (parts.scheme not in ('http', 'https') or not parts.hostname or port == 0 or parts.username is not None or parts.password is not None
+            or parts.query or parts.fragment or not token or re.search(r'\s', token) or len(token.encode()) < AGENT_TOKEN_MIN_BYTES):
+        refuse('telephony_settings_invalid')
+    return parts.scheme + '://' + parts.netloc + parts.path.rstrip('/'), token
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect from the agent is a failure, never a second request that would carry the admin token elsewhere."""
+
+    def redirect_request(self, *_args, **_kwargs):
+        return None
+
+
+def agent_opener():
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+
+
+def _purge_evidence(raw):
+    """The agent's reply as evidence (state and four counts), or `telephony_purge_failed` for any other shape."""
+    try:
+        body = json.loads(raw)
+    except (ValueError, RecursionError):
+        refuse('telephony_purge_failed')
+    if (not isinstance(body, dict) or body.get('state') not in PURGE_STATES
+            or any(type(body.get(name)) is not int or body[name] < 0 for name in PURGE_COUNTS)):
+        refuse('telephony_purge_failed')
+    return {'state': body['state'], **{name: body[name] for name in PURGE_COUNTS}}
+
+
 # ---- the state machine ---------------------------------------------------------------------------------------------
 
 
 class TenantTelephonyEffect:
-    def __init__(self, state_dir, clock=time.time):
-        self.state_dir, self.clock = state_dir, clock
+    """`environ`, `opener` and `permit_fn` are seams for tests."""
+
+    def __init__(self, state_dir, clock=time.time, environ=None, opener=None, permit_fn=odoo_effect.permit):
+        self.state_dir, self.clock, self.permit = state_dir, clock, permit_fn
+        self.environ = os.environ if environ is None else environ
+        self.opener = opener or agent_opener()
 
     def run(self, request):
-        if request['operation'] != 'drop' and dropped_marker(self.state_dir, request['tenantId']).exists():
+        if request['operation'] not in ('drop', 'purge') and dropped_marker(self.state_dir, request['tenantId']).exists():
             raise EffectError('authority_lost')
         return getattr(self, '_' + request['operation'])(request)
 
@@ -392,13 +467,38 @@ class TenantTelephonyEffect:
                {'requestId': request['requestId'], 'droppedAt': int(self.clock())})
         return self._answer(request, 'removed', 'resources_removed')
 
+    def _purge(self, request):
+        """Empty the company's state in the telephony cell through its agent. Nothing configured is `not_configured`; a dry run
+        validates the settings and sends nothing; a real purge asks the control plane's permit once, right before the request."""
+        settings = agent_settings(self.environ)
+        if settings is None:
+            return {'state': 'not_configured'}
+        if request.get('dryRun') is True:
+            return {'state': 'would_purge'}
+        base, token = settings
+        self.permit(PURGE_PERMIT)
+        url = '{}/internal/tenants/{}?database={}'.format(base, urllib.parse.quote(request['tenantId'], safe=''),
+                                                           urllib.parse.quote(request['database'], safe=''))
+        try:
+            with self.opener.open(urllib.request.Request(url, method='DELETE', headers={AGENT_TOKEN_HEADER: token}),
+                                  timeout=AGENT_TIMEOUT) as reply:
+                status, raw = reply.status, reply.read(MAX_AGENT_REPLY + 1)
+        except urllib.error.HTTPError as error:
+            error.close()
+            refuse('telephony_purge_failed')
+        except (OSError, http.client.HTTPException):  # URLError, a refused connection and a timeout are OSErrors
+            refuse('telephony_purge_unreachable')
+        if status != 200 or len(raw) > MAX_AGENT_REPLY:
+            refuse('telephony_purge_failed')
+        return _purge_evidence(raw)
+
 
 # ---- entry point ---------------------------------------------------------------------------------------------------
 
 
-def execute(request, clock=time.time):
+def execute(request, clock=time.time, **seams):
     validate_request(request)
-    effect = TenantTelephonyEffect(request['config']['stateDir'], clock)
+    effect = TenantTelephonyEffect(request['config']['stateDir'], clock, **seams)
     try:
         with tenant_lock(request['config']['stateDir'], request['tenantId']):
             return effect.run(request)

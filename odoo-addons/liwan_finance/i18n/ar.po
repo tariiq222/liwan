@@ -1219,3 +1219,19 @@ msgid ""
 msgstr ""
 "لم ترد زاتكا على هذا المستند بعد وما زال محتفظًا برقمه في السلسلة: لا يمكن "
 "تغيير محتواه. أعد إرساله لتحصل على الرد."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/zatca_runtime.py:0
+msgid ""
+"The document was created in another ZATCA environment and is never sent to "
+"this one. Reset the invoice to draft and post it again."
+msgstr ""
+"أُنشئ المستند في بيئة زاتكا أخرى ولن يُرسل إلى هذه البيئة. أعد الفاتورة إلى "
+"مسودة ورحّلها من جديد."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/zatca_runtime.py:0
+msgid "The document belongs to another ZATCA environment and is never sent to this one."
+msgstr "المستند يتبع بيئة زاتكا أخرى ولن يُرسل إلى هذه البيئة."

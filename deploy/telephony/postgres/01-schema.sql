@@ -88,7 +88,7 @@ CREATE TABLE IF NOT EXISTS fs_queues (
     company_id INTEGER CHECK (company_id > 0),
     name VARCHAR(80) NOT NULL,
     number VARCHAR(10) NOT NULL,
-    strategy VARCHAR(16) NOT NULL CHECK (strategy IN ('ring_all', 'longest_idle', 'round_robin', 'sequential')),
+    strategy VARCHAR(16) NOT NULL CHECK (strategy IN ('ring_all', 'longest_idle', 'round_robin', 'sequential', 'random', 'fewest_calls')),
     max_wait_seconds INTEGER NOT NULL,
     callback_enabled BOOLEAN NOT NULL DEFAULT FALSE,
     callback_delay_seconds INTEGER NOT NULL DEFAULT 30 CHECK (callback_delay_seconds BETWEEN 15 AND 300),

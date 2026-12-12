@@ -79,6 +79,10 @@
           "provider": "how the e-invoicing unit behaves: building the XML, signing, the hash chain and submission to ZATCA.",
           "acknowledge": "I understand this split and accept it on behalf of the company."
         },
+        "testDocuments": {
+          "count": "{count} document was accepted by a test environment. It was not reported to ZATCA and will not be sent to it. | {count} documents were accepted by a test environment. They were not reported to ZATCA and will not be sent to it.",
+          "acknowledge": "I acknowledge that this {count} document was issued in a test environment, was not reported to ZATCA and will not be sent to the new environment. | I acknowledge that these {count} documents were issued in a test environment, were not reported to ZATCA and will not be sent to the new environment."
+        },
         "fix": {
           "company": "Complete the company profile",
           "backlog": "Open the waiting documents"
@@ -127,11 +131,13 @@
         "zatca_unauthorized": "ZATCA refused the journal certificate. Connect the journal again.",
         "zatca_mode_not_allowed": "The environment only moves forward: sandbox, simulation, then production. Production cannot be changed once the company is in it.",
         "zatca_environment_busy": "Another ZATCA operation is running for this company. Try again shortly.",
-        "zatca_backlog_pending": "Some invoices are rejected, blocked or were sent without an answer from ZATCA. Correct them or wait for ZATCA to answer before moving to production.",
+        "zatca_backlog_pending": "Some invoices are not accepted yet. Send them or return them to draft, correct the rejected ones, then change the environment.",
+        "zatca_test_documents_not_acknowledged": "Acknowledge the {count} test document before changing the environment. | Acknowledge the {count} test documents before changing the environment.",
         "zatca_certificate_still_valid": "This journal's production certificate is valid until {date} (Riyadh time). Onboard it again once it has expired.",
         "zatca_responsibility_not_acknowledged": "Accept the responsibility split before moving to production.",
         "zatca_not_onboarded": "The journal is not connected to ZATCA.",
         "zatca_not_applicable": "This document is not a posted e-invoice.",
+        "zatca_test_document": "ZATCA never received this invoice as a real one: it was issued in a test environment. No credit or debit note can be made for it.",
         "company_profile_incomplete": "Complete the company tax number and address (street and city) in the company profile before linking to ZATCA."
       },
       "setupHint": "The company's full e-invoicing readiness is shown in",
@@ -225,6 +231,7 @@
         "fiscal_year_closed": "Fiscal year closed",
         "zatca_onboarded": "Journal connected to ZATCA",
         "zatca_production_enabled": "Company moved to ZATCA production",
+        "zatca_test_documents_acknowledged": "Test documents acknowledged at the ZATCA environment change",
         "zatca_submitted": "Invoice sent to ZATCA",
         "payment_cancelled": "Payment cancelled",
         "payment_reset_to_draft": "Payment reset to draft",
@@ -306,6 +313,7 @@
         "linesReconciled": "{lines} lines, {reconciled} reconciled",
         "lines": "{lines} lines",
         "entries": "{count} entries",
+        "testDocuments": "Test documents: {count}",
         "statement": "Statement {id}",
         "soldFor": "Sold for {amount}",
         "zakatBase": "Base {amount}",

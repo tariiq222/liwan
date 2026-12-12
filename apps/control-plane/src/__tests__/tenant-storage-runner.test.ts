@@ -27,7 +27,7 @@ describe('tenant storage runner', () => {
     const stdin: string[] = []; child.stdin.on('data', c => stdin.push(String(c)))
     const result = createTenantStorageRunner(pool, config, { deps: { spawnChild: spawnChild as never } })(input('verify'))
     await vi.waitFor(() => expect(spawnChild).toHaveBeenCalled())
-    expect(spawnChild.mock.calls[0]).toMatchObject({ 0: 'python3', 1: ['-E', '-s', '-B', '-m', 'tools.shared_saas_lifecycle.effect_gate'] })
+    expect(spawnChild.mock.calls[0]).toMatchObject({ 0: 'python3', 1: ['-E', '-s', '-B', '-m', 'tools.shared_saas_lifecycle.effect_gate', '--scope', 'local'] })
     const answer = { operation: 'verify', tenantId: 'acme', requestId: request_id, state: 'pending_key', stage: 'key_stored', retryAfterSeconds: 120 }
     child.stdout.emit('data', JSON.stringify({ result: answer }) + '\n{"exit":0}\n'); child.emit('close', 0)
     expect(await result).toEqual(answer)

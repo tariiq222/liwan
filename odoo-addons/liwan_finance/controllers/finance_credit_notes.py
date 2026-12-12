@@ -19,6 +19,7 @@ from odoo.addons.liwan_api.controllers.common import (
 )
 from odoo.addons.liwan_finance.serializers.credit_note import parse_credit_note
 from odoo.addons.liwan_finance.serializers.invoice import dump_invoice_detail
+from odoo.addons.liwan_finance.serializers.zatca import is_other_environment_invoice
 
 CREDITABLE_MOVE_TYPES = ('out_invoice', 'in_invoice')
 
@@ -41,6 +42,15 @@ def _require_creditable(invoice):
         raise ApiError(422, 'not_posted', 'the invoice must be posted')
 
 
+def require_note_of_current_environment(invoice):
+    """422 ``zatca_test_document`` for the invoice of another ZATCA environment: a note of it would be reported to this one."""
+    if is_other_environment_invoice(invoice):
+        raise ApiError(
+            422, 'zatca_test_document',
+            'the invoice belongs to another ZATCA environment and was never reported to this one; it has no credit or debit note',
+        )
+
+
 class FinanceCreditNoteController(http.Controller):
 
     @http.route(
@@ -60,6 +70,7 @@ class FinanceCreditNoteController(http.Controller):
         invoice = find_note_source(invoice_id)
         parsed = parse_credit_note(payload)
         _require_creditable(invoice)
+        require_note_of_current_environment(invoice)
 
         def create():
             wizard = request.env['account.move.reversal'].create({

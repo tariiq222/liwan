@@ -11,6 +11,7 @@ const CODE_KEYS = {
   pdf_unavailable: 'pdfUnavailable',
   zatca_not_onboarded: 'zatcaNotOnboarded',
   zatca_not_applicable: 'zatcaNotApplicable',
+  zatca_test_document: 'zatcaTestDocument',
   zatca_rejected: 'zatcaRejected',
   zatca_unavailable: 'zatcaUnavailable',
   zatca_local_error: 'zatcaLocalError',

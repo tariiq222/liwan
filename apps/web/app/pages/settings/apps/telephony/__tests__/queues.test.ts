@@ -3,8 +3,11 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 import * as contracts from '@liwan/contracts'
 import type { TelephonyQueueWrite, TelephonySettings, TelephonySettingsOptions } from '@liwan/contracts'
 import ts from 'typescript'
+import { createI18n } from 'vue-i18n'
 import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
+import arTelephony from '../../../../../../i18n/locales/ar/telephony.json'
+import enTelephony from '../../../../../../i18n/locales/en/telephony.json'
 import { visibleSettingsPages } from '../../../../../composables/nav/shellModules'
 import { useSettingsForm } from '../../../../../composables/settings/useSettingsForm'
 import * as destinationDraft from '../../../../../composables/telephony/destinationDraft'
@@ -61,7 +64,7 @@ const SETTINGS: TelephonySettings = {
 }
 const OPTIONS: TelephonySettingsOptions = {
   enums: {
-    strategy: ['ring_all', 'longest_idle', 'round_robin', 'sequential'],
+    strategy: ['ring_all', 'longest_idle', 'round_robin', 'sequential', 'random', 'fewest_calls'],
     holdMusic: ['default', 'ringback', 'silence'],
     agentStatusPolicy: ['agent', 'supervisor', 'both'],
     recording: ['policy', 'never'],
@@ -105,11 +108,12 @@ const passThrough = (tag: string) => Vue.defineComponent({
   setup(_props, { attrs, slots }) { return () => Vue.h(tag, attrs, slots.default?.()) },
 })
 
-function mount(name: string, props: Record<string, unknown>, $api: ReturnType<typeof vi.fn>) {
+function mount(name: string, props: Record<string, unknown>, $api: ReturnType<typeof vi.fn>, locale?: 'ar' | 'en') {
   const query = fakeVueQuery()
+  const i18n = createI18n({ legacy: false, locale: locale ?? 'en', messages: { ar: arTelephony, en: enTelephony } })
   const globals = {
     ref: Vue.ref, reactive: Vue.reactive, computed: Vue.computed, watch: Vue.watch,
-    useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true), useApi: () => ({ $api }),
+    useI18n: () => ({ t: (key: string) => locale && key.startsWith('telephony.') ? i18n.global.t(key) : key }), useHydrated: () => Vue.ref(true), useApi: () => ({ $api }),
   }
   vi.stubGlobal('useI18n', globals.useI18n)
   const modules: Record<string, unknown> = {
@@ -177,6 +181,33 @@ describe('the telephony queue surface without the queues feature', () => {
     for (const path of ['/settings/apps/telephony/queues/new', '/settings/apps/telephony/queues/8/edit']) {
       expect(canReachPath(identity(['telephony.enabled']), path)).toBe(false)
       expect(canReachPath(identity(['telephony.enabled', 'telephony.queues']), path)).toBe(true)
+    }
+  })
+})
+
+describe('the telephony queue strategies', () => {
+  it.each(['ar', 'en'] as const)('offers six translated choices and preserves selection in %s', async (locale) => {
+    for (const name of ['TelephonyQueueForm', 'TelephonyQueueSettingsCard']) {
+      const $api = vi.fn(async (path: string) => {
+        if (path === '/api/v1/telephony/settings') return SETTINGS
+        if (path === '/api/v1/telephony/settings/options') return OPTIONS
+        if (path === '/api/v1/telephony/extensions') return EXTENSIONS
+        return { items: [], total: 0 }
+      })
+      const screen = mount(name, { backTo: '/settings/apps/telephony#queues', id: 'queueSettings', canEdit: true }, $api, locale)
+      await screen.settle()
+      const choice = byTestId(screen.root, name === 'TelephonyQueueForm' ? 'telephony-queue-strategy' : 'telephony-queue-default-strategy')
+      expect(choice.props['model-value']).toBe('round_robin')
+      expect(choice.props.options.map((option: { value: string }) => option.value)).toEqual(['ring_all', 'longest_idle', 'round_robin', 'sequential', 'random', 'fewest_calls'])
+      for (const option of choice.props.options) {
+        expect(option.label).toBeTruthy()
+        expect(option.description).toBeTruthy()
+        expect(option.label).not.toContain('telephony.')
+        expect(option.description).not.toContain('telephony.')
+      }
+      await screen.update(name === 'TelephonyQueueForm' ? 'telephony-queue-strategy' : 'telephony-queue-default-strategy', 'fewest_calls')
+      expect(choice.props['model-value']).toBe('fewest_calls')
+      screen.app.unmount()
     }
   })
 })

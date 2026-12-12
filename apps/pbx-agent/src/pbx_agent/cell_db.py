@@ -231,42 +231,56 @@ UPSERT_BUSINESS_HOURS_SQL = (
 SELECT_BUSINESS_HOURS_SQL = "SELECT tenant_id, company_id, revision, policy FROM fs_business_hours WHERE tenant_id = %s AND company_id = %s"
 SELECT_BUSINESS_HOURS_REVISION_SQL = "SELECT revision FROM fs_business_hours WHERE tenant_id = %s AND company_id = %s"
 SELECT_EXTENSION_COMPANY_SQL = "SELECT active, company_id FROM fs_extensions WHERE tenant_id = %s AND extension = %s"
+SELECT_HOURS_SCHEMA_COLUMNS_SQL = (
+    "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema() "
+    "AND table_name IN ('fs_lines', 'fs_extensions', 'fs_queues', 'fs_queue_tombstones', 'fs_inbound_routes', 'fs_business_hours', 'fs_ivr')"
+)
 HOURS_SCHEMA_UPGRADE = (
-    "ALTER TABLE fs_lines ADD COLUMN IF NOT EXISTS company_id INTEGER CHECK (company_id > 0)",
-    "ALTER TABLE fs_lines ADD COLUMN IF NOT EXISTS gateway_reload_pending BOOLEAN NOT NULL DEFAULT FALSE",
-    "ALTER TABLE fs_lines ADD COLUMN IF NOT EXISTS gateway_token UUID NOT NULL DEFAULT gen_random_uuid()",
-    "ALTER TABLE fs_extensions ADD COLUMN IF NOT EXISTS company_id INTEGER CHECK (company_id > 0)",
-    "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS company_id INTEGER CHECK (company_id > 0)",
-    "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS callback_enabled BOOLEAN NOT NULL DEFAULT FALSE",
-    "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS callback_delay_seconds INTEGER NOT NULL DEFAULT 30 "
-    "CHECK (callback_delay_seconds BETWEEN 15 AND 300)",
-    "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS callback_prompt JSONB",
-    "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS callback_revision BIGINT NOT NULL DEFAULT 0 CHECK (callback_revision >= 0)",
-    "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS callback_expires_at BIGINT NOT NULL DEFAULT 0 CHECK (callback_expires_at >= 0)",
-    "CREATE TABLE IF NOT EXISTS fs_queue_tombstones ("
-    "tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE, "
-    "queue_id INTEGER NOT NULL, PRIMARY KEY (tenant_id, queue_id))",
-    "LOCK TABLE fs_lines IN SHARE ROW EXCLUSIVE MODE",
-    "UPDATE fs_lines l SET is_default_outbound=FALSE WHERE l.active AND l.is_default_outbound AND EXISTS ("
-    "SELECT 1 FROM fs_lines other WHERE other.tenant_id=l.tenant_id AND other.company_id IS NOT DISTINCT FROM l.company_id "
-    "AND other.active AND other.is_default_outbound AND other.line_id<l.line_id)",
-    "CREATE UNIQUE INDEX IF NOT EXISTS idx_fs_lines_company_default ON fs_lines (tenant_id, COALESCE(company_id,0)) "
-    "WHERE active AND is_default_outbound",
-    "CREATE INDEX IF NOT EXISTS idx_fs_lines_caller_id ON fs_lines (caller_id)",
-    "CREATE INDEX IF NOT EXISTS idx_fs_routes_did ON fs_inbound_routes (did)",
-    "ALTER TABLE fs_inbound_routes ADD COLUMN IF NOT EXISTS follow_business_hours BOOLEAN NOT NULL DEFAULT FALSE",
-    "CREATE TABLE IF NOT EXISTS fs_business_hours ("
-    "tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE, "
-    "company_id INTEGER NOT NULL CHECK (company_id > 0), revision BIGINT NOT NULL CHECK (revision > 0), "
-    "policy JSONB NOT NULL, PRIMARY KEY (tenant_id, company_id))",
+    ("fs_lines", "company_id", "ALTER TABLE fs_lines ADD COLUMN IF NOT EXISTS company_id INTEGER CHECK (company_id > 0)"),
+    ("fs_lines", "gateway_reload_pending", "ALTER TABLE fs_lines ADD COLUMN IF NOT EXISTS gateway_reload_pending BOOLEAN NOT NULL DEFAULT FALSE"),
+    ("fs_lines", "gateway_token", "ALTER TABLE fs_lines ADD COLUMN IF NOT EXISTS gateway_token UUID NOT NULL DEFAULT gen_random_uuid()"),
+    ("fs_extensions", "company_id", "ALTER TABLE fs_extensions ADD COLUMN IF NOT EXISTS company_id INTEGER CHECK (company_id > 0)"),
+    ("fs_queues", "company_id", "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS company_id INTEGER CHECK (company_id > 0)"),
+    ("fs_queues", "callback_enabled", "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS callback_enabled BOOLEAN NOT NULL DEFAULT FALSE"),
+    ("fs_queues", "callback_delay_seconds", "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS callback_delay_seconds INTEGER NOT NULL DEFAULT 30 "
+     "CHECK (callback_delay_seconds BETWEEN 15 AND 300)"),
+    ("fs_queues", "callback_prompt", "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS callback_prompt JSONB"),
+    ("fs_queues", "callback_revision", "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS callback_revision BIGINT NOT NULL DEFAULT 0 "
+     "CHECK (callback_revision >= 0)"),
+    ("fs_queues", "callback_expires_at", "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS callback_expires_at BIGINT NOT NULL DEFAULT 0 "
+     "CHECK (callback_expires_at >= 0)"),
+    ("fs_queue_tombstones", "tenant_id", "CREATE TABLE IF NOT EXISTS fs_queue_tombstones ("
+     "tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE, "
+     "queue_id INTEGER NOT NULL, PRIMARY KEY (tenant_id, queue_id))"),
+    ("fs_inbound_routes", "follow_business_hours", "ALTER TABLE fs_inbound_routes ADD COLUMN IF NOT EXISTS follow_business_hours BOOLEAN NOT NULL DEFAULT FALSE"),
+    ("fs_business_hours", "tenant_id", "CREATE TABLE IF NOT EXISTS fs_business_hours ("
+     "tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE, "
+     "company_id INTEGER NOT NULL CHECK (company_id > 0), revision BIGINT NOT NULL CHECK (revision > 0), "
+     "policy JSONB NOT NULL, PRIMARY KEY (tenant_id, company_id))"),
+    ("fs_ivr", "tenant_id", "CREATE TABLE IF NOT EXISTS fs_ivr ("
+     "tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE, "
+     "company_id INTEGER NOT NULL CHECK (company_id > 0), revision BIGINT NOT NULL CHECK (revision > 0), "
+     "policy JSONB NOT NULL, PRIMARY KEY (tenant_id, company_id))"),
+)
+# Indexes need their own probe: an index name present in ``pg_indexes`` means its statements already ran. The unique
+# default-outbound index first removes duplicate defaults under a lock that only an upgrading agent ever takes.
+SELECT_HOURS_SCHEMA_INDEXES_SQL = (
+    "SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() "
+    "AND indexname IN ('idx_fs_lines_company_default', 'idx_fs_lines_caller_id', 'idx_fs_routes_did')"
+)
+HOURS_INDEX_UPGRADE = (
+    ("idx_fs_lines_company_default", (
+        "LOCK TABLE fs_lines IN SHARE ROW EXCLUSIVE MODE",
+        "UPDATE fs_lines l SET is_default_outbound=FALSE WHERE l.active AND l.is_default_outbound AND EXISTS ("
+        "SELECT 1 FROM fs_lines other WHERE other.tenant_id=l.tenant_id AND other.company_id IS NOT DISTINCT FROM l.company_id "
+        "AND other.active AND other.is_default_outbound AND other.line_id<l.line_id)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_fs_lines_company_default ON fs_lines (tenant_id, COALESCE(company_id,0)) "
+        "WHERE active AND is_default_outbound",
+    )),
+    ("idx_fs_lines_caller_id", ("CREATE INDEX IF NOT EXISTS idx_fs_lines_caller_id ON fs_lines (caller_id)",)),
+    ("idx_fs_routes_did", ("CREATE INDEX IF NOT EXISTS idx_fs_routes_did ON fs_inbound_routes (did)",)),
 )
 
-IVR_SCHEMA_SQL = (
-    "CREATE TABLE IF NOT EXISTS fs_ivr ("
-    "tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE, "
-    "company_id INTEGER NOT NULL CHECK (company_id > 0), revision BIGINT NOT NULL CHECK (revision > 0), "
-    "policy JSONB NOT NULL, PRIMARY KEY (tenant_id, company_id))"
-)
 UPSERT_IVR_SQL = (
     "INSERT INTO fs_ivr (tenant_id, company_id, revision, policy) VALUES (%s, %s, %s, %s::jsonb) "
     "ON CONFLICT (tenant_id, company_id) DO UPDATE SET revision = EXCLUDED.revision, policy = EXCLUDED.policy "
@@ -280,6 +294,34 @@ SELECT_OLD_ROUTE_COLUMN_SQL = (
     "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() "
     "AND table_name = 'fs_inbound_routes' AND column_name = 'target_extension'"
 )
+
+UPGRADE_QUEUE_STRATEGIES_SQL = """
+DO $upgrade$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'fs_queues'::regclass AND conname = 'fs_queues_strategy_check'
+          AND pg_get_constraintdef(oid) LIKE '%''random''%'
+          AND pg_get_constraintdef(oid) LIKE '%''fewest_calls''%'
+    ) THEN
+        PERFORM pg_advisory_xact_lock(hashtext('liwan.fs_queues.strategy'));
+        -- Another agent may have completed the upgrade while this transaction waited.
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid = 'fs_queues'::regclass AND conname = 'fs_queues_strategy_check'
+              AND pg_get_constraintdef(oid) LIKE '%''random''%'
+              AND pg_get_constraintdef(oid) LIKE '%''fewest_calls''%'
+        ) THEN
+            ALTER TABLE fs_queues
+                DROP CONSTRAINT IF EXISTS fs_queues_strategy_check,
+                ADD CONSTRAINT fs_queues_strategy_check CHECK (
+                    strategy IN ('ring_all', 'longest_idle', 'round_robin', 'sequential', 'random', 'fewest_calls')
+                );
+        END IF;
+    END IF;
+END
+$upgrade$;
+"""
 
 
 class CellStoreError(RuntimeError):
@@ -736,15 +778,29 @@ class PostgresCellStore:
         return True
 
     def check_schema(self) -> None:
-        """Validate the queue-era layout, then apply repeatable hours and IVR upgrades."""
+        """Refuse retired routes, expand queue strategies and apply the repeatable hours and IVR upgrades."""
         if self._run(lambda conn: conn.execute(SELECT_OLD_ROUTE_COLUMN_SQL).fetchone(), write=False) is not None:
             raise CellSchemaError(
                 "cell-db has the old schema (column fs_inbound_routes.target_extension): recreate the cell-db volume "
                 "as described in deploy/telephony/README.md"
             )
+        self._run(lambda conn: conn.execute(UPGRADE_QUEUE_STRATEGIES_SQL), write=True)
+
+        def missing_upgrades(conn: Any) -> list[str]:
+            columns = set(conn.execute(SELECT_HOURS_SCHEMA_COLUMNS_SQL).fetchall())
+            indexes = {row[0] for row in conn.execute(SELECT_HOURS_SCHEMA_INDEXES_SQL).fetchall()}
+            statements = [statement for table, column, statement in HOURS_SCHEMA_UPGRADE if (table, column) not in columns]
+            for index, index_statements in HOURS_INDEX_UPGRADE:
+                if index not in indexes:
+                    statements.extend(index_statements)
+            return statements
 
         def upgrade(conn: Any) -> None:
-            for statement in (*HOURS_SCHEMA_UPGRADE, IVR_SCHEMA_SQL):
+            if not missing_upgrades(conn):
+                return
+            # Serialize first-time upgrades and re-read after waiting for another agent's transaction.
+            conn.execute("SELECT pg_advisory_xact_lock(hashtext('liwan.fs_business_hours.schema'))")
+            for statement in missing_upgrades(conn):
                 conn.execute(statement)
 
         self._run(upgrade, write=True)

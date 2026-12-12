@@ -107,11 +107,12 @@ class LiwanFinanceAuditEvent(models.Model):
         ('zatca_onboarded', 'ZATCA journal onboarded'),
         ('zatca_submitted', 'ZATCA submission'),
         ('zatca_production_enabled', 'ZATCA production enabled'),
+        ('zatca_test_documents_acknowledged', 'ZATCA test documents acknowledged'),
     ], required=True, index=True)
     res_model = fields.Char(required=True)
     res_id = fields.Integer(required=True)
     fields_written = fields.Char(help='Names of the fields written, comma separated; never their values.')
-    outcome = fields.Char(help='The resulting state, for example the ZATCA submission state; for a lock date, the old and new day as <old>><new>.')
+    outcome = fields.Char(help='The resulting state, for example the ZATCA submission state; for a lock date, the old and new day as <old>><new>; for the acknowledged ZATCA test documents, their count.')
 
     @api.model_create_multi
     def create(self, vals_list):

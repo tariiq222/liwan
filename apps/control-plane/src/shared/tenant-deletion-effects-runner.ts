@@ -1,9 +1,10 @@
+import { randomUUID } from 'node:crypto'
 import { lstat, realpath, rm } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import type { Config } from '../config.js'
 import type { AssertOwned, DeletionEffects, DropStage } from '../commercial/tenant-deletion-effects.js'
 import { planDigestOf, type EffectPlan } from '../commercial/tenant-deletion-plan.js'
-import { effectEnv, openEffectChannel, spawnGrouped, type ChannelDeps, type Spawner } from './effect-channel.js'
+import { openEffectChannel, type ChannelDeps, type EffectName, type Spawner } from './effect-channel.js'
 import { createTenantStorageDropRunner } from './tenant-storage-runner.js'
 import { storageDropResponseSchema } from './tenant-storage.js'
 import type { SharedRuntimeConfig } from './runtime-config.js'
@@ -15,15 +16,15 @@ const HEARTBEAT_MS = 15_000
 const OFFSITE_TIMEOUT_MS = 60 * 60 * 1000
 const RELAY_TIMEOUT_MS = 15_000
 const RELAY_TOKEN_MIN_BYTES = 32
-const TELEPHONY_TIMEOUT_MS = 30_000
-const TELEPHONY_TOKEN_MIN_BYTES = 32
-
+/** The agent call inside the gate effect has its own 30 s; this covers the permit round trip and the gate's start-up around it. */
+const TELEPHONY_TIMEOUT_MS = 2 * 60 * 1000
 
 /**
- * One Python effect with the permit protocol: a `{"permit": name}` line asks the control plane to re-check that it still owns the request
- * (`assertOwned`) before the effect's first change, and `{"proceed": true}` answers. The same check runs on a heartbeat; losing it stops the child.
+ * One effect behind the gate, with the permit protocol: a `{"permit": name}` line asks the control plane to re-check that it still owns the request
+ * (`assertOwned`) before the effect's first change, and `{"proceed": true}` answers. The same check runs on a heartbeat; losing it stops the effect
+ * (the connection ends, and the gate stops the effect's process group). A deletion effect refuses with `deletion_disabled` unless the gate's own unit sets the flag.
  */
-function runPermitted(input: { deps: ChannelDeps; config: Config; request: unknown; assertOwned: AssertOwned; signal: AbortSignal; timeoutMs?: number }): Promise<Record<string, unknown>> {
+function runPermitted(input: { deps: ChannelDeps; config: Config; effect: EffectName; scope?: 'network'; request: unknown; assertOwned: AssertOwned; signal: AbortSignal; timeoutMs?: number; heartbeatMs?: number }): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     let result: Record<string, unknown> | undefined, errorCode: string | undefined, failed = false, checking = false, chain: Promise<void> = Promise.resolve()
     const fail = (code = 'script_failed') => {
@@ -32,7 +33,7 @@ function runPermitted(input: { deps: ChannelDeps; config: Config; request: unkno
       failed = true
       channel.stop()
     }
-    const channel = openEffectChannel({ config: input.config, effect: 'tenant_drop_effect', request: input.request, deps: input.deps,
+    const channel = openEffectChannel({ config: input.config, effect: input.effect, scope: input.scope, request: input.request, deps: input.deps,
       onFault: () => fail(),
       onLine: line => {
         chain = chain.then(async () => {
@@ -62,16 +63,9 @@ function runPermitted(input: { deps: ChannelDeps; config: Config; request: unkno
     const heartbeat = setInterval(() => {
       if (checking || failed) return
       checking = true
-      input.assertOwned().catch(() => fail('deletion_authority_lost')).finally(() => { checking = false })
-    }, HEARTBEAT_MS)
+      input.assertOwned().catch(() => fail('deletion_lease_lost')).finally(() => { checking = false })
+    }, input.heartbeatMs ?? HEARTBEAT_MS)
   })
-}
-
-/** The off-site purge needs the bucket and its keys from the operator's environment, and nothing else of it. */
-function offsiteEnv(env: NodeJS.ProcessEnv): Record<string, string> {
-  const out = effectEnv(env)
-  for (const [name, value] of Object.entries(env)) if (value !== undefined && /^LIWAN_BACKUP_S3_/.test(name)) out[name] = value
-  return out
 }
 
 /** The TikTok relay's internal purge route needs its address and its own token (the relay's `LIWAN_TIKTOK_RELAY_TOKEN`, never the guard's token).
@@ -85,55 +79,27 @@ function relaySettings(env: NodeJS.ProcessEnv): { url: string; token: string } |
   return { url: url.origin + url.pathname.replace(/\/+$/, ''), token: token! }
 }
 
-/** The telephony cell agent's internal purge route needs its address and admin token (`LIWAN_TELEPHONY_AGENT_URL`, `LIWAN_TELEPHONY_ADMIN_TOKEN`).
- * Without both the step is recorded as skipped; a value that is set but malformed is a misconfiguration and fails the step. */
-function telephonySettings(env: NodeJS.ProcessEnv): { url: string; token: string } | null {
-  const raw = env.LIWAN_TELEPHONY_AGENT_URL, token = env.LIWAN_TELEPHONY_ADMIN_TOKEN
-  if (!raw && !token) return null
-  let url: URL
-  try { url = new URL(raw ?? '') } catch { throw Error('telephony_settings_invalid') }
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash
-    || !token || /\s/.test(token) || Buffer.byteLength(token) < TELEPHONY_TOKEN_MIN_BYTES) throw Error('telephony_settings_invalid')
-  return { url: url.origin + url.pathname.replace(/\/+$/, ''), token }
-}
-
-export function createDeletionEffects(config: Config, runtime: SharedRuntimeConfig, signal: AbortSignal, options: { spawnChild?: Spawner; env?: NodeJS.ProcessEnv; backupRoot?: string; heartbeatMs?: number } = {}): DeletionEffects {
-  const deps: ChannelDeps = { spawnChild: options.spawnChild }
+export function createDeletionEffects(config: Config, runtime: SharedRuntimeConfig, signal: AbortSignal, options: { spawnChild?: Spawner; connect?: ChannelDeps['connect']; env?: NodeJS.ProcessEnv; backupRoot?: string; heartbeatMs?: number } = {}): DeletionEffects {
+  const deps: ChannelDeps = { spawnChild: options.spawnChild, connect: options.connect }
   const env = options.env ?? process.env
   const backupRoot = options.backupRoot ?? join(runtime.stateDir, 'backups')
   const storageDrop = createTenantStorageDropRunner(config, { deps })
   return {
     stage: ({ stage, plan, planDigest, dryRun, assertOwned }) => {
       if (planDigestOf(plan) !== planDigest) throw Error('plan_digest_mismatch')
-      return runPermitted({ deps, config, assertOwned, signal,
+      return runPermitted({ deps, config, effect: 'tenant_drop_effect', assertOwned, signal, heartbeatMs: options.heartbeatMs,
         request: { action: stage satisfies DropStage, dryRun, plan: plan satisfies EffectPlan, planDigest } })
     },
-    async purgeOffsite({ tenantId, settleSeconds, assertOwned }) {
-      await assertOwned()
-      const args = ['-B', '-m', 'deploy.backup', 'purge', '--tenant', tenantId, '--settle-seconds', String(settleSeconds)]
-      if (env.LIWAN_TENANT_DELETION_OFFSITE_STORE_ROOT) args.push('--store-root', env.LIWAN_TENANT_DELETION_OFFSITE_STORE_ROOT)
-      return new Promise((resolve, reject) => {
-        const { child, stop } = spawnGrouped(options.spawnChild, config.python, args, { cwd: config.repositoryRoot, stdio: ['ignore', 'pipe', 'ignore'], env: offsiteEnv(env) })
-        let out = '', settled = false, lost = false, checking = false
-        const done = (fn: () => void) => { if (settled) return; settled = true; clearTimeout(timer); clearInterval(heartbeat); signal.removeEventListener('abort', abort); fn() }
-        const abort = () => stop()
-        // The purge can run long: the ownership is re-checked on a heartbeat, and the child is stopped the moment it is lost (the lease is two minutes).
-        const heartbeat = setInterval(() => {
-          if (checking || settled) return
-          checking = true
-          assertOwned().catch(() => { lost = true; stop() }).finally(() => { checking = false })
-        }, options.heartbeatMs ?? HEARTBEAT_MS)
-        signal.addEventListener('abort', abort, { once: true })
-        const timer = setTimeout(() => stop(), OFFSITE_TIMEOUT_MS)
-        child.stdout?.on('data', chunk => { if (out.length < 65536) out += String(chunk) })
-        child.on('error', () => done(() => reject(Error('offsite_purge_failed'))))
-        child.on('close', code => done(() => {
-          if (lost) return reject(Error('deletion_lease_lost'))
-          if (code === 3) return reject(Error('offsite_not_empty'))
-          if (code !== 0) return reject(Error('offsite_purge_failed'))
-          try { resolve({ state: 'empty', ...countsOnly(JSON.parse(out)) }) } catch { reject(Error('offsite_purge_failed')) }
-        }))
-      })
+    /** The prune key and the bucket live in the environment of the gate's network instance: this runs its effect and holds neither. */
+    async purgeOffsite({ tenantId, settleSeconds, dryRun, assertOwned }) {
+      const result = await runPermitted({ deps, config, effect: 'tenant_offsite_purge_effect', scope: 'network', assertOwned, signal, heartbeatMs: options.heartbeatMs, timeoutMs: OFFSITE_TIMEOUT_MS,
+        request: { action: 'purge', dryRun, tenantId, settleSeconds } })
+      if (dryRun) {
+        if (result.state !== 'would_purge') throw Error('offsite_purge_failed')
+        return { state: 'would_purge' }
+      }
+      if (result.state !== 'empty') throw Error('offsite_purge_failed')
+      return { state: 'empty', ...countsOnly(result) }
     },
     async unbindRelay({ tenantId, assertOwned }) {
       const relay = relaySettings(env)
@@ -150,23 +116,17 @@ export function createDeletionEffects(config: Config, runtime: SharedRuntimeConf
       if (typeof removed !== 'number' || !Number.isInteger(removed) || removed < 0) throw Error('relay_purge_failed')
       return { state: removed > 0 ? 'unbound' : 'absent' }
     },
-    async cleanTelephony({ tenantId, database, assertOwned }) {
-      const telephony = telephonySettings(env)
-      if (!telephony) return { state: 'not_configured' }
-      await assertOwned()
-      let reply: Response
-      try {
-        reply = await fetch(`${telephony.url}/internal/tenants/${encodeURIComponent(tenantId)}?database=${encodeURIComponent(database)}`, {
-          method: 'DELETE',
-          headers: { 'x-liwan-pbx-admin-token': telephony.token },
-          redirect: 'manual',
-          signal: AbortSignal.any([signal, AbortSignal.timeout(TELEPHONY_TIMEOUT_MS)]),
-        })
-      } catch { throw Error('telephony_purge_unreachable') }
-      if (reply.status !== 200) throw Error('telephony_purge_failed')
-      const body = await reply.json().catch(() => null) as Record<string, unknown> | null
+    /** The agent address and its admin token live in the environment of the gate's network instance: this runs its effect and holds neither. The request always names the tenant's database. */
+    async cleanTelephony({ tenantId, database, dryRun, assertOwned }) {
+      const body = await runPermitted({ deps, config, effect: 'tenant_telephony_effect', scope: 'network', assertOwned, signal, heartbeatMs: options.heartbeatMs, timeoutMs: TELEPHONY_TIMEOUT_MS,
+        request: { schemaVersion: 1, operation: 'purge', tenantId, database, requestId: randomUUID(), dryRun } })
+      if (body.state === 'not_configured') return { state: 'not_configured' }
+      if (dryRun) {
+        if (body.state !== 'would_purge') throw Error('telephony_purge_failed')
+        return { state: 'would_purge' }
+      }
       const nonNegInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0
-      if (!body || (body.state !== 'purged' && body.state !== 'absent')
+      if ((body.state !== 'purged' && body.state !== 'absent')
         || !nonNegInt(body.cell_rows_deleted) || !nonNegInt(body.queue_rows_deleted)
         || !nonNegInt(body.sessions_deleted) || !nonNegInt(body.recordings_deleted)) {
         throw Error('telephony_purge_failed')

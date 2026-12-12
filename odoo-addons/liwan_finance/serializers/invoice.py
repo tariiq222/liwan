@@ -10,7 +10,7 @@ from .parsing import (
     reject_unknown,
     require_keys,
 )
-from .zatca import dump_zatca_submission
+from .zatca import dump_zatca_submission, zatca_document
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_api.serializers.common import iso
 
@@ -38,6 +38,8 @@ def dump_invoice(move):
         'amount_tax': move.amount_tax,
         'amount_total': move.amount_total,
         'amount_residual': move.amount_residual,
+        # The ZATCA environment the document was created in; a sandbox or simulation one is a test document.
+        'zatca_environment': zatca_document(move).liwan_zatca_environment or None,
     }
 
 

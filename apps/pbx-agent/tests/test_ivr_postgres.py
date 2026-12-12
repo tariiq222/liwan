@@ -5,8 +5,8 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
-from fakes import make_tenant
 import test_hours_postgres as hours_pg
+from fakes import make_tenant
 from test_ivr import ivr_payload
 
 from pbx_agent.cell_db import CellStoreError, PostgresCellStore

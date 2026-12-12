@@ -14,7 +14,7 @@ const status = useFinanceZatcaStatus(() => can('finance.zatca.read'))
 <template>
   <SharedPageState empty-icon="i-lucide-qr-code" :loading="status.isLoading.value" :error="status.error.value" :empty="!status.data.value" @retry="status.refetch">
     <div v-if="status.data.value" class="grid gap-(--liwan-gap-card)">
-      <ZatcaEnvironment :mode="status.data.value.api_mode" />
+      <ZatcaEnvironment :mode="status.data.value.api_mode" :test-documents="status.data.value.test_documents" />
       <UAlert v-if="status.data.value.overdue_reporting" color="warning" variant="subtle"
         :title="t('financeGovernance.zatca.backlog.overdueReporting', { count: status.data.value.overdue_reporting })" />
       <ZatcaBacklog :backlog="status.data.value.backlog" />

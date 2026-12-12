@@ -19,6 +19,10 @@ describe('finance audit contracts', () => {
     expect(FinanceAuditEventListSchema.parse(page)).toEqual(page)
   })
 
+  it('names the acknowledgement of the test documents', () => {
+    expect(FinanceAuditActionSchema.parse('zatca_test_documents_acknowledged')).toBe('zatca_test_documents_acknowledged')
+  })
+
   it('refuses an unknown action, a stray key such as a value, and a missing actor', () => {
     expect(() => FinanceAuditActionSchema.parse('company_deleted')).toThrow()
     expect(() => FinanceAuditEventSchema.parse({ ...EVENT, values: { vat: '1' } })).toThrow()
