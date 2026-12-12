@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from markupsafe import Markup
 
-from odoo import api, fields, models
+from odoo import Command, api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tools import email_normalize
 
@@ -81,6 +81,34 @@ class LiwanOSTelephonyReportSchedule(models.Model):
             if not 1 <= len(row.recipient_ids) <= 20 or not all(service._liwan_recipient_allowed(user, row.company_id) for user in row.recipient_ids):
                 raise ApiError(422, 'invalid', self.env._('Choose authorized internal report recipients in this company.'), field='recipientIds')
 
+    @api.constrains('active')
+    def _liwan_validate_activation(self):
+        # active-only ORM reactivation must recheck the current queue and every recipient too.
+        self.filtered('active')._liwan_validate()
+
+    def _liwan_is_pause(self, vals):
+        """A true deactivation may keep an archived queue or a recipient whose access was withdrawn."""
+        self.ensure_one()
+        if not self.active or vals.get('active') is not False or set(vals) - EDITABLE:
+            return False
+        for name in (set(vals) & EDITABLE) - {'active', 'recipient_ids'}:
+            current = self.queue_id.id or False if name == 'queue_id' else self[name]
+            if vals[name] != current:
+                return False
+        if 'recipient_ids' in vals:
+            commands = vals['recipient_ids']
+            if (not isinstance(commands, (list, tuple)) or len(commands) != 1
+                    or not isinstance(commands[0], (list, tuple)) or len(commands[0]) != 3
+                    or commands[0][0] != Command.SET):
+                return False
+            recipient_ids = commands[0][2]
+            if (not isinstance(recipient_ids, (list, tuple))
+                    or any(type(value) is not int for value in recipient_ids)
+                    or len(set(recipient_ids)) != len(recipient_ids)
+                    or set(recipient_ids) != set(self.recipient_ids.ids)):
+                return False
+        return True
+
     @api.model_create_multi
     def create(self, vals_list):
         if not self.env.su:
@@ -106,7 +134,9 @@ class LiwanOSTelephonyReportSchedule(models.Model):
                 raise ValidationError(self.env._('This schedule is being processed. Try again shortly.'))
             self.invalidate_recordset()
             for row in self:
-                super(LiwanOSTelephonyReportSchedule, row).write({**vals, 'revision': row.revision + 1})
+                # Drop only verified-identical values from a true pause. Config edits still run all constraints.
+                values = {'active': False} if row._liwan_is_pause(vals) else vals
+                super(LiwanOSTelephonyReportSchedule, row).write({**values, 'revision': row.revision + 1})
                 row._liwan_set_next(fields.Datetime.now())
             return True
         return super().write(vals)
@@ -188,7 +218,7 @@ class LiwanOSTelephonyReportAttempt(models.Model):
         summary = report['summary']
         schedule = self.schedule_id
         base = reader_env.user.get_base_url().rstrip('/')
-        query = {'from': self.period_from.isoformat(), 'to': self.period_to.isoformat(), 'timeZone': schedule.timezone}
+        query = {'from': self.period_from.isoformat(), 'to': self.period_to.isoformat(), 'timeZone': schedule.timezone, 'companyId': schedule.company_id.id}
         if schedule.queue_id:
             query['queueId'] = schedule.queue_id.id
         link = f'{base}/calls/reports?{urlencode(query)}'

@@ -90,6 +90,20 @@ class TestQueueReport(LiwanTelephonyCase):
         for zone in ('Unknown/Zone', '', '/etc/passwd'):
             assert_refused(self, self.api('GET', REPORT + PERIOD + '&timeZone=' + zone), 422, 'invalid', 'timeZone')
 
+    def test_explicit_company_pin_must_match_without_switching_or_exposing_data(self):
+        self.make_call('report-company-pin')
+        current = self.company.id
+        self.assertEqual(self.api('GET', REPORT + PERIOD + f'&companyId={current}').json()['summary']['total'], 1)
+        foreign = self.env['res.company'].create({'name': 'Pinned foreign company'})
+        # Even a company the actor belongs to cannot be selected implicitly by a protected link.
+        self.manager.company_ids = [Command.link(foreign.id)]
+        assert_refused(self, self.api('GET', REPORT + PERIOD + f'&companyId={foreign.id}'), 403, 'forbidden', 'companyId')
+        for value in ('', '0', '-1', 'abc', '1.0', 'true', '01', '1e0', '9007199254740992'):
+            assert_refused(self, self.api('GET', REPORT + PERIOD + '&companyId=' + value), 422, 'invalid', 'companyId')
+        for duplicate in (current, foreign.id):
+            assert_refused(self, self.api('GET', REPORT + PERIOD + f'&companyId={current}&companyId={duplicate}'), 422, 'invalid', 'companyId')
+        self.assertEqual(self.api('GET', REPORT + PERIOD).json()['summary']['total'], 1)
+
     def test_civil_date_boundaries_are_in_user_timezone(self):
         included = self.make_call('report-midnight', started_at='2026-11-24 21:00:00')
         self.make_call('report-next', started_at='2026-11-25 21:00:00')

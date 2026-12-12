@@ -122,3 +122,13 @@ msgstr "يرتبط كل تقرير صادر بمحاولة إرسال واحدة
 #: code:addons/liwan_telephony/controllers/telephony_dates.py:0
 msgid "Choose a valid IANA timezone."
 msgstr "اختر منطقة زمنية صحيحة من قاعدة IANA."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/controllers/telephony_reports.py:0
+msgid "Choose one current company."
+msgstr "اختر شركة حالية واحدة."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/controllers/telephony_reports.py:0
+msgid "This report belongs to another company."
+msgstr "يتبع هذا التقرير شركة أخرى."

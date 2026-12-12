@@ -14,6 +14,7 @@ from .common import (
     set_feature,
 )
 from .test_telephony_calls import assert_refused
+from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_telephony.models.feature_registry import (
     EVENTS_FEATURE,
     QUEUES_FEATURE,
@@ -100,6 +101,7 @@ class TestReportSchedules(LiwanTelephonyCase):
         self.assertTrue(mail._liwan_prepare_report())
         self.assertIn('Total: 1', str(mail.body_html))
         self.assertIn('timeZone=Asia%2FRiyadh', str(mail.body_html))
+        self.assertIn(f'companyId={self.company.id}', str(mail.body_html))
         for secret in ('schedule-own', 'schedule-other', self.partner.phone, '/recording', self.manager.name):
             self.assertNotIn(secret, str(mail.body_html))
         self.assertEqual((attempt.period_from.isoformat(), attempt.period_to.isoformat()), ('2026-11-25', '2026-11-25'))
@@ -178,3 +180,44 @@ class TestReportSchedules(LiwanTelephonyCase):
         with patch.object(type(self.env['liwan.entitlement.service']), '_liwan_effective_state', return_value='payment_suspended'):
             self.transport(mail).assert_not_called()
         self.assertEqual(mail.state, 'cancel')
+
+    def test_unchanged_full_body_can_pause_after_recipient_access_is_withdrawn(self):
+        schedule, _attempt, mail = self.queued()
+        revision = schedule.revision
+        self.env['liwan.access.service']._liwan_replace_assignments(self.reader, [])
+        for changes in ({'name': 'Changed'}, {'recipientIds': [self.phone_user.id]}, {'queueId': None}):
+            assert_refused(self, self.api('PATCH', f'{ROUTE}/{schedule.id}', {**self.payload, **changes, 'active': False}), 422, 'invalid', 'recipientIds')
+        paused = self.api('PATCH', f'{ROUTE}/{schedule.id}', {**self.payload, 'active': False})
+        self.assertEqual(paused.status_code, 200, paused.text)
+        self.assertFalse(paused.json()['active'])
+        self.assertIsNone(paused.json()['nextRunAt'])
+        self.assertEqual(schedule.revision, revision + 1)
+        self.transport(mail).assert_not_called()
+        self.assertEqual(mail.state, 'cancel')
+        assert_refused(self, self.api('PATCH', f'{ROUTE}/{schedule.id}', self.payload), 422, 'invalid', 'recipientIds')
+        with self.assertRaises(ApiError), self.env.cr.savepoint():
+            schedule.write({'active': True})
+        self.assertFalse(schedule.active)
+
+    def test_unchanged_pause_keeps_archived_recipients_but_never_reactivates_them(self):
+        schedule = self.schedule()
+        self.reader.active = False
+        paused = self.api('PATCH', f'{ROUTE}/{schedule.id}', {**self.payload, 'active': False})
+        self.assertEqual(paused.status_code, 200, paused.text)
+        self.assertEqual(paused.json()['recipients'], [{'id': self.reader.id, 'name': self.reader.name}])
+        assert_refused(self, self.api('PATCH', f'{ROUTE}/{schedule.id}', self.payload), 422, 'invalid', 'recipientIds')
+        with self.assertRaises(ApiError), self.env.cr.savepoint():
+            schedule.write({'active': True})
+        self.assertFalse(schedule.active)
+
+    def test_unchanged_pause_keeps_archived_queue_but_edits_and_activation_stay_strict(self):
+        schedule = self.schedule()
+        self.queue.active = False
+        assert_refused(self, self.api('PATCH', f'{ROUTE}/{schedule.id}', {**self.payload, 'name': 'Changed', 'active': False}), 422, 'invalid', 'queueId')
+        paused = self.api('PATCH', f'{ROUTE}/{schedule.id}', {**self.payload, 'active': False})
+        self.assertEqual(paused.status_code, 200, paused.text)
+        self.assertEqual(paused.json()['queue']['id'], self.queue.id)
+        assert_refused(self, self.api('PATCH', f'{ROUTE}/{schedule.id}', self.payload), 422, 'invalid', 'queueId')
+        with self.assertRaises(ApiError), self.env.cr.savepoint():
+            schedule.write({'active': True})
+        self.assertFalse(schedule.active)

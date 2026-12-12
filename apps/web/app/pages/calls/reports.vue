@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/vue-query'
 import { TelephonyQueueReportSchema } from '@liwan/contracts'
 import type { KpiTile } from '@liwan/ui/app/utils/kpiTile'
 import { formatDate } from '@liwan/ui/app/utils/formatDate'
-import { reportCsv, reportFilters } from '@/components/telephony/queueReport'
+import { reportCompanyContext, reportCsv, reportFilters } from '@/components/telephony/queueReport'
 import TelephonyQueueReportTable from '@/components/telephony/TelephonyQueueReportTable.vue'
 import TelephonyReportSchedulesCard from '@/components/telephony/TelephonyReportSchedulesCard.vue'
 import { TELEPHONY_QUEUES_FEATURE, useTelephonyQueuesQuery } from '@/composables/telephony/queuePresentation'
@@ -18,14 +18,18 @@ const router = useRouter()
 const hydrated = useHydrated()
 const today = formatDate(new Date(), me.value?.tz || 'Asia/Riyadh').slice(1, -1).split('/').reverse().join('-')
 const allowed = computed(() => canUse(me.value, 'telephony.supervise') && hasFeature(me.value, TELEPHONY_QUEUES_FEATURE))
+const companyContext = computed(() => reportCompanyContext(route.query.companyId, me.value?.company.id))
+const intendedCompany = computed(() => me.value?.companies.find(company => String(company.id) === route.query.companyId)?.name ?? String(route.query.companyId ?? ''))
+const companyBlocked = computed(() => companyContext.value === 'invalid' || companyContext.value === 'mismatch')
+const canRead = computed(() => allowed.value && !companyBlocked.value)
 const filters = computed(() => reportFilters(route.query, today))
 const report = useQuery({
   queryKey: ['telephony', 'queue-report', filters],
-  enabled: allowed,
+  enabled: canRead,
   queryFn: ({ signal }) => $api('/api/v1/telephony/queue-report', { query: filters.value, schema: TelephonyQueueReportSchema, signal }),
 })
-const queues = useTelephonyQueuesQuery(allowed)
-const data = computed(() => report.data.value)
+const queues = useTelephonyQueuesQuery(canRead)
+const data = computed(() => canRead.value ? report.data.value : undefined)
 const queueItems = computed(() => [{ value: 'all', label: t('telephony.calls.allQueues') }, ...(queues.data.value?.items ?? []).map(queue => ({ value: String(queue.id), label: queue.name }))])
 const queueRows = computed(() => data.value?.byQueue.map(row => ({ ...row, key: String(row.queue.id), name: row.queue.name })) ?? [])
 const agentRows = computed(() => data.value?.byAgent.map(row => ({ ...row, key: String(row.agent?.id ?? 0), name: row.agent?.name ?? t('telephony.reports.unassigned') })) ?? [])
@@ -41,23 +45,24 @@ const tiles = computed(() => {
   }))
 })
 function update(patch: Record<string, string | undefined>) {
-  if (hydrated.value) void router.replace({ query: { ...route.query, ...patch } })
+  if (hydrated.value && canRead.value) void router.replace({ query: { ...route.query, ...patch } })
 }
 function setAgent(value: number | number[] | null) {
   update({ user_id: typeof value === 'number' ? String(value) : undefined })
 }
 function exportCsv() {
-  if (!hydrated.value || !data.value || report.isFetching.value || report.isError.value) return
+  if (!canRead.value || !hydrated.value || !data.value || report.isFetching.value || report.isError.value) return
   saveBlob(new Blob([reportCsv(data.value, t)], { type: 'text/csv;charset=utf-8' }), `queue-report-${filters.value.from}-${filters.value.to}.csv`)
 }
 </script>
 
 <template>
   <SharedListPage :title="t('telephony.reports.title')" :description="t('telephony.reports.description')" kpi-toggle>
-    <template v-if="allowed && data" #actions>
+    <template v-if="canRead && data" #actions>
       <UButton icon="i-lucide-download" color="neutral" variant="outline" :disabled="!hydrated || report.isFetching.value || report.isError.value" :label="t('telephony.reports.export')" @click="exportCsv" />
     </template>
-    <SharedForbiddenState v-if="!allowed" :description="t('telephony.reports.forbidden')" />
+    <SharedEmptyState v-if="companyBlocked" bordered icon="i-lucide-building-2" :title="t('telephony.reports.companyContextTitle')" :description="companyContext === 'invalid' ? t('telephony.reports.companyInvalid') : t('telephony.reports.companyMismatch', { company: intendedCompany })" />
+    <SharedForbiddenState v-else-if="!allowed" :description="t('telephony.reports.forbidden')" />
     <div v-else class="liwan-page-stack">
       <TelephonyReportSchedulesCard />
       <SharedListCard>

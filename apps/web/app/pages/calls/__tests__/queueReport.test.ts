@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { reportCsv, reportFilters } from '../../../components/telephony/queueReport'
+import { reportCompanyContext, reportCsv, reportFilters } from '../../../components/telephony/queueReport'
 import { canReachPath } from '../../../utils/accessPolicy'
 
 const metrics = { total: 2, answered: 1, abandoned: 1, other: 0, waitSeconds: 10, waitCount: 2, averageWaitSeconds: 5, talkSeconds: 40, talkCount: 1, averageTalkSeconds: 40, recordingsAvailable: null }
@@ -30,5 +30,23 @@ describe('queue report page authorization', () => {
     expect(canReachPath(identity(['telephony.use']), '/calls/reports')).toBe(false)
     expect(canReachPath(identity(['telephony.use', 'telephony.supervise']), '/calls/reports')).toBe(true)
     expect(canReachPath(identity(['telephony.use', 'telephony.supervise'], ['telephony.enabled']), '/calls/reports')).toBe(false)
+  })
+})
+
+
+describe('protected report company context', () => {
+  it('preserves explicit company values exactly and leaves ordinary links unchanged', () => {
+    expect(reportFilters({ companyId: '12' }, '2026-12-12').companyId).toBe('12')
+    expect(reportFilters({ companyId: ['12', '12'] }, '2026-12-12').companyId).toEqual(['12', '12'])
+    expect(reportFilters({}, '2026-12-12')).not.toHaveProperty('companyId')
+  })
+  it('matches only one positive decimal company id against the active company', () => {
+    expect(reportCompanyContext(undefined, 1)).toBe('none')
+    expect(reportCompanyContext('1', 1)).toBe('match')
+    expect(reportCompanyContext('2', 1)).toBe('mismatch')
+    expect(reportCompanyContext('1', undefined)).toBe('mismatch')
+    for (const value of ['', null, '0', '-1', '1.0', '1e0', ' 1', '01', 'x', ['1'], ['1', '1'], '9007199254740992']) {
+      expect(reportCompanyContext(value, 1)).toBe('invalid')
+    }
   })
 })

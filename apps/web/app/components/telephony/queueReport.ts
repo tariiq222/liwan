@@ -8,7 +8,14 @@ export function reportFilters(query: Record<string, unknown>, today: string) {
     return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined
   }
   const timeZone = text(query.timeZone)
-  return { ...(timeZone !== undefined ? { timeZone } : {}), from: text(query.from) ?? `${today.slice(0, 7)}-01`, to: text(query.to) ?? today, queueId: id(query.queueId), user_id: id(query.user_id) }
+  return { ...(query.companyId !== undefined ? { companyId: query.companyId } : {}), ...(timeZone !== undefined ? { timeZone } : {}), from: text(query.from) ?? `${today.slice(0, 7)}-01`, to: text(query.to) ?? today, queueId: id(query.queueId), user_id: id(query.user_id) }
+}
+
+/** A protected link names exactly one company; never reinterpret or switch that context implicitly. */
+export function reportCompanyContext(value: unknown, activeCompanyId: number | undefined): 'none' | 'match' | 'mismatch' | 'invalid' {
+  if (value === undefined) return 'none'
+  if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) return 'invalid'
+  return Number(value) === activeCompanyId ? 'match' : 'mismatch'
 }
 
 const METRICS = ['total', 'answered', 'abandoned', 'other', 'waitSeconds', 'waitCount', 'averageWaitSeconds', 'talkSeconds', 'talkCount', 'averageTalkSeconds', 'recordingsAvailable'] as const satisfies readonly (keyof TelephonyQueueMetrics)[]

@@ -416,7 +416,10 @@
       "talkCount": "Calls measured for talk",
       "averageTalkSeconds": "Average talk (seconds)",
       "recordingsAvailable": "Available recordings",
-      "timezone": "Report time zone"
+      "timezone": "Report time zone",
+      "companyContextTitle": "Select the intended company",
+      "companyMismatch": "This report was sent for {company}. Select it using the company switcher, then reopen this link.",
+      "companyInvalid": "This report link has an invalid company reference. Select the company it was sent for using the company switcher, then reopen the original link from the message."
     },
     "recordingState": {
       "none": "Unavailable",

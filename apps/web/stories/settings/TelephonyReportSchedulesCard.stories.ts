@@ -5,7 +5,7 @@ import { reportSchedule, reportScheduleHandlers } from './reportScheduleHandlers
 
 const meta = {
   title: 'Telephony/ReportSchedules', component: TelephonyReportSchedulesCard,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/calls/reports.vue:62', 'قائمة جداول المشرف داخل تقارير الاتصالات، وصفوف جوال وروابط التعديل.') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/calls/reports.vue:67', 'قائمة جداول المشرف داخل تقارير الاتصالات، وصفوف جوال وروابط التعديل.') },
 } satisfies Meta<typeof TelephonyReportSchedulesCard>
 export default meta
 type Story = StoryObj<typeof meta>
