@@ -271,3 +271,8 @@ msgstr "استخدم رفع التسجيلات لإضافة تسجيل."
 #: code:addons/liwan_telephony/controllers/telephony_ivr.py:0
 msgid "The recording was not found."
 msgstr "لم يُعثر على التسجيل."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_ivr.py:0
+msgid "The telephony package is not configured for this company."
+msgstr "حزمة الاتصالات غير مهيّأة لهذه الشركة."
