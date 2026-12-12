@@ -15,6 +15,7 @@ import secrets
 import threading
 import time
 import weakref
+from dataclasses import fields
 from typing import TYPE_CHECKING, Literal, TypeVar
 
 from fastapi import FastAPI, HTTPException, Request
@@ -22,11 +23,11 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError, model_validator
 
 from pbx_agent.callcenter import agent_name
-from pbx_agent.cell_db import CellStoreError, LineRouteRow, QueueMemberRow, QueueRow
+from pbx_agent.cell_db import CellStoreError, LineRouteRow, QueueMemberRow, QueueRevisionConflict, QueueRow
 from pbx_agent.destinations import E164_PATTERN, EXTENSION_NUMBER, TARGET_PATTERNS
 from pbx_agent.esl import EslError
 from pbx_agent.hours import BusinessHoursRequest
-from pbx_agent.ivr import MAX_IVR_BODY_BYTES, IvrRequest, IvrRevisionConflict, IvrTenantPurged, PromptMedia
+from pbx_agent.ivr import MAX_IVR_BODY_BYTES, IvrPrompt, IvrPromptRef, IvrRequest, IvrRevisionConflict, IvrTenantPurged, PromptMedia
 from pbx_agent.object_storage import ObjectStorageError, RecordingObjectStore, S3RecordingStore
 from pbx_agent.recordings import (
     delete_tenant_recording,
@@ -229,9 +230,20 @@ class QueueSyncRequest(BaseModel):
     no_answer: QueueNoAnswer
     members: list[QueueMemberItem]
     active: StrictBool
+    callback_revision: StrictInt = Field(default=0, ge=0)
+    callback_expires_at: StrictInt = Field(default=0, ge=0)
+    callback_enabled: StrictBool = False
+    callback_delay_seconds: StrictInt = Field(default=30, ge=15, le=300)
+    callback_prompt: IvrPrompt | None = None
 
     @model_validator(mode="after")
     def _members_are_unique(self) -> QueueSyncRequest:
+        if self.callback_enabled and (self.callback_revision <= 0 or self.callback_expires_at <= 0
+                                      or self.company_id is None or self.callback_prompt is None
+                                      or self.callback_delay_seconds >= self.max_wait_seconds):
+            raise ValueError("callback requires company, prompt and delay below maximum wait")
+        if not self.callback_enabled and self.callback_prompt is not None:
+            raise ValueError("disabled callback has no prompt")
         if len({member.extension for member in self.members}) != len(self.members):
             raise ValueError("an extension is listed twice")
         return self
@@ -862,6 +874,8 @@ def register_odoo_routes(
         now = clock()
         raw_body, tenant = await _verify_reverse(request, settings, now=now, queue=queue)
         body = _parse_body(raw_body, QueueSyncRequest, tenant)
+        if body.callback_enabled and not now < body.callback_expires_at <= now + 300:
+            raise HTTPException(status_code=422, detail="invalid_callback_lease")
         parsed_id = _require_record_id(queue_id)
         members = sorted(body.members, key=lambda item: (item.position, item.extension))
         row = QueueRow(
@@ -882,12 +896,37 @@ def register_odoo_routes(
             no_answer_target=body.no_answer.target,
             active=body.active,
             members=tuple(QueueMemberRow(extension=item.extension, position=item.position) for item in members),
+            callback_revision=body.callback_revision,
+            callback_expires_at=body.callback_expires_at,
+            callback_enabled=body.callback_enabled,
+            callback_delay_seconds=body.callback_delay_seconds,
+            callback_prompt=None if body.callback_prompt is None else IvrPromptRef(
+                id=body.callback_prompt.id, filename=body.callback_prompt.filename, duration_ms=body.callback_prompt.duration_ms),
         )
         try:
-            await run_in_threadpool(store.upsert_queue, row)
+            def publish_queue():
+                media = PromptMedia(settings.callback_media_dir)
+                with media.lock(tenant.tenant_id):
+                    if queue.is_tenant_purged(tenant.tenant_id):
+                        raise IvrTenantPurged("tenant was purged")
+                    previous = store.get_queue(tenant.tenant_id, queue_id=parsed_id)
+                    if body.callback_prompt is not None:
+                        media.stage_tenant(tenant.tenant_id, prompts=(body.callback_prompt,))
+                    store.upsert_queue(row)
+                    # Lease renewals change no native queue setting, member, agent status or waiting priority.
+                    return previous is None or any(getattr(previous, item.name) != getattr(row, item.name)
+                                                   for item in fields(QueueRow) if not item.name.startswith("callback_"))
+            native_changed = await run_in_threadpool(publish_queue)
+        except QueueRevisionConflict as error:
+            raise HTTPException(status_code=409, detail="stale_or_conflicting_queue") from error
+        except IvrTenantPurged as error:
+            raise HTTPException(status_code=410) from error
+        except (OSError, ValueError) as error:
+            raise HTTPException(status_code=422) from error
         except CellStoreError as error:
             raise HTTPException(status_code=502) from error
-        await run_in_threadpool(callcenter.sync_tenant, tenant, reload_ids=(parsed_id,))
+        if native_changed:
+            await run_in_threadpool(callcenter.sync_tenant, tenant, reload_ids=(parsed_id,))
         return {"synced": True, "queue_id": parsed_id}
 
     @app.delete("/queues/{queue_id}")

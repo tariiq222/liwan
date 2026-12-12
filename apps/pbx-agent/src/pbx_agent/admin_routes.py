@@ -19,8 +19,8 @@ from fastapi.concurrency import run_in_threadpool
 
 from pbx_agent.cell_db import CellStoreError
 from pbx_agent.esl import EslError
-from pbx_agent.recordings import purge_tenant_recordings, stop_recordings
 from pbx_agent.ivr import PromptMedia
+from pbx_agent.recordings import purge_tenant_recordings, stop_recordings
 from pbx_agent.tenants import DATABASE_NAME, TENANT_ID
 
 if TYPE_CHECKING:
@@ -90,6 +90,7 @@ def register_admin_routes(
     queue: EventQueue,
     callcenter: CallCenter,
     ingest: EslIngest | None = None,
+    callbacks=None,
 ) -> None:
     """Mount private control-plane tenant lifecycle routes on ``app``."""
 
@@ -151,7 +152,9 @@ def register_admin_routes(
         try:
             recordings_deleted = await run_in_threadpool(purge_tenant_recordings, settings.recordings_dir, effective_tid)
             await run_in_threadpool(PromptMedia(settings.ivr_media_dir).purge, effective_tid)
-        except (OSError, ValueError) as error:
+            if callbacks is not None:
+                await run_in_threadpool(callbacks.purge_tenant, effective_tid)
+        except (EslError, OSError, ValueError) as error:
             raise HTTPException(status_code=502) from error
 
         try:

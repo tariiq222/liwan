@@ -301,6 +301,17 @@
       "incomplete": "Complete the call destination before saving"
     },
     "queue": {
+      "callbackTitle": "Keep position and call back",
+      "callbackHint": "Optional per queue and off by default. Requires an active default outbound SIP line in this company. The system calls the original incoming number once when its turn arrives and an agent is available.",
+      "callbackEnabled": "Offer callers a callback",
+      "callbackConsentHint": "The recording must explain that pressing 1 requests a callback to the original incoming number while keeping their place. Callers who do not consent keep waiting. Hidden or ineligible numbers receive no offer.",
+      "callbackUnavailable": "Callbacks require the IVR feature. A saved option can still be switched off after the feature is withdrawn.",
+      "callbackDelaySeconds": "Offer after (seconds)",
+      "callbackDelayHint": "15 to 300 seconds, before the maximum wait ends.",
+      "callbackDelayInvalid": "Choose 15 to 300 seconds, less than the maximum wait.",
+      "callbackPrompt": "Callback consent recording",
+      "callbackPromptRequired": "Choose the caller consent recording",
+      "callbackManagePrompts": "Manage audio recordings",
       "add": "Add queue",
       "addTitle": "Add a queue",
       "addHint": "Callers wait in the queue until one of its members answers.",

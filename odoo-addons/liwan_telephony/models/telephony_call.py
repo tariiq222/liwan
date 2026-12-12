@@ -35,7 +35,7 @@ ORDERED_LADDERS = {'state': STATE_PROGRESS, 'recording_state': RECORDING_PROGRES
 # The one value of ``call.recording`` the agent sends: the recording file exists once the call's legs ended.
 RECORDING_READY = 'ready'
 # How the agent says a caller's time in a queue ended (``call.queue_outcome``).
-QUEUE_OUTCOMES = ('answered', 'abandoned', 'timeout', 'overflow')
+QUEUE_OUTCOMES = ('answered', 'abandoned', 'timeout', 'overflow', 'callback_requested')
 # E.164: a plus, a country code that does not start with zero, and at most fifteen digits in all.
 E164 = re.compile(r'^\+[1-9][0-9]{6,14}$')
 # The call key the agent accepts, and the only one its recording delete route deletes: one letter or digit, then up
@@ -95,6 +95,8 @@ class LiwanTelephonyCall(models.Model):
     wait_seconds = fields.Integer(readonly=True)
     # Decided once, at the call's terminal event: the caller left the queue after the tenant's abandoned threshold.
     abandoned = fields.Boolean(readonly=True)
+    # A confirmed reservation is final even if its event arrives after the original hangup/CDR.
+    queue_outcome = fields.Selection([(value, value.replace('_', ' ').title()) for value in QUEUE_OUTCOMES], readonly=True)
     duration_seconds = fields.Integer(compute='_compute_duration_seconds')
     company_id = fields.Many2one(
         'res.company', required=True, default=lambda self: self.env.company, index=True,
@@ -180,6 +182,8 @@ class LiwanTelephonyCall(models.Model):
             wait = call.get('wait_seconds')
             if wait is not None:
                 values['wait_seconds'] = wait
+            if call.get('queue_outcome'):
+                values['queue_outcome'] = call['queue_outcome']
             if call['state'] in TERMINAL_STATES:
                 values['abandoned'] = self._liwan_abandoned(call.get('queue_outcome'), wait)
         return values
@@ -227,8 +231,14 @@ class LiwanTelephonyCall(models.Model):
         """
         if self.anonymised_at:
             values.pop('remote_number', None)
-        if self.state in TERMINAL_STATES:
+        if self.queue_outcome == 'callback_requested':
+            values.pop('queue_outcome', None)
             values.pop('abandoned', None)
+        elif values.get('queue_outcome') == 'callback_requested':
+            values['abandoned'] = False
+        elif self.state in TERMINAL_STATES:
+            values.pop('abandoned', None)
+            values.pop('queue_outcome', None)
         for name, ladder in ORDERED_LADDERS.items():
             if name in values and not moves_forward(self[name], values[name], ladder):
                 del values[name]

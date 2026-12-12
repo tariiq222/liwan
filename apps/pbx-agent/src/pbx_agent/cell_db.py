@@ -16,13 +16,13 @@ import logging
 import re
 import threading
 import time
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import ValidationError
 
 from pbx_agent.hours import BusinessHoursRow
-from pbx_agent.ivr import IvrRevisionConflict, IvrRow
+from pbx_agent.ivr import IvrPromptRef, IvrRevisionConflict, IvrRow
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -151,8 +151,9 @@ SELECT_RECORDING_CONFIG_SQL = "SELECT tenant_id, policy, announce FROM fs_record
 UPSERT_QUEUE_SQL = (
     "INSERT INTO fs_queues ("
     "tenant_id, queue_id, name, number, strategy, max_wait_seconds, no_answer_retries, max_waiting_callers, "
-    "hold_music, position_announcement, position_announcement_seconds, recording, no_answer_type, no_answer_target, active, company_id"
-    ") VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+    "hold_music, position_announcement, position_announcement_seconds, recording, no_answer_type, no_answer_target, active, company_id, "
+    "callback_enabled, callback_delay_seconds, callback_prompt, callback_revision, callback_expires_at"
+    ") VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s) "
     "ON CONFLICT (tenant_id, queue_id) DO UPDATE SET "
     "name = EXCLUDED.name, number = EXCLUDED.number, strategy = EXCLUDED.strategy, "
     "max_wait_seconds = EXCLUDED.max_wait_seconds, no_answer_retries = EXCLUDED.no_answer_retries, "
@@ -160,11 +161,14 @@ UPSERT_QUEUE_SQL = (
     "position_announcement = EXCLUDED.position_announcement, "
     "position_announcement_seconds = EXCLUDED.position_announcement_seconds, recording = EXCLUDED.recording, "
     "no_answer_type = EXCLUDED.no_answer_type, no_answer_target = EXCLUDED.no_answer_target, active = EXCLUDED.active, "
-    "company_id = EXCLUDED.company_id"
+    "company_id = EXCLUDED.company_id, callback_enabled = EXCLUDED.callback_enabled, "
+    "callback_delay_seconds = EXCLUDED.callback_delay_seconds, callback_prompt = EXCLUDED.callback_prompt, "
+    "callback_revision = EXCLUDED.callback_revision, callback_expires_at = EXCLUDED.callback_expires_at"
 )
 SELECT_QUEUES_SQL = (
     "SELECT tenant_id, queue_id, name, number, strategy, max_wait_seconds, no_answer_retries, max_waiting_callers, "
-    "hold_music, position_announcement, position_announcement_seconds, recording, no_answer_type, no_answer_target, active, company_id "
+    "hold_music, position_announcement, position_announcement_seconds, recording, no_answer_type, no_answer_target, active, company_id, "
+    "callback_enabled, callback_delay_seconds, callback_prompt, callback_revision, callback_expires_at "
     "FROM fs_queues WHERE tenant_id = %s ORDER BY queue_id"
 )
 DELETE_QUEUE_SQL = "DELETE FROM fs_queues WHERE tenant_id = %s AND queue_id = %s"
@@ -226,6 +230,17 @@ HOURS_SCHEMA_UPGRADE = (
     "ALTER TABLE fs_lines ADD COLUMN IF NOT EXISTS gateway_token UUID NOT NULL DEFAULT gen_random_uuid()",
     "ALTER TABLE fs_extensions ADD COLUMN IF NOT EXISTS company_id INTEGER CHECK (company_id > 0)",
     "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS company_id INTEGER CHECK (company_id > 0)",
+    "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS callback_enabled BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS callback_delay_seconds INTEGER NOT NULL DEFAULT 30 "
+    "CHECK (callback_delay_seconds BETWEEN 15 AND 300)",
+    "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS callback_prompt JSONB",
+    "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS callback_revision BIGINT NOT NULL DEFAULT 0 CHECK (callback_revision >= 0)",
+    "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS callback_expires_at BIGINT NOT NULL DEFAULT 0 CHECK (callback_expires_at >= 0)",
+    "CREATE TABLE IF NOT EXISTS fs_queue_tombstones ("
+    "tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE, "
+    "queue_id INTEGER NOT NULL, PRIMARY KEY (tenant_id, queue_id))",
+    "CREATE INDEX IF NOT EXISTS idx_fs_lines_caller_id ON fs_lines (caller_id)",
+    "CREATE INDEX IF NOT EXISTS idx_fs_routes_did ON fs_inbound_routes (did)",
     "ALTER TABLE fs_inbound_routes ADD COLUMN IF NOT EXISTS follow_business_hours BOOLEAN NOT NULL DEFAULT FALSE",
     "CREATE TABLE IF NOT EXISTS fs_business_hours ("
     "tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE, "
@@ -256,6 +271,10 @@ SELECT_OLD_ROUTE_COLUMN_SQL = (
 
 class CellStoreError(RuntimeError):
     """A failed ``cell-db`` operation. Never includes the DSN, credentials or database error text."""
+
+
+class QueueRevisionConflict(ValueError):
+    """A stale, conflicting or deleted queue projection cannot replace current policy."""
 
 
 class CellSchemaError(RuntimeError):
@@ -366,6 +385,11 @@ class QueueRow:
     active: bool
     members: tuple[QueueMemberRow, ...] = ()
     company_id: int | None = None
+    callback_enabled: bool = False
+    callback_delay_seconds: int = 30
+    callback_prompt: IvrPromptRef | None = None
+    callback_revision: int = 0
+    callback_expires_at: int = 0
 
 
 @dataclass(frozen=True)
@@ -558,6 +582,10 @@ class CellStore(Protocol):
     def find_tenant_id_by_database(self, database: str) -> str | None: ...
 
     def list_tenant_line_ids(self, tenant_id: str) -> tuple[int, ...]: ...
+
+    def is_owned_phone(self, candidates: tuple[str, ...]) -> bool: ...
+
+    def get_callback_policy(self, tenant_id: str, *, queue_id: int, line_id: int): ...
 
     def purge_tenant(self, tenant_id: str) -> TenantPurgeResult: ...
 
@@ -1261,6 +1289,22 @@ class PostgresCellStore:
         """Write a queue and replace its whole member list in one transaction."""
 
         def write(conn: Any) -> None:
+            conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s), %s)", (queue.tenant_id, queue.queue_id))
+            if conn.execute("SELECT 1 FROM fs_queue_tombstones WHERE tenant_id = %s AND queue_id = %s",
+                            (queue.tenant_id, queue.queue_id)).fetchone() is not None:
+                raise QueueRevisionConflict("queue was deleted")
+            current = conn.execute(SELECT_QUEUES_SQL.replace("ORDER BY queue_id", "AND queue_id = %s"),
+                                   (queue.tenant_id, queue.queue_id)).fetchone()
+            if current is not None:
+                members = conn.execute(SELECT_QUEUE_MEMBERS_SQL, (queue.tenant_id,)).fetchall()
+                current = _queue_from_row(current, [QueueMemberRow(str(item[1]), int(item[2]))
+                                                    for item in members if int(item[0]) == queue.queue_id])
+                if queue.callback_revision < current.callback_revision:
+                    raise QueueRevisionConflict("stale queue revision")
+                if queue.callback_revision == current.callback_revision and queue.callback_revision > 0:
+                    if queue != current:
+                        raise QueueRevisionConflict("queue revision content differs")
+                    return
             conn.execute(
                 UPSERT_QUEUE_SQL,
                 (
@@ -1280,6 +1324,11 @@ class PostgresCellStore:
                     queue.no_answer_target,
                     queue.active,
                     queue.company_id,
+                    queue.callback_enabled,
+                    queue.callback_delay_seconds,
+                    None if queue.callback_prompt is None else queue.callback_prompt.model_dump_json(),
+                    queue.callback_revision,
+                    queue.callback_expires_at,
                 ),
             )
             conn.execute(DELETE_QUEUE_MEMBERS_SQL, (queue.tenant_id, queue.queue_id))
@@ -1292,6 +1341,9 @@ class PostgresCellStore:
 
     def delete_queue(self, tenant_id: str, *, queue_id: int) -> None:
         def write(conn: Any) -> None:
+            conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s), %s)", (tenant_id, queue_id))
+            conn.execute("INSERT INTO fs_queue_tombstones (tenant_id,queue_id) VALUES (%s,%s) ON CONFLICT DO NOTHING",
+                         (tenant_id, queue_id))
             conn.execute(DELETE_QUEUE_MEMBERS_SQL, (tenant_id, queue_id))
             conn.execute(DELETE_QUEUE_SQL, (tenant_id, queue_id))
 
@@ -1411,6 +1463,35 @@ class PostgresCellStore:
         )
         return None if row is None else str(row[0])
 
+    def get_callback_policy(self, tenant_id: str, *, queue_id: int, line_id: int):
+        """One strict PostgreSQL statement/snapshot, without ordinary routing's offline cache fallback."""
+        statement = (
+            "SELECT row_to_json(q), row_to_json(i), row_to_json(o), "
+            "COALESCE((SELECT json_agg(json_build_object('extension',m.extension,'position',m.position) "
+            "ORDER BY m.position,m.extension) FROM fs_queue_members m WHERE m.tenant_id=q.tenant_id AND m.queue_id=q.queue_id),'[]') "
+            "FROM fs_queues q JOIN fs_lines i ON i.tenant_id=q.tenant_id AND i.line_id=%s "
+            "JOIN LATERAL (SELECT * FROM fs_lines l WHERE l.tenant_id=q.tenant_id "
+            "AND l.active=TRUE AND l.is_default_outbound=TRUE ORDER BY l.line_id LIMIT 1) o ON TRUE "
+            "WHERE q.tenant_id=%s AND q.queue_id=%s"
+        )
+        row = self._run(lambda conn: conn.execute(statement, (line_id, tenant_id, queue_id)).fetchone(), write=False)
+        if row is None:
+            return None
+        config = dict(row[0])
+        config["callback_prompt"] = None if config["callback_prompt"] is None else IvrPromptRef.model_validate(config["callback_prompt"])
+        config["members"] = tuple(QueueMemberRow(**member) for member in row[3])
+        line_fields = {item.name for item in fields(LineRow)}
+        return (QueueRow(**config), LineRow(**{key: value for key, value in row[1].items() if key in line_fields}),
+                LineRow(**{key: value for key, value in row[2].items() if key in line_fields}))
+
+    def is_owned_phone(self, candidates: tuple[str, ...]) -> bool:
+        """Indexed boolean self-routing guard; never returns another tenant's line data or uses a stale cache."""
+        row = self._run(lambda conn: conn.execute(
+            "SELECT EXISTS(SELECT 1 FROM fs_inbound_routes WHERE did = ANY(%s) "
+            "UNION ALL SELECT 1 FROM fs_lines WHERE caller_id = ANY(%s))",
+            (list(candidates), list(candidates))).fetchone(), write=False)
+        return bool(row[0])
+
     def list_tenant_line_ids(self, tenant_id: str) -> tuple[int, ...]:
         """List all ``line_id`` values of ``tenant_id`` strictly from ``cell-db`` (fail closed on DB errors)."""
         rows = self._run(
@@ -1428,6 +1509,7 @@ class PostgresCellStore:
             deleted = 0
             for sql in (
                 "DELETE FROM fs_ivr WHERE tenant_id = %s",
+                "DELETE FROM fs_queue_tombstones WHERE tenant_id = %s",
                 DELETE_TENANT_INBOUND_ROUTES_SQL,
                 DELETE_TENANT_LINES_SQL,
                 DELETE_TENANT_SESSIONS_SQL,
@@ -1527,6 +1609,11 @@ def _queue_from_row(row: Any, members: Sequence[QueueMemberRow]) -> QueueRow:
         active=bool(row[14]),
         members=tuple(members),
         company_id=None if row[15] is None else int(row[15]),
+        callback_enabled=bool(row[16]),
+        callback_delay_seconds=int(row[17]),
+        callback_prompt=None if row[18] is None else IvrPromptRef.model_validate(row[18]),
+        callback_revision=int(row[19]),
+        callback_expires_at=int(row[20]),
     )
 
 

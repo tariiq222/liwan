@@ -27,6 +27,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
 from pbx_agent.admin_routes import register_admin_routes
+from pbx_agent.callbacks import Callbacks
 from pbx_agent.callcenter import TICK_SECONDS as CALLCENTER_TICK_SECONDS
 from pbx_agent.callcenter import CallCenter
 from pbx_agent.cell_db import CellStore, CellStoreError, PostgresCellStore
@@ -116,11 +117,13 @@ def create_app(
     reaper_liveness = Liveness(stale_after=REAP_STALE_SECONDS)
     upload_liveness = Liveness(stale_after=UPLOAD_STALE_SECONDS)
 
-    callcenter = CallCenter(settings, store, esl, queue, clock=clock)
+    callbacks = Callbacks(settings, store, esl, queue, clock=clock)
+    callcenter = CallCenter(settings, store, esl, queue, clock=clock, is_callback_member=callbacks.is_virtual)
 
     stop_event = threading.Event()
 
     def on_event(event: dict[str, str]) -> None:
+        callbacks.handle_event(event)
         if event.get("Event-Name") in ("CUSTOM", "CHANNEL_BRIDGE"):
             callcenter.handle_event(event)
             if event.get("Event-Name") == "CHANNEL_BRIDGE" and event.get("variable_liwan_auto_answered") == "true":
@@ -202,7 +205,7 @@ def create_app(
             ),
             threading.Thread(
                 target=_callcenter_loop,
-                args=(callcenter, stop_event),
+                args=(callcenter, stop_event, callbacks),
                 name="callcenter",
                 daemon=True,
             ),
@@ -223,6 +226,7 @@ def create_app(
                 worker.join(timeout=WORKER_JOIN_SECONDS)
             sessions.close()
             store.close()
+            callbacks.ledger.close()
             queue.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -247,8 +251,9 @@ def create_app(
         is_tenant_purged=queue.is_tenant_purged,
         waiting_count=callcenter.waiting_count,
         sound_available=esl.sound_available,
+        callbacks=callbacks,
     )
-    register_admin_routes(app, settings, sessions, store, esl=esl, queue=queue, callcenter=callcenter, ingest=stream)
+    register_admin_routes(app, settings, sessions, store, esl=esl, queue=queue, callcenter=callcenter, ingest=stream, callbacks=callbacks)
 
     @app.get("/health")
     async def health() -> dict:
@@ -384,10 +389,12 @@ def _upload_loop(uploader: RecordingUploader, stop: threading.Event, liveness: L
         stop.wait(UPLOAD_TICK_SECONDS)
 
 
-def _callcenter_loop(callcenter: CallCenter, stop: threading.Event) -> None:
+def _callcenter_loop(callcenter: CallCenter, stop: threading.Event, callbacks=None) -> None:
     while not stop.wait(CALLCENTER_TICK_SECONDS):
         try:
             callcenter.tick()
+            if callbacks is not None:
+                callbacks.tick()
         except Exception as exc:  # noqa: BLE001 — one bad pass must not end the worker
             log.warning("queue engine pass skipped: %s", type(exc).__name__)
 

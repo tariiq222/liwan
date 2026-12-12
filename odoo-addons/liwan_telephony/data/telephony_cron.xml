@@ -29,4 +29,14 @@
         <field name="interval_type">hours</field>
         <field name="active" eval="True"/>
     </record>
+    <record id="ir_cron_liwan_telephony_callback_sync" model="ir.cron">
+        <field name="name">Telephony: retry callback policy delivery</field>
+        <field name="model_id" ref="model_liwan_telephony_queue"/>
+        <field name="state">code</field>
+        <field name="code">model._liwan_sync_callbacks()</field>
+        <field name="user_id" ref="base.user_root"/>
+        <field name="interval_number">1</field>
+        <field name="interval_type">minutes</field>
+        <field name="active" eval="True"/>
+    </record>
 </odoo>

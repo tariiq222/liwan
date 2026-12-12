@@ -39,7 +39,7 @@ RECORDING_READY = "ready"
 # The dialplan destination of a caller a queue gave up on is this prefix and the queue id: nobody dialed it.
 NO_ANSWER_PREFIX = "liwan_noanswer_"
 QUEUE_NAME = re.compile(r"q([1-9][0-9]{0,9})@(.+)")
-QUEUE_OUTCOMES = frozenset({"answered", "abandoned", "timeout", "overflow"})
+QUEUE_OUTCOMES = frozenset({"answered", "abandoned", "timeout", "overflow", "callback_requested"})
 
 
 def _is_outbound_numeric(destination: str) -> bool:
@@ -129,7 +129,7 @@ def esl_call_event(event: dict[str, Any], *, database: str, now: float) -> dict 
     auto_answered = variables.get("liwan_auto_answered") == "true"
     if event_name == "CHANNEL_BRIDGE" and auto_answered and _positive_int(variables.get("liwan_queue_id")) is None:
         state = "answered"
-    if variables.get("liwan_ivr_parent_uuid"):
+    if variables.get("liwan_ivr_parent_uuid") or variables.get("liwan_callback_internal") == "true":
         return None
     if event_name == "CHANNEL_ANSWER" and auto_answered:
         return None
@@ -198,7 +198,8 @@ def cdr_call_event(cdr: dict[str, Any], *, database: str, now: float) -> dict | 
     if not isinstance(variables, dict):
         return None
     uniqueid = _text(variables.get("uuid"))
-    if uniqueid is None or _is_agent_leg(variables) or variables.get("liwan_ivr_parent_uuid"):
+    if (uniqueid is None or _is_agent_leg(variables) or variables.get("liwan_ivr_parent_uuid")
+            or variables.get("liwan_callback_internal") == "true"):
         return None
     queued = _positive_int(variables.get("liwan_queue_id")) is not None
     linkedid = uniqueid if queued else _text(variables.get("call_uuid")) or uniqueid

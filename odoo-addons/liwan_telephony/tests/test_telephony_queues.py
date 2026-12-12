@@ -451,6 +451,8 @@ class TestTelephonyQueueAgentPush(LiwanTelephonyQueueCase):
                 'hold_music': 'default',
                 'position_announcement': False,
                 'position_announcement_seconds': 45,
+                'callback_enabled': False, 'callback_delay_seconds': 30, 'callback_prompt': None,
+                'callback_revision': int(self.queue.callback_revision), 'callback_expires_at': 0,
                 'recording': 'policy',
                 'no_answer': {'type': 'hangup', 'target': None},
                 'members': [{'extension': '1001', 'position': 1}, {'extension': '1002', 'position': 2}],

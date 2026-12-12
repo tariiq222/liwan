@@ -1,6 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo.addons.liwan_telephony.models.telephony_queue import (
     ANNOUNCEMENTS,
+    CALLBACK_DELAY_SECONDS_RANGE,
+    DEFAULT_CALLBACK_DELAY_SECONDS,
     DEFAULT_MAX_WAIT_SECONDS,
     DEFAULT_NO_ANSWER_RETRIES,
     DEFAULT_POSITION_ANNOUNCEMENT,
@@ -86,6 +88,8 @@ def dump_telephony_options():
             'positionAnnouncement': DEFAULT_POSITION_ANNOUNCEMENT,
             'positionAnnouncementSeconds': DEFAULT_POSITION_ANNOUNCEMENT_SECONDS,
             'recording': DEFAULT_QUEUE_RECORDING,
+            'callbackEnabled': False,
+            'callbackDelaySeconds': DEFAULT_CALLBACK_DELAY_SECONDS,
         },
         'ranges': {
             key: list(bounds) for key, bounds in {
@@ -96,6 +100,7 @@ def dump_telephony_options():
                 'abandonedThresholdSeconds': ABANDONED_THRESHOLD_SECONDS_RANGE,
                 'agentAutoUnavailableMissedCalls': MISSED_CALLS_RANGE,
                 'maxWaitSeconds': MAX_WAIT_SECONDS_RANGE,
+                'callbackDelaySeconds': CALLBACK_DELAY_SECONDS_RANGE,
                 'noAnswerRetries': NO_ANSWER_RETRIES_RANGE,
                 'maxWaitingCallers': MAX_WAITING_CALLERS_RANGE,
                 'positionAnnouncementSeconds': POSITION_ANNOUNCEMENT_SECONDS_RANGE,

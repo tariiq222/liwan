@@ -1559,6 +1559,22 @@
       "route": "/api/v1/telephony/prompts/{id}",
       "status": 200,
       "schema": "TelephonyPromptDeleteSchema"
+    },
+    {
+      "name": "telephony/queue-list",
+      "addon": "liwan_telephony",
+      "method": "GET",
+      "route": "/api/v1/telephony/queues",
+      "status": 200,
+      "schema": "TelephonyQueueListSchema"
+    },
+    {
+      "name": "telephony/queue-detail",
+      "addon": "liwan_telephony",
+      "method": "GET",
+      "route": "/api/v1/telephony/queues/{id}",
+      "status": 200,
+      "schema": "TelephonyQueueSchema"
     }
   ]
 }

@@ -34,9 +34,10 @@ from xml.sax.saxutils import escape as xml_escape
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 
+from pbx_agent.callbacks import origin_token
 from pbx_agent.callcenter import HOLD_MUSIC, NO_ANSWER_PREFIX, STRATEGIES, no_answer_destination, queue_name
-from pbx_agent.recordings import recording_gate, recording_target
 from pbx_agent.ivr import IVR_CHOICE, PromptMedia, continuation_token, verify_continuation
+from pbx_agent.recordings import recording_gate, recording_target
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -558,7 +559,7 @@ def _outbound_line_actions(
     return actions
 
 
-def _outbound_bridge_action(tenant: TenantConfig, line: LineRow, dest: str) -> str:
+def _outbound_bridge_action(tenant: TenantConfig, line: LineRow, dest: str, *, pcmu: bool = False) -> str:
     """Bridge ``dest`` through the tenant's own line."""
     dial_number = f"{line.outbound_format or ''}{dest}"
     if line.mode == "a":
@@ -567,7 +568,8 @@ def _outbound_bridge_action(tenant: TenantConfig, line: LineRow, dest: str) -> s
     else:
         device_user = line.auth_username or f"line_{line.line_id}"
         bridge_target = f"user/{_esc(device_user)}@{_esc(tenant.domain)}"
-    return f'        <action application="bridge" data="{bridge_target}"/>'
+    codec = "{absolute_codec_string=PCMU}" if pcmu else ""
+    return f'        <action application="bridge" data="{codec}{bridge_target}"/>'
 
 
 def _inbound_destination(
@@ -625,6 +627,14 @@ def _render_ivr_choice(tenant, params, *, settings, store, now, waiting_count, s
                                     _action("unset", "liwan_ivr_token"), _action("unset", "liwan_ivr_digit")])
 
 
+def _callback_caller_hidden(params: Mapping[str, str]) -> bool:
+    privacy = (params.get("variable_sip_h_Privacy") or "").lower().split(",")
+    name = (params.get("Caller-Caller-ID-Name") or "").strip().lower()
+    return ((params.get("Caller-Privacy-Hide-Number") or "").lower() in {"true", "yes", "1"}
+            or any(value.strip() in {"id", "user", "header"} for value in privacy)
+            or name in {"anonymous", "private", "restricted", "unavailable"})
+
+
 def _render_inbound(
     tenant: TenantConfig,
     line_id: int,
@@ -639,6 +649,8 @@ def _render_inbound(
     waiting_count: Callable[[str, int], int],
     sound_available: Callable[[str], bool],
     call_id: str = "",
+    caller_number: str = "",
+    caller_hidden: bool = False,
 ) -> str:
     """Choose hours, then IVR, only after the caller's line and DID have been authenticated."""
     line = store.get_line(tenant.tenant_id, line_id=line_id)
@@ -647,6 +659,11 @@ def _render_inbound(
     caller_answered = False
     kwargs = dict(context=context, settings=settings, store=store, waiting_count=waiting_count, sound_available=sound_available)
     if line is not None and line.company_id is not None:
+        if not caller_hidden:
+            callback_origin = origin_token(tenant, call_id=call_id, company_id=line.company_id, line_id=line_id,
+                                           caller=caller_number, now=now)
+            if callback_origin is not None:
+                prefix.append(_action("set", f"liwan_callback_origin={callback_origin}"))
         route = next((route for route in line.routes if route.did in _did_candidates(did)), None)
         if route is not None and route.follow_business_hours:
             hours = store.get_business_hours(tenant.tenant_id, company_id=line.company_id)
@@ -704,6 +721,8 @@ def _render_mode_b_inbound(
     waiting_count: Callable[[str, int], int],
     sound_available: Callable[[str], bool],
     call_id: str = "",
+    caller_number: str = "",
+    caller_hidden: bool = False,
 ) -> str:
     if not raw_line_id.isascii() or not raw_line_id.isdigit():
         return NOT_FOUND_XML
@@ -721,6 +740,7 @@ def _render_mode_b_inbound(
     return _render_inbound(
         tenant, mode_b_line_id, did, target_type, target, context=tenant.context, settings=settings, store=store,
         now=now, waiting_count=waiting_count, sound_available=sound_available, call_id=call_id,
+        caller_number=caller_number, caller_hidden=caller_hidden,
     )
 
 
@@ -773,6 +793,7 @@ def _render_tenant_dialplan(
             raw_mode_b,
             dest,
             call_id=params.get("Unique-ID") or params.get("variable_uuid") or "",
+            caller_number=params.get("Caller-Caller-ID-Number") or "", caller_hidden=_callback_caller_hidden(params),
             settings=settings,
             store=store,
             now=now,
@@ -899,6 +920,7 @@ def _render_public_dialplan(
         tenant, line_id, did, target_type, target_ext, context="public", settings=settings, store=store,
         now=now, waiting_count=waiting_count, sound_available=sound_available,
         call_id=params.get("Unique-ID") or params.get("variable_uuid") or "",
+        caller_number=params.get("Caller-Caller-ID-Number") or "", caller_hidden=_callback_caller_hidden(params),
     )
 
 
@@ -1224,12 +1246,21 @@ def render_xml_curl(
     is_tenant_purged: Callable[[str], bool] | None = None,
     waiting_count: Callable[[str, int], int] = lambda _tenant_id, _queue_id: 0,
     sound_available: Callable[[str], bool] = lambda _path: False,
+    callbacks=None,
 ) -> str:
     """Render one FreeSWITCH ``mod_xml_curl`` response document."""
     section = (params.get("section") or "").strip().lower()
     if section == "directory":
         return _render_directory(params, settings=settings, store=store, now=clock(), is_tenant_purged=is_tenant_purged)
     if section == "dialplan":
+        context = (params.get("Caller-Context") or params.get("Hunt-Context") or "").strip()
+        tenant = settings.tenants.by_context(context)
+        domain = (params.get("variable_domain_name") or params.get("domain") or "").strip().lower()
+        if (callbacks is not None and tenant is not None and domain == tenant.domain
+                and (is_tenant_purged is None or not is_tenant_purged(tenant.tenant_id))):
+            continuation = callbacks.render(tenant, params)
+            if continuation is not None:
+                return continuation
         return _render_dialplan(
             params,
             settings=settings,
@@ -1261,6 +1292,7 @@ def register_xml_curl_route(
     is_tenant_purged: Callable[[str], bool] | None = None,
     waiting_count: Callable[[str, int], int],
     sound_available: Callable[[str], bool],
+    callbacks=None,
 ) -> None:
     """Mount the internal ``POST /fs/xml-curl`` route on ``app``."""
 
@@ -1279,5 +1311,6 @@ def register_xml_curl_route(
             is_tenant_purged=is_tenant_purged,
             waiting_count=waiting_count,
             sound_available=sound_available,
+            callbacks=callbacks,
         )
         return Response(content=xml, media_type=XML_MEDIA_TYPE)

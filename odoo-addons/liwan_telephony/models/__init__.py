@@ -21,4 +21,5 @@ from . import (
     telephony_recording_access,
     telephony_settings,
     tenant_export,
+    tenant_profile,
 )

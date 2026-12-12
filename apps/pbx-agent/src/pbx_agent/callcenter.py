@@ -116,12 +116,14 @@ class CallCenter:
         queue: EventQueue,
         *,
         clock: Callable[[], float] = time.time,
+        is_callback_member: Callable[[str], bool] = lambda _channel: False,
     ) -> None:
         self._settings = settings
         self._store = store
         self._esl = esl
         self._queue = queue
         self._clock = clock
+        self._is_callback_member = is_callback_member
         # Serialises configuration commands. ``load mod_callcenter`` makes FreeSWITCH call back for
         # ``callcenter.conf``, so rendering XML must never take it.
         self._apply_lock = threading.Lock()
@@ -399,7 +401,8 @@ class CallCenter:
         with self._lock:
             self._waiting.get((tenant.tenant_id, queue_id), {}).pop(caller, None)
             self._missed.pop((tenant.tenant_id, extension), None)
-            self._unbridged[caller] = (tenant, queue_id)
+            if not self._is_callback_member(caller):
+                self._unbridged[caller] = (tenant, queue_id)
         try:
             self._esl.set_channel_var(caller, "liwan_queue_outcome", "answered")
             self._esl.set_channel_var(caller, "liwan_queue_left_epoch", str(int(self._clock())))

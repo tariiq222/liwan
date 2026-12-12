@@ -6,7 +6,7 @@ import { storyContext } from '../support/context'
 
 const meta = {
   title: 'Settings/TelephonyDestinationField', component: TelephonyDestinationField,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/telephony/TelephonyQueueForm.vue:316', 'وجهة المكالمة: النوع ثم الهدف.') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/telephony/TelephonyQueueForm.vue:354', 'وجهة المكالمة: النوع ثم الهدف.') },
   args: {
     modelValue: destinationDraft(null, 'hangup'),
     name: 'destination',

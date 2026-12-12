@@ -276,3 +276,23 @@ msgstr "لم يُعثر على التسجيل."
 #: code:addons/liwan_telephony/models/telephony_ivr.py:0
 msgid "The telephony package is not configured for this company."
 msgstr "حزمة الاتصالات غير مهيّأة لهذه الشركة."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_queue.py:0
+msgid "Callback requires an active default outbound SIP line in this company."
+msgstr "تحتاج معاودة الاتصال خط SIP نشطًا معيّنًا للاتصال الصادر في هذه الشركة."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_queue.py:0
+msgid "Choose a recording from this company."
+msgstr "اختر تسجيلًا تابعًا لهذه الشركة."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_queue.py:0
+msgid "Callback delivery state is managed by the service."
+msgstr "تدير الخدمة حالة إرسال إعدادات معاودة الاتصال."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_prompt.py:0
+msgid "A queue callback uses this recording. Change it first."
+msgstr "تستخدم معاودة الاتصال في قائمة انتظار هذا التسجيل. غيّر الرسالة أولًا."

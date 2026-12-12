@@ -19,6 +19,7 @@ from pbx_agent.cell_db import (  # noqa: E402
     LineRow,
     QueueConfigRow,
     QueueMemberRow,
+    QueueRevisionConflict,
     QueueRow,
     RecordingConfigRow,
     TenantPurgeResult,
@@ -125,6 +126,7 @@ class FakeCellStore:
         self.inbound_routes: dict[tuple[str, str], tuple[int, str, str]] = {}
         self.recording_config: dict[str, RecordingConfigRow] = {}
         self.queues: dict[tuple[str, int], QueueRow] = {}
+        self.queue_tombstones = set()
         self.queue_config: dict[str, QueueConfigRow] = {}
         self.agent_statuses: dict[tuple[str, str], str] = {}
 
@@ -371,6 +373,20 @@ class FakeCellStore:
                 return tid
         return None
 
+    def get_callback_policy(self, tenant_id: str, *, queue_id: int, line_id: int):
+        self._check_failure("get_callback_policy")
+        if not self.is_reachable:
+            raise CellStoreError("cell database unavailable")
+        config = self.queues.get((tenant_id, queue_id))
+        inbound = self.lines.get((tenant_id, line_id))
+        outbound = self.get_default_outbound_line(tenant_id)
+        return None if config is None or inbound is None or outbound is None else (config, inbound, outbound)
+
+    def is_owned_phone(self, candidates: tuple[str, ...]) -> bool:
+        self._check_failure("is_owned_phone")
+        return any(line.caller_id in candidates or any(route.did in candidates for route in line.routes)
+                   for line in self.lines.values())
+
     def list_tenant_line_ids(self, tenant_id: str) -> tuple[int, ...]:
         self._check_failure("list_tenant_line_ids")
         return tuple(sorted(lid for (tid, lid), line in self.lines.items() if tid == tenant_id and line.mode == "a"))
@@ -495,12 +511,18 @@ class FakeCellStore:
     def upsert_queue(self, queue: QueueRow) -> None:
         self.calls.append(("upsert_queue", {"tenant_id": queue.tenant_id, "queue_id": queue.queue_id}))
         self._check_failure("upsert_queue")
+        current = self.queues.get((queue.tenant_id, queue.queue_id))
+        if ((queue.tenant_id, queue.queue_id) in self.queue_tombstones
+                or current is not None and (queue.callback_revision < current.callback_revision
+                    or queue.callback_revision == current.callback_revision > 0 and queue != current)):
+            raise QueueRevisionConflict("queue revision conflict")
         self.queues[(queue.tenant_id, queue.queue_id)] = queue
 
     def delete_queue(self, tenant_id: str, *, queue_id: int) -> None:
         self.calls.append(("delete_queue", {"tenant_id": tenant_id, "queue_id": queue_id}))
         self._check_failure("delete_queue")
         self.queues.pop((tenant_id, queue_id), None)
+        self.queue_tombstones.add((tenant_id, queue_id))
 
     def list_queues(self, tenant_id: str) -> list[QueueRow]:
         return [self.queues[key] for key in sorted(self.queues) if key[0] == tenant_id]

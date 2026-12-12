@@ -227,7 +227,11 @@ class PromptMedia:
         return candidate
 
     def stage(self, row: IvrRow, *, prompts: tuple[IvrPrompt, ...]) -> None:
-        directory = self.tenant_dir(row.tenant_id)
+        self.stage_tenant(row.tenant_id, prompts=prompts)
+
+    def stage_tenant(self, tenant_id: str, *, prompts: tuple[IvrPrompt, ...]) -> None:
+        """Stage validated immutable prompts for an owning tenant configuration."""
+        directory = self.tenant_dir(tenant_id)
         directory.mkdir(parents=True, mode=0o750, exist_ok=True)
         for prompt in prompts:
             destination = directory / prompt.filename

@@ -260,7 +260,8 @@ class PostgresCellStoreTest(unittest.TestCase):
         replies = {
             "FROM fs_queue_members": [(4, "1001", 1), (4, "1002", 2), (5, "2001", 1)],
             "FROM fs_queues": [
-                ("acme", 4, "Support", "700", "ring_all", 300, 3, 0, "default", False, 45, "policy", "external", "+966500000000", True, None),
+                ("acme", 4, "Support", "700", "ring_all", 300, 3, 0, "default", False, 45, "policy", "external",
+                 "+966500000000", True, None, False, 30, None, 0, 0),
             ],
         }
         store = PostgresCellStore("postgresql://u:p@host/db", connect=lambda _dsn, **_kw: _FakeConn([], replies))
@@ -432,12 +433,13 @@ class PostgresCellStoreTest(unittest.TestCase):
         result = store.purge_tenant("acme")
         self.assertTrue(result.existed)
         self.assertEqual(result.line_ids, (3, 9))
-        self.assertEqual(result.rows_deleted, 11)
+        self.assertEqual(result.rows_deleted, 12)
         self.assertEqual(
             executed,
             [
                 (SELECT_TENANT_LINE_IDS_SQL, ("acme",)),
                 ("DELETE FROM fs_ivr WHERE tenant_id = %s", ("acme",)),
+                ("DELETE FROM fs_queue_tombstones WHERE tenant_id = %s", ("acme",)),
                 (DELETE_TENANT_INBOUND_ROUTES_SQL, ("acme",)),
                 (DELETE_TENANT_LINES_SQL, ("acme",)),
                 (DELETE_TENANT_SESSIONS_SQL, ("acme",)),

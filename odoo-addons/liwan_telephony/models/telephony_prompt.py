@@ -101,5 +101,7 @@ class LiwanOSTelephonyPrompt(models.Model):
         raise ApiError(422, 'invalid', self.env._('Recordings are immutable. Upload a replacement.'))
 
     def unlink(self):
+        if self.env['liwan.telephony.queue'].with_context(active_test=False).search_count([('callback_prompt_id', 'in', self.ids)]):
+            raise ApiError(422, 'invalid', self.env._('A queue callback uses this recording. Change it first.'))
         guard_ivr_reference(self, 'prompt')
         return super().unlink()

@@ -36,7 +36,7 @@ services:
     command:
       - |
         set -e
-        mkdir -p /recordings /var/lib/pbx-agent/ivr-media /var/log/freeswitch/json_cdr /var/log/freeswitch/json_cdr_err /var/lib/freeswitch/db
+        mkdir -p /recordings /var/lib/pbx-agent/ivr-media /var/lib/pbx-agent/callback-media /var/log/freeswitch/json_cdr /var/log/freeswitch/json_cdr_err /var/lib/freeswitch/db
         chown -R 10002:10002 /recordings /var/lib/pbx-agent /var/log/freeswitch /var/lib/freeswitch/db
     volumes:
       - telephony_recordings:/recordings
@@ -44,6 +44,7 @@ services:
       - telephony_freeswitch_state:/var/lib/freeswitch/db
       - telephony_agent_state:/var/lib/pbx-agent
       - telephony_ivr_media:/var/lib/pbx-agent/ivr-media
+      - telephony_callback_media:/var/lib/pbx-agent/callback-media
 
   cell-db:
     # Local PostgreSQL 16 configuration database for this cell (cell_tenants, fs_extensions, fs_extension_sessions,
@@ -110,6 +111,7 @@ services:
       - ./sounds:/usr/share/freeswitch/sounds/liwan:ro
       # Signed company IVR media, written only by pbx-agent; no event queue or credentials shared.
       - telephony_ivr_media:/var/lib/pbx-agent/ivr-media:ro
+      - telephony_callback_media:/var/lib/pbx-agent/callback-media:ro
       # Temporary per-tenant recordings (/recordings/<tenant>/<linkedid>.wav), prepared by volumes-init for uid 10002.
       - telephony_recordings:/recordings
       - telephony_logs:/var/log/freeswitch
@@ -245,6 +247,7 @@ services:
       - telephony_recordings:/recordings
       - telephony_agent_state:/var/lib/pbx-agent
       - telephony_ivr_media:/var/lib/pbx-agent/ivr-media
+      - telephony_callback_media:/var/lib/pbx-agent/callback-media
       # Read-only access to FreeSWITCH's mod_json_cdr output directory (/var/log/freeswitch/json_cdr) for reconciliation.
       - telephony_logs:/var/log/freeswitch:ro
       # @if LIWAN_TELEPHONY_TENANTS_FILE_MOUNT
@@ -288,3 +291,6 @@ volumes:
     name: ${LIWAN_TELEPHONY_CELL_ID:?}-telephony-logs
   telephony_cell_db:
     name: ${LIWAN_TELEPHONY_CELL_ID:?}-telephony-cell-db
+
+  telephony_callback_media:
+    name: ${LIWAN_TELEPHONY_CELL_ID:?}-telephony-callback-media

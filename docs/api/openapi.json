@@ -120717,7 +120717,8 @@
                   "answered",
                   "abandoned",
                   "timeout",
-                  "overflow"
+                  "overflow",
+                  "callback_requested"
                 ],
                 "type": "string"
               },
@@ -120924,7 +120925,8 @@
                           "answered",
                           "abandoned",
                           "timeout",
-                          "overflow"
+                          "overflow",
+                          "callback_requested"
                         ],
                         "type": "string"
                       },
@@ -124382,6 +124384,26 @@
                 "active": {
                   "type": "boolean"
                 },
+                "callbackDelaySeconds": {
+                  "maximum": 300,
+                  "minimum": 15,
+                  "type": "integer"
+                },
+                "callbackEnabled": {
+                  "type": "boolean"
+                },
+                "callbackPromptId": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "companyId": {
                   "exclusiveMinimum": 0,
                   "maximum": 9007199254740991,
@@ -124624,6 +124646,9 @@
                 "positionAnnouncement",
                 "positionAnnouncementSeconds",
                 "recording",
+                "callbackEnabled",
+                "callbackDelaySeconds",
+                "callbackPromptId",
                 "noAnswerDestination",
                 "members"
               ],
@@ -124725,6 +124750,26 @@
         "properties": {
           "active": {
             "type": "boolean"
+          },
+          "callbackDelaySeconds": {
+            "maximum": 300,
+            "minimum": 15,
+            "type": "integer"
+          },
+          "callbackEnabled": {
+            "type": "boolean"
+          },
+          "callbackPromptId": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "companyId": {
             "exclusiveMinimum": 0,
@@ -124968,6 +125013,9 @@
           "positionAnnouncement",
           "positionAnnouncementSeconds",
           "recording",
+          "callbackEnabled",
+          "callbackDelaySeconds",
+          "callbackPromptId",
           "noAnswerDestination",
           "members"
         ],
@@ -124989,6 +125037,26 @@
         "properties": {
           "active": {
             "type": "boolean"
+          },
+          "callbackDelaySeconds": {
+            "maximum": 300,
+            "minimum": 15,
+            "type": "integer"
+          },
+          "callbackEnabled": {
+            "type": "boolean"
+          },
+          "callbackPromptId": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "holdMusic": {
             "enum": [

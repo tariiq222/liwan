@@ -67,6 +67,9 @@ CREATE TABLE IF NOT EXISTS fs_inbound_routes (
     PRIMARY KEY (tenant_id, did)
 );
 
+CREATE INDEX IF NOT EXISTS idx_fs_routes_did ON fs_inbound_routes (did);
+CREATE INDEX IF NOT EXISTS idx_fs_lines_caller_id ON fs_lines (caller_id);
+
 -- Per-tenant recording policy snapshot (design 4.4): read atomically by pbx-agent on mod_xml_curl dialplan requests.
 -- Missing row or unreachable cell-db fails closed and records nothing.
 CREATE TABLE IF NOT EXISTS fs_recording_config (
@@ -84,6 +87,11 @@ CREATE TABLE IF NOT EXISTS fs_queues (
     number VARCHAR(10) NOT NULL,
     strategy VARCHAR(16) NOT NULL CHECK (strategy IN ('ring_all', 'longest_idle', 'round_robin', 'sequential')),
     max_wait_seconds INTEGER NOT NULL,
+    callback_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    callback_delay_seconds INTEGER NOT NULL DEFAULT 30 CHECK (callback_delay_seconds BETWEEN 15 AND 300),
+    callback_prompt JSONB,
+    callback_revision BIGINT NOT NULL DEFAULT 0 CHECK (callback_revision >= 0),
+    callback_expires_at BIGINT NOT NULL DEFAULT 0 CHECK (callback_expires_at >= 0),
     no_answer_retries INTEGER NOT NULL,
     max_waiting_callers INTEGER NOT NULL,
     hold_music VARCHAR(16) NOT NULL CHECK (hold_music IN ('default', 'ringback', 'silence')),
@@ -96,6 +104,12 @@ CREATE TABLE IF NOT EXISTS fs_queues (
     active BOOLEAN NOT NULL,
     PRIMARY KEY (tenant_id, queue_id),
     CHECK ((no_answer_type = 'hangup') = (no_answer_target IS NULL))
+);
+
+CREATE TABLE IF NOT EXISTS fs_queue_tombstones (
+    tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE,
+    queue_id INTEGER NOT NULL,
+    PRIMARY KEY (tenant_id, queue_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_fs_queues_tenant_number

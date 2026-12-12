@@ -328,7 +328,7 @@ describe('TelephonyEventSchema', () => {
   it('takes the queue fields as values or null, and requires them', () => {
     const direct = { ...EVENT, call: { ...EVENT.call, line_id: null, queue_id: null, wait_seconds: null, queue_outcome: null } }
     expect(TelephonyEventSchema.parse(direct)).toEqual(direct)
-    for (const queue_outcome of ['abandoned', 'timeout', 'overflow']) {
+    for (const queue_outcome of ['abandoned', 'timeout', 'overflow', 'callback_requested']) {
       expect(() => TelephonyEventSchema.parse({ ...EVENT, call: { ...EVENT.call, queue_outcome } })).not.toThrow()
     }
     for (const change of [{ queue_outcome: 'missed' }, { queue_id: 0 }, { line_id: '5' }, { wait_seconds: -1 }]) {
