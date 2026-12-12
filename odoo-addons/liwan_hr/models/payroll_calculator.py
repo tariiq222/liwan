@@ -204,9 +204,23 @@ class LiwanHrPayrollCalculator(models.AbstractModel):
         if part_day:
             inside = window_start <= leave.request_date_from <= window_end
             return Decimal(str(leave.number_of_days)) if inside else Decimal(0)
+        half_first_day, half_last_day = self._liwan_leave_half_edges(leave)
         return overlap_days(
-            leave.request_date_from, leave.request_date_to, window_start, window_end, leave.request_unit_half,
+            leave.request_date_from, leave.request_date_to, window_start, window_end, half_first_day, half_last_day,
         )
+
+    @api.model
+    def _liwan_leave_half_edges(self, leave):
+        """Whether the first and the last day of a half-day-unit leave are only half taken (stock am/pm periods).
+
+        One day is a half day when both periods are the same; an afternoon start or a morning end halves the
+        first or the last day of a longer leave.
+        """
+        if not leave.request_unit_half:
+            return False, False
+        if leave.request_date_from == leave.request_date_to:
+            return leave.request_date_from_period == leave.request_date_to_period, False
+        return leave.request_date_from_period == 'pm', leave.request_date_to_period == 'am'
 
     @api.model
     def _liwan_absence_days(self, payslip):

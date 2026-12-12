@@ -41,9 +41,38 @@ class TestPayrollDayMath(TransactionCase):
     def test_overlap_days(self):
         self.assertEqual(overlap_days(date(2026, 11, 20), date(2026, 11, 22), *NOVEMBER), Decimal(3))
         self.assertEqual(overlap_days(date(2026, 11, 28), date(2026, 12, 3), *NOVEMBER), Decimal(3))
-        self.assertEqual(
-            overlap_days(date(2026, 11, 20), date(2026, 11, 20), *NOVEMBER, half_day=True), Decimal('0.5'))
         self.assertEqual(overlap_days(date(2026, 10, 10), date(2026, 10, 12), *NOVEMBER), Decimal(0))
+
+    def test_overlap_days_takes_half_of_each_flagged_edge_day(self):
+        three_days = (date(2026, 11, 20), date(2026, 11, 22))
+        one_day = (date(2026, 11, 20), date(2026, 11, 20))
+        cases = (
+            # (leave, half_first_day, half_last_day, days)
+            (one_day, True, False, '0.5'),  # one day, same period at both ends
+            (one_day, False, False, '1'),  # one day, morning to afternoon
+            (three_days, False, False, '3'),  # morning to afternoon
+            (three_days, True, False, '2.5'),  # afternoon to afternoon
+            (three_days, False, True, '2.5'),  # morning to morning
+            (three_days, True, True, '2'),  # afternoon to morning
+        )
+        for leave, half_first_day, half_last_day, days in cases:
+            with self.subTest(leave=leave, half_first_day=half_first_day, half_last_day=half_last_day):
+                self.assertEqual(overlap_days(*leave, *NOVEMBER, half_first_day, half_last_day), Decimal(days))
+        # No intersection stays empty whatever the edges say.
+        self.assertEqual(overlap_days(date(2026, 10, 10), date(2026, 10, 12), *NOVEMBER, True, True), Decimal(0))
+
+    def test_overlap_days_ignores_a_half_edge_the_window_cuts_off(self):
+        # October 29 to December 3: November holds the 30 days between the two edge days.
+        long_leave = (date(2026, 10, 29), date(2026, 12, 3))
+        self.assertEqual(overlap_days(*long_leave, *NOVEMBER, True, True), Decimal(30))
+        # October 29 to November 3 keeps only its last edge in November (1, 2 and 3 November, the last one half).
+        starts_before = (date(2026, 10, 29), date(2026, 11, 3))
+        self.assertEqual(overlap_days(*starts_before, *NOVEMBER, True, True), Decimal('2.5'))
+        # November 28 to December 3 keeps only its first edge in November (28, 29 and 30 November, the first one half).
+        ends_after = (date(2026, 11, 28), date(2026, 12, 3))
+        self.assertEqual(overlap_days(*ends_after, *NOVEMBER, True, True), Decimal('2.5'))
+        # A window that ends on the leave's last day keeps that edge.
+        self.assertEqual(overlap_days(*ends_after, date(2026, 11, 1), date(2026, 12, 3), True, True), Decimal(5))
 
     def test_cumulative_unpaid_and_absence_deductions_round_once(self):
         # Two partial deductions add up to the rounded day rate, not two independent half-day rounds.
