@@ -380,6 +380,12 @@ def checks_for(observed: Mapping[str, object], compare: Mapping[str, object] | N
     return checks
 
 
+def leftover_databases_sql(target: str) -> str:
+    """The databases a --replace-empty run set aside under ``<target>_replace_<hex>`` and never put back."""
+    pattern = target.replace('_', '\\_') + '\\_replace\\_%'
+    return f"SELECT datname FROM pg_catalog.pg_database WHERE datname LIKE '{pattern}' ORDER BY datname"
+
+
 def drop_if_empty(args: argparse.Namespace, target: str, runner: Callable[..., object]) -> bool:
     """Drop an existing target that is proven empty; False when there was none. Anything else is a refusal.
 
@@ -387,16 +393,23 @@ def drop_if_empty(args: argparse.Namespace, target: str, runner: Callable[..., o
     connected, and once it is renamed nothing can connect to the old name, so no session can write between the proof
     and the drop. The proof is read from the renamed database, which is then dropped with a plain ``DROP DATABASE``
     (never ``FORCE``). If the proof or the drop fails, the database is renamed back and left as it was; if that
-    rename also fails, the error names the temporary name so the operator can find the database.
+    rename also fails, the error names the temporary name so the operator can find the database. Any exit before
+    the drop, a signal included, renames it back and then re-raises. When the target is absent but such a temporary
+    database is left over, the run refuses naming it: the operator decides, the tool never creates a fresh target
+    beside hidden data.
     """
     connection = [args.psql, '-X', '-At', '-v', 'ON_ERROR_STOP=1', *_connection(args)]
     admin = [*connection, '-d', 'postgres', '-c']
     exists = _run(runner, [*admin, database_exists_sql(target)], f'looking for {target}').strip()
     _require(exists in ('t', 'f'), f'looking for {target} answered with neither true nor false')
     if exists == 'f':
+        left = _run(runner, [*admin, leftover_databases_sql(target)], f'looking for leftovers of {target}').split()
+        _require(not left, f'--replace-empty refuses: {target} is absent but {", ".join(left)} is left over from an '
+                 f'interrupted run and may hold the original data; inspect it and rename it back to {target} or drop it')
         return False
     parked = f'{target}_replace_{uuid.uuid4().hex[:12]}'
     _run(runner, [*admin, f'ALTER DATABASE "{target}" RENAME TO "{parked}"'], f'setting {target} aside')
+    dropped = False
     try:
         try:
             held = json.loads(_run(runner, [*connection, '-d', parked, '-c', EMPTINESS_SQL],
@@ -410,11 +423,14 @@ def drop_if_empty(args: argparse.Namespace, target: str, runner: Callable[..., o
                  f'{counts["types"]} types, {counts["extensions"]} extensions besides plpgsql, '
                  f'{counts["large_objects"]} large objects, {counts["sessions"]} other sessions); nothing was dropped')
         _run(runner, [*admin, f'DROP DATABASE "{parked}"'], f'dropping empty {target}')
-    except RestoreError as failure:
+        dropped = True
+    except BaseException as failure:
+        # Reached for a refusal and for SystemExit or KeyboardInterrupt alike; nothing was dropped on this path.
         try:
             _run(runner, [*admin, f'ALTER DATABASE "{parked}" RENAME TO "{target}"'], f'renaming {parked} back')
         except RestoreError as stuck:
-            raise RestoreError(f'{failure}; {stuck}: the database is still named {parked}, rename it back to '
+            cause = failure if isinstance(failure, RestoreError) else type(failure).__name__
+            raise RestoreError(f'{cause}; {stuck}: the database is still named {parked}, rename it back to '
                                f'{target} before anything else') from failure
         raise
     return True

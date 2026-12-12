@@ -79,7 +79,7 @@ class ScriptedTools:
 
     def __init__(self, *, observed=None, source=None, create_fails=False, has_state_table=True, roles_valid=True,
                  existing=(), held=None, emptiness_fails=False, drop_fails=False, rename_fails=False,
-                 rename_back_fails=False, restore_fails=False) -> None:
+                 rename_back_fails=False, restore_fails=False, leftover=()) -> None:
         self.calls: list[list[str]] = []
         self._observed = observed or OBSERVED
         self._source = source or OBSERVED
@@ -89,6 +89,7 @@ class ScriptedTools:
         self._existing = set(existing)
         self._held = {name: 0 for name in EMPTINESS_COUNTS} | (held or {})
         self._rename_fails = rename_fails
+        self._leftover = list(leftover)
         self._rename_back_fails = rename_back_fails
         self._restore_fails = restore_fails
         self._emptiness_fails = emptiness_fails
@@ -109,6 +110,8 @@ class ScriptedTools:
         statement = argv[argv.index('-c') + 1] if '-c' in argv else ''
         if statement.startswith('SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_database'):
             return Completed(stdout='t\n' if any(statement == database_exists_sql(name) for name in self._existing) else 'f\n')
+        if statement.startswith('SELECT datname FROM pg_catalog.pg_database'):
+            return Completed(stdout=''.join(f'{name}\n' for name in self._leftover))
         if statement == EMPTINESS_SQL:
             return Completed(1, stderr='ERROR:  permission denied\n') if self._emptiness_fails else Completed(
                 stdout=json.dumps(self._held))
@@ -459,6 +462,43 @@ class TestRestore(RestoreCase):
         self.assertEqual((self.drops(tools), self.renames(tools)), ([], []))
         self.assertNotIn(EMPTINESS_SQL, statements)
         self.assertFalse(any('pg_catalog.pg_database' in text for text in statements))
+
+    def test_a_signal_or_interrupt_before_the_drop_renames_the_database_back_and_reraises(self):
+        import signal
+
+        def sigterm():
+            os.kill(os.getpid(), signal.SIGTERM)
+
+        def interrupt():
+            raise KeyboardInterrupt
+
+        for index, (label, trigger, exception) in enumerate((('sigterm', sigterm, SystemExit),
+                                                             ('ctrl-c', interrupt, KeyboardInterrupt))):
+            for stage, marker in (('emptiness check', EMPTINESS_SQL), ('drop', 'DROP DATABASE')):
+                with self.subTest(label=label, stage=stage):
+                    class Interrupted(ScriptedTools):
+                        def __call__(self, argv, **kwargs):
+                            statement = argv[argv.index('-c') + 1] if '-c' in argv else ''
+                            if statement == marker or statement.startswith(marker + ' '):
+                                trigger()
+                            return super().__call__(argv, **kwargs)
+
+                    tools = Interrupted(existing=['liwan_control'])
+                    with self.assertRaises(exception):
+                        self.run_restore(tools, '--replace-empty', scratch=f'i{index}{stage[0]}', target='liwan_control')
+                    renames = self.renames(tools)
+                    self.assertEqual(len(renames), 2)
+                    self.assertEqual(renames[1].split('"')[3], 'liwan_control')
+                    self.assertEqual(tools.calls_to('pg_restore'), [])
+                    self.assertFalse(any(text.startswith('CREATE DATABASE') for text in self.statements(tools)))
+
+    def test_a_leftover_temporary_database_with_no_target_is_refused_by_name(self):
+        tools = ScriptedTools(leftover=['liwan_control_replace_0123456789ab'])
+        code, _stdout, stderr = self.run_restore(tools, '--replace-empty', target='liwan_control')
+        self.assertEqual(code, EXIT_REFUSED)
+        self.assertIn('liwan_control is absent but liwan_control_replace_0123456789ab is left over', stderr)
+        self.assertFalse(any(text.startswith('CREATE DATABASE') for text in self.statements(tools)))
+        self.assertEqual((self.drops(tools), self.renames(tools), tools.calls_to('pg_restore')), ([], [], []))
 
     def scratch_contents(self, scratch='scratch'):
         return sorted(path.name for path in (self.root / scratch).iterdir())
