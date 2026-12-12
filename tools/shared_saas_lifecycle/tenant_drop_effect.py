@@ -57,7 +57,8 @@ ERROR_CODES = frozenset({
     'identity_query_failed', 'identity_base_url_mismatch', 'identity_base_url_not_frozen', 'identity_profile_count',
     'identity_profile_mode', 'identity_company_mismatch', 'identity_marker_missing', 'identity_marker_mismatch',
     'restore_target_invalid', 'backup_id_invalid', 'database_missing', 'database_fence_unproven',
-    'restore_copy_unreadable', 'restore_copy_marker_missing', 'restore_copy_marker_mismatch',
+    'restore_copy_unreadable', 'restore_copy_marker_missing', 'restore_copy_marker_mismatch', 'restore_copy_unbound',
+    'backup_tenant_mismatch',
     'database_command_failed', 'database_fence_failed', 'database_drop_failed', 'database_still_present',
     'files_command_failed', 'files_still_present',
     'path_invalid', 'path_symlink', 'name_invalid', 'filestore_ambiguous', 'remove_failed',
@@ -573,27 +574,60 @@ class TenantDrop:
             raise EffectError('restore_copy_marker_mismatch')
         return True
 
-    def remove_restore_copies(self):
-        """Only the copies the plan lists, each matching the name rule AND carrying this tenant's marker.
+    def _backup_tenants(self, backup_id):
+        """The tenant directories in the local backup's store, or None when that backup is not there."""
+        backups = self.state_dir / 'backups'
+        if not self._directory_present(backups):
+            return None
+        return self._local(files.backup_store_tenants, backups, backup_id)
 
-        A copy whose database is already gone is finished by name (its files and side files), since there is nothing
-        left to read the marker from.
+    def _prove_restore_leftovers(self, name):
+        """What is left of a restore copy whose database is gone is removed only when the gate's own record of that restore names a backup of
+        THIS tenant (`restore-effects/<name>.json` holds the backup id the restore was made from; it is the one fact recorded there, and the
+        record is removed last so a resumed run still has it). With no record, only a copy with nothing left is finished."""
+        directory = self.state_dir / 'restore-effects'
+        record = self._local(files.read_record, directory, name + '.json') if self._directory_present(directory) else None
+        if record is None:
+            leftovers = (self._files('restore-odoo', name, dry_run=True)['state'] != 'absent'
+                         or (self._directory_present(self.state_dir / 'classifications')
+                             and self._local(files.read_record, self.state_dir / 'classifications', name + '.json') is not None))
+            if leftovers:
+                raise EffectError('restore_copy_unbound')
+            return
+        backup_id = record.get('backupId')
+        if (not isinstance(backup_id, str) or not files.UUID_NAME.fullmatch(backup_id)
+                or self._backup_tenants(backup_id) != [self.plan['tenantId']]):
+            raise EffectError('restore_copy_unbound')
+
+    def remove_restore_copies(self):
+        """Only the copies the plan lists, each matching the name rule AND bound to this tenant, all proven before anything is removed.
+
+        A copy whose database exists must carry this tenant's marker. A copy whose database is already gone is finished by name (its
+        files and side files) only when `_prove_restore_leftovers` binds it to this tenant, since there is nothing left to read the marker from.
         """
+        present = {name: self._prove_restore_copy(name) for name in self.plan['restoreCopies']}
+        for name, database_present in present.items():
+            if not database_present:
+                self._prove_restore_leftovers(name)
         copies = []
-        for name in self.plan['restoreCopies']:
-            present = self._prove_restore_copy(name)
-            if present and not self.dry_run:
+        for name, database_present in present.items():
+            if database_present and not self.dry_run:
                 self._permit('remove-restore-copies')
             copies.append({
                 'name': name,
                 'database': self._drop_database('restore-db', name),
                 'filestore': self._remove_filestore('restore-odoo', name, 'remove-restore-copies'),
-                'restoreEffect': self._remove_file(self.state_dir / 'restore-effects', name + '.json', 'remove-restore-copies'),
                 'classification': self._remove_file(self.state_dir / 'classifications', name + '.json', 'remove-restore-copies'),
+                'restoreEffect': self._remove_file(self.state_dir / 'restore-effects', name + '.json', 'remove-restore-copies'),
             })
         return {'copies': copies, 'count': len(copies)}
 
     def purge_local_backups(self):
+        """Only backups whose store holds this tenant's directory and nothing else: all proven before the first one is removed."""
+        for backup_id in self.plan['backupIds']:
+            tenants = self._backup_tenants(backup_id)
+            if tenants is not None and tenants != [self.plan['tenantId']]:
+                raise EffectError('backup_tenant_mismatch')
         backups = [{'id': backup_id, **self._remove_tree(self.state_dir / 'backups', backup_id, files.UUID_NAME, 'purge-local-backups')}
                    for backup_id in self.plan['backupIds']]
         return {'backups': backups, 'count': len(backups)}

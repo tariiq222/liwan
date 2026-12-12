@@ -262,8 +262,9 @@ TENANT_DROP_EFFECT = shape(
     {'dryRun': boolean})
 
 # Resource names are never in the request: the effect derives them from `tenantId`. `requestId` is the id of one run (a fresh uuid per run).
+STORAGE_OPERATIONS = ('ensure', 'verify', 'rotate', 'drop')
 TENANT_STORAGE_EFFECT = shape(
-    {'schemaVersion': literal(1), 'operation': literal('ensure', 'verify', 'rotate', 'drop'), 'tenantId': TENANT_ID,
+    {'schemaVersion': literal(1), 'operation': literal(*STORAGE_OPERATIONS), 'tenantId': TENANT_ID,
      'database': RESOURCE, 'requestId': UUID})
 
 # The company's telephony cell assignment: target cell id/host, isolated SIP domain, and an optional dedicated IPv4
@@ -286,7 +287,8 @@ def _ipv4_static(value):
 
 
 TELEPHONY_ALLOCATION = shape({'cellId': CELL_ID, 'cellHost': HOST, 'domain': HOST}, {'staticIp': nullable(_ipv4_static)})
-_TELEPHONY = shape({'schemaVersion': literal(1), 'operation': literal('ensure', 'verify', 'suspend', 'resume', 'drop', 'purge'),
+TELEPHONY_OPERATIONS = ('ensure', 'verify', 'suspend', 'resume', 'drop', 'purge')
+_TELEPHONY = shape({'schemaVersion': literal(1), 'operation': literal(*TELEPHONY_OPERATIONS),
                     'tenantId': TENANT_ID, 'requestId': UUID}, {'allocation': TELEPHONY_ALLOCATION, 'database': RESOURCE, 'dryRun': boolean})
 _TELEPHONY_EXTRA_KEYS = {'ensure': 'allocation', 'purge': 'database'}
 

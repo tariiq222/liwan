@@ -568,6 +568,21 @@ class RealDropTests(unittest.TestCase):
         (store / 'tenant_exports' / 'export.zip').write_bytes(b'archive')
         return store
 
+    def create_backup(self, backup_id=None, tenant='acme'):
+        """A local console backup as the backup effect leaves it: `reservation.json` and `store/<tenant>/candidate/<stamp>/...`."""
+        backup_id = backup_id or str(uuid.uuid4())
+        backup = self.state / 'backups' / backup_id
+        (backup / 'store' / tenant / 'candidate' / '20260101T000000Z').mkdir(parents=True)
+        (backup / 'store' / tenant / 'candidate' / '20260101T000000Z' / 'manifest.json').write_text('{}')
+        (backup / 'reservation.json').write_text('{}')
+        return backup
+
+    def create_restore_record(self, name, backup_id):
+        """The gate's own record of a restore (`restore-effects/<target>.json`) and the side files that go with it."""
+        (self.state / 'restore-effects' / (name + '.json')).write_text(json.dumps({'approvalId': str(uuid.uuid4()), 'backupId': backup_id}))
+        (self.state / 'classifications' / (name + '.json')).write_text('{}')
+        return self.create_filestore('restore-data', name)
+
     def create_side_files(self, name=None):
         name = name or self.database
         written = {
@@ -663,9 +678,7 @@ class RealDropTests(unittest.TestCase):
         copy_side = [self.state / 'restore-effects' / (copy + '.json'), self.state / 'classifications' / (copy + '.json')]
         for path in copy_side:
             path.write_text('{}')
-        backup = self.state / 'backups' / backup_id
-        backup.mkdir()
-        (backup / 'manifest.json').write_text('{}')
+        backup = self.create_backup(backup_id)
         results = {stage: self.run_stage(stage, dry_run=True, plan=plan) for stage in effect.STAGES}
         self.assertEqual(results['drop_database']['state'], 'would_drop')
         self.assertEqual(results['remove_filestore']['state'], 'would_remove')
@@ -781,13 +794,12 @@ class RealDropTests(unittest.TestCase):
     def test_only_the_listed_backup_ids_are_removed(self):
         listed, unlisted = str(uuid.uuid4()), str(uuid.uuid4())
         for backup_id in (listed, unlisted):
-            (self.state / 'backups' / backup_id).mkdir()
-            (self.state / 'backups' / backup_id / 'manifest.json').write_text('{}')
+            self.create_backup(backup_id)
         plan = {**self.plan, 'backupIds': [listed]}
         result = self.run_stage('purge_local_backups', plan=plan)
         self.assertEqual([(entry['id'], entry['state']) for entry in result['backups']], [(listed, 'removed')])
         self.assertFalse((self.state / 'backups' / listed).exists())
-        self.assertTrue((self.state / 'backups' / unlisted / 'manifest.json').exists())
+        self.assertTrue((self.state / 'backups' / unlisted / 'reservation.json').exists())
 
     def test_a_backup_entry_that_is_a_link_is_refused(self):
         backup_id = str(uuid.uuid4())
@@ -966,6 +978,119 @@ class RealDropTests(unittest.TestCase):
                 self.run_stage('remove_restore_copies', plan={**self.plan, 'restoreCopies': [name]})
             self.assertTrue(self.cluster.exists(name))
 
+    # ---- local backups and leftovers of restore copies are bound to this tenant ------------------------------
+
+    def backup_files(self, *backups):
+        return sorted(str(path) for backup in backups for path in backup.rglob('*'))
+
+    def test_a_backup_of_another_tenant_is_refused_and_nothing_in_the_request_is_removed(self):
+        mine, other = self.create_backup(tenant='acme'), self.create_backup(tenant='victim')
+        before = self.backup_files(mine, other)
+        plan = {**self.plan, 'backupIds': [mine.name, other.name]}
+        for dry_run in (True, False):
+            with self.subTest(dry_run=dry_run), self.assertRaisesRegex(EffectError, '^backup_tenant_mismatch$'):
+                self.run_stage('purge_local_backups', dry_run=dry_run, plan=plan)
+            self.assertEqual(before, self.backup_files(mine, other))  # the tenant's own backup stays too, and no rename twin appears
+        self.assertEqual(self.permits, [])
+        self.assertEqual(self.run_stage('purge_local_backups', plan={**self.plan, 'backupIds': [mine.name]})['backups'][0]['state'], 'removed')
+        self.assertEqual([path for path in before if path.startswith(str(other))], self.backup_files(other))
+        self.assertFalse(mine.exists())
+
+    def test_a_backup_whose_store_is_not_exactly_this_tenants_is_refused(self):
+        two = self.create_backup(tenant='acme')
+        (two / 'store' / 'victim').mkdir()
+        no_store = self.state / 'backups' / str(uuid.uuid4())
+        no_store.mkdir()
+        empty_store = self.state / 'backups' / str(uuid.uuid4())
+        (empty_store / 'store').mkdir(parents=True)
+        for backup in (two, no_store, empty_store):
+            with self.subTest(backup=backup.name), self.assertRaisesRegex(EffectError, '^backup_tenant_mismatch$'):
+                self.run_stage('purge_local_backups', plan={**self.plan, 'backupIds': [backup.name]})
+            self.assertTrue(backup.is_dir())
+
+    def test_a_backup_store_that_is_a_link_or_holds_a_file_is_refused_without_removing(self):
+        outside = self.root / 'outside'
+        (outside / 'acme').mkdir(parents=True)
+        linked = self.state / 'backups' / str(uuid.uuid4())
+        linked.mkdir()
+        (linked / 'store').symlink_to(outside)
+        with self.assertRaisesRegex(EffectError, '^path_symlink$'):
+            self.run_stage('purge_local_backups', plan={**self.plan, 'backupIds': [linked.name]})
+        filed = self.create_backup()
+        (filed / 'store' / 'stray').write_text('x')
+        with self.assertRaisesRegex(EffectError, '^path_invalid$'):
+            self.run_stage('purge_local_backups', plan={**self.plan, 'backupIds': [filed.name]})
+        self.assertTrue((outside / 'acme').is_dir() and filed.is_dir() and (linked / 'store').is_symlink())
+
+    def test_a_missing_backup_is_done_and_does_not_block_the_others(self):
+        mine = self.create_backup()
+        result = self.run_stage('purge_local_backups', plan={**self.plan, 'backupIds': [str(uuid.uuid4()), mine.name]})
+        self.assertEqual([entry['state'] for entry in result['backups']], ['absent', 'removed'])
+
+    def test_the_leftovers_of_a_restore_copy_whose_database_is_gone_go_when_its_record_names_a_backup_of_this_tenant(self):
+        copy = 'liwan_scratch_' + 'a' * 32
+        backup = self.create_backup(tenant='acme')
+        store = self.create_restore_record(copy, backup.name)
+        for dry_run in (True, False):
+            result = self.run_stage('remove_restore_copies', dry_run=dry_run, plan={**self.plan, 'restoreCopies': [copy]})['copies'][0]
+            self.assertEqual(result['database']['state'], 'absent')
+        self.assertEqual((result['filestore']['state'], result['restoreEffect']['state'], result['classification']['state']), ('removed', 'removed', 'removed'))
+        self.assertFalse(store.exists() or (self.state / 'restore-effects' / (copy + '.json')).exists())
+        self.assertEqual(self.permits, ['remove-restore-copies'])
+        # a second run has nothing left and needs no record
+        again = self.run_stage('remove_restore_copies', plan={**self.plan, 'restoreCopies': [copy]})['copies'][0]
+        self.assertEqual({again[key]['state'] for key in ('filestore', 'restoreEffect', 'classification')}, {'absent'})
+
+    def test_the_leftovers_of_a_restore_copy_of_another_tenant_are_not_removed(self):
+        copy = 'liwan_scratch_' + 'b' * 32
+        other_backup = self.create_backup(tenant='victim')
+        store = self.create_restore_record(copy, other_backup.name)
+        for dry_run in (True, False):
+            with self.subTest(dry_run=dry_run), self.assertRaisesRegex(EffectError, '^restore_copy_unbound$'):
+                self.run_stage('remove_restore_copies', dry_run=dry_run, plan={**self.plan, 'restoreCopies': [copy]})
+        self.assertTrue(store.is_dir() and (self.state / 'restore-effects' / (copy + '.json')).exists()
+                        and (self.state / 'classifications' / (copy + '.json')).exists())
+        self.assertEqual(self.permits, [])
+
+    def test_the_leftovers_are_refused_when_nothing_binds_them_to_the_tenant(self):
+        copy = 'liwan_scratch_' + 'c' * 32
+        cases = {
+            'no record': lambda: self.create_filestore('restore-data', copy),
+            'backup not there': lambda: self.create_restore_record(copy, str(uuid.uuid4())),
+            'record without a backup id': lambda: (self.state / 'restore-effects' / (copy + '.json')).write_text('{}'),
+            'record that is not an object': lambda: (self.state / 'restore-effects' / (copy + '.json')).write_text('[]'),
+            'record that is not json': lambda: (self.state / 'restore-effects' / (copy + '.json')).write_text('x'),
+            'backup id that is not a uuid': lambda: (self.state / 'restore-effects' / (copy + '.json')).write_text('{"backupId": "../x"}'),
+        }
+        for label, make in cases.items():
+            with self.subTest(label):
+                make()
+                (self.root / 'restore-data' / 'filestore' / copy).mkdir(exist_ok=True)
+                (self.state / 'classifications' / (copy + '.json')).write_text('{}')
+                with self.assertRaisesRegex(EffectError, '^(restore_copy_unbound|path_invalid)$'):
+                    self.run_stage('remove_restore_copies', plan={**self.plan, 'restoreCopies': [copy]})
+                self.assertTrue((self.root / 'restore-data' / 'filestore' / copy).is_dir())
+                self.assertTrue((self.state / 'classifications' / (copy + '.json')).exists())
+                shutil.rmtree(self.root / 'restore-data' / 'filestore' / copy)
+                for leftover in ((self.state / 'restore-effects' / (copy + '.json')), (self.state / 'classifications' / (copy + '.json'))):
+                    leftover.unlink(missing_ok=True)
+
+    def test_a_copy_that_is_not_bound_stops_the_whole_stage_before_another_copy_is_removed(self):
+        mine, foreign = 'liwan_scratch_' + 'd' * 32, 'liwan_scratch_' + 'e' * 32
+        self.create_tenant()
+        self.create_copy(mine)
+        store = self.create_filestore('restore-data', mine)
+        self.create_restore_record(foreign, self.create_backup(tenant='victim').name)
+        with self.assertRaisesRegex(EffectError, '^restore_copy_unbound$'):
+            self.run_stage('remove_restore_copies', plan={**self.plan, 'restoreCopies': [mine, foreign]})
+        self.assertTrue(self.cluster.exists(mine) and store.is_dir())
+        self.assertEqual(self.permits, [])
+
+    def test_a_copy_with_no_database_and_nothing_left_is_finished_without_a_record(self):
+        copy = 'liwan_scratch_' + 'f' * 32
+        copy_result = self.run_stage('remove_restore_copies', plan={**self.plan, 'restoreCopies': [copy]})['copies'][0]
+        self.assertEqual({copy_result[key]['state'] for key in ('database', 'filestore', 'restoreEffect', 'classification')}, {'absent'})
+
     # ---- planted tenant code never runs in a superuser session -------------------------------------------
 
     def plant(self, database=None):
@@ -1046,7 +1171,7 @@ class RealDropTests(unittest.TestCase):
         self.create_filestore()
         self.create_filestore('restore-data', copy)
         side = self.create_side_files()
-        (self.state / 'backups' / backup_id).mkdir()
+        self.create_backup(backup_id)
         order = ('verify', 'drop_database', 'remove_filestore', 'remove_restore_copies', 'purge_local_backups', 'remove_side_files')
         first = [self.run_stage(stage, plan=plan) for stage in order]
         self.assertEqual(self.permits, ['drop-database', 'remove-filestore', 'remove-restore-copies', 'purge-local-backups', 'remove-side-files'])

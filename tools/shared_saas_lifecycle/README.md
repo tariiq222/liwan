@@ -108,7 +108,8 @@ tests spawn it with `--scope local|network` and their own stdin and stdout. Wire
 - out: the effect's lines unchanged, then `{"exit": <code>}` (128 plus the signal number when a signal ended it).
 - refusal: `{"error_code": <code>}` then `{"exit": 2}`, with `request_invalid`, `effect_unknown`, `config_forbidden`,
   `runtime_unconfigured`, `runtime_invalid`, `runtime_untrusted`, `effect_scope_refused`, `network_secrets_present`, `deletion_disabled`, `deletion_unarmed`,
-  `deletion_arm_maturing`, `deletion_binding_mismatch`, `deletion_arm_settings_invalid` or `effect_start_failed`.
+  `deletion_arm_maturing`, `deletion_binding_mismatch`, `deletion_arm_settings_invalid` or `effect_start_failed`. The drop effect adds, inside its
+  own stages, `backup_tenant_mismatch` and `restore_copy_unbound` (below).
 - trust rule: the config file, `composeFile`, `envFile` and all their ancestor directories belong to root or the gate's
   account and are not group or other writable; `stateDir` may be group-writable only with the sticky bit and its effect
   subdirectories belong to the gate's account and are not writable by group or other (`backups` is 0750: the worker
@@ -123,6 +124,15 @@ tests spawn it with `--scope local|network` and their own stdin and stdout. Wire
   most `LIWAN_TENANT_DELETION_MAX_ARMED` (default 3) are live at once (`deletion_arm_limit` on the arm); a malformed setting is
   `deletion_arm_settings_invalid`. The arm effect is `local` scope only and works with the flag off; dry runs never read the ledger; the network
   instance only reads it. A link, a foreign owner or a group-writable entry or directory is `runtime_untrusted`.
+  The destructive set is what is left after the listed safe operations (`SAFE_OPERATIONS`: storage `ensure`, `verify`, `rotate`; telephony `ensure`,
+  `verify`, `suspend`, `resume`), so an operation added to the schema is a deletion until it is classified; the drop effect and the off-site purge
+  have no safe operation. A test keeps every effect and operation classified.
+- the drop effect binds what the ledger cannot: `purge_local_backups` refuses (`backup_tenant_mismatch`) any listed backup whose
+  `backups/<id>/store/` does not hold exactly this plan's tenant directory (the backup effect captures into `store/<tenant id>/candidate/<stamp>/`;
+  the reservation holds no tenant), before it removes any of them, and a missing backup is done. `remove_restore_copies` proves every copy before
+  it removes any: a copy whose database exists must carry this tenant's marker; a copy whose database is gone is finished by name only when the
+  gate's own record `restore-effects/<name>.json` names (by `backupId`, the one fact it holds) a local backup of this tenant, or when nothing of it
+  is left; anything else is `restore_copy_unbound`. The record is removed last so a resumed run still has it.
 - scope: `--scope local|network` on the gate's command line says which effects this instance serves (never the environment, which an
   `EnvironmentFile=` line could override). `network` serves only `tenant_offsite_purge_effect` and the `purge` operation of
   `tenant_telephony_effect` (the two that need the network and hold their own secrets) and trusts only the `tenant-telephony` and

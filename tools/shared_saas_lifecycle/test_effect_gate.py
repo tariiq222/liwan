@@ -921,6 +921,50 @@ class DeletionArmedTests(GateCase):
                 self.refused_as('deletion_unarmed', effect, request)
 
 
+class DestructiveClassificationTests(GateCase):
+    """Every effect and every operation is classified on purpose: the destructive set is what is left after the listed safe ones."""
+    NOT_A_DELETION = {'odoo_effect', 'odoo_backup', 'subscription_effect', 'admin_password_effect', 'tenant_status_effect', 'tenant_deletion_arm_effect'}
+
+    def test_every_effect_the_gate_serves_is_classified_exactly_once(self):
+        classes = [set(gate.ALWAYS_DESTRUCTIVE), set(gate.SAFE_OPERATIONS), self.NOT_A_DELETION]
+        self.assertEqual(set(gate.EFFECTS), set().union(*classes))
+        self.assertEqual(sum(len(group) for group in classes), len(set(gate.EFFECTS)))
+
+    def test_every_operation_the_schema_accepts_is_either_listed_as_safe_or_a_deletion(self):
+        accepted = {gate.STORAGE_EFFECT: schema.STORAGE_OPERATIONS, gate.TELEPHONY_EFFECT: schema.TELEPHONY_OPERATIONS}
+        self.assertEqual(set(accepted), set(gate.SAFE_OPERATIONS))
+        for effect, operations in accepted.items():
+            self.assertLessEqual(set(gate.SAFE_OPERATIONS[effect]), set(operations))  # a safe name the schema never accepts is a typo
+            for operation in operations:
+                with self.subTest(effect=effect, operation=operation):
+                    expected = operation not in gate.SAFE_OPERATIONS[effect]
+                    self.assertEqual(expected, gate.is_real_deletion(effect, {'operation': operation}))
+        self.assertEqual({'drop'}, set(schema.STORAGE_OPERATIONS) - set(gate.SAFE_OPERATIONS[gate.STORAGE_EFFECT]))
+        self.assertEqual({'drop', 'purge'}, set(schema.TELEPHONY_OPERATIONS) - set(gate.SAFE_OPERATIONS[gate.TELEPHONY_EFFECT]))
+
+    def test_the_schema_accepts_exactly_the_operations_it_lists(self):
+        for effect, build, operations in (('tenant_storage_effect', storage_request, schema.STORAGE_OPERATIONS),
+                                          ('tenant_telephony_effect', telephony_request, schema.TELEPHONY_OPERATIONS)):
+            for operation in operations:
+                request = telephony_purge_request() if operation == 'purge' else build(operation=operation)
+                schema.validate(effect, request)
+            with self.assertRaises(schema.SchemaError):
+                schema.validate(effect, build(operation='wipe'))
+
+    def test_an_operation_nobody_classified_is_a_deletion_that_needs_the_flag_and_the_ledger(self):
+        # a future operation the schema starts to accept: no flag, no entry, no pass
+        for effect, request in (('tenant_storage_effect', storage_request(operation='wipe')), ('tenant_telephony_effect', telephony_request(operation='wipe'))):
+            self.effects[effect] = 'echo'
+            with self.subTest(effect=effect):
+                lines, _ = self.converse({'effect': effect}, request)
+                self.assertEqual([{'error_code': 'deletion_disabled'}, {'exit': 2}], lines)
+                lines, _ = self.converse({'effect': effect}, request, env=dict(self.env, **{gate.DELETION_ENV: 'true'}))
+                self.assertEqual([{'error_code': 'deletion_unarmed'}, {'exit': 2}], lines)
+                self.assertTrue(gate.is_real_deletion(effect, request))
+                self.assertFalse(gate.is_real_deletion(effect, {**request, 'dryRun': True}))  # dry runs stay exempt
+        self.assertTrue(gate.is_real_deletion('tenant_storage_effect', {}))  # no operation at all is not a safe one
+
+
 def alive(pid):
     try:
         os.kill(pid, 0)

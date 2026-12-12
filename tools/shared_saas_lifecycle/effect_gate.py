@@ -63,9 +63,11 @@ STORAGE_EFFECT = 'tenant_storage_effect'
 TELEPHONY_EFFECT = 'tenant_telephony_effect'
 OFFSITE_EFFECT = 'tenant_offsite_purge_effect'
 ARM_EFFECT = 'tenant_deletion_arm_effect'
-# The operations that remove something, per effect that has both kinds. The drop effect and the off-site purge have no other kind.
-DESTRUCTIVE_OPERATIONS = {STORAGE_EFFECT: ('drop',), TELEPHONY_EFFECT: ('drop', 'purge')}
+# The drop effect and the off-site purge have no operation that removes nothing. The other effects with an `operation` list the operations
+# that remove nothing, and every other operation they accept is a deletion: an operation added to effect_schema.py is destructive until it
+# is listed here on purpose (test_effect_gate.DestructiveClassificationTests keeps every effect and operation classified).
 ALWAYS_DESTRUCTIVE = (DROP_EFFECT, OFFSITE_EFFECT)
+SAFE_OPERATIONS = {STORAGE_EFFECT: ('ensure', 'verify', 'rotate'), TELEPHONY_EFFECT: ('ensure', 'verify', 'suspend', 'resume')}
 # Every effect gets exactly these; the gate's other variables (the runtime config path, the deletion flag, secrets) stay behind
 # unless EFFECT_ENV names them for one effect.
 # LIWAN_BACKUP_KEYRING_DIR is the operator's backup keyring (a 0700 directory the effect account owns, one 0600 key
@@ -285,7 +287,10 @@ def is_real_deletion(effect, request):
     `drop` removes the company's provisioning record and its `purge` empties the company's state in the telephony cell, the off-site
     purge deletes the tenant's backup objects and every stage of the drop effect belongs to the final deletion, so all of them are
     deletions. Dry runs never change anything."""
-    destructive = effect in ALWAYS_DESTRUCTIVE or request.get('operation') in DESTRUCTIVE_OPERATIONS.get(effect, ())
+    if effect in SAFE_OPERATIONS:
+        destructive = request.get('operation') not in SAFE_OPERATIONS[effect]
+    else:
+        destructive = effect in ALWAYS_DESTRUCTIVE
     return destructive and request.get('dryRun') is not True
 
 
