@@ -1,41 +1,69 @@
-# Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""One backup per database at a time: an exclusive, non-blocking ``flock`` per database.
+"""One backup per database at a time, and a release that fences every capture out.
 
-The lock lives as long as the file descriptor, so it is released on every exit path: a
-normal return, an exception, or the process dying. A second run for the same database is
-refused at once; runs for other databases do not wait on it.
+Two ``flock`` files per database live in one lock directory that every party on the host sees:
+
+* ``<db>.lock``: an exclusive, non-blocking lock a capture holds for the length of its dump, so a second capture of the
+  same database is refused at once.
+* ``<db>.hold``: a capture takes it shared and non-blocking before the lock above; a release takes it exclusive from
+  before its snapshot until it commits or rolls back. A capture that meets the hold exits as held and writes nothing; a
+  release that meets a running capture waits a bounded time and then refuses before it stops anything. The captures a
+  release starts itself inherit its hold and skip the shared step (``holds_exclusively``).
+
+A lock lives as long as its file descriptor, so it is released on every exit path (a return, an exception, or the process
+dying, a SIGKILL included): no hold is ever stale. Runs for other databases do not wait on each other.
 """
 from __future__ import annotations
 
 import fcntl
 import os
 import stat
-import tempfile
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from deploy.backup.errors import BackupError, require
+from deploy.backup.errors import BackupError, BackupHeldError, require
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterable, Iterator, Mapping
 
+LOCK_DIR_ENV = 'LIWAN_BACKUP_LOCK_DIR'
 LOCK_DIR_NAME = 'liwan-backup-locks'
+# The unit's ``RuntimeDirectory=`` creates it; ``LOCK_DIR_ENV`` only overrides it for a caller that is not root.
+DEFAULT_LOCK_DIR = Path('/run') / LOCK_DIR_NAME
 LOCK_FILE_MODE = 0o644
+LOCK_SUFFIX = '.lock'
+HOLD_SUFFIX = '.hold'
+# The descriptor of its own exclusive hold that a release passes to the captures it starts (see `holds_exclusively`).
+RELEASE_HOLD_FD_ENV = 'LIWAN_BACKUP_RELEASE_HOLD_FD'
+# How long a release waits for a running capture before it refuses. Unmeasured: a staging drill is to time a real dump.
+BACKUP_HOLD_WAIT_SECONDS = 600
+HOLD_RETRY_SECONDS = 1
+# A directory that others can write into would let them plant or replace a lock file.
+UNSAFE_DIRECTORY_MODE = stat.S_IWGRP | stat.S_IWOTH
 
 
-def lock_directory() -> Path:
-    """The private directory under the system temporary directory that holds the lock files.
+def lock_directory(environ: Mapping[str, str] | None = None) -> Path:
+    """The private directory that holds the lock and hold files: ``LOCK_DIR_ENV`` when set, else ``DEFAULT_LOCK_DIR``.
 
-    It is refused unless this user owns it, so another user cannot plant a lock directory
-    (or a symlink to one) there.
+    It is created ``0700`` when absent and refused unless it is a real directory (not a link) owned by this user that no
+    group or other can write to, so nobody else can plant a lock directory or a symlink to one. A caller that cannot use
+    the default (not root, no ``RuntimeDirectory``) is told to name another one; there is no fallback.
     """
-    directory = Path(tempfile.gettempdir()) / LOCK_DIR_NAME
-    directory.mkdir(mode=0o700, exist_ok=True)
-    info = directory.lstat()
+    environ = os.environ if environ is None else environ
+    configured = environ.get(LOCK_DIR_ENV, '').strip()
+    directory = Path(configured) if configured else DEFAULT_LOCK_DIR
+    hint = f'set {LOCK_DIR_ENV} to an absolute directory this user owns'
+    require(directory.is_absolute(), f'{LOCK_DIR_ENV} must be an absolute path, not {configured!r}')
+    try:
+        directory.mkdir(mode=0o700, exist_ok=True)
+        info = directory.lstat()
+    except OSError as error:
+        raise BackupError(f'cannot use the backup lock directory {directory}: {error.strerror}; {hint}') from error
     require(
-        stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid(),
-        f'default lock directory {directory} is not a directory owned by this user',
+        stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & UNSAFE_DIRECTORY_MODE,
+        f'the backup lock directory {directory} is not a directory owned by this user without group or other '
+        f'write access; {hint}',
     )
     return directory
 
@@ -70,21 +98,165 @@ def open_lock_file(path: Path) -> int:
     return descriptor
 
 
+def is_current_file(descriptor: int, path: Path) -> bool:
+    """Whether ``path`` still names the file ``descriptor`` has open: a lock on a deleted or replaced file locks nothing."""
+    try:
+        current = os.stat(path, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    except OSError as error:
+        raise BackupError(f'cannot check the backup lock {path}: {error.strerror}') from error
+    held = os.fstat(descriptor)
+    return (held.st_dev, held.st_ino) == (current.st_dev, current.st_ino)
+
+
+def _flock(descriptor: int, operation: int, path: Path) -> bool:
+    """Take a non-blocking lock; False when another process holds a conflicting one."""
+    try:
+        fcntl.flock(descriptor, operation | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    except OSError as error:
+        raise BackupError(f'cannot lock {path}: {error.strerror}') from error
+    return True
+
+
+def holds_exclusively(hold_path: Path, environ: Mapping[str, str] | None = None) -> bool:
+    """Whether this process already holds ``hold_path`` exclusively, through a descriptor the release that took the hold passed on.
+
+    This is the only way past the shared step, and it cannot be claimed, only had: the descriptor named by
+    ``RELEASE_HOLD_FD_ENV`` must be an open file that is the current ``hold_path`` (not a deleted or replaced one), and a
+    non-blocking exclusive ``flock`` on it must succeed. That succeeds on the release's own open file description, which a
+    child shares by inheriting the descriptor, and on nothing else: another description of the same file fails while the
+    release holds it, so an ordinary caller that sets the variable, or opens the file itself, still meets the hold. If nobody
+    holds it, the lock the probe takes is a real exclusive hold of this process, which excludes the release and every other
+    capture the same way. Anything else (unset, not a descriptor, another file, a busy lock) answers no.
+    """
+    raw = (os.environ if environ is None else environ).get(RELEASE_HOLD_FD_ENV, '').strip()
+    if not raw.isdecimal():
+        return False
+    descriptor = int(raw)
+    try:
+        current = is_current_file(descriptor, hold_path)
+    except OSError:  # not an open descriptor of this process: nothing was passed on
+        return False
+    return current and _flock(descriptor, fcntl.LOCK_EX, hold_path)
+
+
 @contextmanager
-def database_lock(db: str) -> Iterator[None]:
-    """Hold an exclusive, non-blocking lock on this database's lock file."""
-    path = lock_directory() / f'{db}.lock'
+def _capture_lock(directory: Path, db: str) -> Iterator[None]:
+    """The exclusive, non-blocking lock of one capture of ``db``: another capture of the same database refuses the run."""
+    path = directory / f'{db}{LOCK_SUFFIX}'
     descriptor = open_lock_file(path)
     try:
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+        if not _flock(descriptor, fcntl.LOCK_EX, path):
             raise BackupError(
                 f'another backup of database {db} is already running (lock {path}); '
                 'refusing a concurrent run',
-            ) from None
-        except OSError as error:
-            raise BackupError(f'cannot lock {path}: {error.strerror}') from error
+            )
         yield
     finally:
         os.close(descriptor)
+
+
+@contextmanager
+def database_lock(db: str) -> Iterator[None]:
+    """Hold this database's capture lock, once no release holds the database.
+
+    The hold file is taken shared first: a release holding it refuses the run as :class:`BackupHeldError`, before anything
+    is written. Then the exclusive, non-blocking capture lock: another capture of the database refuses the run. The
+    captures a release starts itself skip the shared step, because the release's hold is exclusive: see
+    :func:`holds_exclusively`.
+    """
+    directory = lock_directory()
+    hold_path = directory / f'{db}{HOLD_SUFFIX}'
+    if holds_exclusively(hold_path):
+        with _capture_lock(directory, db):
+            yield
+        return
+    hold = open_lock_file(hold_path)
+    try:
+        if not _flock(hold, fcntl.LOCK_SH, hold_path):
+            raise BackupHeldError(db)
+        require(is_current_file(hold, hold_path), f'the backup hold file {hold_path} was replaced while it was locked')
+        with _capture_lock(directory, db):
+            yield
+    finally:
+        os.close(hold)
+
+
+class ReleaseHold:
+    """The exclusive hold a release keeps on every database it is about to snapshot, until it commits or rolls back.
+
+    ``acquire`` is all or nothing; ``require`` is the check the release makes before every statement that terminates the
+    sessions of a database, so a database this process does not hold is never touched. The descriptors are not
+    inheritable, so no child process (a compose run, a capture) keeps a hold alive, and a killed release frees them all.
+    """
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+        self._held: dict[str, int] = {}
+
+    def _path(self, database: str) -> Path:
+        return self.directory / f'{database}{HOLD_SUFFIX}'
+
+    def acquire(
+        self,
+        databases: Iterable[str],
+        *,
+        wait_seconds: float,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> list[str]:
+        """Hold every database not yet held, waiting up to ``wait_seconds`` for running captures to end.
+
+        Returns the databases still busy at the deadline (empty on success); on a refusal nothing stays held.
+        """
+        deadline = clock() + wait_seconds
+        pending = [name for name in dict.fromkeys(databases) if name not in self._held]
+        while True:
+            try:
+                pending = [name for name in pending if not self._take(name)]
+            except BackupError:
+                self.release()  # a lock file that cannot be used ends the attempt: nothing stays held
+                raise
+            if not pending:
+                return []
+            remaining = deadline - clock()
+            if remaining <= 0:
+                self.release()
+                return pending
+            sleep(min(HOLD_RETRY_SECONDS, remaining))
+
+    def _take(self, database: str) -> bool:
+        path = self._path(database)
+        descriptor = open_lock_file(path)
+        try:
+            taken = _flock(descriptor, fcntl.LOCK_EX, path) and is_current_file(descriptor, path)
+        except BackupError:
+            os.close(descriptor)
+            raise
+        if taken:
+            self._held[database] = descriptor
+        else:
+            os.close(descriptor)
+        return taken
+
+    def require(self, database: str) -> None:
+        """Refuse unless this process still holds ``database``: held, and its hold file not deleted or replaced."""
+        descriptor = self._held.get(database)
+        require(
+            descriptor is not None and is_current_file(descriptor, self._path(database)),
+            f'the backup hold on database {database} is not held',
+        )
+
+    def descriptor(self, database: str) -> int:
+        """The open hold file of ``database``, for a child that must inherit the hold (the release's own captures)."""
+        self.require(database)
+        return self._held[database]
+
+    def release(self) -> None:
+        """Drop every hold; calling it again, or with nothing held, does nothing."""
+        for descriptor in self._held.values():
+            os.close(descriptor)
+        self._held.clear()

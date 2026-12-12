@@ -4,20 +4,23 @@
 ARG CADDY_VERSION=2.11.7
 ARG XCADDY_VERSION=0.4.7
 ARG RATELIMIT_MODULE=github.com/mholt/caddy-ratelimit@v0.1.0
-# Caddy 2.11.7 builds against go-jose v4.1.5 and x/net v0.59.0, which carry fixed vulnerabilities: build with the fixed releases.
+# Caddy 2.11.7 builds against go-jose v4.1.5, x/net v0.59.0 and klauspost/compress v1.20.1, which carry fixed vulnerabilities: build with the fixed releases.
 ARG GO_JOSE_MODULE=github.com/go-jose/go-jose/v4@v4.1.6
 ARG X_NET_MODULE=golang.org/x/net@v0.62.0
+ARG COMPRESS_MODULE=github.com/klauspost/compress@v1.20.2
 
 FROM caddy:${CADDY_VERSION}-builder@sha256:c4cd20eaa0b69112fd5d4f721ffc9671687e1d5d0b155c8620cf7546dbef94c0 AS build
 ARG XCADDY_VERSION
 ARG RATELIMIT_MODULE
 ARG GO_JOSE_MODULE
 ARG X_NET_MODULE
+ARG COMPRESS_MODULE
 RUN go install github.com/caddyserver/xcaddy/cmd/xcaddy@v${XCADDY_VERSION} \
     && xcaddy build \
       --with "${RATELIMIT_MODULE}" \
       --replace "github.com/go-jose/go-jose/v4=${GO_JOSE_MODULE}" \
-      --replace "golang.org/x/net=${X_NET_MODULE}"
+      --replace "golang.org/x/net=${X_NET_MODULE}" \
+      --replace "github.com/klauspost/compress=${COMPRESS_MODULE}"
 
 FROM caddy:${CADDY_VERSION}@sha256:36c24ad91a7ff7bc4c87fe22bfa8df3c4b18da0773d73fc12ee2c52b98c0bb7e
 # The Alpine base of the official image lags security releases: take every fix published since it was built.

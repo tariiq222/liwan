@@ -546,6 +546,22 @@ class TestPayrollEosProvision(PayrollFinanceCase):
             UNPAID_LEAVE_BEYOND_FREE: Decimal('0.5'), UNPAID_LEAVE_ALL_DAYS: Decimal('20.5'), UNPAID_LEAVE_NONE: 0,
         }, date(2026, 11, 30))
 
+    def test_provision_counts_the_half_edge_days_of_a_long_half_day_type_leave(self):
+        half_type = self.env['hr.leave.type'].create({
+            'name': 'Provision half-day long unpaid', 'request_unit': 'half_day', 'requires_allocation': False,
+        })
+        self.env['liwan.hr.payroll.settings']._liwan_save(
+            self.company, {'unpaid_leave_type_ids': [(6, 0, [half_type.id])]},
+        )
+        # 25 May to 3 July is 40 days; an afternoon start and a morning end take one day off.
+        self._leave(
+            self.employee, date(2026, 5, 25), date(2026, 7, 3), half_type,
+            request_date_from_period='pm', request_date_to_period='am',
+        )
+        self._assert_provision_cut_by_rule({
+            UNPAID_LEAVE_BEYOND_FREE: 19, UNPAID_LEAVE_ALL_DAYS: 39, UNPAID_LEAVE_NONE: 0,
+        }, date(2026, 11, 30))
+
     def test_provision_counts_only_the_leave_days_that_have_happened_at_month_end(self):
         # November 20 to December 14 is 25 days: 11 up to the end of November, all 25 up to the end of December.
         self._leave(self.employee, date(2026, 11, 20), date(2026, 12, 14))
@@ -696,3 +712,50 @@ class TestPayrollEosProvision(PayrollFinanceCase):
         self.assertEqual(december.json()['amount'], float(money(december_target - november_target)))
         self.assertEqual(self._accrual().amount, float(december_target))
         self.assertEqual(self._provision_account_totals(), (december_target, Decimal(0)))
+
+    # --- the statutory-benefits switch ----------------------------------------------------------------------------
+
+    def _set_statutory_benefits(self, value, **extra):
+        self.env['liwan.hr.compensation'].search([('employee_id', '=', self.employee.id)]).write({
+            'statutory_benefits_apply': value, **extra,
+        })
+
+    def _estimated_award(self, termination_date='2026-11-30'):
+        self.login_as(self.poster)
+        res = self.api('GET', f'/api/v1/hr/payroll/eos/{self.employee.id}/estimate?date={termination_date}&case=termination')
+        self.assertEqual(res.status_code, 200, res.text)
+        return res.json()['award']
+
+    def test_the_provision_target_is_zero_where_statutory_benefits_do_not_apply(self):
+        self.assertEqual(self._target(date(2026, 11, 30)), Decimal('33750.00'))
+        self._set_statutory_benefits(False)
+        self.assertEqual(self._target(date(2026, 11, 30)), Decimal(0))
+        self.assertEqual(self._estimated_award(), 0)
+
+    def test_a_contractor_with_the_switch_on_has_the_settlement_award_as_provision_target(self):
+        self._set_statutory_benefits(True, relationship_type='consultant')
+        self.assertEqual(self._target(date(2026, 11, 30)), Decimal('33750.00'))
+        self.assertEqual(float(self._target(date(2026, 11, 30))), self._estimated_award())
+
+    def test_switching_off_reverses_the_booked_provision_once_and_switching_on_books_it_again_once(self):
+        self._posted_run('2026-11')
+        november = self._provision('2026-11')
+        self.assertEqual((november.status_code, november.json()['amount']), (201, 33750.00), november.text)
+
+        self._set_statutory_benefits(False)
+        self._posted_run('2026-12')
+        december = self._provision('2026-12')
+        self.assertEqual(december.status_code, 201, december.text)
+        self.assertEqual(abs(december.json()['amount']), 33750.00)
+        self.assertEqual(self._accrual().amount, 0)
+        credited, debited = self._provision_account_totals()
+        self.assertEqual(credited - debited, Decimal(0))
+
+        self._set_statutory_benefits(True)
+        self._posted_run('2027-01')
+        january = self._provision('2027-01')
+        self.assertEqual(january.status_code, 201, january.text)
+        january_target = eos_award(WAGE, service_years(SERVICE_START, date(2027, 1, 31)), 'termination')
+        self.assertEqual(january.json()['amount'], float(january_target))
+        self.assertEqual(self._accrual().amount, float(january_target))
+        self.assertEqual(self._provision_account_totals()[0] - self._provision_account_totals()[1], january_target)

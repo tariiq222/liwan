@@ -28,6 +28,7 @@ const editLabel = computed(() => t(props.compensation ? 'hrPayroll.compensation.
     <SharedEmptyState v-if="!compensation" compact :title="t('hrPayroll.compensation.empty')" :description="t('hrPayroll.compensation.emptyHint')" />
     <SharedPropertiesPanel v-else>
       <SharedPropertyRow :label="t('hrPayroll.compensation.relationship')" :value="relationshipLabel(compensation.relationship_type)" />
+      <SharedPropertyRow :label="t('hrPayroll.compensation.statutoryBenefits')" :value="t(compensation.statutory_benefits_apply ? 'hrPayroll.compensation.statutoryBenefitsApplied' : 'hrPayroll.compensation.statutoryBenefitsExcluded')" />
       <SharedPropertyRow :label="t('hrPayroll.compensation.basicWage')" :value="money(compensation.basic_wage)" />
       <SharedPropertyRow :label="t('hrPayroll.compensation.housingAllowance')" :value="money(compensation.housing_allowance)" />
       <SharedPropertyRow :label="t('hrPayroll.compensation.transportAllowance')" :value="money(compensation.transport_allowance)" />
@@ -41,6 +42,6 @@ const editLabel = computed(() => t(props.compensation ? 'hrPayroll.compensation.
       <SharedPropertyRow :label="t('hrPayroll.compensation.gosiRegistrationDate')" :value="compensation.gosi_registration_date ? formatDate(compensation.gosi_registration_date) : null" />
       <SharedPropertyRow :label="t('hrPayroll.compensation.nationality')" :value="compensation.nationality?.name" />
     </SharedPropertiesPanel>
-    <HrPayrollRelationshipWarning v-if="compensation" :relationship="compensation.relationship_type" />
+    <HrPayrollRelationshipWarning v-if="compensation" :relationship="compensation.relationship_type" :statutory-benefits="compensation.statutory_benefits_apply" />
   </SharedRecordSection>
 </template>

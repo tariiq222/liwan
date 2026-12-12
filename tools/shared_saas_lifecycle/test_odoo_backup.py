@@ -19,6 +19,8 @@ try:
     from tools.shared_saas_lifecycle import odoo_backup
 except ImportError:
     odoo_backup = None
+from deploy.backup import tenant_restore
+from deploy.backup.errors import BackupError
 
 class BackupBoundaryTests(unittest.TestCase):
     def test_global_gate_is_not_reclaimed_after_interrupted_owner(self):
@@ -130,9 +132,9 @@ class BackupBoundaryTests(unittest.TestCase):
                 [('a', tarfile.REGTYPE), ('a/b', tarfile.REGTYPE)],
                 [('a/b', tarfile.REGTYPE), ('a', tarfile.REGTYPE)],
             ]:
-                with self.subTest(entries=entries), self.assertRaises(odoo_effect.EffectError):
-                    odoo_backup.validate_archive(self.archive(root, entries))
-            self.assertEqual(odoo_backup.validate_archive(self.archive(root, [('aa/file', tarfile.REGTYPE)])), 1)
+                with self.subTest(entries=entries), self.assertRaises(BackupError):
+                    tenant_restore.validate_archive(self.archive(root, entries))
+            self.assertEqual(tenant_restore.validate_archive(self.archive(root, [('aa/file', tarfile.REGTYPE)])), 1)
 
     def test_artifact_hash_tampering_is_rejected(self):
         self.assertIsNotNone(odoo_backup)
@@ -285,17 +287,17 @@ class RestoreIsolationTests(unittest.TestCase):
     DATABASE = 'liwan_scratch_' + 'b' * 32
 
     def test_create_stage_is_one_admin_statement_in_database_postgres(self):
-        script = odoo_backup.create_database_script(self.DATABASE)
+        script = tenant_restore.create_database_script(self.DATABASE, 'restore-db')
         create = script.index('CREATE DATABASE "' + self.DATABASE + '"')
         # shlex.quote splits the recipe's single quotes, so the options are checked after the name.
         self.assertTrue(create < script.index('LC_COLLATE') < script.index('TEMPLATE template0'))
         self.assertTrue(script.startswith('set -eu\nexport PGPASSWORD="$POSTGRES_PASSWORD"\n'))
         self.assertIn('-U postgres -v ON_ERROR_STOP=1 -q -d postgres -c ', script)
         self.assertEqual(script.count('-U postgres'), 1)
-        self.assertNotIn('CREATE DATABASE', odoo_backup.restore_database_script(self.DATABASE))
+        self.assertNotIn('CREATE DATABASE', tenant_restore.restore_database_script(self.DATABASE, 'restore-db'))
 
     def test_restore_script_prepares_as_admin_then_restores_as_the_runtime_role_only(self):
-        script = odoo_backup.restore_database_script(self.DATABASE)
+        script = tenant_restore.restore_database_script(self.DATABASE, 'restore-db')
         revoke = script.index('REVOKE CONNECT ON DATABASE "' + self.DATABASE + '" FROM PUBLIC')
         grant, assertion = script.index('GRANT CONNECT ON DATABASE'), script.index('public_connect_not_revoked')
         bootstrap, skeleton = script.index('CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public'), script.index("<<'LIWAN_TENANT_SCHEMA'")
@@ -314,11 +316,11 @@ class RestoreIsolationTests(unittest.TestCase):
         self.assertTrue(script.index('export PGPASSWORD="$POSTGRES_PASSWORD"') < revoke)
         self.assertTrue(skeleton < script.index('export PGPASSWORD="$ODOO_DB_PASSWORD"') < restore)
         # The skeleton script is the repository file itself, in a quoted here-document, run in database postgres.
-        self.assertIn(odoo_effect.AI_TENANT_SCHEMA.read_text().rstrip('\n'), script)
+        self.assertIn(tenant_restore.AI_TENANT_SCHEMA.read_text().rstrip('\n'), script)
         self.assertIn('-d postgres -v tenant_db="$1" -f - <<', script)
 
     def test_ai_stage_logs_in_as_the_ai_role_or_drains_the_archive_without_one(self):
-        script = odoo_backup.restore_ai_script()
+        script = tenant_restore.restore_ai_script('restore-db')
         self.assertIn('exec pg_restore -h restore-db -U liwan_ai --no-owner -n liwan_ai --exit-on-error --single-transaction -d "$1"', script)
         self.assertEqual(script.count('pg_restore '), 2)  # the archive listing and the exec line
         self.assertTrue(script.index('ai_data_without_role') < script.index('exit 0') < script.index('export PGPASSWORD="$AI_DB_PASSWORD"'))
@@ -328,15 +330,15 @@ class RestoreIsolationTests(unittest.TestCase):
         self.assertTrue(script.index('-U postgres') < script.index('ai_password_missing') < script.index('ai_data_without_role'))
 
     def test_drop_stage_removes_only_the_target_in_database_postgres(self):
-        script = odoo_backup.drop_target_script(self.DATABASE)
+        script = tenant_restore.drop_target_script(self.DATABASE, 'restore-db')
         self.assertIn('-d postgres -c \'DROP DATABASE IF EXISTS "' + self.DATABASE + '" WITH (FORCE)\'', script)
         self.assertEqual(script.count('-U postgres'), 1)
 
     def test_drop_stage_quotes_the_name_as_an_identifier_and_refuses_a_malformed_one(self):
         with self.assertRaisesRegex(ValueError, '^database_identifier_rejected$'):
-            odoo_backup.drop_target_script('liwan_scratch_x" CASCADE; --')
+            tenant_restore.drop_target_script('liwan_scratch_x" CASCADE; --', 'restore-db')
         with self.assertRaisesRegex(ValueError, '^database_identifier_rejected$'):
-            odoo_backup.drop_target_script('')
+            tenant_restore.drop_target_script('', 'restore-db')
 
     def test_restore_operation_passes_the_isolating_script_to_the_restore_container(self):
         self.assertTrue(odoo_backup)
@@ -368,9 +370,9 @@ class RestoreIsolationTests(unittest.TestCase):
                 with self.assertRaisesRegex(odoo_effect.EffectError, '^restore_stopped_after_database$'):
                     runner.restore()
         # The failing first stage is followed by the drop of the fresh target; the AI stage never starts.
-        self.assertEqual(streams, [('restore-create', odoo_backup.create_database_script(self.DATABASE), self.DATABASE),
-                                   ('restore-db', odoo_backup.restore_database_script(self.DATABASE), self.DATABASE),
-                                   ('restore-drop', odoo_backup.drop_target_script(self.DATABASE), self.DATABASE)])
+        self.assertEqual(streams, [('restore-create', tenant_restore.create_database_script(self.DATABASE, 'restore-db'), self.DATABASE),
+                                   ('restore-db', tenant_restore.restore_database_script(self.DATABASE, 'restore-db'), self.DATABASE),
+                                   ('restore-drop', tenant_restore.drop_target_script(self.DATABASE, 'restore-db'), self.DATABASE)])
 
     def test_a_failed_create_never_drops_the_name(self):
         with tempfile.TemporaryDirectory() as raw:
@@ -578,7 +580,8 @@ class ComposeFixture:
         passphrase = keyring / 'k2'
         passphrase.write_text('one console backup passphrase\n', encoding='utf-8')
         passphrase.chmod(0o600)
-        self.environment = patch.dict(os.environ, {'LIWAN_BACKUP_KEYRING_DIR': str(keyring), 'LIWAN_BACKUP_KEY_ID': 'k2'})
+        self.environment = patch.dict(os.environ, {'LIWAN_BACKUP_KEYRING_DIR': str(keyring), 'LIWAN_BACKUP_KEY_ID': 'k2',
+                                                   'LIWAN_BACKUP_LOCK_DIR': str(root / 'locks')})  # the default is root's
 
     def add(self, content, store=True):
         key, sha1, size = attachment(content)

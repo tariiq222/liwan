@@ -93,8 +93,8 @@ volumes to `10002:10002`, then exits 0. `cell-db` runs as `postgres` with `read_
   and triggers deletion of its audio (local and OCI). FreeSWITCH `mod_json_cdr` files retain call metadata until rotated
   or pruned on the cell host, and `pbx-agent`'s SQLite queue retains acknowledged event bodies for 24 hours after Odoo
   accepts them.
-- **Workspace deletion purge.** On 30-day workspace deletion (`clean_telephony` in the control-plane shared worker, configured
-  via `LIWAN_TELEPHONY_AGENT_URL` and `LIWAN_TELEPHONY_ADMIN_TOKEN`), `pbx-agent` serves `DELETE /internal/tenants/{tenant_id}`
+- **Workspace deletion purge.** On 30-day workspace deletion (`clean_telephony` in the control-plane shared worker, run as an effect of the network effect gate and configured
+  there, in `/etc/liwan/effect-network.env`, via `LIWAN_TELEPHONY_AGENT_URL` and `LIWAN_TELEPHONY_ADMIN_TOKEN`), `pbx-agent` serves `DELETE /internal/tenants/{tenant_id}`
   on its private port (`8601`), authenticated with `X-Liwan-PBX-Admin-Token` against `PBX_ADMIN_TOKEN` (`LIWAN_TELEPHONY_ADMIN_TOKEN`,
   fail-closed when empty). It records a durable `purged_tenants` tombstone in SQLite, stops active recordings and kills Sofia
   gateways, purges the tenant's SQLite queue/sessions/local recordings, and deletes its `cell-db` rows and snapshot cache.
@@ -150,18 +150,24 @@ SIP TLS is disabled by default (`LIWAN_TELEPHONY_SIP_TLS=false`), so `5061/tcp` 
 ## Upgrading a cell with an existing `cell-db` volume
 
 `postgres/01-schema.sql` initializes a fresh volume. On an existing **call-queue-era** volume, `pbx-agent` startup
-runs a repeatable transaction that adds company ownership to lines, extensions and queues, the DID business-hours
-opt-in (default `false`), the line's durable `gateway_reload_pending` flag (default `false`; `PUT /lines/{id}` sets it
-when the trunk gateway changed and clears it after FreeSWITCH reloaded the gateway, so a failed reload is retried on the
-next request; the line's `gateway_token` UUID, replaced by every write, lets the clear apply only to the write that was
-reloaded; a reload still running 3 s after the request arrived leaves the flag set and answers
-`gateway_reload_pending: true`), and `fs_business_hours`. It preserves existing lines, passwords, sessions, routes, queues
-and recording policy; do not remove the volume for this upgrade. A schedule is local to `(tenant_id, company_id)`;
-its positive revision prevents an older signed retry from replacing a newer policy. `apps/pbx-agent/tests/test_hours_postgres.py`
-runs the upgrade three times on a throwaway PostgreSQL cluster and compares the result with `postgres/01-schema.sql`.
+first expands the queue strategy CHECK to accept `random` and `fewest_calls`, keeping all queue rows and settings.
+This idempotent update uses the existing table owner; it does not add grants. Only the first upgrade takes a
+table lock; subsequent starts inspect the constraint without altering it.
+
+Startup then checks the hours columns and runs any missing additions in one repeatable transaction, serializing
+concurrent first upgrades. A complete schema needs no table alteration on later starts. The additions are company
+ownership of lines, extensions and queues, the DID business-hours opt-in (default `false`), the line's durable `gateway_reload_pending` flag (default `false`;
+`PUT /lines/{id}` sets it when the trunk gateway changed and clears it after FreeSWITCH reloaded the gateway, so a
+failed reload is retried on the next request; the line's `gateway_token` UUID, replaced by every write, lets the clear
+apply only to the write that was reloaded; a reload still running 3 s after the request arrived leaves the flag set and
+answers `gateway_reload_pending: true`), and `fs_business_hours`. It preserves existing lines, passwords, sessions,
+routes, queues and recording policy; do not remove the volume for this upgrade. A schedule is local to
+`(tenant_id, company_id)`; its positive revision prevents an older signed retry from replacing a newer policy.
+`apps/pbx-agent/tests/test_hours_postgres.py` runs the upgrade three times on a throwaway PostgreSQL cluster and
+compares the result with `postgres/01-schema.sql`.
 
 A volume created **before call queues** still has `fs_inbound_routes.target_extension` and lacks queue tables;
-that older unsupported layout is refused before any hours migration. The following reset applies only to that
+that older unsupported layout is refused before either migration. The following reset applies only to that
 pre-queue layout and removes its stored cell configuration. For cell `cell-1`:
 
 ```sh

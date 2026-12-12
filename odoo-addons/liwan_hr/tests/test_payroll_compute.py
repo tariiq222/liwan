@@ -167,6 +167,40 @@ class TestPayrollCompute(PayrollCase):
         self.assertEqual(leave.number_of_days, 0.25)
         self.assertEqual(self._lines(self._payslip(employee))['UNPAID'], -100.00)
 
+    def test_long_half_day_type_leave_deducts_its_calendar_days_with_half_edge_days_in_each_month(self):
+        half_type = self.env['hr.leave.type'].create({
+            'name': 'Unpaid half days', 'requires_allocation': False, 'request_unit': 'half_day',
+        })
+        self.env['liwan.hr.payroll.settings']._liwan_save(self.env.company, {
+            'unpaid_leave_type_ids': [(4, half_type.id)],
+        })
+        months = (
+            (date(2026, 5, 1), date(2026, 5, 31)), (date(2026, 6, 1), date(2026, 6, 30)),
+            (date(2026, 7, 1), date(2026, 7, 31)),
+        )
+        # 25 May to 3 July: 7 days in May, the whole of June, 3 days in July; a day rate of 200 (6000 / 30).
+        variants = (
+            ('am', 'pm', (-1400, -6000, -600)),
+            ('pm', 'pm', (-1300, -6000, -600)),
+            ('am', 'am', (-1400, -6000, -500)),
+            ('pm', 'am', (-1300, -6000, -500)),
+        )
+        for from_period, to_period, deductions in variants:
+            with self.subTest(periods=f'{from_period}-{to_period}'):
+                employee = self.make_employee(f'Half Edges {from_period} {to_period}', country='EG')
+                self.set_compensation(employee, 6000)
+                leave = self.env['hr.leave'].create({
+                    'employee_id': employee.id, 'holiday_status_id': half_type.id,
+                    'request_date_from': date(2026, 5, 25), 'request_date_to': date(2026, 7, 3),
+                    'request_date_from_period': from_period, 'request_date_to_period': to_period,
+                })
+                leave.action_approve()
+                self.assertEqual(leave.state, 'validate')
+                self.assertEqual(
+                    [self._lines(self._payslip(employee, period=month))['UNPAID'] for month in months],
+                    list(deductions),
+                )
+
     def test_structure_using_saudi_rules_must_be_the_company_structure(self):
         child = self.env['hr.payroll.structure'].create({
             'name': 'Child of Saudi', 'parent_id': self.structure.id,

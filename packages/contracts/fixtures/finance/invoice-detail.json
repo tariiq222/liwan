@@ -78,6 +78,7 @@
     "confirmation_datetime": "2026-01-01T00:00:00Z",
     "qr_code": "ARFGaW5hbmNlIENvbXBhbnkgQQIPMzAwMDAwMDAwMDAwMDAzAxMyMDI2LTEwLTE4VDAwOjQ0OjM3BAcxMTUwLjAwBQYxNTAuMDA=",
     "submission": {
+      "environment": null,
       "errors": [],
       "last_attempt_at": null,
       "mode": null,
@@ -87,5 +88,6 @@
       "state": "not_applicable",
       "warnings": []
     }
-  }
+  },
+  "zatca_environment": null
 }

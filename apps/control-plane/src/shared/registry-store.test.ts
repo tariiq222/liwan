@@ -1,9 +1,9 @@
 import { createApp } from '../http.js'
 import { signMock as signServiceRequest, mockSessionQuery } from '../__tests__/helpers/vendor-session.js'
-import { withPublicationLock } from './registry-publisher.js'
+import { withPublicationLock, beginPublication } from './registry-publisher.js'
 import { expect, it } from 'vitest'
 import { registryMutationSchema, publishRegistryMutation, recoverRegistry } from './registry-store.js'
-import { mkdtemp, readFile, writeFile, access } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile, access, unlink, symlink } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -134,9 +134,93 @@ it('recovers a rolled-back first publication to an empty deny-all authority', as
 it('never audits a failed missing-marker recovery as completed', async () => {
   const f = fixture(), path = await publicationPath()
   await publishRegistryMutation(f.pool, path, actor, input)
-  await expect(recoverRegistry(f.pool, path, actor, 'No pending recovery')).rejects.toThrow()
+  await expect(recoverRegistry(f.pool, path, actor, 'No pending recovery')).rejects.toMatchObject({ code: 'registry_recovery_not_needed' })
   expect(f.state().audit.at(-1)?.[1]).toBe('registry.recovery_requested')
   expect(f.state().audit.flat()).not.toContain('registry.recovered')
+})
+const denyAll = JSON.stringify({ schemaVersion: 1, snapshotRevision: 0, targets: [] })
+const published = { schemaVersion: 1, snapshotRevision: 1, targets: [input.target] }
+it('republishes the database snapshot over the deny-all file of a rebuilt host and clears its own barrier', async () => {
+  const f = fixture(), path = await publicationPath()
+  await publishRegistryMutation(f.pool, path, actor, input)
+  await writeFile(path, denyAll)
+  const recovered = await recoverRegistry(f.pool, path, actor, 'Rebuilt host, empty registry')
+  expect(recovered).toEqual(published)
+  expect(JSON.parse(await readFile(path, 'utf8'))).toEqual(published)
+  expect(f.state().audit.at(-1)?.[1]).toBe('registry.recovery_requested')
+  await expect(access(`${path}.pending`)).rejects.toThrow()
+  await expect(access(`${path}.publisher-lock`)).rejects.toThrow()
+})
+it('republishes the database snapshot when the registry file is missing', async () => {
+  const f = fixture(), path = await publicationPath()
+  await publishRegistryMutation(f.pool, path, actor, input)
+  await unlink(path)
+  expect(await recoverRegistry(f.pool, path, actor, 'Registry file lost')).toEqual(published)
+  expect(JSON.parse(await readFile(path, 'utf8'))).toEqual(published)
+  await expect(access(`${path}.pending`)).rejects.toThrow()
+})
+it('resumes a recovery that crashed after starting its barrier', async () => {
+  const f = fixture(), path = await publicationPath()
+  await publishRegistryMutation(f.pool, path, actor, input)
+  await writeFile(path, denyAll)
+  await beginPublication(path, 1)
+  expect(await recoverRegistry(f.pool, path, actor, 'Resume interrupted republication')).toEqual(published)
+  expect(JSON.parse(await readFile(path, 'utf8'))).toEqual(published)
+  await expect(access(`${path}.pending`)).rejects.toThrow()
+})
+it.each([
+  ['a file at the database revision', JSON.stringify(published), 'registry_recovery_not_needed'],
+  ['a file ahead of the database', JSON.stringify({ ...published, snapshotRevision: 5 }), 'registry_ahead_of_database'],
+  ['a file that is not a snapshot', '{not json', 'registry_file_unreadable'],
+  ['a file without a revision', JSON.stringify({ targets: [] }), 'registry_file_unreadable'],
+])('refuses to republish over %s and leaves it untouched', async (_name, bytes, code) => {
+  const f = fixture(), path = await publicationPath()
+  await publishRegistryMutation(f.pool, path, actor, input)
+  await writeFile(path, bytes)
+  await expect(recoverRegistry(f.pool, path, actor, 'Registry already carries authority')).rejects.toMatchObject({ code })
+  expect(await readFile(path, 'utf8')).toBe(bytes)
+  await expect(access(`${path}.pending`)).rejects.toThrow()
+  await expect(access(`${path}.publisher-lock`)).rejects.toThrow()
+})
+it.each([
+  ['a bare revision', { snapshotRevision: 0 }],
+  ['a wrong schema version with malformed targets', { schemaVersion: 2, snapshotRevision: 1, targets: 'x' }],
+  ['revision zero carrying a target', { schemaVersion: 1, snapshotRevision: 0, targets: [input.target] }],
+  ['an extra field', { ...published, snapshotRevision: 2, extra: true }],
+  ['a malformed target', { schemaVersion: 1, snapshotRevision: 2, targets: [{ ...input.target, database: 'x', filestore: 'y' }] }],
+])('does not overwrite %s although the database is ahead', async (_name, content) => {
+  const f = fixture(), path = await publicationPath()
+  await publishRegistryMutation(f.pool, path, actor, input)
+  f.state().revision = 3
+  const bytes = JSON.stringify(content)
+  await writeFile(path, bytes)
+  await expect(recoverRegistry(f.pool, path, actor, 'File is not a snapshot')).rejects.toMatchObject({ code: 'registry_file_unreadable' })
+  expect(await readFile(path, 'utf8')).toBe(bytes)
+  await expect(access(`${path}.pending`)).rejects.toThrow()
+})
+it('refuses a registry path that is a symlink, a dangling symlink or a FIFO without reading it', async () => {
+  const f = fixture()
+  await publishRegistryMutation(f.pool, await publicationPath(), actor, input)
+  f.state().revision = 3
+  const links = async (make: (path: string, other: string) => void | Promise<void>) => {
+    const path = await publicationPath()
+    await make(path, join(path, '..', 'other.json'))
+    await expect(recoverRegistry(f.pool, path, actor, 'Registry path is not a regular file')).rejects.toMatchObject({ code: 'registry_file_unreadable' })
+    await expect(access(`${path}.pending`)).rejects.toThrow()
+    await expect(access(`${path}.publisher-lock`)).rejects.toThrow()
+    return path
+  }
+  const target = JSON.stringify(published)
+  const linked = await links(async (path, other) => { await writeFile(other, target); await symlink(other, path) })
+  expect(await readFile(join(linked, '..', 'other.json'), 'utf8')).toBe(target)
+  await links((path, other) => symlink(other, path))
+  await links(path => { expect(spawnSync('mkfifo', [path]).status).toBe(0) })
+})
+it('has nothing to republish while the database is at revision zero', async () => {
+  const f = fixture(), path = await publicationPath()
+  await expect(recoverRegistry(f.pool, path, actor, 'Empty database, missing file')).rejects.toMatchObject({ code: 'registry_recovery_not_needed' })
+  await expect(access(path)).rejects.toThrow()
+  await expect(access(`${path}.pending`)).rejects.toThrow()
 })
 it('publishes authorized mutations with matching audit and refuses a stale writer', async () => {
   const f = fixture(), path = await publicationPath()

@@ -1,6 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 
 from odoo import api, fields, models
@@ -12,7 +12,6 @@ from .payroll_math import (
     continuous_service_start,
     covered_periods,
     day_amount,
-    eos_award,
     money,
     service_years,
     unpaid_leave_service_days,
@@ -143,15 +142,9 @@ class LiwanHrPayrollEosSettlement(models.Model):
         calculator = self.env['liwan.hr.payroll.calculator']
         covered = defaultdict(Decimal)
         for leave in leaves:
-            first = max(leave.request_date_from, start)
-            last = min(leave.request_date_to, day)
-            span = (last - first).days + 1
-            if span <= 0:
-                continue
-            # The leave's days inside the window, in the unit the salary deduction uses, spread over its days.
-            share = calculator._liwan_leave_days(leave, first, last) / span
-            for offset in range(span):
-                covered[first + timedelta(days=offset)] += share
+            # The leave's days inside the window, in the unit the salary deduction uses: a half-taken edge day is 0.5.
+            for leave_day, share in calculator._liwan_leave_day_shares(leave, start, day).items():
+                covered[leave_day] += share
         return unpaid_leave_service_days(settings.unpaid_leave_service_rule, covered, start, day)
 
     @api.model
@@ -221,7 +214,8 @@ class LiwanHrPayrollEosSettlement(models.Model):
                 code, self.env._('%(name)s has no contract starting on a date.', name=employee.name),
                 field='employee_id', details={'employee_id': employee.id},
             )
-        wage = calculator._liwan_compensation(employee)._liwan_fixed_wage()
+        compensation = calculator._liwan_compensation(employee)
+        wage = compensation._liwan_fixed_wage()
         settings = self.env['liwan.hr.payroll.settings']._liwan_for_company(employee.company_id)
         years = self._liwan_service_years(employee, start, day, settings=settings)
         leave_days = self._liwan_leave_days(employee, settings, day)
@@ -231,7 +225,7 @@ class LiwanHrPayrollEosSettlement(models.Model):
             'service_years': years,
             'eos_wage': wage,
             'case': case,
-            'award': eos_award(wage, years, case),
+            'award': compensation._liwan_eos_award(years, case),
             'leave_days': leave_days,
             'leave_amount': day_amount(wage, leave_days, settings.day_divisor),
         }

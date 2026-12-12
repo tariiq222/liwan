@@ -28,6 +28,7 @@ export const HrCompensationSchema = z.object({
   gosi_registration_date: isoDate.nullable(),
   nationality: HrCompensationNationalitySchema.nullable(),
   relationship_type: HrPayrollRelationshipSchema,
+  statutory_benefits_apply: z.boolean(),
   currency: z.string().length(3),
 }).strict()
 
@@ -46,6 +47,7 @@ export const HrCompensationWriteSchema = z.object({
   gosi_number: z.string().nullable(),
   gosi_registration_date: isoDate.nullable(),
   relationship_type: HrPayrollRelationshipSchema,
+  statutory_benefits_apply: z.boolean(),
 }).strict()
 
 export type HrPayrollRelationship = z.infer<typeof HrPayrollRelationshipSchema>

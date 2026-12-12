@@ -144,6 +144,7 @@ STORYBOOK_COMPONENTS: tuple[str, ...] = tuple(component_file(path) for path in (
     'telephony/TelephonyQueuesCard.vue', 'telephony/TelephonyQueueForm.vue', 'telephony/TelephonyQueueSettingsCard.vue',
     'telephony/TelephonyBreakReasonsCard.vue', 'telephony/TelephonyDestinationField.vue',
     'telephony/TelephonyBusinessHoursFields.vue', 'telephony/TelephonyBusinessHoursSettingsCard.vue',
+    'telephony/TelephonyQueueReportTable.vue',
     'shared/layout/SubCard.vue', 'shared/layout/KpiStrip.vue', 'shared/data/Progress.vue', 'shared/layout/LinkCard.vue', 'shared/layout/IdentityCard.vue', 'shared/layout/HeaderTags.vue',
 ))
 STORY_CONTEXT = re.compile(r'''\bstoryContext\(\s*(['"])([^'"]+)\1''')

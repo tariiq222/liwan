@@ -33,8 +33,8 @@ TRACKED_FIELDS = {
         'open_deductions', 'total', 'state',
     )),
     # The relationship type is the customer's own classification, not pay data: who set it and to what is the
-    # record B12 needs, so its values are kept.
-    'liwan.hr.compensation': (('relationship_type',), (
+    # record B12 needs, so its values are kept. The statutory-benefits switch is the same kind of decision.
+    'liwan.hr.compensation': (('relationship_type', 'statutory_benefits_apply'), (
         'basic_wage', 'housing_allowance', 'transport_allowance', 'other_allowance', 'iban', 'bank_id',
         'gosi_number', 'gosi_registration_date',
     )),

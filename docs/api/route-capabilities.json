@@ -7305,6 +7305,22 @@
       "handler": "lookup",
       "no_capability_reason": null
     },
+    "GET /api/v1/telephony/queue-report": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.supervise",
+        "telephony.use"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.queues"
+      ],
+      "handler": "queue_report",
+      "no_capability_reason": null
+    },
     "GET /api/v1/telephony/queues": {
       "addon": "liwan_telephony",
       "auth": "user",

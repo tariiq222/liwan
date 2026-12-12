@@ -853,6 +853,43 @@ class TenantCloneOrderTests(unittest.TestCase):
         self.assertNotIn('complete', self.permits)
 
 
+class CancelRemovesContainerTests(unittest.TestCase):
+    """A timeout kills the one-off container, then removes it: `--rm` never removes one that was only created."""
+
+    def runner(self, container):
+        runner = object.__new__(odoo_effect.Runner)
+        runner.base = ['docker', 'compose']
+        runner.current_container = container
+        runner.child = None
+        return runner
+
+    def timeout(self, runner, docker):
+        sleeper = subprocess.Popen(['sleep', '30'], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.addCleanup(sleeper.kill)
+        self.addCleanup(sleeper.wait)
+        with unittest.mock.patch.object(odoo_effect.subprocess, 'Popen', return_value=sleeper), \
+                unittest.mock.patch.object(odoo_effect.subprocess, 'run', side_effect=docker) as run:
+            with self.assertRaisesRegex(odoo_effect.EffectError, '^runtime_timeout$'):
+                runner.command(['docker', 'compose', 'run'], timeout=0.05)
+        return [call.args[0] for call in run.call_args_list]
+
+    def test_a_timeout_kills_then_removes_the_container_that_never_started(self):
+        name = 'liwan-effect-aaaaaaaa-install'
+        issued = self.timeout(self.runner(name), lambda *args, **kwargs: None)
+        self.assertEqual(issued, [['docker', 'kill', name], ['docker', 'rm', '--force', name]])
+
+    def test_a_timeout_without_a_container_emits_no_docker_command(self):
+        self.assertEqual(self.timeout(self.runner(None), lambda *args, **kwargs: None), [])
+
+    def test_a_failing_removal_leaves_the_reported_error_unchanged(self):
+        def docker(args, **kwargs):
+            if args[1] == 'kill':
+                raise subprocess.TimeoutExpired(args, 15)
+            raise OSError('docker missing')
+        issued = self.timeout(self.runner('liwan-effect-bbbbbbbb-install'), docker)
+        self.assertEqual([args[1] for args in issued], ['kill', 'rm'])
+
+
 class AdminIdentityResultTests(unittest.TestCase):
     """What the control plane needs from a finished provision: the administrator the trial belongs to."""
     DATABASE = 'liwan_scratch_' + 'c' * 32

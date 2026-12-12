@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/vue3-vite'
 import { http, HttpResponse } from 'msw'
 import { MeSchema } from '@liwan/contracts'
+import { userEvent, waitFor, within } from 'storybook/test'
 import ZatcaEnvironment from '../../app/components/finance/governance/ZatcaEnvironment.vue'
 import { storyContext } from '../support/context'
 
@@ -19,6 +20,18 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-export const Sandbox: Story = { name: 'تجريبية مع صلاحية التحويل', args: { mode: 'sandbox' }, parameters: as(['finance.zatca.read', 'finance.zatca.environment']) }
-export const ReadOnly: Story = { name: 'بلا صلاحية التحويل', args: { mode: 'preprod' }, parameters: as(['finance.zatca.read']) }
-export const Production: Story = { name: 'الإنتاج مقفلة', args: { mode: 'prod' }, parameters: as(['finance.zatca.read', 'finance.zatca.environment']) }
+export const Sandbox: Story = { name: 'تجريبية مع صلاحية التحويل', args: { mode: 'sandbox', testDocuments: 0 }, parameters: as(['finance.zatca.read', 'finance.zatca.environment']) }
+export const ReadOnly: Story = { name: 'بلا صلاحية التحويل', args: { mode: 'preprod', testDocuments: 0 }, parameters: as(['finance.zatca.read']) }
+export const Production: Story = { name: 'الإنتاج مقفلة', args: { mode: 'prod', testDocuments: 0 }, parameters: as(['finance.zatca.read', 'finance.zatca.environment']) }
+export const WithTestDocuments: Story = {
+  name: 'مستندات تجريبية تحتاج إقرارًا',
+  args: { mode: 'sandbox', testDocuments: 4 },
+  parameters: as(['finance.zatca.read', 'finance.zatca.environment']),
+  play: async ({ canvasElement }) => {
+    // Open the switch: the count line and the acknowledgement box show before the request can be reviewed.
+    const canvas = within(canvasElement)
+    const open = await canvas.findByTestId('finance-zatca-mode-open')
+    await waitFor(() => { if ((open as HTMLButtonElement).disabled) throw new Error('not hydrated') })
+    await userEvent.click(open)
+  },
+}

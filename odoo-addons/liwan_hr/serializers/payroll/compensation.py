@@ -12,7 +12,10 @@ from odoo.addons.liwan_hr.serializers.dates import parse_optional_date
 from odoo.addons.liwan_hr.serializers.payroll.currency import currency_code
 
 AMOUNT_FIELDS = ('basic_wage', 'housing_allowance', 'transport_allowance', 'other_allowance')
-COMPENSATION_FIELDS = (*AMOUNT_FIELDS, 'iban', 'bank_id', 'gosi_number', 'gosi_registration_date', 'relationship_type')
+COMPENSATION_FIELDS = (
+    *AMOUNT_FIELDS, 'iban', 'bank_id', 'gosi_number', 'gosi_registration_date', 'relationship_type',
+    'statutory_benefits_apply',
+)
 RELATIONSHIP_KEYS = frozenset(key for key, _label in RELATIONSHIP_TYPES)
 
 
@@ -29,6 +32,7 @@ def dump_compensation(record):
         'gosi_registration_date': record.gosi_registration_date.isoformat() if record.gosi_registration_date else None,
         'nationality': {'id': country.id, 'name': country.name, 'code': country.code} if country else None,
         'relationship_type': record.relationship_type,
+        'statutory_benefits_apply': record.statutory_benefits_apply,
         'currency': currency_code(employee.company_id),
     }
 
@@ -72,4 +76,8 @@ def parse_compensation(payload):
     if relationship not in RELATIONSHIP_KEYS:
         raise ApiError(422, 'invalid', 'relationship_type is not a known relationship', field='relationship_type')
     vals['relationship_type'] = relationship
+    statutory = payload['statutory_benefits_apply']
+    if not isinstance(statutory, bool):
+        raise ApiError(422, 'invalid', 'statutory_benefits_apply must be a boolean', field='statutory_benefits_apply')
+    vals['statutory_benefits_apply'] = statutory
     return vals

@@ -15,16 +15,19 @@ const manifest: AppManifest = {
   rail: [{ id: 'telephony', labelKey: 'telephony.title', icon: 'i-lucide-phone', to: '/calls', order: 110 }],
   nav: [
     { to: '/calls', labelKey: 'telephony.nav.calls', icon: 'i-lucide-phone-call', shortcut: '', capability: 'telephony.use' },
+    { to: '/calls/reports', labelKey: 'telephony.reports.title', icon: 'i-lucide-chart-column', shortcut: '', capability: 'telephony.supervise', feature: QUEUES_FEATURE },
     { to: '/calls/agents', labelKey: 'telephony.agent.title', icon: 'i-lucide-headset', shortcut: '', capability: 'telephony.supervise', feature: QUEUES_FEATURE },
   ],
   appCard: { category: 'sales', plan: 'addon' },
   contextLinks: () => [
     { id: 'telephony-calls', labelKey: 'telephony.nav.calls', icon: 'i-lucide-phone-call', to: '/calls', capability: 'telephony.use' },
+    { id: 'telephony-reports', labelKey: 'telephony.reports.title', icon: 'i-lucide-chart-column', to: '/calls/reports', capability: 'telephony.supervise', feature: QUEUES_FEATURE },
     { id: 'telephony-agents', labelKey: 'telephony.agent.title', icon: 'i-lucide-headset', to: '/calls/agents', capability: 'telephony.supervise', feature: QUEUES_FEATURE },
   ],
   landing: [{ path: '/calls', capability: 'telephony.use' }],
-  isNavActive: (path, target) => (target === '/calls' && path === '/calls/agents' ? false : undefined),
+  isNavActive: (path, target) => (target === '/calls' && ['/calls/agents', '/calls/reports'].includes(path) ? false : undefined),
   routeCapabilities: [
+    { pattern: /^\/calls\/reports$/, capability: 'telephony.supervise', feature: QUEUES_FEATURE },
     { pattern: /^\/calls\/agents$/, capability: 'telephony.supervise', feature: QUEUES_FEATURE },
     { pattern: /^\/calls(?:\/|$)/, capability: 'telephony.use' },
     { pattern: /^\/settings\/apps\/telephony\/lines\/(?:new|[^/]+\/edit)$/, capability: 'telephony.manage' },

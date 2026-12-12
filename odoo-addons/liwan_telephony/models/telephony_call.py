@@ -91,7 +91,7 @@ class LiwanTelephonyCall(models.Model):
     anonymised_at = fields.Datetime(readonly=True, index='btree_not_null')
     line_id = fields.Many2one('liwan.telephony.line', readonly=True, index='btree_not_null', check_company=True)
     queue_id = fields.Many2one('liwan.telephony.queue', readonly=True, index='btree_not_null', check_company=True)
-    # How long the caller waited in the queue.
+    # SQL NULL means no observation; a stored zero is a measured zero-second wait.
     wait_seconds = fields.Integer(readonly=True)
     # Decided once, at the call's terminal event: the caller left the queue after the tenant's abandoned threshold.
     abandoned = fields.Boolean(readonly=True)
@@ -103,6 +103,19 @@ class LiwanTelephonyCall(models.Model):
     # One pbx serves the tenant (design D2), so its linkedid names one call whatever company's extension it reached:
     # the key is tenant-wide, and two first events of one call naming different companies still meet on one row.
     _linkedid_unique = models.Constraint('unique(linkedid)', 'A call has one row per linkedid across the tenant.')
+
+    def _liwan_observed_wait_ids(self):
+        """Which of these bounded calls has a stored wait observation, including an explicit zero.
+
+        Integer scalar reads coerce SQL NULL to zero. Native COUNT(field) retains that distinction without
+        altering existing evidence or adding another stored fact. The aggregate keeps ordinary ACL/record rules.
+        """
+        if not self:
+            return set()
+        return {call.id for call, _count in self._read_group(
+            [('id', 'in', self.ids)], ['id'], ['wait_seconds:count'],
+            having=[('wait_seconds:count', '>', 0)],
+        )}
 
     @api.depends('started_at', 'ended_at')
     def _compute_duration_seconds(self):

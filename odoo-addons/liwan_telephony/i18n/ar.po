@@ -1,4 +1,4 @@
-# Translation of Liwan telephony business hours.
+# Translation of Liwan telephony.
 msgid ""
 msgstr ""
 "Project-Id-Version: Odoo Server 19.0\n"
@@ -111,3 +111,29 @@ msgstr "يجب أن تكون قيمة اتّباع ساعات العمل نعم 
 #: code:addons/liwan_telephony/controllers/telephony_lines.py:0
 msgid "The trunk is still being reloaded. Test the line again in a few moments."
 msgstr "ما زال الخط قيد إعادة التحميل. أعد اختبار الخط بعد لحظات."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/controllers/telephony_calls.py:0
+#: code:addons/liwan_telephony/controllers/telephony_recordings.py:0
+msgid "Recording access is required."
+msgstr "تحتاج إلى صلاحية الوصول إلى التسجيلات."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/controllers/telephony_dates.py:0
+msgid "Use a calendar date in YYYY-MM-DD format."
+msgstr "اختر تاريخًا تقويميًا بصيغة YYYY-MM-DD."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/controllers/telephony_dates.py:0
+msgid "Choose an ordered period of at most 92 days."
+msgstr "اختر فترة مرتبة لا تتجاوز 92 يومًا."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/controllers/telephony_reports.py:0
+msgid "Queue supervision is required in the current company."
+msgstr "تحتاج إلى صلاحية الإشراف على قوائم الانتظار في الشركة الحالية."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/controllers/telephony_reports.py:0
+msgid "Choose a shorter period or a queue or agent filter."
+msgstr "اختر فترة أقصر أو حدد قائمة انتظار أو موظفًا."

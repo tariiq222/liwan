@@ -19,6 +19,7 @@ import subprocess
 import sys
 import threading
 
+from deploy.backup.tenant_restore import AI_TENANT_SCHEMA
 from deploy.release.tenant_postgres import ODOO_RUNTIME_ROLE, POSTGRES_ADMIN_ROLE
 from deploy.release.tenant_template import BUILD_CONTAINER_SUFFIX, TenantTemplates, classification, identity_script, require_identity
 
@@ -35,8 +36,6 @@ MODULE_ID = re.compile(r'(?:liwan|customer)_[a-z0-9_]+')
 TENANT_HOST = re.compile(r'(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+')
 MAX_OUTPUT = 65536
 TENANT_DB_ROLE = ODOO_RUNTIME_ROLE  # db_user of the rendered Odoo config (deploy/stack/odoo.conf.template): the grantee, never the role that runs DDL
-# The AI role's grants and schema in a tenant database: the file the operator also runs.
-AI_TENANT_SCHEMA = Path(__file__).resolve().parents[2] / 'deploy' / 'ai' / 'tenant_schema.sql'
 # System parameter that binds a tenant database to its control-plane tenant. The final deletion of a workspace
 # refuses any database whose marker differs from the tenant it was asked to delete.
 TENANT_MARKER_PARAMETER = 'liwan.control.tenant_id'
@@ -309,9 +308,13 @@ class Runner:
 
     def cancel(self):
         # A Compose client exit is not proof its container stopped. Kill only the
-        # deterministic per-attempt name; reservations stay forever on any error.
+        # deterministic per-attempt name, then remove it: `--rm` never removes a container that was created
+        # but not started, which would stay in `Created` and pin its image. Reservations stay forever on any error.
         if self.current_container:
-            subprocess.run(['docker', 'kill', self.current_container], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False)
+            for action in (['kill'], ['rm', '--force']):
+                # Best effort: the container is usually gone already, and the error the caller reports must not change.
+                with suppress(OSError, subprocess.TimeoutExpired):
+                    subprocess.run(['docker', *action, self.current_container], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False)
         if self.child and self.child.poll() is None:
             self.child.kill()
             self.child.wait(timeout=10)

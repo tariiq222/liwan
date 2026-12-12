@@ -93,9 +93,9 @@ never the tenancy root: each tenant's policy is created there, and a tenancy-lev
 
 `python3 -E -s -B -m tools.shared_saas_lifecycle.effect_gate` supervises one effect per connection, so the networked
 worker needs no docker access. systemd starts it per socket connection as the `liwan-effect` account; local stacks and
-tests spawn it with pipes. Wire protocol, JSON lines on stdin and stdout:
+tests spawn it with `--scope local|network` and their own stdin and stdout. Wire protocol, JSON lines on stdin and stdout:
 
-- in line 1 `{"effect": "<module name>"}` from the fixed map of the seven effects; in line 2 the request (at most 65536
+- in line 1 `{"effect": "<module name>"}` from the fixed map of the effects (`EFFECTS` in `effect_gate.py`); in line 2 the request (at most 65536
   bytes, no `config` field, matching the effect's schema in `effect_schema.py`: only the keys the control plane sends,
   exact types and sizes, a strict full-match pattern for every identifier, and no `/`, backslash, NUL or `.`/`..`
   value outside the named free-text fields (names, logins, the password, the issuer) and the data-only
@@ -106,12 +106,22 @@ tests spawn it with pipes. Wire protocol, JSON lines on stdin and stdout:
   The peer keeps the connection open until the final line: stdin EOF means it hung up.
 - out: the effect's lines unchanged, then `{"exit": <code>}` (128 plus the signal number when a signal ended it).
 - refusal: `{"error_code": <code>}` then `{"exit": 2}`, with `request_invalid`, `effect_unknown`, `config_forbidden`,
-  `runtime_unconfigured`, `runtime_invalid`, `runtime_untrusted`, `deletion_disabled` or `effect_start_failed`.
+  `runtime_unconfigured`, `runtime_invalid`, `runtime_untrusted`, `effect_scope_refused`, `network_secrets_present`, `deletion_disabled` or `effect_start_failed`.
 - trust rule: the config file, `composeFile`, `envFile` and all their ancestor directories belong to root or the gate's
   account and are not group or other writable; `stateDir` may be group-writable only with the sticky bit and its effect
   subdirectories belong to the gate's account and are not writable by group or other (`backups` is 0750: the worker
-  reads manifests there and cannot write; `classifications` is 0755). A real `tenant_drop_effect` run (`dryRun` not `true`) and a real
-  `tenant_storage_effect` `drop` also need `LIWAN_TENANT_DELETION_ENABLED=true` in the gate's own environment: both destroy a tenant's resources.
+  reads manifests there and cannot write; `classifications` is 0755). A real `tenant_drop_effect` run (`dryRun` not `true`), a real
+  `tenant_storage_effect` `drop`, a real `tenant_offsite_purge_effect` and a real `tenant_telephony_effect` `drop` or `purge` also need
+  `LIWAN_TENANT_DELETION_ENABLED=true` in the gate's own environment: all destroy a tenant's resources.
+- scope: `--scope local|network` on the gate's command line says which effects this instance serves (never the environment, which an
+  `EnvironmentFile=` line could override). `network` serves only `tenant_offsite_purge_effect` and the `purge` operation of
+  `tenant_telephony_effect` (the two that need the network and hold their own secrets) and trusts only the `tenant-telephony` and
+  `offsite-drill` state directories (a link or a foreign owner there is `runtime_untrusted`); `local` serves everything else and refuses to run while its
+  environment holds one of those secrets with a non-empty value (`network_secrets_present`); no argument is `local` (the unit installed before the scopes
+  existed has none, and it is the docker unit), whatever stdin is: a gate the worker spawns gets `--scope` explicitly from `effect-channel.ts`, and no
+  mode serves every effect; any other value serves nothing. A request outside the scope is refused with `effect_scope_refused` after the schema check and before the deletion flag.
+  systemd runs the two scopes as two socket-activated instances, `liwan-effect@.service` (docker, loopback only) and
+  `liwan-effect-network@.service` (no docker). The two purges' secrets pass from the gate's environment to their own effect only (`EFFECT_ENV`).
 - the effect runs with an explicit minimal environment in its own process group; on hang-up or SIGTERM the group gets
   SIGTERM, then SIGKILL after 20 seconds.
 

@@ -13,12 +13,12 @@ import tempfile
 import unittest
 import uuid
 
+from deploy.backup import tenant_restore
 from deploy.release.databases import snapshot_sql, swap_sql
 from deploy.release.tenant_postgres import (
     ODOO_RUNTIME_ROLE, POSTGRES_ADMIN_ROLE, runtime_role_assertion_sql, tenant_bootstrap_sql, tenant_create_database_sql,
     tenant_isolation_sql,
 )
-from tools.shared_saas_lifecycle import odoo_backup
 from tools.shared_saas_lifecycle.odoo_effect import AI_TENANT_SCHEMA
 from tools.shared_saas_lifecycle.test_tenant_drop_effect import (
     POSTGRES, POSTGRES_AVAILABLE, PostgresCluster, assert_no_hostile_effect, hostile_effects, plant_hostile_code, postgres_binary,
@@ -55,7 +55,7 @@ def run_stage(cluster, script, target, dump):
 
 def restore_stages(cluster, dump, target):
     """The real stages of BackupRunner.restore, in order; returns the completed processes."""
-    return [run_stage(cluster, script, target, dump) for script in (odoo_backup.create_database_script(target), odoo_backup.restore_database_script(target), odoo_backup.restore_ai_script())]
+    return [run_stage(cluster, script, target, dump) for script in (tenant_restore.create_database_script(target, 'restore-db'), tenant_restore.restore_database_script(target, 'restore-db'), tenant_restore.restore_ai_script('restore-db'))]
 
 
 @unittest.skipUnless(POSTGRES_AVAILABLE and PG_DUMP and PG_RESTORE, 'initdb, pg_ctl, psql, pg_dump and pg_restore are required for the real PostgreSQL tests')
@@ -259,25 +259,25 @@ class RuntimeRoleTests(unittest.TestCase):
 
     def test_a_failed_odoo_phase_is_dropped_whole_by_the_drop_stage(self):
         target = self.target()
-        script = odoo_backup.restore_database_script(target)
-        self.assertEqual(run_stage(self.cluster, odoo_backup.create_database_script(target), target, b'').returncode, 0)
+        script = tenant_restore.restore_database_script(target, 'restore-db')
+        self.assertEqual(run_stage(self.cluster, tenant_restore.create_database_script(target, 'restore-db'), target, b'').returncode, 0)
         failed = run_stage(self.cluster, script, target, b'this is not a dump archive')
         self.assertNotEqual(failed.returncode, 0)
         # The admin prepared the target before the archive was read, so it exists half-built until the drop stage runs.
         self.assertTrue(self.cluster.exists(target))
-        dropped = run_stage(self.cluster, odoo_backup.drop_target_script(target), target, b'')
+        dropped = run_stage(self.cluster, tenant_restore.drop_target_script(target, 'restore-db'), target, b'')
         self.assertEqual(dropped.returncode, 0, dropped.stderr)
         self.assertFalse(self.cluster.exists(target))
         # Dropping an absent database is not an error: the stage also covers a failure before the create.
-        self.assertEqual(run_stage(self.cluster, odoo_backup.drop_target_script(target), target, b'').returncode, 0)
+        self.assertEqual(run_stage(self.cluster, tenant_restore.drop_target_script(target, 'restore-db'), target, b'').returncode, 0)
 
     def test_the_liwan_ai_phase_without_an_ai_password_fails_when_the_cluster_has_the_ai_role(self):
         self.source_with_ai_table()
         target = self.target()
         dump = self.dump()
-        for script in (odoo_backup.create_database_script(target), odoo_backup.restore_database_script(target)):
+        for script in (tenant_restore.create_database_script(target, 'restore-db'), tenant_restore.restore_database_script(target, 'restore-db')):
             self.assertEqual(run_stage(self.cluster, script, target, dump).returncode, 0)
-        script = odoo_backup.restore_ai_script().replace('-h restore-db', f'-h {self.cluster.socket} -p {self.cluster.port}')
+        script = tenant_restore.restore_ai_script('restore-db').replace('-h restore-db', f'-h {self.cluster.socket} -p {self.cluster.port}')
         refused = subprocess.run(['sh', '-c', script, 'liwan-backup', target], input=dump, capture_output=True, check=False,
                                  env={**self.environment, 'AI_DB_PASSWORD': ''})
         self.assertEqual(refused.returncode, 1)
@@ -311,9 +311,9 @@ class RestoreWithoutAiRoleTests(unittest.TestCase):
         cluster.sql(source, 'CREATE TABLE res_partner (id serial PRIMARY KEY, name text); INSERT INTO res_partner (name) VALUES (\'ahmad\')', role='odoo')
         dump = subprocess.run([PG_DUMP, '-h', str(cluster.socket), '-p', cluster.port, '-U', POSTGRES_ADMIN_ROLE, '--format=custom', source],
                               capture_output=True, check=True, env=cluster_environment(cluster)).stdout
-        stages = [run_stage(cluster, odoo_backup.create_database_script(target), target, dump),
-                  run_stage(cluster, odoo_backup.restore_database_script(target), target, dump)]
-        script = odoo_backup.restore_ai_script().replace('-h restore-db', f'-h {cluster.socket} -p {cluster.port}')
+        stages = [run_stage(cluster, tenant_restore.create_database_script(target, 'restore-db'), target, dump),
+                  run_stage(cluster, tenant_restore.restore_database_script(target, 'restore-db'), target, dump)]
+        script = tenant_restore.restore_ai_script('restore-db').replace('-h restore-db', f'-h {cluster.socket} -p {cluster.port}')
         stages.append(subprocess.run(['sh', '-c', script, 'liwan-backup', target], input=dump, capture_output=True, check=False,
                                      env={**cluster_environment(cluster), 'AI_DB_PASSWORD': ''}))
         self.assertEqual([stage.returncode for stage in stages], [0, 0, 0], [stage.stderr for stage in stages])
@@ -329,15 +329,15 @@ class RestoreWithoutAiRoleTests(unittest.TestCase):
         cluster.sql(source, "CREATE TABLE res_partner (id serial PRIMARY KEY, name text); CREATE SCHEMA liwan_ai; CREATE TABLE liwan_ai.chunks (id integer); INSERT INTO liwan_ai.chunks VALUES (1)")
         dump = subprocess.run([PG_DUMP, '-h', str(cluster.socket), '-p', cluster.port, '-U', POSTGRES_ADMIN_ROLE, '--format=custom', source],
                               capture_output=True, check=True, env=cluster_environment(cluster)).stdout
-        for script in (odoo_backup.create_database_script(target), odoo_backup.restore_database_script(target)):
+        for script in (tenant_restore.create_database_script(target, 'restore-db'), tenant_restore.restore_database_script(target, 'restore-db')):
             self.assertEqual(run_stage(cluster, script, target, dump).returncode, 0)
-        script = odoo_backup.restore_ai_script().replace('-h restore-db', f'-h {cluster.socket} -p {cluster.port}')
+        script = tenant_restore.restore_ai_script('restore-db').replace('-h restore-db', f'-h {cluster.socket} -p {cluster.port}')
         refused = subprocess.run(['sh', '-c', script, 'liwan-backup', target], input=dump, capture_output=True, check=False,
                                  env={**cluster_environment(cluster), 'AI_DB_PASSWORD': ''})
         self.assertEqual(refused.returncode, 1)
         self.assertIn(b'ai_data_without_role', refused.stderr)
         # The runner drops the fresh target on any failed stage; the drop stage itself removes it here.
-        self.assertEqual(run_stage(cluster, odoo_backup.drop_target_script(target), target, b'').returncode, 0)
+        self.assertEqual(run_stage(cluster, tenant_restore.drop_target_script(target, 'restore-db'), target, b'').returncode, 0)
         self.assertFalse(cluster.exists(target))
 
 

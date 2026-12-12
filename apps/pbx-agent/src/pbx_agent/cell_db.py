@@ -219,23 +219,55 @@ UPSERT_BUSINESS_HOURS_SQL = (
 SELECT_BUSINESS_HOURS_SQL = "SELECT tenant_id, company_id, revision, policy FROM fs_business_hours WHERE tenant_id = %s AND company_id = %s"
 SELECT_BUSINESS_HOURS_REVISION_SQL = "SELECT revision FROM fs_business_hours WHERE tenant_id = %s AND company_id = %s"
 SELECT_EXTENSION_COMPANY_SQL = "SELECT active, company_id FROM fs_extensions WHERE tenant_id = %s AND extension = %s"
+SELECT_HOURS_SCHEMA_COLUMNS_SQL = (
+    "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema() "
+    "AND table_name IN ('fs_lines', 'fs_extensions', 'fs_queues', 'fs_inbound_routes', 'fs_business_hours')"
+)
 HOURS_SCHEMA_UPGRADE = (
-    "ALTER TABLE fs_lines ADD COLUMN IF NOT EXISTS company_id INTEGER CHECK (company_id > 0)",
-    "ALTER TABLE fs_lines ADD COLUMN IF NOT EXISTS gateway_reload_pending BOOLEAN NOT NULL DEFAULT FALSE",
-    "ALTER TABLE fs_lines ADD COLUMN IF NOT EXISTS gateway_token UUID NOT NULL DEFAULT gen_random_uuid()",
-    "ALTER TABLE fs_extensions ADD COLUMN IF NOT EXISTS company_id INTEGER CHECK (company_id > 0)",
-    "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS company_id INTEGER CHECK (company_id > 0)",
-    "ALTER TABLE fs_inbound_routes ADD COLUMN IF NOT EXISTS follow_business_hours BOOLEAN NOT NULL DEFAULT FALSE",
-    "CREATE TABLE IF NOT EXISTS fs_business_hours ("
-    "tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE, "
-    "company_id INTEGER NOT NULL CHECK (company_id > 0), revision BIGINT NOT NULL CHECK (revision > 0), "
-    "policy JSONB NOT NULL, PRIMARY KEY (tenant_id, company_id))",
+    ("fs_lines", "company_id", "ALTER TABLE fs_lines ADD COLUMN IF NOT EXISTS company_id INTEGER CHECK (company_id > 0)"),
+    ("fs_lines", "gateway_reload_pending", "ALTER TABLE fs_lines ADD COLUMN IF NOT EXISTS gateway_reload_pending BOOLEAN NOT NULL DEFAULT FALSE"),
+    ("fs_lines", "gateway_token", "ALTER TABLE fs_lines ADD COLUMN IF NOT EXISTS gateway_token UUID NOT NULL DEFAULT gen_random_uuid()"),
+    ("fs_extensions", "company_id", "ALTER TABLE fs_extensions ADD COLUMN IF NOT EXISTS company_id INTEGER CHECK (company_id > 0)"),
+    ("fs_queues", "company_id", "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS company_id INTEGER CHECK (company_id > 0)"),
+    ("fs_inbound_routes", "follow_business_hours", "ALTER TABLE fs_inbound_routes ADD COLUMN IF NOT EXISTS follow_business_hours BOOLEAN NOT NULL DEFAULT FALSE"),
+    ("fs_business_hours", "tenant_id", "CREATE TABLE IF NOT EXISTS fs_business_hours ("
+     "tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE, "
+     "company_id INTEGER NOT NULL CHECK (company_id > 0), revision BIGINT NOT NULL CHECK (revision > 0), "
+     "policy JSONB NOT NULL, PRIMARY KEY (tenant_id, company_id))"),
 )
 
 SELECT_OLD_ROUTE_COLUMN_SQL = (
     "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() "
     "AND table_name = 'fs_inbound_routes' AND column_name = 'target_extension'"
 )
+
+UPGRADE_QUEUE_STRATEGIES_SQL = """
+DO $upgrade$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'fs_queues'::regclass AND conname = 'fs_queues_strategy_check'
+          AND pg_get_constraintdef(oid) LIKE '%''random''%'
+          AND pg_get_constraintdef(oid) LIKE '%''fewest_calls''%'
+    ) THEN
+        PERFORM pg_advisory_xact_lock(hashtext('liwan.fs_queues.strategy'));
+        -- Another agent may have completed the upgrade while this transaction waited.
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid = 'fs_queues'::regclass AND conname = 'fs_queues_strategy_check'
+              AND pg_get_constraintdef(oid) LIKE '%''random''%'
+              AND pg_get_constraintdef(oid) LIKE '%''fewest_calls''%'
+        ) THEN
+            ALTER TABLE fs_queues
+                DROP CONSTRAINT IF EXISTS fs_queues_strategy_check,
+                ADD CONSTRAINT fs_queues_strategy_check CHECK (
+                    strategy IN ('ring_all', 'longest_idle', 'round_robin', 'sequential', 'random', 'fewest_calls')
+                );
+        END IF;
+    END IF;
+END
+$upgrade$;
+"""
 
 
 class CellStoreError(RuntimeError):
@@ -664,16 +696,24 @@ class PostgresCellStore:
         return True
 
     def check_schema(self) -> None:
-        """Validate the queue-era layout, then apply the repeatable business-hours upgrade."""
+        """Refuse retired routes, expand queue strategies and apply the repeatable business-hours upgrade."""
         if self._run(lambda conn: conn.execute(SELECT_OLD_ROUTE_COLUMN_SQL).fetchone(), write=False) is not None:
             raise CellSchemaError(
                 "cell-db has the old schema (column fs_inbound_routes.target_extension): recreate the cell-db volume "
                 "as described in deploy/telephony/README.md"
             )
+        self._run(lambda conn: conn.execute(UPGRADE_QUEUE_STRATEGIES_SQL), write=True)
 
         def upgrade(conn: Any) -> None:
-            for statement in HOURS_SCHEMA_UPGRADE:
-                conn.execute(statement)
+            columns = set(conn.execute(SELECT_HOURS_SCHEMA_COLUMNS_SQL).fetchall())
+            if all((table, column) in columns for table, column, _ in HOURS_SCHEMA_UPGRADE):
+                return
+            # Serialize first-time upgrades and re-read after waiting for another agent's transaction.
+            conn.execute("SELECT pg_advisory_xact_lock(hashtext('liwan.fs_business_hours.schema'))")
+            columns = set(conn.execute(SELECT_HOURS_SCHEMA_COLUMNS_SQL).fetchall())
+            for table, column, statement in HOURS_SCHEMA_UPGRADE:
+                if (table, column) not in columns:
+                    conn.execute(statement)
 
         self._run(upgrade, write=True)
 
