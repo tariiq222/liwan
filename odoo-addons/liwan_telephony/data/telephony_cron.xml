@@ -13,12 +13,12 @@
         <field name="active" eval="True"/>
     </record>
 
-    <!-- Repairs a push the agent missed: for every company with a business-hours record, all its lines and its
-         schedule (whatever the IVR feature says, so a lost "follow, then not follow" push is repaired), and the queue
-         settings, the queues and the agent statuses of every company. The schedule is sent as a dependency of
-         every line that has a followed number, otherwise once after the company's lines. Sending an
+    <!-- Repairs a push the agent missed: all extensions' active state/company ownership and all lines, including
+         companies without business hours or queues. Then company schedules and IVR snapshots are reconciled;
+         queue settings, queues and active agent statuses retain their queues-feature gate and ordering. A schedule
+         is sent as a dependency of each followed line, otherwise once after the company's lines. Sending an
          unchanged line again is safe: the agent reloads a trunk only when its definition changed, a reload is still
-         pending, or FreeSWITCH lost the gateway. A company without a schedule gets no line here. -->
+         pending, or FreeSWITCH lost the gateway. -->
     <record id="ir_cron_liwan_telephony_queue_resync" model="ir.cron">
         <field name="name">Telephony: resend queues and agent statuses</field>
         <field name="model_id" ref="model_liwan_telephony_cron"/>

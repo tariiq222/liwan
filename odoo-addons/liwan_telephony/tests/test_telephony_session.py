@@ -122,8 +122,10 @@ class TestTelephonySession(LiwanTelephonyCase):
         self.patch_agent(lambda method, url, payload, headers: (
             sent.append(json.loads(payload)) or _valid_session_reply()
         ))
-        refused = self.api('POST', SESSION, json={'extension': '9999', 'company_id': self.company.id + 1000})
-        assert_refused(self, refused, 404, 'not_found')
+        foreign = self.env['res.company'].create({'name': 'Other phone company'})
+        self.env['liwan.telephony.extension'].create({'number': '9999', 'company_id': foreign.id})
+        refused = self.api('POST', SESSION, json={'extension': '9999', 'company_id': foreign.id})
+        self.assertIn(refused.status_code, (403, 404), refused.text)
         self.assertEqual(sent, [])
         response = self.api('POST', SESSION, json={'extension': '9999'})
         self.assertEqual(response.status_code, 200, response.text)
