@@ -92,7 +92,7 @@ class LiwanHrEmployee(models.Model):
     @api.model
     def _search(
         self, domain, offset=0, limit=None, order=None, *,
-        active_test=True, bypass_access=False,
+        active_test=True, bypass_access=False, **kwargs,
     ):
         if (
             not bypass_access
@@ -108,7 +108,7 @@ class LiwanHrEmployee(models.Model):
             domain = Domain(domain) & Domain('company_id', 'in', pinned)
         return super()._search(
             domain, offset=offset, limit=limit, order=order,
-            active_test=active_test, bypass_access=bypass_access,
+            active_test=active_test, bypass_access=bypass_access, **kwargs,
         )
 
     def check_access(self, operation):
