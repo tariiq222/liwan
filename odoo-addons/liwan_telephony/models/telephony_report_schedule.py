@@ -2,8 +2,9 @@
 """Owner-managed internal schedules and idempotent, recipient-bound delivery attempts."""
 import logging
 import re
+from functools import cache
 from urllib.parse import urlencode
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import available_timezones
 
 from markupsafe import Markup
 
@@ -16,6 +17,7 @@ from .telephony_report_calendar import next_run, report_period
 from .telephony_report_mail import ATTEMPT_MODEL, REPORT_KIND
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_notify.models.mail_domain import LiwanMailRefused
+from odoo.addons.liwan_notify.models.mail_mail import RETENTION
 
 _logger = logging.getLogger(__name__)
 FREQUENCIES = [('daily', 'Daily'), ('weekly', 'Weekly'), ('monthly', 'Monthly')]
@@ -23,6 +25,14 @@ STATUSES = [('never', 'Never run'), ('queued', 'Queued'), ('partial', 'Partially
 EDITABLE = frozenset({'name', 'frequency', 'time', 'timezone', 'queue_id', 'recipient_ids', 'active'})
 CLOCK = re.compile(r'(?:[01]\d|2[0-3]):[0-5]\d')
 BATCH_SIZE = 50
+# ``Factory`` is the one name the tz database lists that the contract's ``Intl`` check rejects (verified against every
+# ``available_timezones()`` name); the server must never store a zone the contract cannot read back.
+NON_IANA_ZONES = frozenset({'Factory'})
+
+
+@cache
+def valid_timezones():
+    return frozenset(available_timezones()) - NON_IANA_ZONES
 
 
 class LiwanOSTelephonyReportSchedule(models.Model):
@@ -37,7 +47,7 @@ class LiwanOSTelephonyReportSchedule(models.Model):
     frequency = fields.Selection(FREQUENCIES, required=True, default='daily')
     time = fields.Char(required=True, default='08:00')
     timezone = fields.Char(required=True, default=lambda self: self.env.user.tz or 'Asia/Riyadh')
-    queue_id = fields.Many2one('liwan.telephony.queue', ondelete='restrict')
+    queue_id = fields.Many2one('liwan.telephony.queue', ondelete='cascade')
     recipient_ids = fields.Many2many('res.users', 'liwan_telephony_report_schedule_user_rel', 'schedule_id', 'user_id', context={'active_test': False})
     active = fields.Boolean(default=False)
     revision = fields.Integer(default=1, required=True, readonly=True)
@@ -62,18 +72,23 @@ class LiwanOSTelephonyReportSchedule(models.Model):
         for key in (EVENTS_FEATURE, QUEUES_FEATURE):
             self.env['liwan.entitlement.service'].require(key)
 
-    @api.constrains('name', 'frequency', 'time', 'timezone', 'queue_id', 'recipient_ids', 'company_id', 'owner_id')
+    @api.model
+    def _liwan_check_format(self, vals):
+        """The one value check for name, clock and timezone. It runs before the insert or update, so the database
+        CHECK constraints stay a backstop and a bad value reaches the client as a structured 422."""
+        valid = {
+            'name': lambda value: isinstance(value, str) and 1 <= len(value.strip()) <= 80,
+            'time': lambda value: isinstance(value, str) and bool(CLOCK.fullmatch(value)),
+            'timezone': lambda value: isinstance(value, str) and value in valid_timezones(),
+        }
+        for field, is_valid in valid.items():
+            if field in vals and not is_valid(vals[field]):
+                raise ApiError(422, 'invalid', self.env._('Choose a valid report schedule value.'), field=field)
+
+    @api.constrains('frequency', 'queue_id', 'recipient_ids', 'company_id', 'owner_id')
     def _liwan_validate(self):
         service = self.env['liwan.telephony.report.service']
         for row in self:
-            if not row.name or not 1 <= len(row.name.strip()) <= 80:
-                raise ApiError(422, 'invalid', self.env._('Choose a valid report schedule value.'), field='name')
-            if not row.time or not CLOCK.fullmatch(row.time):
-                raise ApiError(422, 'invalid', self.env._('Choose a valid report schedule value.'), field='time')
-            try:
-                ZoneInfo(row.timezone or '')
-            except (ZoneInfoNotFoundError, ValueError):
-                raise ApiError(422, 'invalid', self.env._('Choose a valid report schedule value.'), field='timezone') from None
             if not service._liwan_recipient_allowed(row.owner_id, row.company_id, require_email=False):
                 raise AccessError(self.env._('Queue supervision is required in the current company.'))
             if not row._liwan_queue_visible(row.owner_id):
@@ -111,6 +126,8 @@ class LiwanOSTelephonyReportSchedule(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
+        for vals in vals_list:
+            self._liwan_check_format(vals)
         if not self.env.su:
             self._liwan_assert_write()
             for vals in vals_list:
@@ -122,6 +139,7 @@ class LiwanOSTelephonyReportSchedule(models.Model):
         return rows
 
     def write(self, vals):
+        self._liwan_check_format(vals)
         if not self.env.su:
             self._liwan_assert_write()
             if set(vals) - EDITABLE:
@@ -156,6 +174,8 @@ class LiwanOSTelephonyReportSchedule(models.Model):
         if not self.env.su:
             raise AccessError(self.env._('Only the scheduler may process report schedules.'))
         now = now or fields.Datetime.now()
+        # Attempts only guard one occurrence against a double send; their mail rows go after the same retention.
+        self.env[ATTEMPT_MODEL].search([('create_date', '<', now - RETENTION)]).unlink()
         rows = self.search([('active', '=', True), ('next_run_at', '<=', now)], order='next_run_at,id', limit=BATCH_SIZE).try_lock_for_update()
         for row in rows:
             row.invalidate_recordset()

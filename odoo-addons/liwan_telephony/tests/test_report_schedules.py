@@ -1,9 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from odoo import Command
+from odoo import Command, fields
 from odoo.exceptions import AccessError
 from odoo.tests import new_test_user, tagged
 
@@ -15,6 +15,7 @@ from .common import (
 )
 from .test_telephony_calls import assert_refused
 from odoo.addons.liwan_api.controllers.common import ApiError
+from odoo.addons.liwan_notify.models.mail_mail import RETENTION
 from odoo.addons.liwan_telephony.models.feature_registry import (
     EVENTS_FEATURE,
     QUEUES_FEATURE,
@@ -221,3 +222,43 @@ class TestReportSchedules(LiwanTelephonyCase):
         with self.assertRaises(ApiError), self.env.cr.savepoint():
             schedule.write({'active': True})
         self.assertFalse(schedule.active)
+
+    def test_deleting_a_queue_removes_only_the_schedules_that_target_it(self):
+        other_queue = self.env['liwan.telephony.queue'].create({'name': 'Sales', 'number': '7102'})
+        values = {'recipient_ids': [Command.set([self.reader.id])]}
+        Schedule = self.env['liwan.telephony.report.schedule']
+        # The supervisor's own schedule on the queue is invisible to the manager who deletes the queue.
+        targeted = Schedule.with_user(self.reader).create({'name': 'Mine', 'queue_id': self.queue.id, **values})
+        kept = Schedule.with_user(self.reader).create({'name': 'Other queue', 'queue_id': other_queue.id, **values})
+        everywhere = Schedule.with_user(self.reader).create({'name': 'All queues', 'queue_id': False, **values})
+        response = self.api('DELETE', f'/api/v1/telephony/queues/{self.queue.id}')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(self.queue.exists())
+        self.assertFalse(targeted.exists())
+        self.assertTrue(kept.exists())
+        self.assertTrue(everywhere.exists())
+        self.assertFalse(everywhere.queue_id)
+
+    def test_the_server_accepts_only_zones_the_contract_accepts(self):
+        for zone in ('Factory', 'Mars/Base', ''):
+            assert_refused(self, self.api('POST', ROUTE, {**self.payload, 'timezone': zone}), 422, 'invalid', 'timezone')
+        for field, value in (('name', ' '), ('name', 'x' * 81), ('time', '8:00')):
+            assert_refused(self, self.api('POST', ROUTE, {**self.payload, field: value}), 422, 'invalid', field)
+        self.assertEqual(self.api('POST', ROUTE, {**self.payload, 'timezone': 'UTC'}).status_code, 200)
+
+    def test_the_recipient_picker_pages_only_authorized_recipients(self):
+        everyone = self.api('GET', ROUTE + '/recipients').json()
+        self.assertEqual(everyone['total'], len(everyone['items']))
+        self.assertNotIn(self.phone_user.id, [user['id'] for user in everyone['items']])
+        paged = self.api('GET', ROUTE + '/recipients?limit=1').json()
+        self.assertEqual((paged['total'], len(paged['items'])), (everyone['total'], 1))
+
+    def test_the_cron_purges_attempts_past_the_mail_retention(self):
+        schedule, attempt, _mail = self.queued()
+        now = datetime(2026, 11, 26, 5)
+        Schedule = self.env['liwan.telephony.report.schedule']
+        Schedule._liwan_process_due(now=now)
+        self.assertTrue(attempt.exists())
+        Schedule._liwan_process_due(now=fields.Datetime.now() + RETENTION + timedelta(days=1))
+        self.assertFalse(attempt.exists())
+        self.assertTrue(schedule.exists())

@@ -61,6 +61,15 @@ class LiwanOSTelephonyReportService(models.AbstractModel):
             entitlements.require_read(key, retained=retained)
 
     @api.model
+    def _liwan_can_listen(self):
+        """Whether the environment's user may listen to recordings: the listening capability and a readable recording feature."""
+        env = self.env
+        return (
+            env['liwan.access.service']._liwan_has_capability(env.user, 'telephony.recordings.listen', company=env.company)
+            and env['liwan.entitlement.service']._liwan_feature_read(RECORDING_FEATURE)
+        )
+
+    @api.model
     def _liwan_recipient_allowed(self, user, company, require_email=True):
         # Never let with_user(root) turn a report reader into a superuser.
         if (not user or user._is_superuser() or not user.active or user.share or not company.active
@@ -80,7 +89,6 @@ class LiwanOSTelephonyReportService(models.AbstractModel):
     def _liwan_report(self, start, end, zone_name, queue_id=None, user_id=None, max_calls=MAX_REPORT_CALLS):
         self._liwan_check_access()
         env = self.env
-        access = env['liwan.access.service']
         zone = ZoneInfo(zone_name)
         date_domain = [('started_at', operator, datetime.combine(day, time.min, tzinfo=zone)
                         .astimezone(timezone.utc).replace(tzinfo=None))
@@ -96,10 +104,7 @@ class LiwanOSTelephonyReportService(models.AbstractModel):
         if len(calls) > max_calls:
             raise ApiError(422, 'report_too_large', env._('Choose a shorter period or a queue or agent filter.'), field='from')
         observed_wait_ids = calls._liwan_observed_wait_ids()
-        recording_access = (
-            access._liwan_has_capability(env.user, 'telephony.recordings.listen', company=env.company)
-            and env['liwan.entitlement.service']._liwan_feature_read(RECORDING_FEATURE)
-        )
+        recording_access = self._liwan_can_listen()
         summary = _metrics(recording_access)
         queues, agents, dates = {}, {}, {}
         zone = ZoneInfo(zone_name)

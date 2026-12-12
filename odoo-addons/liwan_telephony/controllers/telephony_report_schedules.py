@@ -1,8 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Company and owner scoped schedules for internal authorized report recipients."""
-import re
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
 from odoo import Command, http
 from odoo.http import request
 
@@ -22,7 +19,6 @@ from odoo.addons.liwan_telephony.serializers.telephony_report_schedule import (
 )
 
 KEYS = frozenset({'name', 'frequency', 'time', 'timezone', 'queueId', 'recipientIds', 'active'})
-CLOCK = re.compile(r'(?:[01]\d|2[0-3]):[0-5]\d')
 
 
 def _invalid(field):
@@ -32,20 +28,12 @@ def _invalid(field):
 def _parse(payload):
     if set(payload) != KEYS:
         _invalid(next((key for key in payload if key not in KEYS), next((key for key in sorted(KEYS) if key not in payload), 'name')))
-    name = payload['name']
-    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80:
-        _invalid('name')
+    # Types and keys only; the model validates the values (name length, clock, timezone) once, for every writer.
+    for key in ('name', 'time', 'timezone'):
+        if not isinstance(payload[key], str):
+            _invalid(key)
     if payload['frequency'] not in ('daily', 'weekly', 'monthly'):
         _invalid('frequency')
-    if not isinstance(payload['time'], str) or not CLOCK.fullmatch(payload['time']):
-        _invalid('time')
-    zone = payload['timezone']
-    try:
-        if not isinstance(zone, str) or not 1 <= len(zone) <= 80:
-            _invalid('timezone')
-        ZoneInfo(zone)
-    except (ZoneInfoNotFoundError, ValueError):
-        _invalid('timezone')
     if type(payload['active']) is not bool:
         _invalid('active')
     queue = payload['queueId']
@@ -57,7 +45,7 @@ def _parse(payload):
             or len(set(recipients)) != len(recipients)):
         _invalid('recipientIds')
     return {
-        'name': name.strip(), 'frequency': payload['frequency'], 'time': payload['time'], 'timezone': zone,
+        'name': payload['name'].strip(), 'frequency': payload['frequency'], 'time': payload['time'], 'timezone': payload['timezone'],
         'queue_id': queue or False, 'recipient_ids': [Command.set(recipients)], 'active': payload['active'],
     }
 
@@ -92,9 +80,12 @@ class TelephonyReportSchedulesController(http.Controller):
     def recipients(self, **_):
         _model()
         query = (request.httprequest.args.get('q') or '').strip()[:80]
+        # Cheap pre-filter by the capability groups; the precise per-user check below runs on the reduced set only.
         users = request.env['res.users'].search([
             ('active', '=', True), ('share', '=', False), ('company_ids', 'in', [request.env.company.id]),
             ('name', 'ilike', query),
+            ('all_group_ids', 'in', [request.env.ref('liwan_telephony.group_cap_telephony_supervise').id]),
+            ('all_group_ids', 'in', [request.env.ref('liwan_telephony.group_cap_telephony_use').id]),
         ])
         service = request.env['liwan.telephony.report.service']
         visible = users.filtered(lambda user: service._liwan_recipient_allowed(user, request.env.company))
