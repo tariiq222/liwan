@@ -143,6 +143,7 @@ STORYBOOK_COMPONENTS: tuple[str, ...] = tuple(component_file(path) for path in (
     'shared/layout/SettingsCard.vue', 'shared/layout/SettingRow.vue', 'shared/layout/SettingsSection.vue', 'shared/form/OptionCards.vue', 'shared/layout/SettingsList.vue', 'shared/layout/SettingsListRow.vue', 'shared/layout/SettingsSaveBar.vue',
     'telephony/TelephonyQueuesCard.vue', 'telephony/TelephonyQueueForm.vue', 'telephony/TelephonyQueueSettingsCard.vue',
     'telephony/TelephonyBreakReasonsCard.vue', 'telephony/TelephonyDestinationField.vue',
+    'telephony/TelephonyMyRoutingCard.vue',
     'telephony/TelephonyBusinessHoursFields.vue', 'telephony/TelephonyBusinessHoursSettingsCard.vue',
     'telephony/TelephonyIvrWorkspace.vue', 'telephony/TelephonyIvrReview.vue',
     'telephony/TelephonyIvrDiagram.vue', 'telephony/TelephonyIvrEditor.vue', 'telephony/TelephonyPromptManager.vue',

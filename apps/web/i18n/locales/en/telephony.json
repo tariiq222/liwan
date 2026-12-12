@@ -585,6 +585,33 @@
       "reviewTiming": "Timeout in seconds: {seconds} · Attempts: {attempts}",
       "boundNumbers": "Bound numbers",
       "innerMenu": "Inner menu or not bound to a number"
+    },
+    "routing": {
+      "title": "My call preferences",
+      "description": "Choose when your extension rings and where direct calls go when you are unavailable.",
+      "extensionTitle": "My extension · {number}",
+      "scope": "Only your active extension in the current company. Redirects stay inside this company; queue offers never use your personal redirects.",
+      "dnd": "Do not disturb",
+      "dndHint": "Your extension stops ringing and queue calls go to other available employees. Your availability, break or offline status and calls in progress stay unchanged.",
+      "dndDestination": "Direct calls while do not disturb is on",
+      "dndDestinationHint": "Optional. Saved for the next time you turn on do not disturb.",
+      "noAnswerDestination": "Direct calls when I do not answer",
+      "noAnswerHint": "Optional. Redirect only after ringing times out, not when you decline a call.",
+      "ringSeconds": "Ring time (seconds)",
+      "ringSecondsHint": "5–60 seconds. Used only when a no-answer destination is selected.",
+      "noForwarding": "No forwarding",
+      "extensionOption": "Extension {number} · {name}",
+      "queueOption": "Queue {number} · {name}",
+      "pending": "Synchronization pending",
+      "pendingHint": "Your preferences are saved. The phone system has not confirmed them yet; previous preferences remain in effect until synchronization finishes.",
+      "synced": "Synchronized",
+      "statusUnknown": "Status unavailable",
+      "dndApplied": "Do not disturb is active for your extension and queue offers.",
+      "callsEnabled": "Do not disturb is off. Calls follow your existing extension and queue availability.",
+      "refreshFailed": "Could not refresh the phone system status. Shown preferences may be outdated. Try again to confirm synchronization.",
+      "unassigned": "No active extension assigned",
+      "unassignedHint": "Ask a telephony administrator to assign you an active extension in this company before changing your call preferences.",
+      "invalid": "Choose an available internal extension or queue, and a whole ring time from 5 to 60 seconds."
     }
   }
 }

@@ -311,3 +311,59 @@ msgstr "لا يمكن أن تتضمن وجهات القوائم مسارات د�
 #: code:addons/liwan_telephony/models/telephony_ivr.py:0
 msgid "Menu paths may contain at most five menus, including the first menu."
 msgstr "يمكن أن يتضمن المسار خمس قوائم بحد أقصى، شاملة القائمة الأولى."
+
+#. module: liwan_telephony
+msgid "Employee routing uses this destination. Change it first."
+msgstr "تستخدم إعدادات تحويل الموظف هذه الوجهة. غيّرها أولًا."
+
+#. module: liwan_telephony
+msgid "Use your call routing settings to change routing."
+msgstr "استخدم إعدادات تحويل مكالماتك لتغيير التحويل."
+
+#. module: liwan_telephony
+msgid "Create a new extension to change a previously configured routing identity."
+msgstr "أنشئ تحويلة جديدة لتغيير رقم أو شركة تحويلة سبق ضبط التحويل لها."
+
+#. module: liwan_telephony
+msgid "You may change only your own active extension routing."
+msgstr "يمكنك تغيير إعدادات تحويلتك النشطة فقط."
+
+#. module: liwan_telephony
+msgid "Send all routing settings and no other fields."
+msgstr "أرسل جميع إعدادات التحويل دون حقول إضافية."
+
+#. module: liwan_telephony
+msgid "doNotDisturb must be a boolean."
+msgstr "يجب أن تكون قيمة عدم الإزعاج منطقية."
+
+#. module: liwan_telephony
+msgid "ringSeconds must be between 5 and 60."
+msgstr "يجب أن تكون مدة الرنين بين 5 و60 ثانية."
+
+#. module: liwan_telephony
+msgid "Choose an internal extension or queue."
+msgstr "اختر تحويلة أو طابورًا داخليًا."
+
+#. module: liwan_telephony
+msgid "Choose an active destination from your company."
+msgstr "اختر وجهة نشطة من شركتك."
+
+#. module: liwan_telephony
+msgid "Internal forwarding destinations cannot form a cycle."
+msgstr "لا يمكن أن تشكّل وجهات التحويل الداخلي حلقة."
+
+#. module: liwan_telephony
+msgid "This user has no extension in the current company."
+msgstr "لا توجد تحويلة لهذا المستخدم في الشركة الحالية."
+
+#. module: liwan_telephony
+msgid "Routing timeout must be 5 to 60 seconds."
+msgstr "يجب أن تكون مدة رنين التحويل بين 5 و60 ثانية."
+
+#. module: liwan_telephony
+msgid "Choose one DND destination."
+msgstr "اختر وجهة واحدة لعدم الإزعاج."
+
+#. module: liwan_telephony
+msgid "Choose one no-answer destination."
+msgstr "اختر وجهة واحدة عند عدم الرد."

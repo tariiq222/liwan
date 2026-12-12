@@ -59,7 +59,8 @@ class TestTelephonyTenantExport(TransactionCase):
             ),
             'telephony_extensions': (
                 'id', 'number', 'user_id', 'active', 'agent_status', 'break_reason_id', 'agent_status_changed_at',
-                'agent_auto_reason', 'company_id',
+                'agent_auto_reason', 'routing_dnd', 'routing_ring_seconds', 'routing_dnd_extension_id',
+                'routing_dnd_queue_id', 'routing_no_answer_extension_id', 'routing_no_answer_queue_id', 'company_id',
             ),
             'telephony_queues': ('id', 'name', 'number', 'strategy', 'no_answer_type', 'company_id'),
             'telephony_queue_members': ('id', 'queue_id', 'extension_id', 'position', 'company_id'),

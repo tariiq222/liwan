@@ -8,6 +8,7 @@ from . import (
     telephony_lines,
     telephony_queues,
     telephony_recordings,
+    telephony_routing,
     telephony_session,
     telephony_settings,
 )

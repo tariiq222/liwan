@@ -131,6 +131,9 @@ const columns = computed<TableColumn<TelephonyCall>[]>(() => [
 
 <template>
   <SharedListPage :title="t('telephony.title')" :description="t('telephony.calls.description')">
+    <template #actions>
+      <UButton :to="{ path: '/calls/routing', query: returnToQuery(route.fullPath) }" color="neutral" variant="outline" icon="i-lucide-phone-forwarded" :label="t('telephony.routing.title')" data-testid="calls-routing" />
+    </template>
     <SharedListCard>
       <template #filters>
         <SharedFilterBar embedded class="w-full" :active-count="activeFilterCount" :disabled="!hydrated" @clear="clearFilters">

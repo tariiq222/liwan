@@ -22,6 +22,7 @@ It holds no Odoo code, imports nothing from Odoo, never opens an Odoo database, 
 | `/registration` | POST | private (Odoo) | Mints a short-lived WebRTC SIP password with overlap rotation and TURN REST credentials for the authenticated tenant; records the session in SQLite before writing `cell-db` so the reaper tracks every password |
 | `/registration/{extension}` | DELETE | private (Odoo) | Revokes all active sessions for `(tenant, extension)` |
 | `/extensions/{extension}` | PUT | private (Odoo) | Activates or disables an extension in `cell-db` for the authenticated tenant |
+| `/extensions/{extension}/routing` | PUT | private (Odoo) | Stores same-company personal DND and optional internal DND/no-answer destinations; strict signed database identity and monotonic revision, `{synced: true, revision}` only after the queue overlay is applied |
 | `/extensions/{extension}` | DELETE | private (Odoo) | Disables an extension and revokes its sessions for the authenticated tenant |
 | `/recordings/link` | POST | private (Odoo) | Mints a short-lived signed recording URL binding `(tenant, call, host, exp)` |
 | `/recording/config` | PUT | private (Odoo) | Writes the tenant's recording policy (`always`/`off` + `announce`) atomically to `cell-db` |
@@ -70,6 +71,28 @@ Automatic prompt answer is marked `liwan_auto_answered`; it is not a human answe
 on the destination leg's answer, with early media ignored. The caller's bridge event/CDR bridge timestamp supplies
 the human answer time. Queue entry starts queue waiting, and its agent answer continues to use the call-center
 answer event. Destination legs do not create duplicate calls or include IVR prompts in recordings.
+
+## Personal extension routing
+
+Personal routing is disabled by default. The signed snapshot contains `database`, `company_id`, a positive
+microsecond `revision`, `do_not_disturb`, `ring_seconds` (5–60), and nullable `dnd_destination` and
+`no_answer_destination` (`{type: extension|queue, target}`). Extension targets are extension digits; queue
+targets are decimal queue ids. The cell requires active same-company sources and destinations and rejects
+cycles. Identical retries acknowledge the same revision; stale or changed equal revisions return 409.
+The PostgreSQL `fs_extension_routing` table and the in-memory snapshot use the same policy. Startup upgrades
+create this table repeatably. Disabling or moving an extension clears its policy while retaining its revision
+tombstone, so a delayed former assignment cannot restore it.
+
+DND suppresses direct extension ringing and queue offers without editing the requested available/break/offline
+status or terminating calls. Queue registration refresh and reconnect rebuild apply the overlay again; ETA
+excludes DND agents. The private route returns 502 when the queue update fails, allowing Odoo to keep the
+setting pending and retry its unchanged revision.
+
+Direct DID, hours, IVR, internal and queue-exit extension calls share routing. No-answer routing requires an
+actual timeout and a signed continuation bound to the caller's UUID. Busy/rejected/answered calls do not
+redirect. Each call can take one personal redirect, rechecks the recipient's company and DND, and cannot use
+an external queue fallback after redirecting. Queue agent offers never use personal forwarding settings.
+There is no voicemail. Recording still starts on the human answer; queue waiting remains unrecorded.
 
 ## Call queues
 

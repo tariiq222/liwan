@@ -270,6 +270,17 @@ class CallCenter:
 
     # Agent status
 
+    def routing_changed(self, tenant: TenantConfig, extension: str) -> None:
+        """Apply the DND overlay without altering business status or a connected call."""
+        with self._apply_lock:
+            if not any(member.extension == extension for queue in self._active_queues(tenant) for member in queue.members):
+                return
+            try:
+                self._refresh_agent(tenant, extension)
+            except EslError as error:
+                self._defer(f"routing status of tenant {tenant.tenant_id}", error)
+                raise
+
     def agent_status_requested(self, tenant: TenantConfig, extension: str, status: str) -> None:
         """Store and apply a status Odoo sent; it replaces a break still waiting to be applied. Odoo also resends it
         hourly, so only a different one forgets the calls the agent missed before it."""
@@ -329,6 +340,9 @@ class CallCenter:
         if statuses is None:
             statuses = self._store.list_agent_statuses(tenant.tenant_id)
         desired = statuses.get(extension, "offline")
+        routing = self._store.get_extension_routing(tenant.tenant_id, extension=extension)
+        if routing is not None and routing.do_not_disturb:
+            desired = "offline"
         if desired != "offline" and registered is None:
             registered = self._esl.user_registered(tenant.domain, extension)
         self._set_status(agent_name(tenant, extension), ENGINE_STATUS[desired if registered else "offline"])
@@ -659,6 +673,8 @@ class CallCenter:
             configured = {agent_name(tenant, member.extension) for member in queue.members}
             agents = [row for row in self._list(tenant, "agent list", "name")
                       if row.get("name") in configured & registered and row.get("status") == "Available"
+                      and not ((routing := self._store.get_extension_routing(
+                          tenant.tenant_id, extension=row["name"].partition("@")[0])) is not None and routing.do_not_disturb)
                       and row.get("state") in {"Waiting", "Receiving", "In a queue call", "Idle"}]
             wrap_up = self._config(tenant.tenant_id).wrap_up_seconds
             busy = sum(row.get("state") in {"Receiving", "In a queue call"}
