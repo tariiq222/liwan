@@ -2068,9 +2068,9 @@ class Releaser:
         try:
             self.drain_worker()
             if run['previous'] is None:
-                if rebuilding(run):
-                    self.reopen_tenants(run)
                 self.stop_bootstrap(run)
+                if rebuilding(run):  # after the stop: the candidate's cron selects databases by `datallowconn`
+                    self.reopen_tenants(run)
                 self.halt(run, run['failedPhase'], reason, 'deploy_failed')
                 self.clear_run()
                 return self.finish(EXIT_FAILED, f'halted {reason}')
@@ -2158,10 +2158,14 @@ class Releaser:
 
     def reopen_tenants(self, run: dict) -> None:
         """A rebuild has no snapshot to swap back, and its canary closes every other tenant's database: a halt opens them
-        again, or the next attempt could not even connect to check them. Opening an open database changes nothing."""
+        again, or the next attempt could not even connect to check them. Opening an open database changes nothing. The stack is
+        stopped first, so no cron of the candidate picks a database up while the old schema is still in it."""
         checkout = self.checkout(run['commit'])
-        for tenant in run.get('tenants', []):
-            self.psql(checkout, databases.reopen_sql(tenant['database']))
+        try:
+            for tenant in run.get('tenants', []):
+                self.psql(checkout, databases.reopen_sql(tenant['database']))
+        except CommandFailed:
+            raise ReleaseError('tenant_reopen_failed') from None
 
     def stop_bootstrap(self, run: dict) -> None:
         """First deploy: nothing older exists, so the failed stack is stopped and left in maintenance."""

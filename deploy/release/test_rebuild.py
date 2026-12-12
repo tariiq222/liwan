@@ -31,6 +31,7 @@ class RebuildRunner(FakeRunner):
     def __init__(self, case):
         super().__init__(case)
         self.closed = set()
+        self.fail_reopen = False  # a statement that opens a database to connections fails
         self.version_answers = {}  # database -> (exit code, output); the default is an accepted database
         self.version_checks = []  # (index of the command, database) in the order they ran
 
@@ -42,6 +43,8 @@ class RebuildRunner(FakeRunner):
             self.version_checks.append((len(self.calls) - 1, database))
             return self.version_answers.get(database, VERSION_OK)
         if 'psql' in argv:
+            if self.fail_reopen and 'ALLOW_CONNECTIONS true' in stdin:
+                return 1, 'psql: error: connection to server failed'
             for database, allowed in re.findall(r'ALTER DATABASE "([^"]+)" ALLOW_CONNECTIONS (true|false)', stdin):
                 (self.closed.discard if allowed == 'true' else self.closed.add)(database)
             named = re.search(r"SELECT datallowconn FROM pg_database WHERE datname = '([^']+)'", stdin)
@@ -537,6 +540,42 @@ class RebuildTest(unittest.TestCase):
         case.sign_in = 'passes'
         self.committed(tenants=3)  # the failed attempt upgraded the canary once
         self.assertEqual(case.runner.closed, set())
+
+    def reopen_and_stop_calls(self):
+        """The index of the first statement that opens a database to connections, and of every compose `stop` before it."""
+        runner = self.case.runner
+        reopen = next(index for index, stdin in enumerate(runner.stdins) if stdin and 'ALLOW_CONNECTIONS true' in stdin)
+        stops = [index for index, call in enumerate(runner.calls) if call[:2] == ['docker', 'compose'] and 'stop' in call]
+        return reopen, [index for index in stops if index < reopen]
+
+    def test_a_failed_canary_stops_the_stack_before_it_opens_any_database(self):
+        case = self.case
+        self.waiting(self.two_tenants())
+        case.sign_in = 'fails'
+        self.assertEqual(self.rebuild(), release.EXIT_FAILED)
+        reopen, stops = self.reopen_and_stop_calls()
+        probe = case.runner.calls.index(case.sign_in_calls[-1])
+        self.assertTrue([index for index in stops if index > probe])  # the candidate's stack, cron included, was stopped after the probe
+
+    def test_a_reopen_that_fails_leaves_the_stack_stopped_and_names_the_failure(self):
+        case = self.case
+        self.waiting(self.two_tenants())
+        case.sign_in = 'fails'
+        case.runner.fail_reopen = True
+        self.assertEqual(self.rebuild(), release.EXIT_ROLLBACK_FAILED)
+        self.assertEqual(case.result(), 'halted tenant_reopen_failed')
+        reopen, stops = self.reopen_and_stop_calls()
+        self.assertTrue([index for index in stops if index > case.runner.calls.index(case.sign_in_calls[-1])])
+        self.assertTrue((case.state / 'halted.json').exists() and case.pool.marker.exists())
+        self.assertEqual(case.alert_events(), ['deploy_rollback_failed'])
+        self.assertEqual(case.phase_record()['phase'], 'rolling_back')  # the journal stays, so the same rollback can finish it
+        self.assertFalse((case.state / 'served.json').exists() or case.permit.exists())
+        case.runner.fail_reopen = False
+        self.assertEqual(case.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)  # finishes the halt like a first deploy's
+        self.assertEqual(case.result(), 'halted canary_probe_failed')
+        self.assertEqual(case.runner.closed, set())
+        self.assertEqual(case.main('rollback', '--environment', 'staging'), release.EXIT_OK)
+        self.assertFalse((case.state / 'halted.json').exists() or (case.state / 'run.json').exists())
 
     # --- the backup hold of a resumed rebuild ----------------------------------------------------------------------
     def held_at_every_upgrade(self):

@@ -1044,8 +1044,9 @@ guard and the smoke check of every tenant, then the control migration, which nev
 `start`, the sign-in and API and cron probes of every enabled tenant, `open`, the commit with `served.json` and the worker
 permit, the proof and the cleanup. Neither `served.json` nor the permit is written before the probes pass.
 
-A failure before the open halts like a first deploy: the stack stops, the databases the canary had closed are opened again,
-the halt record is written, and nothing is served. Run `rollback`, then the first call again (the restored databases,
+A failure before the open halts like a first deploy: the stack stops, then the databases the canary had closed are opened again
+(after the stop, so no cron of the candidate picks one up on the old schema), the halt record is written, and nothing is served.
+If opening one fails, the halt is `tenant_reopen_failed` (exit 5) with the stack still stopped, and `rollback` repeats it. Run `rollback`, then the first call again (the restored databases,
 filestores and records stay), then the second call. A tenant whose upgrade was half applied is dropped and restored again by
 hand first. A rebuild killed before the upgrade resumes with the same command and takes the backup hold again; one killed at or
 after `opened` resumes the same way and ends `committed`.
