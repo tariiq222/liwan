@@ -190,7 +190,7 @@ describe('a product on a line', () => {
   it('a loaded line keeps its product and its taxes, and the body satisfies the contract', () => {
     const invoice = {
       id: 1, name: '', move_type: 'out_invoice', state: 'draft', payment_state: 'not_paid', partner: { id: 5, name: 'P' }, journal: { id: 1, name: 'J' },
-      invoice_date: null, invoice_date_due: null, payment_term: null, currency: 'SAR', amount_untaxed: 0, amount_tax: 0, amount_total: 0, amount_residual: 0,
+      invoice_date: null, invoice_date_due: null, payment_term: null, currency: 'SAR', amount_untaxed: 0, amount_tax: 0, amount_total: 0, amount_residual: 0, zatca_environment: null,
       ref: '', debit_origin: null, credit_origin: null, zatca: null, allowed_actions: [], blocked_actions: [],
       lines: [{
         id: 3, name: 'Audit', product: { id: 9, name: 'Audit' }, account: null, quantity: 1, price_unit: 100, discount: 0, taxes: [{ id: 2, name: 'VAT' }],

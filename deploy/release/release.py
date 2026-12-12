@@ -4,6 +4,8 @@
   release.py run      --environment <name> [--tag <tag>]   resolve, verify, pull, back up, stop, snapshot, upgrade, start, open, commit
   release.py status   --environment <name> [--pool <id>]   print every pool's served release, unfinished run and halt record
   release.py rollback --environment <name> [--pool <id>]   clear a halt and finish the rollback of an unfinished run
+  release.py prune-snapshots --environment <name> [--pool <id>]   drop the kept snapshots of a committed release once their grace period ended
+  release.py emergency-restore --environment <name> --release <commit|tag> [--pool <id>]   restore the kept snapshots of a committed release
 
 A host serves one pool today (``deploy/release/pools.py``): the release upgrades the pools in sequence with the owner's
 pool first, a failing pool stops the remaining ones and rolls back only itself, and a pool that already committed keeps
@@ -28,6 +30,19 @@ The environment name selects the root-only config ``/etc/liwan-release/<name>.en
 to ``run.json`` before it acts, so a killed run resumes from real state: forward up to ``snapshotted``, rollback from
 ``upgrading`` and ``starting``, forward again from ``opening``. Rollback swaps the pre-upgrade database snapshots and
 filestore copies back and restarts the previous release. Arguments never carry a secret.
+
+A run holds every database against the backup timer (``deploy/backup/lock.py``) from the start of its own captures until it
+records ``opened`` or rolls back, so no other capture runs while it captures, closes, copies or swaps a database, and no
+session of a database it does not hold is ever terminated. Its own captures inherit the hold. A capture of the timer still
+running when the wait (``BACKUP_HOLD_WAIT_SECONDS``) ends is refused as ``backup_in_progress`` before anything stops.
+
+With two or more tenants, the one ``LIWAN_RELEASE_CANARY_TENANT`` names is upgraded and probed alone while the others stay
+closed; a failed probe takes the ordinary rollback (``RESULT: rolled back canary_probe_failed``). The Odoo secret ring and the
+env a rollback would restore are checked before anything stops (``secret_ring_invalid``, ``previous_env_unrenderable``).
+
+After a commit the pre-upgrade snapshots are kept for ``LIWAN_RELEASE_SNAPSHOT_GRACE_HOURS`` (default 24; 0 drops them at the
+commit) when the disk allows. ``emergency-restore --release <commit|tag>`` swaps them back inside that period and loses everything
+written since the commit; the next run, an ended period or ``prune-snapshots`` drops them.
 """
 from __future__ import annotations
 
@@ -44,12 +59,15 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from deploy.release import databases, pools, proof  # noqa: E402 - path set just above
+from deploy.backup import lock as backup_lock  # noqa: E402 - path set just above
+from deploy.backup.errors import BackupError  # noqa: E402
+from deploy.release import databases, image_prune, pools, proof  # noqa: E402
 from deploy.release.common import (  # noqa: E402
     EXIT_FAILED, EXIT_HALTED, EXIT_OK, EXIT_REFUSED, EXIT_ROLLBACK_FAILED, FAILURE_TAIL_LINES, TIMED_OUT, CommandFailed, Lock,
     ReleaseError, Runner, free_bytes, make_log, now, read_env_file, read_json, replace_synced, sensitive_values,
@@ -112,6 +130,29 @@ POST_OPEN_PHASES = ('opened', 'committed', 'cleanup')
 ROLLBACK_PHASES = ('upgrading', 'starting', 'rolling_back')
 CLASSIFICATION_DIR = '/run/liwan-runtime/classifications'
 SMOKE_MARKER = 'UPGRADE_SMOKE_OK'
+# With two or more tenants one of them is upgraded and probed alone before any other is touched (README, "The canary tenant").
+CANARY_KEY = 'LIWAN_RELEASE_CANARY_TENANT'
+CANARY_PROBE_SCRIPT = 'deploy/odoo/canary_probe.py'
+CANARY_MARKER = 'CANARY_PROBE_OK'
+SIGN_IN_MARKER = 'CANARY_SIGN_IN_OK'
+CANARY_PROBE_TIMEOUT_SECONDS = 300  # a guard above Odoo's start and the script's own 90 second wait for the cron worker
+SIGN_IN_TIMEOUT_SECONDS = 30
+# Runs inside the candidate's `web` container with the canary's tenantId as its argument: the proxy is down, so the page is
+# asked of Nitro itself, with the Host, proxy token and revision the registry gives that tenant. Prints a marker or one reason.
+SIGN_IN_PROBE_SCRIPT = (
+    "const fs = require('node:fs'), http = require('node:http');"
+    "const fail = reason => { process.stdout.write('CANARY_SIGN_IN_FAIL ' + reason + '\\n'); process.exit(1); };"
+    "const target = JSON.parse(fs.readFileSync(process.env.LIWAN_TENANT_REGISTRY_PATH, 'utf8')).targets"
+    ".find(row => row.tenantId === process.argv[1] && row.enabled && !row.retired);"
+    "if (!target) fail('the canary is not an enabled tenant of the registry');"
+    "const request = http.get({ host: '127.0.0.1', port: 3000, path: '/login', timeout: 20000, headers: { host: target.host,"
+    " 'x-liwan-proxy-token': process.env.LIWAN_SHARED_PROXY_TOKEN, 'x-liwan-tenant-revision': String(target.registryRevision) } },"
+    " response => { response.resume(); response.on('end', () => {"
+    " if (response.statusCode !== 200) fail('status ' + response.statusCode);"
+    " if (!String(response.headers['content-type']).startsWith('text/html')) fail('not an HTML page');"
+    " process.stdout.write('CANARY_SIGN_IN_OK\\n'); }); });"
+    "request.on('timeout', () => request.destroy(new Error('timeout')));"
+    "request.on('error', () => fail('no answer'));")
 PULL_TIMEOUT_SECONDS = 600  # one attempt; a stuck pull was seen to hang past 7 minutes
 PULL_ATTEMPTS = 3
 PULL_RETRY_PAUSE_SECONDS = 10
@@ -154,6 +195,11 @@ CONTROL_DB_PORT = ('LIWAN_CONTROL_DB_HOST_PORT', '15432')
 # `highest` (staging) may sign without verifying and says so in the log.
 PROOF_URL_KEY, PROOF_PUBLIC_KEY_KEY = 'LIWAN_RELEASE_REQUIRE_PROOF_URL', 'LIWAN_RELEASE_PROOF_PUBLIC_KEY'
 PROOF_KEY_FILE_KEY, PROOF_DIR_KEY = 'LIWAN_RELEASE_PROOF_KEY_FILE', 'LIWAN_RELEASE_PROOF_DIR'
+# After a commit the pre-upgrade snapshots stay for this many hours, so a release that proves bad after customers wrote to it can
+# still be undone by `emergency-restore`; 0 drops them at the commit.
+GRACE_HOURS_KEY = 'LIWAN_RELEASE_SNAPSHOT_GRACE_HOURS'
+DEFAULT_GRACE_HOURS = 24
+MAX_GRACE_HOURS = 720  # thirty days
 
 
 def runtime_role_failure_output(output: str) -> bool:
@@ -242,6 +288,7 @@ class Releaser:
         self.platform = ''
         self.source: Source | None = None
         self.bundles: dict = {}
+        self.hold: backup_lock.ReleaseHold | None = None  # taken at the start of `captured`, dropped at `opened` or on any exit
 
     def run_command(self, argv: list[str], *, env: dict | None = None, **options) -> tuple[int, str]:
         """Every subprocess gets an explicit environment: a call that names none gets ``child_env``, which holds no token."""
@@ -392,8 +439,9 @@ class Releaser:
         self.source = Source(tag, self.state, credential, github_token, self.run_command, self.log,
                              self.child_env)
         self.source.login()
-        if unfinished is not None:
+        if unfinished is not None:  # an unfinished emergency restore needs its snapshots, expired or not
             return self.resume(unfinished)
+        self.drop_expired_grace()
         served = read_json(self.file('served.json'))
         candidate = self.source.candidate()
         if candidate is None:
@@ -543,6 +591,8 @@ class Releaser:
                     if name == 'committed':  # ingress opened, but the permit must still be absent
                         self.enter_maintenance()
                     raise
+                if name == 'opened':  # the point of no rollback: nothing of this run touches a database again
+                    self.release_hold()
             if name in MAINTENANCE_PHASES:
                 self.enter_maintenance()
             try:
@@ -605,6 +655,8 @@ class Releaser:
 
     def prepare(self, run: dict) -> None:
         """Checkout with the worker's dependencies, every image by digest, and the disk checks; nothing running changes."""
+        self.snapshot_grace_hours()  # a malformed value is refused here, not at the cleanup after customers wrote
+        self.require_secret_ring()  # a ring Odoo refuses would fail every upgrade and every rollback, after the stop
         self.require_proof_target()  # a signing environment publishes at the very last step, after customers write
         self.shared_compose_target()  # a render that can only fail after the stop is refused here
         self.require_config_target(ODOO_CONFIG_KEY)
@@ -614,6 +666,7 @@ class Releaser:
         self.require_classification_dir()
         if run['previous'] is not None:  # a served release that cannot render its own stack cannot be stopped or rolled back to
             self.stack(self.pool.current.resolve(), self.file('release.env'), 'previous_not_stack')
+            self.require_previous_renderable(run)
         target = self.checkout(run['commit'])
         if not target.exists():
             self.extract(run['commit'], target)
@@ -633,6 +686,7 @@ class Releaser:
             self.run_command(['docker', 'tag', image, f'{reference}:{run["commit"]}'])
             pulled += [image, f'{reference}:{run["commit"]}']
         write_json(self.file(f'releases/{run["commit"]}.json'), {'images': pulled})
+        self.drop_grace('the release being prepared replaces it')  # its snapshots would count against the disk check below
         self.check_disk(run, target)
 
     def pull(self, image: str) -> None:
@@ -697,6 +751,15 @@ class Releaser:
         """Refuse before anything stops when the free space cannot hold a snapshot of every database and filestore."""
         if run['previous'] is None:
             return
+        required = self.disk_requirement(checkout)
+        free = free_bytes(self.config['LIWAN_RELEASE_DISK_PATH'])
+        if free < required:
+            raise ReleaseError('insufficient_disk', EXIT_REFUSED,
+                               f'{free} bytes are free but a snapshot of every database and filestore needs {required}')
+
+    def disk_requirement(self, checkout: Path) -> int:
+        """The free bytes one release needs: a snapshot of every database and filestore, one encrypted capture of the largest
+        database, and the margin."""
         current = self.pool.current.resolve()
         tenants = self.tenants(checkout)
         names = {item['database']: item for item in tenants}
@@ -709,11 +772,7 @@ class Releaser:
         needed += sum(filestores.values())
         largest = max([int(control)] + [int(size) + filestores[name] for name, size in sizes.items()])
         needed += BACKUP_COPIES * largest  # the encrypted capture of the largest database, one at a time
-        required = int(needed * DISK_MARGIN)
-        free = free_bytes(self.config['LIWAN_RELEASE_DISK_PATH'])
-        if free < required:
-            raise ReleaseError('insufficient_disk', EXIT_REFUSED,
-                               f'{free} bytes are free but a snapshot of every database and filestore needs {required}')
+        return int(needed * DISK_MARGIN)
 
     def quiesce(self, run: dict) -> None:
         """Drain the worker and its effects before the inventory; no tenant can be provisioned past the snapshot."""
@@ -722,7 +781,29 @@ class Releaser:
         run['tenants'] = self.tenants(self.checkout(run['commit']))
         if run['previous'] is None and run['tenants']:
             raise ReleaseError('bootstrap_with_tenants', EXIT_REFUSED)
+        run['canary'] = self.resolve_canary(run['tenants'])
         self.save_run(run)
+
+    def resolve_canary(self, tenants: list[dict]) -> str | None:
+        """The tenantId upgraded and probed alone before any other is touched. A host with fewer than two tenants has nothing
+        to hold back and no canary; with two or more the config must name one that the registry holds."""
+        if len(tenants) < 2:
+            return None
+        config_file = self.paths.config_root / f'{self.environment}.env'
+        canary = self.config.get(CANARY_KEY, '').strip()
+        if not canary:
+            raise ReleaseError('canary_required', EXIT_REFUSED,
+                               f'this host serves {len(tenants)} tenants: set {CANARY_KEY} in {config_file} to the tenantId '
+                               'of the one that is upgraded and probed before the others')
+        chosen = next((tenant for tenant in tenants if tenant['tenantId'] == canary), None)
+        if chosen is None:
+            raise ReleaseError('canary_unknown', EXIT_REFUSED,
+                               f'{CANARY_KEY} in {config_file} names a tenant the registry does not hold')
+        if not chosen['enabled']:
+            raise ReleaseError('canary_disabled', EXIT_REFUSED,
+                               f'{CANARY_KEY} in {config_file} names a tenant the registry has suspended: its sign-in page '
+                               'cannot pass the probe, so name an enabled one')
+        return canary
 
     def tenants(self, checkout: Path) -> list[dict]:
         registry = Path(read_env_file(Path(self.config['LIWAN_SHARED_ENV_FILE']))['LIWAN_TENANT_REGISTRY_DIR'])
@@ -748,7 +829,8 @@ class Releaser:
         if not TENANT_DATABASE.fullmatch(database) or name != database:
             raise ReleaseError('invalid_tenant_registry', EXIT_REFUSED)
         filestore = Path(self.config['LIWAN_RELEASE_ODOO_DATA_DIR']).resolve() / 'filestore' / name
-        return {'tenantId': item['tenantId'], 'database': database, 'filestore': str(filestore)}
+        return {'tenantId': item['tenantId'], 'database': database, 'filestore': str(filestore),
+                'enabled': item.get('enabled') is True}
 
     def capture(self, run: dict) -> None:
         """Encrypted disaster copy of every tenant and the control plane, through the existing pipeline, then the control
@@ -756,6 +838,7 @@ class Releaser:
         if run['previous'] is None:
             return  # first deploy: no stack has run, so there is no data to copy
         self.assert_runtime_role(self.pool.current.resolve(), run)  # refused before anything but the worker stopped
+        self.take_hold(run)  # before the captures: a timer capture running now is waited for, and a later one yields
         work = self.file(f'runs/{run["commit"]}/backup')
         common = ['--kind', 'hourly', '--work-root', str(work), '--pg-dump', self.config['LIWAN_RELEASE_PG_DUMP']]
         if self.config.get('LIWAN_RELEASE_BACKUP_STORE_ROOT'):
@@ -765,18 +848,23 @@ class Releaser:
         env = {**self.child_env, 'PYTHONPATH': str(ROOT)}
         try:
             for tenant in run['tenants']:
-                self.run_command(pipeline + common + [
+                self.run_held_capture(tenant['database'], pipeline + common + [
                     '--tenant', tenant['tenantId'], '--data-dir', self.config['LIWAN_RELEASE_ODOO_DATA_DIR'],
                     '--pg-host', self.config['LIWAN_RELEASE_PG_HOST'], '--pg-port', self.db_port(TENANT_DB_PORT),
-                    '--pg-user', POSTGRES_ADMIN_ROLE], env=env)
-            self.run_command(pipeline + common + [
+                    '--pg-user', POSTGRES_ADMIN_ROLE], env)
+            self.run_held_capture(CONTROL_DB, pipeline + common + [
                 '--control-plane', '--db-name', CONTROL_DB, '--pg-host', self.config['LIWAN_RELEASE_CONTROL_PG_HOST'],
-                '--pg-port', self.db_port(CONTROL_DB_PORT), '--pg-user', CONTROL_DB_USER],
-                env=env)
+                '--pg-port', self.db_port(CONTROL_DB_PORT), '--pg-user', CONTROL_DB_USER], env)
         except CommandFailed:
             raise ReleaseError('backup_failed') from None
         self.ensure_control_roles(self.checkout(run['commit']))  # the rehearsal restores into the owner role
         self.rehearse_control_migration(run)
+
+    def run_held_capture(self, database: str, argv: list[str], env: dict) -> None:
+        """One of this run's own captures: the child inherits this process's hold on ``database``, so it skips the shared step
+        the timer's captures must take, and still takes the exclusive capture lock. See ``backup_lock.holds_exclusively``."""
+        descriptor = self.hold.descriptor(database)
+        self.run_command(argv, env={**env, backup_lock.RELEASE_HOLD_FD_ENV: str(descriptor)}, pass_fds=(descriptor,))
 
     def control_private_dir(self) -> Path:
         """The directory of the control plane's private files (``init-host.sh``), or a refusal: the role passwords are read from it."""
@@ -1086,23 +1174,56 @@ class Releaser:
         self.prepare_odoo_config(checkout, check_drift)
         self.adopt_odoo_config()
 
-    def require_renderable(self, run: dict, checkout: Path) -> None:
-        """Both compose projects of the candidate render as later steps run them, with its own image tag (a temporary env file,
-        nothing activated). A required key the shared env file lacks is refused here, not after the stop. ``--quiet`` prints
-        nothing, so no interpolated secret reaches the log; a failure logs the tail, which names the missing variable."""
-        candidate = self.file('candidate.env')
-        write_atomic(candidate, release_env_text(run['commit'], run['document']['release']['odooCommit']))
+    def require_secret_ring(self) -> None:
+        """The Odoo secret ring of the shared env file has the shape Odoo requires (the check of bring-up, so one rule). Only
+        the key names are ever logged."""
+        # Bring-up imports the release constants; load it only when the ring is checked.
+        from deploy.release.bringup import odoo_secret_ring_problem
+
+        problem = odoo_secret_ring_problem(self.shared_env())
+        if problem:
+            raise ReleaseError('secret_ring_invalid', EXIT_REFUSED, f'{self.config["LIWAN_SHARED_ENV_FILE"]}: {problem}')
+
+    def compose_renders(self, checkout: Path, env_text: str, name: str) -> bool:
+        """Whether both compose projects of ``checkout`` render as later steps run them with ``env_text`` as the release env (a
+        temporary ``<name>.env``, nothing activated). ``--quiet`` prints nothing, so no interpolated secret reaches the log; a
+        failure logs the tail, which names the missing variable."""
+        env_file = self.file(f'{name}.env')
+        write_atomic(env_file, env_text)
         try:
-            for command in (self.compose(checkout, candidate) + ['--profile', '*'],
-                            self.control_compose(checkout, candidate) + ['--profile', 'migrate']):
+            for command in (self.compose(checkout, env_file) + ['--profile', '*'],
+                            self.control_compose(checkout, env_file) + ['--profile', 'migrate']):
                 try:
                     self.run_command(command + ['config', '--quiet'], env=self.child_env)
                 except CommandFailed:
-                    raise ReleaseError('invalid_shared_env', EXIT_REFUSED,
-                                       f'{self.config["LIWAN_SHARED_ENV_FILE"]} does not satisfy the compose files of '
-                                       f'{run["commit"]} (see the compose error above)') from None
+                    return False
+            return True
         finally:
-            candidate.unlink(missing_ok=True)
+            env_file.unlink(missing_ok=True)
+
+    def require_renderable(self, run: dict, checkout: Path) -> None:
+        """Both compose projects of the candidate render with its own image tag. A required key the shared env file lacks is
+        refused here, not after the stop."""
+        if not self.compose_renders(checkout, release_env_text(run['commit'], run['document']['release']['odooCommit']),
+                                    'candidate'):
+            raise ReleaseError('invalid_shared_env', EXIT_REFUSED,
+                               f'{self.config["LIWAN_SHARED_ENV_FILE"]} does not satisfy the compose files of '
+                               f'{run["commit"]} (see the compose error above)')
+
+    def require_previous_renderable(self, run: dict) -> None:
+        """A rollback starts the previous release on the env a rollback restores; one that cannot render it halts the rollback
+        after the stop, with every database already swapped. Refused here instead, while the served release still runs."""
+        previous = run['previous']['commit']
+        if not self.compose_renders(self.checkout(previous), self.previous_release_env(run), 'previous'):
+            raise ReleaseError('previous_env_unrenderable', EXIT_REFUSED,
+                               f'{self.config["LIWAN_SHARED_ENV_FILE"]} does not satisfy the compose files of the served '
+                               f'release {previous}, which a rollback would start (see the compose error above)')
+
+    @staticmethod
+    def previous_release_env(run: dict) -> str:
+        """The release env of the served release a rollback puts back: the one recorded at the start, else the one its commit names."""
+        previous = run['previous']
+        return run['previousReleaseEnv'] or release_env_text(previous['commit'], previous['odooCommit'])
 
     def write_shared_compose(self, checkout: Path) -> None:
         """The file ``composeFile`` of shared-runtime.json names: the shared stack of ``checkout`` as one resolved compose file
@@ -1190,7 +1311,7 @@ class Releaser:
             while True:
                 _, effects = self.run_command(['systemctl', 'list-units', '--no-legend', '--no-pager', '--plain',
                                                '--state=active,activating,deactivating,reloading,maintenance',
-                                               'liwan-effect@*.service'], timeout=remaining())
+                                               'liwan-effect@*.service', 'liwan-effect-network@*.service'], timeout=remaining())
                 _, containers = self.run_command(['docker', 'ps', '--filter',
                                                   'label=com.docker.compose.project=' + self.config['LIWAN_RELEASE_PROJECT'],
                                                   '--format', '{{.Names}}'], timeout=remaining())
@@ -1252,6 +1373,40 @@ class Releaser:
             self.log('  ' + line)
         raise ReleaseError('runtime_role_check_failed')
 
+    # --- the backup fence --------------------------------------------------------------------------------
+    def take_hold(self, run: dict) -> None:
+        """Hold every database of this run against the backup timer, waiting a bounded time for a capture that is running.
+
+        All or nothing: on a refusal nothing stays held. A database already held is kept, so a run that took the hold at the
+        start of `captured` passes through here at no cost, and a resumed run (a new process, no hold) takes it again."""
+        names = [item['database'] for item in self.databases(run)]
+        try:
+            if self.hold is None:
+                self.hold = backup_lock.ReleaseHold(backup_lock.lock_directory(self.environ))
+            busy = self.hold.acquire(names, wait_seconds=backup_lock.BACKUP_HOLD_WAIT_SECONDS,
+                                     clock=time.monotonic, sleep=time.sleep)
+        except BackupError as error:
+            raise ReleaseError('backup_lock_dir_unusable', EXIT_REFUSED, str(error)) from error
+        if busy:
+            raise ReleaseError('backup_in_progress', EXIT_REFUSED,
+                               f'a backup of {", ".join(busy)} was still running after {backup_lock.BACKUP_HOLD_WAIT_SECONDS} seconds')
+
+    def release_hold(self) -> None:
+        if self.hold is not None:
+            self.hold.release()
+
+    def psql_terminating(self, checkout: Path, sql: str, item: dict) -> None:
+        """The one way a statement that terminates a database's sessions runs: only on a database this process holds, and
+        only while its hold file is still the one it locked (a deleted one means a capture could be running)."""
+        database = item['database']
+        try:
+            if self.hold is None:
+                raise BackupError(f'the backup hold on database {database} was never taken')
+            self.hold.require(database)
+        except BackupError as error:
+            raise ReleaseError('backup_hold_lost', detail=str(error)) from error
+        self.psql(checkout, sql, control=item['control'])
+
     def databases(self, run: dict) -> list[dict]:
         tenants = [{'database': t['database'], 'filestore': t['filestore'], 'control': False} for t in run['tenants']]
         return tenants + [{'database': CONTROL_DB, 'filestore': None, 'control': True}]
@@ -1274,6 +1429,7 @@ class Releaser:
             return  # first deploy: nothing to roll back to
         checkout = self.pool.current.resolve()
         self.require_proxy_down(self.compose(checkout))
+        self.take_hold(run)  # a resumed run starts with no hold; a run that took it at `captured` keeps it
         run.setdefault('access', {})
         run.setdefault('snapshots', {})
         for item in self.databases(run):
@@ -1282,7 +1438,7 @@ class Releaser:
                 continue
             run['access'][database] = self.acl(checkout, database, item['control'])
             self.save_run(run)
-            self.psql(checkout, databases.snapshot_sql(database), control=item['control'])
+            self.psql_terminating(checkout, databases.snapshot_sql(database), item)
             oid = self.database_oid(checkout, databases.snapshot_name(database), item['control'])
             if oid is None:
                 raise ReleaseError('snapshot_missing')
@@ -1322,12 +1478,42 @@ class Releaser:
         sync_path(current.parent)
 
     def upgrade(self, run: dict) -> None:
-        """Release env and checkout first, then every tenant with the CI-proven flags, then the control plane."""
+        """Release env and checkout first, then every tenant with the CI-proven flags, then the control plane. With a canary
+        the other tenants are closed first and wait: the canary and the control plane are upgraded, the candidate starts
+        privately and is probed, and only a passing probe lets the rest of the tenants be upgraded. A failing step, the probe
+        included, takes the ordinary rollback; the closed tenants are untouched and the swap reopens them."""
         self.activate(run['commit'], run['document']['release']['odooCommit'])
         checkout = self.checkout(run['commit'])
         modules = ','.join(run['document']['release']['upgradeModules'])
-        for tenant in run['tenants']:
+        canary = self.canary_tenant(run)
+        if canary is None:
+            for tenant in run['tenants']:
+                self.upgrade_tenant(run, checkout, tenant['database'], modules)
+            self.migrate_control(run, checkout)
+            return
+        others = [tenant for tenant in run['tenants'] if tenant is not canary]
+        for tenant in others:
+            self.psql_terminating(checkout, databases.close_sql(tenant['database']),
+                                  {'database': tenant['database'], 'control': False})
+        self.upgrade_tenant(run, checkout, canary['database'], modules)
+        self.migrate_control(run, checkout)
+        self.probe_canary(run, checkout, canary)
+        self.stop_services(checkout)
+        for tenant in others:
+            self.psql(checkout, databases.reopen_sql(tenant['database']))
             self.upgrade_tenant(run, checkout, tenant['database'], modules)
+
+    def canary_tenant(self, run: dict) -> dict | None:
+        """The tenant of the run's canary, or None when the run has none (fewer than two tenants)."""
+        if not run.get('canary'):
+            return None
+        for tenant in run['tenants']:
+            if tenant['tenantId'] == run['canary']:
+                return tenant
+        raise ReleaseError('canary_unknown', detail='the run names a canary that its own tenant list does not hold')
+
+    def migrate_control(self, run: dict, checkout: Path) -> None:
+        """The control plane after the tenants it serves: roles, migration, the AI control tables and the catalog."""
         self.ensure_control_roles(checkout)
         migrate = self.control_compose(checkout) + ['--profile', 'migrate', 'run', '--rm', '--pull', 'never', '-T']
         if run['previous'] is None:
@@ -1373,11 +1559,13 @@ class Releaser:
         except CommandFailed:
             raise ReleaseError('ai_control_initialization_failed') from None
 
-    def odoo_run(self, checkout: Path, database: str, args: list[str], stdin: str | None = None) -> str:
-        command = self.compose(checkout) + [
+    def odoo_command(self, checkout: Path, database: str, args: list[str]) -> list[str]:
+        return self.compose(checkout) + [
             'run', '--rm', '--no-deps', '--pull', 'never', '-T', '-e', f'LIWAN_COMMERCIAL_CONFIG={CLASSIFICATION_DIR}/{database}.json',
             '--entrypoint', '/usr/local/bin/liwan-odoo', 'odoo', *args]
-        return self.run_command(command, stdin=stdin, env=self.child_env)[1]
+
+    def odoo_run(self, checkout: Path, database: str, args: list[str], stdin: str | None = None) -> str:
+        return self.run_command(self.odoo_command(checkout, database, args), stdin=stdin, env=self.child_env)[1]
 
     def upgrade_tenant(self, run: dict, checkout: Path, database: str, modules: str) -> None:
         log = self.file(f'runs/{run["commit"]}/upgrade-{database}.log')
@@ -1399,6 +1587,45 @@ class Releaser:
             raise ReleaseError('upgrade_smoke_failed') from None
         if SMOKE_MARKER not in output:
             raise ReleaseError('upgrade_smoke_failed')
+
+    def probe_canary(self, run: dict, checkout: Path, canary: dict) -> None:
+        """Start the candidate privately (no proxy: no customer reaches it) and prove it serves the canary tenant: its sign-in
+        page, one authenticated API read and a cron job run by the running cron worker. Any failure, a timeout included, is
+        ``canary_probe_failed``, and the ordinary rollback follows with the other tenants never touched."""
+        self.log(f'canary {canary["tenantId"]} upgraded; probing the candidate before any other tenant is touched')
+        try:
+            self.start_private(checkout, run)
+        except CommandFailed:
+            raise ReleaseError('health_check_failed') from None
+        self.probe_sign_in(checkout, canary)
+        self.probe_api_and_cron(checkout, canary)
+        self.log(f'canary {canary["tenantId"]} passed')
+
+    def probe_sign_in(self, checkout: Path, canary: dict) -> None:
+        """The sign-in page of the canary, asked of the running `web` container: the proxy is down and the marker is set."""
+        command = self.compose(checkout) + ['exec', '-T', 'web', 'node', '-e', SIGN_IN_PROBE_SCRIPT, canary['tenantId']]
+        self.require_probe_marker(command, None, SIGN_IN_MARKER, SIGN_IN_TIMEOUT_SECONDS, 'sign-in page')
+
+    def probe_api_and_cron(self, checkout: Path, canary: dict) -> None:
+        """The candidate's own ``canary_probe.py`` piped into an Odoo shell on the canary database, like the upgrade smoke: it
+        reads the API's ``me`` answer as an internal user and waits for the cron worker to run a job (the script bounds
+        that wait itself). It prints markers and the names of what failed, never a value."""
+        script = (checkout / CANARY_PROBE_SCRIPT).read_text(encoding='utf-8')
+        database = canary['database']
+        command = self.odoo_command(checkout, database, ['shell', '-c', '/etc/odoo/odoo.conf', '-d', database, '--no-http'])
+        self.require_probe_marker(command, script, CANARY_MARKER, CANARY_PROBE_TIMEOUT_SECONDS, 'API and cron probe')
+
+    def require_probe_marker(self, command: list[str], stdin: str | None, marker: str, timeout: float, what: str) -> None:
+        """Run one probe command: it passes only when it exits 0 and prints ``marker`` on a line of its own. A timeout, a
+        failure and a silent success all end the release as ``canary_probe_failed``. Of its output only the marker lines the
+        probe scripts print are logged: they name what failed and never carry a value."""
+        code, output = self.run_command(command, stdin=stdin, env=self.child_env, check=False, timeout=timeout)
+        for line in output.splitlines():
+            if line.startswith(('CANARY_PROBE', 'CANARY_SIGN_IN')):
+                self.log(line)
+        if code != 0 or marker not in output.split():
+            reason = 'timed out' if code == TIMED_OUT else f'exited {code}' if code != 0 else 'printed no success marker'
+            raise ReleaseError('canary_probe_failed', detail=f'the {what} of the canary tenant {reason}')
 
     def start_private(self, checkout: Path, run: dict) -> None:
         command = self.compose(checkout)
@@ -1619,16 +1846,78 @@ class Releaser:
             self.log('tenant template: ' + line)
 
     def cleanup(self, run: dict) -> None:
-        """Drop the snapshots, then prune everything older than the previous release; the run is over."""
-        self.drop_snapshots(run, self.checkout(run['commit']))
+        """Keep the snapshots for the grace period or drop them, then prune everything older than the previous release; the
+        run is over. The choice is journaled once, so a resumed cleanup repeats it and never reverses it."""
+        checkout = self.checkout(run['commit'])
+        if 'keepSnapshots' not in run:
+            run['keepSnapshots'] = self.snapshots_fit_the_grace(run, checkout)
+            self.save_run(run)
+        if run['keepSnapshots']:
+            self.write_grace(run)
+        else:
+            self.drop_snapshots(run, checkout)
         self.prune(run)
         self.clear_run()
 
+    # --- the snapshot grace period ------------------------------------------------------------------------
+    def snapshot_grace_hours(self) -> int:
+        raw = self.config.get(GRACE_HOURS_KEY, '').strip()
+        if not raw:
+            return DEFAULT_GRACE_HOURS
+        if not re.fullmatch(r'[0-9]{1,3}', raw) or int(raw) > MAX_GRACE_HOURS:
+            raise ReleaseError('invalid_snapshot_grace', EXIT_REFUSED,
+                               f'{GRACE_HOURS_KEY} is a whole number of hours from 0 to {MAX_GRACE_HOURS}, not {raw!r}')
+        return int(raw)
+
+    def snapshots_fit_the_grace(self, run: dict, checkout: Path) -> bool:
+        """Whether the snapshots stay after the commit: a grace period is set, and the free space they leave still covers what
+        the next release needs (the disk check of ``prepare``). A snapshot that does not fit is dropped now, and says why."""
+        if run['previous'] is None or self.snapshot_grace_hours() == 0:
+            return False
+        required, free = self.disk_requirement(checkout), free_bytes(self.config['LIWAN_RELEASE_DISK_PATH'])
+        if free < required:
+            self.log(f'the snapshots are dropped at the commit: {free} bytes are free with them kept, '
+                     f'the next release needs {required}')
+            return False
+        return True
+
+    def write_grace(self, run: dict) -> None:
+        """What ``emergency-restore`` needs to swap the snapshots back, and when the period ends. The period starts when the
+        candidate opened (the time ``served.json`` records), which is when customers began to write to it."""
+        committed = read_json(self.file('served.json'))['at']
+        expires = (datetime.fromisoformat(committed) + timedelta(hours=self.snapshot_grace_hours())).isoformat(timespec='seconds')
+        record = {key: run[key] for key in ('commit', 'ref', 'previous', 'previousReleaseEnv', 'tenants', 'snapshots', 'access')}
+        write_json(self.pool.grace, {**record, 'committedAt': committed, 'expiresAt': expires})
+        self.log(f'the snapshots of {run["previous"]["commit"]} are kept until {expires}')
+
+    @staticmethod
+    def grace_expired(record: dict) -> bool:
+        return datetime.fromisoformat(now()) >= datetime.fromisoformat(record['expiresAt'])
+
+    def drop_expired_grace(self) -> None:
+        record = read_json(self.pool.grace)
+        if record is not None and self.grace_expired(record):
+            self.drop_grace(f'its grace period ended at {record["expiresAt"]}')
+
+    def drop_grace(self, why: str) -> None:
+        """Drop the kept snapshots and then their record: a crash in between leaves a record whose snapshots are gone, which
+        ``emergency-restore`` refuses (``grace_snapshots_missing``) and the next drop clears."""
+        record = read_json(self.pool.grace)
+        if record is None:
+            return
+        self.log(f'dropping the snapshots kept for {record["commit"]}: {why}')
+        try:
+            self.drop_snapshots(record, self.pool.current.resolve())
+        except CommandFailed:
+            raise ReleaseError('snapshot_grace_drop_failed') from None
+        unlink_synced(self.pool.grace)
+
     def drop_snapshots(self, run: dict, checkout: Path) -> None:
+        """Drop the snapshot databases and filestore copies of ``run``. The live databases are never touched: they are open
+        after a commit, and a tenant deleted since may have no live database at all."""
         for item in self.databases(run):
             if not run.get('snapshots', {}).get(item['database']):
                 continue
-            self.psql(checkout, databases.reopen_sql(item['database']), control=item['control'])
             self.psql(checkout, f'DROP DATABASE IF EXISTS {identifier(databases.snapshot_name(item["database"]))} '
                       'WITH (FORCE);\n', control=item['control'])
             copy = Path(item['filestore'] + '.pre') if item['filestore'] else None
@@ -1641,13 +1930,15 @@ class Releaser:
         pool may remove, so a pool held back by a failed release keeps its commit alive for the rest."""
         keep = self.kept_commits(run)
         self.prune_tenant_templates(run, keep)  # before the images go: a template is named from its image
+        outcome = image_prune.prune_images(self.run_command, keep=keep, project=self.config['LIWAN_RELEASE_PROJECT'],
+                                           checkout=self.checkout(run['commit']), dry_run=False, log=self.log)
         for pool in self.plan.ordered_paths():
             for record in sorted((pool.state / 'releases').glob('*.json')):
                 if record.stem in keep:
                     continue
-                images = (read_json(record) or {}).get('images', [])
-                if images:
-                    self.run_command(['docker', 'image', 'rm', *images], env=self.child_env, check=False)
+                if outcome.holds_record((read_json(record) or {}).get('images', [])):  # the only record of the names
+                    self.log(f'release record {record.stem} stays: an image of it is still on the host')
+                    continue
                 record.unlink()
             for runs in sorted((pool.state / 'runs').glob('*')):
                 if runs.name not in keep:
@@ -1658,10 +1949,14 @@ class Releaser:
         for folder in sorted(self.paths.releases.glob('*')):
             match = RELEASE_FOLDER.match(folder.name)
             if match and match.group(1) not in keep:
-                shutil.rmtree(folder) if folder.is_dir() else folder.unlink()
+                try:
+                    shutil.rmtree(folder) if folder.is_dir() else folder.unlink()
+                except OSError as error:  # a folder left over is only disk space; the next release removes it
+                    self.log(f'release folder {folder.name} was not removed ({type(error).__name__}); the next release removes it')
 
     def kept_commits(self, run: dict) -> set[str]:
-        """The commits of this run and of every pool's served or unfinished record: the union prune may never remove."""
+        """The commits of this run and of every pool's served, unfinished or kept-snapshot record: the union prune may never
+        remove."""
         keep = {run['commit']} | ({run['previous']['commit']} if run['previous'] else set())
         for pool in self.plan.ordered_paths():
             served = read_json(pool.state / 'served.json')
@@ -1672,6 +1967,9 @@ class Releaser:
                 keep.add(unfinished['commit'])
                 if unfinished.get('previous'):
                     keep.add(unfinished['previous']['commit'])
+            grace = read_json(pool.grace)
+            if grace:  # the release an emergency restore starts: its checkout, images and env stay while the snapshots do
+                keep.add(grace['previous']['commit'])
         return keep
 
     # --- rollback --------------------------------------------------------------------------------------
@@ -1699,6 +1997,8 @@ class Releaser:
                 self.clear_run()
                 return self.finish(EXIT_FAILED, f'halted {reason}')
             self.restore(run)
+            if run.get('emergency'):
+                self.conclude_emergency(run)
         except FencePersistenceError:
             raise
         except (ReleaseError, CommandFailed, OSError, ValueError) as error:
@@ -1745,6 +2045,11 @@ class Releaser:
         self.clear_run()
         return self.finish(EXIT_FAILED, f'rolled back {reason}')
 
+    def conclude_emergency(self, run: dict) -> None:
+        """The snapshots are the databases again: the pool serves the previous release and keeps nothing for the one it left."""
+        write_json(self.file('served.json'), run['previous'])
+        unlink_synced(self.pool.grace)
+
     def cancel_pending(self, run: dict, reason: str = '', code: int = EXIT_OK) -> int:
         """No snapshots or service changes yet; the old served release stays in place."""
         run.update(failure=reason, failedPhase=run['phase'], failureCode=code)
@@ -1782,11 +2087,11 @@ class Releaser:
         """Restore data and runtime config, then verify private readiness without public ingress."""
         previous = run['previous']
         checkout = self.checkout(previous['commit'])
+        self.take_hold(run)  # before anything is stopped: a rollback never swaps a database a capture may be reading
         self.stop_services(self.pool.current.resolve())
         for item in self.databases(run):
             self.swap_back(run, checkout, item)
-        write_atomic(self.file('release.env'), run['previousReleaseEnv']
-                     or release_env_text(previous['commit'], previous['odooCommit']))
+        write_atomic(self.file('release.env'), self.previous_release_env(run))
         self.point_current(checkout)
         self.install_odoo_config(checkout, check_drift=False)
         unlink_synced(self.shared_compose_target())
@@ -1808,7 +2113,7 @@ class Releaser:
         if live != snapshot['oid']:
             if self.database_oid(checkout, snap, control) != snapshot['oid']:
                 raise ReleaseError('rollback_snapshot_missing')
-            self.psql(checkout, databases.swap_sql(database, live is not None), control=control)
+            self.psql_terminating(checkout, databases.swap_sql(database, live is not None), item)
         if self.database_oid(checkout, database, control) != snapshot['oid']:
             raise ReleaseError('rollback_database_missing')
         owner = recorded['owner']
@@ -1851,15 +2156,106 @@ class Releaser:
             return self.cancel_pending(run)
         return self.roll_back(run, run.get('failure', 'operator_rollback'))
 
+    def prune_snapshots(self) -> int:
+        """Operator command: drop the kept snapshots of a committed release once their grace period has ended."""
+        pools.migrate(self.paths.state_root / self.environment, self.plan, self.log, current=self.paths.current)
+        self.require_current_symlink()
+        self.require_no_unfinished_run()
+        record = read_json(self.pool.grace)
+        if record is None:
+            return self.finish(EXIT_OK, 'nothing to do: no snapshots are kept')
+        if not self.grace_expired(record):
+            return self.finish(EXIT_OK, f'nothing to do: the snapshots of {record["previous"]["commit"]} are kept until '
+                               f'{record["expiresAt"]}')
+        self.drop_grace(f'its grace period ended at {record["expiresAt"]}')
+        return self.finish(EXIT_OK, f'pruned the snapshots of {record["previous"]["commit"]}')
+
+    def emergency_restore(self, release: str) -> int:
+        """Operator command: swap the snapshots kept after a commit back in, through the rollback path, and serve the previous
+        release again. Everything written since the commit is lost, the control database included. Each refusal happens before
+        anything is stopped or changed."""
+        pools.migrate(self.paths.state_root / self.environment, self.plan, self.log, current=self.paths.current)
+        self.require_current_symlink()
+        record = self.require_grace(release)
+        self.require_no_unfinished_run()
+        if self.file('halted.json').exists():
+            raise ReleaseError('halt_record_present', EXIT_REFUSED, 'a halt record exists: fix its cause and run "rollback" first')
+        self.require_same_tenants(record)
+        self.require_worker_fence()
+        self.require_kept_snapshots(record)
+        run = {**{key: record[key] for key in ('commit', 'ref', 'previous', 'previousReleaseEnv', 'tenants', 'snapshots', 'access')},
+               'phase': 'committed', 'emergency': True, 'startedAt': now()}
+        self.hold_and_drain(run)
+        self.log(f'WARNING: restoring {record["previous"]["commit"]} discards everything written since {record["committedAt"]}: '
+                 'the data of every tenant and the control database (subscriptions, tenants created since). It cannot be undone.')
+        return self.roll_back(run, 'emergency_restore')
+
+    def hold_and_drain(self, run: dict) -> None:
+        """The two waits a rollback makes, made before it starts, so that a capture still running (``backup_in_progress``) or a
+        worker that will not drain is a refusal with the site serving: once the rollback starts only ``rollback`` can end it.
+        A refused drain gives the worker its permit back; the hold is released by the caller on every path."""
+        self.take_hold(run)
+        self.fence_worker()
+        try:
+            self.drain_worker()
+        except ReleaseError:
+            self.permit_worker(run['commit'], 'committed')
+            raise
+
+    def require_no_unfinished_run(self) -> None:
+        if self.read_run() is not None:
+            raise ReleaseError('run_unfinished', EXIT_REFUSED, 'a run is unfinished: finish it with "run" or "rollback" first')
+
+    def require_grace(self, release: str) -> dict:
+        """The record the command may act on: one exists, ``release`` names its commit or tag, and its period has not ended."""
+        record = read_json(self.pool.grace)
+        if record is None:
+            raise ReleaseError('no_grace_record', EXIT_REFUSED, 'no snapshots are kept for a committed release of this pool')
+        tag = record['ref'].removeprefix('refs/tags/')
+        if release not in (record['commit'], record['ref'], tag):
+            raise ReleaseError('grace_release_mismatch', EXIT_REFUSED,
+                               f'--release {release!r} does not name the release whose snapshots are kept: {record["commit"]} ({tag})')
+        if self.grace_expired(record):
+            raise ReleaseError('grace_expired', EXIT_REFUSED, f'the grace period of {record["commit"]} ended at {record["expiresAt"]}')
+        return record
+
+    def require_same_tenants(self, record: dict) -> None:
+        """The registry holds exactly the tenants of the snapshots. One it holds now and they lack would lose its database to
+        the swap and keep its registry entry; one they hold and it lacks (deleted since) would come back to life, with its
+        crons, while the registry no longer names it."""
+        kept = {tenant['tenantId'] for tenant in record['tenants']}
+        present = {tenant['tenantId'] for tenant in self.tenants(self.pool.current.resolve())}
+        if present - kept:
+            raise ReleaseError('tenant_created_since', EXIT_REFUSED,
+                               f'the registry holds {", ".join(sorted(present - kept))}, created after the kept snapshots were taken')
+        if kept - present:
+            raise ReleaseError('tenant_deleted_since', EXIT_REFUSED,
+                               f'the kept snapshots hold {", ".join(sorted(kept - present))}, deleted since the commit')
+
+    def require_kept_snapshots(self, record: dict) -> None:
+        """Every snapshot the record names is still there, with the identity it recorded."""
+        checkout = self.pool.current.resolve()
+        for item in self.databases(record):
+            database, snapshot = item['database'], record['snapshots'].get(item['database'])
+            kept = snapshot is not None and self.database_oid(
+                checkout, databases.snapshot_name(database), item['control']) == snapshot['oid']
+            if kept and item['filestore']:
+                kept = databases.filestore_inode(Path(item['filestore'] + '.pre')) == snapshot['filestoreInode']
+            if not kept:
+                raise ReleaseError('grace_snapshots_missing', EXIT_REFUSED, f'the kept snapshot of {database} is gone')
+
 
 def status_report(plan: pools.Plan, only: str | None = None) -> dict:
-    """Every pool's served release, unfinished run and halt record, or only the pool ``only`` names."""
+    """Every pool's served release, unfinished run, halt record and kept snapshots, or only the pool ``only`` names."""
     selected = [plan.paths(only)] if only is not None else plan.ordered_paths()  # paths() refuses an unknown id
     report = {'order': list(plan.order), 'pools': {}}
     for pool in selected:
         entry = {name: read_json(pool.state / f'{name}.json') for name in ('served', 'run', 'halted')}
         if entry['run']:
             entry['run'] = {key: entry['run'][key] for key in ('commit', 'ref', 'phase', 'updatedAt')}
+        grace = read_json(pool.grace)
+        entry['grace'] = grace and {'commit': grace['commit'], 'previous': grace['previous']['commit'], 'snapshots': sorted(grace['snapshots']),
+                                    'committedAt': grace['committedAt'], 'expiresAt': grace['expiresAt']}
         report['pools'][pool.id] = entry
     return report
 
@@ -1883,18 +2279,30 @@ def run_pools(releasers: list[Releaser]) -> int:
         with Lock(releaser.file('lock')) as held:
             if not held:
                 return releaser.finish(EXIT_OK, 'nothing to do: another run holds the lock')
-            code = releaser.run()
+            try:
+                code = releaser.run()
+            finally:
+                releaser.release_hold()
         if code != EXIT_OK:
             return code
     return code
 
 
+def lock_busy(releaser: Releaser, command: str) -> int:
+    """Another run holds a lock: every command but the emergency restore has nothing to do. The restore was asked for by name
+    and must not look done, so it is refused."""
+    if command == 'emergency-restore':
+        raise ReleaseError('lock_held', EXIT_REFUSED, 'another run holds the lock: start the restore when it has ended')
+    return releaser.finish(EXIT_OK, 'nothing to do: another run holds the lock')
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=(__doc__ or '').split('\n', 1)[0])
-    parser.add_argument('command', choices=('run', 'status', 'rollback'))
+    parser.add_argument('command', choices=('run', 'status', 'rollback', 'prune-snapshots', 'emergency-restore'))
     parser.add_argument('--environment', required=True)
     parser.add_argument('--tag', action='append', help='production only: the release/19.0.X.Y.Z tag to apply (once)')
-    parser.add_argument('--pool', help='status and rollback only: the pool to report or roll back')
+    parser.add_argument('--pool', help='every command but run: the pool to report, roll back, prune or restore')
+    parser.add_argument('--release', help='emergency-restore only, and required there: the commit or tag whose snapshots are restored')
     return parser.parse_args(argv)
 
 
@@ -1913,7 +2321,11 @@ def main(argv=None, paths: Paths | None = None, runner=None, log=None, environ: 
             raise ReleaseError('tag_not_allowed', EXIT_REFUSED, '--tag belongs to the run command only')
         if args.pool is not None and args.command == 'run':
             raise ReleaseError('pool_not_allowed', EXIT_REFUSED,
-                               '--pool belongs to status and rollback; run applies every pool in its order')
+                               '--pool belongs to every command but run; run applies every pool in its order')
+        if args.command == 'emergency-restore' and args.release is None:
+            raise ReleaseError('release_required', EXIT_REFUSED, 'emergency-restore needs --release <commit|tag>: the release it restores from')
+        if args.command != 'emergency-restore' and args.release is not None:
+            raise ReleaseError('release_not_allowed', EXIT_REFUSED, '--release belongs to the emergency-restore command only')
         config = load_config(paths, args.environment)
         log.secrets.extend(sensitive_values(config, read_env_file(Path(config['LIWAN_SHARED_ENV_FILE']))))
         plan = pools.plan(config, args.environment, paths.state_root)
@@ -1933,16 +2345,21 @@ def main(argv=None, paths: Paths | None = None, runner=None, log=None, environ: 
         with Lock(paths.state_root / 'lock') as held:
             if not held:
                 log('another run holds the lock')
-                return releasers[0].finish(EXIT_OK, 'nothing to do: another run holds the lock')
+                return lock_busy(releasers[0], args.command)
             paths.state_root.chmod(0o711)  # the worker can traverse to its permit but not list private state
             sync_path(paths.state_root)
             if args.command == 'run':
                 return run_pools(releasers)
             releaser = releasers[0]
+            operation = {'rollback': releaser.rollback, 'prune-snapshots': releaser.prune_snapshots,
+                         'emergency-restore': lambda: releaser.emergency_restore(args.release)}[args.command]
             with Lock(releaser.file('lock')) as pool_held:
                 if not pool_held:
-                    return releaser.finish(EXIT_OK, 'nothing to do: another run holds the lock')
-                return releaser.rollback()
+                    return lock_busy(releaser, args.command)
+                try:
+                    return operation()
+                finally:
+                    releaser.release_hold()
     except ReleaseError as error:
         if error.detail:
             log(error.detail)

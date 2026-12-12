@@ -198,6 +198,44 @@ def validate_target_db(name: str) -> str:
     return name
 
 
+def read_back(
+    query: Callable[[str], str],
+    missing_attachments: Callable[[list[str]], list[str]],
+    integrity: dict[str, object],
+) -> dict[str, object]:
+    """What a restored database must show, read back through ``query`` (SQL in, the client's stdout out).
+
+    Every release module installed, no module stuck mid-transition, every referenced attachment present
+    (``missing_attachments`` names the ones that are not, in whatever way its caller can see the files), and the
+    integrity comparison of the artifact clean. The scratch restore and the restore under the original name read
+    back through this one function, so the two cannot disagree on what verified means.
+    """
+    installed_names = [line for line in query(SQL_INSTALLED_NAMES).splitlines() if line]
+    expected = expected_modules()
+    missing_modules = sorted(set(expected) - set(installed_names))
+    stuck = int(query(SQL_STUCK).strip() or 0)
+    referenced = [line for line in query(SQL_ATTACHMENTS).splitlines() if line]
+    missing = missing_attachments(referenced)
+    return {
+        'verified': (
+            bool(expected) and not missing_modules and stuck == 0 and not missing
+            and not integrity['mismatches'] and not integrity['missing_objects']
+        ),
+        'checks': {
+            'backup_integrity_mismatches': integrity['mismatches'],
+            'objects_expected': integrity['objects_expected'],
+            'objects_actual': integrity['objects_actual'],
+            'missing_objects': integrity['missing_objects'],
+            'liwan_modules_installed': len(installed_names),
+            'liwan_modules_expected': len(expected),
+            'missing_modules': missing_modules,
+            'modules_stuck_mid_transition': stuck,
+            'attachment_files_referenced': len(referenced),
+            'missing_attachment_files': missing,
+        },
+    }
+
+
 def restore_verified(
     *,
     artifact: Path,
@@ -281,37 +319,20 @@ def restore_verified(
     def query(sql: str) -> str:
         return run([str(psql), *conn, '-d', db, '-At', '-v', 'ON_ERROR_STOP=1', '-c', sql])
 
-    installed_names = [line for line in query(SQL_INSTALLED_NAMES).splitlines() if line]
-    expected = expected_modules()
-    missing_modules = sorted(set(expected) - set(installed_names))
-    stuck = int(query(SQL_STUCK).strip() or 0)
-    referenced = [line for line in query(SQL_ATTACHMENTS).splitlines() if line]
-    if verified_bucket_keys is not None:
-        # A bucket attachment is `<storage code>://<key>`; the index names bare keys, so map as capture does.
-        missing = [name for name in referenced if target_bucket.reference_key(name) not in verified_bucket_keys]
-    else:
+    def missing_attachments(referenced: list[str]) -> list[str]:
+        if verified_bucket_keys is not None:
+            # A bucket attachment is `<storage code>://<key>`; the index names bare keys, so map as capture does.
+            return [name for name in referenced if target_bucket.reference_key(name) not in verified_bucket_keys]
         assert destination is not None
-        missing = [name for name in referenced if not (destination / name).is_file()]
+        return [name for name in referenced if not (destination / name).is_file()]
+
+    readback = read_back(query, missing_attachments, integrity)
     result = {
-        'restore_verified': (
-            bool(expected) and not missing_modules and stuck == 0 and not missing
-            and not integrity['mismatches'] and not integrity['missing_objects']
-        ),
+        'restore_verified': readback['verified'],
         'verified_at': datetime.now(timezone.utc).isoformat(),
         'restored_into': db,
         'source_manifest': source_manifest,
-        'checks': {
-            'backup_integrity_mismatches': integrity['mismatches'],
-            'objects_expected': integrity['objects_expected'],
-            'objects_actual': integrity['objects_actual'],
-            'missing_objects': integrity['missing_objects'],
-            'liwan_modules_installed': len(installed_names),
-            'liwan_modules_expected': len(expected),
-            'missing_modules': missing_modules,
-            'modules_stuck_mid_transition': stuck,
-            'attachment_files_referenced': len(referenced),
-            'missing_attachment_files': missing,
-        },
+        'checks': readback['checks'],
         'not_covered': list(NOT_COVERED),
     }
     (backup_path / VERIFICATION_NAME).write_text(

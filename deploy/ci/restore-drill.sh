@@ -30,6 +30,8 @@ python3 deploy/classification.py fixture --database "$SRC_DB" --mode non_saas --
 # The backup package's keyring: a mode-0700 directory with one key file (one random line, mode 0600), never an argument.
 export LIWAN_BACKUP_KEYRING_DIR="$W/backup-keyring" LIWAN_BACKUP_KEY_ID=k1
 (umask 077 && mkdir "$LIWAN_BACKUP_KEYRING_DIR" && openssl rand -hex 32 > "$LIWAN_BACKUP_KEYRING_DIR/$LIWAN_BACKUP_KEY_ID")
+# The capture's lock directory defaults to root's /run/liwan-backup-locks; this stage is no root party, so it names its own.
+export LIWAN_BACKUP_LOCK_DIR="$W/backup-locks"
 backup() { python3 -B -m deploy.backup "$@"; }
 # Captured encrypted into a local store through the same registry-bound path a release runs,
 # then fetched back as the plaintext artifact this stage restores.

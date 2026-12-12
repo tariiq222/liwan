@@ -47,6 +47,8 @@ STRATEGIES = {
     "longest_idle": "longest-idle-agent",
     "round_robin": "round-robin",
     "sequential": "sequentially-by-agent-order",
+    "random": "random",
+    "fewest_calls": "agent-with-fewest-calls",
 }
 HOLD_MUSIC = {
     "default": "local_stream://liwan_default",
@@ -92,13 +94,15 @@ def no_answer_destination(queue_id: int) -> str:
     return f"{NO_ANSWER_PREFIX}{queue_id}"
 
 
+def split_table(reply: str) -> tuple[list[str], list[list[str]]]:
+    """Header and rows of a ``callcenter_config ... list`` reply: a ``|`` separated header, rows, then ``+OK``."""
+    lines = [line.split("|") for line in reply.splitlines() if "|" in line]
+    return (lines[0], lines[1:]) if lines else ([], [])
+
+
 def _table(reply: str) -> list[dict[str, str]]:
-    """Rows of a ``callcenter_config ... list`` reply: a ``|`` separated header, rows, then ``+OK``."""
-    lines = [line for line in reply.splitlines() if "|" in line]
-    if not lines:
-        return []
-    header = lines[0].split("|")
-    return [dict(zip(header, line.split("|"))) for line in lines[1:]]
+    header, rows = split_table(reply)
+    return [dict(zip(header, row)) for row in rows]
 
 
 @dataclass

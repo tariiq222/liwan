@@ -14,7 +14,7 @@ import { payrollFieldError } from '../../../utils/payrollErrors'
 const filename = resolve(import.meta.dirname, '../payroll/CompensationForm.vue')
 const record = {
   employee: { id: 3, name: 'ليلى' }, basic_wage: 8000, housing_allowance: 2000, transport_allowance: 500, other_allowance: 0,
-  fixed_wage: 10500, iban: 'SA0380000000608010167519', bank: { id: 4, name: 'بنك' }, gosi_number: null, gosi_registration_date: null, nationality: null, relationship_type: 'employee',
+  fixed_wage: 10500, iban: 'SA0380000000608010167519', bank: { id: 4, name: 'بنك' }, gosi_number: null, gosi_registration_date: null, nationality: null, relationship_type: 'employee', statutory_benefits_apply: true,
 }
 
 const asked: unknown[] = []
@@ -50,7 +50,7 @@ describe('CompensationForm amounts', () => {
     await state.submit()
     expect(save).toHaveBeenCalledWith({
       basic_wage: 8500, housing_allowance: 2500, transport_allowance: 500, other_allowance: 0,
-      iban: 'SA0380000000608010167519', bank_id: 4, gosi_number: null, gosi_registration_date: null, relationship_type: 'employee',
+      iban: 'SA0380000000608010167519', bank_id: 4, gosi_number: null, gosi_registration_date: null, relationship_type: 'employee', statutory_benefits_apply: true,
     })
     expect(emit).toHaveBeenCalledWith('saved', expect.anything())
   })
@@ -84,6 +84,35 @@ describe('CompensationForm amounts', () => {
     state.relationshipType.value = 'consultant'
     await state.submit()
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ relationship_type: 'consultant' }))
+  })
+
+  it('moves the switch to the new type\'s default and says so, and the customer may override it', async () => {
+    const { state, save } = load({ employeeId: 3, compensation: record })
+    expect(state.switchReset.value).toBe(false)
+    state.changeRelationship('independent_contractor')
+    expect(state.statutoryBenefits.value).toBe(false)
+    expect(state.switchReset.value).toBe(true)
+    await state.submit()
+    expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ relationship_type: 'independent_contractor', statutory_benefits_apply: false }))
+    state.statutoryBenefits.value = true
+    await state.submit()
+    expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ relationship_type: 'independent_contractor', statutory_benefits_apply: true }))
+    state.changeRelationship('employee')
+    expect(state.statutoryBenefits.value).toBe(true)
+  })
+
+  it('loads the stored switch of a contractor and keeps it when the type is picked again', () => {
+    const stored = { ...record, relationship_type: 'consultant', statutory_benefits_apply: true }
+    const { state } = load({ employeeId: 3, compensation: stored })
+    expect(state.statutoryBenefits.value).toBe(true)
+    expect(state.switchReset.value).toBe(false)
+    state.changeRelationship('consultant')
+    expect(state.statutoryBenefits.value).toBe(true)
+    expect(state.switchReset.value).toBe(false)
+  })
+
+  it('defaults the switch by type for a first-time record', () => {
+    expect(load({ employeeId: 4, compensation: null }).state.statutoryBenefits.value).toBe(true)
   })
 
   it('reads Arabic-Indic digits and the Arabic decimal mark', async () => {

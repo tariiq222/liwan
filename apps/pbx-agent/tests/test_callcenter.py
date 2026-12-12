@@ -291,6 +291,18 @@ class CallCenterTest(unittest.TestCase):
         self.engine.handle_event(queue_event("bridge-agent-fail", cause="USER_BUSY"))
         self.assertEqual(len(self.commands("uuid_transfer")), 1)
 
+    def test_one_agent_at_a_time_strategies_count_every_failed_offer_as_an_attempt(self) -> None:
+        members = tuple(QueueMemberRow(extension=ext, position=1) for ext in ("1001", "1002", "1003"))
+        for strategy in ("random", "fewest_calls"):
+            with self.subTest(strategy=strategy):
+                self.setUp()
+                self.store.upsert_queue(replace(queue_row("acme"), strategy=strategy, no_answer_retries=1, members=members))
+                self.join()
+                self.engine.handle_event(queue_event("bridge-agent-fail", agent="1001@acme.example.test", cause="USER_BUSY"))
+                self.assertEqual(self.commands("uuid_transfer"), [])
+                self.engine.handle_event(queue_event("bridge-agent-fail", agent="1002@acme.example.test", cause="USER_BUSY"))
+                self.assertEqual(len(self.commands("uuid_transfer")), 1)
+
     def test_consecutive_missed_calls_put_the_agent_on_break_and_tell_odoo(self) -> None:
         self.store.upsert_queue_config("acme", ring_seconds=20, wrap_up_seconds=10, auto_unavailable_missed_calls=2)
         miss = queue_event("bridge-agent-fail", cause="NO_ANSWER")

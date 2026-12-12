@@ -136,7 +136,7 @@ The shared worker creates a tenant database through the provision effect in four
 3. The job's own read-back of the result, then the worker pass `onboarding-reconcile` reads the tenant back a second time, independently, before it publishes the route. Both are several Odoo shells. The second one is what separates "job verified" from "first fulfillment" in the job feed (27 seconds on staging on 2026-12-03); it is a check, not idle time, and the scheduler step runs right after it in the same pass.
 4. The commercial scheduler step of the same pass starts the first fulfillment.
 
-A provision that stays in step 1 for minutes is building the template: `journalctl -u 'liwan-effect@*'` shows one instance, and `docker ps` shows `<project>-effect-<attempt>-install`. The next provision copies.
+A provision that stays in step 1 for minutes is building the template: `journalctl -u 'liwan-effect@*'` shows one instance (the network gate, `liwan-effect-network@*`, never runs a provision), and `docker ps` shows `<project>-effect-<attempt>-install`. The next provision copies.
 
 ## Moving an existing host to the keyring (once, before the release that applies schema_086.sql)
 

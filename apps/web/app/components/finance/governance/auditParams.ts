@@ -77,6 +77,8 @@ const OUTCOME_SHAPES: [RegExp, string, string[]][] = [
   [/^(\d+) lines, (\d+) reconciled$/, 'linesReconciled', ['lines', 'reconciled']],
   [/^(\d+) lines$/, 'lines', ['lines']],
   [/^(\d+) entries$/, 'entries', ['count']],
+  // The acknowledged ZATCA test documents are stored as their bare count.
+  [/^(\d+)$/, 'testDocuments', ['count']],
   [/^(add|deduct) (.+)$/, 'zakatAdjustment', ['kind', 'amount']],
   [/^statement (\d+)$/, 'statement', ['id']],
   [/^sold for (.+)$/, 'soldFor', ['amount']],

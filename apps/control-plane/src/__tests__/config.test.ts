@@ -13,7 +13,12 @@ import { getConfig } from '../config.js'
 // configuration into another test file. CONTROL_TEST_DATABASE_URL is
 // deliberately never touched: it belongs to the skipped PostgreSQL integration
 // suite.
+const NETWORK_EFFECT_SECRETS = ['LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY', 'LIWAN_BACKUP_S3_PRUNE_SECRET_KEY', 'LIWAN_TELEPHONY_ADMIN_TOKEN', 'LIWAN_TELEPHONY_AGENT_URL']
+
 const CONFIG_KEYS: readonly string[] = [
+  ...NETWORK_EFFECT_SECRETS,
+  'LIWAN_EFFECT_SOCKET',
+  'LIWAN_EFFECT_NETWORK_SOCKET',
   'CONTROL_INSTALLATION_ID',
   'CONTROL_SERVICE_KEY',
   'CONTROL_DATABASE_URL',
@@ -123,6 +128,25 @@ describe('required configuration', () => {
   it('refuses to start a service that holds the migration command\'s database URL', () => {
     applyEnv({ CONTROL_MIGRATION_DATABASE_URL: 'postgres://owner:placeholder@127.0.0.1:5432/liwan_control' })
     expect(() => getConfig()).toThrowError('CONTROL_MIGRATION_DATABASE_URL belongs to control-migrate')
+  })
+
+  it.each(NETWORK_EFFECT_SECRETS)('refuses to start a service that still holds %s, which now belongs to the network effect gate', name => {
+    applyEnv({ [name]: 'old-host-value' })
+    expect(() => getConfig()).toThrowError(`${name} belongs to the network effect gate and must not be set for a service`)
+    applyEnv({ [name]: '' })
+    expect(() => getConfig()).not.toThrow()
+  })
+
+  it('never puts the value of a network-gate secret in the refusal', () => {
+    applyEnv({ LIWAN_TELEPHONY_ADMIN_TOKEN: 'super-secret-token-value-0123456789' })
+    expect(() => getConfig()).toThrowError(/^(?!.*super-secret).*$/s)
+  })
+
+  it('reads the network effect socket as an absolute path', () => {
+    applyEnv({ LIWAN_EFFECT_SOCKET: '/run/liwan-effect.sock', LIWAN_EFFECT_NETWORK_SOCKET: '/run/liwan-effect-network.sock' })
+    expect(getConfig()).toMatchObject({ effectSocket: '/run/liwan-effect.sock', effectNetworkSocket: '/run/liwan-effect-network.sock' })
+    applyEnv({ LIWAN_EFFECT_NETWORK_SOCKET: 'run/relative.sock' })
+    expect(() => getConfig()).toThrowError('operator paths must be absolute')
   })
 
   it('treats an empty required value as missing', () => {

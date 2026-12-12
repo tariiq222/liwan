@@ -70,6 +70,18 @@ class WaitEstimateTest(unittest.TestCase):
         self.assertFalse(any(app in {'answer', 'bridge', 'record_session'} for app, _ in actions))
         self.assertEqual(self.render(), [])
 
+    def test_estimate_is_the_same_for_every_queue_strategy(self):
+        for strategy in ('ring_all', 'longest_idle', 'round_robin', 'sequential', 'random', 'fewest_calls'):
+            with self.subTest(strategy=strategy):
+                self.setUp()
+                self.enable(strategy=strategy)
+                for index in range(3):
+                    self.sample(index + 10)
+                self.waiting()
+                self.due()
+                self.assertEqual([data for app, data in self.render() if app == 'playback'],
+                                 ['/usr/share/freeswitch/sounds/liwan/wait/3.wav'])
+
     def test_insufficient_stale_disconnected_or_purged_samples_never_invent_minutes(self):
         self.enable()
         self.sample(10)

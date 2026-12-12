@@ -42,10 +42,16 @@ def reopen_sql(database: str) -> str:
     return f'ALTER DATABASE {identifier(database)} ALLOW_CONNECTIONS true;\n'
 
 
+def close_sql(database: str) -> str:
+    """Closed to new connections and emptied of sessions: a tenant held back from the canary upgrade stays as it is until
+    it is reopened, or swapped back by a rollback."""
+    return f'ALTER DATABASE {identifier(database)} ALLOW_CONNECTIONS false;\n' + terminate_sql(database)
+
+
 def snapshot_sql(database: str) -> str:
     """Closed to new connections first, so no client can reconnect between the terminate and the copy."""
     db, snap = identifier(database), identifier(snapshot_name(database))
-    return (f'ALTER DATABASE {db} ALLOW_CONNECTIONS false;\n' + terminate_sql(database)
+    return (close_sql(database)
             + f'DROP DATABASE IF EXISTS {snap} WITH (FORCE);\n'
             f'CREATE DATABASE {snap} TEMPLATE {db} STRATEGY FILE_COPY;\n'
             f'ALTER DATABASE {db} ALLOW_CONNECTIONS true;\n')

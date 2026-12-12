@@ -33,7 +33,7 @@ from odoo.addons.liwan_finance.serializers.zatca import (
 
 STATUS = '/api/v1/finance/zatca/status'
 MODE = '/api/v1/finance/zatca/mode'
-SUBMISSION_KEYS = {'state', 'mode', 'errors', 'warnings', 'qr_present', 'retry_count', 'last_attempt_at', 'next_retry_at'}
+SUBMISSION_KEYS = {'state', 'mode', 'errors', 'warnings', 'qr_present', 'retry_count', 'last_attempt_at', 'next_retry_at', 'environment'}
 JOURNAL_KEYS = {'journal', 'onboarded', 'state', 'expires_at', 'expiry_warning_days', 'renewable'}
 ONBOARDING_ENDPOINTS = ['compliance'] + ['compliance/invoices'] * 6 + ['production/csids']
 
@@ -810,7 +810,7 @@ class TestFinanceZatcaProductionSwitch(LiwanZatcaCase):
         with patch.object(type(self.sale_journal), '_l10n_sa_reset_certificates', autospec=True) as reset:
             response = self._switch('prod', acknowledge_responsibility=True)
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json(), {'api_mode': 'prod', 'changed': True})
+        self.assertEqual(response.json(), {'api_mode': 'prod', 'changed': True, 'test_documents': 0})
         reset.assert_called_once()
         self.assertEqual(self._mode(), 'prod')
         event = self._events('zatca_production_enabled')
@@ -822,14 +822,14 @@ class TestFinanceZatcaProductionSwitch(LiwanZatcaCase):
         self.assertFalse(self._events('company_written'))
         # Asking again is a no-op: it needs no new acknowledgement and writes no second row.
         again = self._switch('prod')
-        self.assertEqual(again.json(), {'api_mode': 'prod', 'changed': False})
+        self.assertEqual(again.json(), {'api_mode': 'prod', 'changed': False, 'test_documents': 0})
         self.assertEqual(len(self._events('zatca_production_enabled')), 1)
         self.assertEqual(self.api('GET', STATUS).json()['api_mode'], 'prod')
 
     def test_the_simulation_goes_to_production_too(self):
         self.assertEqual(self._switch('preprod').status_code, 200)
         response = self._switch('prod', acknowledge_responsibility=True)
-        self.assertEqual(response.json(), {'api_mode': 'prod', 'changed': True})
+        self.assertEqual(response.json(), {'api_mode': 'prod', 'changed': True, 'test_documents': 0})
         self.assertEqual(self._events('zatca_production_enabled').mapped('outcome'), ['preprod>prod'])
         self.assertEqual(self._events('company_written').mapped('outcome'), ['sandbox>preprod'])
 
@@ -870,9 +870,9 @@ class TestFinanceZatcaProductionSwitch(LiwanZatcaCase):
         self.company.write({'street': 'Olaya St', 'city': 'Riyadh'})
         self.assertEqual(self._switch('preprod').status_code, 200)
 
-    def test_production_waits_for_the_rejected_and_blocked_documents(self):
+    def test_a_waiting_document_holds_the_switch_until_it_is_sent_or_returned_to_draft(self):
         self.onboarded_journal()
-        rejected, blocked, retry, _pending = (self.sale_invoice() for _index in range(4))
+        rejected, blocked, retry, pending = (self.sale_invoice() for _index in range(4))
         for invoice, level, error in (
             (rejected, 'error', '<p>BR-KSA-F-06-C01 : The invoice type code is not valid</p>'),
             (blocked, 'error', 'signing failed'),
@@ -881,11 +881,19 @@ class TestFinanceZatcaProductionSwitch(LiwanZatcaCase):
             self.env['account.move'].browse(invoice['id']).edi_document_ids.write({'blocking_level': level, 'error': error})
         response = self._switch('prod', acknowledge_responsibility=True)
         self.assertRefused(response, 422, 'zatca_backlog_pending')
-        self.assertEqual(response.json()['details'], {'rejected': 1, 'blocked': 1, 'in_flight': 0})
+        self.assertEqual(
+            response.json()['details'], {'to_send': 1, 'retry': 1, 'rejected': 1, 'blocked': 1, 'in_flight': 0},
+        )
         self.assertEqual(self._mode(), 'sandbox')
-        # Documents that only wait or may be retried do not hold it back.
-        for invoice in (rejected, blocked):
-            self.env['account.move'].browse(invoice['id']).edi_document_ids.write({'blocking_level': 'warning'})
+        # Every document that only waits holds the switch back too: it would be sent to the later environment.
+        for invoice in (rejected, blocked, retry):
+            self.env['account.move'].browse(invoice['id']).button_draft()
+        response = self._switch('preprod')
+        self.assertRefused(response, 422, 'zatca_backlog_pending')
+        self.assertEqual(
+            response.json()['details'], {'to_send': 1, 'retry': 0, 'rejected': 0, 'blocked': 0, 'in_flight': 0},
+        )
+        self.env['account.move'].browse(pending['id']).button_draft()
         self.assertEqual(self._switch('prod', acknowledge_responsibility=True).status_code, 200)
 
     def test_a_document_sent_without_an_answer_holds_the_switch_until_it_resolves(self):
@@ -896,15 +904,19 @@ class TestFinanceZatcaProductionSwitch(LiwanZatcaCase):
         self.assertTrue(self.env['account.move'].browse(invoice['id']).l10n_sa_chain_index)
         response = self._switch('prod', acknowledge_responsibility=True)
         self.assertRefused(response, 422, 'zatca_backlog_pending')
-        self.assertEqual(response.json()['details'], {'rejected': 0, 'blocked': 0, 'in_flight': 1})
+        self.assertEqual(
+            response.json()['details'], {'to_send': 0, 'retry': 1, 'rejected': 0, 'blocked': 0, 'in_flight': 1},
+        )
         self.assertEqual(self._mode(), 'sandbox')
         self.assertFalse(self._events('zatca_production_enabled'))
-        # ZATCA answers: the document leaves the chain and the switch passes.
+        # ZATCA answers: the document leaves the chain and the switch passes, once its accepted document is acknowledged.
         self.login_as('finance_manager')
         self.zatca.answers.clear()
         self.elapse_retry_spacing(invoice)
         self.assertEqual(self.submit(invoice, 'retry').json()['state'], 'accepted')
-        self.assertEqual(self._switch('prod', acknowledge_responsibility=True).status_code, 200)
+        self.assertEqual(self._switch(
+            'prod', acknowledge_responsibility=True, acknowledge_test_documents=True, test_documents=1,
+        ).status_code, 200)
 
     def test_the_simulation_waits_for_the_stuck_documents_too(self):
         self.onboarded_journal()
@@ -913,13 +925,10 @@ class TestFinanceZatcaProductionSwitch(LiwanZatcaCase):
         self.assertRefused(self.submit(invoice), 502, 'zatca_unavailable')
         response = self._switch('preprod')
         self.assertRefused(response, 422, 'zatca_backlog_pending')
-        self.assertEqual(response.json()['details'], {'rejected': 0, 'blocked': 0, 'in_flight': 1})
+        self.assertEqual(
+            response.json()['details'], {'to_send': 0, 'retry': 1, 'rejected': 0, 'blocked': 0, 'in_flight': 1},
+        )
         self.assertEqual(self._mode(), 'sandbox')
-
-    def test_a_document_never_sent_does_not_hold_the_switch(self):
-        self.onboarded_journal()
-        self.sale_invoice()
-        self.assertEqual(self._switch('prod', acknowledge_responsibility=True).status_code, 200)
 
     def test_production_never_moves_to_another_environment(self):
         self.onboarded_journal()

@@ -31,6 +31,10 @@ systemctl daemon-reload
 systemctl enable --now liwan-control-backup.timer liwan-control-backup-daily.timer
 ```
 
+A release holds the control database against this backup: from its backup phase to the point of no return it holds the control-plane backup lock (and every tenant's). A capture that meets the hold exits 75, writes nothing, and the script skips that run without an alert. The hold works only when the backup and the release use the same lock directory, `/run/liwan-backup-locks` by default (no `LIWAN_BACKUP_LOCK_DIR`). `liwan-control-backup@.service` creates it with `RuntimeDirectory=liwan-backup-locks` (mode 0700, `RuntimeDirectoryPreserve=yes`, so it survives between runs and stays visible to the release, which runs as root on the release host). `ProtectSystem=strict` leaves `/run` read-only, and `PrivateTmp` hides only `/tmp`, so the directory has to come from the unit. A scheduler on another host, or one that runs as another user or with another `LIWAN_BACKUP_LOCK_DIR`, is not covered by the hold.
+
+A daily capture that meets a release hold is not lost: the script leaves a marker `daily-owed` in `LIWAN_CONTROL_BACKUP_STATE_DIR` (default: the work root's path plus `.state`, which lies inside the unit's `StateDirectory=liwan-control-backup`; it is not the work root, which is emptied after each run), the next `hourly` run takes the daily too, and a daily that succeeds removes the marker. A marker that cannot be written raises `backup_failed`. `check` still runs `backup_stale` when the newest backup grows older than the RPO.
+
 The check unit is for a second host: it needs only the bucket variables and the alert channels in the same env file, reads the bucket and writes nothing.
 
 ```sh

@@ -15,10 +15,31 @@ export function confirmationName(mode: ZatcaMode): string {
   return FINANCE_ZATCA_ENVIRONMENT_NAMES[mode]
 }
 
-/** The request for a target, or null while the typed name or (for production) the acknowledgement is not right. */
-export function modeRequest(mode: ZatcaMode, confirmation: string, acknowledged: boolean): FinanceZatcaModeInput | null {
-  const parsed = FinanceZatcaModeInputSchema.safeParse({ mode, confirmation, ...(mode === 'prod' ? { acknowledge_responsibility: acknowledged } : {}) })
+/** The documents a test environment accepted, as the user saw them and whether they acknowledged them. */
+export interface TestDocumentsAcknowledgement {
+  count: number
+  acknowledged: boolean
+}
+
+/**
+ * The request for a target, or null while the typed name, the acknowledgement of the production responsibility or (when
+ * test documents exist) the acknowledgement of those documents is not right. The request echoes the count the user saw.
+ */
+export function modeRequest(mode: ZatcaMode, confirmation: string, acknowledged: boolean, testDocuments: TestDocumentsAcknowledgement): FinanceZatcaModeInput | null {
+  if (testDocuments.count > 0 && !testDocuments.acknowledged) return null
+  const parsed = FinanceZatcaModeInputSchema.safeParse({
+    mode,
+    confirmation,
+    ...(mode === 'prod' ? { acknowledge_responsibility: acknowledged } : {}),
+    ...(testDocuments.count > 0 ? { acknowledge_test_documents: true, test_documents: testDocuments.count } : {}),
+  })
   return parsed.success ? parsed.data : null
+}
+
+/** The fresh count of test documents a refused switch reports (the one the user acknowledged was missing or stale), or null for any other failure. */
+export function staleTestDocuments(cause: unknown): number | null {
+  const count = cause instanceof ApiError && cause.code === 'zatca_test_documents_not_acknowledged' ? cause.details?.test_documents : null
+  return typeof count === 'number' ? count : null
 }
 
 /** Where a refused switch is fixed: the company profile, or the waiting documents on the page itself. */

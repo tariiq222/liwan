@@ -46,7 +46,7 @@ class PayrollCase(LiwanHrCase):
         return employee
 
     def set_compensation(
-        self, employee, basic, housing=0, transport=0, other=0, iban=None, gosi_registration_date=None,
+        self, employee, basic, housing=0, transport=0, other=0, iban=None, gosi_registration_date=None, **extra,
     ):
         return self.env['liwan.hr.compensation'].create({
             'employee_id': employee.id,
@@ -56,4 +56,5 @@ class PayrollCase(LiwanHrCase):
             'other_allowance': other,
             'iban': iban or False,
             'gosi_registration_date': gosi_registration_date or False,
+            **extra,
         })

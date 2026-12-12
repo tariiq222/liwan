@@ -26,3 +26,8 @@ export const ZATCA_STATE_TONE: Record<FinanceZatcaSubmission['state'], StatusTon
   unauthorized: 'destructive',
   accepted: 'success',
 }
+
+/** A document created in the ZATCA sandbox or simulation is a test document: ZATCA never received it as a real invoice. */
+export function isTestDocument(environment: FinanceZatcaSubmission['environment']): boolean {
+  return environment === 'sandbox' || environment === 'preprod'
+}

@@ -5,12 +5,16 @@ from decimal import Decimal
 from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 
+from .payroll_math import eos_award, money
+
 SAUDI_IBAN = re.compile(r'SA\d{22}')
 # How the customer classifies its relationship with the person paid. The customer decides it, not
-# LiwanOS: the label never changes a calculation and never blocks a run, approval or payment; the UI
-# only warns about its GOSI, WPS and end-of-service effects (owner decision 2026-10-27, B12).
+# LiwanOS: the label never changes a calculation and never blocks a run, approval or payment (owner
+# decision 2026-10-27, B12). Only ``statutory_benefits_apply`` decides GOSI and end of service; the type
+# only gives that switch its starting value.
+EMPLOYEE_RELATIONSHIP = 'employee'
 RELATIONSHIP_TYPES = [
-    ('employee', 'Employee'),
+    (EMPLOYEE_RELATIONSHIP, 'Employee'),
     ('independent_contractor', 'Independent contractor'),
     ('consultant', 'Consultant'),
     ('other_cooperation', 'Other cooperation arrangement'),
@@ -32,6 +36,11 @@ def normalize_iban(value):
         msg = 'iban must be a valid Saudi IBAN'
         raise ValueError(msg)
     return compact
+
+
+def statutory_benefits_default(relationship_type):
+    """Whether GOSI and end of service apply by default to ``relationship_type``: only to an employee."""
+    return relationship_type == EMPLOYEE_RELATIONSHIP
 
 
 class LiwanHrCompensation(models.Model):
@@ -61,7 +70,12 @@ class LiwanHrCompensation(models.Model):
     bank_id = fields.Many2one('res.bank')
     gosi_number = fields.Char()
     gosi_registration_date = fields.Date()
-    relationship_type = fields.Selection(RELATIONSHIP_TYPES, required=True, default='employee')
+    relationship_type = fields.Selection(RELATIONSHIP_TYPES, required=True, default=EMPLOYEE_RELATIONSHIP)
+    # No field default: ``create`` and ``write`` take the starting value from the relationship type.
+    statutory_benefits_apply = fields.Boolean(
+        help='Whether GOSI contributions and the end-of-service award and provision are calculated. '
+             'Wages and WPS are never affected.',
+    )
 
     _employee_unique = models.Constraint(
         'UNIQUE(employee_id)', 'an employee has one compensation record',
@@ -70,6 +84,25 @@ class LiwanHrCompensation(models.Model):
         'CHECK(basic_wage > 0 AND housing_allowance >= 0 AND transport_allowance >= 0 AND other_allowance >= 0)',
         'basic wage must be positive and allowances must not be negative',
     )
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        return super().create([
+            {
+                'statutory_benefits_apply': statutory_benefits_default(vals.get('relationship_type', EMPLOYEE_RELATIONSHIP)),
+                **vals,
+            }
+            for vals in vals_list
+        ])
+
+    def write(self, vals):
+        """A changed relationship type resets the switch to the type's default unless the same write sets it."""
+        if 'relationship_type' not in vals or 'statutory_benefits_apply' in vals:
+            return super().write(vals)
+        changed = self.filtered(lambda record: record.relationship_type != vals['relationship_type'])
+        reset = {**vals, 'statutory_benefits_apply': statutory_benefits_default(vals['relationship_type'])}
+        super(LiwanHrCompensation, changed).write(reset)
+        return super(LiwanHrCompensation, self - changed).write(vals)
 
     @api.constrains('iban')
     def _check_iban(self):
@@ -94,3 +127,10 @@ class LiwanHrCompensation(models.Model):
         """Basic wage plus housing allowance: the base the GOSI contribution is taken on."""
         self.ensure_one()
         return Decimal(str(self.basic_wage)) + Decimal(str(self.housing_allowance))
+
+    def _liwan_eos_award(self, years, case):
+        """The end-of-service award of this person for ``years`` of service; zero when statutory benefits do not apply."""
+        self.ensure_one()
+        if not self.statutory_benefits_apply:
+            return money(0)
+        return eos_award(self._liwan_fixed_wage(), years, case)
