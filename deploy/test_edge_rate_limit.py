@@ -999,6 +999,34 @@ class TestEdgeRoutingHeaders(unittest.TestCase):
         for match in matchers:
             self.assertEqual(match.get('method'), ['POST'])
 
+    def test_the_guarded_route_compresses_before_it_proxies(self) -> None:
+        """Every route that proxies to the guard (tenant and restore hosts) compresses its responses, zstd first."""
+        adapted = _adapt_shared_caddyfile(SHARED_CADDYFILE.read_text(encoding='utf-8'))
+        chains: list[list[dict]] = []
+
+        def walk(obj: object) -> None:
+            if isinstance(obj, dict):
+                routes = obj.get('routes')
+                if isinstance(routes, list):
+                    chain = [handler for route in routes if isinstance(route, dict)
+                             for handler in route.get('handle', []) if isinstance(handler, dict)]
+                    if any(handler.get('handler') == 'reverse_proxy' and {'dial': 'guard:8080'} in handler.get('upstreams', [])
+                           for handler in chain):
+                        chains.append(chain)
+                for value in obj.values():
+                    walk(value)
+            elif isinstance(obj, list):
+                for item in obj:
+                    walk(item)
+
+        walk(adapted['apps']['http']['servers'])
+        self.assertTrue(chains, 'the guarded route must still proxy to the guard')
+        for chain in chains:
+            names = [handler.get('handler') for handler in chain]
+            self.assertIn('encode', names)
+            self.assertLess(names.index('encode'), names.index('reverse_proxy'))
+            self.assertEqual(['zstd', 'gzip'], list(chain[names.index('encode')]['prefer']))
+
     def test_the_websocket_upgrade_is_rate_limited_per_client(self) -> None:
         """Behavioral: the bus has its own budget, so a reconnect storm is refused without spending the UI's."""
         adapted = _adapt_shared_caddyfile(SHARED_CADDYFILE.read_text(encoding='utf-8'))

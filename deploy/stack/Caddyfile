@@ -241,6 +241,10 @@
 				ipv6_prefix 64
 			}
 		}
+		# The application's text responses (HTML, JS, CSS, JSON) were sent uncompressed. `encode` wraps the proxy below, so it
+		# compresses what the guard returns; by default it only touches compressible content types, so images and responses
+		# that are already encoded pass through, and an upgraded connection such as `/websocket` is not affected.
+		encode zstd gzip
 		request_header @invitationCheck X-Liwan-Client-Ip {client_ip}
 		request_header @invitationAccept X-Liwan-Client-Ip {client_ip}
 		request_header @paymentReturn X-Liwan-Client-Ip {client_ip}
