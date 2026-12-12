@@ -1012,8 +1012,13 @@ the control roles. It records the run as mode `rebuild`, phase `restoring`, and 
 from its journal when the same command is run again, and a rebuild that was abandoned with `rollback` starts over from this call.
 
 **Between the calls** the operator restores the control plane into `liwan_control`, recovers the registry, and restores
-each tenant with `restore-original`, writing its record to `<pool state>/runs/<commit>/restore/<tenantId>.json`. The
-control plane's record is `<pool state>/runs/<commit>/restore/control/control-plane-restore.json`.
+each tenant with `restore-original`. `<pool state>` is `/var/lib/liwan-release/<env>/pools/default/state`.
+
+- Create the record directory first: `mkdir -p <pool state>/runs/<commit>/restore`. `restore-original` needs the parent of
+  its `--record` path to exist and writes each tenant's record to `<pool state>/runs/<commit>/restore/<tenantId>.json`.
+- The control plane restore (`restore_control_plane.py restore --target-db liwan_control --replace-empty`) takes
+  `--scratch-root <pool state>/runs/<commit>/restore/control`, a path that must not exist yet. Its record is then
+  `<pool state>/runs/<commit>/restore/control/control-plane-restore.json`, which the second call reads.
 
 **Second call.** With the run at `restoring`, the same command checks everything before it changes anything. Each refusal is
 exit 2, leaves the journal as it was and issues only reads and the version check:
@@ -1029,7 +1034,9 @@ exit 2, leaves the journal as it was and issues only reads and the version check
 | `tenant_database_missing`, `tenant_filestore_missing` | the database is not in `pg_database`, or its filestore folder is missing |
 | `control_restore_missing`, `control_restore_unverified` | no control plane record, or it lacks `restore_verified: true` and `target_db` `liwan_control` (an empty `liwan_control` exists on every new host, so only the record tells it from a restored one) |
 | `canary_required`, `canary_unknown`, `canary_disabled` | the canary config of two or more tenants, as in "The canary tenant" |
-| `restored_version_refused` | `deploy/odoo/restored_version_check.py`, piped into an Odoo shell on each tenant database, did not exit 0 and print `RESTORED_VERSION_OK`, or printed a `RESTORED_VERSION_REFUSED` line: a tenant has a `liwan_*` module newer than this checkout. Rebuild with the release the host was running |
+| `tenant_database_closed` | a tenant database does not accept connections (`datallowconn` is false); the message gives the `ALTER DATABASE ... ALLOW_CONNECTIONS true` that opens it |
+| `runtime_role_rejected` | the role check of `run` (a plain login runtime role that owns no tenant database and holds no `CREATE` on one besides its owner) fails on a restored database; it runs here, before any Odoo shell opens one |
+| `restored_version_refused` | `deploy/odoo/restored_version_check.py`, piped into an Odoo shell on each tenant database, did not exit 0 and print `RESTORED_VERSION_OK` alone on a line, or printed a `RESTORED_VERSION_REFUSED` line: a tenant has an installed module (every installed module with a manifest in this checkout) newer than this checkout, or one the checkout lacks. Rebuild with the release the host was running |
 | `rebuild_gate_failed` | a read it needs (the database list) failed |
 
 When all pass, the run continues with the ordinary steps and nothing of its own: the canary, `upgrade` (`-u` and `-i`, the log
@@ -1037,10 +1044,24 @@ guard and the smoke check of every tenant, then the control migration, which nev
 `start`, the sign-in and API and cron probes of every enabled tenant, `open`, the commit with `served.json` and the worker
 permit, the proof and the cleanup. Neither `served.json` nor the permit is written before the probes pass.
 
-A failure before the open halts like a first deploy: the stack stops, the halt record is written, and nothing is served. Run
-`rollback`, then the first call again (the restored databases, filestores and records stay), then the second call. A tenant
-whose upgrade was half applied is dropped and restored again by hand first. A rebuild killed at or after `opened` resumes with the
-same command and ends `committed`. While a rebuild is unfinished `run` refuses with `rebuild_in_progress`, and `rollback`
+A failure before the open halts like a first deploy: the stack stops, the databases the canary had closed are opened again,
+the halt record is written, and nothing is served. Run `rollback`, then the first call again (the restored databases,
+filestores and records stay), then the second call. A tenant whose upgrade was half applied is dropped and restored again by
+hand first. A rebuild killed before the upgrade resumes with the same command and takes the backup hold again; one killed at or
+after `opened` resumes the same way and ends `committed`.
+
+**A failure during or after the control migration.** The rebuild takes no snapshot of `liwan_control` and the run keeps no
+note that its migration started, so the second call cannot tell a restored control database from one the failed attempt already
+migrated: the record still says verified. A halt in `starting`, or in `upgrading` with the `control-migrate` command in the
+log, leaves it migrated. Do this by hand before the second call:
+
+1. `rollback`, then the first call again (it starts `control-db` and leaves the control services stopped).
+2. Drop the database as the bootstrap superuser, in the form the release uses for its own queries:
+   `docker compose -p liwan-control -f /opt/liwan/current/deploy/control-plane/compose.production.yml -f /opt/liwan/current/deploy/control-plane/compose.host-link.yml --env-file <LIWAN_SHARED_ENV_FILE> --env-file <pool state>/release.env exec -T control-db psql -U liwan_control -d postgres -c 'DROP DATABASE liwan_control WITH (FORCE)'`.
+3. Remove the old record: `rm -r <pool state>/runs/<commit>/restore/control` (`--scratch-root` refuses a path that exists).
+4. Restore the control plane again into `liwan_control` as above (the database is gone, so the restore creates it; with
+   `--replace-empty` it also accepts a database that exists and is empty), and check the registry still lists the same tenants.
+5. The second call. While a rebuild is unfinished `run` refuses with `rebuild_in_progress`, and `rollback`
 cancels a rebuild that waits in `restoring` or has not stopped anything yet.
 
 Still manual: choosing the tag, the control plane restore and its reconcile, the registry recovery, the `restore-original`

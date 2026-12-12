@@ -894,8 +894,6 @@ class Releaser:
         """Encrypted disaster copy of every tenant and the control plane, through the existing pipeline, then the control
         migration rehearsed on that copy. Both happen before anything enters maintenance."""
         if run['previous'] is None:
-            if rebuilding(run):  # nothing to copy, but the canary closes the other tenants through the databases it holds
-                self.take_hold(run)
             return  # first deploy: no stack has run, so there is no data to copy
         self.assert_runtime_role(self.pool.current.resolve(), run)  # refused before anything but the worker stopped
         self.take_hold(run)  # before the captures: a timer capture running now is waited for, and a later one yields
@@ -1486,6 +1484,8 @@ class Releaser:
     def snapshot(self, run: dict) -> None:
         """Copy every database (FILE_COPY template) and hard-link every filestore before anything is upgraded."""
         if run['previous'] is None:
+            if rebuilding(run):  # nothing to copy, but the canary closes the other tenants through the databases it holds
+                self.take_hold(run)  # here, so a run resumed at `stopping` or `snapshotted` holds them too
             return  # first deploy: nothing to roll back to
         checkout = self.pool.current.resolve()
         self.require_proxy_down(self.compose(checkout))
@@ -2068,6 +2068,8 @@ class Releaser:
         try:
             self.drain_worker()
             if run['previous'] is None:
+                if rebuilding(run):
+                    self.reopen_tenants(run)
                 self.stop_bootstrap(run)
                 self.halt(run, run['failedPhase'], reason, 'deploy_failed')
                 self.clear_run()
@@ -2153,6 +2155,13 @@ class Releaser:
         if reason:
             return self.finish(EXIT_FAILED, f'rolled back {reason}')
         return self.finish(EXIT_OK, f'cancelled {run["commit"]} before anything was stopped or snapshotted')
+
+    def reopen_tenants(self, run: dict) -> None:
+        """A rebuild has no snapshot to swap back, and its canary closes every other tenant's database: a halt opens them
+        again, or the next attempt could not even connect to check them. Opening an open database changes nothing."""
+        checkout = self.checkout(run['commit'])
+        for tenant in run.get('tenants', []):
+            self.psql(checkout, databases.reopen_sql(tenant['database']))
 
     def stop_bootstrap(self, run: dict) -> None:
         """First deploy: nothing older exists, so the failed stack is stopped and left in maintenance."""
@@ -2273,8 +2282,8 @@ class Releaser:
     def require_restored(self, run: dict) -> None:
         """Everything the second call needs before it upgrades anything, each refused with nothing changed: the registry lists
         tenants; each has a verified record of its own restore, its database and its filestore; the control plane's restore
-        is verified for ``liwan_control``; the canary is configured; no restored tenant is newer than this checkout. Only
-        reads and the version check, which changes nothing, run here."""
+        is verified for ``liwan_control``; the canary is configured; the runtime role owns none of them; no restored tenant is
+        newer than this checkout. Only reads, the role assertion and the version check, which change nothing, run here."""
         checkout = self.checkout(run['commit'])
         try:
             tenants = self.tenants(checkout)
@@ -2285,6 +2294,7 @@ class Releaser:
                 self.require_tenant_restored(run, checkout, tenant)
             self.require_control_restored(run)
             self.resolve_canary(tenants)
+            self.assert_runtime_role(checkout, {'tenants': tenants})  # before any Odoo shell opens a restored database
             for tenant in tenants:
                 self.require_restored_version(checkout, tenant)
         except CommandFailed as error:
@@ -2311,6 +2321,10 @@ class Releaser:
                                'this host cannot read back')
         if self.database_oid(checkout, database, False) is None:
             raise ReleaseError('tenant_database_missing', EXIT_REFUSED, f'database {database} of tenant {tenant_id} does not exist')
+        if self.psql(checkout, f'SELECT datallowconn FROM pg_database WHERE datname = {databases.literal(database)};\n') == 'f':
+            raise ReleaseError('tenant_database_closed', EXIT_REFUSED,
+                               f'database {database} of tenant {tenant_id} does not accept connections, as a halted attempt '
+                               f'left it: open it with ALTER DATABASE {identifier(database)} ALLOW_CONNECTIONS true')
         if not Path(tenant['filestore']).is_dir():
             raise ReleaseError('tenant_filestore_missing', EXIT_REFUSED, f'the filestore of tenant {tenant_id} is missing')
 

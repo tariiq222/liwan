@@ -10,9 +10,11 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import unittest
 from unittest import mock
 
+from deploy.backup import lock as backup_lock
 from deploy.release import proof, release, test_release
 from deploy.release.test_release import NEW, OLD, FakeRunner
 
@@ -23,10 +25,12 @@ VERSION_OK = (0, f'{release.RESTORED_VERSION_MARKER}\n')
 
 
 class RebuildRunner(FakeRunner):
-    """The fake host, plus the answer of the restored-version check each tenant's Odoo shell gives."""
+    """The fake host, plus the answer of the restored-version check each tenant's Odoo shell gives, and which databases
+    a statement closed to connections (the fake PostgreSQL does not track that)."""
 
     def __init__(self, case):
         super().__init__(case)
+        self.closed = set()
         self.version_answers = {}  # database -> (exit code, output); the default is an accepted database
         self.version_checks = []  # (index of the command, database) in the order they ran
 
@@ -37,6 +41,12 @@ class RebuildRunner(FakeRunner):
             database = argv[argv.index('-d') + 1]
             self.version_checks.append((len(self.calls) - 1, database))
             return self.version_answers.get(database, VERSION_OK)
+        if 'psql' in argv:
+            for database, allowed in re.findall(r'ALTER DATABASE "([^"]+)" ALLOW_CONNECTIONS (true|false)', stdin):
+                (self.closed.discard if allowed == 'true' else self.closed.add)(database)
+            named = re.search(r"SELECT datallowconn FROM pg_database WHERE datname = '([^']+)'", stdin)
+            if named:
+                return 0, ('f\n' if named.group(1) in self.closed else 't\n')
         return super().answer(argv, stdin)
 
 
@@ -105,7 +115,7 @@ class RebuildTest(unittest.TestCase):
         stdin = stdin or ''
         return (call[:2] == ['systemctl', 'show'] or call[0] in ('busctl', 'node')
                 or call[:4] == ['python3', '-B', '-m', 'deploy.stack.render']
-                or ('psql' in call and stdin.lstrip().startswith('SELECT'))
+                or ('psql' in call and stdin.lstrip().startswith(('SELECT', 'DO $$')))  # a role assertion changes nothing
                 or ('shell' in call and stdin.startswith(VERSION_SCRIPT_HEAD)))
 
     def mutations(self, since=0):
@@ -374,6 +384,21 @@ class RebuildTest(unittest.TestCase):
         self.assertIn(f'tenant t1: {refusal}', self.case.log_stream.getvalue())
         self.assertEqual(self.upgrades(), [])
 
+    def test_a_tenant_database_closed_to_connections_is_refused_by_name_never_as_a_version_problem(self):
+        self.waiting()
+        self.case.runner.closed.add('tenant_one')
+        self.refused('tenant_database_closed')
+        self.assertIn('ALLOW_CONNECTIONS true', self.case.log_stream.getvalue())
+        self.assertEqual(self.case.runner.version_checks, [])
+
+    def test_a_restored_database_the_runtime_role_owns_is_refused_before_any_shell_or_upgrade(self):
+        self.waiting(self.two_tenants())
+        self.case.runtime_role_violation = True
+        self.refused('runtime_role_rejected')
+        self.assertEqual(self.case.runner.version_checks, [])
+        self.assertEqual([call for call in self.case.runner.calls if 'shell' in call], [])
+        self.assertEqual(self.upgrades(), [])
+
     def test_a_canary_the_config_does_not_name_is_refused_before_anything_changes(self):
         self.case.tenant_names = ['tenant_one', 'tenant_two']  # two tenants, and no LIWAN_RELEASE_CANARY_TENANT
         self.waiting((('t1', 'tenant_one'), ('t2', 'tenant_two')))
@@ -497,6 +522,62 @@ class RebuildTest(unittest.TestCase):
         self.assertEqual(self.rebuild(), release.EXIT_FAILED)
         self.assertEqual(seen, ['t1', 't2'])
         self.assert_halted('canary_probe_failed')
+
+    def test_a_failed_canary_reopens_the_other_tenants_and_the_documented_resume_commits(self):
+        case = self.case
+        self.waiting(self.two_tenants())
+        case.sign_in = 'fails'  # the canary t1 fails its sign-in probe while t2 is closed
+        self.assertEqual(self.rebuild(), release.EXIT_FAILED)
+        self.assert_halted('canary_probe_failed')
+        self.assertEqual(case.runner.closed, set())  # t2 is open again: nothing is left closed by the halt
+        case.alerts.clear()
+        self.assertEqual(case.main('rollback', '--environment', 'staging'), release.EXIT_OK)
+        self.assertEqual(self.rebuild(), release.EXIT_HALTED)
+        self.assertEqual(case.result(), f'waiting {NEW} restore')
+        case.sign_in = 'passes'
+        self.committed(tenants=3)  # the failed attempt upgraded the canary once
+        self.assertEqual(case.runner.closed, set())
+
+    # --- the backup hold of a resumed rebuild ----------------------------------------------------------------------
+    def held_at_every_upgrade(self):
+        """A hook that records, at each `-u`, whether another process finds tenant_one held against the backup timer."""
+        held = []
+
+        def watch(argv, stdin):
+            if '-u' in argv:
+                probe = backup_lock.ReleaseHold(self.case.locks)
+                held.append(probe.acquire(['tenant_one'], wait_seconds=0) == ['tenant_one'])
+                probe.release()
+        self.case.on_command = watch
+        return held
+
+    def killed_after(self, phase):
+        original = release.Releaser.set_phase
+
+        def kill(releaser, run, name):
+            original(releaser, run, name)
+            if name == phase:
+                raise KeyboardInterrupt  # the process dies once the phase is journaled
+        with mock.patch.object(release.Releaser, 'set_phase', kill), self.assertRaises(KeyboardInterrupt):
+            self.rebuild()
+        self.assertEqual(self.case.phase_record()['phase'], phase)
+
+    def test_a_rebuild_resumed_at_stopping_or_snapshotted_holds_every_database_before_the_canary_closes_any(self):
+        for phase in ('stopping', 'snapshotted'):
+            with self.subTest(phase=phase):
+                self.setUp()
+                self.waiting(self.two_tenants())
+                self.killed_after(phase)
+                held = self.held_at_every_upgrade()
+                self.committed(tenants=2)
+                self.assertEqual(held, [True, True])
+
+    def test_a_rebuild_without_a_canary_resumed_after_the_kill_still_upgrades_under_the_hold(self):
+        self.waiting()
+        self.killed_after('snapshotted')
+        held = self.held_at_every_upgrade()
+        self.committed(tenants=1)
+        self.assertEqual(held, [True])
 
     def test_a_rebuild_killed_after_the_open_resumes_and_commits(self):
         case = self.case
