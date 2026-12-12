@@ -253,12 +253,12 @@ class LiwanOSTelephonyPersonalRouting(models.Model):
                 _logger.warning('Employee routing remains pending in database %s: %s', database, type(error).__name__)
         self.env.cr.postcommit.add(sync)
 
-    def _liwan_sync_routing(self, *, strict=False):
+    def _liwan_sync_routing(self, *, strict=False, retry_stale=True):
         self.ensure_one()
         self.lock_for_update(allow_referencing=True)
         self.invalidate_recordset()
         if not int(self.routing_revision) or not self.active:
-            return
+            return None
         if ((self.routing_dnd_queue_id or self.routing_no_answer_queue_id)
                 and not self.env['liwan.entitlement.service']._liwan_feature_included(QUEUES_FEATURE)):
             self._liwan_write_routing({'routing_dnd_queue_id': False, 'routing_no_answer_queue_id': False})
@@ -276,13 +276,20 @@ class LiwanOSTelephonyPersonalRouting(models.Model):
         except ApiError as error:
             if strict:
                 raise
+            if retry_stale and getattr(error.__cause__, 'code', None) == 409:
+                # A reset may have reached the cell before its acknowledgement or the surrounding handoff failed.
+                # The database then kept its prior policy/revision. Reassert that locked authoritative policy with
+                # a fresh revision once; ordinary transport failures still retry the same pending revision.
+                self._liwan_write_routing({}, after_commit=False)
+                return self._liwan_sync_routing(retry_stale=False)
             _logger.warning('Employee routing remains pending for extension %s: %s', self.id, error.code)
-            return
+            return None
         if (set(answer) != {'synced', 'revision'} or answer['synced'] is not True
                 or type(answer['revision']) is not int or answer['revision'] != body['revision']):
             if strict:
                 raise ApiError(502, 'bad_gateway', AGENT_BAD_ANSWER)
             _logger.warning('Employee routing acknowledgement mismatch for extension %s', self.id)
-            return
+            return None
         with marked(self.env, {MARKER: self.ids}):
             self.write({'routing_pending': False})
+        return None

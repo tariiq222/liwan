@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import json
+import urllib.error
 
 from odoo.exceptions import AccessError
 from odoo.tests import tagged
@@ -279,3 +280,76 @@ class TestTelephonyRouting(LiwanTelephonyCase):
         with self.assertRaises(ApiError):
             self.extension.write({'user_id': self.manager.id})
         self.assertFalse(self.extension.user_id)
+
+    def test_cron_recovers_applied_reset_after_lost_reply_or_later_revocation_failure(self):
+        self.set_agent()
+        for failure, previously_pending in (('lost_reply', True), ('revocation', False)):
+            with self.subTest(failure=failure):
+                remote = {'revision': 0, 'policy': None}
+                sent = []
+                fail_once = [failure]
+
+                def answer(method, url, payload, headers):
+                    if method == 'DELETE' and '/registration/' in url and fail_once[0] == 'revocation':
+                        fail_once[0] = None
+                        reason = 'Simulated revocation transport failure'
+                        raise urllib.error.URLError(reason)
+                    if not url.endswith('/routing'):
+                        return {'ok': True}
+                    body = json.loads(payload)
+                    sent.append(body)
+                    if body['revision'] < remote['revision']:
+                        raise urllib.error.HTTPError(url, 409, 'Stale revision', {}, None)
+                    remote['revision'], remote['policy'] = body['revision'], body['do_not_disturb']
+                    if not body['do_not_disturb'] and fail_once[0] == 'lost_reply':
+                        fail_once[0] = None
+                        reason = 'Simulated lost reply after applying reset'
+                        raise urllib.error.URLError(reason)
+                    return {'synced': True, 'revision': body['revision']}
+                self.patch_agent(answer)
+                self.extension.with_user(self.manager)._liwan_set_routing({**DEFAULT, 'doNotDisturb': True})
+                if not previously_pending:
+                    self.extension._liwan_sync_routing()
+                original = int(self.extension.routing_revision)
+                if failure == 'lost_reply':
+                    # Plain ORM callers may catch the model's savepoint refusal and continue their transaction.
+                    with self.assertRaises(ApiError):
+                        self.extension.with_user(self.manager).write({'user_id': self.phone_user.id})
+                else:
+                    # The strict reset succeeded, but the later existing API registration revocation failed.
+                    self.sign_in(self.manager, MANAGER_PASSWORD)
+                    response = self.api('PATCH', f'/api/v1/telephony/extensions/{self.extension.id}', json={'userId': self.phone_user.id})
+                    assert_refused(self, response, 503, 'unavailable')
+                applied_reset = remote['revision']
+                self.assertGreater(applied_reset, original)
+                self.assertFalse(remote['policy'])
+                self.extension.invalidate_recordset()
+                self.assertEqual(self.extension.user_id, self.manager)
+                self.assertTrue(self.extension.routing_dnd)
+                self.assertEqual(int(self.extension.routing_revision), original)
+                self.assertEqual(self.extension.routing_pending, previously_pending)
+                self.env['liwan.telephony.cron']._liwan_resync_queues()
+                self.env.cr.postcommit.run()
+                self.extension.invalidate_recordset()
+                self.assertGreater(int(self.extension.routing_revision), applied_reset)
+                self.assertEqual(remote['revision'], int(self.extension.routing_revision))
+                self.assertTrue(remote['policy'])
+                self.assertFalse(self.extension.routing_pending)
+                self.assertTrue(any(body['revision'] == original for body in sent))
+
+    def test_stale_revision_recovery_is_bounded_and_keeps_latest_pending_policy(self):
+        self.set_agent()
+        self.extension.with_user(self.manager)._liwan_set_routing({**DEFAULT, 'doNotDisturb': True})
+        revision = int(self.extension.routing_revision)
+        sent = []
+
+        def stale(method, url, payload, headers):
+            sent.append(json.loads(payload))
+            raise urllib.error.HTTPError(url, 409, 'Stale revision', {}, None)
+        self.patch_agent(stale)
+        self.extension._liwan_sync_routing()
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(sent[0]['revision'], revision)
+        self.assertGreater(sent[1]['revision'], revision)
+        self.assertTrue(all(body['do_not_disturb'] for body in sent))
+        self.assertTrue(self.extension.routing_pending)
