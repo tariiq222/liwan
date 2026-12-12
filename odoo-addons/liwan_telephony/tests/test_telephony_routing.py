@@ -118,7 +118,7 @@ class TestTelephonyRouting(LiwanTelephonyCase):
         self.assertFalse(self.extension.routing_dnd)
         self.assertFalse(self.extension.routing_dnd_extension_id)
         self.assertEqual(self.extension.routing_ring_seconds, 20)
-        self.assertTrue(self.extension.routing_pending)
+        self.assertFalse(self.extension.routing_pending)
 
     def test_noop_lifecycle_preserves_policy_and_identity_changes_are_guarded(self):
         self.extension.with_user(self.manager)._liwan_set_routing({**DEFAULT, 'doNotDisturb': True})
@@ -188,3 +188,94 @@ class TestTelephonyRouting(LiwanTelephonyCase):
         self.assertFalse(self.extension.routing_pending)
         self.assertEqual(self.extension.routing_revision, revision)
         self.assertEqual(sent[-1]['revision'], int(revision))
+
+    def test_active_handoff_requires_confirmed_new_defaults(self):
+        self.set_agent()
+        sent = []
+        self.extension.with_user(self.manager)._liwan_set_routing({
+            **DEFAULT, 'doNotDisturb': True, 'dndDestination': {'type': 'extension', 'id': self.spare_extension.id},
+        })
+        before = int(self.extension.routing_revision)
+
+        def answer(method, url, payload, headers):
+            body = json.loads(payload) if payload else None
+            sent.append((method, url, body))
+            return {'synced': True, 'revision': body['revision']} if url.endswith('/routing') else {'ok': True}
+        self.patch_agent(answer)
+        response = self.api('PATCH', f'/api/v1/telephony/extensions/{self.extension.id}', json={'userId': self.phone_user.id})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.extension.user_id, self.phone_user)
+        self.assertFalse(self.extension.routing_pending)
+        self.assertFalse(self.extension.routing_dnd)
+        self.assertFalse(self.extension.routing_dnd_extension_id)
+        self.assertGreater(int(self.extension.routing_revision), before)
+        reset = next(body for _method, url, body in sent if url.endswith('/routing'))
+        self.assertFalse(reset['do_not_disturb'])
+        self.assertIsNone(reset['dnd_destination'])
+        self.assertIsNone(reset['no_answer_destination'])
+        self.assertTrue(any(method == 'DELETE' and url.endswith('/registration/1001') for method, url, _body in sent))
+        # A delayed old postcommit callback loads current defaults, never the previous owner's policy.
+        self.env.cr.postcommit.run()
+        self.extension.invalidate_recordset()
+        self.assertTrue(all(not body['do_not_disturb'] for _method, url, body in sent if url.endswith('/routing')))
+
+    def test_failed_or_stale_handoff_rolls_back_even_for_orm_callers(self):
+        self.extension.with_user(self.manager)._liwan_set_routing({**DEFAULT, 'doNotDisturb': True})
+        original = self.extension.routing_revision
+        self.set_agent()
+        for mode in ('unavailable', 'stale', 'malformed'):
+            def answer(method, url, payload, headers, mode=mode):
+                if mode == 'unavailable':
+                    raise ApiError(503, 'unavailable', 'Temporary test failure')
+                revision = json.loads(payload)['revision']
+                return {'synced': True, 'revision': revision - 1} if mode == 'stale' else {'synced': True, 'revision': True}
+            self.patch_agent(answer)
+            with self.assertRaises(ApiError) as refused:
+                self.extension.with_user(self.manager).write({'user_id': self.phone_user.id})
+            self.assertEqual(refused.exception.status, 503 if mode == 'unavailable' else 502)
+            self.extension.invalidate_recordset()
+            self.assertEqual(self.extension.user_id, self.manager)
+            self.assertTrue(self.extension.routing_dnd)
+            self.assertEqual(self.extension.routing_revision, original)
+            self.sign_in(self.phone_user, PHONE_USER_PASSWORD)
+            assert_refused(self, self.api('GET', PATH), 404, 'not_found')
+        self.set_agent(url='')
+        with self.assertRaises(ApiError) as refused:
+            self.extension.write({'user_id': self.phone_user.id})
+        self.assertEqual(refused.exception.status, 503)
+        self.assertEqual(self.extension.user_id, self.manager)
+
+    def test_empty_owner_and_reactivation_cannot_reuse_unconfirmed_cell_policy(self):
+        self.extension.with_user(self.manager)._liwan_set_routing({**DEFAULT, 'doNotDisturb': True})
+        self.set_agent()
+        self.patch_agent(lambda *_args: {'synced': False, 'revision': 1})
+        with self.assertRaises(ApiError):
+            self.extension.write({'user_id': False})
+        self.assertEqual(self.extension.user_id, self.manager)
+        # Disabled offboarding may proceed while the cell is down. Restoring the seat is a strict handoff.
+        self.extension.write({'active': False, 'user_id': False})
+        self.assertFalse(self.extension.active)
+        self.assertTrue(self.extension.routing_pending)
+        self.extension.write({'user_id': self.phone_user.id})
+        with self.assertRaises(ApiError):
+            self.extension.write({'active': True})
+        self.assertFalse(self.extension.active)
+        self.assertEqual(self.extension.user_id, self.phone_user)
+        sent = []
+
+        def answer(method, url, payload, headers):
+            body = json.loads(payload)
+            sent.append((url, body))
+            return {'synced': True, 'revision': body['revision']} if url.endswith('/routing') else {'ok': True}
+        self.patch_agent(answer)
+        self.extension.write({'active': True})
+        self.assertTrue(sent[0][0].endswith('/extensions/1001'))
+        self.assertTrue(sent[1][0].endswith('/routing'))
+        self.assertFalse(self.extension.routing_pending)
+        self.assertFalse(self.extension.routing_dnd)
+        self.extension.write({'user_id': False})
+        self.assertFalse(self.extension.routing_pending)
+        self.patch_agent(lambda *_args: {'synced': False, 'revision': 1})
+        with self.assertRaises(ApiError):
+            self.extension.write({'user_id': self.manager.id})
+        self.assertFalse(self.extension.user_id)

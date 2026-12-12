@@ -593,7 +593,8 @@ class TelephonyLinesController(http.Controller):
         if agent._liwan_is_configured():
             if was_active and not next_active:
                 agent._liwan_request('DELETE', f'/extensions/{extension.number}')
-            elif not was_active and next_active:
+            elif not was_active and next_active and not int(extension.routing_revision):
+                # Configured seats were provisioned and reset atomically by the model before this handoff.
                 agent._liwan_request('PUT', f'/extensions/{extension.number}', {
                     'database': request.env.cr.dbname,
                     'company_id': extension.company_id.id,

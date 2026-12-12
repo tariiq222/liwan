@@ -7,6 +7,7 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError
 from odoo.modules.registry import Registry
 
+from .agent_client import AGENT_BAD_ANSWER
 from .feature_registry import QUEUES_FEATURE
 from .telephony_ivr import lock_ivr_reference
 from odoo.addons.liwan_api.controllers.common import ApiError
@@ -88,11 +89,34 @@ class LiwanOSTelephonyPersonalRouting(models.Model):
                     row.number != vals.get('number', row.number)
                     or row.company_id.id != vals.get('company_id', row.company_id.id)) for row in changed):
                 invalid('number', self.env._('Create a new extension to change a previously configured routing identity.'))
-        result = super().write(vals)
-        if changed:
-            for row in changed.filtered(lambda record: int(record.routing_revision)):
-                # Untouched default seats need no delivery. A configured assignment always gets a newer reset.
-                row._liwan_write_routing(DEFAULTS)
+        configured = changed.filtered(lambda row: int(row.routing_revision))
+        if not configured:
+            return super().write(vals)
+        handoffs = configured.filtered(lambda row: vals.get('active', row.active) and (
+            not row.active or (row.user_id.id or False) != (vals.get('user_id', row.user_id.id) or False)
+        ))
+        reactivating = handoffs.filtered(lambda row: not row.active)
+        # A plain ORM caller can catch a delivery error and continue its transaction. Keep the assignment and
+        # routing checkpoint atomic in that case too; a new owner must never register against old cell policy.
+        with self.env.cr.savepoint():
+            result = super().write(vals)
+            for row in configured:
+                row._liwan_write_routing(DEFAULTS, after_commit=row not in handoffs)
+                if row in handoffs:
+                    try:
+                        if row in reactivating:
+                            self.env['liwan.telephony.agent']._liwan_request('PUT', f'/extensions/{row.number}', {
+                                'database': self.env.cr.dbname, 'company_id': row.company_id.id, 'active': True,
+                            })
+                        row._liwan_sync_routing(strict=True)
+                    except ApiError:
+                        if row in reactivating:
+                            # Keep an unconfirmed restoration disabled in the cell as well as in Odoo.
+                            try:
+                                self.env['liwan.telephony.agent']._liwan_request('DELETE', f'/extensions/{row.number}')
+                            except ApiError as cleanup_error:
+                                _logger.warning('Failed reactivation revocation pending for extension %s: %s', row.id, cleanup_error.code)
+                        raise
         return result
 
     def _liwan_check_write_authority(self, vals):
@@ -111,14 +135,15 @@ class LiwanOSTelephonyPersonalRouting(models.Model):
                 agent._liwan_request('DELETE', f'/extensions/{number}')
         return result
 
-    def _liwan_write_routing(self, values):
+    def _liwan_write_routing(self, values, *, after_commit=True):
         self.ensure_one()
         self.lock_for_update(allow_referencing=True)
         self.invalidate_recordset()
         revision = str(max(time.time_ns() // 1000, int(self.routing_revision) + 1))
         with marked(self.env, {MARKER: self.ids}):
             self.write({**values, 'routing_revision': revision, 'routing_pending': True})
-        self._liwan_queue_routing_sync()
+        if after_commit:
+            self._liwan_queue_routing_sync()
 
     def _liwan_set_routing(self, payload):
         self.ensure_one()
@@ -228,7 +253,7 @@ class LiwanOSTelephonyPersonalRouting(models.Model):
                 _logger.warning('Employee routing remains pending in database %s: %s', database, type(error).__name__)
         self.env.cr.postcommit.add(sync)
 
-    def _liwan_sync_routing(self):
+    def _liwan_sync_routing(self, *, strict=False):
         self.ensure_one()
         self.lock_for_update(allow_referencing=True)
         self.invalidate_recordset()
@@ -249,10 +274,14 @@ class LiwanOSTelephonyPersonalRouting(models.Model):
         try:
             answer = self.env['liwan.telephony.agent']._liwan_request('PUT', f'/extensions/{self.number}/routing', body)
         except ApiError as error:
+            if strict:
+                raise
             _logger.warning('Employee routing remains pending for extension %s: %s', self.id, error.code)
             return
         if (set(answer) != {'synced', 'revision'} or answer['synced'] is not True
                 or type(answer['revision']) is not int or answer['revision'] != body['revision']):
+            if strict:
+                raise ApiError(502, 'bad_gateway', AGENT_BAD_ANSWER)
             _logger.warning('Employee routing acknowledgement mismatch for extension %s', self.id)
             return
         with marked(self.env, {MARKER: self.ids}):
