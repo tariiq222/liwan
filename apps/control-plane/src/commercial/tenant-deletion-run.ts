@@ -12,7 +12,7 @@ import { isLocalCapture } from './mail-adapter.js'
 import type { PaymentAdapter } from './payment-adapter.js'
 import { removePaymentMethod } from './payment-method-removal.js'
 import { audited, DELETION_SYSTEM_ACTOR, lockCustomerDeletion, TENANT_DELETION_NOTICE_KIND, type DeletionNoticePayload } from './tenant-deletion.js'
-import type { AssertOwned, DeletionEffects, DropStage } from './tenant-deletion-effects.js'
+import type { ArmBinding, AssertOwned, DeletionEffects, DropStage } from './tenant-deletion-effects.js'
 import { buildDeletionPlan, deletionPrechecks, IMMEDIATE_ALERT_CHECKS, noticeKey, noticeKeySql, planDigestOf, type DeletionPlan, type EffectPlan } from './tenant-deletion-plan.js'
 import { enqueueTokenDeletion } from './payment-token-deletion.js'
 import { lockPaymentTokenWrites, openPaymentToken, PaymentTokenKeyUnavailable, PaymentTokenUnreadable, TOKEN_DELETE_KIND } from './payment-token.js'
@@ -202,7 +202,23 @@ function leaseOwned(ctx: Ctx, states: string[]): AssertOwned {
   }
 }
 
-type Gate = { defer: string; alert: true; evidence?: Record<string, unknown> } | { evidence: Record<string, unknown> }
+type Gate = { defer: string; alert: boolean; evidence?: Record<string, unknown> } | { evidence: Record<string, unknown> }
+
+/** The keys the gate's deletion ledger binds this deletion to: the same plan the effects receive, so a ledger entry names exactly what the runner will delete. */
+const armBindingOf = (plan: DeletionPlan): ArmBinding =>
+  ({ tenantId: plan.effect.tenantId, requestId: plan.effect.requestId, controlTenantId: plan.effect.controlTenantId, database: plan.effect.database, offsitePrefix: plan.offsite.prefix })
+
+/**
+ * Asks the gate whether it would let this deletion's destructive effects run, before anything is stopped or committed (and before the first real `stamp_marker`, which
+ * the gate counts as destructive). Not armed, or armed for something else, defers and alerts: the arm pass should have armed it, so someone must look. An entry whose
+ * delay has not passed defers quietly and is looked at again; nothing was stopped and no destructive effect was asked for.
+ */
+async function armDeferral(ctx: Ctx, plan: DeletionPlan): Promise<Extract<Gate, { defer: string }> | null> {
+  const status = await ctx.effects.status(armBindingOf(plan))
+  if (status.state === 'armed') return null
+  if (status.state === 'maturing') return { defer: 'deletion_arm_maturing', alert: false, evidence: { arm: status } }
+  return { defer: status.state === 'unarmed' ? 'deletion_unarmed' : 'deletion_binding_mismatch', alert: true, evidence: { arm: status } }
+}
 
 /**
  * The gate that proves, before anything is stopped or committed, that the plan names this tenant's database and that every destructive stage would pass:
@@ -213,6 +229,8 @@ type Gate = { defer: string; alert: true; evidence?: Record<string, unknown> } |
  * A tenant with no marker is stamped only when it was created before the marker requirement (`control_plane_state.marker_required_since`, written by the migration that
  * introduced it) and only after a clean dry run of the stamp; the real stamp is audited with the database, the plan digest and the effect's own checks, and returned
  * as evidence for the step ledger. A newer tenant with no marker is a refusal for an operator, and nothing is written.
+ *
+ * The gate's deletion ledger comes first: the real stamp and every later destructive effect need a matured entry, so a deletion that is not armed (or still maturing) defers here.
  */
 async function verifyIdentity(ctx: Ctx, plan: DeletionPlan, assertOwned: AssertOwned): Promise<Gate> {
   const effect = plan.effect
@@ -220,6 +238,8 @@ async function verifyIdentity(ctx: Ctx, plan: DeletionPlan, assertOwned: AssertO
   const call = (stage: DropStage, dryRun: boolean) => ctx.effects.stage({ stage, plan: effect, planDigest: digest, dryRun, assertOwned })
   const evidence: Record<string, unknown> = {}
   try {
+    const unarmed = await armDeferral(ctx, plan)
+    if (unarmed) return unarmed
     let verdict = await call('verify', true)
     if (verdict.verdict === 'refused' && verdict.code === 'identity_marker_missing') {
       const eligible = (await ctx.pool.query('SELECT t.created_at < s.marker_required_since AS old FROM tenants t, control_plane_state s WHERE t.id=$1', [effect.controlTenantId])).rows[0]?.old === true
@@ -232,8 +252,8 @@ async function verifyIdentity(ctx: Ctx, plan: DeletionPlan, assertOwned: AssertO
     }
     if (verdict.verdict !== 'ok') return { defer: verdict.verdict === 'absent' ? 'database_absent' : codeOf(Error(String(verdict.code))), alert: true, evidence: { verdict: verdict.verdict, checks: verdict.checks ?? null } }
     for (const stage of DESTRUCTIVE_STAGES) await call(stage, true)
-    await ctx.effects.purgeOffsite({ tenantId: plan.offsite.prefix, settleSeconds: OFFSITE_SETTLE_SECONDS, dryRun: true, assertOwned })
-    await ctx.effects.cleanTelephony({ tenantId: effect.tenantId, database: effect.database, dryRun: true, assertOwned })
+    await ctx.effects.purgeOffsite({ tenantId: plan.offsite.prefix, requestId: effect.requestId, settleSeconds: OFFSITE_SETTLE_SECONDS, dryRun: true, assertOwned })
+    await ctx.effects.cleanTelephony({ tenantId: effect.tenantId, requestId: effect.requestId, database: effect.database, dryRun: true, assertOwned })
   } catch (error) {
     if (error instanceof LeaseLost || (error instanceof Error && LEASE_CODES.includes(error.message))) throw new LeaseLost()
     return { defer: codeOf(error), alert: true }
@@ -383,6 +403,8 @@ const stillDeleting = (ctx: Ctx) => withTx(ctx, async (_client, row) => { if (ro
 async function stopAccess(ctx: Ctx): Promise<Outcome> {
   const row = await currentRow(ctx)
   const tenantId = (await ctx.pool.query('SELECT tenant_id FROM customers WHERE id=$1', [ctx.customerId])).rows[0].tenant_id as string
+  const unarmed = await armDeferral(ctx, planOf(row))
+  if (unarmed) return unarmed
   const prior = await recordPrior(ctx, tenantId)
   const published = await publishBinding(ctx, row, tenantId, 'retire')
   await withTx(ctx, async (client, locked) => {
@@ -414,6 +436,7 @@ async function cleanTelephony(ctx: Ctx): Promise<Outcome> {
   const effect = planOf(row).effect
   const result = await ctx.effects.cleanTelephony({
     tenantId: effect.tenantId,
+    requestId: effect.requestId,
     database: effect.database,
     dryRun: false,
     assertOwned: ownership(ctx, row.plan_digest, true),
@@ -596,7 +619,7 @@ async function purgeLocalBackups(ctx: Ctx): Promise<Outcome> {
 
 async function purgeOffsite(ctx: Ctx): Promise<Outcome> {
   const row = await currentRow(ctx)
-  return { evidence: await ctx.effects.purgeOffsite({ tenantId: planOf(row).offsite.prefix, settleSeconds: OFFSITE_SETTLE_SECONDS, dryRun: false, assertOwned: ownership(ctx, row.plan_digest, true) }) }
+  return { evidence: await ctx.effects.purgeOffsite({ tenantId: planOf(row).offsite.prefix, requestId: planOf(row).effect.requestId, settleSeconds: OFFSITE_SETTLE_SECONDS, dryRun: false, assertOwned: ownership(ctx, row.plan_digest, true) }) }
 }
 
 /** S12: the registry keeps what the design says (invoices, credit notes, payments, the audit trail, this request, the trial claim, the legal name) and drops the operational rows. */
@@ -684,6 +707,53 @@ async function reinstate(ctx: Ctx): Promise<Outcome> {
   const published = await publishBinding(ctx, row, tenantId, 'reinstate', prior.registry_enabled)
   await withTx(ctx, async client => { await client.query("UPDATE tenants SET operations_enabled=$2,status=$3 WHERE id=$1 AND status='deleting'", [tenantId, prior.operations_enabled, prior.tenant_status]) })
   return { evidence: { published, restored: prior } }
+}
+
+/**
+ * Arms the gate's deletion ledger for every request that is `due` or `deleting` (not withdrawn), so the existing final hold is the gate's delay: a request is armed in the
+ * scheduler pass that follows its `due` mark and matures `ARM_HOURS` (72) later, at the same time its hold ends. The gate answers `already_armed` to a request that is armed
+ * and keeps its clock; only a first arm, or a replaced one, is audited. A refusal (the arm limit, an untrusted ledger) is logged and the request is tried again next pass; the
+ * preflight reports it as `deletion_unarmed` when the hold ends. Never runs while the kill switch is off.
+ */
+async function armDeletions(deps: TenantDeletionDeps): Promise<void> {
+  const rows = (await deps.pool.query(`SELECT id,customer_id FROM tenant_deletion_requests WHERE state IN ('due','deleting') AND withdrawn_at IS NULL ORDER BY due_marked_at,id LIMIT 20`)).rows as { id: string; customer_id: string }[]
+  for (const row of rows) {
+    if (deps.signal?.aborted) break
+    try {
+      const plan = await buildDeletionPlan(deps.pool, row).catch(() => null)
+      // No binding yet: the preflight defers with `binding_found`, and the next pass arms it once there is one.
+      if (!plan) continue
+      const armed = await deps.effects.arm(armBindingOf(plan))
+      if (armed.state === 'armed') await transaction(deps.pool, async client => {
+        await lockCustomerDeletion(client, row.customer_id)
+        await audited(client, SYSTEM, 'tenant_deletion.armed', row.customer_id, '', { request_id: row.id, tenant_id: plan.effect.tenantId, database: plan.effect.database,
+          armed_at: armed.armedAt, mature_at: armed.matureAt, expires_at: armed.expiresAt })
+      })
+    } catch (error) { try { deps.log?.(`tenant deletion ${row.id} arm failed`, error) } catch { /* never throw */ } }
+  }
+}
+
+/**
+ * Removes the gate's entry of every request that will not run: withdrawn (before or after access was stopped) or `deleted`. Without it a withdrawn request's entry would
+ * stay live until its TTL and the finished ones would fill the gate's arm limit. The tenant's registry id comes from the `tenant_deletion.armed` event, so it needs no binding that
+ * may be gone. The gate removes the entry only when it belongs to this request, and one `tenant_deletion.disarmed` event ends the request's turn.
+ */
+async function disarmSettled(deps: TenantDeletionDeps): Promise<void> {
+  const rows = (await deps.pool.query(`SELECT DISTINCT ON (r.id) r.id,r.customer_id,a.metadata->>'tenant_id' AS tenant_id
+    FROM audit_events a JOIN tenant_deletion_requests r ON r.id::text=a.metadata->>'request_id'
+    WHERE a.action='tenant_deletion.armed' AND r.state IN ('withdrawn','deleted')
+      AND NOT EXISTS (SELECT 1 FROM audit_events d WHERE d.action='tenant_deletion.disarmed' AND d.metadata->>'request_id'=r.id::text)
+    ORDER BY r.id,a.created_at DESC LIMIT 5`)).rows as { id: string; customer_id: string; tenant_id: string }[]
+  for (const row of rows) {
+    if (deps.signal?.aborted) break
+    try {
+      const disarmed = await deps.effects.disarm({ tenantId: row.tenant_id, requestId: row.id })
+      await transaction(deps.pool, async client => {
+        await lockCustomerDeletion(client, row.customer_id)
+        await audited(client, SYSTEM, 'tenant_deletion.disarmed', row.customer_id, '', { request_id: row.id, tenant_id: row.tenant_id, state: disarmed.state })
+      })
+    } catch (error) { try { deps.log?.(`tenant deletion ${row.id} disarm failed`, error) } catch { /* never throw */ } }
+  }
 }
 
 /** The kill switch is off: the checks and the dry-run stages are recorded as "would do" lines, once an hour, and nothing destructive runs. */
@@ -778,6 +848,8 @@ export async function runTenantDeletions(deps: TenantDeletionDeps, options: { li
   await deps.pool.query(deps.enabled ? 'UPDATE control_plane_state SET deletion_enabled_since=COALESCE(deletion_enabled_since,now())' : 'UPDATE control_plane_state SET deletion_enabled_since=NULL WHERE deletion_enabled_since IS NOT NULL')
   await clearResolvedCardAlerts(deps.pool)
   await reinstateWithdrawn(deps)
+  await disarmSettled(deps)
+  if (deps.enabled) await armDeletions(deps)
   const ids = (await deps.pool.query(`SELECT id FROM tenant_deletion_requests WHERE ((state='due' AND hold_until <= now()) OR state='deleting'
     OR (state='deleted' AND NOT EXISTS (SELECT 1 FROM tenant_deletion_steps s WHERE s.request_id=tenant_deletion_requests.id AND s.step='anonymise_contacts' AND s.state='done')))
     -- A request waiting out a backoff or a deferral is not looked at again before its time, so a stuck one never takes the places of the others.

@@ -767,6 +767,7 @@
           "registered": "Installation registered"
         },
         "tenant_deletion": {
+          "armed": "Workspace deletion armed at the execution gate",
           "card_not_deleted": "Saved card not deleted during workspace deletion",
           "code_invalidated": "Workspace deletion code invalidated",
           "code_sent": "Workspace deletion code sent",
@@ -774,6 +775,7 @@
           "confirmed": "Workspace deletion confirmed",
           "deleted": "Workspace deleted",
           "deleting": "Workspace deletion started",
+          "disarmed": "Workspace deletion disarmed at the execution gate",
           "due": "Workspace deletion due",
           "hold_extended": "Deletion hold extended",
           "hold_rearmed": "Deletion hold re-armed",
@@ -1660,6 +1662,9 @@
             "kill_switch_off": "The deletion kill switch is off",
             "deletion_lease_lost": "The runner lost its lease on the deletion",
             "deletion_state_changed": "The deletion request changed state while running",
+            "deletion_unarmed": "The deletion is not armed at the execution gate",
+            "deletion_arm_maturing": "The deletion is armed and the gate's waiting period has not passed yet",
+            "deletion_binding_mismatch": "The gate's entry for this deletion names another request or workspace",
             "deletion_worker_stopping": "The deletion runner is stopping",
             "deletion_authority_lost": "The authority to run the deletion was lost",
             "authority_lost": "The authority to run the deletion was lost",

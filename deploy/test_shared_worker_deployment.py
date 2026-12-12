@@ -429,13 +429,24 @@ class EffectBoundaryUnits(unittest.TestCase):
         used = set(effect_gate.NETWORK_STATE_DIRS)
         hidden = {path.rsplit('/', 1)[1] for value in self.values(self.network['Service'], 'InaccessiblePaths') for path in value.split()
                   if path.startswith('-/srv/liwan/control/state/')}
-        self.assertEqual({'tenant-telephony', 'offsite-drill'}, used)
-        # The ledger is the one state directory the network instance reads but never writes: neither hidden nor writable (ProtectSystem=strict).
-        self.assertEqual(names - used - {'deletion-ledger'}, hidden)
+        # The network instance uses the telephony lock directory and the drill root (it writes in both) and the deletion ledger (it only reads it).
+        self.assertEqual({'tenant-telephony', 'offsite-drill', 'deletion-ledger'}, used)
+        self.assertEqual(names - used, hidden)
         self.assertNotIn('deletion-ledger', hidden)
-        writable = [path.lstrip('-') for value in self.values(self.network['Service'], 'ReadWritePaths') for path in value.split()]
-        self.assertEqual(['/srv/liwan/control/state/' + name for name in sorted(used)], sorted(writable))
-        self.assertNotIn('deletion-ledger', ' '.join(writable))
+
+    def test_the_network_instance_reads_the_deletion_ledger_and_cannot_write_it(self):
+        service = self.network['Service']
+        state = '/srv/liwan/control/state/'
+        # Written: only the two directories it purges in. The ledger is in no ReadWritePaths= entry, nor under one, and ProtectSystem=strict makes the rest read-only.
+        writable = [path.lstrip('-') for value in self.values(service, 'ReadWritePaths') for path in value.split()]
+        self.assertEqual([state + name for name in sorted(set(effect_gate.NETWORK_STATE_DIRS) - {'deletion-ledger'})], sorted(writable))
+        ledger = state + 'deletion-ledger'
+        self.assertFalse([path for path in writable if ledger == path or ledger.startswith(path.rstrip('/') + '/')], 'no writable path covers the ledger')
+        self.assertIn(('ProtectSystem', 'strict'), service)
+        # It is read-only there but visible: the armed check of its purges reads it.
+        self.assertFalse([path for value in self.values(service, 'InaccessiblePaths') for path in value.split() if path.lstrip('-') in (ledger, state.rstrip('/'))])
+        # The instance runs the network scope, in which the gate refuses the arm effect (the one writer of the ledger).
+        self.assertIn('--scope network', ' '.join(self.values(service, 'ExecStart')))
 
     def test_the_deletion_ledger_directory_is_created_private_and_documented_for_both_gates(self):
         init_host = (CONTROL / 'init-host.sh').read_text(encoding='utf-8')

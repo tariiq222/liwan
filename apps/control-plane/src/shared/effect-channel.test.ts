@@ -127,7 +127,7 @@ describe('effect channel transports', () => {
 
   it('serves a network-scoped dry-run purge from a spawned real gate: the scope is not what refuses it', async () => {
     const repositoryRoot = fileURLToPath(new URL('../../../../', import.meta.url))
-    const purge = { action: 'purge', tenantId: 'acme', settleSeconds: 0, dryRun: true }
+    const purge = { action: 'purge', tenantId: 'acme', requestId: '6f1c2a54-0b3e-4d0a-9c53-1f7a0e8b2d41', settleSeconds: 0, dryRun: true }
     vi.stubEnv('LIWAN_SHARED_RUNTIME_CONFIG', '')  // no runtime config: a request that passes the scope stops at `runtime_unconfigured`
     try {
       const codes = async (scope?: 'network') => {
