@@ -284,6 +284,21 @@ and leaves the file and the registry tables untouched, in these cases:
 A database at revision 0 with no file also answers `registry_recovery_not_needed`: no file already means no tenant is
 routed. Every authorized call, refused or not, writes the `registry.recovery_requested` audit event.
 
+Host command for a rebuilt host. Before any vendor can sign in there is no one to call the route, so the host operator
+runs the same recovery from the control-plane compose project (`<compose files>` are the production control-plane files):
+
+```sh
+docker compose <compose files> --profile admin run --rm --pull never -T control-admin registry-recover "<reason>"
+```
+
+It takes exactly one argument, the reason (3 to 1000 characters), calls the same `recoverRegistry` as the route and
+needs no vendor session or step-up: it has the trust of `bootstrap-owner`, since root on the host can already write
+`registry.json`. Success prints `registry_recovered snapshotRevision=N` and exits 0. A refusal
+(`registry_recovery_not_needed`, `registry_ahead_of_database`, `registry_file_unreadable`, `registry_lock_unavailable`)
+prints its code on stderr and exits 1 with the file untouched. Like the route, it writes the `registry.recovery_requested`
+audit event, here with the actor `operator` instead of a vendor account and with the reason. The `--release-lock` step
+above still comes first after a hard kill.
+
 `node --test deploy/shared/registry-recover.test.mjs` covers this offline: recovery leaves the registry bytes
 unchanged, refuses an invalid registry, refuses a registry behind the barrier or a barrier with no revision (and
 keeps both marker files), clears one whose registry carries the revision, and releases a stale publisher lock

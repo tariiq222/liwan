@@ -21,6 +21,16 @@ export const registryTargetSchema = z.strictObject({
 const registrySnapshotSchema = z.strictObject({ schemaVersion: z.literal(1), snapshotRevision: revision, targets: z.array(registryTargetSchema) })
 export const registryMutationSchema = z.strictObject({ controlTenantId: z.uuid(), expectedSnapshotRevision: revision, target: registryTargetSchema, reason: z.string().trim().min(3).max(1000) })
 export type RegistryActor = { issuer: string; actorUid: number }
+// Object identity is a server capability, as for the enrollment and deletion actors: no HTTP issuer/UID can forge it.
+const hostOperators = new WeakSet<RegistryActor>()
+/** The actor of the host command `registry-recover` (root on the host can already write the registry file). It may run `recoverRegistry` only. */
+export function hostOperatorActor(): RegistryActor {
+  const actor = { issuer: 'operator', actorUid: 0 }
+  hostOperators.add(actor)
+  return actor
+}
+const isHostOperator = (actor: RegistryActor) => hostOperators.has(actor)
+const recoveryActorLabel = (actor: RegistryActor) => isHostOperator(actor) ? 'operator' : actorLabel(actor)
 export class RegistryError extends Error {
   constructor(public code: string, public status = 409) { super(code) }
 }
@@ -54,6 +64,7 @@ export async function requireOnboardingPublicationAuthority(client: PoolClient, 
   const owner = onboarding.rows[0]
   if (owner.stage !== 'activating') throw new RegistryError('shared_onboarding_readiness_required')
   for (const identity of [actor, {issuer: owner.issuer as string, actorUid: Number(owner.actor_uid)}]) {
+    if (isHostOperator(identity)) continue
     if(isCommercialEnrollmentActor(actor) && identity.issuer===actor.issuer && identity.actorUid===actor.actorUid){await requireCommercialEnrollmentAuthority(client,actor,controlTenantId);continue}
     if (!await actorHolds(client, identity, ['vendor.tenants.manage', 'vendor.operations.run'], true)) throw new RegistryError('shared_onboarding_forbidden', 403)
   }
@@ -136,11 +147,11 @@ export async function recoverRegistry(pool: Pool, path: string, actor: RegistryA
   z.string().trim().min(3).max(1000).parse(reason)
   return withPublicationLock(path, () => locked(pool, async client => {
     await client.query('BEGIN')
-    await authorize(client, actor)
+    if (!isHostOperator(actor)) await authorize(client, actor)
     const activating = await client.query("SELECT o.control_tenant_id FROM shared_onboardings o JOIN shared_registry_bindings b ON b.control_tenant_id=o.control_tenant_id WHERE b.enabled=true AND o.stage<>'active' FOR SHARE OF o")
     for (const row of activating.rows) await requireOnboardingPublicationAuthority(client, row.control_tenant_id, actor)
     const current = await snapshot(client)
-    await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES(gen_random_uuid(),$1,$2,$3,$4,$5)', [actorLabel(actor),'registry.recovery_requested','shared-registry',reason,{ snapshotRevision: current.snapshotRevision }])
+    await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES(gen_random_uuid(),$1,$2,$3,$4,$5)', [recoveryActorLabel(actor),'registry.recovery_requested','shared-registry',reason,{ snapshotRevision: current.snapshotRevision }])
     await client.query('COMMIT')
     // An existing barrier is finished as it stands. Without one, only a missing file or one behind the
     // database may be published over; a file at or above the database revision is never overwritten.

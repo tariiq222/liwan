@@ -12,6 +12,7 @@ import { CommercialHttpError } from './commercial/lifecycle.js'
 import { lockOwners, normalizeEmail } from './admin-auth/accounts.js'
 import { assertLoopbackDatabase, ensureDevOwner } from './admin-auth/dev-owner.js'
 import { inviteAccount, issueReset } from './admin-auth/enrollment.js'
+import { hostOperatorActor, recoverRegistry } from './shared/registry-store.js'
 
 const config = getConfig()
 const pool = createPool(config.databaseUrl)
@@ -201,7 +202,14 @@ try {
       await client.query('INSERT INTO audit_events(id,actor,action,subject,reason) VALUES($1,$2,$3,$4,$5)', [randomUUID(),'operator','restore.approved',tenantId,reason(why)])
     })
     process.stdout.write(`${id}\n`)
-  } else throw new Error('commands: bootstrap-owner, dev-owner (local development only), reset-account (the recovery path for a lost or last owner), catalog-import, catalog-sync, approve-restore')
+  } else if (command === 'registry-recover') {
+    // The host-side twin of POST /v1/registry/recover for a rebuilt host, where no vendor can sign in before the registry exists.
+    if (args.length !== 1) throw new Error('registry-recover requires exactly one argument: the reason')
+    const why = reason(args[0])
+    if (!config.tenantRegistryPath) throw new Error('registry_unavailable: LIWAN_TENANT_REGISTRY_PATH is not configured')
+    const { snapshotRevision } = await recoverRegistry(pool, config.tenantRegistryPath, hostOperatorActor(), why)
+    process.stdout.write(`registry_recovered snapshotRevision=${snapshotRevision}\n`)
+  } else throw new Error('commands: bootstrap-owner, dev-owner (local development only), reset-account (the recovery path for a lost or last owner), catalog-import, catalog-sync, approve-restore, registry-recover (republish the tenant registry on a rebuilt host)')
 } catch (error) {
   process.stderr.write(`${error instanceof Error ? error.message : 'admin command failed'}\n`)
   process.exitCode = 1
