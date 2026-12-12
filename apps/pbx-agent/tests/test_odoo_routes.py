@@ -275,6 +275,13 @@ class OdooRoutesTest(unittest.TestCase):
         self.assertEqual(removed.json(), {"deleted": True, "queue_id": 4})
         self.assertIsNone(self.store.get_queue("acme", queue_id=4))
 
+    def test_queue_sync_accepts_every_strategy(self) -> None:
+        for strategy in ("ring_all", "longest_idle", "round_robin", "sequential", "random", "fewest_calls"):
+            with self.subTest(strategy=strategy):
+                sync = signed_request(self.client, "PUT", "/queues/4", payload=queue_payload(strategy=strategy))
+                self.assertEqual(sync.status_code, 200)
+                self.assertEqual(self.store.get_queue("acme", queue_id=4).strategy, strategy)
+
     def test_queue_sync_accepts_every_no_answer_destination(self) -> None:
         for kind, target in (
             ("extension", "1001"),
@@ -297,7 +304,7 @@ class OdooRoutesTest(unittest.TestCase):
             queue_payload(name=""),
             queue_payload(name="n" * 81),
             queue_payload(number="7"),
-            queue_payload(strategy="random"),
+            queue_payload(strategy="unknown"),
             queue_payload(max_wait_seconds=9),
             queue_payload(max_wait_seconds=7201),
             queue_payload(no_answer_retries=21),

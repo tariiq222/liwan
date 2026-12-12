@@ -2,7 +2,7 @@
 import { useQuery } from '@tanstack/vue-query'
 import { TelephonyCallDetailSchema, TelephonyRecordingLinkSchema } from '@liwan/contracts'
 import { statusTag, type PageHeaderTag } from '@liwan/ui/app/utils/pageHeaderTag'
-import { CALL_STATE_TONE, callDuration, callNumber, callParty, callTime, callWait } from '@/components/telephony/callPresentation'
+import { CALL_STATE_TONE, callDuration, callNumber, callParty, callTime, callWait, recordingAvailable } from '@/components/telephony/callPresentation'
 import { ApiError } from '@/composables/useApi'
 import { owningListBack } from '@/utils/recordListOrigin'
 
@@ -59,6 +59,7 @@ watch(id, () => {
 
 async function listen() {
   if (busy.value) return
+  if (!hydrated.value || !data.value?.canListen || !recordingAvailable(data.value)) return
   const targetId = id.value
   const gen = ++listenGeneration
   busy.value = true
@@ -141,7 +142,7 @@ function onAudioError() {
       <p v-if="!data.canListen" class="text-sm text-muted">
         {{ t('telephony.calls.canNotListen') }}
       </p>
-      <p v-else-if="data.recordingState !== 'available'" class="text-sm text-muted">
+      <p v-else-if="!recordingAvailable(data)" class="text-sm text-muted">
         {{ t('telephony.calls.noRecording') }}
       </p>
       <div v-else class="grid gap-(--liwan-gap-card)">

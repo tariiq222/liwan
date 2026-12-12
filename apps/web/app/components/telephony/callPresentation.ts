@@ -44,3 +44,8 @@ export function callDuration(seconds: number | null): string | null {
 export function callWait(seconds: number | null): string | null {
   return seconds === null ? null : minutesAndSeconds(seconds)
 }
+
+/** Review is available only after the phone system confirms the call has ended. */
+export function recordingAvailable(call: Pick<TelephonyCall, 'state' | 'endedAt' | 'recordingState'>): boolean {
+  return ['ended', 'missed', 'rejected', 'failed'].includes(call.state) && !!call.endedAt && call.recordingState === 'available'
+}

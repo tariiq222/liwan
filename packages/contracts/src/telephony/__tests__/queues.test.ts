@@ -74,7 +74,7 @@ const SETTINGS = {
 
 const OPTIONS = {
   enums: {
-    strategy: ['ring_all', 'longest_idle', 'round_robin', 'sequential'],
+    strategy: ['ring_all', 'longest_idle', 'round_robin', 'sequential', 'random', 'fewest_calls'],
     holdMusic: ['default', 'ringback', 'silence'],
     agentStatusPolicy: ['agent', 'supervisor', 'both'],
     recording: ['policy', 'never'],
@@ -132,6 +132,12 @@ describe('TelephonyDestinationSchema', () => {
 })
 
 describe('TelephonyQueueSchema', () => {
+  it.each(['ring_all', 'longest_idle', 'round_robin', 'sequential', 'random', 'fewest_calls'])('accepts %s in queue writes and company defaults', (strategy) => {
+    expect(TelephonyQueueSchema.parse({ ...QUEUE, strategy }).strategy).toBe(strategy)
+    expect(TelephonyQueueWriteSchema.parse({ strategy })).toEqual({ strategy })
+    expect(TelephonySettingsSchema.parse({ ...SETTINGS, queueDefaultStrategy: strategy }).queueDefaultStrategy).toBe(strategy)
+  })
+
   it('accepts a queue, its list and its delete confirmation', () => {
     expect(TelephonyQueueSchema.parse(QUEUE)).toEqual(QUEUE)
     expect(TelephonyQueueListSchema.parse({ items: [QUEUE], total: 1 }).total).toBe(1)
@@ -145,7 +151,7 @@ describe('TelephonyQueueSchema', () => {
       { name: '' },
       { name: 'a'.repeat(81) },
       { number: '1' },
-      { strategy: 'random' },
+      { strategy: 'unknown' },
       { maxWaitSeconds: 9 },
       { maxWaitSeconds: 7201 },
       { noAnswerRetries: 21 },
@@ -223,7 +229,7 @@ describe('TelephonySettingsSchema', () => {
       { recordingRetentionDays: 0 },
       { recordingRetentionDays: 3651 },
       { recordingRetentionDays: 30.5 },
-      { queueDefaultStrategy: 'random' },
+      { queueDefaultStrategy: 'unknown' },
       { queueRingSeconds: 4 },
       { queueRingSeconds: 121 },
       { queueWrapUpSeconds: 601 },
@@ -256,7 +262,7 @@ describe('TelephonySettingsOptionsSchema', () => {
     const { announcement: _dropped, ...enums } = OPTIONS.enums
     for (const change of [
       { enums },
-      { enums: { ...OPTIONS.enums, strategy: ['random'] } },
+      { enums: { ...OPTIONS.enums, strategy: ['unknown'] } },
       { ranges: { queueRingSeconds: [5] } },
       { ranges: { queueRingSeconds: [5, 60, 120] } },
       { defaults: null },

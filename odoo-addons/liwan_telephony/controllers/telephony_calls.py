@@ -17,12 +17,18 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_feature,
 )
 from odoo.addons.liwan_customers.models.access_service import CUSTOMERS_READ
+from odoo.addons.liwan_telephony.controllers.telephony_dates import date_range
 from odoo.addons.liwan_telephony.controllers.telephony_recordings import (
     can_listen,
     get_company_call,
 )
 from odoo.addons.liwan_telephony.models.feature_registry import EVENTS_FEATURE
-from odoo.addons.liwan_telephony.models.telephony_call import DIRECTIONS, STATES
+from odoo.addons.liwan_telephony.models.telephony_call import (
+    DIRECTIONS,
+    RECORDING_STATES,
+    STATES,
+    TERMINAL_STATES,
+)
 from odoo.addons.liwan_telephony.serializers.telephony_call import dump_call, dump_calls
 
 # The lookup card shows this many of the number's latest calls.
@@ -64,6 +70,20 @@ def list_filters():
     abandoned = parse_bool_arg(request.httprequest.args, 'abandoned', default=None)
     if abandoned is not None:
         domain.append(('abandoned', '=', abandoned))
+    recording = _selection_arg('recordingState', RECORDING_STATES)
+    if recording is not None:
+        if not can_listen():
+            raise ApiError(403, 'forbidden', request.env._('Recording access is required.'))
+        # Availability is a post-call fact. A premature ready event remains unavailable.
+        finished = [('state', 'in', TERMINAL_STATES), ('ended_at', '!=', False), ('anonymised_at', '=', False)]
+        if recording == 'none':
+            domain += [
+                '|', '|', '|', ('recording_state', '=', 'none'), ('state', 'not in', TERMINAL_STATES),
+                ('ended_at', '=', False), ('anonymised_at', '!=', False),
+            ]
+        else:
+            domain += [('recording_state', '=', recording), *finished]
+    domain += date_range()[0]
     return domain
 
 
@@ -80,7 +100,7 @@ class TelephonyCallsController(http.Controller):
         limit, offset = parse_page(args)
         Call = request.env['liwan.telephony.call']
         calls = Call.search(domain, limit=limit, offset=offset)
-        return {'items': dump_calls(calls), 'total': Call.search_count(domain)}
+        return {'items': dump_calls(calls, recording_access=can_listen()), 'total': Call.search_count(domain)}
 
     @http.route('/api/v1/telephony/calls/<int:call_id>', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
@@ -92,7 +112,11 @@ class TelephonyCallsController(http.Controller):
         A call the own-calls rule hides from the caller answers exactly like a missing one.
         """
         call = get_company_call(call_id)
-        return {**dump_call(call), 'canListen': can_listen()}
+        recording_access = can_listen()
+        return {
+            **dump_call(call, recording_access=recording_access, observed_wait_ids=call._liwan_observed_wait_ids()),
+            'canListen': recording_access,
+        }
 
     @http.route('/api/v1/telephony/lookup', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
@@ -134,5 +158,5 @@ class TelephonyCallsController(http.Controller):
                 'company': {'id': partner.company_id.id, 'name': partner.company_id.display_name}
                 if partner.company_id else None,
             } if partner else None,
-            'calls': dump_calls(calls),
+            'calls': dump_calls(calls, recording_access=can_listen()),
         }

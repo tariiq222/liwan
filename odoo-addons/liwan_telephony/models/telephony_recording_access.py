@@ -9,10 +9,16 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError
 
 from odoo.addons.liwan_core.models.protected_write import marked
+from odoo.addons.liwan_telephony.models.telephony_call import TERMINAL_STATES
 
 # Holds the ids of the calls whose listen is being recorded: no other create of this model is accepted.
 LISTEN_MARKER = 'liwan_telephony.recording_listen'
 APPEND_ONLY = 'A recording access entry is written by the recording link and is never changed or deleted.'
+
+
+def recording_finished(call):
+    """A premature ready event grants no recording access while any call is still active."""
+    return bool(call.state in TERMINAL_STATES and call.ended_at and not call.anonymised_at)
 
 
 class LiwanTelephonyRecordingAccess(models.Model):

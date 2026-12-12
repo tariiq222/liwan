@@ -535,6 +535,8 @@ class XmlCurlTest(unittest.TestCase):
             (2, "longest_idle", "longest-idle-agent", "ringback", "tone_stream://%(2000,4000,440,480);loops=-1"),
             (3, "round_robin", "round-robin", "silence", "silence_stream://-1"),
             (4, "sequential", "sequentially-by-agent-order", "default", "local_stream://liwan_default"),
+            (5, "random", "random", "default", "local_stream://liwan_default"),
+            (6, "fewest_calls", "agent-with-fewest-calls", "default", "local_stream://liwan_default"),
         )
         for queue_id, strategy, _engine, hold_music, _moh in cases:
             self.store.upsert_queue(replace(queue_row("acme"), queue_id=queue_id, strategy=strategy, hold_music=hold_music))

@@ -18,6 +18,8 @@ STRATEGIES = (
     ('longest_idle', 'Longest idle'),
     ('round_robin', 'Round robin'),
     ('sequential', 'In member order'),
+    ('random', 'Random'),
+    ('fewest_calls', 'Fewest calls'),
 )
 HOLD_MUSIC = (('default', 'Hold music'), ('ringback', 'Ringing tone'), ('silence', 'Silence'))
 QUEUE_RECORDING = (('policy', 'Follow the recording policy'), ('never', 'Never'))

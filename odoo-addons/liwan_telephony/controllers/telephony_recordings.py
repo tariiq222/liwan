@@ -27,6 +27,9 @@ from odoo.addons.liwan_telephony.models.feature_registry import (
     EVENTS_FEATURE,
     RECORDING_FEATURE,
 )
+from odoo.addons.liwan_telephony.models.telephony_recording_access import (
+    recording_finished,
+)
 
 RECORDING_URL_PATTERN = re.compile(r'^https?://.+')
 RECORDING_LINK_MIN_SECONDS = 1
@@ -38,7 +41,7 @@ def can_listen():
     """Whether the user may listen: the listening capability and the recording feature being readable, both."""
     env = request.env
     return (
-        env['liwan.access.service']._liwan_has_capability(env.user, 'telephony.recordings.listen')
+        env['liwan.access.service']._liwan_has_capability(env.user, 'telephony.recordings.listen', company=env.company)
         and env['liwan.entitlement.service']._liwan_feature_read(RECORDING_FEATURE)
     )
 
@@ -71,7 +74,9 @@ class TelephonyRecordingController(http.Controller):
         short timeout.
         """
         call = get_company_call(call_id)
-        if call.recording_state != 'available' or call.anonymised_at:
+        if not can_listen():
+            raise ApiError(403, 'forbidden', request.env._('Recording access is required.'))
+        if call.recording_state != 'available' or not recording_finished(call):
             raise ApiError(404, 'not_found', NO_RECORDING)
         answer = request.env['liwan.telephony.agent']._liwan_request(
             'POST',

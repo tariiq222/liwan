@@ -1,6 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo.addons.liwan_customers.models.access_service import CUSTOMERS_READ
 from odoo.addons.liwan_telephony.models.telephony_call import TERMINAL_STATES
+from odoo.addons.liwan_telephony.models.telephony_recording_access import (
+    recording_finished,
+)
 
 
 def _ref(record):
@@ -38,12 +41,12 @@ def _dt(value):
     return f'{text}Z'
 
 
-def dump_call(call):
+def dump_call(call, *, recording_access, observed_wait_ids):
     """The one wire shape of a call (packages/contracts/src/telephony/call.ts).
 
     The remote number is sent as stored: E.164, or null when none could be normalized. The detail adds ``canListen``.
-    ``partner`` is null for a caller who may not read customers. ``waitSeconds`` is null until a queue call is over,
-    which is when the phone system reports it.
+    ``partner`` is null for a caller who may not read customers. ``waitSeconds`` is null until a queue call is over
+    and the phone system reported a wait measurement. A measured zero stays zero.
     """
     return {
         'id': call.id,
@@ -58,14 +61,16 @@ def dump_call(call):
         'answeredAt': _dt(call.answered_at),
         'endedAt': _dt(call.ended_at),
         'durationSeconds': call.duration_seconds if call.started_at and call.ended_at else None,
-        'recordingState': call.recording_state,
+        'recordingState': call.recording_state if recording_access and recording_finished(call) else 'none',
         'companyId': call.company_id.id,
         'line': _ref(call.line_id),
         'queue': _ref(call.queue_id),
-        'waitSeconds': call.wait_seconds if call.queue_id and call.state in TERMINAL_STATES else None,
+        'waitSeconds': call.wait_seconds
+        if call.queue_id and call.state in TERMINAL_STATES and call.id in observed_wait_ids else None,
         'abandoned': call.abandoned,
     }
 
 
-def dump_calls(calls):
-    return [dump_call(call) for call in calls]
+def dump_calls(calls, *, recording_access):
+    observed_wait_ids = calls._liwan_observed_wait_ids()
+    return [dump_call(call, recording_access=recording_access, observed_wait_ids=observed_wait_ids) for call in calls]

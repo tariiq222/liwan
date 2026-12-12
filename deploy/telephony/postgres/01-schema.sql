@@ -76,7 +76,7 @@ CREATE TABLE IF NOT EXISTS fs_queues (
     queue_id INTEGER NOT NULL,
     name VARCHAR(80) NOT NULL,
     number VARCHAR(10) NOT NULL,
-    strategy VARCHAR(16) NOT NULL CHECK (strategy IN ('ring_all', 'longest_idle', 'round_robin', 'sequential')),
+    strategy VARCHAR(16) NOT NULL CHECK (strategy IN ('ring_all', 'longest_idle', 'round_robin', 'sequential', 'random', 'fewest_calls')),
     max_wait_seconds INTEGER NOT NULL,
     no_answer_retries INTEGER NOT NULL,
     max_waiting_callers INTEGER NOT NULL,

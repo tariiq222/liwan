@@ -45,6 +45,10 @@ It holds no Odoo code, imports nothing from Odoo, never opens an Odoo database, 
 `mod_callcenter` does the queueing and ringing; `pbx_agent/callcenter.py` drives it from `cell-db`, so queues work while
 Odoo is unreachable. Queues are named `q<id>@<tenant domain>` and agents `<extension>@<tenant domain>`.
 
+Distribution choices are `ring_all`, `longest_idle`, `round_robin`, `sequential`, `random`, and `fewest_calls`.
+The last two map to FreeSWITCH `random` and `agent-with-fewest-calls`; the answered-call counter belongs to the
+FreeSWITCH agent, across its queues. Existing selected strategies and the `longest_idle` default stay unchanged.
+
 - **Loading:** FreeSWITCH starts before this agent, so every ESL (re)connect loads `mod_callcenter` when it is not
   loaded and rebuilds all tenants' queues, agents, tiers and waiting counts. A failed apply is retried.
 - **Calls:** a DID or an internal call to a queue number enters `callcenter`. A caller the queue gives up on (maximum
@@ -117,3 +121,14 @@ Odoo is unreachable. Queues are named `q<id>@<tenant domain>` and agents `<exten
 python3 -B -m unittest discover -s apps/pbx-agent/tests -p 'test_*.py' -v
 ruff check apps/pbx-agent
 ```
+
+The cell schema regression can also run against an explicitly isolated PostgreSQL database named
+`liwan_scratch_*` (never a live database). It creates and drops its own temporary schemas:
+
+```sh
+PBX_TEST_POSTGRES_DSN='host=127.0.0.1 port=<scratch port> dbname=liwan_scratch_queues' \
+  python3 -B -m unittest discover -s apps/pbx-agent/tests -p 'test_cell_schema_postgres.py' -v
+```
+
+This checks the fresh schema, the existing four-strategy CHECK upgrade, row preservation, strict unknown-value
+refusal, and repeated startup with a concurrent reader that would block an exclusive table lock.
