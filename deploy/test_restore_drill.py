@@ -36,6 +36,7 @@ from deploy.backup.drill import (
     drill_record_path,
     run_drill,
 )
+from deploy.backup.lock import LOCK_DIR_ENV
 from deploy.backup.keyring import KEY_ID_ENVIRONMENT_VARIABLE, KEYRING_ENVIRONMENT_VARIABLE, Keyring
 from deploy.backup.errors import BackupError
 from deploy.backup.verify import PostgresConnection, RestoreTools
@@ -108,6 +109,9 @@ class DrillCase(unittest.TestCase):
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix='liwan-drill-')).resolve()
+        patcher = mock.patch.dict(os.environ, {LOCK_DIR_ENV: str(self.root / 'locks')})  # the default is root's
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.keyring_dir = self.root / 'keyring'
         self.keyring_dir.mkdir(mode=0o700)
         self.keyring_dir.chmod(0o700)

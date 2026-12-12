@@ -459,26 +459,42 @@ it.each((['shared', 'dedicated'] as const).flatMap(mode => ['', '/'].map(suffix 
 // An unsupported method is refused before any body is buffered or any upstream slot is taken. Two owners answer
 // it, and each keeps its own real envelope: this server's public proxy answers 405 with an `allow` header and the
 // structured `method_not_allowed` code; the method-scoped BFF route (`/api/auth/login`, declared as `*.post.ts`)
-// is refused by Nitro's preemptive router itself, which answers a bare 405 before its handler runs.
+// is refused by Nitro's preemptive router itself, which answers a bare 405 before its handler runs. The dedicated
+// edge refuses a GET that carries a body itself (403, plain text) before it reaches either owner.
 it.each([
   ['shared', '/api/v1/branding', 'POST', 'GET, HEAD', 'proxy'],
   ['dedicated', '/api/v1/branding', 'POST', 'GET, HEAD', 'proxy'],
   ['shared', '/api/v1/inbox/hooks/whatsapp', 'PUT', 'GET, POST', 'proxy'],
   ['dedicated', '/api/v1/inbox/hooks/whatsapp', 'PUT', 'GET, POST', 'proxy'],
   ['shared', '/api/v1/inbox/hooks/tiktok', 'GET', 'POST', 'proxy'],
-  ['dedicated', '/api/v1/inbox/hooks/tiktok', 'GET', 'POST', 'proxy'],
+  ['dedicated', '/api/v1/inbox/hooks/tiktok', 'GET', 'POST', 'guard'],
   ['shared', '/api/auth/login', 'GET', 'POST', 'router'],
-  ['dedicated', '/api/auth/login', 'GET', 'POST', 'router'],
+  ['dedicated', '/api/auth/login', 'GET', 'POST', 'guard'],
 ] as const)('%s public %s refuses unsupported %s before body buffering (%s)', async (mode, path, method, allow, owner) => {
   const wire = await fixture(mode, true)
   let upload: http.ClientRequest | undefined
   try {
-    const response = await new Promise<{ status: number; body: unknown; allow: string | undefined }>((resolve, reject) => {
+    const response = await new Promise<{ status: number; body: unknown; allow: string | undefined; connection: string | undefined }>((resolve, reject) => {
       upload = http.request(new URL(path, wire.url), { method, headers: { ...wire.headers, 'content-type': 'application/json', 'content-length': '1000000' } }, reply => {
-        let text = ''; reply.on('data', chunk => { text += chunk }); reply.on('end', () => resolve({ status: reply.statusCode!, body: JSON.parse(text), allow: reply.headers.allow }))
+        let text = ''; reply.on('data', chunk => { text += chunk }); reply.on('end', () => resolve({ status: reply.statusCode!, body: owner === 'guard' ? text : JSON.parse(text), allow: reply.headers.allow, connection: reply.headers.connection }))
       })
       upload.on('error', reject); upload.setTimeout(500, () => upload!.destroy(Error('waited_for_unsupported_method_body'))); upload.write('{')
     })
+    if (owner === 'guard') {
+      expect(response.status).toBe(403)
+      expect(response.body).toBe('dedicated_boundary_rejected')
+      expect(wire.calls).toHaveLength(0)
+      expect(wire.webRequests).toHaveLength(0)
+      expect(wire.guardRequests).toHaveLength(1)
+      expect(wire.guardRequests[0]!.complete).toBe(false)
+      // The refusal closes the connection instead of draining the declared body.
+      expect(response.connection).toBe('close')
+      await vi.waitFor(() => expect(wire.guardRequests[0]!.socket.destroyed).toBe(true))
+      upload!.destroy()
+      expect((await wire.call('/api/v1/branding')).status).toBe(200)
+      expect((await wire.call('/api/v1/branding', undefined, {}, 'HEAD')).status).toBe(200)
+      return
+    }
     expect(response.status).toBe(405)
     if (owner === 'proxy') {
       expect(response.allow).toBe(allow)
@@ -498,6 +514,24 @@ it.each([
     expect((await wire.call('/api/v1/branding')).status).toBe(200)
     expect((await wire.call('/api/v1/branding', undefined, {}, 'HEAD')).status).toBe(200)
   } finally { upload?.destroy(); await wire.close() }
+})
+
+
+// Without a body the dedicated edge forwards the unsupported GET, so each owner keeps its own 405 envelope there too.
+it.each([
+  ['/api/v1/inbox/hooks/tiktok', 'proxy'],
+  ['/api/auth/login', 'router'],
+] as const)('dedicated public %s answers its own 405 to a GET without a body (%s)', async (path, owner) => {
+  const wire = await fixture('dedicated', true)
+  try {
+    const response = await wire.call(path, undefined, {}, 'GET')
+    expect(response.status).toBe(405)
+    if (owner === 'proxy') {
+      expect(response.headers.allow).toBe('POST')
+      expect(ApiErrorSchema.parse((response.body as { data: unknown }).data).code).toBe('method_not_allowed')
+    } else expect(response.body).toMatchObject({ statusCode: 405 })
+    expect(wire.calls).toHaveLength(0)
+  } finally { await wire.close() }
 })
 
 

@@ -678,9 +678,10 @@ class SigtermTests(unittest.TestCase):
                 code = se.main(stdin=io.StringIO(json.dumps(dict(request, action='observe')) + '\n'), stdout=out)
         self.assertEqual(code, 1)
         self.assertEqual(json.loads(out.getvalue()), {'error_code': 'authority_lost'})
-        self.assertEqual(len(killed), 1)
-        self.assertEqual(killed[0][:2], ['docker', 'kill'])
+        self.assertEqual([args[:2] for args in killed], [['docker', 'kill'], ['docker', 'rm']])
+        self.assertEqual(killed[1][2], '--force')
         self.assertRegex(killed[0][2], r'^liwan-shared-acme-effect-aaaaaaaa-observe-[0-9a-f]{8}$')
+        self.assertEqual(killed[1][3], killed[0][2])
 
 
 if __name__ == '__main__':

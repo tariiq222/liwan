@@ -17,6 +17,17 @@ class BackupError(Exception):
     """A check refused the run or a step failed; no success evidence was written."""
 
 
+class BackupHeldError(BackupError):
+    """A release holds this database: the capture yields, writes nothing, and the next run captures it.
+
+    The command line reports it as :data:`deploy.backup.cli.EXIT_HELD`, not as a failure.
+    """
+
+    def __init__(self, database: str) -> None:
+        super().__init__(f'held by a release: {database}')
+        self.database = database
+
+
 class TenantRetiredError(Exception):
     """The registry marks the tenant retired: its workspace is being or has been deleted.
 

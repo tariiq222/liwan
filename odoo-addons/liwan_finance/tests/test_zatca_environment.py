@@ -49,16 +49,16 @@ class TestZatcaEnvironment(LiwanFinanceWriteCase):
         }), 404, 'not_found')
         replay = self.api('POST', MODE_URL, json={'mode': 'sandbox', 'confirmation': 'SANDBOX'})
         self.assertEqual(replay.status_code, 200, replay.text)
-        self.assertEqual(replay.json(), {'api_mode': 'sandbox', 'changed': False})
+        self.assertEqual(replay.json(), {'api_mode': 'sandbox', 'changed': False, 'test_documents': 0})
         response = self.api('POST', MODE_URL, json={'mode': 'preprod', 'confirmation': 'SIMULATION'})
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json(), {'api_mode': 'preprod', 'changed': True})
+        self.assertEqual(response.json(), {'api_mode': 'preprod', 'changed': True, 'test_documents': 0})
         self.company.invalidate_recordset(['l10n_sa_api_mode'])
         self.assertEqual(self.company.l10n_sa_api_mode, 'preprod')
         # Replaying the current mode is a no-op and does not reset certificates.
         again = self.api('POST', MODE_URL, json={'mode': 'preprod', 'confirmation': 'SIMULATION'})
         self.assertEqual(again.status_code, 200, again.text)
-        self.assertEqual(again.json(), {'api_mode': 'preprod', 'changed': False})
+        self.assertEqual(again.json(), {'api_mode': 'preprod', 'changed': False, 'test_documents': 0})
         # An environment never moves backwards.
         self.assertRefused(self.api('POST', MODE_URL, json={
             'mode': 'sandbox', 'confirmation': 'SANDBOX',
@@ -70,6 +70,7 @@ class TestZatcaEnvironment(LiwanFinanceWriteCase):
     def test_status_reports_the_environment(self):
         body = self._status()
         self.assertEqual(body['api_mode'], 'sandbox')
+        self.assertEqual(body['test_documents'], 0)
         self.assertNotIn('onboarding_available', body)
         # The environment permission is not granted to the finance manager: a synthetic actor holds it, plus the read
         # capability the status needs and the invoices.read capability both depend on.
@@ -143,6 +144,8 @@ class TestZatcaEnvironment(LiwanFinanceWriteCase):
     def test_native_sandbox_post_callback_delegates_and_other_operations_are_preserved(self):
         move = self.env['account.move'].browse(self.create_invoice()['id'])
         edi = self.env.ref('l10n_sa_edi.edi_sa_zatca')
+        # The callback sends only a document of the company's environment, which ``create`` stamps.
+        self.env['account.edi.document'].create({'move_id': move.id, 'edi_format_id': edi.id, 'state': 'to_send'})
         with patch.object(type(edi), '_l10n_sa_post_zatca_edi', autospec=True) as post:
             post.return_value = {move: {'success': True}}
             callbacks = edi._get_move_applicability(move)

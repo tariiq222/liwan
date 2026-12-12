@@ -85,6 +85,36 @@ class AdminTenantPurgeTests(unittest.TestCase):
         self.assertIn("acme", store.tenants)
         self.assertIn("beta", store.tenants)
 
+    def test_purge_without_database_is_refused_422_and_deletes_nothing(self) -> None:
+        _s, store, _esl, _ing, client = self._build()
+        headers = {ADMIN_TOKEN_HEADER: ADMIN_TOKEN}
+        for url in ("/internal/tenants/acme", "/internal/tenants/acme?database="):
+            self.assertEqual(client.delete(url, headers=headers).status_code, 422)
+        self.assertIn("acme", store.tenants)
+        self.assertIn("beta", store.tenants)
+
+    def test_purge_with_mismatched_database_is_refused_409_and_deletes_nothing(self) -> None:
+        _s, store, _esl, _ing, client = self._build()
+        headers = {ADMIN_TOKEN_HEADER: ADMIN_TOKEN}
+        self.assertEqual(client.delete("/internal/tenants/acme?database=liwan_beta", headers=headers).status_code, 409)
+        self.assertIn("acme", store.tenants)
+        self.assertIn("beta", store.tenants)
+
+    def test_purge_with_matching_database_removes_only_that_tenant(self) -> None:
+        _s, store, _esl, _ing, client = self._build()
+        resp = client.delete("/internal/tenants/acme?database=liwan_acme", headers={ADMIN_TOKEN_HEADER: ADMIN_TOKEN})
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotIn("acme", store.tenants)
+        self.assertIn("beta", store.tenants)
+
+    def test_purge_of_unknown_tenant_with_unclaimed_database_answers_200_absent(self) -> None:
+        _s, store, _esl, _ing, client = self._build()
+        resp = client.delete("/internal/tenants/gamma?database=liwan_gamma", headers={ADMIN_TOKEN_HEADER: ADMIN_TOKEN})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["state"], "absent")
+        self.assertIn("acme", store.tenants)
+        self.assertIn("beta", store.tenants)
+
     def test_purges_only_target_tenant_across_cell_db_queue_sessions_recordings_and_esl(self) -> None:
         fake_esl = FakeEsl(
             answers={

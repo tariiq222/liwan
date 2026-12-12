@@ -1,0 +1,87 @@
+# One network tenant lifecycle effect per connection, started by liwan-effect-network.socket (Accept=yes):
+# stdin and stdout are the accepted socket. It runs the same gate as liwan-effect@.service (the gate checks
+# the request, the trust of the runtime files and the deletion flag) with `--scope network` on its command line (never the environment, which an EnvironmentFile= line could override, and never the type of stdin), so it serves
+# only the off-site backup purge and the telephony cell purge and refuses every other effect (`effect_scope_refused`).
+#
+# This instance has NO docker: the account is not in the docker group, and the docker socket, containerd and the
+# backup keyring are unreachable. What it holds instead are the two secrets of the purges (the bucket's prune key
+# and the telephony agent's admin token), which the docker instance and the control-plane worker never see.
+#
+# State: it writes only in <state>/tenant-telephony (the telephony purge's lock directory) and <state>/offsite-drill (the example drill store root,
+# LIWAN_TENANT_DELETION_OFFSITE_STORE_ROOT=/srv/liwan/control/state/offsite-drill in effect-network.env.example). init-host.sh creates both as the effect
+# account's own 0700 directories, and the gate refuses either one with `runtime_untrusted` when it is a link or belongs to another account (the worker may
+# create entries in the state directory, and systemd follows a link in ReadWritePaths=). The leading `-` only tolerates a host that init-host.sh has not
+# reached yet. A drill root anywhere else needs its own ReadWritePaths= line in the host drop-in. The unit cannot see the other state directories or the
+# backup keyring, which the gate's trust rule skips for this scope.
+# The off-site dry run of the preflight checks that the root is writable, so a path this unit cannot write stops the deletion before the commit.
+#
+# Staging: a host that runs /srv/liwan-staging rewrites /srv/liwan in LIWAN_SHARED_RUNTIME_CONFIG, ReadWritePaths= AND InaccessiblePaths= together.
+# Every InaccessiblePaths= entry starts with `-` (a missing path is not an error), so one left on /srv/liwan is ignored without a word and the
+# state directories stay visible: check with `systemctl show liwan-effect-network@.service -p InaccessiblePaths -p ReadWritePaths` (A6.1d).
+#
+# Network: the repository ships `IPAddressDeny=any` and `IPAddressAllow=localhost`, so a fresh install reaches
+# nothing but loopback (the telephony agent's private port, a drill store) and the off-site purge fails closed
+# until the operator allows the bucket. That allowance is a host drop-in, never this file:
+#   /etc/systemd/system/liwan-effect-network@.service.d/egress.conf
+#   [Service]
+#   IPAddressAllow=<the bucket region's Object Storage ranges> <the telephony agent's address> <the DNS resolver's address, unless it is on loopback>
+# (or `IPAddressAllow=any` on this docker-less unit if the operator accepts that). See
+# docs/operations/environment-bringup.md (A6.1c).
+#
+# Files, both optional and read in this order (root-owned, mode 0600, plain KEY=value lines; read by systemd before
+# dropping to liwan-effect; init-host.sh creates neither):
+# - /etc/liwan/effect.env: LIWAN_TENANT_DELETION_ENABLED=true, the same flag the docker instance reads; absent, a
+#   real purge is refused with deletion_disabled and a dry run still works.
+# - /etc/liwan/effect-network.env: the secrets of the two purges, listed in effect-network.env.example.
+[Unit]
+Description=Liwan tenant lifecycle network effect (one connection, no docker)
+Documentation=file:///opt/liwan/current/docs/operations/environment-bringup.md
+
+[Service]
+User=liwan-effect
+Group=liwan-worker
+UMask=0077
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+WorkingDirectory=/opt/liwan/current
+ExecStart=/usr/bin/python3 -E -s -B -m tools.shared_saas_lifecycle.effect_gate --scope network
+Environment=PATH=/usr/bin:/bin
+Environment=HOME=/nonexistent
+Environment=LIWAN_SHARED_RUNTIME_CONFIG=/srv/liwan/control/config/shared-runtime.json
+EnvironmentFile=-/etc/liwan/effect.env
+EnvironmentFile=-/etc/liwan/effect-network.env
+KillMode=control-group
+# Above the gate's KILL_GRACE (60 s), so the unit is not killed mid-cleanup.
+TimeoutStopSec=90
+# The off-site purge may run for an hour plus its settle wait.
+RuntimeMaxSec=7500
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+MemoryDenyWriteExecute=true
+ReadWritePaths=/srv/liwan/control/state/tenant-telephony -/srv/liwan/control/state/offsite-drill
+InaccessiblePaths=-/run/docker.sock -/run/containerd -/etc/liwan/backup-keys -/srv/liwan/control/state/reservations -/srv/liwan/control/state/credentials -/srv/liwan/control/state/classifications -/srv/liwan/control/state/restore-effects -/srv/liwan/control/state/reconfigure -/srv/liwan/control/state/runtime-gate-history -/srv/liwan/control/state/tenant-storage -/srv/liwan/control/state/backups -/srv/liwan/control/state/restore-registry -/srv/liwan/control/state/backup-locks
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost

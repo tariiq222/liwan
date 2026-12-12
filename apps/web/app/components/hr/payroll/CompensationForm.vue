@@ -30,6 +30,10 @@ const iban = ref('')
 const gosiNumber = ref('')
 const gosiRegistrationDate = ref<string | null>(null)
 const relationshipType = ref<HrPayrollRelationship>('employee')
+// GOSI and end of service apply by default to an employee only; the switch below is the fact payroll reads.
+const benefitsDefault = (relationship: HrPayrollRelationship) => relationship === 'employee'
+const statutoryBenefits = ref(true)
+const switchReset = ref(false)
 const relationshipItems = usePayrollRelationshipItems()
 const bankSearch = ref('')
 // The server filters the catalog by the typed text, so the picker never holds only a first page.
@@ -47,7 +51,7 @@ const formError = ref<unknown>(null)
 
 const amountText = (value: number | undefined) => value === undefined ? '' : String(value)
 // A field may hold text or a number (a numeric input emits numbers), so the parse accepts both.
-const state = () => JSON.stringify([basicWage.value, housingAllowance.value, transportAllowance.value, otherAllowance.value, iban.value, bankId.value, gosiNumber.value, gosiRegistrationDate.value, relationshipType.value])
+const state = () => JSON.stringify([basicWage.value, housingAllowance.value, transportAllowance.value, otherAllowance.value, iban.value, bankId.value, gosiNumber.value, gosiRegistrationDate.value, relationshipType.value, statutoryBenefits.value])
 const dirty = computed(() => savedState.value !== state())
 
 function seed(record: HrCompensation | null) {
@@ -60,7 +64,16 @@ function seed(record: HrCompensation | null) {
   gosiNumber.value = record?.gosi_number ?? ''
   gosiRegistrationDate.value = record?.gosi_registration_date ?? null
   relationshipType.value = record?.relationship_type ?? 'employee'
+  statutoryBenefits.value = record?.statutory_benefits_apply ?? benefitsDefault(relationshipType.value)
+  switchReset.value = false
   savedState.value = state()
+}
+// A new type brings its own default for the switch; the customer may still override it.
+function changeRelationship(relationship: HrPayrollRelationship) {
+  if (relationship === relationshipType.value) return
+  relationshipType.value = relationship
+  statutoryBenefits.value = benefitsDefault(relationship)
+  switchReset.value = true
 }
 // A background refetch must not discard unsaved edits: re-seed only a clean form or another employee.
 seed(props.compensation)
@@ -83,6 +96,7 @@ const body = computed(() => ({
   gosi_number: gosiNumber.value.trim() || null,
   gosi_registration_date: gosiRegistrationDate.value,
   relationship_type: relationshipType.value,
+  statutory_benefits_apply: statutoryBenefits.value,
 }))
 const parsed = computed(() => HrCompensationWriteSchema.safeParse(body.value))
 function invalid(key: keyof typeof body.value) {
@@ -100,6 +114,7 @@ const summaryErrors = computed<ErrorSummaryItem[]>(() => {
   if (!attempted.value) return []
   const fields: Array<[keyof typeof body.value, string]> = [
     ['relationship_type', t('errors.generic')],
+    ['statutory_benefits_apply', t('errors.generic')],
     ['basic_wage', t('hrPayroll.compensation.basicWageInvalid')],
     ['housing_allowance', t('hrPayroll.compensation.amountInvalid')],
     ['transport_allowance', t('hrPayroll.compensation.amountInvalid')],
@@ -138,6 +153,7 @@ async function submit() {
     const record = await save(parsed.value.data)
     savedState.value = state()
     attempted.value = false
+    switchReset.value = false
     emit('saved', record)
     toast.add({ title: t('hrPayroll.compensation.saved'), color: 'success' })
   } catch (error) {
@@ -149,16 +165,20 @@ async function submit() {
 
 <template>
   <SharedUnsavedChanges :dirty="dirty" />
-  <UForm :state="{ relationshipType, basicWage, housingAllowance, transportAllowance, otherAllowance, iban, bankId, gosiNumber, gosiRegistrationDate }" class="liwan-form" method="post" novalidate data-testid="hr-compensation-form" @submit="submit">
+  <UForm :state="{ relationshipType, statutoryBenefits, basicWage, housingAllowance, transportAllowance, otherAllowance, iban, bankId, gosiNumber, gosiRegistrationDate }" class="liwan-form" method="post" novalidate data-testid="hr-compensation-form" @submit="submit">
     <UAlert v-if="showAlert" role="alert" color="error" variant="subtle" :title="t('hrPayroll.compensation.saveError')" :description="errorMessage" />
     <SharedErrorSummary v-if="summaryErrors.length > 1" :title="t('hr.form.errorSummary')" :errors="summaryErrors" />
     <SharedFormSection panel :title="t('hrPayroll.compensation.relationshipSection')" :description="t('hrPayroll.compensation.relationshipHint')">
       <div class="liwan-auto-grid">
         <UFormField :label="t('hrPayroll.compensation.relationship')" name="hr-compensation-relationship" data-field="relationship_type" required :error="fieldError('relationship_type', t('errors.generic'))">
-          <USelect id="hr-compensation-relationship" v-model="relationshipType" class="w-full" :items="relationshipItems" :disabled="!hydrated || isPending" data-testid="hr-compensation-relationship" />
+          <USelect id="hr-compensation-relationship" :model-value="relationshipType" class="w-full" :items="relationshipItems" :disabled="!hydrated || isPending" data-testid="hr-compensation-relationship" @update:model-value="changeRelationship" />
         </UFormField>
       </div>
-      <HrPayrollRelationshipWarning :relationship="relationshipType" />
+      <SharedSettingRow :label="t('hrPayroll.compensation.statutoryBenefits')" :description="t('hrPayroll.compensation.statutoryBenefitsHint')">
+        <USwitch v-model="statutoryBenefits" :aria-label="t('hrPayroll.compensation.statutoryBenefits')" :disabled="!hydrated || isPending" data-testid="hr-compensation-statutory-benefits" />
+      </SharedSettingRow>
+      <p v-if="switchReset" class="text-[0.8125rem] leading-5 text-muted" role="status" data-testid="hr-compensation-statutory-reset">{{ t('hrPayroll.compensation.statutoryBenefitsReset') }}</p>
+      <HrPayrollRelationshipWarning :relationship="relationshipType" :statutory-benefits="statutoryBenefits" />
     </SharedFormSection>
     <SharedFormSection panel :title="t('hrPayroll.compensation.wageSection')" :description="t('hrPayroll.compensation.wageHint')">
       <div class="liwan-auto-grid">

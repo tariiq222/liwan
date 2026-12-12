@@ -342,7 +342,7 @@ class IvrLifecycleTest(unittest.TestCase):
             row = body.snapshot(tenant, 1)
             store.upsert_ivr(row)
             media.stage(row, prompts=body.prompts)
-        response = client.delete("/internal/tenants/acme", headers={ADMIN_TOKEN_HEADER: ADMIN_TOKEN})
+        response = client.delete("/internal/tenants/acme?database=liwan_acme", headers={ADMIN_TOKEN_HEADER: ADMIN_TOKEN})
         self.assertEqual(response.status_code, 200)
         self.assertFalse((settings.ivr_media_dir / "acme").exists())
         self.assertTrue((settings.ivr_media_dir / "beta").is_dir())

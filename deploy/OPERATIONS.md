@@ -564,14 +564,20 @@ whatever its store, is refused at once with `another backup of database
 code 2. Runs for different databases do not wait on each other. The lock is
 released if the process dies.
 
-The lock file lives in `liwan-backup-locks/` under the system temporary
-directory, created `0700`; the directory is refused unless the current user owns
-it, and the lock file itself is created `0644` and opened read-only because
-`flock` needs no write access. Two callers on one host share that path; a
-service with a private `/tmp` (systemd `PrivateTmp`) sees its own, so run every
-capture for a host from the same service or turn that option off. NFS is not
-supported for the lock directory, since an exclusive `flock` on NFS needs a file
-opened for writing.
+The lock file lives in `/run/liwan-backup-locks/` (`LIWAN_BACKUP_LOCK_DIR`
+overrides it for a caller that is not root, and an unset, unusable default is
+refused naming that variable; there is no fallback to `/tmp`). The directory is
+created `0700` when absent and refused unless the current user owns it and no
+group or other can write to it; the lock file itself is created `0644` and
+opened read-only because `flock` needs no write access. The directory sits
+outside `/tmp`, so a service with `PrivateTmp` and a release see the same
+files: `liwan-tenant-backup.service` provides it with `RuntimeDirectory`
+(`RuntimeDirectoryPreserve=yes`, so it survives the oneshot). A release holds
+`<db_name>.hold` exclusively from the start of its own captures until it commits or rolls back,
+and a capture takes the same file shared first: a capture that meets a release
+exits `75` (held), writes nothing and is not an alert. NFS is not supported for
+the lock directory, since an exclusive `flock` on NFS needs a file opened for
+writing.
 
 ### Verifying the copy
 
@@ -703,7 +709,7 @@ LIWAN_BACKUP_S3_REGION     # the Object Storage region
 LIWAN_BACKUP_S3_BUCKET     # the backup bucket
 LIWAN_BACKUP_S3_ACCESS_KEY # capture key (Customer Secret Key): put, get and list; it cannot delete
 LIWAN_BACKUP_S3_SECRET_KEY # capture key secret
-LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY # prune key: the only key that may delete; read by prune and purge alone
+LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY # prune key: the only key that may delete; read by prune and by the off-site purge (the network effect gate, /etc/liwan/effect-network.env) alone
 LIWAN_BACKUP_S3_PRUNE_SECRET_KEY # prune key secret; no fallback between the two key sets
 LIWAN_BACKUP_KEYRING_DIR # mode 0700; one file per key id ([a-z0-9_-]{1,32}), each mode 0600 or 0400 with one strong line (for example 32 random bytes as hex)
 LIWAN_BACKUP_KEY_ID # the id of the key new captures use
@@ -722,6 +728,18 @@ failure does not stop the others, and the run exits 1. The stated target is **on
 point-in-time recovery. Retention stays 7 days hourly and 30 days daily. Configuration is `/etc/liwan/tenant-backup.env`, made from
 `deploy/control-plane/tenant-backup.env.example`; install is step A6.4 of `docs/operations/environment-bringup.md`. A daily artifact is missed
 if the 02:15 run itself fails; the newest of each kind is never pruned.
+
+The run captures the tenant with the oldest newest-artifact first (a tenant with none, or whose age cannot be read, first of all), so a tenant a
+run missed or a release held leads the next one; a tenant whose last run failed goes after the others, so a slow failure cannot starve them. It
+stops starting captures (and age reads) 2400 s into the run (`NEW_CAPTURE_DEADLINE_SECONDS`, 900 s under the unit's `TimeoutStartSec=3300`,
+which `schedule.UNIT_TIMEOUT_SECONDS` mirrors and a test pins). For every tenant it did not reach it raises `backup_stale` when the tenant's
+newest artifact is past the RPO, and `backup_failed` otherwise (a tenant with no backup or an unreadable age included), and exits 1. If a
+capture runs past the unit timeout, systemd's SIGTERM makes the run raise the same alerts for the tenant in flight and the rest
+(`TimeoutStopSec=300` leaves it the time). Once that signal came no capture starts, even if a failing upload turned it into an ordinary error. In the 02:00 UTC run, a tenant whose daily was not captured (the ceiling came between its hourly and its daily, the tenant was not reached, or the run was stopped) keeps the daily owed, so the next run takes it; a tenant cut between its two captures is still recorded, pruned and checked. Each run writes the tenant's duration, `database_bytes` (the encrypted database written by that
+run) and `object_bytes` (the total size of all the tenant's objects at the last capture, not what the run copied) to
+`<work-root>/tenant-runs/<tenant>.json` (the latest run only; records of tenants no longer in the registry are removed);
+`python3 -B -m deploy.backup status --record <drill record> --work-root <work root>` lists them under `tenant_runs`, so a growing capture time
+shows before the ceiling is hit.
 
 Run capture from this checkout with the repository's Node version on PATH. The CLI
 uses the tenant's published registry binding to derive the database and filestore.
@@ -763,6 +781,85 @@ python3 -B -m deploy.backup drill --tenant <tenant-id> \
   --scratch-root /path/to/private/drill --target-db liwan_restore_scratch \
   --pg-host <scratch-host> --pg-user <scratch-role>
 ```
+
+## Restore under the original name (`restore-original`)
+
+`python3 -B -m deploy.backup restore-original` rebuilds one tenant on a host that lost its database and filestore: it
+restores the tenant's newest retention artifact under the database name and filestore that the published registry binding
+names, into the live `db` service, with the same recipe as the console restore (`deploy/backup/tenant_restore.py`). It is
+**not yet drilled on a host**: the tests fake compose and PostgreSQL, so run it first on staging and record the time it
+takes before relying on it for an incident.
+
+```sh
+python3 -B -m deploy.backup restore-original --tenant <tenant-id> \
+  --runtime-config <config dir>/shared-runtime.json --record /absolute/new/path/restore-<tenant-id>.json \
+  --reason "<why, one line>" [--captured-at <YYYY-MM-DDTHHMMSSZ>] [--store-root <dir>]
+```
+
+Run it as root, with `LIWAN_TENANT_REGISTRY_PATH`, `LIWAN_BACKUP_KEYRING_DIR`, `LIWAN_BACKUP_KEY_ID` and the
+`LIWAN_BACKUP_S3_*` variables set as for `fetch`. There is no flag for another database, another artifact kind or the
+control plane; `--captured-at` picks an older retention artifact and a `candidate` copy is refused. Only the `db`
+service of the stack should be running: the command starts nothing, and how the stack is started before and after it
+belongs to the host rebuild runbook. The state directory holds the decrypted artifact while the command runs, so it needs
+about four times the size of the archive free.
+
+It refuses, with exit 2 and nothing created, written or removed, unless every one of these holds, checked in this order:
+
+1. The tenant has a published, non-retired binding in the registry.
+2. The authenticated manifest names this tenant.
+3. Nothing else holds the database: the exclusive backup hold is taken without waiting. A release or a running capture
+   holding it ends the run with exit 75 and no change.
+4. Odoo is not running at all: no container of the compose `odoo` or `proxy` service, and no `-effect-` container of the
+   project, is in any state but `exited` or `dead` (a running, restarting, paused or created one refuses). Whether the
+   registry enables the tenant does not matter: the shared Odoo takes its databases from `CONNECT` grants, and its cron
+   would act on the half-restored database as soon as the restore grants `CONNECT` to `odoo`.
+5. The database is absent from `pg_database` and `/var/lib/odoo/filestore/<database>` does not exist.
+6. `<state dir>/classifications/<database>.json` is absent, or is byte for byte the classification provisioning writes.
+7. The artifact is fetched and decrypted into a private work directory under the state directory, and then its own
+   `db_name` equals the binding's database and its digests match. A work directory
+   `.restore-original-<database>-*` left by a killed run is removed first when it is a real directory owned by the user
+   running the command with mode 0700, and refused by name otherwise; the work directory of another database is never touched.
+
+The command then reserves the record, creates the database as the admin role, closes it to `PUBLIC`, restores the dump
+as the runtime role `odoo` (so every object belongs to `odoo` and the grants name the roles of this host), restores the AI
+schema, unpacks the files into the filestore with the same member checks as the console restore, and reads the result back:
+every module of the current release installed and none stuck, every referenced attachment present with its size and SHA-1,
+no digest mismatch. Once the artifact is fetched, which can take a long time, it repeats checks 4 and 5 (no `odoo`, `proxy`
+or `-effect-` container that can run, and no database or filestore of that name) immediately before the database is
+created, because the hold keeps out releases and captures only, not a provisioning effect for the same name. It checks
+the `odoo` and `proxy` containers once more before the classification file is written. A refusal at either point removes
+what the run created and ends with exit 3. Only then is the
+classification file written, last. Capture refuses a tenant that has an attachment in a per-tenant bucket
+(`<code>://<key>`), so an artifact holds none; if a restored row names one anyway, the record counts it in
+`bucket_references`, no bucket is read and the restore is not verified.
+
+If a stage or the read-back fails, the command drops the database and removes the files this run created, never anything
+that existed before it, and exits 3 with the failure in the record. The database is dropped only when this run's own create
+stage succeeded. A create that times out, or is ended by a signal, may or may not have run its `CREATE`, and nothing proves
+a database of that name is this run's, so it is never dropped on a guess: `database_unconfirmed` is named in
+`rollback_incomplete`, a line says so on stderr, and the operator looks at the database and drops it if it is the half-made
+one. A create that could not start docker (`command_unavailable`) ran nothing and records nothing about the database. Exit 0 means restored and verified. Exit 4 means restored and verified but the final record could not be written:
+the record is the JSON on stdout (`record_written` is false in it) and the file at `--record` still says `started`.
+
+SIGTERM, SIGHUP (a dropped ssh session) and SIGINT end the run through the same clean-up: the running stage container is
+force-removed, what the run created is removed, the decrypted work directory is deleted, the record says
+`failure: {stage: terminated, reason: <signal>}` and the exit is 3; further signals are ignored while it cleans up. SIGKILL
+(or a power loss) leaves everything as it was: the `started` record, the decrypted artifact and files of the customer in
+`<state dir>/.restore-original-<database>-*`, and whatever database and files had been created, with `CONNECT` granted to
+`odoo`. Do not start Odoo (if Odoo is started between the two checks anyway, its cron acts on the restored database, and may
+send queued mail, before the second check rolls the restore back; that cannot be undone); delete the work directory (`rm -rf` that one directory, it holds customer data), drop the
+database and remove `/var/lib/odoo/filestore/<database>` by hand, then run the command again. The next run also removes
+its own database's stale work directory, but never the database or the files.
+
+The record (`--record`, a new file, no secret in it) and the same JSON on stdout hold the tenant, database, artifact key and
+capture time, the operator (`SUDO_USER`, else `LOGNAME`), the reason, the host, start and end times, the elapsed seconds,
+the data-loss window (run start minus capture time), the checks and `restore_verified`. The HTTP readiness probe stays a
+runbook step after the stack is started.
+
+Known gap: the read-back requires every module of the release the host runs now (`tools/catalog_check.py
+--release-modules`). An artifact captured before a release that added a `liwan_` module is therefore restored, found
+short of that module, removed again and reported with exit 3, so the host must run the release that took the artifact.
+Restoring onto a newer release needs a step that upgrades the restored database first; this command has none yet.
 
 ## Alerts (owner decisions 2026-11-06)
 

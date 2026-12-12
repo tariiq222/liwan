@@ -1,4 +1,4 @@
-"""The 19 private routes Odoo calls on the FreeSWITCH cell agent, authenticated with per-tenant reverse HMAC-SHA256.
+"""The 22 private routes Odoo calls on the FreeSWITCH cell agent, authenticated with per-tenant reverse HMAC-SHA256.
 
 Every request verifies ``X-Liwan-Telephony-Timestamp``, ``X-Liwan-Telephony-Signature`` and
 ``X-Liwan-Telephony-Database`` over ``<timestamp>\\n<METHOD>\\n<path>\\n<raw_body>`` by resolving
@@ -29,6 +29,7 @@ from pbx_agent.esl import EslError
 from pbx_agent.hours import BusinessHoursRequest
 from pbx_agent.ivr import MAX_IVR_BODY_BYTES, IvrPrompt, IvrPromptRef, IvrRequest, IvrRevisionConflict, IvrTenantPurged, PromptMedia
 from pbx_agent.object_storage import ObjectStorageError, RecordingObjectStore, S3RecordingStore
+from pbx_agent.queue_status import MAX_QUEUES, QueueStatus
 from pbx_agent.recordings import (
     delete_tenant_recording,
     recording_available,
@@ -220,7 +221,7 @@ class QueueSyncRequest(BaseModel):
     company_id: StrictInt | None = Field(default=None, gt=0)
     name: str = Field(min_length=1, max_length=80)
     number: str = Field(pattern=r"^[0-9]{2,10}$")
-    strategy: Literal["ring_all", "longest_idle", "round_robin", "sequential"]
+    strategy: Literal["ring_all", "longest_idle", "round_robin", "sequential", "random", "fewest_calls"]
     max_wait_seconds: StrictInt = Field(ge=10, le=7200)
     no_answer_retries: StrictInt = Field(ge=0, le=20)
     max_waiting_callers: StrictInt = Field(ge=0, le=500)
@@ -248,6 +249,19 @@ class QueueSyncRequest(BaseModel):
             raise ValueError("disabled callback has no prompt")
         if len({member.extension for member in self.members}) != len(self.members):
             raise ValueError("an extension is listed twice")
+        return self
+
+
+class QueueStatusRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    database: str = Field(min_length=1, max_length=64)
+    queue_ids: list[StrictInt] = Field(max_length=MAX_QUEUES)
+
+    @model_validator(mode="after")
+    def _ids_are_unique(self) -> QueueStatusRequest:
+        if any(value <= 0 for value in self.queue_ids) or len(set(self.queue_ids)) != len(self.queue_ids):
+            raise ValueError("queue IDs must be positive and unique")
         return self
 
 
@@ -507,11 +521,13 @@ def register_odoo_routes(
     live_call: Callable[[str, str], bool],
     esl: EslClient,
     callcenter: CallCenter,
+    queue_status: QueueStatus | None = None,
     object_store: RecordingObjectStore | None = None,
     queue: EventQueue | None = None,
     clock: Callable[[], float] = time.time,
 ) -> None:
-    """Mount all 19 private Odoo -> pbx-agent routes on ``app``."""
+    """Mount all 22 private Odoo -> pbx-agent routes on ``app``."""
+    statuses = queue_status or QueueStatus(store, esl, clock=clock)
     rec_store = object_store if object_store is not None else S3RecordingStore(clock=clock)
     line_locks = _LineLocks()
 
@@ -853,6 +869,17 @@ def register_odoo_routes(
         if state == "unknown":
             return {"state": "unregistered", "detail": "Gateway state is unknown."}
         return {"state": "failed", "detail": "Line gateway was not found on FreeSWITCH."}
+
+    @app.post("/queues/status")
+    async def read_queue_status(request: Request) -> dict:
+        raw_body, tenant = await _verify_reverse(request, settings, now=clock(), queue=queue)
+        body = _parse_body(raw_body, QueueStatusRequest, tenant)
+        try:
+            return await run_in_threadpool(statuses.read, tenant, body.queue_ids)
+        except ValueError as error:
+            raise HTTPException(status_code=403) from error
+        except CellStoreError as error:
+            raise HTTPException(status_code=502) from error
 
     # Registered before ``/queues/{queue_id}`` so ``config`` is never read as a queue id.
     @app.put("/queues/config")

@@ -53,6 +53,20 @@ class ControlBackupUnits(unittest.TestCase):
                 self.assertEqual(service[key], 'true', f'{name} {key}')
             self.assertEqual(service['ProtectSystem'], 'strict', name)
 
+    def test_capture_service_provides_the_release_lock_directory(self):
+        # backup/lock.py DEFAULT_LOCK_DIR is /run/liwan-backup-locks; ProtectSystem=strict makes /run read-only unless the unit creates it,
+        # and without Preserve systemd removes it when the oneshot stops, which hides the release hold from the next capture.
+        service = unit('liwan-control-backup@.service')['Service']
+        self.assertEqual(service['RuntimeDirectory'], 'liwan-backup-locks')
+        self.assertEqual(service['RuntimeDirectoryMode'], '0700')
+        self.assertEqual(service['RuntimeDirectoryPreserve'], 'yes')
+        source = (ROOT / 'deploy/backup/lock.py').read_text(encoding='utf-8')
+        self.assertIn(f"LOCK_DIR_NAME = '{service['RuntimeDirectory']}'", source)
+        self.assertIn("DEFAULT_LOCK_DIR = Path('/run') / LOCK_DIR_NAME", source)
+        tenant = unit('liwan-tenant-backup.service')['Service']
+        for key in ('RuntimeDirectory', 'RuntimeDirectoryMode', 'RuntimeDirectoryPreserve'):
+            self.assertEqual(service[key], tenant[key], key)
+
     def test_timers_install_into_timers_target(self):
         for name in ('liwan-control-backup.timer', 'liwan-control-backup-daily.timer', 'liwan-control-backup-check.timer'):
             self.assertEqual(unit(name)['Install']['WantedBy'], 'timers.target', name)

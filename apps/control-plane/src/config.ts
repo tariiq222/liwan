@@ -28,13 +28,21 @@ export type Config = {
   python: string
   /** The unix socket of the effect gate (`LIWAN_EFFECT_SOCKET`); unset runs the gate as a child process (local stack, tests). */
   effectSocket?: string
+  /** The unix socket of the network instance of the gate (`LIWAN_EFFECT_NETWORK_SOCKET`): the off-site and telephony purges go there and never to `effectSocket`. */
+  effectNetworkSocket?: string
   invokeAdapter?: (invocation: import('./worker.js').OperatorInvocation) => Promise<{ code: number; receipt: Record<string, unknown> }>
 }
+
+const NETWORK_EFFECT_SECRET = /^(?:LIWAN_BACKUP_S3_PRUNE_|LIWAN_TELEPHONY_(?:ADMIN_TOKEN|AGENT_URL)$)/
 
 export function getConfig(): Config & { paymentTokenKeyring: Keyring; databaseUrl: string; host: string; port: number; tls?: { key: Buffer; cert: Buffer } } {
   const required = (name: string) => { const value = process.env[name]; if (!value) throw new Error(`${name} is required`); return value }
   // The owner's URL belongs to control-migrate alone; a service that sees it could migrate or reshape the schema.
   if (process.env.CONTROL_MIGRATION_DATABASE_URL) throw new Error('CONTROL_MIGRATION_DATABASE_URL belongs to control-migrate and must not be set for a service')
+  // The secrets of the off-site and telephony purges belong to the network effect gate (/etc/liwan/effect-network.env). A service that holds one
+  // could run what the gate exists to keep out of its reach, so a host that still has them in an old env file stops here, by name, never by value.
+  const heldNetworkSecret = Object.keys(process.env).find(name => NETWORK_EFFECT_SECRET.test(name) && process.env[name])
+  if (heldNetworkSecret) throw new Error(`${heldNetworkSecret} belongs to the network effect gate and must not be set for a service`)
   const installationId = required('CONTROL_INSTALLATION_ID')
   const key = required('CONTROL_SERVICE_KEY')
   if (Buffer.byteLength(key) < 32) throw new Error('CONTROL_SERVICE_KEY must contain at least 32 bytes')
@@ -52,16 +60,17 @@ export function getConfig(): Config & { paymentTokenKeyring: Keyring; databaseUr
   const tenantRegistryPath = process.env.LIWAN_TENANT_REGISTRY_PATH
   const aiPlatformProviderPath = process.env.LIWAN_AI_PLATFORM_PROVIDER_PATH
   const effectSocket = process.env.LIWAN_EFFECT_SOCKET
+  const effectNetworkSocket = process.env.LIWAN_EFFECT_NETWORK_SOCKET
   const stateDir = required('LIWAN_CLI_STATE_DIR')
   const repositoryRoot = required('LIWAN_REPOSITORY_ROOT')
-  for (const path of [inventoryPath, managedInventoryPath, tenantRegistryPath, aiPlatformProviderPath, sharedRuntimeConfigPath, effectSocket, stateDir, repositoryRoot]) if (path && !isAbsolute(path)) throw new Error('operator paths must be absolute')
+  for (const path of [inventoryPath, managedInventoryPath, tenantRegistryPath, aiPlatformProviderPath, sharedRuntimeConfigPath, effectSocket, effectNetworkSocket, stateDir, repositoryRoot]) if (path && !isAbsolute(path)) throw new Error('operator paths must be absolute')
   const host = process.env.CONTROL_HOST ?? '127.0.0.1'
   const port = Number(process.env.CONTROL_PORT ?? '4179')
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('invalid CONTROL_PORT')
   const tlsKey = process.env.CONTROL_TLS_KEY
   const tlsCert = process.env.CONTROL_TLS_CERT
   if (!isLoopbackHost(host) && (!tlsKey || !tlsCert)) throw new Error('HTTPS is required outside loopback')
-  return { installationId, key, paymentTokenKeyring: tokenRing, ...(contactNotifyEmail ? { contactNotifyEmail } : {}), customerCommercialIssuer, customerCommercialServiceKey, ...(sharedRuntimeConfigPath ? { sharedRuntimeConfigPath } : {}), ...(process.env.LIWAN_TENANT_STORAGE_ENABLED === 'true' ? { tenantStorageEnabled: true as const } : {}), ...(internalEffect ? { internalEffect } : {}), ...(admin ? { admin } : {}), inventoryPath, managedInventoryPath, ...(tenantRegistryPath ? { tenantRegistryPath } : {}), ...(aiPlatformProviderPath ? { aiPlatformProviderPath } : {}), ...(effectSocket ? { effectSocket } : {}), stateDir, repositoryRoot, python: process.env.LIWAN_CLI_PYTHON ?? 'python3', databaseUrl: required('CONTROL_DATABASE_URL'), host, port,
+  return { installationId, key, paymentTokenKeyring: tokenRing, ...(contactNotifyEmail ? { contactNotifyEmail } : {}), customerCommercialIssuer, customerCommercialServiceKey, ...(sharedRuntimeConfigPath ? { sharedRuntimeConfigPath } : {}), ...(process.env.LIWAN_TENANT_STORAGE_ENABLED === 'true' ? { tenantStorageEnabled: true as const } : {}), ...(internalEffect ? { internalEffect } : {}), ...(admin ? { admin } : {}), inventoryPath, managedInventoryPath, ...(tenantRegistryPath ? { tenantRegistryPath } : {}), ...(aiPlatformProviderPath ? { aiPlatformProviderPath } : {}), ...(effectSocket ? { effectSocket } : {}), ...(effectNetworkSocket ? { effectNetworkSocket } : {}), stateDir, repositoryRoot, python: process.env.LIWAN_CLI_PYTHON ?? 'python3', databaseUrl: required('CONTROL_DATABASE_URL'), host, port,
     tls: tlsKey && tlsCert ? { key: readFileSync(tlsKey), cert: readFileSync(tlsCert) } : undefined }
 }
 

@@ -40,6 +40,7 @@ async function confirmSettlement(page: Page, employeeId: number) {
     data: {
       basic_wage: 9000, housing_allowance: 2250, transport_allowance: 450, other_allowance: 0,
       iban: null, bank_id: null, gosi_number: null, gosi_registration_date: null, relationship_type: 'employee',
+      statutory_benefits_apply: true,
     },
   })
   expect(compensation.status(), await compensation.text()).toBe(200)

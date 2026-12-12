@@ -11,9 +11,8 @@ from contextlib import closing, contextmanager
 import inspect
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -29,18 +28,16 @@ from deploy.backup.errors import BackupError
 from deploy.backup.keyring import keyring_from_environment
 from deploy.backup.manifest import KIND_CANDIDATE, BackupManifest
 from deploy.backup.snapshot import CaptureSource
+from deploy.backup import tenant_restore
+from deploy.backup.tenant_restore import MAX_ARCHIVE, MAX_MEMBERS, pack_objects, validate_archive
 from tools.shared_saas_lifecycle.odoo_effect import (
     Runner, EffectError, no_symlink, reserve, permit, emit, validate_database,
     require_new_target, verified_observation, MAX_OUTPUT, classify_error, gate_owner,
-    install_termination_handler, STREAM_REFUSALS, TENANT_DB_ROLE, AI_TENANT_SCHEMA, GATE_NAME,
+    install_termination_handler, STREAM_REFUSALS, GATE_NAME,
 )
-from deploy.release.tenant_postgres import POSTGRES_ADMIN_ROLE, identifier, tenant_bootstrap_sql, tenant_create_database_sql, tenant_isolation_sql
-AI_ROLE = 'liwan_ai'
-MAX_ARCHIVE = 2 * 1024 * 1024 * 1024
-MAX_MEMBERS = 100000
+from deploy.release.tenant_postgres import POSTGRES_ADMIN_ROLE
 MAX_MANIFEST = 64 * 1024  # the package manifest is a few hundred bytes of digests and sizes
 MAX_INVENTORY = 16 * 1024 * 1024  # the restored target's inventory, kept whole in the completion record
-RESTORE_HOST = '-h restore-db'
 # One console backup under `<stateDir>/backups/<backupId>/`: the reservation, a filesystem store of its own
 # holding the one encrypted `candidate` artifact, and the private plaintext directory of a running attempt.
 RESERVATION_NAME = 'reservation.json'
@@ -49,7 +46,8 @@ PLAINTEXT_DIRECTORY = '.plaintext-'
 FILESTORE_ARCHIVE = 'filestore.tar'
 # How a filestore names an attachment's file: `<first two hex of the SHA-1>/<SHA-1>`.
 FILESTORE_KEY = re.compile(r'[a-f0-9]{2}/[a-f0-9]{40}')
-DB_SERVICE = 'db'
+DB_SERVICE = tenant_restore.DB_SERVICE
+RESTORE_SERVICE = tenant_restore.RESTORE_DB_SERVICE
 # The PostgreSQL client a `db` container runs for the capture: the password reaches libpq through the
 # service environment only, and the argv is the package's own.
 DB_CLIENT_SCRIPT = 'set -eu; export PGPASSWORD="$POSTGRES_PASSWORD"; exec "$@"'
@@ -82,68 +80,6 @@ with tarfile.open(fileobj=sys.stdout.buffer,mode='w|') as out:
 
 
 
-def create_database_script(database):
-    """Stage `restore-create`: the admin creates the empty target, in database postgres only.
-
-    A separate stage so that restore() drops the name only after THIS operation created it: a failed CREATE
-    (the name already exists, made by someone else) must never lead to a drop of that other database.
-    """
-    create = shlex.quote(tenant_create_database_sql(database))
-    return ('set -eu\nexport PGPASSWORD="$POSTGRES_PASSWORD"\n'
-            'exec psql ' + RESTORE_HOST + ' -U ' + POSTGRES_ADMIN_ROLE + ' -v ON_ERROR_STOP=1 -q -d postgres -c ' + create)
-
-
-def restore_database_script(database):
-    """Stage `restore-db`: the admin prepares the created target, then the runtime role restores schema `public`.
-
-    No tenant-controlled code runs in a superuser session. The admin only closes the database to
-    PUBLIC, runs the fixed bootstrap (extension, CREATE on public) and the fixed AI schema skeleton, all catalog
-    statements pinned to pg_catalog. The archive is then restored while logged in as the runtime role, which
-    cannot get back to a superuser. `-n public` leaves out entries without a schema (extensions and their comments,
-    schema entries and their ACLs) because the skeleton owns them; `--no-owner` gives every object to the login role.
-    Nothing is atomic across the stages: restore() drops the fresh target when one fails after its creation.
-    """
-    isolation = shlex.quote(tenant_isolation_sql(database, TENANT_DB_ROLE))
-    bootstrap = shlex.quote(tenant_bootstrap_sql(TENANT_DB_ROLE))
-    admin = 'psql ' + RESTORE_HOST + ' -U ' + POSTGRES_ADMIN_ROLE + ' -v ON_ERROR_STOP=1 -q '
-    schema = AI_TENANT_SCHEMA.read_text()
-    delimiter = 'LIWAN_TENANT_SCHEMA'
-    if delimiter in schema:
-        raise EffectError('restore_script_invalid')
-    return ('set -eu\nexport PGPASSWORD="$POSTGRES_PASSWORD"\n'
-            + admin + '-d postgres -c ' + isolation + '\n'
-            + admin + '-d "$1" -c ' + bootstrap + '\n'
-            + admin + '-d postgres -v tenant_db="$1" -f - <<\'' + delimiter + "'\n" + schema.rstrip('\n') + '\n' + delimiter + '\n'
-            + 'export PGPASSWORD="$ODOO_DB_PASSWORD"\n'
-            + 'exec pg_restore ' + RESTORE_HOST + ' -U ' + TENANT_DB_ROLE + ' --no-owner -n public --exit-on-error --single-transaction -d "$1"')
-
-
-def restore_ai_script():
-    """Stage `restore-ai`: schema liwan_ai restored while logged in as its owner.
-
-    Without an AI password the stage only skips a cluster that has no `liwan_ai` role at all and an archive that holds
-    no `liwan_ai` object beyond the empty schema; a cluster that has the role but no password to log in with, or an
-    archive that carries AI data the cluster cannot restore, fails with an explicit code instead of silently losing it.
-    """
-    role = shlex.quote("SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = '" + AI_ROLE + "'")
-    return ('set -eu\nif [ -z "${AI_DB_PASSWORD:-}" ]; then\n'
-            '  export PGPASSWORD="$POSTGRES_PASSWORD"\n'
-            '  present=$(psql ' + RESTORE_HOST + ' -U ' + POSTGRES_ADMIN_ROLE + ' -v ON_ERROR_STOP=1 -q -At -d postgres -c ' + role + ')\n'
-            '  if [ -n "$present" ]; then echo ai_password_missing >&2; exit 1; fi\n'
-            '  listing=$(pg_restore -l -n ' + AI_ROLE + ') || { echo ai_archive_unreadable >&2; exit 1; }\n'
-            '  if printf \'%s\\n\' "$listing" | grep -Ev \'^;|^[0-9]+; [0-9]+ [0-9]+ (SCHEMA|ACL|COMMENT) \' | grep -q .; then echo ai_data_without_role >&2; exit 1; fi\n'
-            '  exit 0\nfi\n'
-            'export PGPASSWORD="$AI_DB_PASSWORD"\n'
-            'exec pg_restore ' + RESTORE_HOST + ' -U ' + AI_ROLE + ' --no-owner -n liwan_ai --exit-on-error --single-transaction -d "$1"')
-
-
-def drop_target_script(database):
-    """Stage `restore-drop`: removes the fresh target after a failed restore; the admin runs it in database postgres only."""
-    drop = shlex.quote('DROP DATABASE IF EXISTS ' + identifier(database) + ' WITH (FORCE)')
-    return ('set -eu\nexport PGPASSWORD="$POSTGRES_PASSWORD"\n'
-            'exec psql ' + RESTORE_HOST + ' -U ' + POSTGRES_ADMIN_ROLE + ' -v ON_ERROR_STOP=1 -q -d postgres -c ' + drop)
-
-
 def sha256_file(path):
     no_symlink(Path(path))
     if not Path(path).is_file() or Path(path).stat().st_size > MAX_ARCHIVE:
@@ -158,43 +94,6 @@ def sha256_file(path):
 def require_hash(path, expected):
     if not isinstance(expected, str) or not re.fullmatch('[a-f0-9]{64}', expected) or sha256_file(path) != expected:
         raise EffectError('artifact_hash_mismatch')
-
-
-def safe_members(archive):
-    seen, files, directories, size, result = set(), set(), set(), 0, []
-    for member in archive:
-        name = member.name
-        path = PurePosixPath(name)
-        if (not name or len(name) > 1024 or name.startswith('/') or '\\' in name or '..' in path.parts
-                or str(path) != name.rstrip('/') or path.is_absolute()
-                or name in seen or not (member.isfile() or member.isdir())):
-            raise EffectError('archive_invalid')
-        normalized = str(path)
-        if normalized in seen or member.size < 0:
-            raise EffectError('archive_invalid')
-        parents = [str(parent) for parent in path.parents if str(parent) != '.']
-        if any(parent in files for parent in parents) or (member.isfile() and normalized in directories):
-            raise EffectError('archive_invalid')
-        directories.update(parents)
-        if member.isfile(): files.add(normalized)
-        else: directories.add(normalized)
-        seen.add(normalized)
-        size += member.size
-        if size > MAX_ARCHIVE or len(seen) > MAX_MEMBERS:
-            raise EffectError('archive_limit')
-        result.append(member)
-    return result
-
-
-def validate_archive(path):
-    no_symlink(Path(path))
-    if Path(path).stat().st_size > MAX_ARCHIVE:
-        raise EffectError('archive_limit')
-    try:
-        with tarfile.open(path, 'r:') as archive:
-            return len(safe_members(archive))
-    except (tarfile.TarError, OSError):
-        raise EffectError('archive_invalid') from None
 
 
 MAX_DATABASE_ATTACHMENT = 64 * 1024 * 1024
@@ -347,13 +246,6 @@ def unpack_objects(archive, keys, root):
         raise EffectError('archive_invalid') from None
 
 
-def pack_objects(objects, keys, archive):
-    """The restored objects as the plain tar the restore container unpacks into the target filestore."""
-    with tarfile.open(archive, 'x:') as bundle:
-        for key in sorted(keys):
-            bundle.add(Path(objects).joinpath(*key.split('/')), arcname=key, recursive=False)
-
-
 class BackupRunner(Runner):
     def __init__(self, request):
         super().__init__(request)
@@ -494,22 +386,7 @@ class BackupRunner(Runner):
         # Every referenced file gets SHA1, size and containment checks. DB-backed
         # attachments are independently streamed and hashed by inventory().
         # The rows travel on stdin: one argv string is capped at 128 KiB (MAX_ARG_STRLEN) and the list grows with the tenant.
-        script = '''import hashlib,json,re,sys
-from pathlib import Path
-root=Path('/var/lib/odoo/filestore/') / database
-attachments=json.load(sys.stdin)
-for _,name,checksum,size in attachments:
- if name is None: continue
- if not re.fullmatch(r'[a-f0-9]{2}/[a-f0-9]{40}',name): raise Exception('attachment_path')
- p=root / name
- if p.is_symlink() or p.parent.is_symlink() or p.resolve()!=p or not p.is_file(): raise Exception('attachment_missing')
- value=hashlib.sha1();total=0
- with p.open('rb') as f:
-  while chunk:=f.read(1048576): value.update(chunk);total+=len(chunk)
- if total!=size or value.hexdigest()!=checksum: raise Exception('attachment_bytes')
-print('{}')
-'''
-        self.helper(service, 'check-files', 'database=' + repr(database) + '\n' + script, stdin=json.dumps(inventory['attachments'], separators=(',', ':')))
+        self.helper(service, 'check-files', tenant_restore.check_files_script(database), stdin=json.dumps(inventory['attachments'], separators=(',', ':')))
 
     def verify_odoo_readiness(self, service, database):
         database = validate_database(database)
@@ -716,40 +593,19 @@ print('{}')
         permit('restore-database')
         with self.private_directory() as private:
             dump, objects, keys = self.fetch_plaintext(ref, manifest, private)
-            self.pg_stream('restore-db','restore-create',create_database_script(self.target),self.target)
+            self.pg_stream(RESTORE_SERVICE,'restore-create',tenant_restore.create_database_script(self.target,RESTORE_SERVICE),self.target)
             try:
-                self.pg_stream('restore-db','restore-db',restore_database_script(self.target),self.target,source=dump)
-                self.pg_stream('restore-db','restore-ai',restore_ai_script(),self.target,source=dump)
+                self.pg_stream(RESTORE_SERVICE,'restore-db',tenant_restore.restore_database_script(self.target,RESTORE_SERVICE),self.target,source=dump)
+                self.pg_stream(RESTORE_SERVICE,'restore-ai',tenant_restore.restore_ai_script(RESTORE_SERVICE),self.target,source=dump)
             except BaseException:
                 # The stages are not one transaction: this operation created the target, so a failed phase drops it whole.
-                self.pg_stream('restore-db','restore-drop',drop_target_script(self.target),self.target)
+                self.pg_stream(RESTORE_SERVICE,'restore-drop',tenant_restore.drop_target_script(self.target,RESTORE_SERVICE),self.target)
                 raise
             permit('restore-filestore')
             archive = private / FILESTORE_ARCHIVE
             pack_objects(objects, keys, archive)
             validate_archive(archive)
-            # Validation is repeated INSIDE the destination before writing its first file.
-            unpack='import os,sys,tarfile,tempfile,shutil\nfrom pathlib import Path,PurePosixPath\nclass EffectError(Exception): pass\nMAX_ARCHIVE='+str(MAX_ARCHIVE)+'\nMAX_MEMBERS='+str(MAX_MEMBERS)+'\n'+inspect.getsource(safe_members)+'''
-root=Path('/var/lib/odoo/filestore') / database
-if root.exists() or root.is_symlink() or root.parent.is_symlink(): raise Exception('target_exists')
-with tempfile.TemporaryFile() as source:
- total=0
- while chunk:=sys.stdin.buffer.read(1048576):
-  total+=len(chunk)
-  if total>MAX_ARCHIVE: raise Exception('archive_limit')
-  source.write(chunk)
- source.seek(0)
- with tarfile.open(fileobj=source,mode='r:') as archive:
-  members=safe_members(archive)
-  root.mkdir(parents=True)
-  for member in members:
-   dest=root/member.name
-   if dest.resolve()!=dest: raise Exception('path_invalid')
-   if member.isdir(): dest.mkdir(parents=True,exist_ok=True);continue
-   dest.parent.mkdir(parents=True,exist_ok=True)
-   with dest.open('xb') as output, archive.extractfile(member) as content: shutil.copyfileobj(content,output)
-'''
-            self.stream(self.helper_args('restore-odoo','unpack','database='+repr(self.target)+'\n'+unpack),source=archive)
+            self.stream(self.helper_args('restore-odoo','unpack',tenant_restore.unpack_filestore_script(self.target)),source=archive)
         permit('verify')
         inventory=self.restored_inventory()
         # The restored rows must name exactly the objects the artifact carried: none missing, none unreferenced.

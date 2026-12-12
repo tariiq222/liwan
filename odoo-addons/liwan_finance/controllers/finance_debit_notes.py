@@ -2,7 +2,11 @@
 from odoo import Command, http
 from odoo.http import request
 
-from .finance_credit_notes import find_note_source, guard_note_delivery
+from .finance_credit_notes import (
+    find_note_source,
+    guard_note_delivery,
+    require_note_of_current_environment,
+)
 from .finance_invoices import _lock_context
 from .idempotency import created_response, idempotent
 from .write_support import attempt, require_open_period
@@ -46,6 +50,7 @@ class FinanceDebitNoteController(http.Controller):
         invoice = find_note_source(invoice_id)
         parsed = parse_debit_note(payload)
         _require_debitable(invoice)
+        require_note_of_current_environment(invoice)
 
         def create():
             wizard = request.env['account.debit.note'].create({

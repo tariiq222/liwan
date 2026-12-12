@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { createServer, type Server } from 'node:net'
+import { connect as netConnect, createServer, type Server, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { EFFECT_GATE_MODULE, effectEnv, openEffectChannel, spawnGrouped, type EffectName } from './effect-channel.js'
 
 // A fake gate that speaks the documented protocol: line 1 the effect name, line 2 the request, the effect's lines, then {"exit": n}.
@@ -43,7 +44,7 @@ elif mode == "hang":
 `
 
 let root: string, socketPath: string, server: Server
-const config = (socket?: string) => ({ python: 'python3', repositoryRoot: root, ...(socket ? { effectSocket: socket } : {}) })
+const config = (socket?: string, networkSocket?: string) => ({ python: 'python3', repositoryRoot: root, ...(socket ? { effectSocket: socket } : {}), ...(networkSocket ? { effectNetworkSocket: networkSocket } : {}) })
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'liwan-eff-'))
@@ -91,6 +92,62 @@ describe('effect channel transports', () => {
       const result = await drive(cfg, { mode: 'big' })
       expect(result).toMatchObject({ faulted: true, exit: null })
     }
+  })
+
+  it('sends a network-scope effect to the network socket and never to the main one', async () => {
+    const connected: string[] = []
+    const connect = (path: string): Socket => { connected.push(path); return netConnect(path) }
+    const run = (cfg: ReturnType<typeof config>, scope?: 'network') => new Promise<number | null>(resolve => {
+      const channel = openEffectChannel({ config: cfg, effect: 'tenant_status_effect', ...(scope ? { scope } : {}), request: { mode: 'permit' }, killGraceMs: 200, deps: { connect },
+        onLine: line => { if (JSON.parse(line).permit) channel.send({ proceed: true }) }, onFault: () => {}, onClose: resolve })
+    })
+    // Two different gates behind the two paths: the one that answers proves which path was used.
+    const network = join(root, 'network.sock')
+    const second = createServer(socket => { socket.on('error', () => {}); socket.on('data', () => socket.end(JSON.stringify({ exit: 7 }) + '\n')) })
+    await new Promise<void>(resolve => second.listen(network, resolve))
+    try {
+      expect(await run(config(socketPath, network), 'network')).toBe(7)
+      expect(await run(config(socketPath, network))).toBe(0)
+      expect(connected).toEqual([network, socketPath])
+    } finally { await new Promise(resolve => second.close(resolve)) }
+  })
+
+  it('always gives a spawned gate its scope on the command line: local by default, network for a network-scoped call', async () => {
+    // A spawned child's stdin is a socketpair on Unix, so the gate cannot tell a spawn from systemd activation by its stdin: the scope is explicit.
+    const argsOf: string[][] = []
+    const spawnChild = ((command: string, args: string[], options: object) => { argsOf.push(args); return spawn(command, args, options) }) as typeof spawn
+    const run = (scope?: 'network') => new Promise<number | null>(resolve => {
+      const channel = openEffectChannel({ config: config(), effect: 'tenant_status_effect', ...(scope ? { scope } : {}), request: { mode: 'permit' }, killGraceMs: 200, deps: { spawnChild },
+        onLine: line => { if (JSON.parse(line).permit) channel.send({ proceed: true }) }, onFault: () => {}, onClose: resolve })
+    })
+    expect(await run()).toBe(0); expect(await run('network')).toBe(0)
+    const base = ['-E', '-s', '-B', '-m', EFFECT_GATE_MODULE]
+    expect(argsOf).toEqual([[...base, '--scope', 'local'], [...base, '--scope', 'network']])
+  })
+
+  it('serves a network-scoped dry-run purge from a spawned real gate: the scope is not what refuses it', async () => {
+    const repositoryRoot = fileURLToPath(new URL('../../../../', import.meta.url))
+    const purge = { action: 'purge', tenantId: 'acme', settleSeconds: 0, dryRun: true }
+    vi.stubEnv('LIWAN_SHARED_RUNTIME_CONFIG', '')  // no runtime config: a request that passes the scope stops at `runtime_unconfigured`
+    try {
+      const codes = async (scope?: 'network') => {
+        const lines: { error_code?: string }[] = []
+        await new Promise<void>(resolve => {
+          openEffectChannel({ config: { python: 'python3', repositoryRoot }, effect: 'tenant_offsite_purge_effect', ...(scope ? { scope } : {}), request: purge, killGraceMs: 200,
+            onLine: line => lines.push(JSON.parse(line)), onFault: () => {}, onClose: () => resolve() })
+        })
+        return lines.map(line => line.error_code)
+      }
+      expect(await codes('network')).toEqual(['runtime_unconfigured'])
+      expect(await codes()).toEqual(['effect_scope_refused'])
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it('refuses a network-scope effect when only the main socket is configured and does not fall back to it', () => {
+    const connect = vi.fn()
+    expect(() => openEffectChannel({ config: config(socketPath), effect: 'tenant_status_effect', scope: 'network', request: {}, killGraceMs: 200, deps: { connect: connect as never },
+      onLine: () => {}, onFault: () => {}, onClose: () => {} })).toThrow('effect_network_socket_missing')
+    expect(connect).not.toHaveBeenCalled()
   })
 
   it('hands a spawned gate none of the worker secrets', async () => {

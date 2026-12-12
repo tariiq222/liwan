@@ -136,6 +136,8 @@ class ProductionCompose(unittest.TestCase):
         self.assertIn('SupplementaryGroups=docker', effect)
         self.assertNotIn('SupplementaryGroups', unit)
         self.assertNotIn('Requires=docker.service', unit)
+        # The network instance of the gate runs the same account without the docker group, and no unit besides the docker instance has it.
+        self.assertEqual(['liwan-effect@.service'], sorted(p.name for p in CONTROL.glob('*.service') if 'SupplementaryGroups=docker' in p.read_text(encoding='utf-8').split('[Service]')[1]))
 
     def test_the_ordinary_worker_is_off_unless_asked_for(self):
         self.assertEqual(self.services['control-worker']['profiles'], ['operator-jobs'])
