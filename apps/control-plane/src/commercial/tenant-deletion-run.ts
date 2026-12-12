@@ -60,9 +60,10 @@ export type TenantDeletionDeps = {
   signal?: AbortSignal
   log?: (message: string, error?: unknown) => void
 }
-type Ctx = TenantDeletionDeps & { id: string; customerId: string; fence: number }
+/** `armHandled`: the requests this scheduler pass's arm pass asked the gate about (or found the gate full for); only `advance` sets it. */
+type Ctx = TenantDeletionDeps & { id: string; customerId: string; fence: number; armHandled?: ReadonlySet<string> }
 type Row = Record<string, any> & { id: string; customer_id: string; due_marked_at: Date }
-type Outcome = { evidence?: Record<string, unknown>; keepAlert?: boolean } | { defer: string; alert?: boolean; evidence?: Record<string, unknown> } | { skip: string; evidence?: Record<string, unknown>; keepAlert?: boolean }
+type Outcome = { evidence?: Record<string, unknown>; keepAlert?: boolean } | { defer: string; alert?: boolean; /** The wait is bounded by its own clock, so the 24 hour stuck rule does not apply. */ bounded?: boolean; evidence?: Record<string, unknown> } | { skip: string; evidence?: Record<string, unknown>; keepAlert?: boolean }
 type StepInfo = { attempts: number; failures: number; elapsedHours: number }
 
 class LeaseLost extends Error { constructor() { super('deletion_lease_lost') } }
@@ -167,9 +168,11 @@ async function runStep(ctx: Ctx, name: TenantDeletionStepName, intent: string, b
     ctx.log?.(`tenant deletion step ${name} failed with ${code}`, error)
     await withTx(ctx, async (client, row) => {
       const failures = start.info.failures + 1
+      // The gate refuses an unarmed deletion the same way when it has no seat for it: the code that says why stays.
+      const shown = code === 'deletion_unarmed' && String(row.stuck_code ?? '').endsWith(`:${ARM_LIMIT}`) ? ARM_LIMIT : code
       await client.query(`UPDATE tenant_deletion_steps SET state='failed',failures=$3,error_code=$4,next_attempt_at=now() + make_interval(mins => $5) WHERE request_id=$1 AND step=$2`,
-        [ctx.id, name, failures, code, DELETION_BACKOFF_MINUTES[Math.min(failures, DELETION_BACKOFF_MINUTES.length) - 1]])
-      if (failures >= DELETION_STUCK_FAILURES || start.info.elapsedHours >= DELETION_STUCK_HOURS) await markStuck(client, row, name, code)
+        [ctx.id, name, failures, shown, DELETION_BACKOFF_MINUTES[Math.min(failures, DELETION_BACKOFF_MINUTES.length) - 1]])
+      if (failures >= DELETION_STUCK_FAILURES || start.info.elapsedHours >= DELETION_STUCK_HOURS) await markStuck(client, row, name, shown)
     })
     return 'wait'
   }
@@ -177,7 +180,7 @@ async function runStep(ctx: Ctx, name: TenantDeletionStepName, intent: string, b
     if ('defer' in outcome) {
       await client.query(`UPDATE tenant_deletion_steps SET state='pending',error_code=$3,next_attempt_at=now() + make_interval(mins => $4),evidence=$5::jsonb WHERE request_id=$1 AND step=$2`,
         [ctx.id, name, outcome.defer, DELETION_DEFER_MINUTES, JSON.stringify(outcome.evidence ?? {})])
-      if (outcome.alert || IMMEDIATE_ALERT_CHECKS.includes(outcome.defer) || start.info.elapsedHours >= DELETION_STUCK_HOURS) await markStuck(client, row, name, outcome.defer)
+      if (outcome.alert || IMMEDIATE_ALERT_CHECKS.includes(outcome.defer) || (!outcome.bounded && start.info.elapsedHours >= DELETION_STUCK_HOURS)) await markStuck(client, row, name, outcome.defer)
       return 'wait' as const
     }
     const skipReason = 'skip' in outcome ? outcome.skip : null
@@ -202,11 +205,13 @@ function leaseOwned(ctx: Ctx, states: string[]): AssertOwned {
   }
 }
 
-type Gate = { defer: string; alert: boolean; evidence?: Record<string, unknown> } | { evidence: Record<string, unknown> }
+type Gate = { defer: string; alert: boolean; bounded?: boolean; evidence?: Record<string, unknown> } | { evidence: Record<string, unknown> }
 
 const ARM_LIMIT = 'deletion_arm_limit'
-/** The stuck code a due request carries while the gate has no free seat for it. */
-const ARM_LIMIT_STUCK = `preflight:${ARM_LIMIT}`
+/** Matches the stuck code of any step while the gate has no free seat for the request (`<step>:deletion_arm_limit`). */
+const ARM_LIMIT_STUCK = `%:${ARM_LIMIT}`
+/** How long past its `matureAt` the gate may still answer `maturing` before that is worth an alert (a skewed or stopped gate clock). */
+const ARM_MATURE_MARGIN_SECONDS = 3600
 
 /** The keys the gate's deletion ledger binds this deletion to: the same plan the effects receive, so a ledger entry names exactly what the runner will delete. */
 const armBindingOf = (plan: DeletionPlan): ArmBinding =>
@@ -214,16 +219,21 @@ const armBindingOf = (plan: DeletionPlan): ArmBinding =>
 
 /**
  * Asks the gate whether it would let this deletion's destructive effects run, before anything is stopped or committed (and before the first real `stamp_marker`, which
- * the gate counts as destructive). Not armed, or armed for something else, defers and alerts: the arm pass should have armed it, so someone must look. An entry whose
- * delay has not passed defers quietly and is looked at again; nothing was stopped and no destructive effect was asked for.
+ * the gate counts as destructive). An entry whose delay has not passed defers quietly and is looked at again, for as long as the gate's own `matureAt` (plus a margin) allows:
+ * it is not the 24 hour rule that ends such a wait. No entry is `deletion_arm_limit` when the arm pass found the gate full; for a request this pass's arm pass did not ask about
+ * (it was blocked a moment ago, or over the per-pass cap) it defers quietly, and the next pass arms it. Not armed after the arm pass asked, or armed for something else, alerts.
  */
 async function armDeferral(ctx: Ctx, plan: DeletionPlan): Promise<Extract<Gate, { defer: string }> | null> {
   const status = await ctx.effects.status(armBindingOf(plan))
   if (status.state === 'armed') return null
-  if (status.state === 'maturing') return { defer: 'deletion_arm_maturing', alert: false, evidence: { arm: status } }
+  if (status.state === 'maturing') {
+    const overdue = Date.now() / 1000 > status.matureAt + ARM_MATURE_MARGIN_SECONDS
+    return { defer: 'deletion_arm_maturing', alert: overdue, bounded: !overdue, evidence: { arm: status } }
+  }
   if (status.state === 'unarmed') {
-    const full = (await ctx.pool.query('SELECT 1 FROM tenant_deletion_requests WHERE id=$1 AND stuck_code=$2', [ctx.id, ARM_LIMIT_STUCK])).rowCount
-    return { defer: full ? ARM_LIMIT : 'deletion_unarmed', alert: true, evidence: { arm: status } }
+    const full = (await ctx.pool.query('SELECT 1 FROM tenant_deletion_requests WHERE id=$1 AND stuck_code LIKE $2', [ctx.id, ARM_LIMIT_STUCK])).rowCount
+    if (full) return { defer: ARM_LIMIT, alert: true, evidence: { arm: status } }
+    return { defer: 'deletion_unarmed', alert: ctx.armHandled?.has(ctx.id) === true, evidence: { arm: status } }
   }
   return { defer: 'deletion_binding_mismatch', alert: true, evidence: { arm: status } }
 }
@@ -725,31 +735,30 @@ const ARMS_PER_PASS = 20
  * request once every pre-check of the preflight passes. A request blocked by a payment, a job or an undelivered notice takes none of the gate's few seats (`MAX_ARMED`), so a
  * stalled request never keeps a deletable one from arming. The 72 hour delay then starts when the request is clear, in the scheduler pass that follows its `due` mark for an
  * ordinary deletion, and ends with its hold; one that was blocked starts its delay when the block clears. The gate answers `already_armed` to a request that is armed and keeps its
- * clock; the arm is audited once per entry (`recordArm`). A full gate stops the pass and marks the request stuck as `deletion_arm_limit` until a seat frees; any other refusal is
- * logged and tried again next pass, and the preflight reports the request as `deletion_unarmed`. Never runs while the kill switch is off.
+ * clock; the arm is audited once per entry (`recordArm`). A request the gate has no seat for is marked stuck as `deletion_arm_limit` (a `due` one at the preflight, a `deleting` one at its
+ * next step) until a seat frees, and the pass goes on to the rest, because a request that already holds an entry still answers `already_armed`. Any other refusal is logged and tried
+ * again next pass, and the preflight reports the request as `deletion_unarmed`. Never runs while the kill switch is off. Returns the requests it asked the gate about.
  */
-async function armDeletions(deps: TenantDeletionDeps): Promise<void> {
+async function armDeletions(deps: TenantDeletionDeps): Promise<Set<string>> {
   const rows = (await deps.pool.query(`SELECT * FROM tenant_deletion_requests WHERE state IN ('due','deleting') AND withdrawn_at IS NULL ORDER BY (state='due'),due_marked_at,id`)).rows as Row[]
-  let asked = 0
+  const handled = new Set<string>()
   for (const row of rows) {
-    if (deps.signal?.aborted || asked >= ARMS_PER_PASS) break
+    if (deps.signal?.aborted || handled.size >= ARMS_PER_PASS) break
     try {
       const tenantId: string | null = (await deps.pool.query('SELECT tenant_id FROM customers WHERE id=$1', [row.customer_id])).rows[0]?.tenant_id ?? null
       if (row.state === 'due' && (await deletionPrechecks(deps.pool, row, tenantId)).blocked_by) continue
       const plan = await buildDeletionPlan(deps.pool, row).catch(() => null)
       // No binding yet: the preflight defers with `binding_found`, and the next pass arms it once there is one.
       if (!plan) continue
-      asked++
+      handled.add(row.id)
       const armed = await deps.effects.arm(armBindingOf(plan))
       await recordArm(deps, row, plan, armed)
     } catch (error) {
       try { deps.log?.(`tenant deletion ${row.id} arm failed`, error) } catch { /* never throw */ }
-      if (error instanceof Error && error.message === ARM_LIMIT) {
-        await markArmLimit(deps, row)
-        break
-      }
+      if (error instanceof Error && error.message === ARM_LIMIT) await markArmLimit(deps, row)
     }
   }
+  return handled
 }
 
 /** Writes the `tenant_deletion.armed` event of an entry unless the same entry (request and gate time) already has one, and clears the full-gate stuck mark. A first write that failed after the gate wrote the entry is repaired by the next pass, because the gate then answers `already_armed`. */
@@ -760,18 +769,23 @@ async function recordArm(deps: TenantDeletionDeps, row: Row, plan: DeletionPlan,
       [row.customer_id, row.id, String(armed.armedAt)])).rowCount
     if (!recorded) await audited(client, SYSTEM, 'tenant_deletion.armed', row.customer_id, '', { request_id: row.id, tenant_id: plan.effect.tenantId, database: plan.effect.database,
       armed_at: armed.armedAt, mature_at: armed.matureAt, expires_at: armed.expiresAt })
-    await client.query('UPDATE tenant_deletion_requests SET stuck_at=NULL,stuck_code=NULL WHERE id=$1 AND stuck_code=$2', [row.id, ARM_LIMIT_STUCK])
+    await client.query('UPDATE tenant_deletion_requests SET stuck_at=NULL,stuck_code=NULL WHERE id=$1 AND stuck_code LIKE $2', [row.id, ARM_LIMIT_STUCK])
   })
 }
 
-/** A due request the gate has no seat for is stuck as `deletion_arm_limit`: an operator sees why it waits instead of a `deletion_unarmed` that looks like tampering. */
+/** The step a request is at: the first one of the ledger that is neither done nor skipped. */
+async function nextStep(client: Pick<PoolClient, 'query'>, requestId: string): Promise<TenantDeletionStepName> {
+  const finished = new Set((await client.query("SELECT step FROM tenant_deletion_steps WHERE request_id=$1 AND state IN ('done','skipped')", [requestId])).rows.map(r => r.step as string))
+  return (['preflight', ...BEFORE_COMMIT.map(([name]) => name), ...AFTER_COMMIT.map(([name]) => name)] as TenantDeletionStepName[]).find(name => !finished.has(name)) ?? 'preflight'
+}
+
+/** A request the gate has no seat for is stuck as `<step>:deletion_arm_limit`, the step being the one it is waiting at: an operator sees why it waits instead of a `deletion_unarmed` that looks like tampering. */
 async function markArmLimit(deps: TenantDeletionDeps, row: Row): Promise<void> {
-  if (row.state !== 'due') return
   try {
     await transaction(deps.pool, async client => {
       await lockCustomerDeletion(client, row.customer_id)
-      const locked = (await client.query('SELECT * FROM tenant_deletion_requests WHERE id=$1 AND state=$2 AND withdrawn_at IS NULL FOR UPDATE', [row.id, 'due'])).rows[0]
-      if (locked) await markStuck(client, locked, 'preflight', ARM_LIMIT)
+      const locked = (await client.query(`SELECT * FROM tenant_deletion_requests WHERE id=$1 AND state IN ('due','deleting') AND withdrawn_at IS NULL FOR UPDATE`, [row.id])).rows[0]
+      if (locked) await markStuck(client, locked, locked.state === 'due' ? 'preflight' : await nextStep(client, row.id), ARM_LIMIT)
     })
   } catch (error) { try { deps.log?.(`tenant deletion ${row.id} arm limit mark failed`, error) } catch { /* never throw */ } }
 }
@@ -854,10 +868,10 @@ async function runSteps(ctx: Ctx, steps: typeof BEFORE_COMMIT): Promise<boolean>
 }
 
 /** Carries one request as far as it can go in this pass. Returns quietly when the lease is lost, the request is withdrawn, or a step must wait. */
-async function advance(deps: TenantDeletionDeps, id: string): Promise<void> {
+async function advance(deps: TenantDeletionDeps, id: string, armHandled: ReadonlySet<string>): Promise<void> {
   const claim = await claimLease(deps.pool, id, ['due', 'deleting'])
   if (!claim) return
-  const ctx: Ctx = { ...deps, id, ...claim }
+  const ctx: Ctx = { ...deps, id, ...claim, armHandled }
   try {
     if (!deps.enabled) { await recordDryRun(ctx); return }
     if (await rearmUnserved(ctx)) return
@@ -892,7 +906,7 @@ export async function runTenantDeletions(deps: TenantDeletionDeps, options: { li
   await clearResolvedCardAlerts(deps.pool)
   await reinstateWithdrawn(deps)
   await disarmSettled(deps)
-  if (deps.enabled) await armDeletions(deps)
+  const armHandled = deps.enabled ? await armDeletions(deps) : new Set<string>()
   const ids = (await deps.pool.query(`SELECT id FROM tenant_deletion_requests WHERE ((state='due' AND hold_until <= now()) OR state='deleting'
     OR (state='deleted' AND NOT EXISTS (SELECT 1 FROM tenant_deletion_steps s WHERE s.request_id=tenant_deletion_requests.id AND s.step='anonymise_contacts' AND s.state='done')))
     -- A request waiting out a backoff or a deferral is not looked at again before its time, so a stuck one never takes the places of the others.
@@ -901,15 +915,15 @@ export async function runTenantDeletions(deps: TenantDeletionDeps, options: { li
   let touched = 0
   for (const { id } of ids) {
     if (deps.signal?.aborted) break
-    try { await advanceAny(deps, id); touched++ } catch (error) { try { deps.log?.(`tenant deletion ${id} failed`, error) } catch { /* never throw */ } }
+    try { await advanceAny(deps, id, armHandled); touched++ } catch (error) { try { deps.log?.(`tenant deletion ${id} failed`, error) } catch { /* never throw */ } }
   }
   return touched
 }
 
 /** A `deleted` request only has the anonymisation left. */
-async function advanceAny(deps: TenantDeletionDeps, id: string): Promise<void> {
+async function advanceAny(deps: TenantDeletionDeps, id: string, armHandled: ReadonlySet<string>): Promise<void> {
   const state = (await deps.pool.query('SELECT state FROM tenant_deletion_requests WHERE id=$1', [id])).rows[0]?.state
-  if (state !== 'deleted') return advance(deps, id)
+  if (state !== 'deleted') return advance(deps, id, armHandled)
   const claim = await claimLease(deps.pool, id, ['deleted'])
   if (!claim) return
   const ctx: Ctx = { ...deps, id, ...claim }
