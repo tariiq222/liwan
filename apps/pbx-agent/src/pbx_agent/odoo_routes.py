@@ -8,11 +8,13 @@ Every request verifies ``X-Liwan-Telephony-Timestamp``, ``X-Liwan-Telephony-Sign
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
-import re
 import secrets
+import threading
 import time
+import weakref
 from typing import TYPE_CHECKING, Literal, TypeVar
 
 from fastapi import FastAPI, HTTPException, Request
@@ -20,8 +22,10 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError, model_validator
 
 from pbx_agent.callcenter import agent_name
-from pbx_agent.cell_db import CellStoreError, QueueMemberRow, QueueRow
+from pbx_agent.cell_db import CellStoreError, LineRouteRow, QueueMemberRow, QueueRow
+from pbx_agent.destinations import E164_PATTERN, EXTENSION_NUMBER, TARGET_PATTERNS
 from pbx_agent.esl import EslError
+from pbx_agent.hours import BusinessHoursRequest
 from pbx_agent.object_storage import ObjectStorageError, RecordingObjectStore, S3RecordingStore
 from pbx_agent.queue_status import MAX_QUEUES, QueueStatus
 from pbx_agent.recordings import (
@@ -56,20 +60,17 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-EXTENSION_NUMBER = re.compile(r"[0-9]{2,10}")
-E164_PATTERN = r"^\+[1-9][0-9]{1,14}$"
-# The shape of a destination ``target`` per destination type; ``hangup`` has none.
-TARGET_PATTERNS = {
-    "extension": EXTENSION_NUMBER,
-    "queue": re.compile(r"[1-9][0-9]{0,9}"),
-    "announcement": re.compile(r"unavailable|try_later|closed"),
-    "external": re.compile(E164_PATTERN),
-}
 LINK_SECONDS = 60
 LINK_CLOCK_TOLERANCE_SECONDS = 300
 MAX_RECORDING_DELETIONS = 500
 # Odoo's shortest retention is one day: a sweep cutoff younger than that, clock drift aside, is refused.
 MIN_SWEEP_AGE_SECONDS = 86400 - 300
+# Odoo waits ``AGENT_TIMEOUT_SECONDS = 5`` (liwan_telephony ``agent_client.py``) for a line sync and rolls its own save back on
+# a timeout. The route therefore answers within this many seconds of arriving, counted from the start of the handler: the
+# verification and the cell write use part of it and the FreeSWITCH phase after the write gets what is left. A reload still
+# running then is answered as pending and finishes in the background. Only this wait is bounded: the verification and the cell
+# write themselves are not (the cell database's own connect timeout is 5 s), so a slow cell can still exceed Odoo's wait.
+LINE_SYNC_BUDGET_SECONDS = 3.0
 
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
 
@@ -95,6 +96,7 @@ class ExtensionUpdateRequest(BaseModel):
 
     database: str = Field(min_length=1, max_length=64)
     active: StrictBool
+    company_id: StrictInt | None = Field(default=None, gt=0)
 
 
 class LinkRequest(BaseModel):
@@ -139,6 +141,7 @@ class LineRouteItem(BaseModel):
     did: str = Field(pattern=E164_PATTERN)
     target_type: Literal["extension", "queue"]
     target: str
+    follow_business_hours: StrictBool = False
 
     @model_validator(mode="after")
     def _target_matches_type(self) -> LineRouteItem:
@@ -166,7 +169,16 @@ class LineSyncRequest(BaseModel):
     active: StrictBool
     is_default_outbound: StrictBool
     generate_credentials: StrictBool = False
+    # Odoo's "Test line" asks for a reload even when nothing changed, so an admin can force the trunk to register again.
+    reload_gateway: StrictBool = False
     routes: list[LineRouteItem] = Field(default_factory=list, max_length=500)
+    company_id: StrictInt | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def _hours_need_company(self) -> LineSyncRequest:
+        if any(route.follow_business_hours for route in self.routes) and self.company_id is None:
+            raise ValueError("business hours require company identity")
+        return self
 
 
 class LineTestRequest(BaseModel):
@@ -203,6 +215,7 @@ class QueueSyncRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     database: str = Field(min_length=1, max_length=64)
+    company_id: StrictInt | None = Field(default=None, gt=0)
     name: str = Field(min_length=1, max_length=80)
     number: str = Field(pattern=r"^[0-9]{2,10}$")
     strategy: Literal["ring_all", "longest_idle", "round_robin", "sequential", "random", "fewest_calls"]
@@ -336,6 +349,89 @@ def _require_record_id(raw: str) -> int:
     return value
 
 
+def _reload_gateway(esl: EslClient, tenant_id: str, line_id: int) -> bool:
+    """Kill the line's gateway, reload the trunk ACL and rescan the external profile; ``False`` at the first step that fails."""
+    return esl.kill_gateway(tenant_id, line_id) and esl.reload_acl() and esl.rescan_external()
+
+
+class _LineLocks:
+    """One lock per ``(tenant, line)``, so the FreeSWITCH phases of one line run one after another.
+
+    A lock lives only while a phase holds or waits for it (the registry keeps weak references), so it never outgrows the
+    reloads in flight.
+    """
+
+    def __init__(self) -> None:
+        self._guard = threading.Lock()
+        self._locks: weakref.WeakValueDictionary[tuple[str, int], threading.Lock] = weakref.WeakValueDictionary()
+
+    def get(self, tenant_id: str, line_id: int) -> threading.Lock:
+        with self._guard:
+            lock = self._locks.get((tenant_id, line_id))
+            if lock is None:
+                lock = self._locks[(tenant_id, line_id)] = threading.Lock()
+            return lock
+
+
+def _remaining_budget(started: float, now: float) -> float:
+    """What is left of ``LINE_SYNC_BUDGET_SECONDS`` for a request that began at ``started`` (monotonic seconds)."""
+    return max(0.0, LINE_SYNC_BUDGET_SECONDS - (now - started))
+
+
+def _reload_after_write(
+    esl: EslClient, store: CellStore, locks: _LineLocks, tenant_id: str, line_id: int, body: LineSyncRequest,
+    reload_token: str | None,
+) -> bool:
+    """The FreeSWITCH phase after a line write; ``True`` when a reload is still owed. Blocking: run it in a thread.
+
+    A pending reload (``reload_token`` set: a changed or newly unrendered gateway, or one an earlier request failed to reload)
+    always runs; an unchanged trunk is re-registered only when asked for, or when FreeSWITCH lost its gateway an earlier rescan
+    never loaded. Only a reload with a ``reload_token`` is owed durably (the ``gateway_reload_pending`` flag): the other two
+    triggers are re-derived from the request, so a repeated request or the next sync finds the gateway missing again.
+
+    Phases of one line run one at a time, so a second reload never kills the gateway between the first one's rescan and its
+    flag clear; the phase that runs last reads the line's current row.
+    """
+    with locks.get(tenant_id, line_id):
+        try:
+            reload_now = reload_token is not None
+            if not reload_now and body.mode == "a" and body.active and body.provider_host:
+                reload_now = body.reload_gateway or esl.gateway_state(tenant_id, line_id, auth_method=body.auth_method) is None
+            if not reload_now:
+                return False
+            if not _reload_gateway(esl, tenant_id, line_id):
+                return True
+            if reload_token is not None:
+                store.clear_gateway_reload(tenant_id, line_id=line_id, token=reload_token)
+            return False
+        except (EslError, CellStoreError):
+            # An ESL step failed, or FreeSWITCH reloaded but the flag could not be cleared: either way it stays set.
+            return True
+
+
+def _watch_reload(tenant_id: str, line_id: int, phase: asyncio.Future[bool]) -> Callable[[], None]:
+    """Log an unexpected error of ``phase`` (nobody awaits it); the returned function marks the request as answered.
+
+    Attached as soon as the phase exists, so a request cancelled while it waits cannot orphan the phase. An error that ends
+    the phase before the answer is logged as ``unexpected``, one that ends it after the answer as ``late``.
+    """
+    answered = False
+
+    def log_error(done: asyncio.Future[bool]) -> None:
+        if not done.cancelled() and (error := done.exception()) is not None:
+            log.error(
+                "%s gateway reload failed tenant=%s line=%s error=%s",
+                "late" if answered else "unexpected", tenant_id, line_id, type(error).__name__,
+            )
+
+    def mark_answered() -> None:
+        nonlocal answered
+        answered = True
+
+    phase.add_done_callback(log_error)
+    return mark_answered
+
+
 def _require_call_ids(linkedids: list[str]) -> list[str]:
     if any(CALL_ID.fullmatch(linkedid) is None for linkedid in linkedids):
         raise HTTPException(status_code=422)
@@ -407,6 +503,7 @@ def register_odoo_routes(
     """Mount all 20 private Odoo -> pbx-agent routes on ``app``."""
     statuses = queue_status or QueueStatus(store, esl, clock=clock)
     rec_store = object_store if object_store is not None else S3RecordingStore(clock=clock)
+    line_locks = _LineLocks()
 
     @app.post("/registration", response_model=RegistrationAnswer)
     async def registration(request: Request) -> RegistrationAnswer:
@@ -445,7 +542,7 @@ def register_odoo_routes(
         body = _parse_body(raw_body, ExtensionUpdateRequest, tenant)
         ext = _require_extension(extension)
         try:
-            await run_in_threadpool(store.set_extension_active, tenant.tenant_id, extension=ext, active=body.active)
+            await run_in_threadpool(store.set_extension_active, tenant.tenant_id, extension=ext, active=body.active, company_id=body.company_id)
             if not body.active:
                 await run_in_threadpool(sessions.revoke, tenant, ext)
         except CellStoreError as error:
@@ -584,8 +681,28 @@ def register_odoo_routes(
             "static_address": tenant.static_address,
         }
 
+    @app.put("/routing/hours/{company_id}")
+    async def sync_hours(company_id: str, request: Request) -> dict:
+        raw_body, tenant = await _verify_reverse(request, settings, now=clock(), queue=queue)
+        body = _parse_body(raw_body, BusinessHoursRequest, tenant)
+        parsed_id = _require_record_id(company_id)
+        destination = body.closed_destination
+        try:
+            if destination is not None and destination.type in {"extension", "queue"} and not await run_in_threadpool(
+                store.destination_belongs_to_company, tenant.tenant_id, company_id=parsed_id,
+                target_type=destination.type, target=destination.target,
+            ):
+                raise HTTPException(status_code=422, detail="closed destination must be active in the same company")
+            applied, revision = await run_in_threadpool(
+                store.upsert_business_hours, body.snapshot(tenant.tenant_id, parsed_id),
+            )
+        except CellStoreError as error:
+            raise HTTPException(status_code=502) from error
+        return {"applied": applied, "revision": revision, "company_id": parsed_id}
+
     @app.put("/lines/{line_id}")
     async def sync_line(line_id: str, request: Request) -> dict:
+        started = time.monotonic()
         now = clock()
         raw_body, tenant = await _verify_reverse(request, settings, now=now, queue=queue)
         body = _parse_body(raw_body, LineSyncRequest, tenant)
@@ -600,7 +717,13 @@ def register_odoo_routes(
             effective_username = device_username
             effective_password = device_password
         try:
-            await run_in_threadpool(
+            for item in body.routes:
+                if item.follow_business_hours and not await run_in_threadpool(
+                    store.destination_belongs_to_company, tenant.tenant_id, company_id=body.company_id,
+                    target_type=item.target_type, target=item.target,
+                ):
+                    raise HTTPException(status_code=422, detail="hours route must target an active destination in the same company")
+            reload_token = await run_in_threadpool(
                 store.upsert_line,
                 tenant.tenant_id,
                 line_id=parsed_id,
@@ -616,14 +739,29 @@ def register_odoo_routes(
                 max_concurrent=body.max_concurrent,
                 active=body.active,
                 is_default_outbound=body.is_default_outbound,
-                routes=[(item.did, item.target_type, item.target) for item in body.routes],
+                routes=[LineRouteRow(item.did, item.target_type, item.target, item.follow_business_hours) for item in body.routes],
+                company_id=body.company_id,
             )
         except CellStoreError as error:
             raise HTTPException(status_code=502) from error
-        if body.mode == "a":
-            await run_in_threadpool(esl.kill_gateway, tenant.tenant_id, parsed_id)
-            await run_in_threadpool(esl.reload_acl)
-            await run_in_threadpool(esl.rescan_external)
+        # The line is stored: whatever happens to FreeSWITCH from here, Odoo must see a success within its own timeout, or it
+        # rolls back its save and the cell keeps a line Odoo does not have. A reload that did not complete stays owed.
+        phase = asyncio.ensure_future(run_in_threadpool(
+            _reload_after_write, esl, store, line_locks, tenant.tenant_id, parsed_id, body, reload_token,
+        ))
+        mark_answered = _watch_reload(tenant.tenant_id, parsed_id, phase)
+        await asyncio.wait({phase}, timeout=_remaining_budget(started, time.monotonic()))
+        if phase.done():
+            # An unexpected error was logged by the watcher; the line is stored all the same, so the reload is still owed.
+            reload_pending = phase.exception() is not None or phase.result()
+            if reload_pending:
+                log.warning("gateway reload still pending tenant=%s line=%s", tenant.tenant_id, parsed_id)
+        else:
+            # A thread cannot be cancelled: it finishes on its own. Its late clear carries the write's token, so it never
+            # clears the flag of a newer write, and a second reload of the line waits for it on the line's lock.
+            reload_pending = True
+            log.warning("gateway reload passed its deadline tenant=%s line=%s", tenant.tenant_id, parsed_id)
+        mark_answered()
         return {
             "synced": True,
             "endpoint": tenant.gateway_name(parsed_id) if body.mode == "a" else f"line_{parsed_id}",
@@ -631,6 +769,7 @@ def register_odoo_routes(
             "device_password": device_password,
             "sip_host": tenant.sip_host,
             "sip_port": tenant.sip_port,
+            "gateway_reload_pending": reload_pending,
         }
 
     @app.delete("/lines/{line_id}")
@@ -713,6 +852,7 @@ def register_odoo_routes(
         row = QueueRow(
             tenant_id=tenant.tenant_id,
             queue_id=parsed_id,
+            company_id=body.company_id,
             name=body.name,
             number=body.number,
             strategy=body.strategy,

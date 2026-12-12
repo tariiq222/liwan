@@ -9,6 +9,7 @@ from . import (
     privacy_hooks,
     res_company,
     telephony_break_reason,
+    telephony_business_hours,
     telephony_call,
     telephony_cron,
     telephony_event,

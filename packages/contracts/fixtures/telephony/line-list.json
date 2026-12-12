@@ -24,10 +24,12 @@
             "queue": null,
             "type": "extension"
           },
+          "followBusinessHours": false,
           "number": "+966500000003"
         },
         {
           "destination": null,
+          "followBusinessHours": false,
           "number": "+966500000004"
         }
       ],
@@ -61,10 +63,12 @@
             "queue": null,
             "type": "extension"
           },
+          "followBusinessHours": false,
           "number": "+966500000001"
         },
         {
           "destination": null,
+          "followBusinessHours": false,
           "number": "+966500000002"
         }
       ],

@@ -30,7 +30,8 @@ It holds no Odoo code, imports nothing from Odoo, never opens an Odoo database, 
 | `/recordings/sweep` | POST | private (Odoo) | Deletes up to 500 local recordings in THAT tenant's directory last written before `older_than` (refuses cutoffs younger than one day with `422`), skipping live calls and recordings still queued/in-flight for OCI upload, and answers `{"deleted": [...], "failed": [...]}` |
 | `/recordings/usage` | GET | private (Odoo) | Answers `{"bytes": n, "files": n}` for THAT tenant's local recordings directory (regular `<call_id>.wav` files only; unreadable directory errors instead of answering zero) |
 | `/lines/info` | GET | private (Odoo) | Returns the tenant's `sip_host`, `sip_port`, and `static_address` |
-| `/lines/{line_id}` | PUT | private (Odoo) | Upserts the tenant's line, inbound DID routes (`{did, target_type: extension\|queue, target}`), and default outbound flag in `cell-db` and rescans external gateways |
+| `/routing/hours/{company_id}` | PUT | private (Odoo) | Stores a validated IANA-zone weekly schedule, local-date overrides and same-company closed destination; signed database identity and monotonic revision are enforced; answers `{applied, revision, company_id}` |
+| `/lines/{line_id}` | PUT | private (Odoo) | Upserts the tenant's line, inbound DID routes (`{did, target_type: extension\|queue, target}`), and default outbound flag in `cell-db`, and reloads its external gateway only when the trunk changed, a reload is pending or FreeSWITCH lost the gateway; stops waiting for FreeSWITCH 3 s after the request arrived |
 | `/lines/{line_id}` | DELETE | private (Odoo) | Removes the tenant's line and routes from `cell-db` and kills its Sofia gateway |
 | `/lines/{line_id}/test` | POST | private (Odoo) | Checks FreeSWITCH ESL reachability and live Sofia gateway / mode-b registration state |
 | `/queues/{queue_id}` | PUT | private (Odoo) | Upserts the tenant's call queue and replaces its member list in `cell-db`, then applies it to `mod_callcenter` |
@@ -79,6 +80,66 @@ FreeSWITCH agent, across its queues. Existing selected strategies and the `longe
 - **Not yet verified there:** the `ring_all` and other strategies, the `overflow` and `abandoned` outcomes, audible hold
   music and prompts, the automatic break after missed calls, browser (WebRTC) phones, a provider trunk, and a run with
   a real `cell-db` and Odoo.
+
+## Company business hours
+
+Line, extension and queue projections carry optional positive `company_id`. Existing rows keep their direct
+routing; each inbound DID defaults `follow_business_hours` to `false`. Opting in requires a company identity and
+an active destination already synchronized for that company. Hours snapshots contain `database`, a positive
+`revision`, `timezone`, `weekly` (`day` 0 = Monday through 6 = Sunday, `start_minute`, `end_minute`), `exceptions`
+(ISO local `date` and replacement `windows`) and `closed_destination` (`extension`, `queue`, `announcement`, `hangup`).
+Periods include their start and exclude their end; split overnight periods at midnight. An exception replaces the
+whole local day. Empty exception windows close that day. Snapshot validation rejects invalid zones, dates,
+overlaps and destinations without replacing the last valid settings. Bounds are 336 weekly periods, 366 exceptions,
+and 48 periods per exception. A lower or equal revision cannot replace the persisted schedule. A newer snapshot
+with `closed_destination: null` clears the policy while retaining its revision, so an older retry cannot revive it.
+
+The direct SIP and authenticated gateway ingress use one selection function after validating the line and DID.
+An absent or invalid synchronized policy, or a closed destination whose company ownership has changed, preserves
+the original inbound route. The cell uses its trusted clock and local PostgreSQL snapshot without contacting Odoo.
+Startup adds the hours schema transactionally to queue-era volumes; see the deployment upgrade instructions.
+
+`PUT /routing/hours/{company_id}` answers `{"applied", "revision", "company_id"}`: `applied` is true only when this
+snapshot was written, and `revision` is the revision stored on the cell after the request, so an equal or older
+snapshot answers `applied: false` with the stored revision. Revisions are integers below 2^53 (Odoo sends
+microseconds since the epoch) and the column is `BIGINT`.
+
+`PUT /lines/{line_id}` reloads the Sofia gateway, the trunk ACL and the external profile (`killgw`, `reloadacl`,
+`rescan`) in three cases: a reload is pending, an active mode-a line has no gateway in FreeSWITCH, or the request sets
+`reload_gateway: true` (optional, default `false`; Odoo's "Test line" sends it so an admin can force the trunk to register
+again; it does nothing for a mode-b, inactive or host-less line). A reload becomes pending in the same transaction as the
+write when the rendered gateway changed (provider host, port, authentication method, and the username and password a
+registering trunk sends), including a new rendered gateway and a gateway that stops being rendered. It is stored in
+`fs_lines.gateway_reload_pending` and cleared only after all three ESL steps succeeded. The line is stored before any
+ESL step, so once that write succeeded the route always answers `200` (a failed write answers `502` and touches nothing
+else): Odoo must not roll back a save the cell already holds. The answer carries `gateway_reload_pending`, `true` when a
+needed reload did not complete (an ESL step failed or ESL is unreachable, or the flag could not be cleared) and `false`
+otherwise, including for a mode-b line and for a line that needed no reload; the agent logs a warning with the tenant and
+line id in the `true` case. The flag stays set, so the next request for the line runs the reload again even when its fields
+are identical; an unchanged trunk with nothing pending is not re-registered.
+
+Everything after the write (the gateway-state lookup, the three commands and the flag clear) is waited for only until
+`LINE_SYNC_BUDGET_SECONDS` (3 s) after the request arrived, below the 5 s Odoo waits for the agent: a hung FreeSWITCH, where
+each ESL command can block for 10 s, must not make Odoo time out and roll back a save the cell already holds. The signature
+check, the destination checks and the cell write use part of that budget, so the wait is what they left (never negative);
+they are not bounded themselves (the cell database's connect timeout is 5 s), so a slow cell can still exceed Odoo's wait.
+A reload still running at the deadline answers `200` with `gateway_reload_pending: true` and logs a warning (`gateway reload
+passed its deadline`, tenant and line id) and keeps running in its thread. A reload that ends in an unexpected error before
+the deadline answers the same way and logs `unexpected gateway reload failed` with the tenant, line id and exception type; one
+that fails after the answer logs `late gateway reload failed`. A reload owed because the gateway changed already has its
+durable flag from the write, so the next request retries it. The two other triggers carry no flag and need none: a missing
+gateway is checked again on every request, and a `reload_gateway: true` request is its own retry. The post-write phases of one
+line (tenant and line id) run one after another on a per-line lock held by the thread, so a second reload never kills the
+gateway between the first one's rescan and its flag clear; a request waiting for the lock past its budget answers pending, and
+the phase that runs last reads the line's current row. The flag is cleared only for the write that
+was reloaded: every write replaces `fs_lines.gateway_token` (a random UUID) and the clear compares it, so a slow reload of
+an earlier write cannot clear the flag a newer write set. `DELETE /lines/{line_id}` is unchanged.
+
+The queue-era upgrade (repeatable, no accumulating constraints, same shape as a fresh `01-schema.sql`) is checked
+against a real PostgreSQL server by `tests/test_hours_postgres.py`. It starts its own throwaway cluster with
+`initdb` and `pg_ctl` (found on `PATH` or under the usual Homebrew and Debian directories) in a temporary directory,
+so the normal test command below runs it. It skips when those binaries or `psycopg` are missing; set
+`PBX_REQUIRE_POSTGRES=1` to fail instead (CI does).
 
 ## Session and storage lifecycle notes
 

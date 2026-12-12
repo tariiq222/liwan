@@ -4,7 +4,13 @@ system its queues again.
 
 A queue push leaves after its save committed and a failure is only logged, so the pbx can hold another queue or agent
 status than the one Odoo shows. An hourly run sends the queue settings, every queue and every agent's status again,
-while the tenant has the queues feature.
+while the tenant has the queues feature. For every company that has a business-hours record it also sends every line
+of the company (archived ones too) and the company's schedule, whatever the IVR feature says: a line's routes
+carry the effective follow flag, so a line whose opt-in was switched off while the agent was unreachable, or whose
+feature was withdrawn, tells the cell ``false`` again. The schedule is sent as a dependency of every line that has a
+followed number, otherwise once after the company's lines. A company with no schedule is sent no line here.
+The agent reloads a trunk's gateway only when the trunk's definition changed, a reload is still pending, or FreeSWITCH
+lost the gateway, so sending an unchanged line again is harmless.
 
 The agent holds the audio; Odoo holds the policy and the row's state. A daily run reads the database's one recording
 policy and asks the agent to delete one bounded batch of the recordings whose retention window has passed, then marks
@@ -56,13 +62,15 @@ class LiwanTelephonyCron(models.AbstractModel):
 
     @api.model
     def _liwan_resync_queues(self):
-        """Send the agent the queue settings, every queue (archived ones as inactive) and every active extension's
-        agent status, each as the idempotent PUT a save sends. A tenant without the queues feature is sent nothing.
+        """Send the agent every line of each company that has a business-hours record and that company's schedule, then
+        the queue settings, every queue (archived ones as inactive) and every active extension's agent status, each as
+        the idempotent PUT a save sends. A tenant without the queues feature is sent no queue data.
 
-        The settings and the queues leave first, so a status is applied to the members the agent should have.
+        The settings and the queues leave before the statuses, so a status is applied to the members the agent should have.
         """
         if not self.env['liwan.telephony.agent']._liwan_is_configured():
             return
+        self._liwan_resync_business_hours()
         if not self.env['liwan.entitlement.service']._liwan_feature_included(QUEUES_FEATURE):
             return
         settings = self.env['liwan.telephony.settings']._liwan_current()
@@ -74,6 +82,23 @@ class LiwanTelephonyCron(models.AbstractModel):
             queue._liwan_queue_agent_push()
         for extension in self.env['liwan.telephony.extension'].search([]):
             extension._liwan_queue_agent_status_push()
+
+    @api.model
+    def _liwan_resync_business_hours(self):
+        """Send every line of each company that has a schedule, and the schedule, so a lost "follows hours, then
+        not" push is repaired. Independent of the IVR feature: the routes carry the effective flag.
+
+        The schedule (with its closed targets) is sent as a dependency of every line that has a followed number,
+        otherwise once here after the company's lines. The agent reloads a line's trunk only when its
+        definition changed, a reload is still pending, or FreeSWITCH lost the gateway.
+        """
+        lines_model = self.env['liwan.telephony.line'].with_context(active_test=False)
+        for hours in self.env['liwan.telephony.business.hours'].search([]):
+            lines = lines_model.search([('company_id', '=', hours.company_id.id)])
+            for line in lines:
+                line._liwan_queue_agent_push()
+            if not any(row._liwan_follows_business_hours() for row in lines.number_ids):
+                hours._liwan_queue_agent_push()
 
     @api.model
     def _liwan_expire_recordings(self):

@@ -119285,6 +119285,445 @@
         ],
         "type": "object"
       },
+      "TelephonyBusinessHoursExceptionSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+            "type": "string"
+          },
+          "windows": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "endMinute": {
+                  "maximum": 1440,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "startMinute": {
+                  "maximum": 1439,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "startMinute",
+                "endMinute"
+              ],
+              "type": "object"
+            },
+            "maxItems": 48,
+            "type": "array"
+          }
+        },
+        "required": [
+          "date",
+          "windows"
+        ],
+        "type": "object"
+      },
+      "TelephonyBusinessHoursSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "closedDestination": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "announcement": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "unavailable",
+                          "try_later",
+                          "closed"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "extension": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991,
+                            "type": "integer"
+                          },
+                          "number": {
+                            "pattern": "^\\d{2,10}$",
+                            "type": "string"
+                          },
+                          "userName": {
+                            "anyOf": [
+                              {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "number",
+                          "userName"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "number": {
+                    "anyOf": [
+                      {
+                        "pattern": "^\\+[1-9]\\d{6,14}$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "queue": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991,
+                            "type": "integer"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "type": {
+                    "enum": [
+                      "extension",
+                      "queue",
+                      "announcement",
+                      "external",
+                      "hangup"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "extension",
+                  "queue",
+                  "announcement",
+                  "number"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "exceptions": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "date": {
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                  "type": "string"
+                },
+                "windows": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "endMinute": {
+                        "maximum": 1440,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "startMinute": {
+                        "maximum": 1439,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "startMinute",
+                      "endMinute"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 48,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "date",
+                "windows"
+              ],
+              "type": "object"
+            },
+            "maxItems": 366,
+            "type": "array"
+          },
+          "timezone": {
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[A-Za-z][A-Za-z0-9_+.-]*(?:\\/[A-Za-z0-9_+.-]+)*$",
+            "type": "string"
+          },
+          "weekly": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "day": {
+                  "maximum": 6,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "endMinute": {
+                  "maximum": 1440,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "startMinute": {
+                  "maximum": 1439,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "startMinute",
+                "endMinute",
+                "day"
+              ],
+              "type": "object"
+            },
+            "maxItems": 336,
+            "type": "array"
+          }
+        },
+        "required": [
+          "timezone",
+          "weekly",
+          "exceptions",
+          "closedDestination"
+        ],
+        "type": "object"
+      },
+      "TelephonyBusinessHoursWeeklyWindowSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "day": {
+            "maximum": 6,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "endMinute": {
+            "maximum": 1440,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "startMinute": {
+            "maximum": 1439,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "startMinute",
+          "endMinute",
+          "day"
+        ],
+        "type": "object"
+      },
+      "TelephonyBusinessHoursWindowSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "endMinute": {
+            "maximum": 1440,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "startMinute": {
+            "maximum": 1439,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "startMinute",
+          "endMinute"
+        ],
+        "type": "object"
+      },
+      "TelephonyBusinessHoursWriteSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "closedDestination": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "announcement": {
+                    "enum": [
+                      "unavailable",
+                      "try_later",
+                      "closed"
+                    ],
+                    "type": "string"
+                  },
+                  "extensionId": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "number": {
+                    "pattern": "^\\+[1-9]\\d{6,14}$",
+                    "type": "string"
+                  },
+                  "queueId": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "type": {
+                    "enum": [
+                      "extension",
+                      "queue",
+                      "announcement",
+                      "external",
+                      "hangup"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "exceptions": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "date": {
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                  "type": "string"
+                },
+                "windows": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "endMinute": {
+                        "maximum": 1440,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "startMinute": {
+                        "maximum": 1439,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "startMinute",
+                      "endMinute"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 48,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "date",
+                "windows"
+              ],
+              "type": "object"
+            },
+            "maxItems": 366,
+            "type": "array"
+          },
+          "timezone": {
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[A-Za-z][A-Za-z0-9_+.-]*(?:\\/[A-Za-z0-9_+.-]+)*$",
+            "type": "string"
+          },
+          "weekly": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "day": {
+                  "maximum": 6,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "endMinute": {
+                  "maximum": 1440,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "startMinute": {
+                  "maximum": 1439,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "startMinute",
+                "endMinute",
+                "day"
+              ],
+              "type": "object"
+            },
+            "maxItems": 336,
+            "type": "array"
+          }
+        },
+        "required": [
+          "timezone",
+          "weekly",
+          "exceptions",
+          "closedDestination"
+        ],
+        "type": "object"
+      },
       "TelephonyCallDetailSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -121333,6 +121772,9 @@
                           }
                         ]
                       },
+                      "followBusinessHours": {
+                        "type": "boolean"
+                      },
                       "number": {
                         "pattern": "^\\+[1-9]\\d{6,14}$",
                         "type": "string"
@@ -121340,6 +121782,7 @@
                     },
                     "required": [
                       "number",
+                      "followBusinessHours",
                       "destination"
                     ],
                     "type": "object"
@@ -121556,6 +121999,9 @@
               }
             ]
           },
+          "followBusinessHours": {
+            "type": "boolean"
+          },
           "number": {
             "pattern": "^\\+[1-9]\\d{6,14}$",
             "type": "string"
@@ -121563,6 +122009,7 @@
         },
         "required": [
           "number",
+          "followBusinessHours",
           "destination"
         ],
         "type": "object"
@@ -121619,6 +122066,10 @@
               }
             ]
           },
+          "followBusinessHours": {
+            "default": false,
+            "type": "boolean"
+          },
           "number": {
             "pattern": "^\\+[1-9]\\d{6,14}$",
             "type": "string"
@@ -121626,6 +122077,7 @@
         },
         "required": [
           "number",
+          "followBusinessHours",
           "destination"
         ],
         "type": "object"
@@ -121864,6 +122316,9 @@
                     }
                   ]
                 },
+                "followBusinessHours": {
+                  "type": "boolean"
+                },
                 "number": {
                   "pattern": "^\\+[1-9]\\d{6,14}$",
                   "type": "string"
@@ -121871,6 +122326,7 @@
               },
               "required": [
                 "number",
+                "followBusinessHours",
                 "destination"
               ],
               "type": "object"
@@ -122153,6 +122609,9 @@
                     }
                   ]
                 },
+                "followBusinessHours": {
+                  "type": "boolean"
+                },
                 "number": {
                   "pattern": "^\\+[1-9]\\d{6,14}$",
                   "type": "string"
@@ -122160,6 +122619,7 @@
               },
               "required": [
                 "number",
+                "followBusinessHours",
                 "destination"
               ],
               "type": "object"
@@ -178069,6 +178529,125 @@
           ],
           "feature_operation": "write",
           "handler": "patch_break_reason",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/telephony/business-hours": {
+      "get": {
+        "operationId": "liwan_telephony.TelephonyBusinessHoursController.get_business_hours.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_business_hours",
+        "tags": [
+          "liwan_telephony"
+        ],
+        "x-liwan": {
+          "addon": "liwan_telephony",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "telephony",
+          "controller": "TelephonyBusinessHoursController",
+          "feature_keys": [
+            "telephony.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_business_hours",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "put": {
+        "operationId": "liwan_telephony.TelephonyBusinessHoursController.put_business_hours.put",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "put_business_hours",
+        "tags": [
+          "liwan_telephony"
+        ],
+        "x-liwan": {
+          "addon": "liwan_telephony",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "telephony",
+          "controller": "TelephonyBusinessHoursController",
+          "feature_keys": [
+            "telephony.enabled",
+            "telephony.ivr"
+          ],
+          "feature_operation": "write",
+          "handler": "put_business_hours",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/telephony/business-hours/disable": {
+      "post": {
+        "operationId": "liwan_telephony.TelephonyBusinessHoursController.disable_business_hours.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Turn the hours off for every number and clear the closed destination; it needs no IVR feature.",
+        "tags": [
+          "liwan_telephony"
+        ],
+        "x-liwan": {
+          "addon": "liwan_telephony",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "telephony",
+          "controller": "TelephonyBusinessHoursController",
+          "feature_keys": [
+            "telephony.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "disable_business_hours",
           "readonly": null,
           "route_type": "json2"
         }

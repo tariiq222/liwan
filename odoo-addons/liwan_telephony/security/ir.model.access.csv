@@ -30,3 +30,7 @@ access_queue_member_use,liwan.telephony.queue.member.employee,model_liwan_teleph
 access_queue_member_manage,liwan.telephony.queue.member.manage,model_liwan_telephony_queue_member,group_cap_telephony_manage,1,1,1,1
 access_break_reason_use,liwan.telephony.break.reason.employee,model_liwan_telephony_break_reason,group_cap_telephony_use,1,0,0,0
 access_break_reason_manage,liwan.telephony.break.reason.manage,model_liwan_telephony_break_reason,group_cap_telephony_manage,1,1,1,1
+access_business_hours_manage,liwan.telephony.business.hours.manage,model_liwan_telephony_business_hours,group_cap_telephony_manage,1,1,1,1
+access_hours_weekly_manage,liwan.telephony.hours.weekly.manage,model_liwan_telephony_hours_weekly,group_cap_telephony_manage,1,1,1,1
+access_hours_exception_manage,liwan.telephony.hours.exception.manage,model_liwan_telephony_hours_exception,group_cap_telephony_manage,1,1,1,1
+access_hours_exception_window_manage,liwan.telephony.hours.exception.window.manage,model_liwan_telephony_hours_exception_window,group_cap_telephony_manage,1,1,1,1

@@ -373,12 +373,21 @@ def _reject_dialplan(context: str, sound: str, cause: str) -> str:
     return _dialplan_xml(context, "liwan_reject", _reject_actions(sound, cause))
 
 
-def _tenant_call_actions(tenant: TenantConfig) -> list[str]:
-    """The tenant markers and the company-wide concurrency ceiling of one call."""
-    return [
+def _tenant_call_actions(
+    tenant: TenantConfig, *, direction: str | None = None, line_id: int | None = None,
+) -> list[str]:
+    """Set accounting identity before the concurrency ceiling can reject the call."""
+    actions = [
         _action("set", f"domain_name={tenant.domain}"),
         _action("set", f"liwan_tenant_id={tenant.tenant_id}"),
         _action("set", f"accountcode={tenant.tenant_id}"),
+    ]
+    if direction is not None:
+        actions.append(_action("export", f"liwan_direction={direction}"))
+    if line_id is not None:
+        actions.append(_action("set", f"liwan_line_id={line_id}"))
+    return [
+        *actions,
         _action("limit", f"hash liwan_co_calls {tenant.tenant_id} {tenant.max_concurrent_calls} !USER_BUSY"),
         _action("set", "hangup_after_bridge=true"),
     ]
@@ -409,11 +418,7 @@ def _queue_dialplan(
     if queue is None or not queue.active:
         return _reject_dialplan(context, settings.unavailable_sound, "NORMAL_TEMPORARY_FAILURE")
     full = bool(queue.max_waiting_callers) and waiting_count(tenant.tenant_id, queue.queue_id) >= queue.max_waiting_callers
-    actions = _tenant_call_actions(tenant)
-    if direction is not None:
-        actions.append(_action("export", f"liwan_direction={direction}"))
-    if line_id is not None:
-        actions.append(_action("set", f"liwan_line_id={line_id}"))
+    actions = _tenant_call_actions(tenant, direction=direction, line_id=line_id)
     actions.extend(
         [
             _action("set", f"liwan_queue_id={queue.queue_id}"),
@@ -562,6 +567,48 @@ def _outbound_bridge_action(tenant: TenantConfig, line: LineRow, dest: str) -> s
     return f'        <action application="bridge" data="{bridge_target}"/>'
 
 
+def _render_inbound(
+    tenant: TenantConfig,
+    line_id: int,
+    did: str,
+    target_type: str,
+    target: str,
+    *,
+    context: str,
+    settings: Settings,
+    store: CellStore,
+    now: float,
+    waiting_count: Callable[[str, int], int],
+    sound_available: Callable[[str], bool],
+) -> str:
+    """Apply company hours only after the caller's line and DID have been authenticated."""
+    line = store.get_line(tenant.tenant_id, line_id=line_id)
+    if line is not None and line.company_id is not None:
+        route = next((route for route in line.routes if route.did in _did_candidates(did)), None)
+        if route is not None and route.follow_business_hours:
+            hours = store.get_business_hours(tenant.tenant_id, company_id=line.company_id)
+            if (hours is not None and hours.tenant_id == tenant.tenant_id and hours.database == tenant.database
+                    and hours.company_id == line.company_id and hours.closed_destination is not None and not hours.is_open(now)):
+                closed = hours.closed_destination
+                if closed.type not in {"extension", "queue"} or store.destination_belongs_to_company(
+                    tenant.tenant_id, company_id=line.company_id, target_type=closed.type, target=closed.target,
+                ):
+                    target_type, target = closed.type, closed.target or ""
+    if target_type == "queue":
+        return _queue_dialplan(
+            tenant, _find_queue(store, tenant.tenant_id, target), context=context, settings=settings,
+            waiting_count=waiting_count, direction="in", line_id=line_id,
+        )
+    actions = _tenant_call_actions(tenant, direction="in", line_id=line_id)
+    if target_type == "hangup":
+        actions.append(_action("hangup", "NORMAL_CLEARING"))
+    elif target_type == "announcement":
+        actions.extend(_reject_actions(ANNOUNCEMENT_SOUNDS.get(target, settings.unavailable_sound), "NORMAL_CLEARING"))
+    else:
+        actions.extend([*_recording_actions(tenant, settings, store, sound_available), _action("bridge", f"user/{target}@{tenant.domain}")])
+    return _dialplan_xml(context, f"inbound_{tenant.tenant_id}_{line_id}_{target}", actions)
+
+
 def _render_mode_b_inbound(
     tenant: TenantConfig,
     raw_line_id: str,
@@ -569,6 +616,7 @@ def _render_mode_b_inbound(
     *,
     settings: Settings,
     store: CellStore,
+    now: float,
     waiting_count: Callable[[str, int], int],
     sound_available: Callable[[str], bool],
 ) -> str:
@@ -584,29 +632,11 @@ def _render_mode_b_inbound(
     route = _lookup_did(store, tenant.tenant_id, did)
     if route is None or route[0] != mode_b_line_id:
         return NOT_FOUND_XML
-    _line_id, target_type, target_ext = route
-    if target_type == "queue":
-        return _queue_dialplan(
-            tenant,
-            _find_queue(store, tenant.tenant_id, target_ext),
-            context=tenant.context,
-            settings=settings,
-            waiting_count=waiting_count,
-            direction="in",
-            line_id=mode_b_line_id,
-        )
-    actions = [
-        f'        <action application="set" data="domain_name={_esc(tenant.domain)}"/>',
-        f'        <action application="set" data="liwan_tenant_id={_esc(tenant.tenant_id)}"/>',
-        f'        <action application="set" data="accountcode={_esc(tenant.tenant_id)}"/>',
-        '        <action application="export" data="liwan_direction=in"/>',
-        _action("set", f"liwan_line_id={mode_b_line_id}"),
-        f'        <action application="limit" data="hash liwan_co_calls {_esc(tenant.tenant_id)} {tenant.max_concurrent_calls} !USER_BUSY"/>',
-        '        <action application="set" data="hangup_after_bridge=true"/>',
-        *_recording_actions(tenant, settings, store, sound_available),
-        f'        <action application="bridge" data="user/{_esc(target_ext)}@{_esc(tenant.domain)}"/>',
-    ]
-    return _dialplan_xml(tenant.context, f"mode_b_inbound_{mode_b_line_id}_{target_ext}", actions)
+    _line_id, target_type, target = route
+    return _render_inbound(
+        tenant, mode_b_line_id, did, target_type, target, context=tenant.context, settings=settings, store=store,
+        now=now, waiting_count=waiting_count, sound_available=sound_available,
+    )
 
 
 def _render_tenant_dialplan(
@@ -655,6 +685,7 @@ def _render_tenant_dialplan(
             dest,
             settings=settings,
             store=store,
+            now=now,
             waiting_count=waiting_count,
             sound_available=sound_available,
         )
@@ -729,6 +760,7 @@ def _render_public_dialplan(
     *,
     settings: Settings,
     store: CellStore,
+    now: float,
     waiting_count: Callable[[str, int], int],
     sound_available: Callable[[str], bool],
     is_tenant_purged: Callable[[str], bool] | None = None,
@@ -773,29 +805,10 @@ def _render_public_dialplan(
         if tenant is None or (is_tenant_purged is not None and is_tenant_purged(tenant.tenant_id)):
             return NOT_FOUND_XML
 
-    if target_type == "queue":
-        return _queue_dialplan(
-            tenant,
-            _find_queue(store, tenant.tenant_id, target_ext),
-            context="public",
-            settings=settings,
-            waiting_count=waiting_count,
-            direction="in",
-            line_id=line_id,
-        )
-
-    actions = [
-        f'        <action application="set" data="domain_name={_esc(tenant.domain)}"/>',
-        f'        <action application="set" data="liwan_tenant_id={_esc(tenant.tenant_id)}"/>',
-        f'        <action application="set" data="accountcode={_esc(tenant.tenant_id)}"/>',
-        '        <action application="export" data="liwan_direction=in"/>',
-        _action("set", f"liwan_line_id={line_id}"),
-        f'        <action application="limit" data="hash liwan_co_calls {_esc(tenant.tenant_id)} {tenant.max_concurrent_calls} !USER_BUSY"/>',
-        '        <action application="set" data="hangup_after_bridge=true"/>',
-        *_recording_actions(tenant, settings, store, sound_available),
-        f'        <action application="bridge" data="user/{_esc(target_ext)}@{_esc(tenant.domain)}"/>',
-    ]
-    return _dialplan_xml("public", f"inbound_{tenant.tenant_id}_{target_ext}", actions)
+    return _render_inbound(
+        tenant, line_id, did, target_type, target_ext, context="public", settings=settings, store=store,
+        now=now, waiting_count=waiting_count, sound_available=sound_available,
+    )
 
 
 def _did_candidates(did: str) -> tuple[str, ...]:
@@ -842,6 +855,7 @@ def _render_dialplan(
             params,
             settings=settings,
             store=store,
+            now=now,
             waiting_count=waiting_count,
             sound_available=sound_available,
             is_tenant_purged=is_tenant_purged,
