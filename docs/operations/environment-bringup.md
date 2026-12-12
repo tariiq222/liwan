@@ -404,3 +404,4 @@ An SSH tunnel is not a supported method. It would pass the allowlist only if the
 - The `control.*` hostname: the shared Caddyfile has no site for it and the edge serves no control API route on it. The admin
   and webhook hosts are section D.
 - Backups and monitoring of the tooling server (plan P6).
+- Rebuilding a lost host from the recovery bundle and the bucket: [host-rebuild.md](host-rebuild.md).
