@@ -17,6 +17,8 @@ export const registryTargetSchema = z.strictObject({
   /** The workspace is being or has been deleted. Only the tenant deletion authority publishes it; a retired target is never enabled, and a backup capture refuses it. */
   retired: z.boolean().default(false),
 }).refine(t => t.database === t.filestore).refine(t => !(t.retired && t.enabled))
+/** The registry file the control plane publishes. `snapshot()` builds it and recovery validates the file on disk against it. */
+export const registrySnapshotSchema = z.strictObject({ schemaVersion: z.literal(1), snapshotRevision: revision, targets: z.array(registryTargetSchema) })
 export const registryMutationSchema = z.strictObject({ controlTenantId: z.uuid(), expectedSnapshotRevision: revision, target: registryTargetSchema, reason: z.string().trim().min(3).max(1000) })
 export type RegistryActor = { issuer: string; actorUid: number }
 export class RegistryError extends Error {
@@ -71,7 +73,7 @@ async function snapshot(client: PoolClient) {
   if (!state.rowCount) throw new RegistryError('registry_state_unavailable', 503)
   // Revision zero / empty targets is a deny-all bootstrap artifact. Runtime
   // readers reject it, but recovery can finish and a new authorized create can proceed.
-  return { schemaVersion: 1 as const, snapshotRevision: revision.parse(state.rows[0].revision), targets: targets.rows.map(t => registryTargetSchema.parse(t)) }
+  return registrySnapshotSchema.parse({ schemaVersion: 1, snapshotRevision: state.rows[0].revision, targets: targets.rows })
 }
 async function locked<T>(pool: Pool, action: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect()
@@ -153,14 +155,20 @@ async function fileExists(path: string) {
     throw error
   }
 }
-/** The published file's snapshot revision, or null when the file is missing. A file that is not a snapshot is refused, never replaced. */
+/** The published file's snapshot revision, or null when the file is missing. Anything that is not a regular file holding a valid
+ * snapshot is refused, never replaced. Revision 0 without targets is the deny-all bootstrap; the readers (`validateRegistry`
+ * in `apps/web/server/utils/tenantRegistry.ts`) accept no revision 0 with targets, so neither does recovery. */
 async function publishedRevision(path: string) {
-  let bytes: string
-  try { bytes = await readFile(path, 'utf8') } catch (error) {
+  const unreadable = new RegistryError('registry_file_unreadable')
+  try {
+    // lstat, not stat: a link, FIFO or device must never be followed or read while both locks are held.
+    if (!(await lstat(path)).isFile()) throw unreadable
+    const file = registrySnapshotSchema.refine(f => f.snapshotRevision > 0 || !f.targets.length).parse(JSON.parse(await readFile(path, 'utf8')))
+    return file.snapshotRevision
+  } catch (error) {
     if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return null
-    throw new RegistryError('registry_file_unreadable')
+    throw unreadable
   }
-  try { return revision.parse((JSON.parse(bytes) as { snapshotRevision?: unknown }).snapshotRevision) } catch { throw new RegistryError('registry_file_unreadable') }
 }
 /** No barrier exists (the host was rebuilt, or the file was lost): start one and let `completePublication` write the database snapshot. */
 async function startRecoveryBarrier(path: string, databaseRevision: number) {
