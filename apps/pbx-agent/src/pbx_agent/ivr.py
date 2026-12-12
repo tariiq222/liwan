@@ -127,7 +127,7 @@ class IvrConfig(BaseModel):
     database: str = Field(min_length=1, max_length=64)
     revision: StrictInt = Field(gt=0)
     menus: tuple[IvrMenu, ...] = Field(max_length=32)
-    bindings: tuple[IvrBinding, ...] = Field(max_length=500)
+    bindings: tuple[IvrBinding, ...] = Field(max_length=1000)
     closed_prompt_id: StrictInt | None = Field(gt=0)
 
     @model_validator(mode="after")

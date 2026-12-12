@@ -6,11 +6,15 @@ import io
 import json
 import struct
 import subprocess
+import urllib.error
 import wave
 from unittest.mock import patch
 
+from psycopg2.errors import SerializationFailure
+
+from odoo import SUPERUSER_ID, api
 from odoo.exceptions import AccessError, LockError
-from odoo.tests import tagged
+from odoo.tests import TransactionCase, mute_logger, tagged
 
 from .common import (
     AGENT_KEY,
@@ -25,7 +29,7 @@ from .test_telephony_queue_api import LiwanTelephonyQueueApiCase
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_api.tests.common import MembershipCase
 from odoo.addons.liwan_telephony.models.agent_client import _liwan_sign_reverse
-from odoo.addons.liwan_telephony.models.telephony_ivr import EMPTY_CONFIG
+from odoo.addons.liwan_telephony.models.telephony_ivr import _IVR_TOKEN, EMPTY_CONFIG
 
 IVR = '/api/v1/telephony/ivr'
 PROMPTS = '/api/v1/telephony/prompts'
@@ -385,7 +389,7 @@ class TestTelephonyIvr(LiwanTelephonyQueueApiCase):
         self.assertEqual(self.ok('GET', IVR)['active'], EMPTY_CONFIG)
         assert_refused(self, self.api('PATCH', f'/api/v1/telephony/lines/{self.line.id}', json={
             'numbers': [{'number': LINE_NUMBERS[0], 'destination': {'type': 'queue', 'queueId': self.queue.id}}],
-        }), 422, 'invalid', 'draft')
+        }), 403, 'feature_not_included')
         assert_refused(self, self.api('POST', IVR + '/activate', json={'revision': self.publication().revision}), 422, 'invalid', 'draft')
 
     def test_withdrawn_queue_direct_route_cannot_underpin_an_extension_only_menu(self):
@@ -401,6 +405,67 @@ class TestTelephonyIvr(LiwanTelephonyQueueApiCase):
         self.assertEqual(sent[0][2]['menus'], [])
         assert_refused(self, self.api('PUT', IVR, json={'revision': self.publication().revision, 'draft': config}), 422, 'invalid', 'draft')
 
+    def test_background_dependency_repair_seeds_old_company_ownership_without_hours(self):
+        self.stage()
+        self.set_agent()
+        root = self.publication()
+        sent = []
+        missing = {f'/extensions/{self.extension.number}', f'/extensions/{self.spare_extension.number}', f'/queues/{self.queue.id}', f'/lines/{self.line.id}'}
+
+        def answer(_method, url, encoded, _headers):
+            path = '/' + url.split('/', 3)[3]
+            body = json.loads(encoded)
+            sent.append((path, body))
+            if path.startswith('/routing/ivr/'):
+                if missing:
+                    raise urllib.error.HTTPError(url, 422, 'ownership missing', {}, None)
+                return {'applied': True, 'revision': body['revision'], 'company_id': self.company.id}
+            missing.discard(path)
+            return {'applied': True}
+
+        self.patch_agent(answer)
+        root._liwan_sync()
+        self.assertTrue(root.repair_dependencies)
+        self.assertEqual(len(sent), 1)  # UI attempt does no dependency fan-out.
+        with patch('odoo.addons.liwan_telephony.models.telephony_ivr.DEPENDENCY_BATCH_SIZE', 2):
+            for attempt in range(5):
+                root._liwan_sync(seed_dependencies=True)
+                if attempt == 0:
+                    checkpoint = root.dependency_cursor
+                    root._liwan_sync()
+                    self.assertEqual(root.dependency_cursor, checkpoint)
+                if not root.pending_id:
+                    break
+        self.assertFalse(root.pending_id)
+        self.assertFalse(missing)
+        seeded = [path for path, _body in sent if not path.startswith('/routing/ivr/')]
+        self.assertEqual(len(seeded), len(set(seeded)))
+        line = next(body for path, body in sent if path.startswith('/lines/'))
+        self.assertIsNone(line['auth_password'])
+        self.assertFalse(line['generate_credentials'])
+
+    def test_branch_manager_can_mutate_only_own_technical_fence(self):
+        parent_generation = self.env['liwan.telephony.routing.fence'].search([('company_id', '=', self.company.id)]).generation
+        self.sign_in_branch_manager()
+        saved = self.ok('PUT', IVR, {'revision': 0, 'draft': EMPTY_CONFIG})
+        self.assertEqual(saved['draft'], EMPTY_CONFIG)
+        parent_fence = self.env['liwan.telephony.routing.fence'].search([('company_id', '=', self.company.id)])
+        self.assertEqual(parent_fence.generation, parent_generation)
+        with self.assertRaises(ApiError):
+            parent_fence.write({'generation': 999})
+        manager = self.env['res.users'].search([('login', '=', 'telephony_queue_branch_manager')])
+        branch = manager.company_id.with_user(manager).with_context(allowed_company_ids=[manager.company_id.id])
+        fences = self.env['liwan.telephony.routing.fence'].with_user(manager).with_context(allowed_company_ids=[branch.id])
+        own = fences.search([('company_id', '=', branch.id)])
+        fences._liwan_acquire(branch)
+        with self.assertRaises(ApiError):
+            own.write({'generation': 999})
+        self.assertFalse(fences.search([('company_id', '=', self.company.id)]))
+        with self.assertRaises(AccessError):
+            branch.write({'name': 'Arbitrary company edit'})
+        with self.assertRaises(ApiError):
+            fences._liwan_initialize()
+
     def test_activation_payload_size_and_distinct_prompt_limits(self):
         config = self.config(self.upload()['id'])
         prompt_ids = [config['closedPromptId']] + [self.upload(name=f'Recording {i}')['id'] for i in range(8)]
@@ -411,3 +476,88 @@ class TestTelephonyIvr(LiwanTelephonyQueueApiCase):
         with patch('odoo.addons.liwan_telephony.models.telephony_ivr.MAX_PAYLOAD_BYTES', 100):
             assert_refused(self, self.api('POST', IVR + '/activate', json={'revision': 1}), 422, 'invalid', 'draft')
         self.assertFalse(self.publication().pending_id)
+
+
+@tagged('post_install', '-at_install', 'liwan', 'liwan_ivr')
+class TestTelephonyRoutingConcurrency(TransactionCase):
+    def test_committed_fence_retries_first_publication_and_hours_reference_phantoms(self):
+        self.assertTrue(self.env.cr.dbname.startswith('liwan_scratch_'))
+        company_id = self.env.ref('base.main_company').id
+        context = {'allowed_company_ids': [company_id]}
+
+        def environment(cursor):
+            return api.Environment(cursor, SUPERUSER_ID, context)
+
+        with self.registry.cursor() as setup:
+            env = environment(setup)
+            self.assertFalse(env['liwan.telephony.ivr'].search([('company_id', '=', company_id)]))
+            self.assertFalse(env['liwan.telephony.business.hours'].search([('company_id', '=', company_id)]))
+            first = env['liwan.telephony.extension'].create({'number': '84910001'})
+            closed = env['liwan.telephony.extension'].create({'number': '84910002'})
+            prompt = env['liwan.telephony.prompt']._liwan_upload('Concurrency fixture', 'fixture.wav', wav_content())
+            first_id, closed_id, prompt_id = first.id, closed.id, prompt.id
+            setup.commit()
+        try:
+            with self.registry.cursor() as stale_disable, self.registry.cursor() as stale_create:
+                stale_disable.execute('SELECT 1')
+                stale_create.execute('SELECT 1')
+                with self.registry.cursor() as publishing:
+                    env = environment(publishing)
+                    publication = env['liwan.telephony.ivr']._liwan_current(create=True)
+                    publication._liwan_save(0, {
+                        'menus': [{'key': 'main', 'name': 'Main', 'promptId': prompt_id, 'timeoutSeconds': 5, 'attempts': 1,
+                                   'options': [{'digit': '1', 'destination': {'type': 'extension', 'extensionId': first_id}}],
+                                   'fallback': {'type': 'hangup'}}], 'bindings': [], 'closedPromptId': None,
+                    })
+                    publication_id = publication.id
+                    publishing.commit()
+                with self.assertRaises(SerializationFailure), mute_logger('odoo.sql_db'):
+                    environment(stale_disable)['liwan.telephony.extension'].browse(first_id).write({'active': False})
+                with self.assertRaises(SerializationFailure), mute_logger('odoo.sql_db'):
+                    environment(stale_create)['liwan.telephony.ivr']._liwan_current(create=True)
+            with self.registry.cursor() as retry:
+                env = environment(retry)
+                self.assertEqual(env['liwan.telephony.ivr']._liwan_current(create=True).id, publication_id)
+                with self.assertRaises(ApiError):
+                    env['liwan.telephony.extension'].browse(first_id).write({'active': False})
+            with self.registry.cursor() as stale_closed:
+                stale_closed.execute('SELECT 1')
+                with self.registry.cursor() as saving_hours:
+                    env = environment(saving_hours)
+                    hours = env['liwan.telephony.business.hours'].create({
+                        'closed_type': 'extension', 'closed_extension_id': closed_id,
+                    })
+                    hours_id = hours.id
+                    saving_hours.commit()
+                with self.assertRaises(SerializationFailure), mute_logger('odoo.sql_db'):
+                    environment(stale_closed)['liwan.telephony.extension'].browse(closed_id).write({'active': False})
+            with self.registry.cursor() as clear_hours:
+                environment(clear_hours)['liwan.telephony.business.hours'].browse(hours_id).write({
+                    'closed_type': 'hangup', 'closed_extension_id': False,
+                })
+                clear_hours.commit()
+            with self.registry.cursor() as stale_hours:
+                env = environment(stale_hours)
+                self.assertTrue(env['liwan.telephony.extension'].browse(closed_id).active)
+                with self.registry.cursor() as archiving:
+                    environment(archiving)['liwan.telephony.extension'].browse(closed_id).write({'active': False})
+                    archiving.commit()
+                with self.assertRaises(SerializationFailure), mute_logger('odoo.sql_db'):
+                    env['liwan.telephony.business.hours'].browse(hours_id).write({
+                        'closed_type': 'extension', 'closed_extension_id': closed_id,
+                    })
+            with self.registry.cursor() as retry:
+                with self.assertRaises(ApiError):
+                    environment(retry)['liwan.telephony.business.hours'].browse(hours_id).write({
+                        'closed_type': 'extension', 'closed_extension_id': closed_id,
+                    })
+        finally:
+            with self.registry.cursor() as cleanup:
+                env = environment(cleanup)
+                publication = env['liwan.telephony.ivr'].with_context(_liwan_ivr_mutation=_IVR_TOKEN).search([('company_id', '=', company_id)])
+                publication.write({'draft_id': False, 'pending_id': False, 'active_id': False})
+                publication.unlink()
+                env['liwan.telephony.business.hours'].search([('company_id', '=', company_id)]).unlink()
+                env['liwan.telephony.extension'].browse([first_id, closed_id]).unlink()
+                env['liwan.telephony.prompt'].browse(prompt_id).unlink()
+                cleanup.commit()

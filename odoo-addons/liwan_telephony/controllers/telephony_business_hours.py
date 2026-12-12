@@ -19,6 +19,7 @@ from odoo.addons.liwan_telephony.models.telephony_business_hours import (
     check_windows,
     valid_timezone,
 )
+from odoo.addons.liwan_telephony.models.telephony_ivr import lock_ivr_reference
 from odoo.addons.liwan_telephony.serializers.telephony_business_hours import (
     dump_business_hours,
 )
@@ -77,6 +78,11 @@ def parse_business_hours(payload):
         dates.add(value)
         parsed_exceptions.append({'date': value, 'window_ids': [Command.create(window) for window in _windows(item['windows'])]})
     kind, target = (False, None) if payload['closedDestination'] is None else parse_destination(payload['closedDestination'], CLOSED_TYPES, 'closedDestination')
+    if kind in ('extension', 'queue'):
+        record = (request.env['liwan.telephony.extension'].browse(target) if kind == 'extension'
+                  else request.env['liwan.telephony.queue'].browse(target))
+        lock_ivr_reference(record)
+        record.invalidate_recordset(['active'])
     if kind == 'extension' and not request.env['liwan.telephony.extension'].browse(target).active:
         _refuse('closedDestination', request.env._('The closed destination must be active.'))
     if kind == 'queue' and not request.env['liwan.telephony.queue'].browse(target).active:
@@ -105,6 +111,7 @@ class TelephonyBusinessHoursController(http.Controller):
     @requires_feature(EVENTS_FEATURE, IVR_FEATURE, operation='write')
     @requires_capability('telephony.manage')
     def put_business_hours(self, **payload):
+        request.env['liwan.telephony.routing.fence']._liwan_acquire(request.env.company)
         values = parse_business_hours(payload)
         model = request.env['liwan.telephony.business.hours']
         hours = model.search([('company_id', '=', request.env.company.id)], limit=1)

@@ -121,5 +121,10 @@
             <field name="model_id" ref="model_liwan_telephony_ivr_binding"/>
             <field name="domain_force">[('company_id', '=', company_id)]</field>
         </record>
+        <record id="routing_fence_company_rule" model="ir.rule">
+            <field name="name">Telephony routing fence: current company</field>
+            <field name="model_id" ref="model_liwan_telephony_routing_fence"/>
+            <field name="domain_force">[(1, '=', 1)] if user.has_group('base.group_system') else [('company_id', '=', company_id)]</field>
+        </record>
     </data>
 </odoo>

@@ -55,6 +55,17 @@ class IvrRoutesTest(unittest.TestCase):
     def put(self, payload=None, **kwargs):
         return signed_request(self.client, "PUT", "/routing/ivr/1", payload=payload or ivr_payload(), **kwargs)
 
+    def test_binding_limit_matches_odoo_and_browser_contracts(self):
+        from pydantic import ValidationError
+
+        from pbx_agent.ivr import IvrRequest
+        for count in (501, 1000):
+            payload = ivr_payload(bindings=[{"line_id": 9, "did": f"+96611{index:07d}", "menu_key": "main"} for index in range(count)])
+            self.assertEqual(len(IvrRequest.model_validate(payload).bindings), count)
+        with self.assertRaises(ValidationError):
+            bindings = [{"line_id": 9, "did": f"+96611{index:07d}", "menu_key": "main"} for index in range(1001)]
+            IvrRequest.model_validate(ivr_payload(bindings=bindings))
+
     def test_signed_snapshot_revisions_and_withdrawal(self):
         seed(self.store)
         self.assertEqual(self.put().json(), {"applied": True, "revision": 1, "company_id": 1})
@@ -163,6 +174,7 @@ class IvrIngressTest(unittest.TestCase):
 
     def test_two_queue_options_and_extension_share_authenticated_continuation(self):
         from dataclasses import replace
+
         from fakes import queue_row
         seed(self.store)
         self.store.upsert_queue(replace(queue_row("acme"), company_id=1))
@@ -318,6 +330,7 @@ class IvrDedicatedTenantTest(unittest.TestCase):
 class IvrLifecycleTest(unittest.TestCase):
     def test_tenant_purge_removes_prompts_and_snapshot_only_for_target(self):
         from test_admin_routes import ADMIN_TOKEN, ADMIN_TOKEN_HEADER, AdminTenantPurgeTests
+
         from pbx_agent.ivr import IvrRequest, PromptMedia
         helper = AdminTenantPurgeTests()
         helper.setUp()
@@ -339,6 +352,7 @@ class IvrLifecycleTest(unittest.TestCase):
     def test_symlink_tenant_directory_is_never_written(self):
         import tempfile
         from pathlib import Path
+
         from pbx_agent.ivr import IvrRequest, PromptMedia
         with tempfile.TemporaryDirectory() as root:
             directory = Path(root)
@@ -386,6 +400,7 @@ class IvrPublicationTest(unittest.TestCase):
 
     def test_purge_waits_for_the_tenant_publication_lock(self):
         from concurrent.futures import ThreadPoolExecutor, TimeoutError
+
         from pbx_agent.ivr import IvrRequest, PromptMedia
         body = IvrRequest.model_validate(ivr_payload())
         row = body.snapshot("acme", 1)

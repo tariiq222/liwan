@@ -40,3 +40,5 @@ access_ivr_snapshot_manage,liwan.telephony.ivr.snapshot.manage,model_liwan_telep
 access_ivr_menu_manage,liwan.telephony.ivr.menu.manage,model_liwan_telephony_ivr_menu,group_cap_telephony_manage,1,1,1,1
 access_ivr_option_manage,liwan.telephony.ivr.option.manage,model_liwan_telephony_ivr_option,group_cap_telephony_manage,1,1,1,1
 access_ivr_binding_manage,liwan.telephony.ivr.binding.manage,model_liwan_telephony_ivr_binding,group_cap_telephony_manage,1,1,1,1
+access_routing_fence_manage,liwan.telephony.routing.fence.manage,model_liwan_telephony_routing_fence,group_cap_telephony_manage,1,1,0,0
+access_routing_fence_initialize,liwan.telephony.routing.fence.initialize,model_liwan_telephony_routing_fence,base.group_system,1,1,1,0

@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Structured immutable IVR snapshots, optimistic drafts and durable cell delivery."""
+import hashlib
 import json
 import logging
 import re
@@ -22,6 +23,7 @@ _IVR_TOKEN = object()
 KEY_PATTERN = re.compile(r'^[a-zA-Z0-9_-]{1,48}$')
 MAX_PAYLOAD_BYTES = 16 * 1024 * 1024
 MAX_PENDING_ACTIVATIONS = 32
+DEPENDENCY_BATCH_SIZE = 16
 IVR_MODELS = frozenset({
     'liwan.telephony.ivr', 'liwan.telephony.ivr.snapshot', 'liwan.telephony.ivr.menu',
     'liwan.telephony.ivr.option', 'liwan.telephony.ivr.binding', 'liwan.telephony.prompt',
@@ -140,14 +142,9 @@ def cell_destination(row):
 
 def lock_ivr_publications(records):
     """Serialize reference edits with first publication creation and existing publications."""
+    records.env['liwan.telephony.routing.fence']._liwan_acquire(records.company_id)
     publications = records.env['liwan.telephony.ivr'].search([('company_id', 'in', records.company_id.ids)])
     publications._liwan_lock()
-    missing = records.company_id - publications.company_id
-    if missing:
-        try:
-            missing.lock_for_update(allow_referencing=True)
-        except LockError as error:
-            raise ApiError(409, 'conflict', records.env._('An IVR edit is in progress. Try again.')) from error
 
 
 def guard_ivr_reference(records, kind):
@@ -187,6 +184,36 @@ class LiwanOSTelephonyIvrMutation(models.AbstractModel):
         return super().unlink()
 
 
+class LiwanOSTelephonyRoutingFence(models.Model):
+    _name = 'liwan.telephony.routing.fence'
+    _inherit = 'liwan.telephony.ivr.mutation'
+    _description = 'Company telephony routing mutation fence'
+    _liwan_scope = 'tenant'
+
+    company_id = fields.Many2one('res.company', required=True, ondelete='cascade', index=True)
+    generation = fields.Integer(default=0, required=True)
+    _company_unique = models.Constraint('UNIQUE(company_id)', 'Each company has one routing fence.')
+
+    @api.model
+    def _liwan_initialize(self, companies=None):
+        if not self.env.is_system():
+            raise ApiError(403, 'forbidden', self.env._('Use the IVR editor to change this configuration.'))
+        companies = companies if companies is not None else self.env['res.company'].search([])
+        existing = self.search([('company_id', 'in', companies.ids)]).company_id
+        self.with_context(_liwan_ivr_mutation=_IVR_TOKEN).create([{'company_id': company.id} for company in companies - existing])
+
+    @api.model
+    def _liwan_acquire(self, companies):
+        for company in companies.sorted('id'):
+            fence = self.search([('company_id', '=', company.id)], limit=1)
+            if not fence:
+                raise ApiError(503, 'unavailable', self.env._('The telephony package is not configured for this company.'))
+            lock_ivr_reference(fence)
+            fence.invalidate_recordset(['generation'])
+            fence.with_context(_liwan_ivr_mutation=_IVR_TOKEN).write({'generation': fence.generation + 1})
+            fence.flush_recordset(['generation'])
+
+
 class LiwanOSTelephonyIvr(models.Model):
     _name = 'liwan.telephony.ivr'
     _inherit = 'liwan.telephony.ivr.mutation'
@@ -197,6 +224,9 @@ class LiwanOSTelephonyIvr(models.Model):
     company_id = fields.Many2one('res.company', required=True, default=lambda self: self.env.company, index=True)
     revision = fields.Integer(default=0, required=True)
     cell_revision = fields.Char(default='0', required=True)
+    dependency_cursor = fields.Integer(default=0)
+    dependency_fingerprint = fields.Char()
+    repair_dependencies = fields.Boolean(default=False)
     draft_id = fields.Many2one('liwan.telephony.ivr.snapshot', ondelete='restrict', check_company=True)
     active_id = fields.Many2one('liwan.telephony.ivr.snapshot', ondelete='restrict', check_company=True)
     pending_id = fields.Many2one('liwan.telephony.ivr.snapshot', ondelete='restrict', check_company=True)
@@ -204,12 +234,10 @@ class LiwanOSTelephonyIvr(models.Model):
 
     @api.model
     def _liwan_current(self, *, create=False):
+        if create:
+            self.env['liwan.telephony.routing.fence']._liwan_acquire(self.env.company)
         row = self.search([('company_id', '=', self.env.company.id)], limit=1)
         if not row and create:
-            try:
-                self.env.company.lock_for_update(allow_referencing=True)
-            except LockError as error:
-                raise ApiError(409, 'conflict', self.env._('Another IVR edit is in progress. Try again.')) from error
             row = self.with_context(_liwan_ivr_mutation=_IVR_TOKEN).create({})
         return row
 
@@ -224,6 +252,7 @@ class LiwanOSTelephonyIvr(models.Model):
 
     def _liwan_compare(self, revision):
         self.ensure_one()
+        self.env['liwan.telephony.routing.fence']._liwan_acquire(self.company_id)
         self._liwan_lock()
         self.invalidate_recordset()
         if type(revision) is not int or revision < 0:
@@ -270,7 +299,7 @@ class LiwanOSTelephonyIvr(models.Model):
         snapshot.with_context(_liwan_ivr_mutation=_IVR_TOKEN).write({'unconfirmed': True})
         self.with_context(_liwan_ivr_mutation=_IVR_TOKEN).write({
             'pending_id': snapshot.id, 'cell_revision': str(max(time.time_ns() // 1000, int(self.cell_revision) + 1)),
-            'revision': self.revision + 1,
+            'revision': self.revision + 1, 'dependency_cursor': 0, 'dependency_fingerprint': False, 'repair_dependencies': False,
         })
         snapshot._liwan_payload(int(self.cell_revision))  # Refuse oversized snapshots before committing publication.
 
@@ -280,7 +309,7 @@ class LiwanOSTelephonyIvr(models.Model):
             ('ivr_id', '=', self.id), ('id', 'not in', retained), ('unconfirmed', '=', False),
         ]).unlink()
 
-    def _liwan_queue_sync(self):
+    def _liwan_queue_sync(self, *, seed_dependencies=False):
         """A rolled-back publication never leaves Odoo; ack is durable in a new transaction after commit."""
         self.ensure_one()
         database, uid, record_id = self.env.cr.dbname, self.env.uid, self.id
@@ -291,14 +320,14 @@ class LiwanOSTelephonyIvr(models.Model):
             try:
                 with Registry(database).cursor() as cursor:
                     env = api.Environment(cursor, uid, context)
-                    env['liwan.telephony.ivr'].browse(record_id)._liwan_sync()
+                    env['liwan.telephony.ivr'].browse(record_id)._liwan_sync(seed_dependencies=seed_dependencies)
                     cursor.commit()
             except Exception as error:  # noqa: BLE001 - a durable pending snapshot is retried by the cron after postcommit failure
                 _logger.warning('IVR delivery remains pending in database %s: %s', database, type(error).__name__)
 
         self.env.cr.postcommit.add(sync)
 
-    def _liwan_sync(self):
+    def _liwan_sync(self, *, seed_dependencies=False):
         """Hold the publication lock across delivery+ack; retries use exactly the same publication revision."""
         self.ensure_one()
         self._liwan_lock()
@@ -309,9 +338,16 @@ class LiwanOSTelephonyIvr(models.Model):
             self._liwan_stage(self._liwan_snapshot(EMPTY_CONFIG))
         snapshot = self.pending_id or self.active_id
         payload = snapshot._liwan_payload(int(self.cell_revision))
+        delivering_snapshot = False
         try:
+            if seed_dependencies and self.repair_dependencies and not self._liwan_seed_dependencies(snapshot):
+                return
+            delivering_snapshot = True
             answer = self.env['liwan.telephony.agent']._liwan_request('PUT', f'/routing/ivr/{self.company_id.id}', payload)
         except ApiError as error:
+            if (delivering_snapshot and getattr(error.__cause__, 'code', None) == 422
+                    and (not self.repair_dependencies or seed_dependencies)):
+                self.with_context(_liwan_ivr_mutation=_IVR_TOKEN).write({'repair_dependencies': True, 'dependency_cursor': 0})
             _logger.warning('IVR delivery remains pending for company %s: %s', self.company_id.id, error.code)
             return
         # Equal revision confirms a lost response; strictly newer cell state never acknowledges this snapshot.
@@ -320,6 +356,7 @@ class LiwanOSTelephonyIvr(models.Model):
                 or type(answer.get('applied')) is not bool):
             _logger.warning('IVR cell acknowledgement mismatch for company %s', self.company_id.id)
             return
+        self.with_context(_liwan_ivr_mutation=_IVR_TOKEN).write({'repair_dependencies': False})
         if not self.pending_id:
             return  # An active replay repairs a restored cell or missing media without editing the draft token.
         self.with_context(_liwan_ivr_mutation=_IVR_TOKEN).write({'active_id': snapshot.id, 'pending_id': False})
@@ -327,6 +364,38 @@ class LiwanOSTelephonyIvr(models.Model):
             ('ivr_id', '=', self.id), ('unconfirmed', '=', True),
         ]).write({'unconfirmed': False})
         self._liwan_prune()
+
+    def _liwan_seed_dependencies(self, snapshot):
+        """Repair old/restored cell ownership in bounded background batches, never in the UI callback."""
+        lines = snapshot.binding_ids.number_id.line_id
+        queues = snapshot.menu_ids.queue_id | snapshot.menu_ids.option_ids.queue_id | lines.number_ids.queue_id
+        hours = self.env['liwan.telephony.business.hours'].search([('company_id', '=', self.company_id.id)], limit=1)
+        queues |= hours.closed_queue_id
+        pending = queues
+        while pending:
+            discovered = pending.no_answer_queue_id - queues
+            queues |= discovered
+            pending = discovered
+        extensions = (snapshot.menu_ids.extension_id | snapshot.menu_ids.option_ids.extension_id
+                      | lines.number_ids.extension_id | hours.closed_extension_id
+                      | queues.member_ids.extension_id | queues.no_answer_extension_id)
+        dependencies = ([('extension', row) for row in extensions.sorted('id')]
+                        + [('queue', row) for row in queues.sorted('id')]
+                        + [('line', row) for row in lines.sorted('id')])
+        fingerprint = hashlib.sha256(json.dumps([(kind, row.id, str(row.write_date)) for kind, row in dependencies]).encode()).hexdigest()
+        cursor = self.dependency_cursor if self.dependency_fingerprint == fingerprint else 0
+        agent = self.env['liwan.telephony.agent']
+        for kind, row in dependencies[cursor:cursor + DEPENDENCY_BATCH_SIZE]:
+            if kind == 'extension':
+                path, body = f'/extensions/{row.number}', {'database': self.env.cr.dbname, 'company_id': row.company_id.id, 'active': bool(row.active)}
+            elif kind == 'queue':
+                path, body = f'/queues/{row.id}', row._liwan_agent_payload()
+            else:
+                path, body = f'/lines/{row.id}', row._liwan_agent_payload()
+            agent._liwan_request('PUT', path, body)
+            cursor += 1
+            self.with_context(_liwan_ivr_mutation=_IVR_TOKEN).write({'dependency_cursor': cursor, 'dependency_fingerprint': fingerprint})
+        return cursor == len(dependencies)
 
     @api.model
     def _liwan_feature_enabled(self):
@@ -348,7 +417,7 @@ class LiwanOSTelephonyIvr(models.Model):
             if snapshot and not row._liwan_snapshot_allowed(snapshot) and not snapshot._liwan_empty():
                 row._liwan_stage(row._liwan_snapshot(EMPTY_CONFIG))
             if row.pending_id or row.active_id:
-                row._liwan_queue_sync()
+                row._liwan_queue_sync(seed_dependencies=True)
 
 
 class LiwanOSTelephonyIvrSnapshot(models.Model):

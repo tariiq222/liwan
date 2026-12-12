@@ -179,6 +179,7 @@ class LiwanTelephonyTenantExport(models.AbstractModel):
     def _liwan_export_technical_models(self):
         return {
             **super()._liwan_export_technical_models(),
+            'liwan.telephony.routing.fence': REASON_RUNTIME,
             'liwan.telephony.event': REASON_RUNTIME,
             'liwan.telephony.recording.access': REASON_LOG,
         }
