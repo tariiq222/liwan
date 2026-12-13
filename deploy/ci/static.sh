@@ -70,9 +70,12 @@ policies() {
   # The telephony package: the agent's tests (they put their own src on sys.path) and the renderer's. Neither tests
   # folder is a package, so each is discovered from its own directory rather than from the repository root.
   # On GitHub Actions, install apps/pbx-agent/requirements-dev.txt into an isolated temp venv so its pins cannot
-  # overwrite ruff or collide with semgrep in the shared CI Python environment.
+  # overwrite ruff or collide with semgrep in the shared CI Python environment. The ubuntu-24.04 runner image already
+  # ships PostgreSQL 16 (the workflow's "Postgres extensions" step only adds pgvector for another test); it runs the
+  # hours upgrade test, and CI fails that test instead of skipping it.
   if [ "${GITHUB_ACTIONS:-}" = true ]; then
     (
+      export PBX_REQUIRE_POSTGRES=1
       pbx_venv="$(mktemp -d)"
       trap 'rm -rf "$pbx_venv"' EXIT
       python3 -m venv "$pbx_venv"

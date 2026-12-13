@@ -1,8 +1,12 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Telephony datasets of the tenant export: lines (metadata only), line numbers, extensions, queues and their members,
-break reasons, call logs and settings.
+break reasons, call logs, settings, IVR voice prompts (metadata) and IVR menus.
 
 SIP credentials, trunk usernames, passwords, webhook secrets and auth tokens are strictly excluded from this export.
+The audio of a voice prompt is a binary field, which the export framework never copies (it is listed under
+``also_not_included``); only the prompt's name and duration are exported. The IVR revision, cell revision, dependency
+cursor and repair flag, and the queue callback revision and sync flags, are synchronisation bookkeeping of the routing
+engine and are not exported.
 """
 from odoo import api, models
 
@@ -54,6 +58,12 @@ EXTENSION_FIELDS = (
     'break_reason_id',
     'agent_status_changed_at',
     'agent_auto_reason',
+    'routing_dnd',
+    'routing_ring_seconds',
+    'routing_dnd_extension_id',
+    'routing_dnd_queue_id',
+    'routing_no_answer_extension_id',
+    'routing_no_answer_queue_id',
     'company_id',
     'create_date',
     'write_date',
@@ -69,8 +79,12 @@ QUEUE_FIELDS = (
     'max_waiting_callers',
     'hold_music',
     'position_announcement',
+    'wait_time_announcement',
     'position_announcement_seconds',
     'recording',
+    'callback_enabled',
+    'callback_delay_seconds',
+    'callback_prompt_id',
     'no_answer_type',
     'no_answer_extension_id',
     'no_answer_queue_id',
@@ -136,6 +150,68 @@ SETTINGS_FIELDS = (
     'create_date',
     'write_date',
 )
+PROMPT_FIELDS = (
+    'id',
+    'name',
+    'duration_ms',
+    'company_id',
+    'create_date',
+    'write_date',
+)
+IVR_FIELDS = (
+    'id',
+    'company_id',
+    'draft_id',
+    'active_id',
+    'pending_id',
+    'create_date',
+    'write_date',
+)
+IVR_SNAPSHOT_FIELDS = (
+    'id',
+    'ivr_id',
+    'company_id',
+    'closed_prompt_id',
+    'unconfirmed',
+    'create_date',
+    'write_date',
+)
+IVR_MENU_FIELDS = (
+    'id',
+    'snapshot_id',
+    'company_id',
+    'key',
+    'name',
+    'prompt_id',
+    'timeout_seconds',
+    'attempts',
+    'destination_type',
+    'extension_id',
+    'queue_id',
+    'create_date',
+    'write_date',
+)
+IVR_OPTION_FIELDS = (
+    'id',
+    'menu_id',
+    'company_id',
+    'digit',
+    'destination_type',
+    'extension_id',
+    'queue_id',
+    'target_menu_id',
+    'create_date',
+    'write_date',
+)
+IVR_BINDING_FIELDS = (
+    'id',
+    'snapshot_id',
+    'company_id',
+    'number_id',
+    'menu_key',
+    'create_date',
+    'write_date',
+)
 
 
 class LiwanTelephonyTenantExport(models.AbstractModel):
@@ -170,8 +246,35 @@ class LiwanTelephonyTenantExport(models.AbstractModel):
                 fields=CALL_FIELDS,
             ),
             model_dataset(
+                self.env, APP, 'telephony_report_schedules', 'Report schedules', 'liwan.telephony.report.schedule',
+                fields=('id', 'name', 'company_id', 'owner_id', 'frequency', 'time', 'timezone', 'queue_id', 'recipient_ids', 'active', 'create_date', 'write_date'),
+            ),
+            model_dataset(
                 self.env, APP, 'telephony_settings', 'Settings', 'liwan.telephony.settings',
                 fields=SETTINGS_FIELDS,
+            ),
+            model_dataset(
+                self.env, APP, 'telephony_prompts', 'IVR voice prompts', 'liwan.telephony.prompt',
+                fields=PROMPT_FIELDS,
+            ),
+            model_dataset(
+                self.env, APP, 'telephony_ivrs', 'IVR publications', 'liwan.telephony.ivr', fields=IVR_FIELDS,
+            ),
+            model_dataset(
+                self.env, APP, 'telephony_ivr_snapshots', 'IVR configurations', 'liwan.telephony.ivr.snapshot',
+                fields=IVR_SNAPSHOT_FIELDS,
+            ),
+            model_dataset(
+                self.env, APP, 'telephony_ivr_menus', 'IVR menus', 'liwan.telephony.ivr.menu',
+                fields=IVR_MENU_FIELDS,
+            ),
+            model_dataset(
+                self.env, APP, 'telephony_ivr_options', 'IVR menu options', 'liwan.telephony.ivr.option',
+                fields=IVR_OPTION_FIELDS,
+            ),
+            model_dataset(
+                self.env, APP, 'telephony_ivr_bindings', 'IVR number bindings', 'liwan.telephony.ivr.binding',
+                fields=IVR_BINDING_FIELDS,
             ),
         ]
 
@@ -179,6 +282,8 @@ class LiwanTelephonyTenantExport(models.AbstractModel):
     def _liwan_export_technical_models(self):
         return {
             **super()._liwan_export_technical_models(),
+            'liwan.telephony.routing.fence': REASON_RUNTIME,
             'liwan.telephony.event': REASON_RUNTIME,
+            'liwan.telephony.report.attempt': REASON_LOG,
             'liwan.telephony.recording.access': REASON_LOG,
         }

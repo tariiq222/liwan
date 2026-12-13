@@ -1,0 +1,1 @@
+Adds company-owned audio and structured IVR publication tables. The post migration initializes a private per-company routing mutation fence for all existing companies; new-company creation initializes its fence in the same transaction. Existing DIDs retain their direct routing and acquire no IVR binding.

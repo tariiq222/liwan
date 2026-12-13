@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { hasFeature } from '@/modules/registry'
+import TelephonyBusinessHoursSettingsCard from '@/components/telephony/TelephonyBusinessHoursSettingsCard.vue'
 import TelephonyBreakReasonsCard from '@/components/telephony/TelephonyBreakReasonsCard.vue'
 import TelephonyExtensionsCard from '@/components/telephony/TelephonyExtensionsCard.vue'
 import TelephonyLinesCard from '@/components/telephony/TelephonyLinesCard.vue'
@@ -16,9 +18,11 @@ const route = useRoute()
 const { t } = useI18n()
 const { can } = useAccess()
 const { parts, shows } = useSettingsPage('telephony')
+const { me } = useMe()
 const canManage = computed(() => can('telephony.manage'))
+const hoursWithdrawn = computed(() => canManage.value && !hasFeature(me.value, 'telephony.ivr'))
 const normalizedPath = computed(() => route.path.replace(/\/+$/, '') || '/')
-const isSubPage = computed(() => /^\/settings\/apps\/telephony\/(?:lines|queues)\/(?!new$)[^/]+\/edit(?:\/|$)/.test(normalizedPath.value))
+const isSubPage = computed(() => normalizedPath.value === '/settings/apps/telephony/ivr' || /^\/settings\/apps\/telephony\/(?:lines|queues)\/(?!new$)[^/]+\/edit(?:\/|$)/.test(normalizedPath.value))
 </script>
 
 <template>
@@ -30,6 +34,9 @@ const isSubPage = computed(() => /^\/settings\/apps\/telephony\/(?:lines|queues)
       <template v-else>
         <TelephonyLinesCard v-if="shows('lines')" id="lines" :can-edit="canManage" />
         <TelephonyExtensionsCard v-if="shows('extensions')" id="extensions" :can-edit="canManage" />
+        <TelephonyBusinessHoursSettingsCard v-if="shows('businessHours')" id="businessHours" :can-edit="canManage" />
+        <TelephonyBusinessHoursSettingsCard v-else-if="hoursWithdrawn" id="businessHours" :can-edit="canManage" withdrawn />
+        <SharedRecordSection v-if="shows('ivr')" id="ivr" variant="panel" :title="t('telephony.ivr.title')" :description="t('telephony.ivr.entryHint')"><UButton to="/settings/apps/telephony/ivr" icon="i-lucide-workflow" :label="t('telephony.ivr.open')" /></SharedRecordSection>
         <TelephonyRecordingSettingsCard v-if="shows('recording')" id="recording" :can-edit="canManage" />
         <TelephonyQueuesCard v-if="shows('queues')" id="queues" :can-edit="canManage" />
         <TelephonyQueueSettingsCard v-if="shows('queueSettings')" id="queueSettings" :can-edit="canManage" />

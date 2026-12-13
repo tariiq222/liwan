@@ -1,0 +1,23 @@
+{
+  "closedDestination": {
+    "announcement": null,
+    "extension": null,
+    "number": null,
+    "queue": null,
+    "type": "hangup"
+  },
+  "exceptions": [
+    {
+      "date": "2026-12-25",
+      "windows": []
+    }
+  ],
+  "timezone": "Europe/London",
+  "weekly": [
+    {
+      "day": 0,
+      "endMinute": 1020,
+      "startMinute": 480
+    }
+  ]
+}

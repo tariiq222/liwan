@@ -19,6 +19,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from pbx_agent.cell_db import CellStoreError
 from pbx_agent.esl import EslError
+from pbx_agent.ivr import PromptMedia
 from pbx_agent.recordings import purge_tenant_recordings, stop_recordings
 from pbx_agent.tenants import DATABASE_NAME, TENANT_ID
 
@@ -28,6 +29,7 @@ if TYPE_CHECKING:
     from pbx_agent.esl import EslClient
     from pbx_agent.ingest import EslIngest
     from pbx_agent.queue import EventQueue
+    from pbx_agent.queue_status import QueueStatus
     from pbx_agent.sessions import SessionManager
     from pbx_agent.settings import Settings
     from pbx_agent.tenants import TenantConfig
@@ -88,6 +90,8 @@ def register_admin_routes(
     queue: EventQueue,
     callcenter: CallCenter,
     ingest: EslIngest | None = None,
+    queue_status: QueueStatus | None = None,
+    callbacks=None,
 ) -> None:
     """Mount private control-plane tenant lifecycle routes on ``app``."""
 
@@ -117,6 +121,8 @@ def register_admin_routes(
         # Record durable purge tombstone and clear local SQLite queue (including pending_uploads) first so
         # Reconciler, EslIngest, Delivery, RecordingUploader, and mod_xml_curl immediately ignore this tenant.
         queue_rows_deleted = await run_in_threadpool(queue.purge_tenant, effective_tid)
+        if queue_status is not None:
+            queue_status.forget(effective_tid)
 
         # Fail closed on FreeSWITCH ESL errors BEFORE deleting fs_lines from cell_db so retries still know
         # which gateways must be killed and a failed ESL call never reports 200 purged.
@@ -147,7 +153,10 @@ def register_admin_routes(
 
         try:
             recordings_deleted = await run_in_threadpool(purge_tenant_recordings, settings.recordings_dir, effective_tid)
-        except (OSError, ValueError) as error:
+            await run_in_threadpool(PromptMedia(settings.ivr_media_dir).purge, effective_tid)
+            if callbacks is not None:
+                await run_in_threadpool(callbacks.purge_tenant, effective_tid)
+        except (EslError, OSError, ValueError) as error:
             raise HTTPException(status_code=502) from error
 
         try:

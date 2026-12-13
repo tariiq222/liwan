@@ -17,8 +17,12 @@ def dump_queue(queue):
         'maxWaitingCallers': queue.max_waiting_callers,
         'holdMusic': queue.hold_music,
         'positionAnnouncement': queue.position_announcement,
+        'waitTimeAnnouncement': queue.wait_time_announcement,
         'positionAnnouncementSeconds': queue.position_announcement_seconds,
         'recording': queue.recording,
+        'callbackEnabled': queue.callback_enabled,
+        'callbackDelaySeconds': queue.callback_delay_seconds,
+        'callbackPromptId': queue.callback_prompt_id.id or None,
         'noAnswerDestination': dump_destination(
             queue.no_answer_type,
             extension=queue.no_answer_extension_id,

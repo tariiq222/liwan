@@ -7,6 +7,7 @@ def dump_line_number(row):
     """One DID row on a line, with the extension or queue it routes to (if any)."""
     return {
         'number': row.number,
+        'followBusinessHours': bool(row.follow_business_hours),
         'destination': (
             dump_destination(row.destination_type, extension=row.extension_id, queue=row.queue_id)
             if row.destination_type

@@ -5,7 +5,7 @@ import { telephonyHandlers } from './telephonyHandlers'
 
 const meta = {
   title: 'Settings/TelephonyQueuesCard', component: TelephonyQueuesCard,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/apps/telephony.vue:34', 'قائمة قوائم الانتظار في إعدادات الاتصالات.') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/apps/telephony.vue:41', 'قائمة قوائم الانتظار في إعدادات الاتصالات.') },
   args: { id: 'queues', canEdit: true },
   render: args => ({ components: { TelephonyQueuesCard }, setup: () => ({ args }), template: '<div class="max-w-4xl"><TelephonyQueuesCard v-bind="args" /></div>' }),
 } satisfies Meta<typeof TelephonyQueuesCard>

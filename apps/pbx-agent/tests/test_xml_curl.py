@@ -14,7 +14,7 @@ from fakes import FakeCellStore, make_settings, make_tenant, queue_row
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from pbx_agent.cell_db import RecordingConfigRow  # noqa: E402
+from pbx_agent.cell_db import LineRouteRow, RecordingConfigRow  # noqa: E402
 from pbx_agent.xml_curl import (  # noqa: E402
     is_outbound_destination_allowed,
     render_xml_curl,
@@ -111,7 +111,7 @@ class XmlCurlTest(unittest.TestCase):
             max_concurrent=4,
             active=True,
             is_default_outbound=False,
-            routes=[("+966112223333", "extension", "1001")],
+            routes=[LineRouteRow("+966112223333", "extension", "1001")],
         )
         mode_b_auth = ET.fromstring(
             render_xml_curl(
@@ -281,7 +281,7 @@ class XmlCurlTest(unittest.TestCase):
             max_concurrent=10,  # min(tenant 15, line 10) = 10
             active=True,
             is_default_outbound=True,
-            routes=[("+966112223333", "extension", "1001")],
+            routes=[LineRouteRow("+966112223333", "extension", "1001")],
         )
         # Recording config missing -> fail-closed (no record_session!)
         xml_no_rec = render_xml_curl(
@@ -398,7 +398,7 @@ class XmlCurlTest(unittest.TestCase):
             max_concurrent=10,
             active=True,
             is_default_outbound=True,
-            routes=[("+966112223333", "extension", "1001")],
+            routes=[LineRouteRow("+966112223333", "extension", "1001")],
         )
         by_gw = render_xml_curl(
             {
@@ -447,7 +447,7 @@ class XmlCurlTest(unittest.TestCase):
             max_concurrent=4,
             active=True,
             is_default_outbound=False,
-            routes=[("+966114445555", "extension", "1001")],
+            routes=[LineRouteRow("+966114445555", "extension", "1001")],
         )
         mode_b_in = render_xml_curl(
             {
@@ -514,7 +514,7 @@ class XmlCurlTest(unittest.TestCase):
             max_concurrent=10,
             active=True,
             is_default_outbound=default,
-            routes=[(did, target_type, target)],
+            routes=[LineRouteRow(did, target_type, target)],
         )
 
     def _no_answer(self, queue_id: int = 4, *, announcement: bool = True, **variables: str) -> str:
@@ -535,6 +535,8 @@ class XmlCurlTest(unittest.TestCase):
             (2, "longest_idle", "longest-idle-agent", "ringback", "tone_stream://%(2000,4000,440,480);loops=-1"),
             (3, "round_robin", "round-robin", "silence", "silence_stream://-1"),
             (4, "sequential", "sequentially-by-agent-order", "default", "local_stream://liwan_default"),
+            (5, "random", "random", "default", "local_stream://liwan_default"),
+            (6, "fewest_calls", "agent-with-fewest-calls", "default", "local_stream://liwan_default"),
         )
         for queue_id, strategy, _engine, hold_music, _moh in cases:
             self.store.upsert_queue(replace(queue_row("acme"), queue_id=queue_id, strategy=strategy, hold_music=hold_music))

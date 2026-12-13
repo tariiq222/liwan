@@ -121,6 +121,18 @@ class SourceTest(unittest.TestCase):
                 source.explicit_tag(policy, tag)
             self.assertEqual((raised.exception.reason, raised.exception.exit_code), (reason, EXIT_REFUSED))
 
+    def test_a_rebuild_names_its_release_under_either_policy(self):
+        for policy in ('explicit', 'highest'):
+            with self.subTest(policy=policy):
+                self.assertEqual(source.explicit_tag(policy, 'release/19.0.1.0.7', rebuild=True), 'release/19.0.1.0.7')
+                for tag, reason in ((None, 'tag_required'), ('release/x', 'invalid_tag')):
+                    with self.assertRaises(ReleaseError) as raised:
+                        source.explicit_tag(policy, tag, rebuild=True)
+                    self.assertEqual((raised.exception.reason, raised.exception.exit_code), (reason, EXIT_REFUSED))
+        with self.assertRaises(ReleaseError) as raised:  # an unknown policy is as wrong for a rebuild as for a run
+            source.explicit_tag('latest', 'release/19.0.1.0.7', rebuild=True)
+        self.assertEqual(raised.exception.reason, 'invalid_tag_policy')
+
     def test_an_environment_is_any_lowercase_name_not_a_fixed_pair(self):
         for name in ('staging', 'production', 'acme', 'dedicated-1'):
             self.assertTrue(source.ENVIRONMENT_NAME.fullmatch(name), name)

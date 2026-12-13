@@ -265,6 +265,60 @@ node deploy/shared/registry-recover.mjs --registry <stateDir>/registry.json --re
 #     the durable authority agree. The guard keeps answering 503 until then; restart it afterwards (step 3).
 ```
 
+Recovery on an empty or rebuilt host. After the control-plane database is restored on a new host, `init-host.sh` has
+written a deny-all registry file at revision 0 and no barrier exists. `POST /v1/registry/recover` then starts its own
+barrier (`{"snapshotRevision":N}`, N the database revision), writes the database snapshot over the file and clears the
+barrier. The file is also republished when it is missing. If that call threw after starting the barrier, calling it
+again finishes the barrier it left. If the control plane was killed instead (SIGKILL, OOM, host loss), the publisher
+lock is still there and the next call answers `registry_lock_unavailable` until the lock is released offline: run
+step 2a above (`--release-lock`, every publisher stopped), then call the route again. With no barrier the route refuses,
+and leaves the file and the registry tables untouched, in these cases:
+
+- the file's `snapshotRevision` equals the database revision: `registry_recovery_not_needed` (the registry is current);
+- the file's `snapshotRevision` is above the database revision: `registry_ahead_of_database` (the file carries
+  authority the database lacks, so an operator must find out why before anything is overwritten);
+- the file is not a valid snapshot (`registry_file_unreadable`): not a regular file (a symlink or FIFO is never
+  followed), not JSON, not `schemaVersion` 1 with a `snapshotRevision` and a `targets` array of valid targets, or
+  revision 0 carrying a target.
+
+A database at revision 0 with no file also answers `registry_recovery_not_needed`: no file already means no tenant is
+routed. Every authorized call that gets as far as the database snapshot, refused or not, writes the `registry.recovery_requested`
+audit event (an onboarding refusal rolls back before it).
+
+Host command for a rebuilt host. Before any vendor can sign in there is no one to call the route, so the host operator
+runs the same recovery from the control-plane compose project (`<compose files>` are the production control-plane files):
+
+```sh
+docker compose <compose files> --profile admin run --rm --pull never -T control-admin registry-recover "<reason>"
+```
+
+It takes exactly one argument, the reason (3 to 1000 characters after trimming, as on the route), calls the same
+`recoverRegistry` as the route and needs no vendor session or step-up: it has the trust of `bootstrap-owner`, since root
+on the host can already write `registry.json`. Success prints `registry_recovered snapshotRevision=N` and exits 0. A
+refusal prints its code (or, for a bad reason or argument count, a message) on stderr, exits 1 and leaves the registry
+file untouched. The codes are:
+
+- `registry_recovery_not_needed`, `registry_ahead_of_database`, `registry_file_unreadable`: as for the route, refused
+  after the audit event is written;
+- `registry_unavailable`: `LIWAN_TENANT_REGISTRY_PATH` is not set for the service;
+- `registry_lock_unavailable`: a publisher lock is held or was left by a hard kill (step 2a above);
+- `shared_onboarding_readiness_required`, `shared_onboarding_forbidden`, `tenant_operations_unavailable`: an enabled
+  binding belongs to an onboarding that is not ready to publish (see below).
+
+The `registry.recovery_requested` audit event is written, with the actor `operator` instead of a vendor account and the
+trimmed reason, only when the call reaches the database snapshot: the first three codes above leave it, and so does
+success. A bad reason or argument count, `registry_unavailable`, `registry_lock_unavailable` and the onboarding refusals
+stop earlier (the onboarding refusals roll their transaction back) and leave no audit row. The `--release-lock` step above still comes first after
+a hard kill.
+
+On a rebuilt host the onboarding refusals are the one case the host command cannot get past. The command skips only its
+own vendor-capability check; the onboarding owner's grants and the tenant must still hold. A self-signup onboarding
+still in `activating` with an enabled binding is owned by the commercial-fulfillment identity, which the grant check
+refuses (`actorHolds` knows only vendor accounts), so the command answers `shared_onboarding_forbidden` for the whole
+host until the shared worker moves that onboarding to `active`. An onboarding in any other stage but `activating` or
+`active` (for example `needs_intervention`) answers `shared_onboarding_readiness_required` instead, and needs the operator
+to resolve it first. Start the shared worker, wait for it to finish the onboarding, and run the command again.
+
 `node --test deploy/shared/registry-recover.test.mjs` covers this offline: recovery leaves the registry bytes
 unchanged, refuses an invalid registry, refuses a registry behind the barrier or a barrier with no revision (and
 keeps both marker files), clears one whose registry carries the revision, and releases a stale publisher lock

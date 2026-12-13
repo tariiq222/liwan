@@ -13,7 +13,8 @@ and `apps/control-plane/src/shared/admin-password-runner.ts`.
 | `tenant_status_effect.py` | Set the tenant profile status (`active` or `suspended`) so a suspended subscription stops the tenant's users. |
 | `tenant_drop_effect.py` | Final deletion of a tenant workspace in separate idempotent stages (see `docs/operations/tenant-deletion-effects.md`). `tenant_drop_files.py` is its stdlib-only file removal, also run inside the Odoo containers. |
 | `tenant_storage_effect.py` | Provision one tenant's object storage: bucket, IAM user, policy and secret key on OCI, wired into the tenant's `fs.storage` record (see "Tenant storage effect"). Its `drop` removes the same resources of a tenant being deleted. `oci_provision.py` is the OCI side, run only inside the one-shot `tenant-storage` container. |
-| `effect_gate.py` | The only entry to the seven effects above (see below). |
+| `tenant_deletion_arm_effect.py` | `arm`, `disarm` and `status` of the gate's own deletion ledger (`deletion_ledger.py`, `<stateDir>/deletion-ledger/<tenantId>.json`): the gate's record that one tenant's deletion may run, written with the gate's clock, in the local instance only. |
+| `effect_gate.py` | The only entry to the effects above (see below). |
 | `effect_schema.py` | The gate's per-effect request schemas: allowed keys, exact types, strict identifier patterns. |
 | `scratch_effect.py` | Scratch-only driver used by the plans acceptance test. |
 | `catalog_source.py` | Re-export of the registered catalog source resolver from `tools/liwan_cli`. |
@@ -106,13 +107,32 @@ tests spawn it with `--scope local|network` and their own stdin and stdout. Wire
   The peer keeps the connection open until the final line: stdin EOF means it hung up.
 - out: the effect's lines unchanged, then `{"exit": <code>}` (128 plus the signal number when a signal ended it).
 - refusal: `{"error_code": <code>}` then `{"exit": 2}`, with `request_invalid`, `effect_unknown`, `config_forbidden`,
-  `runtime_unconfigured`, `runtime_invalid`, `runtime_untrusted`, `effect_scope_refused`, `network_secrets_present`, `deletion_disabled` or `effect_start_failed`.
+  `runtime_unconfigured`, `runtime_invalid`, `runtime_untrusted`, `effect_scope_refused`, `network_secrets_present`, `deletion_disabled`, `deletion_unarmed`,
+  `deletion_arm_maturing`, `deletion_binding_mismatch`, `deletion_arm_settings_invalid` or `effect_start_failed`. The drop effect adds, inside its
+  own stages, `backup_tenant_mismatch` and `restore_copy_unbound` (below).
 - trust rule: the config file, `composeFile`, `envFile` and all their ancestor directories belong to root or the gate's
   account and are not group or other writable; `stateDir` may be group-writable only with the sticky bit and its effect
   subdirectories belong to the gate's account and are not writable by group or other (`backups` is 0750: the worker
   reads manifests there and cannot write; `classifications` is 0755). A real `tenant_drop_effect` run (`dryRun` not `true`), a real
   `tenant_storage_effect` `drop`, a real `tenant_offsite_purge_effect` and a real `tenant_telephony_effect` `drop` or `purge` also need
   `LIWAN_TENANT_DELETION_ENABLED=true` in the gate's own environment: all destroy a tenant's resources.
+- armed ledger: after the flag and the trust rule, every one of those real requests also needs the gate's own entry for its tenant in
+  `<stateDir>/deletion-ledger` (written earlier by `tenant_deletion_arm_effect` `arm`, never by the caller): `deletion_unarmed` when there is none
+  or it is past its TTL, `deletion_binding_mismatch` when the request's `database`, deletion `requestId`, control tenant id or off-site prefix differ
+  from the entry's (the storage `requestId` and the telephony `drop` are not bound), `deletion_arm_maturing` until `LIWAN_TENANT_DELETION_ARM_HOURS`
+  (default 72) have passed on the gate's clock. The entry dies after `LIWAN_TENANT_DELETION_ARM_TTL_HOURS` (default the delay plus 14 days) and at
+  most `LIWAN_TENANT_DELETION_MAX_ARMED` (default 3) are live at once (`deletion_arm_limit` on the arm); a malformed setting is
+  `deletion_arm_settings_invalid`. The arm effect is `local` scope only and works with the flag off; dry runs never read the ledger; the network
+  instance only reads it. A link, a foreign owner or a group-writable entry or directory is `runtime_untrusted`.
+  The destructive set is what is left after the listed safe operations (`SAFE_OPERATIONS`: storage `ensure`, `verify`, `rotate`; telephony `ensure`,
+  `verify`, `suspend`, `resume`), so an operation added to the schema is a deletion until it is classified; the drop effect and the off-site purge
+  have no safe operation. A test keeps every effect and operation classified.
+- the drop effect binds what the ledger cannot: `purge_local_backups` refuses (`backup_tenant_mismatch`) any listed backup whose
+  `backups/<id>/store/` does not hold exactly this plan's tenant directory (the backup effect captures into `store/<tenant id>/candidate/<stamp>/`;
+  the reservation holds no tenant), before it removes any of them, and a missing backup is done. `remove_restore_copies` proves every copy before
+  it removes any: a copy whose database exists must carry this tenant's marker; a copy whose database is gone is finished by name only when the
+  gate's own record `restore-effects/<name>.json` names (by `backupId`, the one fact it holds) a local backup of this tenant, or when nothing of it
+  is left; anything else is `restore_copy_unbound`. The record is removed last so a resumed run still has it.
 - scope: `--scope local|network` on the gate's command line says which effects this instance serves (never the environment, which an
   `EnvironmentFile=` line could override). `network` serves only `tenant_offsite_purge_effect` and the `purge` operation of
   `tenant_telephony_effect` (the two that need the network and hold their own secrets) and trusts only the `tenant-telephony` and

@@ -229,6 +229,10 @@ class TestTelephonyEvents(LiwanTelephonyEventsCase):
         refreshed = self.call_of('1764049999.9')
         self.assertEqual((refreshed.state, refreshed.recording_state), ('answered', 'available'))
         self.assertTrue(self.api('GET', f'{CALLS}/{call.id}').json()['canListen'])
+        self.assertEqual(self.api('GET', link).status_code, 404)
+        self.assertEqual(sent, [])
+        self.assertEqual(self.api('GET', f'{CALLS}/{call.id}').json()['recordingState'], 'none')
+        self.post_event(self.make_envelope('rec-3', state='ended', ended_at='2026-11-25T09:02:00Z'))
         granted = self.api('GET', link)
         self.assertEqual((granted.status_code, granted.json()), (200, {
             'url': 'https://recordings.test/1764049999.9.wav', 'expiresInSeconds': 60,

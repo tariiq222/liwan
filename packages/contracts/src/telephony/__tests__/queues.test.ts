@@ -39,8 +39,12 @@ const QUEUE = {
   maxWaitingCallers: 0,
   holdMusic: 'default',
   positionAnnouncement: false,
+  waitTimeAnnouncement: false,
   positionAnnouncementSeconds: 45,
   recording: 'policy',
+  callbackEnabled: false,
+  callbackDelaySeconds: 30,
+  callbackPromptId: null,
   noAnswerDestination: HANGUP,
   members: [{ extension: EXTENSION, position: 1 }],
 }
@@ -74,7 +78,7 @@ const SETTINGS = {
 
 const OPTIONS = {
   enums: {
-    strategy: ['ring_all', 'longest_idle', 'round_robin', 'sequential'],
+    strategy: ['ring_all', 'longest_idle', 'round_robin', 'sequential', 'random', 'fewest_calls'],
     holdMusic: ['default', 'ringback', 'silence'],
     agentStatusPolicy: ['agent', 'supervisor', 'both'],
     recording: ['policy', 'never'],
@@ -132,6 +136,12 @@ describe('TelephonyDestinationSchema', () => {
 })
 
 describe('TelephonyQueueSchema', () => {
+  it.each(['ring_all', 'longest_idle', 'round_robin', 'sequential', 'random', 'fewest_calls'])('accepts %s in queue writes and company defaults', (strategy) => {
+    expect(TelephonyQueueSchema.parse({ ...QUEUE, strategy }).strategy).toBe(strategy)
+    expect(TelephonyQueueWriteSchema.parse({ strategy })).toEqual({ strategy })
+    expect(TelephonySettingsSchema.parse({ ...SETTINGS, queueDefaultStrategy: strategy }).queueDefaultStrategy).toBe(strategy)
+  })
+
   it('accepts a queue, its list and its delete confirmation', () => {
     expect(TelephonyQueueSchema.parse(QUEUE)).toEqual(QUEUE)
     expect(TelephonyQueueListSchema.parse({ items: [QUEUE], total: 1 }).total).toBe(1)
@@ -145,7 +155,7 @@ describe('TelephonyQueueSchema', () => {
       { name: '' },
       { name: 'a'.repeat(81) },
       { number: '1' },
-      { strategy: 'random' },
+      { strategy: 'unknown' },
       { maxWaitSeconds: 9 },
       { maxWaitSeconds: 7201 },
       { noAnswerRetries: 21 },
@@ -161,6 +171,24 @@ describe('TelephonyQueueSchema', () => {
     ]) {
       expect(() => TelephonyQueueSchema.parse({ ...QUEUE, ...change })).toThrow()
     }
+  })
+
+  it('validates callback policy without accepting an alternate caller number', () => {
+    expect(TelephonyQueueSchema.parse({ ...QUEUE, callbackEnabled: true, callbackPromptId: 9 }).callbackEnabled).toBe(true)
+    for (const change of [{ callbackDelaySeconds: 14 }, { callbackDelaySeconds: 301 }, { callbackPromptId: 0 }, { callbackEnabled: true }, { callbackEnabled: true, callbackPromptId: 9, callbackDelaySeconds: 300 }]) {
+      expect(() => TelephonyQueueSchema.parse({ ...QUEUE, ...change })).toThrow()
+    }
+    expect(() => TelephonyQueueWriteSchema.parse({ callbackNumber: '+966500000077' })).toThrow()
+    expect(TelephonyQueueWriteSchema.parse({ callbackEnabled: false })).toEqual({ callbackEnabled: false })
+  })
+
+  it('accepts opt-in wait estimates with the shared interval and rejects untyped flags', () => {
+    expect(TelephonyQueueSchema.parse({ ...QUEUE, waitTimeAnnouncement: true, positionAnnouncement: false }).waitTimeAnnouncement).toBe(true)
+    expect(TelephonyQueueWriteSchema.parse({ waitTimeAnnouncement: false })).toEqual({ waitTimeAnnouncement: false })
+    for (const value of [1, 'true', null]) {
+      expect(() => TelephonyQueueWriteSchema.parse({ waitTimeAnnouncement: value })).toThrow()
+    }
+    expect(TelephonyQueueWriteSchema.parse({})).toEqual({})
   })
 
   it('takes a partial write with ids in place of records', () => {
@@ -223,7 +251,7 @@ describe('TelephonySettingsSchema', () => {
       { recordingRetentionDays: 0 },
       { recordingRetentionDays: 3651 },
       { recordingRetentionDays: 30.5 },
-      { queueDefaultStrategy: 'random' },
+      { queueDefaultStrategy: 'unknown' },
       { queueRingSeconds: 4 },
       { queueRingSeconds: 121 },
       { queueWrapUpSeconds: 601 },
@@ -256,7 +284,7 @@ describe('TelephonySettingsOptionsSchema', () => {
     const { announcement: _dropped, ...enums } = OPTIONS.enums
     for (const change of [
       { enums },
-      { enums: { ...OPTIONS.enums, strategy: ['random'] } },
+      { enums: { ...OPTIONS.enums, strategy: ['unknown'] } },
       { ranges: { queueRingSeconds: [5] } },
       { ranges: { queueRingSeconds: [5, 60, 120] } },
       { defaults: null },

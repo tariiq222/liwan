@@ -17,7 +17,7 @@ import { runTenantDeletions, queueLastCalls, tenantDeletionMode, type TenantDele
 import { sendTenantDeletionNotices, tenantDeletionNotice as deletionContent } from '../commercial/tenant-deletion-notices.js'
 import { assertCustomerNotRetiring, tenantDeletionRunOf, deletionClockRunningSql } from '../commercial/tenant-deletion-read.js'
 import { planDigestOf, canonicalJson } from '../commercial/tenant-deletion-plan.js'
-import type { DeletionEffects } from '../commercial/tenant-deletion-effects.js'
+import type { ArmBinding, ArmStatus, DeletionEffects } from '../commercial/tenant-deletion-effects.js'
 import { createDeletionEffects } from '../shared/tenant-deletion-effects-runner.js'
 import { publishRegistryMutation } from '../shared/registry-store.js'
 import { tenantDeletionActor } from '../shared/tenant-deletion-authority.js'
@@ -41,6 +41,53 @@ class FakeEffects implements DeletionEffects {
   holdAtCommit() { this.verdicts = [{ verdict: 'ok', fenced: false, checks: { company: true, marker: 'match' } }, { verdict: 'refused', code: 'identity_marker_mismatch', fenced: false, checks: { marker: 'mismatch' } }] }
   /** Runs `fn` once, during the commit's verification (the second `dry:verify`), i.e. after the plan was frozen and access was stopped but before the commit is recorded. */
   atCommit(fn: () => Promise<void>) { let n = 0; this.after = async name => { if (name === 'dry:verify' && ++n === 2) await fn() } }
+  /**
+   * The gate's deletion ledger with its own clock (epoch seconds). The delay is 0 unless a test sets it, so a run needs no waiting; a test about the wait sets `delaySeconds` and moves `clock`.
+   * Its calls are kept apart from `calls`, which lists only the effects that delete.
+   */
+  ledger = new Map<string, ArmBinding & { armedAt: number }>()
+  clock = 1_800_000_000
+  delaySeconds = 0
+  /** The gate's cap on live entries of other tenants. */
+  maxArmed = Number.MAX_SAFE_INTEGER
+  armLog: string[] = []
+  /** Runs inside the next `arm` calls, before the gate answers (something else changes while the arm pass is at work). */
+  onArm?: () => Promise<void>
+  /** A code the arm effect refuses with, as the gate does at its limit. */
+  armRefusal?: string
+  /** The answers `status` gives next, before it looks at the ledger. */
+  statusQueue: ArmStatus[] = []
+  offsiteRequests: string[] = []
+  telephonyRequests: string[] = []
+  private times(entry: { armedAt: number }) { return { armedAt: entry.armedAt, matureAt: entry.armedAt + this.delaySeconds, expiresAt: entry.armedAt + this.delaySeconds + 14 * 86_400 } }
+  private live(entry: { armedAt: number }) { return this.clock < this.times(entry).expiresAt }
+  arm: DeletionEffects['arm'] = async binding => {
+    this.armLog.push(`arm:${binding.tenantId}`)
+    await this.onArm?.()
+    if (this.armRefusal) throw new Error(this.armRefusal)
+    const current = this.ledger.get(binding.tenantId)
+    if (current && this.live(current) && (Object.keys(binding) as (keyof ArmBinding)[]).every(key => current[key] === binding[key])) return { state: 'already_armed', ...this.times(current) }
+    if ([...this.ledger.values()].filter(other => other.tenantId !== binding.tenantId && this.live(other)).length >= this.maxArmed) throw new Error('deletion_arm_limit')
+    const entry = { ...binding, armedAt: this.clock }
+    this.ledger.set(binding.tenantId, entry)
+    return { state: 'armed', ...this.times(entry) }
+  }
+  disarm: DeletionEffects['disarm'] = async ({ tenantId, requestId }) => {
+    this.armLog.push(`disarm:${tenantId}`)
+    if (this.ledger.get(tenantId)?.requestId !== requestId) return { state: 'absent' }
+    this.ledger.delete(tenantId)
+    return { state: 'disarmed' }
+  }
+  status: DeletionEffects['status'] = async binding => {
+    this.armLog.push(`status:${binding.tenantId}`)
+    const queued = this.statusQueue.shift()
+    if (queued) return queued
+    const entry = this.ledger.get(binding.tenantId)
+    if (!entry || !this.live(entry)) return { state: 'unarmed' }
+    const times = this.times(entry)
+    if ((Object.keys(binding) as (keyof ArmBinding)[]).some(key => entry[key] !== binding[key])) return { state: 'mismatch', ...times }
+    return { state: this.clock < times.matureAt ? 'maturing' : 'armed', ...times }
+  }
   private async hit(name: string) {
     this.calls.push(name)
     const queue = this.failures.get(name)
@@ -55,9 +102,9 @@ class FakeEffects implements DeletionEffects {
     if (input.stage === 'verify') return (this.verdicts.length > 1 ? this.verdicts.shift() : this.verdicts[0]) ?? { verdict: 'ok', fenced: false, checks: { company: true, marker: 'match' } }
     return input.stage === 'stamp_marker' ? { state: input.dryRun ? 'would_stamp' : 'stamped', checks: { marker: 'match', company: true } } : { state: input.dryRun ? 'would' : 'done' }
   }
-  purgeOffsite: DeletionEffects['purgeOffsite'] = async input => { if (!input.dryRun) await input.assertOwned(); await this.hit(input.dryRun ? 'dry:purge_offsite' : 'purge_offsite'); return { state: input.dryRun ? 'would_purge' : 'empty' } }
+  purgeOffsite: DeletionEffects['purgeOffsite'] = async input => { this.offsiteRequests.push(input.requestId); if (!input.dryRun) await input.assertOwned(); await this.hit(input.dryRun ? 'dry:purge_offsite' : 'purge_offsite'); return { state: input.dryRun ? 'would_purge' : 'empty' } }
   unbindRelay: DeletionEffects['unbindRelay'] = async () => { await this.hit('unbind_relay'); return { state: 'not_configured' } }
-  cleanTelephony: DeletionEffects['cleanTelephony'] = async input => { if (!input.dryRun) await input.assertOwned(); await this.hit(input.dryRun ? 'dry:clean_telephony' : 'clean_telephony'); return { state: input.dryRun ? 'would_purge' : 'not_configured' } }
+  cleanTelephony: DeletionEffects['cleanTelephony'] = async input => { this.telephonyRequests.push(input.requestId); if (!input.dryRun) await input.assertOwned(); await this.hit(input.dryRun ? 'dry:clean_telephony' : 'clean_telephony'); return { state: input.dryRun ? 'would_purge' : 'not_configured' } }
   removeStorage: DeletionEffects['removeStorage'] = async input => {
     await input.assertOwned(); await this.hit('remove_storage')
     return { operation: 'drop', tenantId: input.tenantId, requestId: input.requestId, state: 'removed', stage: 'resources_removed', objectsDeleted: 0, keysDeleted: 0 }
@@ -1190,5 +1237,368 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     const fresh = await fixture()
     await run()
     expect((await req(fresh)).state).toBe('deleted')
+  })
+
+  describe('the deletion ledger of the gate: armed when due, checked before anything is stopped, disarmed when the request will not run', () => {
+    const DELAY = TENANT_DELETION_HOLD_HOURS * 3600
+    const quiet = { log: () => {} }
+    const auditRows = async (action: string, customer: string) => (await pool.query('SELECT metadata FROM audit_events WHERE action=$1 AND subject=$2 ORDER BY created_at', [action, customer])).rows.map(r => r.metadata)
+    const STEPS_AFTER_COMMIT = ['unbind_relay', 'clean_telephony', 'remove_storage', 'drop_database', 'delete_card', 'remove_filestore', 'remove_restore_copies', 'purge_local_backups', 'remove_artifacts', 'purge_offsite', 'remove_side_files']
+
+    it('arms a due request at the gate with the plan bindings, audits the arm once and keeps the gate clock on the next pass', async () => {
+      effects.delaySeconds = DELAY
+      const f = await fixture({ holdEndedMinutes: -600 })
+      await run()
+      expect([...effects.ledger.values()]).toEqual([{ tenantId: f.slug, requestId: f.request, controlTenantId: f.tenant, database: f.database, offsitePrefix: f.slug, armedAt: effects.clock }])
+      const armed = effects.clock
+      expect(await auditRows('tenant_deletion.armed', f.customer)).toEqual([expect.objectContaining({ request_id: f.request, tenant_id: f.slug, database: f.database, armed_at: armed, mature_at: armed + DELAY })])
+      effects.clock += 3600
+      await run()
+      expect(effects.ledger.get(f.slug)?.armedAt).toBe(armed)
+      expect(await auditRows('tenant_deletion.armed', f.customer)).toHaveLength(1)
+      expect(effects.calls).toEqual([])
+    })
+
+    it('arms nothing while the kill switch is off', async () => {
+      const f = await fixture()
+      await run({ enabled: false })
+      expect(effects.armLog).toEqual([])
+      expect(effects.ledger.size).toBe(0)
+      expect(await auditRows('tenant_deletion.armed', f.customer)).toEqual([])
+    })
+
+    it('defers at the preflight while the entry matures: nothing is stopped and no effect, not even a dry run, is asked for', async () => {
+      effects.delaySeconds = DELAY
+      const f = await fixture()
+      await run()
+      expect(await req(f)).toMatchObject({ state: 'due', stuck_code: null })
+      expect(Object.keys(await steps(f))).toEqual(['preflight'])
+      expect((await steps(f)).preflight).toMatchObject({ state: 'pending', error_code: 'deletion_arm_maturing' })
+      expect(await binding(f)).toMatchObject({ enabled: true, retired: false })
+      expect(effects.calls).toEqual([])
+    })
+
+    it('asks the gate before the first real marker stamp: a maturing entry stamps nothing, a matured one stamps once', async () => {
+      await pool.query("UPDATE control_plane_state SET marker_required_since = now() + interval '1 day'")
+      effects.delaySeconds = DELAY
+      effects.verdicts = [{ verdict: 'refused', code: 'identity_marker_missing', fenced: false, checks: { marker: 'missing' } }, { verdict: 'ok', fenced: false, checks: { company: true, marker: 'match' } }]
+      const f = await fixture()
+      await run()
+      expect(effects.calls.filter(c => c.includes('stamp_marker'))).toEqual([])
+      expect((await steps(f)).preflight).toMatchObject({ error_code: 'deletion_arm_maturing' })
+      effects.clock += DELAY
+      await settle(); await run()
+      expect(effects.calls.filter(c => c.includes('stamp_marker'))).toEqual(['dry:stamp_marker', 'stamp_marker'])
+      expect((await req(f)).state).toBe('deleted')
+    })
+
+    it('defers a request the gate does not know and alerts: the arm was refused, nothing is stopped and the next pass tries again', async () => {
+      effects.armRefusal = 'runtime_untrusted'
+      const f = await fixture()
+      await run(quiet)
+      expect(await req(f)).toMatchObject({ state: 'due', stuck_code: 'preflight:deletion_unarmed' })
+      expect((await steps(f)).preflight).toMatchObject({ state: 'pending', error_code: 'deletion_unarmed' })
+      expect(await binding(f)).toMatchObject({ enabled: true, retired: false })
+      expect(effects.calls).toEqual([])
+      expect(effects.armLog.filter(c => c.startsWith('arm:'))).toHaveLength(1)
+      effects.armRefusal = undefined
+      await settle(); await run()
+      expect((await req(f)).state).toBe('deleted')
+      expect((await auditRows('tenant_deletion.armed', f.customer))).toHaveLength(1)
+    })
+
+    it('fails visibly on an entry bound to something else: a stuck request with its code in the audit trail, and nothing is stopped', async () => {
+      effects.armRefusal = 'runtime_untrusted'
+      const f = await fixture()
+      effects.ledger.set(f.slug, { tenantId: f.slug, requestId: f.request, controlTenantId: f.tenant, database: 'liwan_scratch_other', offsitePrefix: f.slug, armedAt: effects.clock - DELAY })
+      await run(quiet)
+      expect(await req(f)).toMatchObject({ state: 'due', stuck_code: 'preflight:deletion_binding_mismatch' })
+      expect((await steps(f)).preflight).toMatchObject({ state: 'pending', error_code: 'deletion_binding_mismatch' })
+      expect((await auditRows('tenant_deletion.stuck', f.customer)).at(-1)).toMatchObject({ step: 'preflight', code: 'deletion_binding_mismatch' })
+      expect(await binding(f)).toMatchObject({ enabled: true, retired: false })
+      expect(effects.calls).toEqual([])
+    })
+
+    it('arms a due request only once its pre-checks pass: a blocked request takes no seat from one that can run', async () => {
+      effects.delaySeconds = DELAY
+      effects.maxArmed = 1
+      const blocked = await fixture({ holdEndedMinutes: -600, dueNotice: false })
+      const clear = await fixture({ holdEndedMinutes: -600 })
+      await pool.query("UPDATE tenant_deletion_requests SET due_marked_at=now() - interval '5 days' WHERE id=$1", [blocked.request])
+      await run(quiet)
+      expect([...effects.ledger.keys()]).toEqual([clear.slug])
+      expect(effects.armLog.filter(c => c.startsWith('arm:'))).toEqual([`arm:${clear.slug}`])
+      expect(await req(blocked)).toMatchObject({ state: 'due', stuck_code: null })
+      expect(await auditRows('tenant_deletion.armed', blocked.customer)).toEqual([])
+      // The block clears (the due notice is delivered): the request arms as soon as a seat is free, and not before.
+      await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload,status,processed_at) VALUES($1,'tenant_deletion.notice',$2,$3,'{\"delivered\":true}','done',now() - interval '1 hour')", [randomUUID(), blocked.request, `due:${blocked.request}`])
+      await run(quiet)
+      expect([...effects.ledger.keys()]).toEqual([clear.slug])
+      expect(await req(blocked)).toMatchObject({ stuck_code: 'preflight:deletion_arm_limit' })
+    })
+
+    it('shows a full gate as its own stuck code, and arms the request when a seat frees', async () => {
+      effects.delaySeconds = DELAY
+      effects.maxArmed = 1
+      const first = await fixture({ holdEndedMinutes: -600 })
+      const second = await fixture({ holdEndedMinutes: -600 })
+      await pool.query("UPDATE tenant_deletion_requests SET due_marked_at=now() - interval '5 days' WHERE id=$1", [first.request])
+      await run(quiet)
+      expect([...effects.ledger.keys()]).toEqual([first.slug])
+      expect(await req(second)).toMatchObject({ state: 'due', stuck_code: 'preflight:deletion_arm_limit' })
+      expect((await auditRows('tenant_deletion.stuck', second.customer)).at(-1)).toMatchObject({ step: 'preflight', code: 'deletion_arm_limit' })
+      // Its hold ends while the gate is still full: the preflight says so, not `deletion_unarmed`.
+      await pool.query("UPDATE tenant_deletion_requests SET hold_until=now() - interval '1 minute' WHERE id=$1", [second.request])
+      await settle(); await run(quiet)
+      expect((await steps(second)).preflight).toMatchObject({ state: 'pending', error_code: 'deletion_arm_limit' })
+      expect(await req(second)).toMatchObject({ stuck_code: 'preflight:deletion_arm_limit' })
+      expect(await binding(second)).toMatchObject({ enabled: true, retired: false })
+      expect(effects.calls).toEqual([])
+      // The first request is withdrawn: its entry goes and the second takes the seat in the same pass, which clears the mark.
+      await withdrawDeletion(pool, { ...who, customer_id: first.customer, by: 'customer', reason: null })
+      await settle(); await run(quiet)
+      expect([...effects.ledger.keys()]).toEqual([second.slug])
+      expect(await req(second)).toMatchObject({ stuck_code: null })
+      expect(await auditRows('tenant_deletion.armed', second.customer)).toHaveLength(1)
+    })
+
+    it('writes the arm event once when it was lost after the gate wrote the entry, so the entry is still disarmed later', async () => {
+      effects.delaySeconds = DELAY
+      const f = await fixture({ holdEndedMinutes: -600 })
+      // The audit write fails after the gate wrote the entry (the audit table refuses every change to a row, so the failure is a trigger that refuses the insert).
+      await pool.query(`CREATE OR REPLACE FUNCTION test_refuse_arm_event() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.action='tenant_deletion.armed' THEN RAISE EXCEPTION 'audit_write_failed'; END IF; RETURN NEW; END $$`)
+      await pool.query('CREATE TRIGGER test_refuse_arm_event BEFORE INSERT ON audit_events FOR EACH ROW EXECUTE FUNCTION test_refuse_arm_event()')
+      try { await run(quiet) } finally { await pool.query('DROP TRIGGER test_refuse_arm_event ON audit_events') }
+      expect(effects.ledger.has(f.slug)).toBe(true)
+      expect(await auditRows('tenant_deletion.armed', f.customer)).toEqual([])
+      effects.clock += 3600
+      await run()
+      const rows = await auditRows('tenant_deletion.armed', f.customer)
+      expect(rows).toEqual([expect.objectContaining({ request_id: f.request, armed_at: effects.ledger.get(f.slug)!.armedAt })])
+      await run()
+      expect(await auditRows('tenant_deletion.armed', f.customer)).toHaveLength(1)
+      await withdrawDeletion(pool, { ...who, customer_id: f.customer, by: 'customer', reason: null })
+      await run()
+      expect(effects.ledger.size).toBe(0)
+      expect(await auditRows('tenant_deletion.disarmed', f.customer)).toHaveLength(1)
+    })
+
+    it('does not hold a blocked deleting request back from arming again: it already passed its checks', async () => {
+      effects.delaySeconds = DELAY
+      const f = await fixture()
+      effects.statusQueue = [{ state: 'armed', armedAt: 1, matureAt: 1, expiresAt: 2 }, { state: 'armed', armedAt: 1, matureAt: 1, expiresAt: 2 }, { state: 'maturing', armedAt: 1, matureAt: 9, expiresAt: 10 }]
+      await run()
+      expect((await req(f)).state).toBe('deleting')
+      effects.ledger.clear()
+      await pool.query("UPDATE commercial_outbox SET status='failed' WHERE aggregate_id=$1 AND dedupe_key=$2", [f.request, `due:${f.request}`])
+      await settle(); await run()
+      expect(effects.ledger.has(f.slug)).toBe(true)
+    })
+
+    it('shows a full gate on every clean due request it refuses, not on the first alone, and leaves a request that holds its entry alone', async () => {
+      effects.delaySeconds = DELAY
+      effects.maxArmed = 1
+      const held = await fixture({ holdEndedMinutes: -600 })
+      const a = await fixture({ holdEndedMinutes: -600 })
+      const b = await fixture({ holdEndedMinutes: -600 })
+      await pool.query("UPDATE tenant_deletion_requests SET due_marked_at=now() - interval '5 days' WHERE id=$1", [held.request])
+      await pool.query("UPDATE tenant_deletion_requests SET due_marked_at=now() - interval '4 days' WHERE id=$1", [a.request])
+      await run(quiet)
+      for (const f of [a, b]) expect(await req(f), f.slug).toMatchObject({ stuck_code: 'preflight:deletion_arm_limit' })
+      expect(await req(held)).toMatchObject({ stuck_code: null })
+      expect([...effects.ledger.keys()]).toEqual([held.slug])
+      // B's hold ends with the gate still full: its preflight names the full gate, and it does not alert as tampering.
+      await pool.query("UPDATE tenant_deletion_requests SET hold_until=now() - interval '1 minute' WHERE id=$1", [b.request])
+      await settle(); await run(quiet)
+      expect((await steps(b)).preflight).toMatchObject({ state: 'pending', error_code: 'deletion_arm_limit' })
+      expect(await req(b)).toMatchObject({ stuck_code: 'preflight:deletion_arm_limit' })
+      expect(await auditRows('tenant_deletion.stuck', b.customer)).toEqual([expect.objectContaining({ step: 'preflight', code: 'deletion_arm_limit' })])
+    })
+
+    it('does not call a request stuck for maturing past 24 hours: its wait is the gate\'s own delay, and it alerts only well past the entry\'s mature time', async () => {
+      const realNow = () => Math.floor(Date.now() / 1000)
+      effects.delaySeconds = DELAY
+      effects.clock = realNow()
+      const f = await fixture()
+      await run()
+      expect((await steps(f)).preflight).toMatchObject({ state: 'pending', error_code: 'deletion_arm_maturing' })
+      await pool.query("UPDATE tenant_deletion_steps SET started_at=now() - interval '30 hours' WHERE request_id=$1", [f.request])
+      await settle(); await run()
+      expect((await steps(f)).preflight).toMatchObject({ state: 'pending', error_code: 'deletion_arm_maturing' })
+      expect(await req(f)).toMatchObject({ state: 'due', stuck_code: null })
+      // The gate still says `maturing` three hours after the entry should have matured: now it is worth an alert.
+      const matureAt = realNow() - 3 * 3600
+      effects.ledger.set(f.slug, { tenantId: f.slug, requestId: f.request, controlTenantId: f.tenant, database: f.database, offsitePrefix: f.slug, armedAt: matureAt - DELAY })
+      effects.clock = matureAt - 60
+      await settle(); await run()
+      expect(await req(f)).toMatchObject({ state: 'due', stuck_code: 'preflight:deletion_arm_maturing' })
+    })
+
+    it('defers quietly when a pre-check clears between the arm pass and the preflight, and arms the request on the next pass', async () => {
+      effects.delaySeconds = DELAY
+      const late = await fixture({ dueNotice: false })
+      const other = await fixture({ holdEndedMinutes: -600 })
+      await pool.query("UPDATE tenant_deletion_requests SET due_marked_at=now() - interval '5 days' WHERE id=$1", [late.request])
+      // While the arm pass arms the other request, the due notice of the first is delivered.
+      effects.onArm = async () => {
+        effects.onArm = undefined
+        await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload,status,processed_at) VALUES($1,'tenant_deletion.notice',$2,$3,'{\"delivered\":true}','done',now() - interval '100 hours')", [randomUUID(), late.request, `due:${late.request}`])
+      }
+      await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload,status,processed_at) VALUES($1,'tenant_deletion.notice',$2,$3,'{\"delivered\":true}','done',now() - interval '30 hours')", [randomUUID(), late.request, `last_call:${late.request}`])
+      await run()
+      expect(effects.ledger.has(late.slug)).toBe(false)
+      expect((await steps(late)).preflight).toMatchObject({ state: 'pending', error_code: 'deletion_unarmed' })
+      expect(await req(late)).toMatchObject({ stuck_code: null })
+      expect(await auditRows('tenant_deletion.stuck', late.customer)).toEqual([])
+      await settle(); await run()
+      expect(effects.ledger.has(late.slug)).toBe(true)
+      expect((await steps(late)).preflight).toMatchObject({ error_code: 'deletion_arm_maturing' })
+      expect(other.slug).not.toBe(late.slug)
+    })
+
+    it('marks a deleting request whose entry died while the gate is full with the arm-limit code at the step it waits at', async () => {
+      effects.maxArmed = 1
+      const f = await fixture()
+      effects.statusQueue = [{ state: 'armed', armedAt: 1, matureAt: 1, expiresAt: 2 }, { state: 'armed', armedAt: 1, matureAt: 1, expiresAt: 2 }, { state: 'maturing', armedAt: 1, matureAt: 9, expiresAt: 10 }]
+      await run()
+      expect(await req(f)).toMatchObject({ state: 'deleting', committed_at: null })
+      effects.ledger.clear()
+      effects.ledger.set('another', { tenantId: 'another', requestId: randomUUID(), controlTenantId: randomUUID(), database: 'liwan_scratch_another', offsitePrefix: 'another', armedAt: effects.clock })
+      await run(quiet)
+      expect(await req(f)).toMatchObject({ state: 'deleting', stuck_code: 'commit:deletion_arm_limit' })
+      expect(effects.ledger.has(f.slug)).toBe(false)
+      // A seat frees: the request arms, the mark clears and the deletion goes on.
+      effects.ledger.delete('another')
+      await settle(); await run()
+      expect(await req(f)).toMatchObject({ state: 'deleted', stuck_code: null })
+    })
+
+    it('keeps the arm-limit code when a destructive step of a committed request fails as unarmed because the gate has no seat', async () => {
+      effects.maxArmed = 1
+      const f = await fixture()
+      effects.failures.set('drop_database', ['crash_injected'])
+      await run()
+      expect((await steps(f)).drop_database).toMatchObject({ state: 'failed', error_code: 'crash_injected' })
+      effects.ledger.clear()
+      effects.ledger.set('another', { tenantId: 'another', requestId: randomUUID(), controlTenantId: randomUUID(), database: 'liwan_scratch_another', offsitePrefix: 'another', armedAt: effects.clock })
+      effects.failures.set('drop_database', ['deletion_unarmed'])
+      await settle(); await run(quiet)
+      expect(await req(f)).toMatchObject({ state: 'deleting', stuck_code: 'drop_database:deletion_arm_limit' })
+      expect((await steps(f)).drop_database).toMatchObject({ state: 'failed', error_code: 'deletion_arm_limit' })
+    })
+
+    it('checks the gate again before access is stopped: an entry lost after the preflight stops nothing, and the request goes on once it is armed again', async () => {
+      const f = await fixture()
+      effects.statusQueue = [{ state: 'armed', armedAt: 1, matureAt: 1, expiresAt: 2 }, { state: 'unarmed' }]
+      await run()
+      expect(await req(f)).toMatchObject({ state: 'deleting', committed_at: null, stuck_code: 'stop_access:deletion_unarmed' })
+      expect((await steps(f)).stop_access).toMatchObject({ state: 'pending', error_code: 'deletion_unarmed' })
+      expect(await binding(f)).toMatchObject({ enabled: true, retired: false })
+      expect((await pool.query('SELECT status,operations_enabled FROM tenants WHERE id=$1', [f.tenant])).rows[0]).toEqual({ status: 'active', operations_enabled: true })
+      expect(noDestructive()).toEqual([])
+      await settle(); await run()
+      expect((await req(f)).state).toBe('deleted')
+    })
+
+    it('checks the gate again before the commit: a maturing entry leaves the request stopped but uncommitted and withdrawable, with no destructive effect asked for', async () => {
+      const f = await fixture({ card: true })
+      effects.statusQueue = [{ state: 'armed', armedAt: 1, matureAt: 1, expiresAt: 2 }, { state: 'armed', armedAt: 1, matureAt: 1, expiresAt: 2 }, { state: 'maturing', armedAt: 1, matureAt: 9, expiresAt: 10 }]
+      await run()
+      expect(await req(f)).toMatchObject({ state: 'deleting', committed_at: null })
+      expect(await binding(f)).toMatchObject({ enabled: false, retired: true })
+      expect((await steps(f)).commit).toMatchObject({ state: 'pending', error_code: 'deletion_arm_maturing' })
+      expect(noDestructive()).toEqual([])
+      expect(cardCalls).toEqual([])
+      await withdrawDeletion(pool, { ...who, customer_id: f.customer, by: 'vendor', reason: 'Still withdrawable' })
+      expect((await req(f)).state).toBe('withdrawn')
+    })
+
+    it('carries every step after the commit once the delay has passed, with the deletion request id in both purges and in their dry runs', async () => {
+      effects.delaySeconds = DELAY
+      const f = await fixture({ card: true, backup: true })
+      await run()
+      expect((await req(f)).state).toBe('due')
+      effects.clock += DELAY
+      await settle(); await run()
+      expect((await req(f))).toMatchObject({ state: 'deleted', stuck_code: null })
+      expect(effects.calls.filter(c => !c.startsWith('dry:'))).toEqual(STEPS_AFTER_COMMIT)
+      expect(effects.offsiteRequests.length).toBeGreaterThanOrEqual(3)
+      expect(new Set(effects.offsiteRequests)).toEqual(new Set([f.request]))
+      expect(effects.telephonyRequests.length).toBeGreaterThanOrEqual(3)
+      expect(new Set(effects.telephonyRequests)).toEqual(new Set([f.request]))
+    })
+
+    it('disarms a deleted request once, so a finished deletion keeps no entry and takes no place at the gate', async () => {
+      const f = await fixture()
+      await run()
+      expect((await req(f)).state).toBe('deleted')
+      expect(effects.ledger.size).toBe(1)
+      await run()
+      expect(effects.ledger.size).toBe(0)
+      expect(await auditRows('tenant_deletion.disarmed', f.customer)).toEqual([expect.objectContaining({ request_id: f.request, tenant_id: f.slug, state: 'disarmed' })])
+      await run()
+      expect(effects.armLog.filter(c => c.startsWith('disarm:'))).toHaveLength(1)
+    })
+
+    it('disarms in the reinstate pass: a request withdrawn after access was stopped is reinstated and its entry removed', async () => {
+      const f = await fixture()
+      effects.holdAtCommit()
+      await run()
+      expect(effects.ledger.has(f.slug)).toBe(true)
+      await withdrawDeletion(pool, { ...who, customer_id: f.customer, by: 'vendor', reason: 'Not legitimate' })
+      await run()
+      expect((await steps(f)).reinstate).toMatchObject({ state: 'done' })
+      expect(await binding(f)).toMatchObject({ enabled: true, retired: false })
+      expect(effects.ledger.size).toBe(0)
+      expect(await auditRows('tenant_deletion.disarmed', f.customer)).toHaveLength(1)
+      await run()
+      expect(effects.ledger.size).toBe(0)
+    })
+
+    it('disarms a request withdrawn during its hold, which never reached the plan, and does not arm it again', async () => {
+      effects.delaySeconds = DELAY
+      const f = await fixture({ holdEndedMinutes: -600 })
+      await run()
+      expect(effects.ledger.has(f.slug)).toBe(true)
+      await withdrawDeletion(pool, { ...who, customer_id: f.customer, by: 'customer', reason: null })
+      await run()
+      expect(effects.ledger.size).toBe(0)
+      expect(await auditRows('tenant_deletion.disarmed', f.customer)).toEqual([expect.objectContaining({ request_id: f.request, state: 'disarmed' })])
+      expect(await auditRows('tenant_deletion.armed', f.customer)).toHaveLength(1)
+    })
+
+    it('leaves another request\'s entry alone when it disarms a request that was replaced', async () => {
+      effects.delaySeconds = DELAY
+      const f = await fixture({ holdEndedMinutes: -600 })
+      await run()
+      effects.ledger.set(f.slug, { ...effects.ledger.get(f.slug)!, requestId: randomUUID() })
+      await withdrawDeletion(pool, { ...who, customer_id: f.customer, by: 'customer', reason: null })
+      await run()
+      expect(effects.ledger.has(f.slug)).toBe(true)
+      expect(await auditRows('tenant_deletion.disarmed', f.customer)).toEqual([expect.objectContaining({ state: 'absent' })])
+    })
+
+    it('arms a request again when its entry died unused, with a fresh clock', async () => {
+      effects.delaySeconds = DELAY
+      const f = await fixture({ holdEndedMinutes: -600 })
+      await run()
+      const first = effects.clock
+      effects.clock += DELAY + 15 * 86_400
+      await run()
+      expect(effects.ledger.get(f.slug)?.armedAt).toBe(effects.clock)
+      expect(effects.clock).toBeGreaterThan(first)
+      expect(await auditRows('tenant_deletion.armed', f.customer)).toHaveLength(2)
+    })
+
+    it.each(['deletion_unarmed', 'deletion_arm_maturing', 'deletion_binding_mismatch'])('treats the gate refusing a destructive effect with %s as a failed step that backs off and then resumes, like any other refusal code', async code => {
+      const f = await fixture()
+      effects.failures.set('drop_database', [code])
+      await run()
+      expect((await steps(f)).drop_database).toMatchObject({ state: 'failed', error_code: code, failures: 1 })
+      expect(await req(f)).toMatchObject({ state: 'deleting' })
+      expect(effects.calls).not.toContain('remove_filestore')
+      await settle(); await run()
+      expect((await req(f)).state).toBe('deleted')
+    })
   })
 })

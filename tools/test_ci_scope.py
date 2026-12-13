@@ -95,8 +95,8 @@ class StagesForTest(unittest.TestCase):
             self.assertEqual(ci_scope.matching_rule(path)[0], ci_scope.UNMAPPED)
 
     def test_telephony_changes_run_only_the_python_unit_tests(self):
-        # apps/pbx-agent and deploy/telephony are covered by `python3 -m unittest` (deploy/ci/static.sh:31, :39 and
-        # `npm test` at :78, whose tools discovery is package.json:11), so `static` is the unit-test stage for them.
+        # apps/pbx-agent and deploy/telephony are covered by `python3 -m unittest` (the `policies` part of deploy/ci/static.sh and
+        # its `tests` part running `npm test`, whose tools discovery is set in package.json), so `static` is the unit-test stage for them.
         for path in ('apps/pbx-agent/src/pbx_agent/app.py', 'apps/pbx-agent/tests/test_events.py',
                      'apps/pbx-agent/Dockerfile', 'deploy/telephony/render.py', 'deploy/telephony/tests/test_render.py',
                      'deploy/telephony/compose.yml', 'tools/shared_saas_lifecycle/tenant_telephony_effect.py'):

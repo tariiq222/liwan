@@ -8,6 +8,8 @@ backup artifact.
   python3 -B -m deploy.recovery_bundle export --environment <name> --output <file> [--ring-env-file <file> ...]
   python3 -B -m deploy.recovery_bundle verify --bundle <file> --artifact <dir> --work-dir <dir>
         [--no-record | --replace-record]
+  python3 -B -m deploy.recovery_bundle restore-keys --environment <name> --bundle <file> [--ring-env-file <file> ...]
+        [--dry-run]
 
 ``export`` follows the same chain the release command follows: the release config
 (``/etc/liwan-release/<name>.env``) names a backup keyring, the shared env file and the proof signing
@@ -26,6 +28,13 @@ the owner-only, empty directory ``--work-dir`` (the artifact is never put in mem
 and writes a record (no secret) at ``VERIFICATION_RECORD_PATH`` for the bring-up checks to read. The record
 holds one entry per verified source (a tenant, the control plane); a run of the same bundle adds to it, a newer
 bundle starts it again. A drill on another machine passes ``--no-record``: nothing is written there.
+
+``restore-keys`` writes the bundle's keys back onto a rebuilt host that has not served a release. Targets come from
+the host's own config chain, the one ``export`` follows, so the bundle (format version 2) records no path, mode or
+owner. The two env files get their ring and secret lines rewritten in place; the three control database passwords, the
+tenant storage naming key and the proof signing key replace the fresh ones bring-up made; each backup key id goes into
+the ring directory of the source that named it. It refuses before writing anything when a key the host already holds
+differs from the bundle's, and it never prints a value.
 
 The passphrase is typed at a prompt, or read from an inherited file descriptor with ``--passphrase-fd``;
 it is never an argument and never an environment variable.
@@ -47,11 +56,13 @@ import argparse
 import base64
 import binascii
 import contextlib
+import errno
 import getpass
 import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -59,6 +70,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -68,7 +80,9 @@ from deploy.backup.cli import EXIT_OK, EXIT_REFUSED
 from deploy.backup.capture import CONTROL_PLANE_SOURCE
 from deploy.backup.errors import BackupError, require
 from deploy.backup.keyring import (
+    ALLOWED_KEY_FILE_MODES,
     KEY_ID_ENVIRONMENT_VARIABLE,
+    KEYRING_DIRECTORY_MODE,
     KEYRING_ENVIRONMENT_VARIABLE,
     MINIMUM_PASSPHRASE_BYTES,
     Keyring,
@@ -79,7 +93,19 @@ from deploy.backup.keyring import (
 from deploy.backup.manifest import STAMP_FORMAT, parse_stamp, require_kind, require_tenant
 from deploy.backup.recover import fetch_artifact
 from deploy.release import common
-from deploy.release.bringup import NAMING_KEY_FILE, PLACEHOLDER_PREFIX, TENANT_STORAGE_DIR_KEY
+from deploy.release.bringup import (
+    NAMING_KEY_FILE,
+    PLACEHOLDER_PREFIX,
+    PROOF_KEY_MODE,
+    ROOT_UID,
+    TENANT_STORAGE_DIR_KEY,
+    TENANT_STORAGE_FILE_MODE,
+    TENANT_STORAGE_FILE_UID,
+    Context,
+    Host,
+    owner_release_state,
+    proof_public_key_beside,
+)
 from deploy.release.common import ReleaseError
 from deploy.release.release import (
     APP_PASSWORD_FILE,
@@ -144,6 +170,12 @@ BACKUP_RING_ENV_FILES = (
 RELEASE_CONFIG_SOURCE = 'release-config'
 INTERRUPTING_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 TENANT_SOURCE = 'tenant'
+# What ``restore-keys`` writes into an env file without quoting: the characters a key ring, a key id and a token carry.
+ENV_VALUE_CHARACTERS = re.compile(r'[A-Za-z0-9_:,.=+/~-]+')
+EXPORT_ASSIGNMENT = re.compile(r'\s*export\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*=')
+STAGED_FILE_PREFIX = '.restore-keys-'
+BACKUP_KEY_FILE_MODE = 0o600
+WRITTEN, REPLACED, UNCHANGED = 'written', 'replaced', 'unchanged'
 
 SHARED_ENV_FILE_KEY = 'LIWAN_SHARED_ENV_FILE'
 CONTROL_ENV_FILE_KEY = 'LIWAN_CONTROL_ENV_FILE'
@@ -296,10 +328,65 @@ class _UninterruptedTemporaryDirectory(tempfile.TemporaryDirectory):
         super()._cleanup(*args, **kwargs)
 
 
+def _sync_directory(path: Path) -> None:
+    """Flush a directory's entries to disk; opened as a directory and never through a link."""
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _stage(change: _Change, ownership: HostOwnership) -> Path:
+    """The new content in a file beside its target, with its final owner and mode, flushed to disk; the target is untouched.
+
+    The file is created owner-only; its mode becomes the final one only after the owner is set. It is written and
+    flushed through the one descriptor, so nothing opens it again by path.
+    """
+    descriptor, name = tempfile.mkstemp(dir=change.path.parent, prefix=STAGED_FILE_PREFIX)
+    temporary = Path(name)
+    try:
+        remaining = memoryview(change.data)
+        while remaining:
+            remaining = remaining[os.write(descriptor, remaining):]
+        ownership.fchown(descriptor, change.uid, change.gid)
+        os.fchmod(descriptor, change.mode)
+        os.fsync(descriptor)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+    finally:
+        os.close(descriptor)
+    return temporary
+
+
+def _apply(changes: Sequence[_Change], ownership: HostOwnership) -> None:
+    """Stage every change, then commit with one rename each. A failure removes what was staged and rolls nothing back.
+
+    Termination signals are held for all of it (``_DEFERRING_CODES``), staging and cleanup included, so no staged file
+    is left behind by a signal and each target is wholly old or wholly new when the command stops. A second run finishes
+    what a failure left.
+    """
+    staged: list[tuple[Path, _Change]] = []
+    try:
+        for change in changes:
+            staged.append((_stage(change, ownership), change))
+        for temporary, change in staged:
+            if change.unlink_first is not None:
+                change.unlink_first.unlink(missing_ok=True)
+                _sync_directory(change.path.parent)
+            os.replace(temporary, change.path)
+            _sync_directory(change.path.parent)
+    finally:
+        for temporary, _ in staged:
+            temporary.unlink(missing_ok=True)
+
+
 _DEFERRING_CODES = frozenset({
     _signals_raise.__wrapped__.__code__,
     _UninterruptedTemporaryDirectory.__exit__.__code__,
     _UninterruptedTemporaryDirectory._cleanup.__func__.__code__,
+    _apply.__code__,
 })
 
 
@@ -358,36 +445,62 @@ def unseal(bundle: bytes, passphrase: bytes, *, runner: Callable[..., object] = 
 # --- collecting the recovery set ------------------------------------------------------------------------
 
 
-def _read_regular_file(path: Path, what: str, limit: int) -> bytes:
-    """The bytes of a regular file that is not a symlink, never larger than ``limit``."""
+def _read_file_and_info(path: Path, what: str, limit: int) -> tuple[bytes, os.stat_result]:
+    """The bytes of a regular file that is not a link, never larger than ``limit``, and its ``stat``, from one descriptor.
+
+    The file is opened without following a link and without blocking, and judged by ``fstat`` on that descriptor: a
+    link or a FIFO swapped into a directory that a less privileged account owns is refused, and cannot hold the command.
+    """
+    not_regular = f'{what} must be a regular file that is not a link: {path}'
     try:
-        info = path.lstat()
-        require(stat.S_ISREG(info.st_mode), f'{what} must be a regular file that is not a link: {path}')
-        require(info.st_size <= limit, f'{what} is larger than {limit} bytes: {path}')
-        return path.read_bytes()
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as error:
+        require(error.errno != errno.ELOOP, not_regular)
+        raise BackupError(f'{what} cannot be read: {path} ({error.strerror})') from error
+    try:
+        with os.fdopen(descriptor, 'rb') as handle:
+            info = os.fstat(handle.fileno())
+            require(stat.S_ISREG(info.st_mode), not_regular)
+            require(info.st_size <= limit, f'{what} is larger than {limit} bytes: {path}')
+            data = handle.read(limit + 1)
     except OSError as error:
         raise BackupError(f'{what} cannot be read: {path} ({error.strerror})') from error
+    require(len(data) <= limit, f'{what} is larger than {limit} bytes: {path}')
+    return data, info
 
 
-def _read_env(path: Path, what: str) -> dict[str, str]:
+def _read_regular_file(path: Path, what: str, limit: int) -> bytes:
+    return _read_file_and_info(path, what, limit)[0]
+
+
+def _read_text_and_info(path: Path, what: str) -> tuple[str, os.stat_result]:
+    data, info = _read_file_and_info(path, what, MAX_SECRET_FILE_BYTES)
     try:
-        return common.parse_env_text(_read_regular_file(path, what, MAX_SECRET_FILE_BYTES).decode('utf-8'))
+        return data.decode('utf-8'), info
     except UnicodeDecodeError as error:
         raise BackupError(f'{what} is not UTF-8 text: {path}') from error
 
 
 def _read_text_file(path: Path, what: str) -> str:
-    try:
-        return _read_regular_file(path, what, MAX_SECRET_FILE_BYTES).decode('utf-8')
-    except UnicodeDecodeError as error:
-        raise BackupError(f'{what} is not UTF-8 text: {path}') from error
+    return _read_text_and_info(path, what)[0]
+
+
+def _read_env(path: Path, what: str) -> dict[str, str]:
+    return common.parse_env_text(_read_text_file(path, what))
+
+
+def _is_real(value: str | None) -> bool:
+    """Whether a value is set, not blank and not a template placeholder."""
+    return value is not None and bool(value.strip()) and not any(marker in value for marker in PLACEHOLDER_MARKERS)
 
 
 def _require_real(name: str, value: str | None) -> str:
     """The value, unless it is absent, blank or a template placeholder. Only the name is ever reported."""
-    require(value is not None and bool(value.strip()), f'{name} is missing or empty')
+    require(
+        _is_real(value),
+        f'{name} is missing or empty' if value is None or not value.strip() else f'{name} is still a placeholder',
+    )
     assert value is not None
-    require(not any(marker in value for marker in PLACEHOLDER_MARKERS), f'{name} is still a placeholder')
     return value
 
 
@@ -836,6 +949,367 @@ def verify_artifact(
     return record, source
 
 
+# --- restoring the keys on a rebuilt host ---------------------------------------------------------------
+
+
+class HostOwnership:
+    """What ``restore-keys`` asks of the machine besides its files: who runs it, and giving a staged file its owner.
+
+    The tests replace it, because setting an owner needs root.
+    """
+
+    def euid(self) -> int:
+        return os.geteuid()
+
+    def fchown(self, descriptor: int, uid: int, gid: int) -> None:
+        os.fchown(descriptor, uid, gid)
+
+
+@dataclass(frozen=True)
+class _Item:
+    """One line of the report: what happens to one named item, and where. Never a value."""
+
+    action: str
+    name: str
+    path: Path
+
+
+@dataclass(frozen=True)
+class _Change:
+    """One file that ends with new content: its bytes, the mode and owner it must end with, and a file to remove first."""
+
+    path: Path
+    data: bytes
+    mode: int
+    uid: int
+    gid: int
+    unlink_first: Path | None = None
+
+
+def _plain(path: Path, what: str, is_kind: Callable[[int], bool]) -> os.stat_result | None:
+    """The ``lstat`` of ``path``: None when it is absent, a refusal when it is a link or not the kind named."""
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise BackupError(f'{what} cannot be inspected: {path} ({error.strerror})') from error
+    kind = 'directory' if is_kind is stat.S_ISDIR else 'regular file'
+    require(not stat.S_ISLNK(info.st_mode) and is_kind(info.st_mode), f'{what} must be a {kind} that is not a link: {path}')
+    return info
+
+
+def _plain_directory(path: Path, what: str) -> os.stat_result:
+    info = _plain(path, what, stat.S_ISDIR)
+    require(info is not None, f'{what} does not exist; restore-keys never creates a directory: {path}')
+    assert info is not None
+    return info
+
+
+def _line_ending(line: str) -> str:
+    return line[len(line.splitlines()[0]):]
+
+
+def _file_line_ending(lines: Sequence[str]) -> str:
+    """The line ending a file uses (its first ``\\r\\n`` or ``\\n``), so a line appended to a CRLF file is CRLF too.
+
+    Other separators ``str.splitlines`` knows (U+2028 and the like) are not line ends to compose or systemd.
+    """
+    return next((ending for ending in map(_line_ending, lines) if ending in ('\r\n', '\n')), '\n')
+
+
+def _refuse_export_prefix(lines: Sequence[str], names: Sequence[str], where: Path) -> None:
+    """Refuse a file that assigns one of ``names`` as ``export NAME=value``: ``parse_env_text`` and the release tools of
+    this repository do not read that line, so a rewrite would leave two assignments of one variable."""
+    for line in lines:
+        match = EXPORT_ASSIGNMENT.match(line)
+        if match and match['name'] in names:
+            raise BackupError(f'{match["name"]} is assigned with an export prefix in {where}; remove the prefix first')
+
+
+def _assignment_lines(lines: Sequence[str], name: str) -> list[int]:
+    """The indexes of the lines that assign ``name``, read as ``common.parse_env_text`` reads them."""
+    found = []
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped and not stripped.startswith('#') and '=' in stripped and stripped.split('=', 1)[0].strip() == name:
+            found.append(index)
+    return found
+
+
+def _rewrite_env_text(text: str, wanted: Mapping[str, str], where: Path) -> str:
+    """``text`` with only the lines of ``wanted`` changed (unquoted); an absent variable is appended, every other line is kept."""
+    lines = text.splitlines(keepends=True)
+    for name, value in wanted.items():
+        require(ENV_VALUE_CHARACTERS.fullmatch(value) is not None,
+                f'{name} holds a character restore-keys does not write into an env file')
+        found = _assignment_lines(lines, name)
+        require(len(found) <= 1, f'{name} is assigned on more than one line in {where}')
+        if found:
+            lines[found[0]] = f'{name}={value}{_line_ending(lines[found[0]])}'
+        else:
+            ending = _file_line_ending(lines)
+            if lines and not lines[-1].endswith('\n'):
+                lines[-1] += ending
+            lines.append(f'{name}={value}{ending}')
+    rewritten = ''.join(lines)
+    parsed = common.parse_env_text(rewritten)
+    for name, value in wanted.items():
+        require(parsed.get(name) == value, f'{name} cannot be written into {where}: the line would not read back')
+    return rewritten
+
+
+def _plan_env_file(
+    path: Path, what: str, names: Sequence[tuple[str, str | None]], items: Mapping[str, str],
+) -> tuple[list[_Item], _Change | None]:
+    """The rewrite of one env file: ``names`` are (ring or secret, its current-id name or None).
+
+    A ring that is absent, empty or a placeholder is written with its id. A real one must equal the bundle's, with its
+    id: an operator's ring is never replaced.
+    """
+    text, info = _read_text_and_info(path, what)
+    _refuse_export_prefix(
+        text.splitlines(), [each for name, id_name in names for each in (name, id_name) if each is not None], path,
+    )
+    host = common.parse_env_text(text)
+    wanted: dict[str, str] = {}
+    report: list[_Item] = []
+    for name, id_name in names:
+        involved = (name,) if id_name is None else (name, id_name)
+        if _is_real(host.get(name)):
+            require(
+                all(host.get(each, '').strip() == items[each] for each in involved),
+                f'{name} in {path} is set and differs from the bundle; restore-keys never replaces a key an operator set',
+            )
+            report += [_Item(UNCHANGED, each, path) for each in involved]
+        else:
+            action = REPLACED if name in host else WRITTEN
+            wanted.update({each: items[each] for each in involved})
+            report += [_Item(action, each, path) for each in involved]
+    if not wanted:
+        return report, None
+    data = _rewrite_env_text(text, wanted, path).encode('utf-8')
+    return report, _Change(path, data, stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid)
+
+
+def _plan_secret_file(
+    path: Path, name: str, what: str, value: str, *, exact: bool, created_as: tuple[int, int, int] | None = None,
+) -> tuple[_Item, _Change | None]:
+    """A file bring-up made itself (a password, the naming key, the proof key): replaced by the bundle's value when it differs.
+
+    ``exact`` compares the whole text (the proof key); otherwise the stripped line, as ``collect`` reads it. An existing
+    file keeps its owner and mode; an absent one is created as ``created_as`` (mode, uid, gid), and is refused when that is None.
+    """
+    data = (value if exact else value + '\n').encode('utf-8')
+    _plain_directory(path.parent, f'the directory of {what}')
+    info = _plain(path, what, stat.S_ISREG)
+    if info is None:
+        require(created_as is not None, f'{what} is absent; run init-host.sh first: {path}')
+        assert created_as is not None
+        mode, uid, gid = created_as
+        return _Item(WRITTEN, name, path), _Change(path, data, mode, uid, gid)
+    current, info = _read_text_and_info(path, what)
+    if (current if exact else current.strip()) == value:
+        return _Item(UNCHANGED, name, path), None
+    return _Item(REPLACED, name, path), _Change(path, data, stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid)
+
+
+def _plan_backup_keys(
+    sources: Sequence[tuple[str, Mapping[str, str]]], keyring_part: Mapping[str, Any],
+) -> tuple[list[_Item], list[_Change]]:
+    """Each key id of the bundle goes into the ring directory of the source that named it.
+
+    The sources of this host must be the bundle's, by name, with the same current id: the ring env files and the release
+    config are never edited. A key file that exists must hold the bundle's key, and a ring holds no key the bundle lacks.
+    """
+    bundle_sources = {source['name']: source for source in keyring_part['sources']}
+    host_names = {name for name, _ in sources}
+    require(
+        host_names == set(bundle_sources),
+        'the backup key sources of this host are not the bundle\'s: the bundle names '
+        f'{", ".join(sorted(bundle_sources))}; this host names {", ".join(sorted(host_names))}. Name a missing '
+        'scheduler environment file with --ring-env-file',
+    )
+    keys = keyring_part['keys']
+    wanted_by_directory: dict[Path, set[str]] = {}
+    for name, env in sources:
+        where = f'the backup key environment {name}'
+        directory = _require_absolute_setting(env, KEYRING_ENVIRONMENT_VARIABLE, where)
+        current = _require_real(KEY_ID_ENVIRONMENT_VARIABLE, env.get(KEY_ID_ENVIRONMENT_VARIABLE)).strip()
+        require(
+            current == bundle_sources[name]['current_id'],
+            f'{KEY_ID_ENVIRONMENT_VARIABLE} in {where} is {current!r} and the bundle names '
+            f'{bundle_sources[name]["current_id"]!r} as its current key',
+        )
+        wanted_by_directory.setdefault(directory, set()).update(bundle_sources[name]['key_ids'])
+    report: list[_Item] = []
+    changes: list[_Change] = []
+    for directory, key_ids in wanted_by_directory.items():
+        info = _plain_directory(directory, 'the backup keyring directory')
+        mode = stat.S_IMODE(info.st_mode)
+        require(mode == KEYRING_DIRECTORY_MODE,
+                f'the backup keyring must have mode {KEYRING_DIRECTORY_MODE:04o}, not {mode:04o}: {directory}')
+        present = {entry.name for entry in directory.iterdir() if is_key_id(entry.name)}
+        require(present <= key_ids,
+                f'the backup keyring {directory} holds key ids the bundle does not: {", ".join(sorted(present - key_ids))}')
+        for key_id in sorted(key_ids):
+            require(key_id in keys, f'backup key {key_id!r} is named by a source but not held by the bundle')
+            key = _decode_key(key_id, keys[key_id])
+            path = directory / key_id
+            item_name = f'backup-key:{key_id}'
+            if _plain(path, f'backup key {key_id!r}', stat.S_ISREG) is None:
+                report.append(_Item(WRITTEN, item_name, path))
+                changes.append(_Change(path, key + b'\n', BACKUP_KEY_FILE_MODE, info.st_uid, info.st_gid))
+                continue
+            held, key_info = _read_file_and_info(path, f'backup key {key_id!r}', MAX_SECRET_FILE_BYTES)
+            require(held.removesuffix(b'\n') == key,
+                    f'backup key {key_id!r} in {directory} differs from the bundle; restore-keys never replaces a key')
+            require(stat.S_IMODE(key_info.st_mode) in ALLOWED_KEY_FILE_MODES,
+                    f'the key file of backup key {key_id!r} must have mode 0600 or 0400')
+            report.append(_Item(UNCHANGED, item_name, path))
+    return report, changes
+
+
+def _require_unreleased(release_config: Mapping[str, str], environment: str, paths: Paths) -> None:
+    """Refuse on a host that has served a release, or whose state cannot be judged (as ``first_bring_up`` fails closed)."""
+    context = Context(Host(), environment, paths, False, Path(__file__).resolve().parent)
+    try:
+        state = owner_release_state(context, dict(release_config))
+    except ReleaseError as error:
+        raise BackupError(f'the release state of this host cannot be judged ({error.reason}): {error.detail}') from error
+    require(
+        context.host.lstat(state.path / 'served.json') is None,
+        f'this host has served a release ({state.path / "served.json"} exists); restore-keys is only for a rebuilt host',
+    )
+
+
+def _plan_restore(
+    release_config: Mapping[str, str],
+    payload: Mapping[str, object],
+    *,
+    ring_env_files: Sequence[Path] | None,
+    named_ring_env_files: Sequence[Path],
+) -> tuple[list[_Item], list[_Change]]:
+    """Everything ``restore-keys`` will do, decided and refused before any file is written."""
+    items, keyring_part = payload['items'], payload['backup_keyring']
+    assert isinstance(items, dict) and isinstance(keyring_part, dict)
+    shared_path = _require_absolute_setting(release_config, SHARED_ENV_FILE_KEY, 'the release config')
+    shared = common.parse_env_text(_read_text_file(shared_path, 'the shared env file'))
+    control_path = _require_absolute_setting(shared, CONTROL_ENV_FILE_KEY, 'the shared env file')
+    private_dir = _require_absolute_setting(shared, CONTROL_PRIVATE_DIR_KEY, 'the shared env file')
+    storage_dir = _require_absolute_setting(shared, TENANT_STORAGE_DIR_KEY, 'the shared env file')
+    proof_path = _require_absolute_setting(release_config, PROOF_KEY_FILE_KEY, 'the release config')
+
+    report: list[_Item] = []
+    changes: list[_Change] = []
+
+    def add(planned: tuple[list[_Item], _Change | None] | tuple[_Item, _Change | None]) -> None:
+        reported, change = planned
+        report.extend(reported if isinstance(reported, list) else [reported])
+        if change is not None:
+            changes.append(change)
+
+    for path, what, source, plain in (
+        (shared_path, 'the shared env file', SHARED_ENV, SHARED_PLAIN_SECRETS),
+        (control_path, 'the control env file', CONTROL_ENV, ()),
+    ):
+        add(_plan_env_file(
+            path, what,
+            [*((ring, current) for ring, current, owner in RINGS if owner == source), *((name, None) for name in plain)],
+            items,
+        ))
+    for name in PASSWORD_FILES:
+        add(_plan_secret_file(private_dir / name, name, f'the control database password {name}', items[name], exact=False))
+    add(_plan_secret_file(
+        storage_dir / NAMING_KEY_ITEM, NAMING_KEY_ITEM, 'the tenant storage naming key', items[NAMING_KEY_ITEM],
+        exact=False, created_as=(TENANT_STORAGE_FILE_MODE, TENANT_STORAGE_FILE_UID, TENANT_STORAGE_FILE_UID),
+    ))
+    proof_item, proof_change = _plan_secret_file(
+        proof_path, PROOF_KEY_ITEM, 'the release proof signing key', items[PROOF_KEY_ITEM], exact=True,
+        created_as=(PROOF_KEY_MODE, ROOT_UID, ROOT_UID),
+    )
+    if proof_change is not None:
+        public = proof_public_key_beside(proof_path)
+        proof_change = _Change(
+            proof_change.path, proof_change.data, proof_change.mode, proof_change.uid, proof_change.gid,
+            public if _plain(public, 'the proof public key', stat.S_ISREG) is not None else None,
+        )
+    add((proof_item, proof_change))
+    ring_files = BACKUP_RING_ENV_FILES if ring_env_files is None else ring_env_files
+    key_report, key_changes = _plan_backup_keys(
+        _backup_ring_sources(release_config, ring_files, named_ring_env_files), keyring_part,
+    )
+    report.extend(key_report)
+    changes.extend(key_changes)
+    for path in (item.path for item in report):
+        _plain_directory(path.parent, f'the directory of {path.name}')
+    require(len({change.path for change in changes}) == len(changes), 'two items of the bundle would be written to one file')
+    return report, changes
+
+
+def _require_read_back(
+    release_config: Mapping[str, str],
+    environment: str,
+    payload: Mapping[str, object],
+    *,
+    ring_env_files: Sequence[Path] | None,
+    named_ring_env_files: Sequence[Path],
+) -> None:
+    """The host, collected as ``export`` collects it, must now hold what the bundle holds; a refusal names items only."""
+    host = collect(release_config, environment, ring_env_files=ring_env_files, named_ring_env_files=named_ring_env_files)
+    host_items, bundle_items = host['items'], payload['items']
+    host_ring, bundle_ring = host['backup_keyring'], payload['backup_keyring']
+    assert isinstance(host_items, dict) and isinstance(bundle_items, dict)
+    assert isinstance(host_ring, dict) and isinstance(bundle_ring, dict)
+    differing = [name for name in ITEM_NAMES if host_items[name] != bundle_items[name]]
+    host_keys, bundle_keys = host_ring['keys'], bundle_ring['keys']
+    differing += [f'backup-key:{key_id}' for key_id in sorted({*host_keys, *bundle_keys})
+                  if host_keys.get(key_id) != bundle_keys.get(key_id)]
+    host_sources = {source['name']: source for source in host_ring['sources']}
+    bundle_sources = {source['name']: source for source in bundle_ring['sources']}
+    differing += [f'backup-source:{name}' for name in sorted({*host_sources, *bundle_sources})
+                  if host_sources.get(name) != bundle_sources.get(name)]
+    require(not differing, f'after the restore this host still differs from the bundle in: {", ".join(differing)}')
+
+
+def restore_keys(
+    release_config: Mapping[str, str],
+    environment: str,
+    bundle: Path,
+    passphrase: bytes,
+    paths: Paths,
+    *,
+    ring_env_files: Sequence[Path] | None = None,
+    named_ring_env_files: Sequence[Path] = (),
+    ownership: HostOwnership | None = None,
+    dry_run: bool = False,
+    runner: Callable[..., object] = subprocess.run,
+) -> list[_Item]:
+    """Write the bundle's keys onto a rebuilt host; the report of what was done, or would be done with ``dry_run``.
+
+    Every refusal comes before the first write. Nothing is rolled back after a failure during the renames: each file is
+    then wholly old or wholly new, and a second run finishes the rest.
+    """
+    ownership = ownership or HostOwnership()
+    require(dry_run or ownership.euid() == 0, 'restore-keys must run as root, to give each file its owner')
+    payload = open_bundle(bundle, passphrase, runner=runner)
+    require(
+        payload['environment'] == environment,
+        f'the bundle was exported for environment {payload["environment"]!r}, not {environment!r}',
+    )
+    _require_unreleased(release_config, environment, paths)
+    report, changes = _plan_restore(
+        release_config, payload, ring_env_files=ring_env_files, named_ring_env_files=named_ring_env_files,
+    )
+    if not dry_run:
+        _apply(changes, ownership)
+        _require_read_back(
+            release_config, environment, payload,
+            ring_env_files=ring_env_files, named_ring_env_files=named_ring_env_files,
+        )
+    return report
+
+
 # --- command line ---------------------------------------------------------------------------------------
 
 
@@ -890,7 +1364,13 @@ def build_parser() -> argparse.ArgumentParser:
                         help='write no verification record (a drill on another machine)')
     record.add_argument('--replace-record', action='store_true',
                         help='replace an existing record that comes from a newer bundle')
-    for command in (export, verify):
+    restore = commands.add_parser('restore-keys', help='write the keys of the bundle onto a rebuilt host (run as root)')
+    restore.add_argument('--environment', required=True, help='the release config name: /etc/liwan-release/<name>.env')
+    restore.add_argument('--bundle', required=True, type=Path)
+    restore.add_argument('--ring-env-file', action='append', default=[], type=Path,
+                         help='an absolute path of an env file that names a backup keyring, as for export; repeatable')
+    restore.add_argument('--dry-run', action='store_true', help='print what would be written and write nothing')
+    for command in (export, verify, restore):
         command.add_argument('--passphrase-fd', type=int, help='read the passphrase from this file descriptor')
     return parser
 
@@ -902,12 +1382,13 @@ def main(
     record_path: Path | None = None,
     ring_env_files: Sequence[Path] | None = None,
     runner: Callable[..., object] = subprocess.run,
+    ownership: HostOwnership | None = None,
 ) -> int:
     """Run one command; exit 0 done, 2 refused. A refusal is one line on stderr and carries no value."""
     args = build_parser().parse_args(argv)
     try:
         with _signals_raise():
-            return _run(args, paths, record_path, ring_env_files, runner)
+            return _run(args, paths, record_path, ring_env_files, runner, ownership)
     except ReleaseError as error:
         sys.stderr.write(f'recovery_bundle: {error.reason}: {error.detail}\n')
         return EXIT_REFUSED
@@ -928,8 +1409,11 @@ def _run(
     record_path: Path | None,
     ring_env_files: Sequence[Path] | None,
     runner: Callable[..., object],
+    ownership: HostOwnership | None,
 ) -> int:
     passphrase = read_passphrase_input(args.passphrase_fd, confirm=args.command == 'export')
+    if args.command == 'restore-keys':
+        return _run_restore_keys(args, passphrase, paths or Paths(), ring_env_files, runner, ownership)
     if args.command == 'export':
         config = load_config(paths or Paths(), args.environment)
         names = export_bundle(
@@ -951,6 +1435,26 @@ def _run(
             'recovery_bundle: verified the artifact '
             f'{verified["tenant"]}/{verified["kind"]}/{verified["captured_at"]} with the bundle alone; {where}\n',
         )
+    return EXIT_OK
+
+
+def _run_restore_keys(
+    args: argparse.Namespace,
+    passphrase: bytes,
+    paths: Paths,
+    ring_env_files: Sequence[Path] | None,
+    runner: Callable[..., object],
+    ownership: HostOwnership | None,
+) -> int:
+    config = load_config(paths, args.environment)
+    report = restore_keys(
+        config, args.environment, args.bundle, passphrase, paths, ring_env_files=ring_env_files,
+        named_ring_env_files=args.ring_env_file, ownership=ownership, dry_run=args.dry_run, runner=runner,
+    )
+    for item in report:
+        sys.stdout.write(f'{item.action} {item.name} {item.path}\n')
+    counts = ', '.join(f'{sum(item.action == action for item in report)} {action}' for action in (WRITTEN, REPLACED, UNCHANGED))
+    sys.stdout.write(f'recovery_bundle: restore-keys: {counts}{" (dry run, nothing written)" if args.dry_run else ""}\n')
     return EXIT_OK
 
 

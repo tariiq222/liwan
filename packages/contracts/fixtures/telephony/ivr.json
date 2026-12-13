@@ -1,0 +1,14 @@
+{
+  "revision": 0,
+  "draft": {
+    "menus": [],
+    "bindings": [],
+    "closedPromptId": null
+  },
+  "active": {
+    "menus": [],
+    "bindings": [],
+    "closedPromptId": null
+  },
+  "pending": false
+}

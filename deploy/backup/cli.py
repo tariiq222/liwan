@@ -1,10 +1,13 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The one command line of the backup package.
 
-``capture``, ``prune``, ``purge``, ``age``, ``status``, ``fetch``, ``verify``, ``drill`` and ``keys``.
+``capture``, ``prune``, ``purge``, ``age``, ``status``, ``fetch``, ``verify``, ``drill``, ``restore-original`` and ``keys``.
 Exit codes follow the evidence: 0 the command did what it says, 2 refused (nothing was
 written or deleted), 3 not verified (the run finished but did not prove what it reports),
 75 held (a release holds the database; the capture wrote nothing and is not a failure).
+``restore-original`` follows the same codes: 3 means the restore ran (or was terminated by a signal), failed and removed what
+it had created. It adds 4: the tenant is restored and verified but its record could not be written; the record is the JSON
+on stdout, and ``record_written`` is false in it.
 A refusal is one line on stderr with the ``backup_pipeline:`` prefix the release and the
 alerts already match on, never a traceback.
 
@@ -42,6 +45,7 @@ from deploy.backup.recover import fetch_artifact, key_census, latest_artifact, n
 from deploy.backup.runs import read_runs
 from deploy.backup.snapshot import CaptureSource, validate_filestore
 from deploy.backup.store import build_store
+from deploy.backup.tenant_restore import RestoreRequest, RestoreTerminated, load_runtime_config, restore_original
 from deploy.backup.verify import PostgresConnection, RestoreTools, restore_verified
 
 if TYPE_CHECKING:
@@ -52,6 +56,7 @@ if TYPE_CHECKING:
 EXIT_OK = 0
 EXIT_REFUSED = 2
 EXIT_NOT_VERIFIED = 3
+EXIT_RECORD_UNWRITTEN = 4  # restore-original only: restored and verified, record not on disk
 EXIT_HELD = 75  # EX_TEMPFAIL: try again later
 REGISTRY_ENVIRONMENT_VARIABLE = 'LIWAN_TENANT_REGISTRY_PATH'
 REGISTRY_RESOLVER = Path(__file__).resolve().parents[1] / 'shared' / 'backup-binding.mjs'
@@ -135,11 +140,22 @@ def build_parser() -> argparse.ArgumentParser:
     restore_drill.add_argument('--now', help='override the drill start time, ISO 8601 (tests only)')
     restore_drill.add_argument('--store-root', type=Path, help='a filesystem store instead of a bucket')
 
+    original = commands.add_parser(
+        'restore-original',
+        help='restore the tenant\'s newest retention artifact under its registered database name on a host that lost it',
+    )
+    original.add_argument('--tenant', required=True, help='the registry tenant id; the database is the one its binding names')
+    original.add_argument('--runtime-config', required=True, type=Path,
+                          help='the shared-runtime.json of the stack the tenant runs in')
+    original.add_argument('--record', required=True, type=Path, help='a new absolute path for the audit record')
+    original.add_argument('--reason', required=True, help='why the tenant is restored, one line, kept in the record')
+    original.add_argument('--captured-at', help='restore the retention artifact captured at this stamp (YYYY-MM-DDTHHMMSSZ)')
+
     key_report = commands.add_parser(
         'keys', help='count the stored artifacts per key id, to see which key files can be retired',
     )
 
-    for subparser in (take, retention, purge, freshness, fetch, key_report):
+    for subparser in (take, retention, purge, freshness, fetch, original, key_report):
         subparser.add_argument('--store-root', type=Path, help='a filesystem store instead of a bucket')
     return parser
 
@@ -160,12 +176,16 @@ def main(
         'fetch': _run_fetch,
         'verify': _run_verify,
         'drill': _run_drill,
+        'restore-original': _run_restore_original,
         'keys': _run_keys,
     }
     try:
         return handlers[args.command](args, runner, tools)
     except PurgeIncompleteError as error:
         _write_json({**error.report.as_dict(), 'status': 'incomplete'})
+        return EXIT_NOT_VERIFIED
+    except RestoreTerminated as error:
+        sys.stderr.write(f'backup_pipeline: restore-original was terminated by {error.signal_name}\n')
         return EXIT_NOT_VERIFIED
     except BackupHeldError as error:
         sys.stderr.write(f'backup_pipeline: {error}\n')
@@ -395,6 +415,32 @@ def _run_keys(args: argparse.Namespace, _runner, _tools) -> int:
         'unlabelled_artifacts': census.get(None, 0),
     })
     return EXIT_OK
+
+
+def _run_restore_original(args: argparse.Namespace, runner, _tools) -> int:
+    tenant = require_tenant(args.tenant)
+    record = restore_original(
+        RestoreRequest(
+            tenant=tenant,
+            binding=registry_binding(tenant),
+            runtime=load_runtime_config(args.runtime_config),
+            record_path=args.record,
+            reason=args.reason,
+            captured_at=args.captured_at,
+        ),
+        store=_store(args),
+        keyring=keyring_from_environment(os.environ),
+        runner=runner,
+    )
+    _write_json(record)
+    if record['rollback_incomplete']:
+        sys.stderr.write('backup_pipeline: not everything this run created could be removed or confirmed: '
+                         f'{", ".join(record["rollback_incomplete"])}; see rollback_incomplete in the record\n')
+    if not record['record_written']:
+        sys.stderr.write('backup_pipeline: the record could not be written; the JSON on stdout is the record\n')
+    if not record['restore_verified']:
+        return EXIT_NOT_VERIFIED
+    return EXIT_OK if record['record_written'] else EXIT_RECORD_UNWRITTEN
 
 
 def _run_verify(args: argparse.Namespace, runner, _tools) -> int:

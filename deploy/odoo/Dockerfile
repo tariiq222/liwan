@@ -4,7 +4,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1
 # Take the Debian security fixes published since the base image was built.
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get install -y --no-install-recommends \
       libpq5 libldap-2.5-0 libsasl2-2 libxml2 libxslt1.1 libjpeg62-turbo \
-      fonts-noto-core wkhtmltopdf postgresql-client \
+      fonts-noto-core wkhtmltopdf postgresql-client ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 FROM base AS build

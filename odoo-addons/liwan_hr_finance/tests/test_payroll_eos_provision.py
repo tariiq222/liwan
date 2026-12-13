@@ -546,6 +546,22 @@ class TestPayrollEosProvision(PayrollFinanceCase):
             UNPAID_LEAVE_BEYOND_FREE: Decimal('0.5'), UNPAID_LEAVE_ALL_DAYS: Decimal('20.5'), UNPAID_LEAVE_NONE: 0,
         }, date(2026, 11, 30))
 
+    def test_provision_counts_the_half_edge_days_of_a_long_half_day_type_leave(self):
+        half_type = self.env['hr.leave.type'].create({
+            'name': 'Provision half-day long unpaid', 'request_unit': 'half_day', 'requires_allocation': False,
+        })
+        self.env['liwan.hr.payroll.settings']._liwan_save(
+            self.company, {'unpaid_leave_type_ids': [(6, 0, [half_type.id])]},
+        )
+        # 25 May to 3 July is 40 days; an afternoon start and a morning end take one day off.
+        self._leave(
+            self.employee, date(2026, 5, 25), date(2026, 7, 3), half_type,
+            request_date_from_period='pm', request_date_to_period='am',
+        )
+        self._assert_provision_cut_by_rule({
+            UNPAID_LEAVE_BEYOND_FREE: 19, UNPAID_LEAVE_ALL_DAYS: 39, UNPAID_LEAVE_NONE: 0,
+        }, date(2026, 11, 30))
+
     def test_provision_counts_only_the_leave_days_that_have_happened_at_month_end(self):
         # November 20 to December 14 is 25 days: 11 up to the end of November, all 25 up to the end of December.
         self._leave(self.employee, date(2026, 11, 20), date(2026, 12, 14))
