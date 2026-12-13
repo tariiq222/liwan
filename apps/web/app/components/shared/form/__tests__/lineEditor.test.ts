@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { lineAmount, moveLine, parseDecimal, roundToCents } from '../lineEditor'
+import { lineAmount, moveLine, parseDecimal } from '../lineEditor'
 
 describe('parseDecimal', () => {
   it('reads a typed number and treats blank as not a number', () => {
@@ -21,13 +21,6 @@ describe('lineAmount', () => {
     expect(lineAmount({ quantity: '', priceUnit: '150', discount: '0' })).toBe(0)
     expect(lineAmount({ quantity: '1', priceUnit: undefined, discount: '0' })).toBe(0)
     expect(lineAmount({ quantity: '1', priceUnit: '5', discount: 'x' })).toBe(0)
-  })
-})
-
-describe('roundToCents', () => {
-  it('rounds half up to two decimals', () => {
-    expect(roundToCents(1.005 + 0.0001)).toBe(1.01)
-    expect(roundToCents(270)).toBe(270)
   })
 })
 

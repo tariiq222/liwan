@@ -38,9 +38,6 @@ export function lineAmount(line: Pick<LineEditorLine, 'quantity' | 'priceUnit' |
   return quantity * price * (1 - discount / 100)
 }
 
-/** Half-up rounding to the cent, for an application that shows each line at its stored precision. */
-export const roundToCents = (amount: number): number => Math.round(amount * 100) / 100
-
 /** The lines with one moved by `delta` places; a move past either end changes nothing. */
 export function moveLine<T>(lines: readonly T[], index: number, delta: number): readonly T[] {
   const target = index + delta
