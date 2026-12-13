@@ -161,3 +161,14 @@ CREATE TABLE IF NOT EXISTS fs_ivr (
     policy JSONB NOT NULL,
     PRIMARY KEY (tenant_id, company_id)
 );
+
+-- Revision tombstones prevent a former assignment replaying its personal policy.
+CREATE TABLE IF NOT EXISTS fs_extension_routing (
+    tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE,
+    extension VARCHAR(16) NOT NULL,
+    company_id INTEGER NOT NULL CHECK (company_id > 0),
+    revision BIGINT NOT NULL CHECK (revision > 0),
+    policy JSONB NOT NULL,
+    cleared BOOLEAN NOT NULL DEFAULT FALSE,
+    PRIMARY KEY (tenant_id, extension)
+);

@@ -117,6 +117,8 @@ class FakeCellStore:
         self.tenants: dict[str, dict[str, str]] = {}
         self.business_hours: dict[tuple[str, int], BusinessHoursRow] = {}
         self.ivr = {}
+        self.routing = {}
+        self.routing_cleared = set()
         self.extension_companies: dict[tuple[str, str], int] = {}
         self.extensions: dict[tuple[str, str], bool] = {}
         self.sessions: dict[tuple[str, str], ExtensionSessionRow] = {}
@@ -236,6 +238,8 @@ class FakeCellStore:
     def set_extension_active(self, tenant_id: str, *, extension: str, active: bool, company_id: int | None = None) -> None:
         self.calls.append(("set_extension_active", {"tenant_id": tenant_id, "extension": extension, "active": active}))
         self._check_failure("set_extension_active")
+        if not active or (company_id is not None and self.extension_companies.get((tenant_id, extension)) != company_id):
+            self.routing_cleared.add((tenant_id, extension))
         self.extensions[(tenant_id, extension)] = active
         if company_id is not None:
             self.extension_companies[(tenant_id, extension)] = company_id
@@ -406,7 +410,7 @@ class FakeCellStore:
         deleted = 0
         for mapping in (
             self.inbound_routes, self.lines, self.sessions, self.extensions, self.queues,
-            self.agent_statuses, self.business_hours, self.extension_companies, self.ivr,
+            self.agent_statuses, self.business_hours, self.extension_companies, self.ivr, self.routing,
         ):
             keys = [k for k in mapping if k[0] == tenant_id]
             for k in keys:
@@ -492,6 +496,27 @@ class FakeCellStore:
                 static_ip = self.tenants.get(tid, {}).get("static_ip") or None
                 candidates.append((tid, line_id, target_type, target_ref, static_ip))
         return _select_ip_did_match(candidates, local_ip)
+
+    def upsert_extension_routing(self, row):
+        from pbx_agent.routing import RoutingRevisionConflict, validate_routing
+        key = row.tenant_id, row.extension
+        current = self.routing.get(key)
+        if current is not None and row.revision <= current.revision:
+            if row == current and key not in self.routing_cleared:
+                return
+            raise RoutingRevisionConflict("stale routing")
+        validate_routing(self, row)
+        self.routing[key] = row
+        self.routing_cleared.discard(key)
+
+    def get_extension_routing(self, tenant_id, *, extension):
+        key = tenant_id, extension
+        row = self.routing.get(key)
+        if row and key not in self.routing_cleared and self.destination_belongs_to_company(
+            tenant_id, company_id=row.company_id, target_type="extension", target=extension,
+        ):
+            return row
+        return None
 
     def upsert_business_hours(self, hours: BusinessHoursRow) -> tuple[bool, int]:
         self._check_failure("upsert_business_hours")

@@ -1,4 +1,4 @@
-"""All 22 private Odoo -> pbx-agent routes, GET /pbx/recordings/<token>, GET /health, and POST /fs/xml-curl."""
+"""All 23 private Odoo -> pbx-agent routes, GET /pbx/recordings/<token>, GET /health, and POST /fs/xml-curl."""
 
 from __future__ import annotations
 

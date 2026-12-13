@@ -87,6 +87,15 @@ class CellSchemaPostgresTest(unittest.TestCase):
             self.conn.execute("LOCK TABLE cell_tenants IN ROW EXCLUSIVE MODE")
             self.store.check_schema()
 
+    def test_missing_routing_table_is_created_and_repeated_start_runs_no_ddl_for_it(self) -> None:
+        self.conn.execute(SCHEMA_SQL.read_text())
+        self.conn.execute("DROP TABLE fs_extension_routing")
+        self.store.check_schema()
+        self.assertEqual(self.conn.execute("SELECT to_regclass('fs_extension_routing') IS NOT NULL").fetchone(), (True,))
+        with self.conn.transaction():
+            self.conn.execute("LOCK TABLE cell_tenants IN ROW EXCLUSIVE MODE")
+            self.store.check_schema()
+
     def test_missing_callback_schema_is_created_and_repeated_start_runs_no_ddl_or_lock(self) -> None:
         callback_columns = (
             "callback_enabled", "callback_delay_seconds", "callback_prompt", "callback_revision", "callback_expires_at",

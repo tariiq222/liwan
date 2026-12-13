@@ -38,6 +38,9 @@ from pbx_agent.callbacks import PRIVATE_DESTINATIONS, origin_token
 from pbx_agent.callcenter import HOLD_MUSIC, NO_ANSWER_PREFIX, QUEUE_ANNOUNCEMENT, STRATEGIES, no_answer_destination, queue_name
 from pbx_agent.ivr import IVR_CHOICE, MAX_MENU_DEPTH, PromptMedia, continuation_token, verify_continuation
 from pbx_agent.recordings import recording_gate, recording_target
+from pbx_agent.routing import ROUTING_CONTINUATION, RoutingDestination
+from pbx_agent.routing import continuation_token as routing_token
+from pbx_agent.routing import verify_continuation as verify_routing
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -403,6 +406,72 @@ def _find_queue(store: CellStore, tenant_id: str, ref: str) -> QueueRow | None:
     return store.get_queue(tenant_id, queue_id=int(ref))
 
 
+def _personal_destination(tenant, company_id, destination, *, context, settings, store, now, waiting_count,
+                          sound_available, prefix, caller_answered=False, call_id="", record=True):
+    if not store.destination_belongs_to_company(tenant.tenant_id, company_id=company_id,
+                                              target_type=destination.type, target=destination.target):
+        return _dialplan_xml(context, "personal_unavailable", [*prefix, _action("hangup", "NORMAL_TEMPORARY_FAILURE")])
+    prefix = [*prefix, _action("set", "liwan_personal_redirect=true"), _action("unset", "liwan_routing_token")]
+    if destination.type == "queue":
+        # A pending direct-leg recording must never start when callcenter answers the waiting caller.
+        prefix += [_action("stop_record_session", "all"), _action("unset", "execute_on_answer"),
+                   _action("unset", "api_on_answer"), _action("unset", "api_on_answer_notice")]
+        return _queue_dialplan(tenant, _find_queue(store, tenant.tenant_id, destination.target), context=context,
+                               settings=settings, waiting_count=waiting_count, prefix=prefix)
+    return _extension_dialplan(tenant, destination.target, company_id=company_id, context=context, settings=settings,
+                               store=store, now=now, waiting_count=waiting_count, sound_available=sound_available,
+                               prefix=prefix, caller_answered=caller_answered, call_id=call_id, personal=True, record=record)
+
+
+def _extension_dialplan(tenant, target, *, company_id, context, settings, store, now, waiting_count, sound_available,
+                        prefix=None, caller_answered=False, call_id="", personal=False, record=True):
+    actions = list(prefix or [])
+    routing = store.get_extension_routing(tenant.tenant_id, extension=target)
+    if routing is not None and routing.company_id != company_id:
+        return _dialplan_xml(context, "personal_company_unavailable", [*actions, _action("hangup", "NORMAL_TEMPORARY_FAILURE")])
+    if routing is not None and routing.do_not_disturb:
+        destination = routing.policy.dnd_destination
+        if destination is not None and not personal:
+            return _personal_destination(tenant, company_id, destination, context=context, settings=settings, store=store,
+                now=now, waiting_count=waiting_count, sound_available=sound_available, prefix=actions,
+                caller_answered=caller_answered, call_id=call_id, record=record)
+        return _dialplan_xml(context, "personal_dnd", [*actions, _action("hangup", "USER_BUSY")])
+    if caller_answered:
+        actions.append(_action("set", f"liwan_ivr_extension={target}"))
+    if record:
+        actions.extend(_recording_actions(tenant, settings, store, sound_available, caller_answered=caller_answered))
+    destination = None if routing is None else routing.policy.no_answer_destination
+    token = None if destination is None or personal else routing_token(
+        tenant, call_id=call_id, extension=target, company_id=company_id, destination=destination, now=now, caller_answered=caller_answered)
+    if token is not None:
+        actions.extend([_action("set", f"liwan_routing_token={token}"),
+                        _action("set", f"call_timeout={routing.policy.ring_seconds}"),
+                        _action("set", "continue_on_fail=true")])
+    actions.append(_action("bridge", f"user/{target}@{tenant.domain}"))
+    if token is not None:
+        actions.append(_action("transfer", f"{ROUTING_CONTINUATION} XML {tenant.context}"))
+    return _dialplan_xml(context, f"extension_{target}", actions)
+
+
+def _render_personal_no_answer(tenant, params, *, settings, store, now, waiting_count, sound_available):
+    continuation = verify_routing(tenant, params.get("variable_liwan_routing_token", ""),
+        call_id=params.get("Unique-ID") or params.get("variable_uuid") or "", now=now)
+    if continuation is None:
+        return NOT_FOUND_XML
+    cause = params.get("variable_originate_disposition") or params.get("variable_last_bridge_hangup_cause") or ""
+    if (cause not in {"NO_ANSWER", "ALLOTTED_TIMEOUT"} or params.get("variable_bridge_uepoch")
+            or params.get("variable_liwan_personal_redirect") == "true"):
+        return _dialplan_xml(tenant.context, "personal_done", [_action("hangup", "NORMAL_CLEARING")])
+    if not store.destination_belongs_to_company(tenant.tenant_id, company_id=continuation["company"],
+                                               target_type="extension", target=continuation["extension"]):
+        return _dialplan_xml(tenant.context, "personal_unavailable", [_action("hangup", "NORMAL_TEMPORARY_FAILURE")])
+    return _personal_destination(tenant, continuation["company"],
+        RoutingDestination(type=continuation["type"], target=continuation["target"]), context=tenant.context,
+        settings=settings, store=store, now=now, waiting_count=waiting_count, sound_available=sound_available,
+        prefix=[_action("unset", "call_timeout"), _action("unset", "continue_on_fail")],
+        caller_answered=continuation["answered"], record=False)
+
+
 def _queue_dialplan(
     tenant: TenantConfig,
     queue: QueueRow | None,
@@ -492,16 +561,15 @@ def _render_no_answer(
             store.list_active_sessions(tenant.tenant_id, extension=target, now=now)
         )
         if reachable:
-            actions.extend(
-                [
-                    *_tenant_call_actions(tenant),
-                    *_no_answer_recording_actions(tenant, queue, settings, store, sound_available),
-                    _action("bridge", f"user/{target}@{tenant.domain}"),
-                ]
-            )
-        else:
-            actions.extend(unavailable)
+            return _extension_dialplan(tenant, target, company_id=queue.company_id, context=tenant.context,
+                settings=settings, store=store, now=now, waiting_count=waiting_count, sound_available=sound_available,
+                prefix=[*actions, *_tenant_call_actions(tenant)], caller_answered=True,
+                call_id=params.get("Unique-ID") or params.get("variable_uuid") or "",
+                personal=params.get("variable_liwan_personal_redirect") == "true", record=queue.recording == "policy")
+        actions.extend(unavailable)
     elif kind == "external":
+        if params.get("variable_liwan_personal_redirect") == "true":
+            return _dialplan_xml(tenant.context, "personal_external_denied", [*actions, _action("hangup", "CALL_REJECTED")])
         line = store.get_default_outbound_line(tenant.tenant_id, company_id=queue.company_id)
         if not is_outbound_destination_allowed(target, international_calls=tenant.international_calls):
             actions.extend(_reject_actions(settings.unavailable_sound, "CALL_REJECTED"))
@@ -574,7 +642,7 @@ def _outbound_bridge_action(tenant: TenantConfig, line: LineRow, dest: str, *, p
 
 def _inbound_destination(
     tenant, line_id, target_type, target, *, context, settings, store, waiting_count, sound_available,
-    prefix=None, caller_answered=False,
+    prefix=None, caller_answered=False, now=None, call_id="",
 ):
     if target_type == "queue":
         return _queue_dialplan(
@@ -591,8 +659,11 @@ def _inbound_destination(
         if caller_answered:
             actions.extend([_action("export", "nolocal:liwan_ivr_parent_uuid=${uuid}"),
                             _action("set", f"liwan_ivr_extension={target}"), _action("set", "ignore_early_media=true")])
-        actions.extend([*_recording_actions(tenant, settings, store, sound_available, caller_answered=caller_answered),
-                        _action("bridge", f"user/{target}@{tenant.domain}")])
+        line = store.get_line(tenant.tenant_id, line_id=line_id)
+        return _extension_dialplan(tenant, target, company_id=None if line is None else line.company_id,
+            context=context, settings=settings, store=store, now=time.time() if now is None else now,
+            waiting_count=waiting_count, sound_available=sound_available, prefix=actions,
+            caller_answered=caller_answered, call_id=call_id)
     return _dialplan_xml(context, f"inbound_{tenant.tenant_id}_{line_id}_{target}", actions)
 
 
@@ -641,7 +712,7 @@ def _render_ivr_choice(tenant, params, *, settings, store, now, waiting_count, s
                                 waiting_count=waiting_count, sound_available=sound_available)
     return _ivr_destination(tenant, line.line_id, line.company_id, destination, context=tenant.context,
                             settings=settings, store=store, waiting_count=waiting_count,
-                            sound_available=sound_available, caller_answered=True, prefix=prefix)
+                            sound_available=sound_available, caller_answered=True, prefix=prefix, now=now, call_id=continuation["call"])
 
 
 def _render_ivr_menu(tenant, line_id, snapshot, menu, *, call_id, now, prefix, caller_answered=False,
@@ -656,7 +727,7 @@ def _render_ivr_menu(tenant, line_id, snapshot, menu, *, call_id, now, prefix, c
     )
     if prompt is None or token is None:
         return _ivr_destination(tenant, line_id, snapshot.company_id, menu.fallback,
-                                prefix=prefix, caller_answered=caller_answered, **kwargs)
+                                prefix=prefix, caller_answered=caller_answered, now=now, call_id=call_id, **kwargs)
     digits = "".join(sorted(option.digit for option in menu.options))
     duration_ms = next(prompt.duration_ms for prompt in snapshot.prompts if prompt.id == menu.prompt_id)
     safety_seconds = math.ceil(menu.attempts * (duration_ms / 1000 + menu.timeout_seconds)) + 10
@@ -738,7 +809,8 @@ def _render_inbound(
                 if menu is not None:
                     return _render_ivr_menu(tenant, line_id, snapshot, menu, call_id=call_id, now=now, prefix=prefix,
                                             is_tenant_purged=is_tenant_purged, **kwargs)
-    return _inbound_destination(tenant, line_id, target_type, target, prefix=prefix, caller_answered=caller_answered, **kwargs)
+    return _inbound_destination(tenant, line_id, target_type, target, prefix=prefix, caller_answered=caller_answered,
+                                now=now, call_id=call_id, **kwargs)
 
 
 def _render_mode_b_inbound(
@@ -801,6 +873,10 @@ def _render_tenant_dialplan(
     if not dest:
         return NOT_FOUND_XML
 
+    if dest == ROUTING_CONTINUATION:
+        return _render_personal_no_answer(tenant, params, settings=settings, store=store, now=now,
+                                          waiting_count=waiting_count, sound_available=sound_available)
+
     if dest == IVR_CHOICE:
         return _render_ivr_choice(tenant, params, settings=settings, store=store, now=now,
                                   waiting_count=waiting_count, sound_available=sound_available)
@@ -848,10 +924,12 @@ def _render_tenant_dialplan(
                 '        <action application="export" data="liwan_direction=internal"/>',
                 f'        <action application="limit" data="hash liwan_co_calls {_esc(tenant.tenant_id)} {tenant.max_concurrent_calls} !USER_BUSY"/>',
                 '        <action application="set" data="hangup_after_bridge=true"/>',
-                *_recording_actions(tenant, settings, store, sound_available),
-                f'        <action application="bridge" data="user/{_esc(dest)}@{_esc(tenant.domain)}"/>',
             ]
-            return _dialplan_xml(tenant.context, f"internal_{dest}", actions)
+            return _extension_dialplan(tenant, dest, company_id=store.get_extension_company(tenant.tenant_id, extension=dest),
+                context=tenant.context, settings=settings, store=store, now=now, waiting_count=waiting_count,
+                sound_available=sound_available, prefix=actions,
+                call_id=params.get("Unique-ID") or params.get("variable_uuid") or "",
+                personal=params.get("variable_liwan_personal_redirect") == "true")
         queue = store.find_queue_by_number(tenant.tenant_id, dest)
         if queue is not None:
             return _queue_dialplan(

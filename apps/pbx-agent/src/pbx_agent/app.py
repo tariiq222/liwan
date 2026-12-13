@@ -7,7 +7,7 @@ Routes served:
 * ``GET /health`` (private operator surface): cell ESL reachability/stream, ``cell-db`` reachability, tenant
   count, recordings disk free space, queue depth, pending uploads, delivery freshness and background worker liveness.
 * ``POST /fs/xml-curl`` (cell-internal FreeSWITCH ``mod_xml_curl``): authenticated with ``X-Liwan-FS-Secret``.
-* 22 private Odoo -> cell-agent routes authenticated per tenant with reverse-direction HMAC-SHA256.
+* 23 private Odoo -> cell-agent routes authenticated per tenant with reverse-direction HMAC-SHA256.
 """
 
 from __future__ import annotations

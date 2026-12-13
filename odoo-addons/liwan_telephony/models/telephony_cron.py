@@ -69,6 +69,8 @@ class LiwanTelephonyCron(models.AbstractModel):
             return
         for extension in self.env['liwan.telephony.extension'].with_context(active_test=False).search([]):
             extension._liwan_queue_agent_push()
+            if extension.active and int(extension.routing_revision):
+                extension._liwan_queue_routing_sync()
         self._liwan_resync_business_hours()
         self.env['liwan.telephony.ivr']._liwan_resync()
         if not self.env['liwan.entitlement.service']._liwan_feature_included(QUEUES_FEATURE):

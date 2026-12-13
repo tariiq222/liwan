@@ -1,4 +1,4 @@
-"""The 22 private routes Odoo calls on the FreeSWITCH cell agent, authenticated with per-tenant reverse HMAC-SHA256.
+"""The 23 private routes Odoo calls on the FreeSWITCH cell agent, authenticated with per-tenant reverse HMAC-SHA256.
 
 Every request verifies ``X-Liwan-Telephony-Timestamp``, ``X-Liwan-Telephony-Signature`` and
 ``X-Liwan-Telephony-Database`` over ``<timestamp>\\n<METHOD>\\n<path>\\n<raw_body>`` by resolving
@@ -37,6 +37,7 @@ from pbx_agent.recordings import (
     stop_recordings,
     sweep_recordings,
 )
+from pbx_agent.routing import ExtensionRoutingRequest, RoutingRevisionConflict
 from pbx_agent.signing import (
     CALL_ID,
     DATABASE_HEADER,
@@ -526,7 +527,7 @@ def register_odoo_routes(
     queue: EventQueue | None = None,
     clock: Callable[[], float] = time.time,
 ) -> None:
-    """Mount all 22 private Odoo -> pbx-agent routes on ``app``."""
+    """Mount all 23 private Odoo -> pbx-agent routes on ``app``."""
     statuses = queue_status or QueueStatus(store, esl, clock=clock)
     rec_store = object_store if object_store is not None else S3RecordingStore(clock=clock)
     line_locks = _LineLocks()
@@ -576,6 +577,25 @@ def register_odoo_routes(
         except CellStoreError as error:
             raise HTTPException(status_code=502) from error
         return {"extension": ext, "active": body.active}
+
+    @app.put("/extensions/{extension}/routing")
+    async def sync_extension_routing(extension: str, request: Request) -> dict:
+        raw_body, tenant = await _verify_reverse(request, settings, now=clock(), queue=queue)
+        ext = _require_extension(extension)
+        body = _parse_body(raw_body, ExtensionRoutingRequest, tenant)
+        try:
+            await run_in_threadpool(store.upsert_extension_routing, body.snapshot(tenant.tenant_id, ext))
+            if callcenter is not None:
+                await run_in_threadpool(callcenter.routing_changed, tenant, ext)
+        except RoutingRevisionConflict as error:
+            raise HTTPException(status_code=409) from error
+        except EslError as error:
+            raise HTTPException(status_code=502) from error
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except CellStoreError as error:
+            raise HTTPException(status_code=502) from error
+        return {"synced": True, "revision": body.revision}
 
     @app.delete("/extensions/{extension}")
     async def delete_extension(extension: str, request: Request) -> dict:
