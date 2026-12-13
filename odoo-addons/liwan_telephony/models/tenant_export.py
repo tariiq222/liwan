@@ -5,7 +5,8 @@ break reasons, call logs, settings, IVR voice prompts (metadata) and IVR menus.
 SIP credentials, trunk usernames, passwords, webhook secrets and auth tokens are strictly excluded from this export.
 The audio of a voice prompt is a binary field, which the export framework never copies (it is listed under
 ``also_not_included``); only the prompt's name and duration are exported. The IVR revision, cell revision, dependency
-cursor and repair flag are synchronisation bookkeeping of the routing engine and are not exported.
+cursor and repair flag, and the queue callback revision and sync flags, are synchronisation bookkeeping of the routing
+engine and are not exported.
 """
 from odoo import api, models
 
@@ -74,6 +75,9 @@ QUEUE_FIELDS = (
     'position_announcement',
     'position_announcement_seconds',
     'recording',
+    'callback_enabled',
+    'callback_delay_seconds',
+    'callback_prompt_id',
     'no_answer_type',
     'no_answer_extension_id',
     'no_answer_queue_id',

@@ -115,6 +115,11 @@ class Settings:
         """Dedicated shared media volume; FreeSWITCH receives this directory read-only."""
         return self.queue_path.parent / "ivr-media"
 
+    @property
+    def callback_media_dir(self) -> Path:
+        """Isolated callback prompts shared read-only with FreeSWITCH."""
+        return self.queue_path.parent / "callback-media"
+
     def __repr__(self) -> str:
         """Never show a password, secret, DSN or key, including from an unexpected traceback."""
         return (

@@ -19,8 +19,10 @@ from pbx_agent.cell_db import (  # noqa: E402
     LineRow,
     QueueConfigRow,
     QueueMemberRow,
+    QueueRevisionConflict,
     QueueRow,
     RecordingConfigRow,
+    SessionOwnershipConflict,
     TenantPurgeResult,
     _select_ip_did_match,
     parse_gateway_name,
@@ -125,6 +127,7 @@ class FakeCellStore:
         self.inbound_routes: dict[tuple[str, str], tuple[int, str, str]] = {}
         self.recording_config: dict[str, RecordingConfigRow] = {}
         self.queues: dict[tuple[str, int], QueueRow] = {}
+        self.queue_tombstones = set()
         self.queue_config: dict[str, QueueConfigRow] = {}
         self.agent_statuses: dict[tuple[str, str], str] = {}
 
@@ -177,6 +180,7 @@ class FakeCellStore:
         password: str,
         expires_at: float,
         drop_auth_ids: Sequence[str] = (),
+        company_id: int | None = None,
     ) -> None:
         payload: dict[str, object] = {
             "tenant_id": tenant_id,
@@ -189,6 +193,11 @@ class FakeCellStore:
         }
         self.calls.append(("upsert_extension_session", payload))
         self._check_failure("upsert_extension_session")
+        existing_company = self.extension_companies.get((tenant_id, extension))
+        if company_id is not None and existing_company not in (None, company_id):
+            raise SessionOwnershipConflict("extension company ownership differs")
+        if company_id is not None:
+            self.extension_companies[(tenant_id, extension)] = company_id
         self.extensions[(tenant_id, extension)] = True
         self.sessions[(tenant_id, auth_id)] = ExtensionSessionRow(
             tenant_id=tenant_id,
@@ -296,7 +305,8 @@ class FakeCellStore:
         effective_default = bool(active and is_default_outbound)
         if effective_default:
             for (tid, lid), existing_line in list(self.lines.items()):
-                if tid == tenant_id and lid != line_id and existing_line.is_default_outbound:
+                if (tid == tenant_id and lid != line_id and existing_line.company_id == company_id
+                        and existing_line.is_default_outbound):
                     self.lines[(tid, lid)] = LineRow(
                         tenant_id=existing_line.tenant_id,
                         line_id=existing_line.line_id,
@@ -371,6 +381,20 @@ class FakeCellStore:
                 return tid
         return None
 
+    def get_callback_policy(self, tenant_id: str, *, queue_id: int, line_id: int):
+        self._check_failure("get_callback_policy")
+        if not self.is_reachable:
+            raise CellStoreError("cell database unavailable")
+        config = self.queues.get((tenant_id, queue_id))
+        inbound = self.lines.get((tenant_id, line_id))
+        outbound = self.get_default_outbound_line(tenant_id, company_id=None if config is None else config.company_id)
+        return None if config is None or inbound is None or outbound is None else (config, inbound, outbound)
+
+    def is_owned_phone(self, candidates: tuple[str, ...]) -> bool:
+        self._check_failure("is_owned_phone")
+        return any(line.caller_id in candidates or any(route.did in candidates for route in line.routes)
+                   for line in self.lines.values())
+
     def list_tenant_line_ids(self, tenant_id: str) -> tuple[int, ...]:
         self._check_failure("list_tenant_line_ids")
         return tuple(sorted(lid for (tid, lid), line in self.lines.items() if tid == tenant_id and line.mode == "a"))
@@ -415,14 +439,17 @@ class FakeCellStore:
         rows.sort(key=lambda r: (r.tenant_id, r.line_id))
         return rows
 
-    def get_default_outbound_line(self, tenant_id: str) -> LineRow | None:
+    def get_default_outbound_line(self, tenant_id: str, *, company_id: int | None = None) -> LineRow | None:
         matches = [
             line
             for (tid, _lid), line in self.lines.items()
-            if tid == tenant_id and line.active and line.is_default_outbound
+            if tid == tenant_id and line.active and line.is_default_outbound and line.company_id == company_id
         ]
         matches.sort(key=lambda r: r.line_id)
         return matches[0] if matches else None
+
+    def get_extension_company(self, tenant_id: str, *, extension: str) -> int | None:
+        return self.extension_companies.get((tenant_id, extension))
 
     def find_mode_b_line_by_username(self, tenant_id: str, auth_username: str) -> LineRow | None:
         matches = [
@@ -495,12 +522,18 @@ class FakeCellStore:
     def upsert_queue(self, queue: QueueRow) -> None:
         self.calls.append(("upsert_queue", {"tenant_id": queue.tenant_id, "queue_id": queue.queue_id}))
         self._check_failure("upsert_queue")
+        current = self.queues.get((queue.tenant_id, queue.queue_id))
+        if ((queue.tenant_id, queue.queue_id) in self.queue_tombstones
+                or current is not None and (queue.callback_revision < current.callback_revision
+                    or queue.callback_revision == current.callback_revision > 0 and queue != current)):
+            raise QueueRevisionConflict("queue revision conflict")
         self.queues[(queue.tenant_id, queue.queue_id)] = queue
 
     def delete_queue(self, tenant_id: str, *, queue_id: int) -> None:
         self.calls.append(("delete_queue", {"tenant_id": tenant_id, "queue_id": queue_id}))
         self._check_failure("delete_queue")
         self.queues.pop((tenant_id, queue_id), None)
+        self.queue_tombstones.add((tenant_id, queue_id))
 
     def list_queues(self, tenant_id: str) -> list[QueueRow]:
         return [self.queues[key] for key in sorted(self.queues) if key[0] == tenant_id]

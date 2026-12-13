@@ -81,7 +81,10 @@ class TestTelephonyTenantExport(TransactionCase):
                 'id', 'number', 'user_id', 'active', 'agent_status', 'break_reason_id', 'agent_status_changed_at',
                 'agent_auto_reason', 'company_id',
             ),
-            'telephony_queues': ('id', 'name', 'number', 'strategy', 'no_answer_type', 'company_id'),
+            'telephony_queues': (
+                'id', 'name', 'number', 'strategy', 'no_answer_type', 'callback_enabled', 'callback_delay_seconds',
+                'callback_prompt_id', 'company_id',
+            ),
             'telephony_queue_members': ('id', 'queue_id', 'extension_id', 'position', 'company_id'),
             'telephony_break_reasons': ('id', 'name', 'active', 'sequence'),
             'telephony_calls': (
@@ -100,6 +103,9 @@ class TestTelephonyTenantExport(TransactionCase):
             ('telephony_break_reasons', reason),
         ):
             self.assertIn(record.id, column(datasets[key], rows_of(datasets[key]), 'id'))
+        self.assertFalse(set(datasets['telephony_queues']['header']) & {
+            'callback_revision', 'callback_sync_pending', 'callback_sync_enabled', 'callback_expires_at',
+        })
         line_rows = rows_of(datasets['telephony_lines'])
         self.assertIn(line.id, column(datasets['telephony_lines'], line_rows, 'id'))
         self.assertIn(line_number.id, column(datasets['telephony_line_numbers'], rows_of(datasets['telephony_line_numbers']), 'id'))

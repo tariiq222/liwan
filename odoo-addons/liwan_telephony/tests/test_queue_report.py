@@ -78,6 +78,14 @@ class TestQueueReport(LiwanTelephonyCase):
         self.assertNotIn('linkedid', response.text)
         self.assertNotIn('url', response.text)
 
+    def test_a_requested_callback_is_counted_as_other_and_keeps_the_total_exact(self):
+        self.make_call('report-answer', user_id=self.manager.id, answered_at='2026-11-25 09:00:15')
+        self.make_call('report-abandoned', state='missed', abandoned=True, queue_outcome='abandoned')
+        self.make_call('report-callback', state='missed', abandoned=False, queue_outcome='callback_requested')
+        summary = self.api('GET', REPORT + PERIOD).json()['summary']
+        self.assertEqual((summary['answered'], summary['abandoned'], summary['other']), (1, 1, 1))
+        self.assertEqual(summary['total'], summary['answered'] + summary['abandoned'] + summary['other'])
+
     def test_civil_date_boundaries_are_in_user_timezone(self):
         included = self.make_call('report-midnight', started_at='2026-11-24 21:00:00')
         self.make_call('report-next', started_at='2026-11-25 21:00:00')

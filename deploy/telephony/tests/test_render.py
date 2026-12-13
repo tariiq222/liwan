@@ -48,6 +48,7 @@ EXPECTED_MODULES = [
     'mod_hash',
     'mod_spandsp',
     'mod_callcenter',
+    'mod_loopback',
     'mod_dialplan_xml',
     'mod_sofia',
     'mod_opus',
@@ -1043,17 +1044,19 @@ class CellSchemaAndComposeHardening(unittest.TestCase):
         for config in (compose, local):
             self.assertIn('./sounds:/usr/share/freeswitch/sounds/liwan:ro', config['services']['freeswitch']['volumes'])
 
-    def test_ivr_media_volume_is_shared_without_sharing_agent_state_or_write_access(self):
+    def test_prompt_volumes_are_isolated_read_only_without_sharing_agent_state(self):
         with tempfile.TemporaryDirectory() as directory:
             _, compose = self.render_compose(directory)
         services = compose['services']
-        target = '/var/lib/pbx-agent/ivr-media'
-        self.assertIn(f'telephony_ivr_media:{target}:ro', services['freeswitch']['volumes'])
-        self.assertIn(f'telephony_ivr_media:{target}', services['pbx-agent']['volumes'])
-        self.assertIn(f'telephony_ivr_media:{target}', services['volumes-init']['volumes'])
+        for namespace in ('ivr', 'callback'):
+            target = f'/var/lib/pbx-agent/{namespace}-media'
+            volume = f'telephony_{namespace}_media'
+            self.assertIn(f'{volume}:{target}:ro', services['freeswitch']['volumes'])
+            self.assertIn(f'{volume}:{target}', services['pbx-agent']['volumes'])
+            self.assertIn(f'{volume}:{target}', services['volumes-init']['volumes'])
+            self.assertIn(target, services['volumes-init']['command'][0])
+            self.assertIn(volume, compose['volumes'])
         self.assertFalse(any(mount.startswith('telephony_agent_state:') for mount in services['freeswitch']['volumes']))
-        self.assertIn(target, services['volumes-init']['command'][0])
-        self.assertIn('telephony_ivr_media', compose['volumes'])
 
     def test_local_compose_override_binds_only_loopback_and_never_publishes_esl(self):
         local = yaml.load((PACKAGE / 'compose.local.yml').read_text(encoding='utf-8'), Loader=ComposeLoader)

@@ -28,9 +28,12 @@ from odoo.addons.liwan_telephony.controllers.telephony_lines import (
 )
 from odoo.addons.liwan_telephony.models.feature_registry import (
     EVENTS_FEATURE,
+    IVR_FEATURE,
     QUEUES_FEATURE,
 )
+from odoo.addons.liwan_telephony.models.telephony_ivr import lock_ivr_reference
 from odoo.addons.liwan_telephony.models.telephony_queue import (
+    CALLBACK_DELAY_SECONDS_RANGE,
     DESTINATION_TYPES,
     HOLD_MUSIC,
     MAX_WAIT_SECONDS_RANGE,
@@ -53,13 +56,14 @@ QUEUE_CHOICES = {
     'recording': ('recording', QUEUE_RECORDING),
 }
 QUEUE_RANGES = {
+    'callbackDelaySeconds': ('callback_delay_seconds', CALLBACK_DELAY_SECONDS_RANGE),
     'maxWaitSeconds': ('max_wait_seconds', MAX_WAIT_SECONDS_RANGE),
     'noAnswerRetries': ('no_answer_retries', NO_ANSWER_RETRIES_RANGE),
     'maxWaitingCallers': ('max_waiting_callers', MAX_WAITING_CALLERS_RANGE),
     'positionAnnouncementSeconds': ('position_announcement_seconds', POSITION_ANNOUNCEMENT_SECONDS_RANGE),
 }
-QUEUE_FLAGS = {'active': 'active', 'positionAnnouncement': 'position_announcement'}
-QUEUE_KEYS = frozenset({'name', 'number', 'members', 'noAnswerDestination', *QUEUE_CHOICES, *QUEUE_RANGES, *QUEUE_FLAGS})
+QUEUE_FLAGS = {'callbackEnabled': 'callback_enabled', 'active': 'active', 'positionAnnouncement': 'position_announcement'}
+QUEUE_KEYS = frozenset({'name', 'number', 'members', 'noAnswerDestination', 'callbackPromptId', *QUEUE_CHOICES, *QUEUE_RANGES, *QUEUE_FLAGS})
 MEMBER_KEYS = frozenset({'extensionId', 'position'})
 # The largest value the position column holds.
 MAX_POSITION = 2**31 - 1
@@ -88,7 +92,7 @@ def _members(value):
     return [{'extension_id': extension_id, 'position': position} for extension_id, position in members.items()]
 
 
-def parse_queue(payload, creating):
+def parse_queue(payload, creating, queue=None):
     """The model values of a queue create or patch; an omitted key keeps its default or saved value."""
     _no_extra_keys(payload, QUEUE_KEYS)
     values = {}
@@ -117,6 +121,33 @@ def parse_queue(payload, creating):
             if type(payload[key]) is not bool:
                 _refuse(key, f'{key} must be a boolean')
             values[field] = payload[key]
+    if 'callbackPromptId' in payload:
+        value = payload['callbackPromptId']
+        if value is not None:
+            if type(value) is not int or value <= 0:
+                _refuse('callbackPromptId', 'callbackPromptId must be a positive recording id or null')
+            prompt = request.env['liwan.telephony.prompt'].search([
+                ('id', '=', value), ('company_id', '=', request.env.company.id),
+            ], limit=1)
+            if not prompt:
+                _refuse('callbackPromptId', 'choose a recording from this company')
+            lock_ivr_reference(prompt)
+        values['callback_prompt_id'] = value or False
+    enabled = values.get('callback_enabled', queue.callback_enabled if queue else False)
+    if enabled and ({'callbackEnabled', 'callbackDelaySeconds', 'callbackPromptId', 'maxWaitSeconds'} & set(payload)):
+        request.env['liwan.entitlement.service'].require(IVR_FEATURE)
+        prompt = values.get('callback_prompt_id', queue.callback_prompt_id.id if queue else False)
+        delay = values.get('callback_delay_seconds', queue.callback_delay_seconds if queue else 30)
+        maximum = values.get('max_wait_seconds', queue.max_wait_seconds if queue else 300)
+        if not prompt:
+            _refuse('callbackPromptId', 'choose the callback consent recording')
+        if delay >= maximum:
+            _refuse('callbackDelaySeconds', 'offer callback before the maximum wait ends')
+        if not request.env['liwan.telephony.line'].search_count([
+            ('company_id', '=', request.env.company.id), ('active', '=', True),
+            ('kind', '=', 'sip_trunk'), ('is_default_outbound', '=', True),
+        ]):
+            _refuse('callbackEnabled', 'callback requires an active default outbound SIP line in this company')
     if 'noAnswerDestination' in payload:
         kind, target = parse_destination(payload['noAnswerDestination'], DESTINATION_TYPES, 'noAnswerDestination')
         values.update({
@@ -182,7 +213,7 @@ class TelephonyQueuesController(http.Controller):
     @requires_capability('telephony.manage')
     def patch_queue(self, queue_id, **payload):
         queue = get_visible_record('liwan.telephony.queue', queue_id)
-        values = parse_queue(payload, creating=False)
+        values = parse_queue(payload, creating=False, queue=queue)
         was_active = queue.active
 
         def write():

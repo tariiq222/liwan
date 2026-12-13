@@ -19,6 +19,9 @@ def dump_queue(queue):
         'positionAnnouncement': queue.position_announcement,
         'positionAnnouncementSeconds': queue.position_announcement_seconds,
         'recording': queue.recording,
+        'callbackEnabled': queue.callback_enabled,
+        'callbackDelaySeconds': queue.callback_delay_seconds,
+        'callbackPromptId': queue.callback_prompt_id.id or None,
         'noAnswerDestination': dump_destination(
             queue.no_answer_type,
             extension=queue.no_answer_extension_id,

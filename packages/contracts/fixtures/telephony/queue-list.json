@@ -1,0 +1,31 @@
+{
+  "items": [
+    {
+      "active": true,
+      "callbackDelaySeconds": 30,
+      "callbackEnabled": false,
+      "callbackPromptId": null,
+      "companyId": 3,
+      "holdMusic": "default",
+      "id": 1,
+      "maxWaitSeconds": 300,
+      "maxWaitingCallers": 0,
+      "members": [],
+      "name": "Queue p1",
+      "noAnswerDestination": {
+        "announcement": null,
+        "extension": null,
+        "number": null,
+        "queue": null,
+        "type": "hangup"
+      },
+      "noAnswerRetries": 3,
+      "number": "7801",
+      "positionAnnouncement": false,
+      "positionAnnouncementSeconds": 45,
+      "recording": "policy",
+      "strategy": "longest_idle"
+    }
+  ],
+  "total": 1
+}

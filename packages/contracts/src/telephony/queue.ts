@@ -25,7 +25,7 @@ export const TelephonyQueueMemberWriteSchema = z.strictObject({
  * dials it, unique in the tenant and never an extension's. `maxWaitingCallers` 0 means no limit. A caller nobody
  * answers goes to `noAnswerDestination`.
  */
-export const TelephonyQueueSchema = z.strictObject({
+const QueueObjectSchema = z.strictObject({
   id: TelephonyIdSchema,
   name: z.string().min(1).max(80),
   number: TelephonyExtensionNumberSchema,
@@ -39,14 +39,22 @@ export const TelephonyQueueSchema = z.strictObject({
   positionAnnouncement: z.boolean(),
   positionAnnouncementSeconds: z.number().int().min(15).max(300),
   recording: TelephonyQueueRecordingSchema,
+  callbackEnabled: z.boolean(),
+  callbackDelaySeconds: z.number().int().min(15).max(300),
+  callbackPromptId: TelephonyIdSchema.nullable(),
   noAnswerDestination: TelephonyDestinationSchema,
   members: z.array(TelephonyQueueMemberSchema),
+})
+
+export const TelephonyQueueSchema = QueueObjectSchema.superRefine((queue, context) => {
+  if (queue.callbackEnabled && queue.callbackPromptId === null) context.addIssue({ code: 'custom', path: ['callbackPromptId'], message: 'Choose the callback consent recording.' })
+  if (queue.callbackEnabled && queue.callbackDelaySeconds >= queue.maxWaitSeconds) context.addIssue({ code: 'custom', path: ['callbackDelaySeconds'], message: 'Offer callback before the maximum wait ends.' })
 })
 
 export const TelephonyQueueListSchema = TelephonyCollectionSchema(TelephonyQueueSchema)
 
 /** The body of a queue create or patch. An omitted field keeps its default or stored value. */
-export const TelephonyQueueWriteSchema = TelephonyQueueSchema.omit({ id: true, companyId: true })
+export const TelephonyQueueWriteSchema = QueueObjectSchema.omit({ id: true, companyId: true })
   .extend({
     noAnswerDestination: TelephonyDestinationWriteSchema,
     members: z.array(TelephonyQueueMemberWriteSchema),

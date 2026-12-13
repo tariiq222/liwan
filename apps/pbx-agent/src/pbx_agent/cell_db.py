@@ -16,13 +16,13 @@ import logging
 import re
 import threading
 import time
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import ValidationError
 
 from pbx_agent.hours import BusinessHoursRow
-from pbx_agent.ivr import IvrRevisionConflict, IvrRow
+from pbx_agent.ivr import IvrPromptRef, IvrRevisionConflict, IvrRow
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -51,6 +51,11 @@ UPSERT_EXTENSION_SQL = (
     "INSERT INTO fs_extensions (tenant_id, extension, active, company_id) VALUES (%s, %s, %s, %s) "
     "ON CONFLICT (tenant_id, extension) DO UPDATE SET active = EXCLUDED.active, "
     "company_id = COALESCE(EXCLUDED.company_id, fs_extensions.company_id)"
+)
+UPSERT_SESSION_EXTENSION_SQL = (
+    "INSERT INTO fs_extensions (tenant_id, extension, active, company_id) VALUES (%s, %s, TRUE, %s) "
+    "ON CONFLICT (tenant_id, extension) DO UPDATE SET active=TRUE, company_id=EXCLUDED.company_id "
+    "WHERE fs_extensions.company_id IS NULL OR fs_extensions.company_id=EXCLUDED.company_id"
 )
 SELECT_EXTENSION_ACTIVE_SQL = "SELECT active FROM fs_extensions WHERE tenant_id = %s AND extension = %s"
 
@@ -91,7 +96,8 @@ CLEAR_GATEWAY_RELOAD_PENDING_SQL = (
     "WHERE tenant_id = %s AND line_id = %s AND gateway_token = %s::uuid"
 )
 CLEAR_OTHER_DEFAULT_OUTBOUND_SQL = (
-    "UPDATE fs_lines SET is_default_outbound = FALSE WHERE tenant_id = %s AND line_id <> %s AND is_default_outbound = TRUE"
+    "UPDATE fs_lines SET is_default_outbound = FALSE WHERE tenant_id = %s AND line_id <> %s "
+    "AND company_id IS NOT DISTINCT FROM %s AND is_default_outbound = TRUE"
 )
 DELETE_LINE_SQL = "DELETE FROM fs_lines WHERE tenant_id = %s AND line_id = %s"
 DELETE_LINE_ROUTES_SQL = "DELETE FROM fs_inbound_routes WHERE tenant_id = %s AND line_id = %s"
@@ -121,7 +127,8 @@ SELECT_ACTIVE_GATEWAYS_SQL = (
 SELECT_DEFAULT_OUTBOUND_SQL = (
     "SELECT tenant_id, line_id, kind, mode, auth_method, provider_host, provider_port, "
     "auth_username, auth_password, outbound_format, caller_id, max_concurrent, active, is_default_outbound, company_id "
-    "FROM fs_lines WHERE tenant_id = %s AND active = TRUE AND is_default_outbound = TRUE "
+    "FROM fs_lines WHERE tenant_id = %s AND company_id IS NOT DISTINCT FROM %s "
+    "AND active = TRUE AND is_default_outbound = TRUE "
     "ORDER BY line_id LIMIT 1"
 )
 SELECT_MODE_B_BY_USERNAME_SQL = (
@@ -151,8 +158,9 @@ SELECT_RECORDING_CONFIG_SQL = "SELECT tenant_id, policy, announce FROM fs_record
 UPSERT_QUEUE_SQL = (
     "INSERT INTO fs_queues ("
     "tenant_id, queue_id, name, number, strategy, max_wait_seconds, no_answer_retries, max_waiting_callers, "
-    "hold_music, position_announcement, position_announcement_seconds, recording, no_answer_type, no_answer_target, active, company_id"
-    ") VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+    "hold_music, position_announcement, position_announcement_seconds, recording, no_answer_type, no_answer_target, active, company_id, "
+    "callback_enabled, callback_delay_seconds, callback_prompt, callback_revision, callback_expires_at"
+    ") VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s) "
     "ON CONFLICT (tenant_id, queue_id) DO UPDATE SET "
     "name = EXCLUDED.name, number = EXCLUDED.number, strategy = EXCLUDED.strategy, "
     "max_wait_seconds = EXCLUDED.max_wait_seconds, no_answer_retries = EXCLUDED.no_answer_retries, "
@@ -160,11 +168,14 @@ UPSERT_QUEUE_SQL = (
     "position_announcement = EXCLUDED.position_announcement, "
     "position_announcement_seconds = EXCLUDED.position_announcement_seconds, recording = EXCLUDED.recording, "
     "no_answer_type = EXCLUDED.no_answer_type, no_answer_target = EXCLUDED.no_answer_target, active = EXCLUDED.active, "
-    "company_id = EXCLUDED.company_id"
+    "company_id = EXCLUDED.company_id, callback_enabled = EXCLUDED.callback_enabled, "
+    "callback_delay_seconds = EXCLUDED.callback_delay_seconds, callback_prompt = EXCLUDED.callback_prompt, "
+    "callback_revision = EXCLUDED.callback_revision, callback_expires_at = EXCLUDED.callback_expires_at"
 )
 SELECT_QUEUES_SQL = (
     "SELECT tenant_id, queue_id, name, number, strategy, max_wait_seconds, no_answer_retries, max_waiting_callers, "
-    "hold_music, position_announcement, position_announcement_seconds, recording, no_answer_type, no_answer_target, active, company_id "
+    "hold_music, position_announcement, position_announcement_seconds, recording, no_answer_type, no_answer_target, active, company_id, "
+    "callback_enabled, callback_delay_seconds, callback_prompt, callback_revision, callback_expires_at "
     "FROM fs_queues WHERE tenant_id = %s ORDER BY queue_id"
 )
 DELETE_QUEUE_SQL = "DELETE FROM fs_queues WHERE tenant_id = %s AND queue_id = %s"
@@ -222,7 +233,7 @@ SELECT_BUSINESS_HOURS_REVISION_SQL = "SELECT revision FROM fs_business_hours WHE
 SELECT_EXTENSION_COMPANY_SQL = "SELECT active, company_id FROM fs_extensions WHERE tenant_id = %s AND extension = %s"
 SELECT_HOURS_SCHEMA_COLUMNS_SQL = (
     "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema() "
-    "AND table_name IN ('fs_lines', 'fs_extensions', 'fs_queues', 'fs_inbound_routes', 'fs_business_hours', 'fs_ivr')"
+    "AND table_name IN ('fs_lines', 'fs_extensions', 'fs_queues', 'fs_queue_tombstones', 'fs_inbound_routes', 'fs_business_hours', 'fs_ivr')"
 )
 HOURS_SCHEMA_UPGRADE = (
     ("fs_lines", "company_id", "ALTER TABLE fs_lines ADD COLUMN IF NOT EXISTS company_id INTEGER CHECK (company_id > 0)"),
@@ -230,6 +241,17 @@ HOURS_SCHEMA_UPGRADE = (
     ("fs_lines", "gateway_token", "ALTER TABLE fs_lines ADD COLUMN IF NOT EXISTS gateway_token UUID NOT NULL DEFAULT gen_random_uuid()"),
     ("fs_extensions", "company_id", "ALTER TABLE fs_extensions ADD COLUMN IF NOT EXISTS company_id INTEGER CHECK (company_id > 0)"),
     ("fs_queues", "company_id", "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS company_id INTEGER CHECK (company_id > 0)"),
+    ("fs_queues", "callback_enabled", "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS callback_enabled BOOLEAN NOT NULL DEFAULT FALSE"),
+    ("fs_queues", "callback_delay_seconds", "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS callback_delay_seconds INTEGER NOT NULL DEFAULT 30 "
+     "CHECK (callback_delay_seconds BETWEEN 15 AND 300)"),
+    ("fs_queues", "callback_prompt", "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS callback_prompt JSONB"),
+    ("fs_queues", "callback_revision", "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS callback_revision BIGINT NOT NULL DEFAULT 0 "
+     "CHECK (callback_revision >= 0)"),
+    ("fs_queues", "callback_expires_at", "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS callback_expires_at BIGINT NOT NULL DEFAULT 0 "
+     "CHECK (callback_expires_at >= 0)"),
+    ("fs_queue_tombstones", "tenant_id", "CREATE TABLE IF NOT EXISTS fs_queue_tombstones ("
+     "tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE, "
+     "queue_id INTEGER NOT NULL, PRIMARY KEY (tenant_id, queue_id))"),
     ("fs_inbound_routes", "follow_business_hours", "ALTER TABLE fs_inbound_routes ADD COLUMN IF NOT EXISTS follow_business_hours BOOLEAN NOT NULL DEFAULT FALSE"),
     ("fs_business_hours", "tenant_id", "CREATE TABLE IF NOT EXISTS fs_business_hours ("
      "tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE, "
@@ -239,6 +261,24 @@ HOURS_SCHEMA_UPGRADE = (
      "tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE, "
      "company_id INTEGER NOT NULL CHECK (company_id > 0), revision BIGINT NOT NULL CHECK (revision > 0), "
      "policy JSONB NOT NULL, PRIMARY KEY (tenant_id, company_id))"),
+)
+# Indexes need their own probe: an index name present in ``pg_indexes`` means its statements already ran. The unique
+# default-outbound index first removes duplicate defaults under a lock that only an upgrading agent ever takes.
+SELECT_HOURS_SCHEMA_INDEXES_SQL = (
+    "SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() "
+    "AND indexname IN ('idx_fs_lines_company_default', 'idx_fs_lines_caller_id', 'idx_fs_routes_did')"
+)
+HOURS_INDEX_UPGRADE = (
+    ("idx_fs_lines_company_default", (
+        "LOCK TABLE fs_lines IN SHARE ROW EXCLUSIVE MODE",
+        "UPDATE fs_lines l SET is_default_outbound=FALSE WHERE l.active AND l.is_default_outbound AND EXISTS ("
+        "SELECT 1 FROM fs_lines other WHERE other.tenant_id=l.tenant_id AND other.company_id IS NOT DISTINCT FROM l.company_id "
+        "AND other.active AND other.is_default_outbound AND other.line_id<l.line_id)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_fs_lines_company_default ON fs_lines (tenant_id, COALESCE(company_id,0)) "
+        "WHERE active AND is_default_outbound",
+    )),
+    ("idx_fs_lines_caller_id", ("CREATE INDEX IF NOT EXISTS idx_fs_lines_caller_id ON fs_lines (caller_id)",)),
+    ("idx_fs_routes_did", ("CREATE INDEX IF NOT EXISTS idx_fs_routes_did ON fs_inbound_routes (did)",)),
 )
 
 UPSERT_IVR_SQL = (
@@ -286,6 +326,14 @@ $upgrade$;
 
 class CellStoreError(RuntimeError):
     """A failed ``cell-db`` operation. Never includes the DSN, credentials or database error text."""
+
+
+class SessionOwnershipConflict(CellStoreError):
+    """Session issuance cannot move an existing extension to a different company."""
+
+
+class QueueRevisionConflict(ValueError):
+    """A stale, conflicting or deleted queue projection cannot replace current policy."""
 
 
 class CellSchemaError(RuntimeError):
@@ -396,6 +444,11 @@ class QueueRow:
     active: bool
     members: tuple[QueueMemberRow, ...] = ()
     company_id: int | None = None
+    callback_enabled: bool = False
+    callback_delay_seconds: int = 30
+    callback_prompt: IvrPromptRef | None = None
+    callback_revision: int = 0
+    callback_expires_at: int = 0
 
 
 @dataclass(frozen=True)
@@ -480,6 +533,7 @@ class CellStore(Protocol):
         password: str,
         expires_at: float,
         drop_auth_ids: Sequence[str] = (),
+        company_id: int | None = None,
     ) -> None: ...
 
     def revoke_extension_sessions(
@@ -536,7 +590,9 @@ class CellStore(Protocol):
 
     def list_active_gateways(self) -> list[LineRow]: ...
 
-    def get_default_outbound_line(self, tenant_id: str) -> LineRow | None: ...
+    def get_default_outbound_line(self, tenant_id: str, *, company_id: int | None = None) -> LineRow | None: ...
+
+    def get_extension_company(self, tenant_id: str, *, extension: str) -> int | None: ...
 
     def find_mode_b_line_by_username(self, tenant_id: str, auth_username: str) -> LineRow | None: ...
 
@@ -589,6 +645,10 @@ class CellStore(Protocol):
 
     def list_tenant_line_ids(self, tenant_id: str) -> tuple[int, ...]: ...
 
+    def is_owned_phone(self, candidates: tuple[str, ...]) -> bool: ...
+
+    def get_callback_policy(self, tenant_id: str, *, queue_id: int, line_id: int): ...
+
     def purge_tenant(self, tenant_id: str) -> TenantPurgeResult: ...
 
     def reachable(self) -> bool: ...
@@ -634,6 +694,7 @@ class PostgresCellStore:
         self._idle_lock = threading.Lock()
         self._idle: list[Any] = []
         self._closed = False
+        self._line_write_lock = threading.Lock()
 
     def __repr__(self) -> str:
         """Never expose the DSN or embedded password."""
@@ -725,16 +786,22 @@ class PostgresCellStore:
             )
         self._run(lambda conn: conn.execute(UPGRADE_QUEUE_STRATEGIES_SQL), write=True)
 
-        def upgrade(conn: Any) -> None:
+        def missing_upgrades(conn: Any) -> list[str]:
             columns = set(conn.execute(SELECT_HOURS_SCHEMA_COLUMNS_SQL).fetchall())
-            if all((table, column) in columns for table, column, _ in HOURS_SCHEMA_UPGRADE):
+            indexes = {row[0] for row in conn.execute(SELECT_HOURS_SCHEMA_INDEXES_SQL).fetchall()}
+            statements = [statement for table, column, statement in HOURS_SCHEMA_UPGRADE if (table, column) not in columns]
+            for index, index_statements in HOURS_INDEX_UPGRADE:
+                if index not in indexes:
+                    statements.extend(index_statements)
+            return statements
+
+        def upgrade(conn: Any) -> None:
+            if not missing_upgrades(conn):
                 return
             # Serialize first-time upgrades and re-read after waiting for another agent's transaction.
             conn.execute("SELECT pg_advisory_xact_lock(hashtext('liwan.fs_business_hours.schema'))")
-            columns = set(conn.execute(SELECT_HOURS_SCHEMA_COLUMNS_SQL).fetchall())
-            for table, column, statement in HOURS_SCHEMA_UPGRADE:
-                if (table, column) not in columns:
-                    conn.execute(statement)
+            for statement in missing_upgrades(conn):
+                conn.execute(statement)
 
         self._run(upgrade, write=True)
 
@@ -884,9 +951,13 @@ class PostgresCellStore:
         password: str,
         expires_at: float,
         drop_auth_ids: Sequence[str] = (),
+        company_id: int | None = None,
     ) -> None:
         def write(conn: Any) -> None:
-            conn.execute(UPSERT_EXTENSION_SQL, (tenant_id, extension, True, None))
+            if company_id is None:
+                conn.execute(UPSERT_EXTENSION_SQL, (tenant_id, extension, True, None))
+            elif conn.execute(UPSERT_SESSION_EXTENSION_SQL, (tenant_id, extension, company_id)).rowcount != 1:
+                raise SessionOwnershipConflict("extension company ownership differs")
             conn.execute(UPSERT_SESSION_SQL, (tenant_id, auth_id, extension, auth_username, password, int(expires_at)))
             for dropped in drop_auth_ids:
                 conn.execute(DELETE_SESSION_BY_AUTH_SQL, (tenant_id, extension, dropped))
@@ -903,6 +974,8 @@ class PostgresCellStore:
         with self._cache_lock:
             snap = self._tenant_cache(tenant_id)
             snap.extensions[extension] = True
+            if company_id is not None:
+                snap.extension_companies[extension] = company_id
             snap.sessions[auth_id] = row
             for dropped in drop_auth_ids:
                 snap.sessions.pop(dropped, None)
@@ -1032,76 +1105,79 @@ class PostgresCellStore:
         random ``gateway_token`` and answers it, so a slow reload of an earlier write cannot clear the flag a later write
         set (comparing the gateway columns instead would clear it when the row returns to the reloaded values).
         """
-        effective_default = bool(active and is_default_outbound)
+        with self._line_write_lock:
+            effective_default = bool(active and is_default_outbound)
 
-        def write(conn: Any) -> tuple[str | None, LineRow]:
-            existing_row = conn.execute(SELECT_LINE_FOR_UPDATE_SQL, (tenant_id, line_id)).fetchone()
-            existing = _line_from_row(existing_row, ()) if existing_row is not None else None
-            line = LineRow(
-                tenant_id=tenant_id,
-                line_id=line_id,
-                kind=kind,
-                mode=mode,
-                auth_method=auth_method,
-                provider_host=provider_host,
-                provider_port=provider_port,
-                auth_username=auth_username,
-                auth_password=auth_password if auth_password is not None else (existing.auth_password if existing else None),
-                outbound_format=outbound_format,
-                caller_id=caller_id,
-                max_concurrent=max_concurrent,
-                active=active,
-                is_default_outbound=effective_default,
-                routes=tuple(routes) if active else (),
-                company_id=company_id,
-            )
-            before = existing.gateway_signature if existing is not None else None
-            pending = (existing_row is not None and bool(existing_row[15])) or before != line.gateway_signature
-            if effective_default:
-                conn.execute(CLEAR_OTHER_DEFAULT_OUTBOUND_SQL, (tenant_id, line_id))
-            token = conn.execute(
-                UPSERT_LINE_SQL,
-                (
-                    tenant_id,
-                    line_id,
-                    kind,
-                    mode,
-                    auth_method,
-                    provider_host,
-                    provider_port,
-                    auth_username,
-                    auth_password,
-                    outbound_format,
-                    caller_id,
-                    max_concurrent,
-                    active,
-                    effective_default,
-                    company_id,
-                    pending,
-                ),
-            ).fetchone()[0]
-            conn.execute(DELETE_LINE_ROUTES_SQL, (tenant_id, line_id))
-            if active:
-                for route in routes:
-                    conn.execute(UPSERT_INBOUND_ROUTE_SQL, (
-                        tenant_id, route.did, line_id, route.target_type, route.target_ref, route.follow_business_hours,
-                    ))
-            return (str(token) if pending else None), line
+            def write(conn: Any) -> tuple[str | None, LineRow]:
+                # Serialize defaults even for two previously absent rows; the DB uniqueness index is the final guard.
+                conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s), -1)", (tenant_id,))
+                existing_row = conn.execute(SELECT_LINE_FOR_UPDATE_SQL, (tenant_id, line_id)).fetchone()
+                existing = _line_from_row(existing_row, ()) if existing_row is not None else None
+                line = LineRow(
+                    tenant_id=tenant_id,
+                    line_id=line_id,
+                    kind=kind,
+                    mode=mode,
+                    auth_method=auth_method,
+                    provider_host=provider_host,
+                    provider_port=provider_port,
+                    auth_username=auth_username,
+                    auth_password=auth_password if auth_password is not None else (existing.auth_password if existing else None),
+                    outbound_format=outbound_format,
+                    caller_id=caller_id,
+                    max_concurrent=max_concurrent,
+                    active=active,
+                    is_default_outbound=effective_default,
+                    routes=tuple(routes) if active else (),
+                    company_id=company_id,
+                )
+                before = existing.gateway_signature if existing is not None else None
+                pending = (existing_row is not None and bool(existing_row[15])) or before != line.gateway_signature
+                if effective_default:
+                    conn.execute(CLEAR_OTHER_DEFAULT_OUTBOUND_SQL, (tenant_id, line_id, company_id))
+                token = conn.execute(
+                    UPSERT_LINE_SQL,
+                    (
+                        tenant_id,
+                        line_id,
+                        kind,
+                        mode,
+                        auth_method,
+                        provider_host,
+                        provider_port,
+                        auth_username,
+                        auth_password,
+                        outbound_format,
+                        caller_id,
+                        max_concurrent,
+                        active,
+                        effective_default,
+                        company_id,
+                        pending,
+                    ),
+                ).fetchone()[0]
+                conn.execute(DELETE_LINE_ROUTES_SQL, (tenant_id, line_id))
+                if active:
+                    for route in routes:
+                        conn.execute(UPSERT_INBOUND_ROUTE_SQL, (
+                            tenant_id, route.did, line_id, route.target_type, route.target_ref, route.follow_business_hours,
+                        ))
+                return (str(token) if pending else None), line
 
-        reload_token, line = self._run(write, write=True)
-        with self._cache_lock:
-            snap = self._tenant_cache(tenant_id)
-            if effective_default:
-                for other_id, other_line in list(snap.lines.items()):
-                    if other_id != line_id and other_line.is_default_outbound:
-                        snap.lines[other_id] = _replace_default(other_line, False)
-            snap.lines[line_id] = line
-            for did in [k for k, v in snap.inbound_routes.items() if v[0] == line_id]:
-                del snap.inbound_routes[did]
-            if active:
-                for route in routes:
-                    snap.inbound_routes[route.did] = (line_id, route.target_type, route.target_ref)
-        return reload_token
+            reload_token, line = self._run(write, write=True)
+            with self._cache_lock:
+                snap = self._tenant_cache(tenant_id)
+                if effective_default:
+                    for other_id, other_line in list(snap.lines.items()):
+                        if other_id != line_id and other_line.company_id == company_id and other_line.is_default_outbound:
+                            snap.lines[other_id] = _replace_default(other_line, False)
+                snap.lines[line_id] = line
+                for did in [k for k, v in snap.inbound_routes.items() if v[0] == line_id]:
+                    del snap.inbound_routes[did]
+                if active:
+                    for route in routes:
+                        snap.inbound_routes[route.did] = (line_id, route.target_type, route.target_ref)
+            return reload_token
 
     def clear_gateway_reload(self, tenant_id: str, *, line_id: int, token: str) -> None:
         self._run(lambda conn: conn.execute(CLEAR_GATEWAY_RELOAD_PENDING_SQL, (tenant_id, line_id, token)), write=True)
@@ -1155,25 +1231,49 @@ class PostgresCellStore:
                 return cached
         return [self._cache_line_metadata(_line_from_row(row, ())) for row in rows]
 
-    def get_default_outbound_line(self, tenant_id: str) -> LineRow | None:
+    def get_default_outbound_line(self, tenant_id: str, *, company_id: int | None = None) -> LineRow | None:
         try:
-            row = self._run(lambda conn: conn.execute(SELECT_DEFAULT_OUTBOUND_SQL, (tenant_id,)).fetchone(), write=False)
+            row = self._run(lambda conn: conn.execute(SELECT_DEFAULT_OUTBOUND_SQL, (tenant_id, company_id)).fetchone(), write=False)
         except CellStoreError:
             with self._cache_lock:
                 snap = self._cache.get(tenant_id)
                 if snap is None:
                     return None
-                matches = [line for line in snap.lines.values() if line.active and line.is_default_outbound]
+                matches = [line for line in snap.lines.values()
+                           if line.active and line.is_default_outbound and line.company_id == company_id]
                 matches.sort(key=lambda item: item.line_id)
                 return matches[0] if matches else None
         if row is None:
             with self._cache_lock:
                 snap = self._tenant_cache(tenant_id)
                 for lid, cached_line in list(snap.lines.items()):
-                    if cached_line.is_default_outbound:
+                    if cached_line.is_default_outbound and cached_line.company_id == company_id:
                         snap.lines[lid] = _replace_default(cached_line, False)
             return None
-        return self._cache_line_metadata(_line_from_row(row, ()))
+        selected = self._cache_line_metadata(_line_from_row(row, ()))
+        with self._cache_lock:
+            snap = self._tenant_cache(tenant_id)
+            for line_id, other in list(snap.lines.items()):
+                if line_id != selected.line_id and other.company_id == company_id and other.is_default_outbound:
+                    snap.lines[line_id] = _replace_default(other, False)
+        return selected
+
+    def get_extension_company(self, tenant_id: str, *, extension: str) -> int | None:
+        """Resolve company from the authenticated extension, preserving only that tenant's offline cache."""
+        try:
+            row = self._run(lambda conn: conn.execute(SELECT_EXTENSION_COMPANY_SQL, (tenant_id, extension)).fetchone(), write=False)
+        except CellStoreError:
+            with self._cache_lock:
+                snap = self._cache.get(tenant_id)
+                return None if snap is None else snap.extension_companies.get(extension)
+        company = None if row is None or not row[0] or row[1] is None else int(row[1])
+        with self._cache_lock:
+            snap = self._tenant_cache(tenant_id)
+            if company is None:
+                snap.extension_companies.pop(extension, None)
+            else:
+                snap.extension_companies[extension] = company
+        return company
 
     def find_mode_b_line_by_username(self, tenant_id: str, auth_username: str) -> LineRow | None:
         try:
@@ -1299,6 +1399,22 @@ class PostgresCellStore:
         """Write a queue and replace its whole member list in one transaction."""
 
         def write(conn: Any) -> None:
+            conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s), %s)", (queue.tenant_id, queue.queue_id))
+            if conn.execute("SELECT 1 FROM fs_queue_tombstones WHERE tenant_id = %s AND queue_id = %s",
+                            (queue.tenant_id, queue.queue_id)).fetchone() is not None:
+                raise QueueRevisionConflict("queue was deleted")
+            current = conn.execute(SELECT_QUEUES_SQL.replace("ORDER BY queue_id", "AND queue_id = %s"),
+                                   (queue.tenant_id, queue.queue_id)).fetchone()
+            if current is not None:
+                members = conn.execute(SELECT_QUEUE_MEMBERS_SQL, (queue.tenant_id,)).fetchall()
+                current = _queue_from_row(current, [QueueMemberRow(str(item[1]), int(item[2]))
+                                                    for item in members if int(item[0]) == queue.queue_id])
+                if queue.callback_revision < current.callback_revision:
+                    raise QueueRevisionConflict("stale queue revision")
+                if queue.callback_revision == current.callback_revision and queue.callback_revision > 0:
+                    if queue != current:
+                        raise QueueRevisionConflict("queue revision content differs")
+                    return
             conn.execute(
                 UPSERT_QUEUE_SQL,
                 (
@@ -1318,6 +1434,11 @@ class PostgresCellStore:
                     queue.no_answer_target,
                     queue.active,
                     queue.company_id,
+                    queue.callback_enabled,
+                    queue.callback_delay_seconds,
+                    None if queue.callback_prompt is None else queue.callback_prompt.model_dump_json(),
+                    queue.callback_revision,
+                    queue.callback_expires_at,
                 ),
             )
             conn.execute(DELETE_QUEUE_MEMBERS_SQL, (queue.tenant_id, queue.queue_id))
@@ -1330,6 +1451,9 @@ class PostgresCellStore:
 
     def delete_queue(self, tenant_id: str, *, queue_id: int) -> None:
         def write(conn: Any) -> None:
+            conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s), %s)", (tenant_id, queue_id))
+            conn.execute("INSERT INTO fs_queue_tombstones (tenant_id,queue_id) VALUES (%s,%s) ON CONFLICT DO NOTHING",
+                         (tenant_id, queue_id))
             conn.execute(DELETE_QUEUE_MEMBERS_SQL, (tenant_id, queue_id))
             conn.execute(DELETE_QUEUE_SQL, (tenant_id, queue_id))
 
@@ -1449,6 +1573,36 @@ class PostgresCellStore:
         )
         return None if row is None else str(row[0])
 
+    def get_callback_policy(self, tenant_id: str, *, queue_id: int, line_id: int):
+        """One strict PostgreSQL statement/snapshot, without ordinary routing's offline cache fallback."""
+        statement = (
+            "SELECT row_to_json(q), row_to_json(i), row_to_json(o), "
+            "COALESCE((SELECT json_agg(json_build_object('extension',m.extension,'position',m.position) "
+            "ORDER BY m.position,m.extension) FROM fs_queue_members m WHERE m.tenant_id=q.tenant_id AND m.queue_id=q.queue_id),'[]') "
+            "FROM fs_queues q JOIN fs_lines i ON i.tenant_id=q.tenant_id AND i.line_id=%s "
+            "JOIN LATERAL (SELECT * FROM fs_lines l WHERE l.tenant_id=q.tenant_id "
+            "AND l.company_id IS NOT DISTINCT FROM q.company_id "
+            "AND l.active=TRUE AND l.is_default_outbound=TRUE ORDER BY l.line_id LIMIT 1) o ON TRUE "
+            "WHERE q.tenant_id=%s AND q.queue_id=%s"
+        )
+        row = self._run(lambda conn: conn.execute(statement, (line_id, tenant_id, queue_id)).fetchone(), write=False)
+        if row is None:
+            return None
+        config = dict(row[0])
+        config["callback_prompt"] = None if config["callback_prompt"] is None else IvrPromptRef.model_validate(config["callback_prompt"])
+        config["members"] = tuple(QueueMemberRow(**member) for member in row[3])
+        line_fields = {item.name for item in fields(LineRow)}
+        return (QueueRow(**config), LineRow(**{key: value for key, value in row[1].items() if key in line_fields}),
+                LineRow(**{key: value for key, value in row[2].items() if key in line_fields}))
+
+    def is_owned_phone(self, candidates: tuple[str, ...]) -> bool:
+        """Indexed boolean self-routing guard; never returns another tenant's line data or uses a stale cache."""
+        row = self._run(lambda conn: conn.execute(
+            "SELECT EXISTS(SELECT 1 FROM fs_inbound_routes WHERE did = ANY(%s) "
+            "UNION ALL SELECT 1 FROM fs_lines WHERE caller_id = ANY(%s))",
+            (list(candidates), list(candidates))).fetchone(), write=False)
+        return bool(row[0])
+
     def list_tenant_line_ids(self, tenant_id: str) -> tuple[int, ...]:
         """List all ``line_id`` values of ``tenant_id`` strictly from ``cell-db`` (fail closed on DB errors)."""
         rows = self._run(
@@ -1466,6 +1620,7 @@ class PostgresCellStore:
             deleted = 0
             for sql in (
                 "DELETE FROM fs_ivr WHERE tenant_id = %s",
+                "DELETE FROM fs_queue_tombstones WHERE tenant_id = %s",
                 DELETE_TENANT_INBOUND_ROUTES_SQL,
                 DELETE_TENANT_LINES_SQL,
                 DELETE_TENANT_SESSIONS_SQL,
@@ -1565,6 +1720,11 @@ def _queue_from_row(row: Any, members: Sequence[QueueMemberRow]) -> QueueRow:
         active=bool(row[14]),
         members=tuple(members),
         company_id=None if row[15] is None else int(row[15]),
+        callback_enabled=bool(row[16]),
+        callback_delay_seconds=int(row[17]),
+        callback_prompt=None if row[18] is None else IvrPromptRef.model_validate(row[18]),
+        callback_revision=int(row[19]),
+        callback_expires_at=int(row[20]),
     )
 
 

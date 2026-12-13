@@ -52,6 +52,21 @@ class SessionManagerTest(unittest.TestCase):
         self.assertEqual(len(self.sessions.active_sessions("beta", "1001")), 1)
         self.assertEqual(len(self.store.list_active_sessions("beta", extension="1001", now=self.now)), 1)
 
+    def test_signed_company_seeds_legacy_extension_atomically_with_session(self):
+        self.store.set_extension_active("acme", extension="1001", active=True)
+        issued = self.sessions.issue(self.tenant_a, "1001", company_id=7, now=self.now)
+        self.assertEqual(self.store.get_extension_company("acme", extension="1001"), 7)
+        self.assertEqual(self.store.list_active_sessions("acme", auth_username=issued.auth_username)[0].extension, "1001")
+        self.assertIsNone(self.store.get_extension_company("beta", extension="1001"))
+
+    def test_session_cannot_reassign_known_company_or_issue_foreign_credentials(self):
+        from pbx_agent.cell_db import SessionOwnershipConflict
+        self.store.set_extension_active("acme", extension="1001", active=True, company_id=7)
+        with self.assertRaises(SessionOwnershipConflict):
+            self.sessions.issue(self.tenant_a, "1001", company_id=8, now=self.now)
+        self.assertEqual(self.store.get_extension_company("acme", extension="1001"), 7)
+        self.assertEqual(self.store.list_active_sessions("acme", extension="1001"), [])
+
     def test_rotation_keeps_one_preceding_live_session_and_drops_older(self) -> None:
         first = self.sessions.issue(self.tenant_a, "1001", now=self.now)
         second = self.sessions.issue(self.tenant_a, "1001", now=self.now + 10)

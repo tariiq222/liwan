@@ -13,7 +13,8 @@ export const telephonyQueues: TelephonyQueue[] = [
   {
     id: 8, name: 'خدمة العملاء', number: '6000', companyId: 1, active: true, strategy: 'longest_idle',
     maxWaitSeconds: 300, noAnswerRetries: 3, maxWaitingCallers: 0, holdMusic: 'default',
-    positionAnnouncement: true, positionAnnouncementSeconds: 45, recording: 'policy', noAnswerDestination: hangup,
+    positionAnnouncement: true, positionAnnouncementSeconds: 45, recording: 'policy',
+    callbackEnabled: false, callbackDelaySeconds: 30, callbackPromptId: null, noAnswerDestination: hangup,
     members: [
       { extension: { id: 10, number: '1001', userName: 'أحمد السالم' }, position: 1 },
       { extension: { id: 11, number: '1002', userName: 'نورة العتيبي' }, position: 2 },
@@ -23,6 +24,7 @@ export const telephonyQueues: TelephonyQueue[] = [
     id: 9, name: 'المبيعات', number: '6001', companyId: 1, active: false, strategy: 'ring_all',
     maxWaitSeconds: 120, noAnswerRetries: 1, maxWaitingCallers: 10, holdMusic: 'ringback',
     positionAnnouncement: false, positionAnnouncementSeconds: 45, recording: 'never',
+    callbackEnabled: false, callbackDelaySeconds: 30, callbackPromptId: null,
     noAnswerDestination: { ...hangup, type: 'queue', queue: { id: 8, name: 'خدمة العملاء' } },
     members: [],
   },
@@ -77,6 +79,7 @@ export function telephonyHandlers(scenario: { queues?: TelephonyQueue[]; breakRe
     : HttpResponse.json(body as Record<string, unknown>))
   return {
     msw: { handlers: { telephony: [
+      http.get('/api/v1/telephony/prompts', read(list([{ id: 4, name: 'Consent recording', durationMs: 18000 }]))),
       http.get('/api/v1/telephony/business-hours', read(telephonyBusinessHours)),
       http.post('/api/v1/telephony/business-hours/disable', () => HttpResponse.json({ ...telephonyBusinessHours, closedDestination: null })),
       http.put('/api/v1/telephony/business-hours', async ({ request }) => {

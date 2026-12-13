@@ -113,7 +113,13 @@ class LiwanTelephonyLine(models.Model):
     def write(self, vals):
         if vals.get('active') is False or 'company_id' in vals:
             guard_ivr_reference(self, 'line')
-        return super().write(vals)
+        companies = self.company_id
+        result = super().write(vals)
+        if {'active', 'company_id', 'kind', 'is_default_outbound'}.intersection(vals):
+            self.env['liwan.telephony.queue'].with_context(active_test=False).search([
+                ('company_id', 'in', (companies | self.company_id).ids), ('callback_enabled', '=', True),
+            ])._liwan_mark_callback_pending()
+        return result
 
     def unlink(self):
         guard_ivr_reference(self, 'line')
