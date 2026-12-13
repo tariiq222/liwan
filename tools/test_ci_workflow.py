@@ -97,10 +97,10 @@ class StaticStageTest(unittest.TestCase):
         'policies': ('ruff check odoo-addons', 'unittest deploy/test_*.py', 'discover -s deploy/environments',
                      'unittest tools/shared_saas_lifecycle/test_*.py', 'tools/catalog_check.py', 'tools/migration_guard.py',
                      'tools/git_policy.py', 'tools/arch_policy.py', 'tools/semgrep_gate.py', 'tools/forbidden_terms.py',
-                     'deploy/image_pins.py', 'npm run check:audit', 'discover -s deploy/release', 'node --test'),
+                     'deploy/image_pins.py', 'npm run check:audit', 'discover -s deploy/release', 'node --test',
+                     'npm -w apps/web run postinstall', 'max-old-space-size=8192 npm -w apps/web run lint'),
         'tests': ('npm -w apps/web run postinstall', 'npm -w apps/vendor-admin run postinstall',
                   'npx playwright install chromium', 'npm test'),
-        'types': ('npm -w apps/web run postinstall', 'max-old-space-size=8192 npm -w apps/web run lint'),
     }
 
     def parts(self):
@@ -141,6 +141,7 @@ class StaticStageTest(unittest.TestCase):
     def test_only_the_tests_part_installs_chromium(self):
         job = self.static_job()
         self.assertIn("playwright: ${{ matrix.part == 'tests' && 'true' || 'false' }}", job)
+        self.assertIn("python: 'true'", job)
         self.assertEqual(self.script.count('playwright install'), 1)
         self.assertIn('playwright install', self.body('tests'))
 
@@ -169,19 +170,56 @@ class ContractFixturesJobTest(unittest.TestCase):
     def job(self):
         return re.search(r'(?ms)^  contract-fixtures:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n)', self.workflow).group(1)
 
-    def test_it_runs_on_a_full_dispatch_only(self):
-        self.assertIn("    if: inputs.full\n", self.job())
+    def record_job(self):
+        return re.search(r'(?ms)^  contract-fixtures-record:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n)', self.workflow).group(1)
 
-    def test_it_runs_the_stage_script_on_the_odoo_toolchain(self):
-        job = self.job()
-        self.assertIn('run: deploy/ci/contract-fixtures.sh', job)
+    def shards(self):
+        """The shard count of tools/contract_fixtures.py (SHARD_COUNT): the workflow matrix must list exactly 1..N."""
+        return int(re.search(r'(?m)^SHARD_COUNT\s*=\s*(\d+)', (ROOT / 'tools/contract_fixtures.py').read_text()).group(1))
+
+    def aggregate(self):
+        return re.search(r'(?ms)^  ci-result:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n)', self.workflow).group(1)
+
+    def test_both_jobs_run_on_a_full_dispatch_only(self):
+        for job in (self.job(), self.record_job()):
+            self.assertIn("    if: inputs.full\n", job)
+
+    def test_the_record_matrix_matches_the_tool_shard_count(self):
+        job, count = self.record_job(), self.shards()
+        self.assertIn('shard: [' + ', '.join(str(n) for n in range(1, count + 1)) + ']', job)
+        self.assertIn(f'deploy/ci/contract-fixtures.sh --shard ${{{{ matrix.shard }}}}/{count}', job)
+        self.assertIn('fail-fast: false', job)
+
+    def test_the_record_shards_run_on_the_odoo_toolchain_and_upload_what_they_recorded(self):
+        job = self.record_job()
         self.assertIn("odoo: 'true'", job)
-        self.assertIn('timeout-minutes:', job)
+        self.assertIn('timeout-minutes: 60', job)
+        self.assertIn('CONTRACT_FIXTURES_OUT: ${{ runner.temp }}/contract-fixtures', job)
+        self.assertIn('name: contract-fixtures-${{ matrix.shard }}', job)
+        self.assertNotIn('include-hidden-files', job)
+        self.assertIn('if-no-files-found: error', job)
         self.assertNotIn('continue-on-error', job)
 
+    def test_the_comparison_waits_for_every_record_shard_and_needs_no_odoo(self):
+        job = self.job()
+        self.assertIn('needs: [scope, contract-fixtures-record]', job)
+        self.assertNotIn("odoo: 'true'", job)
+        self.assertNotIn('continue-on-error', job)
+        self.assertIn('uses: actions/download-artifact@', job)
+        self.assertRegex(job, r'download-artifact@[0-9a-f]{40} # v')
+        self.assertIn('pattern: contract-fixtures-*', job)
+        self.assertNotIn('merge-multiple', job)
+        self.assertNotIn('gh run download', job)
+        self.assertNotIn('GH_TOKEN', job)
+        dirs = ' '.join(f'"$shards/contract-fixtures-{n}"' for n in range(1, self.shards() + 1))
+        self.assertIn('python3 -B tools/contract_fixtures.py --compare ' + dirs, job)
+
     def test_a_red_job_fails_the_aggregate(self):
-        aggregate = re.search(r'(?ms)^  ci-result:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n)', self.workflow).group(1)
-        self.assertRegex(aggregate, r'needs: \[[^\]]*\bcontract-fixtures\b')
+        aggregate = self.aggregate()
+        self.assertRegex(aggregate, r'needs: \[[^\]]*\bcontract-fixtures-record\b[^\]]*\bcontract-fixtures\b')
+
+    def test_a_full_dispatch_requires_both_jobs_to_succeed(self):
+        self.assertIn('."contract-fixtures-record".result == "success" and ."contract-fixtures".result == "success"', self.aggregate())
 
 
 class PublishCIGateTest(unittest.TestCase):
@@ -212,7 +250,7 @@ class PublishCIGateTest(unittest.TestCase):
         declared = re.findall(r'(?m)^  ([a-z][a-z0-9-]+):$', jobs)
         self.assertEqual(tuple(name for name in declared if name in self.gate.STAGES), self.gate.STAGES)
         self.assertEqual(sorted(set(declared) - set(self.gate.STAGES)),
-                         ['ci-result', 'contract-fixtures', 'main-alert', 'scope'])
+                         ['ci-result', 'contract-fixtures', 'contract-fixtures-record', 'main-alert', 'scope'])
 
     def test_a_green_run_passes(self):
         self.assertIsNone(self.gate.check_run(self.run_of(), self.jobs(), self.SHA))

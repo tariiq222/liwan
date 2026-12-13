@@ -195,37 +195,87 @@ elif "SELECT state" in ' '.join(args): print('installed')
         process = self.execute('odoo')
         self.assertNotEqual(process.returncode, 0)
 
-    def test_contract_fixtures_run_the_fixture_addons_alone_then_compare_what_they_recorded(self):
+    def contract_fixtures(self, *args, out='recorded'):
+        """Run the stage into ``<root>/<out>`` (an absolute path) unless ``out`` is None."""
+        if out is None:
+            self.environment.pop('CONTRACT_FIXTURES_OUT', None)
+        else:
+            self.environment['CONTRACT_FIXTURES_OUT'] = str(self.root / out)
+        self.calls.write_text('')
+        return self.execute('contract-fixtures', *args)
+
+    def odoo_calls(self):
+        return [json.loads(line) for line in self.calls.read_text().splitlines()]
+
+    def test_contract_fixtures_run_the_shard_addons_alone_record_into_the_output_and_mark_it(self):
         self.fake('odoo-python', """
 log = next(a.split('=',1)[1] for a in args if a.startswith('--logfile='))
 Path(log).write_text('odoo.tests.result: 0 failed, 0 error(s) of 12 tests when loading database\\n')
 Path(os.environ['LIWAN_CONTRACT_FIXTURES'], 'recorded.json').write_text('{}')
 """)
-        process = self.execute('contract-fixtures')
+        process = self.contract_fixtures('--shard', '2/4')
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
-        calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
+        calls = self.odoo_calls()
         odoo = next(x for x in calls if x[0] == 'odoo-python')
         self.assertEqual(odoo[odoo.index('-i') + 1], 'liwan_tasks')
         self.assertEqual(odoo[odoo.index('--test-tags') + 1], '/liwan_tasks,/liwan_pmo')
-        compare = next(x for x in calls if x[0] == 'python3' and '--compare' in x)
-        self.assertTrue(compare[compare.index('--compare') + 1].endswith('/fixtures'))
         self.assertTrue(odoo[odoo.index('-d') + 1].startswith('liwan_scratch_'))
+        self.assertTrue(odoo[odoo.index('-d') + 1].endswith('_s2'))
+        self.assertIn(['python3', '-B', 'tools/contract_fixtures.py', '--addons', '--shard', '2/4'], calls)
+        # The recording lands in CONTRACT_FIXTURES_OUT, outside the scratch root that the script removes, then is marked.
+        self.assertEqual((self.root / 'recorded' / 'recorded.json').read_text(), '{}')
+        marked = calls.index(['python3', '-B', 'tools/contract_fixtures.py', '--mark', '2/4', str(self.root / 'recorded')])
+        self.assertGreater(marked, calls.index(odoo))
+        self.assertFalse(any('--compare' in x for x in calls))
 
-    def test_contract_fixtures_fail_without_a_green_odoo_verdict_and_never_compare(self):
+    def test_contract_fixtures_fail_without_a_green_odoo_verdict_and_never_mark_or_compare(self):
         for log in ('', "Path(log).write_text('odoo.tests.result: 0 failed, 0 error(s) of 0 tests when loading database\\n')\n"):
             with self.subTest(log=log):
                 self.fake('odoo-python', "log=next(a.split('=',1)[1] for a in args if a.startswith('--logfile=')); Path(log).touch()\n" + log)
-                self.calls.write_text('')
-                process = self.execute('contract-fixtures')
+                process = self.contract_fixtures('--shard', '1/1', out='failed' + str(len(log)))
                 self.assertNotEqual(process.returncode, 0)
+                self.assertNotIn('--mark', self.calls.read_text())
                 self.assertNotIn('--compare', self.calls.read_text())
 
-    def test_contract_fixtures_fail_when_the_comparison_fails(self):
-        self.fake('python3', "if '--compare' in args: sys.exit(1)\nif 'tools/contract_fixtures.py' in args: print('liwan_tasks')\n"
-                  "if 'tools/catalog_check.py' in args: print('liwan_tasks')\nif 'tools/oca_addons.py' in args: print('/oca/repo')\n"
-                  "if 'deploy/classification.py' in args:\n output=Path(args[args.index('--output')+1]); output.write_text('{}')\n")
-        self.assertNotEqual(self.execute('contract-fixtures').returncode, 0)
-        self.assertIn('--compare', self.calls.read_text())
+    def test_contract_fixtures_fail_when_odoo_exits_nonzero_even_with_a_green_verdict_line(self):
+        self.fake('odoo-python', """
+log = next(a.split('=',1)[1] for a in args if a.startswith('--logfile='))
+Path(log).write_text('odoo.tests.result: 0 failed, 0 error(s) of 12 tests when loading database\\n')
+sys.exit(3)
+""")
+        self.assertNotEqual(self.contract_fixtures('--shard', '1/1').returncode, 0)
+        self.assertNotIn('--mark', self.calls.read_text())
+
+    def test_contract_fixtures_need_a_shard_and_an_empty_absolute_output_and_run_nothing_otherwise(self):
+        busy = self.root / 'busy'
+        busy.mkdir()
+        (busy / 'old.json').write_text('{}')
+        cases = {
+            'no shard': (('',), 'recorded'),
+            'a bare argument': (('1/1',), 'recorded'),
+            'an extra argument': (('--shard', '1/1', 'x'), 'recorded'),
+            'no output': (('--shard', '1/1'), None),
+            'a relative output': (('--shard', '1/1'), 'relative'),
+            'an output holding an old recording': (('--shard', '1/1'), 'busy'),
+        }
+        for label, (args, out) in cases.items():
+            with self.subTest(label):
+                args = tuple(a for a in args if a)
+                process = self.contract_fixtures(*args, out=out)
+                if out == 'relative':
+                    self.environment['CONTRACT_FIXTURES_OUT'] = 'relative'
+                    self.calls.write_text('')
+                    process = self.execute('contract-fixtures', *args)
+                self.assertNotEqual(process.returncode, 0)
+                self.assertFalse(any(x[0] == 'odoo-python' for x in self.odoo_calls()))
+                self.assertFalse(any('--mark' in x for x in self.odoo_calls()))
+        self.assertEqual(sorted(path.name for path in busy.iterdir()), ['old.json'])
+
+    def test_contract_fixtures_stop_before_odoo_when_the_tool_refuses_the_shard(self):
+        self.fake('python3', "if 'tools/contract_fixtures.py' in args and '--addons' in args: sys.exit(1)\n"
+                  "if 'tools/catalog_check.py' in args: print('liwan_tasks')\nif 'tools/oca_addons.py' in args: print('/oca/repo')\n")
+        self.assertNotEqual(self.contract_fixtures('--shard', '9/4').returncode, 0)
+        self.assertFalse(any(x[0] == 'odoo-python' for x in self.odoo_calls()))
 
     def test_odoo_nonzero_exit_fails_even_with_a_green_verdict_line(self):
         self.fake('odoo-python', """

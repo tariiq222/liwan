@@ -38,7 +38,7 @@ ADDON_STAGES = (*ci_scope.ODOO_STAGES, 'e2e-odoo')
 # The `e2e-mock` jobs: shard k of len(E2E_MOCK_SHARDS) of `deploy/ci/e2e-mock.sh --shard k/N`.
 E2E_MOCK_SHARDS = [1, 2, 3]
 # The `rtl-stories` jobs: shard k of len(RTL_STORIES_SHARDS) of `deploy/ci/rtl-stories.sh --shard k/N`.
-RTL_STORIES_SHARDS = [1, 2, 3, 4]
+RTL_STORIES_SHARDS = [1, 2]
 
 Entry = tuple[str, str, str]  # (file mode, blob sha, path)
 

@@ -124,7 +124,7 @@ jobs:
 
   # One job, one stage: the parts of deploy/ci/static.sh run in parallel as the matrix, and the job (so ci-result)
   # passes only when every part passes; fail-fast is off so a red run reports every failing part. A documentation-only
-  # pull request runs its light checks in the policies part and nothing in the other two.
+  # pull request runs its light checks in the policies part and nothing in the other.
   static:
     name: static (${{ matrix.part }})
     needs: scope
@@ -134,7 +134,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [policies, tests, types]
+        part: [policies, tests]
     env:
       CI_BASE_REF: ${{ needs.scope.outputs.base }}
     steps:
@@ -153,12 +153,12 @@ jobs:
       - name: Check documentation
         if: steps.profile.outputs.mode == 'docs' && matrix.part == 'policies'
         run: bash deploy/ci/lib/docs-static.sh
-      # Only the tests part drives Chromium (two web tests in npm test); the type check needs no Python.
+      # Only the tests part drives Chromium (two web tests in npm test); the policies part also runs the web type check.
       - uses: ./.github/actions/setup
         if: steps.profile.outputs.mode != 'docs'
         with:
           playwright: ${{ matrix.part == 'tests' && 'true' || 'false' }}
-          python: ${{ matrix.part != 'types' && 'true' || 'false' }}
+          python: 'true'
       - name: Python tools
         if: steps.profile.outputs.mode != 'docs' && matrix.part == 'policies'
         run: python -m pip install --quiet ruff==0.16.3 semgrep==1.170.0
@@ -180,6 +180,10 @@ jobs:
       - run: deploy/ci/static.sh ${{ matrix.part }}
         if: steps.profile.outputs.mode != 'docs'
 
+  # Serial lane A: ai-service, vendor-admin, control-plane run one after another so a lone run keeps its job count under
+  # the account's concurrent-job cap. A chained job still runs when its predecessor failed or was skipped (!cancelled()),
+  # but never when scope itself did not succeed (a draft skips scope and leaves its outputs empty). Lane B is
+  # upgrade, restore-drill, image.
   ai-service:
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.stages), 'ai-service')
@@ -215,8 +219,8 @@ jobs:
           stage: ai-service
 
   control-plane:
-    needs: scope
-    if: contains(fromJSON(needs.scope.outputs.stages), 'control-plane')
+    needs: [scope, vendor-admin]
+    if: ${{ !cancelled() && needs.scope.result == 'success' && contains(fromJSON(needs.scope.outputs.stages), 'control-plane') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:
@@ -253,8 +257,8 @@ jobs:
           stage: control-plane
 
   vendor-admin:
-    needs: scope
-    if: contains(fromJSON(needs.scope.outputs.stages), 'vendor-admin')
+    needs: [scope, ai-service]
+    if: ${{ !cancelled() && needs.scope.result == 'success' && contains(fromJSON(needs.scope.outputs.stages), 'vendor-admin') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -384,6 +388,7 @@ jobs:
           stage: odoo-bridge
           extra: ${{ matrix.group }}|${{ needs.scope.outputs.odoo-modules }}
 
+  # Serial lane B (see lane A above): upgrade, restore-drill, image.
   upgrade:
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.stages), 'upgrade')
@@ -417,8 +422,8 @@ jobs:
           stage: upgrade
 
   restore-drill:
-    needs: scope
-    if: contains(fromJSON(needs.scope.outputs.stages), 'restore-drill')
+    needs: [scope, upgrade]
+    if: ${{ !cancelled() && needs.scope.result == 'success' && contains(fromJSON(needs.scope.outputs.stages), 'restore-drill') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     services:
@@ -451,16 +456,23 @@ jobs:
         with:
           stage: restore-drill
 
-  # A full manual dispatch only, never a pull request or the push to main: one dedicated Odoo run of the
-  # fixture addons whose recorded response structure must still match packages/contracts/fixtures. Nine addons run in one
-  # process (it cannot be sharded), so it needs well over an hour; the 45 minute limit killed every full run from
-  # 2026-11-24 on while the tests were still running. It is not a scope stage; ci-result lists it in `needs`, so a red job fails
-  # the full dispatch, and a skipped one (any other event) passes.
-  contract-fixtures:
+  # A full manual dispatch only, never a pull request or the push to main: the Odoo run of the fixture addons whose
+  # recorded response structure must still match packages/contracts/fixtures. Nine addons need well over an hour in one
+  # process (the 45 minute limit killed every full run from 2026-11-24 on), so four record shards each run a share and
+  # upload what they recorded; contract-fixtures then compares the four recordings with the committed fixtures. Sharding
+  # changes no result: the recorder keeps the largest response per route under a total order, so the per-shard maxima
+  # merged give the single-run maxima. Neither job is a scope stage; ci-result lists both in `needs`, so a red job fails
+  # the full dispatch, a skipped compare after a red record shard still fails, and a skipped job on any other event passes.
+  contract-fixtures-record:
+    name: contract-fixtures-record (shard ${{ matrix.shard }})
     needs: scope
     if: inputs.full
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     services:
       postgres:
         image: postgres:16@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657
@@ -480,11 +492,43 @@ jobs:
         with:
           node: 'false'
           odoo: 'true'
-      - run: deploy/ci/contract-fixtures.sh
+      - run: deploy/ci/contract-fixtures.sh --shard ${{ matrix.shard }}/4
+        env:
+          CONTRACT_FIXTURES_OUT: ${{ runner.temp }}/contract-fixtures
+      # The directory holds the marker file shard.txt the comparison checks.
+      - name: Upload the recorded shard
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: contract-fixtures-${{ matrix.shard }}
+          path: ${{ runner.temp }}/contract-fixtures
+          if-no-files-found: error
+          retention-days: 1
+
+  contract-fixtures:
+    needs: [scope, contract-fixtures-record]
+    if: inputs.full
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          node: 'false'
+          python: 'true'
+      # Each recording lands in its own directory, contract-fixtures-<k>, under the download path.
+      - name: Download the recorded shards
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: contract-fixtures-*
+          path: ${{ runner.temp }}/contract-shards
+      - name: Compare the merged recordings with the committed fixtures
+        run: |
+          shards="$RUNNER_TEMP/contract-shards"
+          python3 -B tools/contract_fixtures.py --compare "$shards/contract-fixtures-1" "$shards/contract-fixtures-2" "$shards/contract-fixtures-3" "$shards/contract-fixtures-4"
 
   image:
-    needs: scope
-    if: contains(fromJSON(needs.scope.outputs.stages), 'image')
+    needs: [scope, restore-drill]
+    if: ${{ !cancelled() && needs.scope.result == 'success' && contains(fromJSON(needs.scope.outputs.stages), 'image') }}
     runs-on: ubuntu-24.04
     # Six image builds and smoke checks, then six Trivy scans (one database download); 60 left no room for the scans.
     timeout-minutes: 75
@@ -621,10 +665,10 @@ jobs:
           extra: ${{ matrix.shard }}/${{ matrix.total }}
 
   ci-result:
-    # A draft still fails closed. It must not publish the required check, even if it finishes after a ready run.
+    # A draft passes its own aggregate, named ci-draft so it can never publish the required ci-result check.
     name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'ci-draft' || 'ci-result' }}
     if: always()
-    needs: [scope, static, ai-service, control-plane, vendor-admin, odoo, odoo-app-standalone, odoo-bridge, upgrade, restore-drill, contract-fixtures, image, e2e-mock, e2e-odoo, rtl-stories]
+    needs: [scope, static, ai-service, control-plane, vendor-admin, odoo, odoo-app-standalone, odoo-bridge, upgrade, restore-drill, contract-fixtures-record, contract-fixtures, image, e2e-mock, e2e-odoo, rtl-stories]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -632,15 +676,17 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           IS_DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+          FULL: ${{ inputs.full }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           scope_result=$(echo "$NEEDS" | jq -r '.scope.result // "missing"')
+          if [ "$IS_DRAFT" = "true" ]; then
+            echo "::notice::This PR is a draft: no stage ran and ci-result is not reported. Mark the PR ready to run CI."
+            printf '### Draft pull request\n\nNo stage ran and `ci-result` is not reported. Mark the PR ready to run CI.\n' >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            exit 0
+          fi
           if [ "$scope_result" != "success" ]; then
-            if [ "$IS_DRAFT" = "true" ] && [ "$scope_result" = "skipped" ]; then
-              echo "::error::scope did not run (a draft PR runs no stage); mark the PR ready to run CI."
-            else
-              echo "::error::scope did not succeed ($scope_result); inspect the scope job before rerunning CI."
-            fi
+            echo "::error::scope did not succeed ($scope_result); inspect the scope job before rerunning CI."
             exit 1
           fi
           # Say which slow stages this run left out (tools/ci_scope.py DEFERRED_STAGES), so a green result is not read as
@@ -658,8 +704,9 @@ jobs:
             .scope.result == "success" and .static.result == "success" and
             ($selected | type == "array" and index("static") != null) and
             all($selected[]; . as $stage | $needs[$stage].result == "success") and
-            all(.[]; .result == "success" or .result == "skipped")
-          ' > /dev/null
+            all(.[]; .result == "success" or .result == "skipped") and
+            ($full != "true" or (."contract-fixtures-record".result == "success" and ."contract-fixtures".result == "success"))
+          ' --arg full "${FULL:-}" > /dev/null
 
   # A red push to main opens (or updates) the one `CI is red on main` issue; a green one closes it.
   # ci-result does not depend on this job. checkout is for the script; the issue and run reads need the other two.
