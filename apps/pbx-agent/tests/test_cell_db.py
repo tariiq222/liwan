@@ -260,13 +260,15 @@ class PostgresCellStoreTest(unittest.TestCase):
         replies = {
             "FROM fs_queue_members": [(4, "1001", 1), (4, "1002", 2), (5, "2001", 1)],
             "FROM fs_queues": [
-                ("acme", 4, "Support", "700", "ring_all", 300, 3, 0, "default", False, 45, "policy", "external", "+966500000000", True, None),
+                ("acme", 4, "Support", "700", "ring_all", 300, 3, 0, "default", False, 45, "policy", "external",
+                 "+966500000000", True, None, False, 30, None, 0, 0, True),
             ],
         }
         store = PostgresCellStore("postgresql://u:p@host/db", connect=lambda _dsn, **_kw: _FakeConn([], replies))
         (queue,) = store.list_queues("acme")
         self.assertEqual((queue.queue_id, queue.number, queue.strategy), (4, "700", "ring_all"))
         self.assertEqual((queue.no_answer_type, queue.no_answer_target), ("external", "+966500000000"))
+        self.assertTrue(queue.wait_time_announcement)
         self.assertEqual([(m.extension, m.position) for m in queue.members], [("1001", 1), ("1002", 2)])
 
     def test_stale_cache_entries_are_cleared_when_postgres_returns_none(self) -> None:
@@ -432,11 +434,15 @@ class PostgresCellStoreTest(unittest.TestCase):
         result = store.purge_tenant("acme")
         self.assertTrue(result.existed)
         self.assertEqual(result.line_ids, (3, 9))
-        self.assertEqual(result.rows_deleted, 10)
+        self.assertEqual(result.rows_deleted, 13)
         self.assertEqual(
             executed,
             [
+                ("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", ("acme",)),
                 (SELECT_TENANT_LINE_IDS_SQL, ("acme",)),
+                ("DELETE FROM fs_ivr WHERE tenant_id = %s", ("acme",)),
+                ("DELETE FROM fs_extension_routing WHERE tenant_id = %s", ("acme",)),
+                ("DELETE FROM fs_queue_tombstones WHERE tenant_id = %s", ("acme",)),
                 (DELETE_TENANT_INBOUND_ROUTES_SQL, ("acme",)),
                 (DELETE_TENANT_LINES_SQL, ("acme",)),
                 (DELETE_TENANT_SESSIONS_SQL, ("acme",)),
@@ -482,16 +488,17 @@ class LineGatewayChangeTest(unittest.TestCase):
     def test_new_trunk_is_pending_and_the_row_is_read_before_it_is_written(self) -> None:
         pending, executed = self.upsert(None)
         self.assertTrue(pending)
-        self.assertIn("FOR UPDATE", executed[0][0])
-        self.assertTrue(executed[1][0].startswith("INSERT INTO fs_lines"))
-        self.assertTrue(executed[1][1][-1])
+        self.assertIn("pg_advisory_xact_lock", executed[0][0])
+        self.assertIn("FOR UPDATE", executed[1][0])
+        self.assertTrue(executed[2][0].startswith("INSERT INTO fs_lines"))
+        self.assertTrue(executed[2][1][-1])
 
     def test_a_line_without_a_rendered_gateway_is_never_pending(self) -> None:
         for changes in ({"mode": "b"}, {"active": False}, {"provider_host": None}):
             with self.subTest(changes=changes):
                 pending, executed = self.upsert(None, **changes)
                 self.assertFalse(pending)
-                self.assertFalse(executed[1][1][-1])
+                self.assertFalse(next(params[-1] for sql, params in executed if sql.startswith("INSERT INTO fs_lines")))
 
     def test_only_gateway_defining_fields_make_the_reload_pending(self) -> None:
         stored = _stored_trunk()
@@ -503,7 +510,7 @@ class LineGatewayChangeTest(unittest.TestCase):
             with self.subTest(changes=changes):
                 pending, executed = self.upsert(stored, **changes)
                 self.assertTrue(pending)
-                self.assertTrue(executed[1][1][-1])
+                self.assertTrue(next(params[-1] for sql, params in executed if sql.startswith("INSERT INTO fs_lines")))
 
     def test_fields_the_gateway_does_not_render_do_not_make_it_pending(self) -> None:
         stored = _stored_trunk(auth_method="ip", auth_username="x", auth_password="y")
@@ -516,7 +523,7 @@ class LineGatewayChangeTest(unittest.TestCase):
             with self.subTest(changes=changes):
                 pending, executed = self.upsert(_stored_trunk(pending=True), **changes)
                 self.assertTrue(pending)
-                self.assertTrue(executed[1][1][-1])
+                self.assertTrue(next(params[-1] for sql, params in executed if sql.startswith("INSERT INTO fs_lines")))
 
     def test_clearing_the_flag_is_scoped_to_the_tenant_line_and_write_token(self) -> None:
         executed: list[tuple[str, tuple[Any, ...]]] = []
@@ -528,8 +535,8 @@ class LineGatewayChangeTest(unittest.TestCase):
     def test_every_line_write_replaces_the_token_and_answers_it(self) -> None:
         pending, executed = self.upsert(_stored_trunk(pending=True), caller_id="+966112223333")
         self.assertTrue(pending)
-        self.assertIn("gateway_token = EXCLUDED.gateway_token", executed[1][0])
-        self.assertIn("RETURNING gateway_token", executed[1][0])
+        self.assertIn("gateway_token = EXCLUDED.gateway_token", next(sql for sql, _ in executed if sql.startswith("INSERT INTO fs_lines")))
+        self.assertIn("RETURNING gateway_token", next(sql for sql, _ in executed if sql.startswith("INSERT INTO fs_lines")))
 
 
 class BusinessHoursAnswerTest(unittest.TestCase):

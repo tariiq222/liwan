@@ -7,6 +7,7 @@ from zoneinfo import available_timezones
 
 from odoo import api, fields, models
 
+from .telephony_ivr import lock_ivr_reference
 from .telephony_queue import ANNOUNCEMENTS
 from odoo.addons.liwan_api.controllers.common import ApiError
 
@@ -74,12 +75,26 @@ class LiwanTelephonyBusinessHours(models.Model):
         'The closed destination must match its type.',
     )
 
+    @api.model_create_multi
+    def create(self, vals_list):
+        companies = self.env['res.company'].browse({values.get('company_id', self.env.company.id) for values in vals_list})
+        self.env['liwan.telephony.routing.fence']._liwan_acquire(companies)
+        return super().create(vals_list)
+
+    def write(self, vals):
+        companies = self.company_id | self.env['res.company'].browse(vals.get('company_id', []))
+        self.env['liwan.telephony.routing.fence']._liwan_acquire(companies)
+        return super().write(vals)
+
     @api.constrains('timezone', 'closed_type', 'closed_extension_id', 'closed_queue_id')
     def _check_configuration(self):
         for hours in self:
             if not valid_timezone(hours.timezone):
                 raise ApiError(422, 'invalid', self.env._('timezone must be an IANA timezone.'), field='timezone')
             for target in (hours.closed_extension_id, hours.closed_queue_id):
+                if target:
+                    lock_ivr_reference(target)
+                    target.invalidate_recordset(['active'])
                 if target and (target.company_id != hours.company_id or not target.active):
                     raise ApiError(422, 'invalid', self.env._('The closed destination must be active and belong to this company.'), field='closedDestination')
             if not hours.closed_type and self.env['liwan.telephony.line.number'].search_count([

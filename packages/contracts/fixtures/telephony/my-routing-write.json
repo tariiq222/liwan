@@ -1,0 +1,32 @@
+{
+  "dndDestination": {
+    "id": 2,
+    "type": "extension"
+  },
+  "doNotDisturb": true,
+  "extension": {
+    "id": 1,
+    "number": "1001",
+    "userName": "Telephony Manager"
+  },
+  "extensions": [
+    {
+      "id": 2,
+      "number": "1002",
+      "userName": null
+    }
+  ],
+  "noAnswerDestination": {
+    "id": 3,
+    "type": "queue"
+  },
+  "pending": true,
+  "queues": [
+    {
+      "id": 3,
+      "name": "Support",
+      "number": "8000"
+    }
+  ],
+  "ringSeconds": 35
+}

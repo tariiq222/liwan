@@ -31,6 +31,7 @@ CONTAINER_DATA_DIR = '/var/lib/odoo'
 # The one payload both sides agree on. The effect builds it with `filestore_payload`; `run` refuses anything else.
 PAYLOAD_KEYS = frozenset({'op', 'dataDir', 'name', 'requestId', 'dryRun'})
 MAX_STDIN = 65536
+MAX_RECORD = 4096
 
 
 class FileRefused(Exception):
@@ -150,6 +151,55 @@ def remove_file(parent, name, dry_run):
     if os.path.lexists(target):
         raise FileRefused('remove_failed')
     return {'state': 'removed'}
+
+
+def backup_store_tenants(parent, name):
+    """The tenant directories inside the local backup `<parent>/<name>/store`, sorted; None when the backup is absent.
+
+    The backup effect captures into `store/<tenant id>/candidate/<stamp>/...` (a store opened for one tenant), so the name of the
+    one directory under `store/` is the tenant the backup belongs to. A store that is missing or empty gives `[]`; a link, or an entry
+    in the store that is not a directory, is refused.
+    """
+    parent = require_directory(parent)
+    require_name(name, UUID_NAME)
+    state = _entry_state(parent / name)
+    if state == 'absent':
+        return None
+    if state != 'directory':
+        raise FileRefused('path_invalid')
+    store = parent / name / 'store'
+    state = _entry_state(store)
+    if state == 'absent':
+        return []
+    if state != 'directory':
+        raise FileRefused('path_invalid')
+    tenants = sorted(os.listdir(store))
+    for tenant in tenants:
+        if _entry_state(store / tenant) != 'directory':
+            raise FileRefused('path_invalid')
+    return tenants
+
+
+def read_record(parent, name):
+    """The JSON object in `<parent>/<name>` (one of the gate's own small records), or None when there is none.
+
+    A link, a directory, a body over `MAX_RECORD` bytes or anything that is not a JSON object is refused.
+    """
+    parent = require_directory(parent)
+    require_name(name, FILE_NAME)
+    target = parent / name
+    state = _entry_state(target)
+    if state == 'absent':
+        return None
+    if state != 'file' or target.stat().st_size > MAX_RECORD:
+        raise FileRefused('path_invalid')
+    try:
+        record = json.loads(target.read_bytes())
+    except ValueError:
+        raise FileRefused('path_invalid') from None
+    if not isinstance(record, dict):
+        raise FileRefused('path_invalid')
+    return record
 
 
 def _operation_remove_filestore(payload):

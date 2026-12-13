@@ -35,6 +35,7 @@ export const UNREAD_TELEPHONY_SETTINGS: TelephonySettings = {
 /** The declared bounds of the numeric fields, used for a key `GET /settings/options` does not list. */
 const DECLARED_RANGES = {
   maxWaitSeconds: [10, 7200],
+  callbackDelaySeconds: [15, 300],
   noAnswerRetries: [0, 20],
   maxWaitingCallers: [0, 500],
   positionAnnouncementSeconds: [15, 300],

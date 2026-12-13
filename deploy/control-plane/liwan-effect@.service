@@ -23,6 +23,14 @@
 # - LIWAN_TENANT_DELETION_ENABLED=true (optional): the gate refuses a real tenant drop
 #   unless this line is set here in addition to the worker's own setting; absent, a drop
 #   stays a dry run.
+# - The deletion ledger (<state>/deletion-ledger, owned by liwan-effect, 0700) holds the gate's own record of which
+#   tenants are armed for deletion; a real destructive request for a tenant without a mature entry is refused. Three
+#   optional variables, here and read by both gate instances (defaults in parentheses):
+#   LIWAN_TENANT_DELETION_ARM_HOURS (72): hours between arm and the first permitted destructive request;
+#   LIWAN_TENANT_DELETION_ARM_TTL_HOURS (408): hours after arm when the entry stops counting and must be re-armed;
+#   LIWAN_TENANT_DELETION_MAX_ARMED (3): most tenants armed at once; one more is refused (deletion_arm_limit).
+#   Only the local instance writes the ledger (ReadWritePaths= below covers the state directory); the network
+#   instance reads it.
 # - The secrets of the off-site and telephony purges are NOT here: they live in /etc/liwan/effect-network.env,
 #   read only by liwan-effect-network@.service (see effect-network.env.example).
 [Unit]

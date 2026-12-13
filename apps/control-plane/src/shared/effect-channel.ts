@@ -17,7 +17,7 @@ import { signalGroup, terminateGroup } from '../process-group.js'
  * use `LIWAN_EFFECT_NETWORK_SOCKET` instead, a second instance of the gate without docker; with the main socket set and that one missing they fail
  * with `effect_network_socket_missing` and never reach the docker-capable instance.
  */
-export const EFFECT_NAMES = ['odoo_effect', 'odoo_backup', 'subscription_effect', 'admin_password_effect', 'tenant_status_effect', 'tenant_drop_effect', 'tenant_storage_effect', 'tenant_telephony_effect', 'tenant_offsite_purge_effect'] as const
+export const EFFECT_NAMES = ['odoo_effect', 'odoo_backup', 'subscription_effect', 'admin_password_effect', 'tenant_status_effect', 'tenant_drop_effect', 'tenant_storage_effect', 'tenant_telephony_effect', 'tenant_offsite_purge_effect', 'tenant_deletion_arm_effect'] as const
 export type EffectName = typeof EFFECT_NAMES[number]
 export const EFFECT_GATE_MODULE = 'tools.shared_saas_lifecycle.effect_gate'
 /** The gate itself waits `KILL_GRACE` (60 s) for an effect's cleanup — its `cancel` (25 s) plus the detached odoo restart (30 s) that only a restore may need — so SIGKILL comes only after that. */

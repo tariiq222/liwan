@@ -16,6 +16,7 @@
         'security/telephony_capability_groups.xml',
         'security/ir.model.access.csv',
         'security/telephony_rules.xml',
+        'data/telephony_routing_fence.xml',
         'data/telephony_settings.xml',
         'data/telephony_access_permissions.xml',
         'data/telephony_roles.xml',

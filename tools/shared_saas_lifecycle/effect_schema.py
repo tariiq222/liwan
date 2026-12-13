@@ -262,8 +262,9 @@ TENANT_DROP_EFFECT = shape(
     {'dryRun': boolean})
 
 # Resource names are never in the request: the effect derives them from `tenantId`. `requestId` is the id of one run (a fresh uuid per run).
+STORAGE_OPERATIONS = ('ensure', 'verify', 'rotate', 'drop')
 TENANT_STORAGE_EFFECT = shape(
-    {'schemaVersion': literal(1), 'operation': literal('ensure', 'verify', 'rotate', 'drop'), 'tenantId': TENANT_ID,
+    {'schemaVersion': literal(1), 'operation': literal(*STORAGE_OPERATIONS), 'tenantId': TENANT_ID,
      'database': RESOURCE, 'requestId': UUID})
 
 # The company's telephony cell assignment: target cell id/host, isolated SIP domain, and an optional dedicated IPv4
@@ -286,7 +287,8 @@ def _ipv4_static(value):
 
 
 TELEPHONY_ALLOCATION = shape({'cellId': CELL_ID, 'cellHost': HOST, 'domain': HOST}, {'staticIp': nullable(_ipv4_static)})
-_TELEPHONY = shape({'schemaVersion': literal(1), 'operation': literal('ensure', 'verify', 'suspend', 'resume', 'drop', 'purge'),
+TELEPHONY_OPERATIONS = ('ensure', 'verify', 'suspend', 'resume', 'drop', 'purge')
+_TELEPHONY = shape({'schemaVersion': literal(1), 'operation': literal(*TELEPHONY_OPERATIONS),
                     'tenantId': TENANT_ID, 'requestId': UUID}, {'allocation': TELEPHONY_ALLOCATION, 'database': RESOURCE, 'dryRun': boolean})
 _TELEPHONY_EXTRA_KEYS = {'ensure': 'allocation', 'purge': 'database'}
 
@@ -300,10 +302,23 @@ def tenant_telephony_effect(request):
     return request
 
 
-# The off-site backup purge of one retired tenant: the registry id whose `<id>/` prefix is emptied, and the wait between its two
-# passes. The bucket and the prune key are the gate's own environment, never part of the request.
+# The off-site backup purge of one retired tenant: the registry id whose `<id>/` prefix is emptied, the deletion request it belongs to (the
+# gate compares it with the armed entry) and the wait between its two passes. The bucket and the prune key are the gate's own environment, never part of the request.
 TENANT_OFFSITE_PURGE_EFFECT = shape(
-    {'action': literal('purge'), 'tenantId': TENANT_ID, 'settleSeconds': integer(0, 3600)}, {'dryRun': boolean})
+    {'action': literal('purge'), 'tenantId': TENANT_ID, 'requestId': UUID, 'settleSeconds': integer(0, 3600)}, {'dryRun': boolean})
+
+# The gate's own record that one tenant's deletion may run (`deletion_ledger.py`). `arm` and `status` carry the whole binding the gate
+# later compares a destructive request with; `disarm` names the tenant and the request whose entry goes.
+_ARM_REQUEST = {'schemaVersion': literal(1), 'tenantId': TENANT_ID, 'requestId': UUID}
+_ARM_BINDING = shape({**_ARM_REQUEST, 'operation': literal('arm', 'status'), 'controlTenantId': UUID, 'database': RESOURCE,
+                      'offsitePrefix': TENANT_ID})
+_DISARM = shape({**_ARM_REQUEST, 'operation': literal('disarm')})
+
+
+def tenant_deletion_arm_effect(request):
+    """`arm` and `status` carry the binding, `disarm` only the tenant and the request."""
+    (_DISARM if request.get('operation') == 'disarm' else _ARM_BINDING)(request)
+    return request
 
 
 SCHEMAS = {
@@ -311,6 +326,7 @@ SCHEMAS = {
     'admin_password_effect': ADMIN_PASSWORD_EFFECT, 'tenant_status_effect': TENANT_STATUS_EFFECT,
     'tenant_drop_effect': TENANT_DROP_EFFECT, 'tenant_storage_effect': TENANT_STORAGE_EFFECT,
     'tenant_telephony_effect': tenant_telephony_effect, 'tenant_offsite_purge_effect': TENANT_OFFSITE_PURGE_EFFECT,
+    'tenant_deletion_arm_effect': tenant_deletion_arm_effect,
 }
 
 

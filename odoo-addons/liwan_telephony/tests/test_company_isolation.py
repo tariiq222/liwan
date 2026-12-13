@@ -2,7 +2,7 @@
 """Company isolation of the call, line and queue routes: each record belongs to one company and is not-found in every other."""
 from odoo.tests import tagged
 
-from .common import AGENT_KEY, AGENT_URL, EVENTS_FEATURE, set_feature
+from .common import AGENT_KEY, AGENT_URL, EVENTS_FEATURE, set_feature, wav_content
 from odoo.addons.liwan_api.tests.common import (
     CompanyIsolationCase,
     assert_isolation_discovery,
@@ -20,7 +20,7 @@ LINES = '/api/v1/telephony/lines'
 QUEUE = '/api/v1/telephony/queues/{}'
 QUEUES = '/api/v1/telephony/queues'
 SWITCH_COMPANY = '/api/v1/me/company'
-EXPECTED_GET_RECORD_ROUTES = 4
+EXPECTED_GET_RECORD_ROUTES = 5
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -31,6 +31,7 @@ class TestTelephonyCompanyIsolation(CompanyIsolationCase):
     def setUpClass(cls):
         super().setUpClass()
         set_feature(cls, EVENTS_FEATURE)
+        set_feature(cls, 'telephony.ivr')
         set_feature(cls, RECORDING_FEATURE)
         set_feature(cls, QUEUES_FEATURE)
         role = cls.env.ref('liwan_telephony.role_telephony_manager')
@@ -61,6 +62,8 @@ class TestTelephonyCompanyIsolation(CompanyIsolationCase):
             })
             for index, (tag, company) in enumerate(cls.by_tag.items())
         }
+
+        cls.prompts = {tag: cls.env['liwan.telephony.prompt'].with_company(company)._liwan_upload(f'Welcome {tag}', 'welcome.wav', wav_content()) for tag, company in cls.by_tag.items()}
 
     def setUp(self):
         super().setUp()
@@ -122,6 +125,16 @@ class TestTelephonyCompanyIsolation(CompanyIsolationCase):
                 if tag != current:
                     self.assertHiddenEveryWay('GET', QUEUE.format(queue.id), self.by_tag[tag].id)
 
+    def test_prompt_preview_and_list_belong_to_one_company(self):
+        for current, company in self.by_tag.items():
+            self.env_in(company)
+            listed = self.api('GET', '/api/v1/telephony/prompts').json()
+            self.assertEqual([item['id'] for item in listed['items']], [self.prompts[current].id])
+            self.assertVisible(f'/api/v1/telephony/prompts/{self.prompts[current].id}/preview')
+            for tag, prompt in self.prompts.items():
+                if tag != current:
+                    self.assertHiddenEveryWay('GET', f'/api/v1/telephony/prompts/{prompt.id}/preview', self.by_tag[tag].id)
+
     def test_discovery_covers_every_get_record_route(self):
         assert_isolation_discovery(self, 'liwan_telephony', EXPECTED_GET_RECORD_ROUTES)
 
@@ -131,4 +144,5 @@ cover_isolation_routes((
     '/api/v1/telephony/calls/<int:call_id>/recording',
     '/api/v1/telephony/lines/<int:line_id>',
     '/api/v1/telephony/queues/<int:queue_id>',
+    '/api/v1/telephony/prompts/<int:prompt_id>/preview',
 ), 'liwan_telephony/tests/test_company_isolation.py')

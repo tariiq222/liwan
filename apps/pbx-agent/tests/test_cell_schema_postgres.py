@@ -76,3 +76,86 @@ class CellSchemaPostgresTest(unittest.TestCase):
             self.conn.execute("LOCK TABLE fs_queues IN ACCESS SHARE MODE")
             self.store.check_schema()
             self.store.check_schema()
+
+    def test_missing_ivr_table_is_created_and_repeated_start_runs_no_ddl_for_it(self) -> None:
+        self.conn.execute(SCHEMA_SQL.read_text())
+        self.conn.execute("DROP TABLE fs_ivr")
+        self.store.check_schema()
+        self.assertEqual(self.conn.execute("SELECT to_regclass('fs_ivr') IS NOT NULL").fetchone(), (True,))
+        # CREATE TABLE ... REFERENCES cell_tenants would need SHARE ROW EXCLUSIVE on it, which a writer's lock blocks.
+        with self.conn.transaction():
+            self.conn.execute("LOCK TABLE cell_tenants IN ROW EXCLUSIVE MODE")
+            self.store.check_schema()
+
+    def test_missing_routing_table_is_created_and_repeated_start_runs_no_ddl_for_it(self) -> None:
+        self.conn.execute(SCHEMA_SQL.read_text())
+        self.conn.execute("DROP TABLE fs_extension_routing")
+        self.store.check_schema()
+        self.assertEqual(self.conn.execute("SELECT to_regclass('fs_extension_routing') IS NOT NULL").fetchone(), (True,))
+        with self.conn.transaction():
+            self.conn.execute("LOCK TABLE cell_tenants IN ROW EXCLUSIVE MODE")
+            self.store.check_schema()
+
+    def test_missing_callback_schema_is_created_and_repeated_start_runs_no_ddl_or_lock(self) -> None:
+        callback_columns = (
+            "callback_enabled", "callback_delay_seconds", "callback_prompt", "callback_revision", "callback_expires_at",
+            "wait_time_announcement",
+        )
+        indexes = ("idx_fs_lines_company_default", "idx_fs_lines_caller_id", "idx_fs_routes_did")
+        self.conn.execute(SCHEMA_SQL.read_text())
+        self.store.sync_tenants([make_tenant()])
+        for column in callback_columns:
+            self.conn.execute(f"ALTER TABLE fs_queues DROP COLUMN {column}")
+        self.conn.execute("DROP TABLE fs_queue_tombstones")
+        for index in indexes:
+            self.conn.execute(f"DROP INDEX {index}")
+        # Two active default lines of one company: the upgrade keeps the lowest line and clears the other before the unique index.
+        for line_id in (1, 2):
+            self.conn.execute(
+                "INSERT INTO fs_lines (tenant_id, line_id, kind, mode, auth_method, active, is_default_outbound, company_id) "
+                "VALUES ('acme', %s, 'sip_trunk', 'a', 'ip', TRUE, TRUE, 7)", (line_id,),
+            )
+        self.store.check_schema()
+        present = {row[0] for row in self.conn.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'fs_queues'"
+        ).fetchall()}
+        self.assertTrue(set(callback_columns) <= present)
+        self.assertEqual(self.conn.execute("SELECT to_regclass('fs_queue_tombstones') IS NOT NULL").fetchone(), (True,))
+        self.assertEqual(
+            {row[0] for row in self.conn.execute("SELECT indexname FROM pg_indexes WHERE schemaname = current_schema()").fetchall()}
+            & set(indexes),
+            set(indexes),
+        )
+        self.assertEqual(
+            self.conn.execute("SELECT line_id FROM fs_lines WHERE is_default_outbound ORDER BY line_id").fetchall(), [(1,)],
+        )
+        self.assertEqual(self.store.get_queue("acme", queue_id=1), None)
+        self.store.upsert_queue(replace(queue_row("acme"), queue_id=1, number="701"))
+        self.assertFalse(self.store.get_queue("acme", queue_id=1).callback_enabled)
+        # A repeated start finds everything present: a writer's ROW EXCLUSIVE lock would block any ALTER, CREATE INDEX or LOCK TABLE.
+        with self.conn.transaction():
+            for table in ("cell_tenants", "fs_lines", "fs_queues", "fs_inbound_routes"):
+                self.conn.execute(f"LOCK TABLE {table} IN ROW EXCLUSIVE MODE")
+            self.store.check_schema()
+            self.store.check_schema()
+
+    def test_each_missing_callback_column_and_index_is_restored_independently(self) -> None:
+        self.conn.execute(SCHEMA_SQL.read_text())
+        for column in (
+            "callback_enabled", "callback_delay_seconds", "callback_prompt", "callback_revision", "callback_expires_at",
+            "wait_time_announcement",
+        ):
+            with self.subTest(column=column):
+                self.conn.execute(f"ALTER TABLE fs_queues DROP COLUMN {column}")
+                self.store.check_schema()
+                self.assertEqual(self.conn.execute(
+                    "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = current_schema() "
+                    "AND table_name = 'fs_queues' AND column_name = %s", (column,),
+                ).fetchone(), (1,))
+        for index in ("idx_fs_lines_company_default", "idx_fs_lines_caller_id", "idx_fs_routes_did"):
+            with self.subTest(index=index):
+                self.conn.execute(f"DROP INDEX {index}")
+                self.store.check_schema()
+                self.assertEqual(self.conn.execute(
+                    "SELECT COUNT(*) FROM pg_indexes WHERE schemaname = current_schema() AND indexname = %s", (index,),
+                ).fetchone(), (1,))

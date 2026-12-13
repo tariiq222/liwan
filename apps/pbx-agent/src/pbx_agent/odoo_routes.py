@@ -1,4 +1,4 @@
-"""The 20 private routes Odoo calls on the FreeSWITCH cell agent, authenticated with per-tenant reverse HMAC-SHA256.
+"""The 23 private routes Odoo calls on the FreeSWITCH cell agent, authenticated with per-tenant reverse HMAC-SHA256.
 
 Every request verifies ``X-Liwan-Telephony-Timestamp``, ``X-Liwan-Telephony-Signature`` and
 ``X-Liwan-Telephony-Database`` over ``<timestamp>\\n<METHOD>\\n<path>\\n<raw_body>`` by resolving
@@ -15,6 +15,7 @@ import secrets
 import threading
 import time
 import weakref
+from dataclasses import fields
 from typing import TYPE_CHECKING, Literal, TypeVar
 
 from fastapi import FastAPI, HTTPException, Request
@@ -22,10 +23,11 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError, model_validator
 
 from pbx_agent.callcenter import agent_name
-from pbx_agent.cell_db import CellStoreError, LineRouteRow, QueueMemberRow, QueueRow
+from pbx_agent.cell_db import CellStoreError, LineRouteRow, QueueMemberRow, QueueRevisionConflict, QueueRow, SessionOwnershipConflict
 from pbx_agent.destinations import E164_PATTERN, EXTENSION_NUMBER, TARGET_PATTERNS
 from pbx_agent.esl import EslError
 from pbx_agent.hours import BusinessHoursRequest
+from pbx_agent.ivr import MAX_IVR_BODY_BYTES, IvrPrompt, IvrPromptRef, IvrRequest, IvrRevisionConflict, IvrTenantPurged, PromptMedia
 from pbx_agent.object_storage import ObjectStorageError, RecordingObjectStore, S3RecordingStore
 from pbx_agent.queue_status import MAX_QUEUES, QueueStatus
 from pbx_agent.recordings import (
@@ -35,6 +37,7 @@ from pbx_agent.recordings import (
     stop_recordings,
     sweep_recordings,
 )
+from pbx_agent.routing import ExtensionRoutingRequest, RoutingRevisionConflict
 from pbx_agent.signing import (
     CALL_ID,
     DATABASE_HEADER,
@@ -80,6 +83,7 @@ class RegistrationRequest(BaseModel):
 
     extension: str = Field(pattern=r"^[0-9]{2,10}$")
     database: str = Field(min_length=1, max_length=64)
+    company_id: StrictInt | None = Field(default=None, gt=0)
 
 
 class RegistrationAnswer(BaseModel):
@@ -224,14 +228,26 @@ class QueueSyncRequest(BaseModel):
     max_waiting_callers: StrictInt = Field(ge=0, le=500)
     hold_music: Literal["default", "ringback", "silence"]
     position_announcement: StrictBool
+    wait_time_announcement: StrictBool = False
     position_announcement_seconds: StrictInt = Field(ge=15, le=300)
     recording: Literal["policy", "never"]
     no_answer: QueueNoAnswer
     members: list[QueueMemberItem]
     active: StrictBool
+    callback_revision: StrictInt = Field(default=0, ge=0)
+    callback_expires_at: StrictInt = Field(default=0, ge=0)
+    callback_enabled: StrictBool = False
+    callback_delay_seconds: StrictInt = Field(default=30, ge=15, le=300)
+    callback_prompt: IvrPrompt | None = None
 
     @model_validator(mode="after")
     def _members_are_unique(self) -> QueueSyncRequest:
+        if self.callback_enabled and (self.callback_revision <= 0 or self.callback_expires_at <= 0
+                                      or self.company_id is None or self.callback_prompt is None
+                                      or self.callback_delay_seconds >= self.max_wait_seconds):
+            raise ValueError("callback requires company, prompt and delay below maximum wait")
+        if not self.callback_enabled and self.callback_prompt is not None:
+            raise ValueError("disabled callback has no prompt")
         if len({member.extension for member in self.members}) != len(self.members):
             raise ValueError("an extension is listed twice")
         return self
@@ -283,9 +299,20 @@ async def _verify_reverse(
     *,
     now: float,
     queue: EventQueue | None = None,
+    max_body_bytes: int | None = None,
 ) -> tuple[bytes, TenantConfig]:
     """Authenticate an Odoo -> pbx-agent request strictly against the database's own ``reverse_key``."""
-    raw_body = await request.body()
+    if max_body_bytes is None:
+        raw_body = await request.body()
+    else:
+        chunks = []
+        size = 0
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > max_body_bytes:
+                raise HTTPException(status_code=413)
+            chunks.append(chunk)
+        raw_body = b"".join(chunks)
     path = _request_path(request)
     timestamp = request.headers.get(EVENT_TIMESTAMP_HEADER)
     signature = request.headers.get(EVENT_SIGNATURE_HEADER)
@@ -500,7 +527,7 @@ def register_odoo_routes(
     queue: EventQueue | None = None,
     clock: Callable[[], float] = time.time,
 ) -> None:
-    """Mount all 20 private Odoo -> pbx-agent routes on ``app``."""
+    """Mount all 23 private Odoo -> pbx-agent routes on ``app``."""
     statuses = queue_status or QueueStatus(store, esl, clock=clock)
     rec_store = object_store if object_store is not None else S3RecordingStore(clock=clock)
     line_locks = _LineLocks()
@@ -512,7 +539,9 @@ def register_odoo_routes(
         body = _parse_body(raw_body, RegistrationRequest, tenant)
         extension = _require_extension(body.extension)
         try:
-            issued = await run_in_threadpool(sessions.issue, tenant, extension, now=now)
+            issued = await run_in_threadpool(sessions.issue, tenant, extension, company_id=body.company_id, now=now)
+        except SessionOwnershipConflict as error:
+            raise HTTPException(status_code=409, detail="extension_company_conflict") from error
         except CellStoreError as error:
             raise HTTPException(status_code=502) from error
         return RegistrationAnswer(
@@ -548,6 +577,25 @@ def register_odoo_routes(
         except CellStoreError as error:
             raise HTTPException(status_code=502) from error
         return {"extension": ext, "active": body.active}
+
+    @app.put("/extensions/{extension}/routing")
+    async def sync_extension_routing(extension: str, request: Request) -> dict:
+        raw_body, tenant = await _verify_reverse(request, settings, now=clock(), queue=queue)
+        ext = _require_extension(extension)
+        body = _parse_body(raw_body, ExtensionRoutingRequest, tenant)
+        try:
+            await run_in_threadpool(store.upsert_extension_routing, body.snapshot(tenant.tenant_id, ext))
+            if callcenter is not None:
+                await run_in_threadpool(callcenter.routing_changed, tenant, ext)
+        except RoutingRevisionConflict as error:
+            raise HTTPException(status_code=409) from error
+        except EslError as error:
+            raise HTTPException(status_code=502) from error
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except CellStoreError as error:
+            raise HTTPException(status_code=502) from error
+        return {"synced": True, "revision": body.revision}
 
     @app.delete("/extensions/{extension}")
     async def delete_extension(extension: str, request: Request) -> dict:
@@ -680,6 +728,36 @@ def register_odoo_routes(
             "sip_port": tenant.sip_port,
             "static_address": tenant.static_address,
         }
+
+    @app.put("/routing/ivr/{company_id}")
+    async def sync_ivr(company_id: str, request: Request) -> dict:
+        raw_body, tenant = await _verify_reverse(request, settings, now=clock(), queue=queue, max_body_bytes=MAX_IVR_BODY_BYTES)
+        body = _parse_body(raw_body, IvrRequest, tenant)
+        parsed_id = _require_record_id(company_id)
+        snapshot = body.snapshot(tenant.tenant_id, parsed_id)
+        try:
+            for destination in snapshot.destinations():
+                if destination.type != "hangup" and not await run_in_threadpool(
+                    store.destination_belongs_to_company, tenant.tenant_id, company_id=parsed_id,
+                    target_type=destination.type, target=destination.target,
+                ):
+                    raise HTTPException(status_code=422, detail="IVR destination must be active in the same company")
+            for binding in snapshot.bindings:
+                line = await run_in_threadpool(store.get_line, tenant.tenant_id, line_id=binding.line_id)
+                if (line is None or not line.active or line.company_id != parsed_id
+                        or not any(route.did == binding.did for route in line.routes)):
+                    raise HTTPException(status_code=422, detail="IVR binding must be an active company line DID")
+            applied, revision = await run_in_threadpool(
+                PromptMedia(settings.ivr_media_dir).publish, store, snapshot, prompts=body.prompts,
+                is_purged=queue.is_tenant_purged,
+            )
+        except IvrTenantPurged as error:
+            raise HTTPException(status_code=403) from error
+        except IvrRevisionConflict as error:
+            raise HTTPException(status_code=409) from error
+        except (CellStoreError, OSError, ValueError) as error:
+            raise HTTPException(status_code=502) from error
+        return {"applied": applied, "revision": revision, "company_id": parsed_id}
 
     @app.put("/routing/hours/{company_id}")
     async def sync_hours(company_id: str, request: Request) -> dict:
@@ -847,6 +925,8 @@ def register_odoo_routes(
         now = clock()
         raw_body, tenant = await _verify_reverse(request, settings, now=now, queue=queue)
         body = _parse_body(raw_body, QueueSyncRequest, tenant)
+        if body.callback_enabled and not now < body.callback_expires_at <= now + 300:
+            raise HTTPException(status_code=422, detail="invalid_callback_lease")
         parsed_id = _require_record_id(queue_id)
         members = sorted(body.members, key=lambda item: (item.position, item.extension))
         row = QueueRow(
@@ -861,18 +941,44 @@ def register_odoo_routes(
             max_waiting_callers=body.max_waiting_callers,
             hold_music=body.hold_music,
             position_announcement=body.position_announcement,
+            wait_time_announcement=body.wait_time_announcement,
             position_announcement_seconds=body.position_announcement_seconds,
             recording=body.recording,
             no_answer_type=body.no_answer.type,
             no_answer_target=body.no_answer.target,
             active=body.active,
             members=tuple(QueueMemberRow(extension=item.extension, position=item.position) for item in members),
+            callback_revision=body.callback_revision,
+            callback_expires_at=body.callback_expires_at,
+            callback_enabled=body.callback_enabled,
+            callback_delay_seconds=body.callback_delay_seconds,
+            callback_prompt=None if body.callback_prompt is None else IvrPromptRef(
+                id=body.callback_prompt.id, filename=body.callback_prompt.filename, duration_ms=body.callback_prompt.duration_ms),
         )
         try:
-            await run_in_threadpool(store.upsert_queue, row)
+            def publish_queue():
+                media = PromptMedia(settings.callback_media_dir)
+                with media.lock(tenant.tenant_id):
+                    if queue.is_tenant_purged(tenant.tenant_id):
+                        raise IvrTenantPurged("tenant was purged")
+                    previous = store.get_queue(tenant.tenant_id, queue_id=parsed_id)
+                    if body.callback_prompt is not None:
+                        media.stage_tenant(tenant.tenant_id, prompts=(body.callback_prompt,))
+                    store.upsert_queue(row)
+                    # Lease renewals change no native queue setting, member, agent status or waiting priority.
+                    return previous is None or any(getattr(previous, item.name) != getattr(row, item.name)
+                                                   for item in fields(QueueRow) if not item.name.startswith("callback_"))
+            native_changed = await run_in_threadpool(publish_queue)
+        except QueueRevisionConflict as error:
+            raise HTTPException(status_code=409, detail="stale_or_conflicting_queue") from error
+        except IvrTenantPurged as error:
+            raise HTTPException(status_code=410) from error
+        except (OSError, ValueError) as error:
+            raise HTTPException(status_code=422) from error
         except CellStoreError as error:
             raise HTTPException(status_code=502) from error
-        await run_in_threadpool(callcenter.sync_tenant, tenant, reload_ids=(parsed_id,))
+        if native_changed:
+            await run_in_threadpool(callcenter.sync_tenant, tenant, reload_ids=(parsed_id,))
         return {"synced": True, "queue_id": parsed_id}
 
     @app.delete("/queues/{queue_id}")

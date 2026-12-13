@@ -1,4 +1,4 @@
-"""All 20 private Odoo -> pbx-agent routes, GET /pbx/recordings/<token>, GET /health, and POST /fs/xml-curl."""
+"""All 23 private Odoo -> pbx-agent routes, GET /pbx/recordings/<token>, GET /health, and POST /fs/xml-curl."""
 
 from __future__ import annotations
 
@@ -111,6 +111,18 @@ class OdooRoutesTest(unittest.TestCase):
 
         resp_db = signed_request(self.client, "GET", "/lines/info", database="liwan_unknown")
         self.assertEqual(resp_db.status_code, 403)
+
+    def test_registration_seeds_verified_company_but_refuses_conflicting_owner(self):
+        self.store.set_extension_active("acme", extension="1001", active=True)
+        body = {"extension":"1001", "database":"liwan_acme", "company_id":7}
+        res = signed_request(self.client,"POST","/registration",payload=body)
+        self.assertEqual(res.status_code,200,res.text)
+        self.assertEqual(self.store.get_extension_company("acme",extension="1001"),7)
+        conflict = signed_request(self.client,"POST","/registration",payload={**body,"company_id":8})
+        self.assertEqual(conflict.status_code,409)
+        refused = signed_request(self.client,"POST","/registration",payload={**body,"company_id":9},key=OTHER)
+        self.assertEqual(refused.status_code,401)
+        self.assertEqual(self.store.get_extension_company("acme",extension="1001"),7)
 
     def test_registration_and_extension_lifecycle(self) -> None:
         res = signed_request(self.client, "POST", "/registration", payload={"extension": "1001", "database": "liwan_acme"})

@@ -22,6 +22,7 @@ It holds no Odoo code, imports nothing from Odoo, never opens an Odoo database, 
 | `/registration` | POST | private (Odoo) | Mints a short-lived WebRTC SIP password with overlap rotation and TURN REST credentials for the authenticated tenant; records the session in SQLite before writing `cell-db` so the reaper tracks every password |
 | `/registration/{extension}` | DELETE | private (Odoo) | Revokes all active sessions for `(tenant, extension)` |
 | `/extensions/{extension}` | PUT | private (Odoo) | Activates or disables an extension in `cell-db` for the authenticated tenant |
+| `/extensions/{extension}/routing` | PUT | private (Odoo) | Stores same-company personal DND and optional internal DND/no-answer destinations; strict signed database identity and monotonic revision, `{synced: true, revision}` only after the queue overlay is applied |
 | `/extensions/{extension}` | DELETE | private (Odoo) | Disables an extension and revokes its sessions for the authenticated tenant |
 | `/recordings/link` | POST | private (Odoo) | Mints a short-lived signed recording URL binding `(tenant, call, host, exp)` |
 | `/recording/config` | PUT | private (Odoo) | Writes the tenant's recording policy (`always`/`off` + `announce`) atomically to `cell-db` |
@@ -30,6 +31,7 @@ It holds no Odoo code, imports nothing from Odoo, never opens an Odoo database, 
 | `/recordings/sweep` | POST | private (Odoo) | Deletes up to 500 local recordings in THAT tenant's directory last written before `older_than` (refuses cutoffs younger than one day with `422`), skipping live calls and recordings still queued/in-flight for OCI upload, and answers `{"deleted": [...], "failed": [...]}` |
 | `/recordings/usage` | GET | private (Odoo) | Answers `{"bytes": n, "files": n}` for THAT tenant's local recordings directory (regular `<call_id>.wav` files only; unreadable directory errors instead of answering zero) |
 | `/lines/info` | GET | private (Odoo) | Returns the tenant's `sip_host`, `sip_port`, and `static_address` |
+| `/routing/ivr/{company_id}` | PUT | private (Odoo) | Validates a full company IVR snapshot, stages normalized prompts, and atomically advances its revision; identical retries report the stored revision, conflicting equal revisions return 409 |
 | `/routing/hours/{company_id}` | PUT | private (Odoo) | Stores a validated IANA-zone weekly schedule, local-date overrides and same-company closed destination; signed database identity and monotonic revision are enforced; answers `{applied, revision, company_id}` |
 | `/lines/{line_id}` | PUT | private (Odoo) | Upserts the tenant's line, inbound DID routes (`{did, target_type: extension\|queue, target}`), and default outbound flag in `cell-db`, and reloads its external gateway only when the trunk changed, a reload is pending or FreeSWITCH lost the gateway; stops waiting for FreeSWITCH 3 s after the request arrived |
 | `/lines/{line_id}` | DELETE | private (Odoo) | Removes the tenant's line and routes from `cell-db` and kills its Sofia gateway |
@@ -40,6 +42,58 @@ It holds no Odoo code, imports nothing from Odoo, never opens an Odoo database, 
 | `/queues/config` | PUT | private (Odoo) | Writes the tenant's agent ring time, wrap-up time and missed-call limit and applies them to its agents |
 | `/agents/{extension}/status` | PUT | private (Odoo) | Stores the status (`available`/`break`/`offline`) requested for an agent of the tenant and applies it |
 | `/agents/state` | GET | private (Odoo) | Answers `{"agents": [{"extension", "device_registered", "engine_state"}]}` for the tenant's active extensions, queue members and agents with a status; `engine_state` is the `mod_callcenter` agent state, or `null` for an extension that is no agent; `502` when FreeSWITCH or `cell-db` is unreachable |
+
+## Local IVR
+
+The signed IVR endpoint accepts at most 16 MiB raw JSON and eight referenced prompts. WAV media must already be
+mono 8 kHz, 16-bit PCM and at most 120 seconds; Odoo owns upload normalization. Each menu accepts one digit,
+2–30 seconds of input waiting, and 1–3 total attempts. All bound DIDs and extension/queue destinations must be
+active in the same tenant and company. A bound DID retains its direct route so withdrawing the menu restores it.
+
+Hours are selected after authenticating either ingress mode. An open-hours menu overrides the direct route;
+a closed-hours prompt precedes the existing closed destination. FreeSWITCH runs `play_and_get_digits` locally,
+then a signed tenant/call-UUID-bound continuation selects the destination. Menu options may select a submenu;
+every path is acyclic and contains at most five menus including entry. Fallbacks remain extension/queue/hangup.
+A compact continuation binds the original revision, local snapshot digest, current menu and depth, with a fixed
+one-hour expiry from ingress. Each level uses its own input attempts and timeout. A call keeps its original graph
+and immutable audio while a new activation is published. Missing media follows that menu's fallback. A separate scheduler group bounds time in
+the menu even if inbound RTP stops; only that group is canceled when the caller leaves the menu.
+
+Prompt files live under `<queue_path.parent>/ivr-media/<tenant>/<sha256>.wav`; retained validated graph metadata is
+`snapshot-<sha256>.json` in that directory. Existing validated DB snapshots are materialized after verifying their
+audio digests, under the tenant purge lock. Retired metadata and media are collected after the one-hour call window.
+The dedicated Compose volume is
+writable by the agent and read-only in FreeSWITCH; it exposes no agent queue or credentials. `cell-db` stores only
+prompt id, digest filename and duration metadata. A 60-second worker retains current media and collects retired
+or failed-publication media after a one-hour grace. Tenant purge removes its media and snapshot. Publication,
+sweeping and deletion share a tenant lock, and lifecycle tombstones prevent a racing publication from recreating data.
+
+Automatic prompt answer is marked `liwan_auto_answered`; it is not a human answer. Extension recording starts
+on the destination leg's answer, with early media ignored. The caller's bridge event/CDR bridge timestamp supplies
+the human answer time. Queue entry starts queue waiting, and its agent answer continues to use the call-center
+answer event. Destination legs do not create duplicate calls or include IVR prompts in recordings.
+
+## Personal extension routing
+
+Personal routing is disabled by default. The signed snapshot contains `database`, `company_id`, a positive
+microsecond `revision`, `do_not_disturb`, `ring_seconds` (5–60), and nullable `dnd_destination` and
+`no_answer_destination` (`{type: extension|queue, target}`). Extension targets are extension digits; queue
+targets are decimal queue ids. The cell requires active same-company sources and destinations and rejects
+cycles. Identical retries acknowledge the same revision; stale or changed equal revisions return 409.
+The PostgreSQL `fs_extension_routing` table and the in-memory snapshot use the same policy. Startup upgrades
+create this table repeatably. Disabling or moving an extension clears its policy while retaining its revision
+tombstone, so a delayed former assignment cannot restore it.
+
+DND suppresses direct extension ringing and queue offers without editing the requested available/break/offline
+status or terminating calls. Queue registration refresh and reconnect rebuild apply the overlay again; ETA
+excludes DND agents. The private route returns 502 when the queue update fails, allowing Odoo to keep the
+setting pending and retry its unchanged revision.
+
+Direct DID, hours, IVR, internal and queue-exit extension calls share routing. No-answer routing requires an
+actual timeout and a signed continuation bound to the caller's UUID. Busy/rejected/answered calls do not
+redirect. Each call can take one personal redirect, rechecks the recipient's company and DND, and cannot use
+an external queue fallback after redirecting. Queue agent offers never use personal forwarding settings.
+There is no voicemail. Recording still starts on the human answer; queue waiting remains unrecorded.
 
 ## Call queues
 

@@ -31,9 +31,16 @@ Two networks, named for `LIWAN_TELEPHONY_CELL_ID`:
 - `telephony_uplink`: carries provider SIP/RTP trunks, Odoo event delivery, and (when enabled) `coturn` relay traffic.
 
 `freeswitch` and `pbx-agent` run as uid/gid `10002` with `cap_drop: [ALL]` and `no-new-privileges:true`. A one-shot
-`volumes-init` job runs first with `network_mode: "none"` and only `CHOWN` + `DAC_OVERRIDE` to hand the four shared
+`volumes-init` job runs first with `network_mode: "none"` and only `CHOWN` + `DAC_OVERRIDE` to hand the shared
 volumes to `10002:10002`, then exits 0. `cell-db` runs as `postgres` with `read_only: true` and `cap_drop: [ALL]` on
 `telephony_internal` only.
+
+The dedicated `telephony_ivr_media` volume is mounted at `/var/lib/pbx-agent/ivr-media`: writable in `pbx-agent`,
+read-only in FreeSWITCH, and prepared by `volumes-init`. Keep it with the cell configuration database during
+backup/restore. The repeatable agent schema upgrade adds `fs_ivr` without recreating the database or changing
+existing lines, SIP sessions or recording policy. Signed Odoo replays repair missing immutable media files.
+Retired media is collected after one hour; deleting a tenant removes its media immediately. No additional
+FreeSWITCH module is needed: the existing `mod_dptools`, `mod_commands` and `mod_sndfile` supply IVR and scheduling.
 
 ## Multi-tenant isolation & dynamic configuration (`mod_xml_curl` + `cell-db`)
 

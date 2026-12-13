@@ -2,7 +2,7 @@ import { createApp } from '../http.js'
 import { signMock as signServiceRequest, mockSessionQuery } from '../__tests__/helpers/vendor-session.js'
 import { withPublicationLock, beginPublication } from './registry-publisher.js'
 import { expect, it } from 'vitest'
-import { registryMutationSchema, publishRegistryMutation, recoverRegistry } from './registry-store.js'
+import { registryMutationSchema, publishRegistryMutation, recoverRegistry, hostOperatorActor } from './registry-store.js'
 import { mkdtemp, readFile, writeFile, access, unlink, symlink } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
@@ -336,4 +336,42 @@ it('cannot recover an enabled pending snapshot after readiness was quarantined',
   f.flags.onboardingStage='needs_intervention'
   await expect(recoverRegistry(f.pool,path,actor,'Readiness was lost')).rejects.toMatchObject({code:'shared_onboarding_readiness_required'})
   await access(`${path}.pending`)
+})
+
+// The host operator skips only its own capability check: the onboarding owner's grants, the stage and the tenant still decide.
+async function rebuiltHostWithActivatingOnboarding() {
+  const f=fixture(),path=await publicationPath()
+  f.flags.onboarding=true
+  await publishRegistryMutation(f.pool,path,actor,input)
+  await writeFile(path,denyAll)
+  return {f,path}
+}
+it('lets the host operator recover over an activating onboarding whose owner holds both capabilities', async()=>{
+  const {f,path}=await rebuiltHostWithActivatingOnboarding()
+  expect(await recoverRegistry(f.pool,path,hostOperatorActor(),'Rebuilt host, activating onboarding')).toEqual(published)
+  expect(JSON.parse(await readFile(path,'utf8'))).toEqual(published)
+  expect(f.state().audit.at(-1)?.slice(0,2)).toEqual(['operator','registry.recovery_requested'])
+  await expect(access(`${path}.pending`)).rejects.toThrow()
+})
+it.each(['operationsEnabled','operationsCapability'] as const)('refuses the host operator when %s of the onboarding owner is revoked', async revoked => {
+  const {f,path}=await rebuiltHostWithActivatingOnboarding()
+  f.flags[revoked]=false
+  await expect(recoverRegistry(f.pool,path,hostOperatorActor(),'Rebuilt host, revoked owner')).rejects.toMatchObject({code:revoked==='operationsEnabled'?'tenant_operations_unavailable':'shared_onboarding_forbidden'})
+  expect(await readFile(path,'utf8')).toBe(denyAll)
+  await expect(access(`${path}.pending`)).rejects.toThrow()
+})
+it.each(['reserved','queued','verifying','needs_intervention'])('refuses the host operator while the onboarding is %s', async stage => {
+  const {f,path}=await rebuiltHostWithActivatingOnboarding()
+  f.flags.onboardingStage=stage
+  await expect(recoverRegistry(f.pool,path,hostOperatorActor(),'Rebuilt host, onboarding not ready')).rejects.toMatchObject({code:'shared_onboarding_readiness_required'})
+  expect(await readFile(path,'utf8')).toBe(denyAll)
+  await expect(access(`${path}.pending`)).rejects.toThrow()
+})
+it('never lets the host operator publish an ordinary registry mutation', async()=>{
+  const f=fixture(),path=await publicationPath()
+  await expect(publishRegistryMutation(f.pool,path,hostOperatorActor(),input)).rejects.toMatchObject({code:'registry_forbidden',status:403})
+  expect(f.state().targets).toEqual([])
+  expect(f.state().revision).toBe(0)
+  await expect(access(path)).rejects.toThrow()
+  await expect(access(`${path}.pending`)).rejects.toThrow()
 })

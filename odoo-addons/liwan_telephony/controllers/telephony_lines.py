@@ -264,9 +264,12 @@ def parse_line(payload, creating, line=None):
         values['auth_username'] = _nullable(payload, 'authUsername', _username)
     if 'numbers' in payload:
         following = frozenset(line.number_ids.filtered('follow_business_hours').mapped('number')) if line else frozenset()
+        entries = _numbers(payload['numbers'], following)
+        existing = {row.number: row for row in line.number_ids} if line else {}
+        retained = {entry['number'] for entry in entries}
         values['number_ids'] = [
-            Command.clear(),
-            *[Command.create(entry) for entry in _numbers(payload['numbers'], following)],
+            *[Command.delete(row.id) for number, row in existing.items() if number not in retained],
+            *[Command.update(existing[entry['number']].id, entry) if entry['number'] in existing else Command.create(entry) for entry in entries],
         ]
     if 'outboundFormat' in payload:
         values['outbound_format'] = _nullable(payload, 'outboundFormat', _dial_prefix) or False
@@ -590,7 +593,8 @@ class TelephonyLinesController(http.Controller):
         if agent._liwan_is_configured():
             if was_active and not next_active:
                 agent._liwan_request('DELETE', f'/extensions/{extension.number}')
-            elif not was_active and next_active:
+            elif not was_active and next_active and not int(extension.routing_revision):
+                # Configured seats were provisioned and reset atomically by the model before this handoff.
                 agent._liwan_request('PUT', f'/extensions/{extension.number}', {
                     'database': request.env.cr.dbname,
                     'company_id': extension.company_id.id,
