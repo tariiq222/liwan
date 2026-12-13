@@ -3,7 +3,7 @@ import { SALES_LIMITS, type SalesLineKind } from '@liwan/contracts'
 import type { LineEditorProduct } from '../../components/shared/form/lineEditor'
 import type { SalesLineField } from './salesErrors'
 import { newSalesLine, salesLineAmount, withPickedProduct, type SalesDraftErrors, type SalesLineDraft, type SalesLineProblem } from './salesOrderDraft'
-import { formatCurrency } from '@/utils/formatCurrency'
+import { formatCurrency } from '../../utils/formatCurrency'
 
 /** A refusal of the server on one line, shown at its field. */
 export interface SalesLineRefusal { index: number; field: SalesLineField; message: string }
@@ -34,11 +34,13 @@ export function useSalesLinesEditor(lines: Ref<SalesLineDraft[]>, errors: Ref<Sa
     idPrefix: 'sales-line',
     productMode: 'required' as const,
     reorderable: true,
+    requireQuantity: true,
     hidePrice: !priced,
     nameMaxLength: SALES_LIMITS.lineName,
     errors: messages.value,
     amount: salesLineAmount,
-    format: (amount: number, line?: SalesLineDraft) => money(amount, line?.currency ?? subtotalCurrency.value),
+    // A line shows its own currency (a plain number before its product is known); only the subtotal takes the first priced line's.
+    format: (amount: number, line?: SalesLineDraft) => money(amount, line ? line.currency : subtotalCurrency.value),
     priceText: (line: SalesLineDraft) => line.unitPrice === null ? '—' : money(line.unitPrice, line.currency),
     priceHint: t('sales.lines.unitPriceHint'),
     textLine: (line: SalesLineDraft) => line.kind === 'product' ? null : { label: t(`sales.lines.text.${line.kind}`), multiline: line.kind === 'note' },

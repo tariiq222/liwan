@@ -13,6 +13,8 @@
     "moveUp": "Move line up",
     "moveDown": "Move line down",
     "remove": "Remove line {number}",
-    "aria": "Line {number}: {field}"
+    "aria": "Line {number}: {field}",
+    "productNone": "No product",
+    "pickProduct": "Pick a product"
   }
 }

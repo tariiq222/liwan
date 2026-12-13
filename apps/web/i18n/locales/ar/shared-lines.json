@@ -13,6 +13,8 @@
     "moveUp": "نقل البند للأعلى",
     "moveDown": "نقل البند للأسفل",
     "remove": "حذف البند {number}",
-    "aria": "البند {number}: {field}"
+    "aria": "البند {number}: {field}",
+    "productNone": "بدون منتج",
+    "pickProduct": "اختيار منتج"
   }
 }

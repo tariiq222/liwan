@@ -28,6 +28,8 @@ const props = withDefaults(defineProps<{
   /** The lines never fall below this count (an invoice keeps one). */
   minLines?: number
   reorderable?: boolean
+  /** Marks the quantity field required (a quotation line always has one). */
+  requireQuantity?: boolean
   /** Leaves out the unit price, the discount and the amount (a template holds no price). */
   hidePrice?: boolean
   /** Shows the unit price as read-only text (the server prices the line) instead of a typed field. */
@@ -61,6 +63,15 @@ const add = (kind: string) => set([...props.modelValue, props.createLine(kind)])
 const remove = (index: number) => set(props.modelValue.filter((_, at) => at !== index))
 const move = (index: number, delta: number) => set(moveLine(props.modelValue, index, delta))
 const edit = (index: number, key: 'name' | 'quantity' | 'discount' | 'priceUnit') => (value: unknown) => patch(index, { [key]: String(value) } as Partial<T>)
+// Optional product: a line shows its product (or none) with buttons; the picker opens on demand and closes on a pick or cancel.
+const picking = ref<number[]>([])
+const isPicking = (line: T) => picking.value.includes(line.key)
+const openPicker = (line: T) => { if (!isPicking(line)) picking.value = [...picking.value, line.key] }
+const closePicker = (line: T) => { picking.value = picking.value.filter(key => key !== line.key) }
+function resolveProduct(index: number, line: T, product: LineEditorProduct | null) {
+  emit('pick', index, product)
+  closePicker(line)
+}
 const field = (index: number, name: string) => `${props.idPrefix}-${name}-${index}`
 const aria = (index: number, label: string) => t('sharedLines.aria', { number: index + 1, field: label })
 </script>
@@ -85,20 +96,37 @@ const aria = (index: number, label: string) => t('sharedLines.aria', { number: i
       </UFormField>
       <div v-else class="liwan-auto-grid liwan-field-grid">
         <UFormField v-if="productMode !== 'none'" class="liwan-span-full" :data-field="field(index, 'product')" :label="t('sharedLines.product')" :description="productHint" :error="errors[index]?.product" :required="productMode === 'required'">
-          <div v-if="line.productId" class="flex flex-wrap items-center justify-between gap-2" :data-testid="field(index, 'product-chosen')">
-            <span class="flex min-w-0 items-center gap-2 text-sm font-medium text-highlighted">
-              <UIcon name="i-lucide-package" class="size-4 shrink-0 text-muted" aria-hidden="true" />
-              <span class="truncate">{{ line.productName }}</span>
-            </span>
-            <UButton type="button" color="neutral" variant="outline" size="sm" :label="t(productMode === 'optional' ? 'sharedLines.removeProduct' : 'sharedLines.changeProduct')" :disabled="off" :data-testid="field(index, 'product-clear')" @click="emit('pick', index, null)" />
-          </div>
-          <SharedProductPicker v-else :model-value="null" :disabled="off" :aria-label="t('sharedLines.productSearch')" @resolve="product => emit('pick', index, product)" />
+          <template v-if="productMode === 'optional'">
+            <div class="grid gap-2" :data-testid="field(index, 'product-optional')">
+              <div class="flex flex-wrap items-center gap-2">
+                <p v-if="line.productId" class="flex min-w-0 items-center gap-2 text-sm" :data-testid="field(index, 'product-chosen')">
+                  <UIcon name="i-lucide-package" class="size-4 shrink-0 text-muted" aria-hidden="true" />
+                  <span class="truncate font-medium text-highlighted">{{ line.productName }}</span>
+                </p>
+                <p v-else class="text-sm text-muted">{{ t('sharedLines.productNone') }}</p>
+                <UButton v-if="!isPicking(line)" type="button" size="sm" color="neutral" variant="outline" :icon="line.productId ? 'i-lucide-replace' : 'i-lucide-search'" :disabled="off" :label="t(line.productId ? 'sharedLines.changeProduct' : 'sharedLines.pickProduct')" :data-testid="field(index, 'product-open')" @click="openPicker(line)" />
+                <UButton v-else type="button" size="sm" color="neutral" variant="ghost" :label="t('app.cancel')" :data-testid="field(index, 'product-close')" @click="closePicker(line)" />
+                <UButton v-if="line.productId && !isPicking(line)" type="button" size="sm" color="neutral" variant="ghost" icon="i-lucide-x" :disabled="off" :label="t('sharedLines.removeProduct')" :data-testid="field(index, 'product-clear')" @click="resolveProduct(index, line, null)" />
+              </div>
+              <SharedProductPicker v-if="isPicking(line)" :model-value="line.productId" :disabled="off" :aria-label="t('sharedLines.productSearch')" @resolve="product => resolveProduct(index, line, product)" />
+            </div>
+          </template>
+          <template v-else>
+            <div v-if="line.productId" class="flex flex-wrap items-center justify-between gap-2" :data-testid="field(index, 'product-chosen')">
+              <span class="flex min-w-0 items-center gap-2 text-sm font-medium text-highlighted">
+                <UIcon name="i-lucide-package" class="size-4 shrink-0 text-muted" aria-hidden="true" />
+                <span class="truncate">{{ line.productName }}</span>
+              </span>
+              <UButton type="button" color="neutral" variant="outline" size="sm" :label="t('sharedLines.changeProduct')" :disabled="off" :data-testid="field(index, 'product-clear')" @click="emit('pick', index, null)" />
+            </div>
+            <SharedProductPicker v-else :model-value="null" :disabled="off" :aria-label="t('sharedLines.productSearch')" @resolve="product => emit('pick', index, product)" />
+          </template>
         </UFormField>
         <UFormField v-if="productMode !== 'required'" class="liwan-span-full" :data-field="field(index, 'name')" :label="t('sharedLines.description')" :error="errors[index]?.name" required>
           <UInput :model-value="line.name" class="w-full" :maxlength="nameMaxLength" :disabled="off" :aria-label="aria(index, t('sharedLines.description'))" :data-testid="field(index, 'name')" @update:model-value="edit(index, 'name')" />
         </UFormField>
         <div class="liwan-auto-grid [--liwan-auto-grid-min:10rem]">
-          <UFormField :data-field="field(index, 'quantity')" :label="t('sharedLines.quantity')" :error="errors[index]?.quantity">
+          <UFormField :data-field="field(index, 'quantity')" :label="t('sharedLines.quantity')" :error="errors[index]?.quantity" :required="requireQuantity">
             <UInput :model-value="line.quantity" dir="ltr" inputmode="decimal" class="w-full tabular-nums" :disabled="off" :aria-label="aria(index, t('sharedLines.quantity'))" :data-testid="field(index, 'quantity')" @update:model-value="edit(index, 'quantity')" />
           </UFormField>
           <UFormField v-if="!hidePrice" :data-field="field(index, 'price')" :label="t('sharedLines.unitPrice')" :help="priceHint" :error="errors[index]?.priceUnit">
