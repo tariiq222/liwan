@@ -5,21 +5,11 @@ Riyadh backup bucket and the keys come back from the recovery bundle. This page 
 command or the document row that defines it. It repeats no procedure that another page owns.
 
 Status: not drilled. No host has been rebuilt from these steps, so nothing here has a measured time against the 4 hour RTO.
-The first drill must record each step's duration in this page before it is relied on. The page also needs three changes
-that were open pull requests when it was written, and a step that uses one of them is marked:
+The first drill must record each step's duration in this page before it is relied on.
 
-| Change | What it adds | Pull request |
-| --- | --- | --- |
-| `restore-keys` | `python3 -B -m deploy.recovery_bundle restore-keys` | [#1137](https://github.com/tariiq222/liwan/pull/1137) |
-| Registry recovery | `POST /v1/registry/recover` republishes the registry on an empty host | [#1136](https://github.com/tariiq222/liwan/pull/1136) |
-| `restore-original` | `python3 -B -m deploy.backup restore-original` restores a tenant under its original database name | [#1139](https://github.com/tariiq222/liwan/pull/1139) |
-
-Without all three the page cannot be followed. Until they are merged, the sections they add to
-[recovery-keys.md](recovery-keys.md), [deploy/shared/README.md](../../deploy/shared/README.md) and
-[deploy/OPERATIONS.md](../../deploy/OPERATIONS.md) exist only in those pull requests.
-
-Two steps have no operator command today. They are written as named gaps (steps 7 and 11), and the whole list of gaps is at
-the end. A rebuild cannot finish until they are closed.
+The two `release.py rebuild` calls (steps 4 and 10) are owned by the "Rebuild" section of
+[deploy/release/README.md](../../deploy/release/README.md): the order of the calls, the record paths and the refusal codes are
+defined there and are not repeated here.
 
 Related pages: [environment-bringup.md](environment-bringup.md) (row numbers such as A3.2 come from it),
 [recovery-keys.md](recovery-keys.md), [control-plane-backup-restore.md](control-plane-backup-restore.md),
@@ -33,7 +23,11 @@ Related pages: [environment-bringup.md](environment-bringup.md) (row numbers suc
   console (environment-bringup.md, "A4.4d backup bucket policy").
 - The credentials the bundle does not hold: outside providers (Moyasar, Authentica, SMTP, Telegram) and `oci_provision_key`,
   re-issued in their own consoles (recovery-keys.md, "What the bundle holds").
-- The commit of the release the lost host served. The host must run that release when tenants are restored (gap 1).
+- The release tag the lost host served, for `--tag` in steps 4 and 10. The highest tag is not necessarily the one the lost
+  host served. The "Rebuild" section of [deploy/release/README.md](../../deploy/release/README.md) names where to find it: the
+  newest `release-...` catalog version in the restored control database and staging's job history. The control database is
+  restored only in step 5, so the first call needs the tag from staging's job history. The host must run that release when
+  tenants are restored (gap 1).
 
 ## Order of the steps
 
@@ -52,14 +46,15 @@ Follow environment-bringup.md section A in its own order ("Order on a fresh host
 | A3.2b tenant storage files | Skip `oci_naming_key` generation. `restore-keys` writes it. |
 | A4.7a release proof | Do not run `bringup.py --apply` for `release-proof-key` yet. `restore-keys` writes the signing key. |
 | A5 read credentials, A6.1, A6.1d, A7 | As written. Install the units, do not start the worker. Do not install the timers of A6.4 to A6.6 yet (step 12). |
-| A8 first release | Do not run it. See gap 2. |
+| A8 first release | Do not run it. A rebuilt host is brought up by steps 4 and 10, not by a first deploy. |
 
 Do not start `control-db` in this step. Its bootstrap password is read only when its volume is first created, so it must
-start after step 2. (That `control-db` has not started by this point follows from this order; nothing checks it.)
+start after step 2. Step 4 starts it. (That `control-db` has not started by this point follows from this order; nothing
+checks it.)
 
 ### 2. Restore the keys
 
-Needs change `restore-keys` (#1137). The preparation list is in recovery-keys.md, "Preparing a rebuilt host", and is the
+The preparation list is in recovery-keys.md, "Preparing a rebuilt host", and is the
 authority for what the host must look like. Then, as root:
 
 ```sh
@@ -85,33 +80,58 @@ Then, as the same page says:
 python3 -B /opt/liwan/current/deploy/release/bringup.py --environment <env> --apply
 ```
 
-### 4. Start the control database and restore the control plane
+### 4. First `release.py rebuild` call
 
-Start `control-db` with the manual form of control-plane-deployment.md (step 4: `docker compose -f
-deploy/control-plane/compose.production.yml -f deploy/control-plane/compose.host-link.yml --env-file <compose env> up -d
-control-db`, then wait until it is healthy). Then restore from the Riyadh bucket with the commands in
-control-plane-backup-restore.md, "Restore to a new instance": `ensure-roles.sh` first, then
-`deploy/control-plane/restore_control_plane.py restore`. Take the bucket variables and the keyring from the files the old
-host used. Keep `--target-db` at a name that does not exist; the document explains why a restore never replaces
-`liwan_control`.
+```sh
+python3 -B /opt/liwan/current/deploy/release/release.py rebuild --environment <env> --tag release/19.0.X.Y.Z
+```
 
-Do not start the API or any worker yet. If the restore exits 3 or 2, stop and use that document's recovery paragraphs.
+The first call prepares the release, starts only `db` and `control-db`, creates the control roles and ends with
+`RESULT: waiting <commit> restore` (exit 3, no halt record). That `<commit>` names the directories of the next steps. The
+README's "Rebuild" section lists when this call is refused (`rebuild_host_serves`, `halt_record_present`, `run_unfinished`).
+No application starts and no worker permit is written. `<pool state>` below is
+`/var/lib/liwan-release/<env>/pools/default/state`. Create the record directory now:
 
-Point `CONTROL_DATABASE_URL` at the restored database, as that document says (gap 4 covers the database name).
+```sh
+mkdir -p <pool state>/runs/<commit>/restore
+```
 
-### 5. Reconcile the control database
+### 5. Restore the control plane
+
+Restore from the Riyadh bucket with `deploy/control-plane/restore_control_plane.py restore` as in
+control-plane-backup-restore.md, "Restore to a new instance". The roles already exist (step 4), so skip its `ensure-roles.sh`
+command. Take the bucket variables and the keyring from the files the old host used. A rebuilt host holds an empty
+`liwan_control`, so restore into it:
+
+```sh
+PYTHONPATH=. python3 -B deploy/control-plane/restore_control_plane.py restore \
+  --target-db liwan_control --replace-empty --scratch-root <pool state>/runs/<commit>/restore/control \
+  [the other options of that document: --owner-role, --pg-host, --pg-user, --expect-migration]
+```
+
+`--scratch-root` must be a path that does not exist yet. Its record,
+`<pool state>/runs/<commit>/restore/control/control-plane-restore.json`, is what the second call reads: without
+`restore_verified: true` and `target_db` `liwan_control` it refuses with `control_restore_unverified`, and without the record
+with `control_restore_missing`. Do not start the API or any worker. If the restore exits 3 or 2, stop and use that document's
+recovery paragraphs. It also covers a restore that is older than the build (migrations) and the isolated verification.
+
+### 6. Reconcile the control database
 
 Run steps 1 to 4 of control-plane-backup-restore.md, "Reconcile after a restore up to one hour old", with the workers
 stopped: the invoice sequence, payments in the window, tenant status markers and entitlements. Write down the capture start
 time and the time the old host stopped. The width of that window is the control plane's data loss (step 14).
 
-### 6. Start the control API only, then republish the registry
+### 7. Republish the registry
 
-Start the API with the manual form (control-plane-deployment.md, step 7: the same compose command with `up -d control-api`).
-Then call `POST /v1/registry/recover` with a vendor session that holds `vendor.tenants.manage` and a step-up. The body is
-`{"reason": "<why>"}`. deploy/shared/README.md, "Recovery on an empty or rebuilt host", says what it does and what each
-refusal means. No command-line wrapper exists for the call; it is a signed management request (gap 5). If it answers
-`registry_lock_unavailable`, do step 2a of that same page first.
+On the host, from the control-plane compose project (the production control-plane files), run the command
+deploy/shared/README.md calls "Host command for a rebuilt host", in "Recovery on an empty or rebuilt host":
+
+```sh
+docker compose <compose files> --profile admin run --rm --pull never -T control-admin registry-recover "<reason>"
+```
+
+It needs no vendor session and no step-up, and the control API does not have to run: `control-admin` depends on `control-db`
+only. That page says what each refusal means and what to do when the call answers `registry_lock_unavailable` (its step 2a).
 
 Read back the published registry:
 
@@ -121,73 +141,59 @@ node /opt/liwan/current/deploy/shared/backup-binding.mjs --list "$LIWAN_TENANT_R
 
 It prints one id per tenant that is not retired. Keep the list: step 8 loops over it.
 
-### 7. Start only the tenant `db` service
-
-Gap 3: no command exists for this. `docker compose` is owned by `release.py`
-(environment-bringup.md, "How it fits together": nobody runs `docker compose up` by hand next to the job). The release starts
-`db` inside `start_private` (`deploy/release/release.py`), after a render of the stack and a `release.env` that a host
-without a served release does not have. This step stays open until a supported command exists. The requirement is exact:
-the `db` container is healthy and no container of the compose services `odoo` and `proxy`, and no `-effect-` container,
-is running.
-
 ### 8. Restore every tenant under its original identity
 
-Needs change `restore-original` (#1139). The command, its seven refusals and its exit codes are in
-[deploy/OPERATIONS.md](../../deploy/OPERATIONS.md), "Restore under the original name". Run it as root for each id from
-step 6, one at a time, with `LIWAN_TENANT_REGISTRY_PATH`, `LIWAN_BACKUP_KEYRING_DIR`, `LIWAN_BACKUP_KEY_ID` and the
-`LIWAN_BACKUP_S3_*` variables set as for `fetch` (the values are in `/etc/liwan/tenant-backup.env`, A6.4):
+The command, its refusals and its exit codes are in [deploy/OPERATIONS.md](../../deploy/OPERATIONS.md), "Restore under the
+original name". Only `db` runs after step 4, which is what that command needs. Run it as root for each id from step 7, one at
+a time, with `LIWAN_TENANT_REGISTRY_PATH`, `LIWAN_BACKUP_KEYRING_DIR`, `LIWAN_BACKUP_KEY_ID` and the `LIWAN_BACKUP_S3_*`
+variables set as for `fetch` (the values are in `/etc/liwan/tenant-backup.env`, A6.4). The record path is fixed, because the
+second call reads it there:
 
 ```sh
 python3 -B -m deploy.backup restore-original --tenant <tenant-id> \
-  --runtime-config <config dir>/shared-runtime.json --record /absolute/new/path/restore-<tenant-id>.json \
+  --runtime-config <config dir>/shared-runtime.json --record <pool state>/runs/<commit>/restore/<tenant-id>.json \
   --reason "<why, one line>" [--captured-at <YYYY-MM-DDTHHMMSSZ>] [--store-root <dir>]
 ```
 
-`<config dir>` is the control `config` directory that `init-host.sh` made (A3.2; for staging, `/srv/liwan-staging/control/config`). Use one new record path per tenant, for example `/var/lib/liwan-release/rebuild/restore-<tenant-id>.json`,
-in a directory you create first. The state directory needs about four times the archive size free while it runs.
-
-| Exit | Meaning | Do |
-| --- | --- | --- |
-| 0 | Restored and verified | Next tenant. |
-| 2 | Refused, nothing created | Read the one stderr line. Fix the cause it names (binding missing, Odoo running, database or filestore already present, classification file differs) and run again. |
-| 3 | Ran and failed, or ended by a signal; it removed what it created | Read `failure` and `rollback_incomplete` in the record. If `database_unconfirmed` is named, look at the database and drop it by hand if it is the half-made one. Then run again. After SIGKILL or power loss, follow the paragraph in OPERATIONS.md before running again. |
-| 4 | Restored and verified, record not on disk | The JSON on stdout is the record. Save it to the path by hand. |
-| 75 | Backup hold taken by a release or a capture, nothing changed | Wait for the holder to end, then run again. |
+`<config dir>` is the control `config` directory that `init-host.sh` made (A3.2; for staging, `/srv/liwan-staging/control/config`).
+A tenant with no record at that path makes the second call refuse with `tenant_restore_record_missing`. The state directory
+needs about four times the archive size free while the command runs. Exit codes (0, 2, 3, 4, 75) and what to do after each
+are in the OPERATIONS.md section above.
 
 A tenant whose artifact predates a release that added a module exits 3 (gap 1). A tenant that holds an attachment in a
-per-tenant bucket is reported in `bucket_references` and is not verified (gap 6).
+per-tenant bucket is reported in `bucket_references` and is not verified (gap 2).
 
 ### 9. Check each record
 
 For every record, read `restore_verified` and `data_loss_window_seconds` (run start minus capture time). Keep the list: it
 is the loss report in step 14.
 
-### 10. Start the rest of the stack
+### 10. Second `release.py rebuild` call
 
-Gap 2: no command exists for this either. `release.py run` is the only starter, and on a host with no `served.json` it
-is a first deploy, which refuses while the registry lists tenants (`bootstrap_with_tenants`, `quiesce` in
-`deploy/release/release.py`). It also writes the worker permit that the shared worker needs (A6.2). This step stays open.
-The requirement is exact: `odoo`, `web`, `ai`, the edge services, `control-api` and `vendor-console` running and healthy, and
-the shared worker started after its permit exists.
+Run the same command line as in step 4, with the same `--tag`. It checks the control record and every tenant record before it
+changes anything (the refusal codes are in the README's "Rebuild" section, among them `restored_version_refused` from
+`deploy/odoo/restored_version_check.py`: see gap 1). Then it upgrades, starts the stack, probes every enabled tenant, opens,
+and writes `served.json` and the worker permit. A halt before the open, and a failure during or after the control
+migration, have their own recovery in the README; follow it there.
 
 ### 11. Verify
 
-Run these in order, none before step 10 is closed:
+Run these in order, none before step 10 has ended `committed`:
 
 1. `python3 -B /opt/liwan/current/deploy/release/bringup.py --environment <env> --post-run` ends `RESULT: bringup ok`
    (row C7 for production; A8.3 and A8.8 give the individual items).
 2. Edge and tenant answer: the commands of A8.5 and A9.1 (`curl` of `https://app.<domain>/favicon.ico`, then of one
    restored tenant's host). No tenant readiness route is documented; the compose health checks and these
-   requests are the evidence (gap 7).
+   requests are the evidence (gap 3).
 3. `python3 -B -m deploy.host_checks` exits 0 with the channel configured (A6.6).
-4. Backup age for every tenant id from step 6: `python3 -B -m deploy.backup age --tenant <tenant-id>` reports `stale: false`
+4. Backup age for every tenant id from step 7: `python3 -B -m deploy.backup age --tenant <tenant-id>` reports `stale: false`
    (A6.4). A tenant restored from an older artifact stays stale until its next hourly capture.
 5. The shared worker is `active` and logs `commercial_scheduler_tick` (A8.7).
 
 ### 12. Workers and timers
 
 Install and enable the timers of A6.3, A6.4, A6.5 and A6.6 as those rows say. The worker is started only by the release
-(A6.2); nothing here starts it by hand (gap 2).
+(A6.2); nothing here starts it by hand.
 
 ### 13. Edge route and DNS
 
@@ -202,10 +208,10 @@ Data written between the last capture and the loss is gone. The target is one ho
 
 - Each tenant: `data_loss_window_seconds` from its record (step 9). It is larger than one hour when that tenant's newest
   artifact was older than the last scheduled run.
-- The control plane: the capture start time and the old host's stop time from step 5, and `backup_age_seconds_at_start` in
+- The control plane: the capture start time and the old host's stop time from step 6, and `backup_age_seconds_at_start` in
   `control-plane-restore.json`.
 - The state directory's own contents (`reservations/`, `tenant-storage/` and the other directories of A3.2) are not in any
-  backup (gap 8).
+  backup (gap 4).
 
 Tell the affected customers what was lost and from when. The elapsed time of the whole rebuild goes into this page as the
 first RTO measurement.
@@ -213,22 +219,17 @@ first RTO measurement.
 ## Known gaps
 
 1. An artifact captured before a release that added a `liwan_` module cannot be restored onto a newer release: the read-back
-   fails and `restore-original` exits 3. The host must run the release that took the artifact. A step that upgrades the
-   restored database first does not exist (deploy/OPERATIONS.md, "Restore under the original name").
-2. Starting the rest of the stack and the shared worker on a rebuilt host has no command. `release.py run` refuses a first
-   deploy when the registry lists a tenant, and `restore-keys` refuses a host that has already served a release, so the
-   order cannot be flipped. Needs a decision for ticket 17.
-3. Starting only the tenant `db` service has no operator command. The compose project, the rendered stack and `release.env`
-   belong to `release.py`, which does not run on this host yet.
-4. The control plane restores into a new database name (`liwan_control_recovered` in the example). `release.py` and
-   `ensure-roles.sh --database` use `liwan_control`. No page says how the next release accepts another name, or how to
-   rename it.
-5. `POST /v1/registry/recover` has no command-line wrapper. It needs an authorized vendor session with step-up.
-6. Tenants whose attachments live in a per-tenant OCI bucket: capture refuses them today, so no artifact exists for them and
-   nothing in this page restores their files.
-7. No tenant readiness route is documented. Step 11 relies on health checks and the A8.5 and A9.1 requests.
-8. The contents of the state directory are lost with the host (`reservations/`, `tenant-storage/`, `credentials/` and the
+   fails and `restore-original` exits 3, and the second `rebuild` call refuses with `restored_version_refused` when a tenant
+   has a module newer than, or missing from, the checkout. The host must run the release that took the artifact. A step that
+   upgrades the restored database first does not exist (deploy/OPERATIONS.md, "Restore under the original name").
+2. Tenants whose attachments live in a per-tenant OCI bucket: capture refuses them today, so no artifact exists for them and
+   nothing in this page restores their files. The second call refuses a restored tenant with `bucket_references` other than 0.
+3. No tenant readiness route is documented. Step 11 relies on health checks and the A8.5 and A9.1 requests.
+4. The contents of the state directory are lost with the host (`reservations/`, `tenant-storage/`, `credentials/` and the
    rest). It is not proven that no running tenant needs them.
-9. Restore time for many tenants is unmeasured. About forty tenants one after another against the 4 hour RTO is unproven,
-   and `restore-original` runs one tenant at a time.
-10. `restore-keys`, `restore-original` and the registry recovery are tested offline only. This page has never been run.
+5. Restore time for many tenants is unmeasured. About forty tenants one after another against the 4 hour RTO is unproven,
+   `restore-original` runs one tenant at a time, and the README states that the time `release.py rebuild` needs for `-u` and
+   the probes on about 40 tenants is not measured either.
+6. `restore-keys`, `restore-original` and the registry recovery are tested offline only, and `release.py rebuild` itself has
+   not been drilled on a host (its steps are covered by fake-command tests, `deploy/release/test_rebuild.py`). This page has
+   never been run.
