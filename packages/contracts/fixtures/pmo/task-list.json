@@ -45,62 +45,22 @@
       ],
       "assignees": [
         {
-          "id": 4,
-          "name": "Sara"
+          "id": 6,
+          "name": "Mona"
         }
       ],
       "attachment_count": 0,
       "can_approve": false,
       "can_write": true,
-      "date_deadline": "2026-01-01T00:00:00Z",
-      "days_remaining": 1162,
+      "date_deadline": null,
+      "days_remaining": null,
       "description_excerpt": "",
       "id": 5,
       "is_closed": false,
       "is_overdue": false,
-      "name": "Sooner",
-      "personal_stage": {
-        "id": 3,
-        "name": "Inbox"
-      },
+      "name": "Someone else",
+      "personal_stage": null,
       "priority": "0",
-      "project": {
-        "id": 2,
-        "name": "Erada Portal"
-      },
-      "stage": null,
-      "state": "in_progress",
-      "subtask_count": 0,
-      "subtask_done_count": 0,
-      "tags": []
-    },
-    {
-      "allowed_transitions": [
-        "waiting",
-        "done",
-        "cancelled"
-      ],
-      "assignees": [
-        {
-          "id": 4,
-          "name": "Sara"
-        }
-      ],
-      "attachment_count": 0,
-      "can_approve": false,
-      "can_write": true,
-      "date_deadline": "2026-01-01T00:00:00Z",
-      "days_remaining": 1313,
-      "description_excerpt": "",
-      "id": 6,
-      "is_closed": false,
-      "is_overdue": false,
-      "name": "Later",
-      "personal_stage": {
-        "id": 3,
-        "name": "Inbox"
-      },
-      "priority": "1",
       "project": {
         "id": 2,
         "name": "Erada Portal"
@@ -132,12 +92,12 @@
       "id": 7,
       "is_closed": false,
       "is_overdue": false,
-      "name": "Undated",
+      "name": "Page task 0",
       "personal_stage": {
         "id": 3,
         "name": "Inbox"
       },
-      "priority": "1",
+      "priority": "0",
       "project": {
         "id": 2,
         "name": "Erada Portal"
@@ -169,7 +129,377 @@
       "id": 8,
       "is_closed": false,
       "is_overdue": false,
-      "name": "Undated too",
+      "name": "Page task 1",
+      "personal_stage": {
+        "id": 3,
+        "name": "Inbox"
+      },
+      "priority": "0",
+      "project": {
+        "id": 2,
+        "name": "Erada Portal"
+      },
+      "stage": null,
+      "state": "in_progress",
+      "subtask_count": 0,
+      "subtask_done_count": 0,
+      "tags": []
+    },
+    {
+      "allowed_transitions": [
+        "waiting",
+        "done",
+        "cancelled"
+      ],
+      "assignees": [
+        {
+          "id": 4,
+          "name": "Sara"
+        }
+      ],
+      "attachment_count": 0,
+      "can_approve": false,
+      "can_write": true,
+      "date_deadline": null,
+      "days_remaining": null,
+      "description_excerpt": "",
+      "id": 9,
+      "is_closed": false,
+      "is_overdue": false,
+      "name": "Page task 0",
+      "personal_stage": {
+        "id": 3,
+        "name": "Inbox"
+      },
+      "priority": "0",
+      "project": {
+        "id": 2,
+        "name": "Erada Portal"
+      },
+      "stage": null,
+      "state": "in_progress",
+      "subtask_count": 0,
+      "subtask_done_count": 0,
+      "tags": []
+    },
+    {
+      "allowed_transitions": [
+        "waiting",
+        "done",
+        "cancelled"
+      ],
+      "assignees": [
+        {
+          "id": 4,
+          "name": "Sara"
+        }
+      ],
+      "attachment_count": 0,
+      "can_approve": false,
+      "can_write": true,
+      "date_deadline": null,
+      "days_remaining": null,
+      "description_excerpt": "",
+      "id": 10,
+      "is_closed": false,
+      "is_overdue": false,
+      "name": "Page task 1",
+      "personal_stage": {
+        "id": 3,
+        "name": "Inbox"
+      },
+      "priority": "0",
+      "project": {
+        "id": 2,
+        "name": "Erada Portal"
+      },
+      "stage": null,
+      "state": "in_progress",
+      "subtask_count": 0,
+      "subtask_done_count": 0,
+      "tags": []
+    },
+    {
+      "allowed_transitions": [
+        "waiting",
+        "done",
+        "cancelled"
+      ],
+      "assignees": [
+        {
+          "id": 4,
+          "name": "Sara"
+        }
+      ],
+      "attachment_count": 0,
+      "can_approve": false,
+      "can_write": true,
+      "date_deadline": null,
+      "days_remaining": null,
+      "description_excerpt": "",
+      "id": 11,
+      "is_closed": false,
+      "is_overdue": false,
+      "name": "Page task 2",
+      "personal_stage": {
+        "id": 3,
+        "name": "Inbox"
+      },
+      "priority": "0",
+      "project": {
+        "id": 2,
+        "name": "Erada Portal"
+      },
+      "stage": null,
+      "state": "in_progress",
+      "subtask_count": 0,
+      "subtask_done_count": 0,
+      "tags": []
+    },
+    {
+      "allowed_transitions": [
+        "waiting",
+        "done",
+        "cancelled"
+      ],
+      "assignees": [
+        {
+          "id": 4,
+          "name": "Sara"
+        }
+      ],
+      "attachment_count": 0,
+      "can_approve": false,
+      "can_write": true,
+      "date_deadline": null,
+      "days_remaining": null,
+      "description_excerpt": "",
+      "id": 12,
+      "is_closed": false,
+      "is_overdue": false,
+      "name": "Page task 3",
+      "personal_stage": {
+        "id": 3,
+        "name": "Inbox"
+      },
+      "priority": "0",
+      "project": {
+        "id": 2,
+        "name": "Erada Portal"
+      },
+      "stage": null,
+      "state": "in_progress",
+      "subtask_count": 0,
+      "subtask_done_count": 0,
+      "tags": []
+    },
+    {
+      "allowed_transitions": [
+        "waiting",
+        "done",
+        "cancelled"
+      ],
+      "assignees": [
+        {
+          "id": 4,
+          "name": "Sara"
+        }
+      ],
+      "attachment_count": 0,
+      "can_approve": false,
+      "can_write": true,
+      "date_deadline": null,
+      "days_remaining": null,
+      "description_excerpt": "",
+      "id": 13,
+      "is_closed": false,
+      "is_overdue": false,
+      "name": "Page task 4",
+      "personal_stage": {
+        "id": 3,
+        "name": "Inbox"
+      },
+      "priority": "0",
+      "project": {
+        "id": 2,
+        "name": "Erada Portal"
+      },
+      "stage": null,
+      "state": "in_progress",
+      "subtask_count": 0,
+      "subtask_done_count": 0,
+      "tags": []
+    },
+    {
+      "allowed_transitions": [
+        "waiting",
+        "done",
+        "cancelled"
+      ],
+      "assignees": [
+        {
+          "id": 4,
+          "name": "Sara"
+        }
+      ],
+      "attachment_count": 0,
+      "can_approve": false,
+      "can_write": true,
+      "date_deadline": null,
+      "days_remaining": null,
+      "description_excerpt": "",
+      "id": 14,
+      "is_closed": false,
+      "is_overdue": false,
+      "name": "Page task 5",
+      "personal_stage": {
+        "id": 3,
+        "name": "Inbox"
+      },
+      "priority": "0",
+      "project": {
+        "id": 2,
+        "name": "Erada Portal"
+      },
+      "stage": null,
+      "state": "in_progress",
+      "subtask_count": 0,
+      "subtask_done_count": 0,
+      "tags": []
+    },
+    {
+      "allowed_transitions": [
+        "waiting",
+        "done",
+        "cancelled"
+      ],
+      "assignees": [
+        {
+          "id": 4,
+          "name": "Sara"
+        }
+      ],
+      "attachment_count": 0,
+      "can_approve": false,
+      "can_write": true,
+      "date_deadline": null,
+      "days_remaining": null,
+      "description_excerpt": "",
+      "id": 15,
+      "is_closed": false,
+      "is_overdue": false,
+      "name": "Page task 6",
+      "personal_stage": {
+        "id": 3,
+        "name": "Inbox"
+      },
+      "priority": "0",
+      "project": {
+        "id": 2,
+        "name": "Erada Portal"
+      },
+      "stage": null,
+      "state": "in_progress",
+      "subtask_count": 0,
+      "subtask_done_count": 0,
+      "tags": []
+    },
+    {
+      "allowed_transitions": [
+        "waiting",
+        "done",
+        "cancelled"
+      ],
+      "assignees": [
+        {
+          "id": 4,
+          "name": "Sara"
+        }
+      ],
+      "attachment_count": 0,
+      "can_approve": false,
+      "can_write": true,
+      "date_deadline": null,
+      "days_remaining": null,
+      "description_excerpt": "",
+      "id": 16,
+      "is_closed": false,
+      "is_overdue": false,
+      "name": "Page task 7",
+      "personal_stage": {
+        "id": 3,
+        "name": "Inbox"
+      },
+      "priority": "0",
+      "project": {
+        "id": 2,
+        "name": "Erada Portal"
+      },
+      "stage": null,
+      "state": "in_progress",
+      "subtask_count": 0,
+      "subtask_done_count": 0,
+      "tags": []
+    },
+    {
+      "allowed_transitions": [
+        "waiting",
+        "done",
+        "cancelled"
+      ],
+      "assignees": [
+        {
+          "id": 4,
+          "name": "Sara"
+        }
+      ],
+      "attachment_count": 0,
+      "can_approve": false,
+      "can_write": true,
+      "date_deadline": null,
+      "days_remaining": null,
+      "description_excerpt": "",
+      "id": 17,
+      "is_closed": false,
+      "is_overdue": false,
+      "name": "Page task 8",
+      "personal_stage": {
+        "id": 3,
+        "name": "Inbox"
+      },
+      "priority": "0",
+      "project": {
+        "id": 2,
+        "name": "Erada Portal"
+      },
+      "stage": null,
+      "state": "in_progress",
+      "subtask_count": 0,
+      "subtask_done_count": 0,
+      "tags": []
+    },
+    {
+      "allowed_transitions": [
+        "waiting",
+        "done",
+        "cancelled"
+      ],
+      "assignees": [
+        {
+          "id": 4,
+          "name": "Sara"
+        }
+      ],
+      "attachment_count": 0,
+      "can_approve": false,
+      "can_write": true,
+      "date_deadline": null,
+      "days_remaining": null,
+      "description_excerpt": "",
+      "id": 18,
+      "is_closed": false,
+      "is_overdue": false,
+      "name": "Page task 9",
       "personal_stage": {
         "id": 3,
         "name": "Inbox"
@@ -186,5 +516,5 @@
       "tags": []
     }
   ],
-  "total": 5
+  "total": 14
 }

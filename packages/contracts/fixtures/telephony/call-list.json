@@ -4,24 +4,65 @@
       "abandoned": false,
       "answeredAt": "2026-01-01T00:00:00Z",
       "companyId": 1,
-      "direction": "out",
-      "durationSeconds": 60,
+      "direction": "in",
+      "durationSeconds": 120,
       "endedAt": "2026-01-01T00:00:00Z",
-      "extension": null,
+      "extension": {
+        "id": 4,
+        "name": "1001"
+      },
       "id": 1,
       "line": null,
-      "linkedid": "1764050000.3",
-      "partner": null,
-      "queue": null,
-      "recordingState": "none",
-      "remoteNumber": "+966500000001",
-      "startedAt": "2026-01-01T00:00:00Z",
-      "state": "missed",
-      "user": {
+      "linkedid": "wait-evidence-omitted",
+      "partner": {
         "id": 2,
-        "name": "Phone User"
+        "name": "Alia Customer"
+      },
+      "queue": {
+        "id": 5,
+        "name": "Observed waits"
+      },
+      "recordingState": "none",
+      "remoteNumber": "+966500000000",
+      "startedAt": "2026-01-01T00:00:00Z",
+      "state": "ended",
+      "user": {
+        "id": 3,
+        "name": "Telephony Manager"
       },
       "waitSeconds": null
+    },
+    {
+      "abandoned": false,
+      "answeredAt": "2026-01-01T00:00:00Z",
+      "companyId": 1,
+      "direction": "in",
+      "durationSeconds": 120,
+      "endedAt": "2026-01-01T00:00:00Z",
+      "extension": {
+        "id": 4,
+        "name": "1001"
+      },
+      "id": 6,
+      "line": null,
+      "linkedid": "wait-evidence-thirty",
+      "partner": {
+        "id": 2,
+        "name": "Alia Customer"
+      },
+      "queue": {
+        "id": 5,
+        "name": "Observed waits"
+      },
+      "recordingState": "none",
+      "remoteNumber": "+966500000000",
+      "startedAt": "2026-01-01T00:00:00Z",
+      "state": "ended",
+      "user": {
+        "id": 3,
+        "name": "Telephony Manager"
+      },
+      "waitSeconds": 30
     },
     {
       "abandoned": false,
@@ -31,14 +72,14 @@
       "durationSeconds": 125,
       "endedAt": "2026-01-01T00:00:00Z",
       "extension": {
-        "id": 6,
+        "id": 4,
         "name": "1001"
       },
-      "id": 3,
+      "id": 7,
       "line": null,
       "linkedid": "1764049999.1",
       "partner": {
-        "id": 4,
+        "id": 2,
         "name": "Alia Customer"
       },
       "queue": null,
@@ -47,11 +88,11 @@
       "startedAt": "2026-01-01T00:00:00Z",
       "state": "answered",
       "user": {
-        "id": 5,
+        "id": 3,
         "name": "Telephony Manager"
       },
       "waitSeconds": null
     }
   ],
-  "total": 2
+  "total": 3
 }

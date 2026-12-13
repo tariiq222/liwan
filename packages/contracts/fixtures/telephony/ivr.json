@@ -1,14 +1,218 @@
 {
-  "revision": 0,
-  "draft": {
-    "menus": [],
-    "bindings": [],
-    "closedPromptId": null
-  },
   "active": {
-    "menus": [],
-    "bindings": [],
-    "closedPromptId": null
+    "bindings": [
+      {
+        "lineId": 26,
+        "menuKey": "main",
+        "number": "+966500000001"
+      }
+    ],
+    "closedPromptId": 39,
+    "menus": [
+      {
+        "attempts": 2,
+        "fallback": {
+          "type": "hangup"
+        },
+        "key": "main",
+        "name": "Main",
+        "options": [
+          {
+            "destination": {
+              "menuKey": "level1",
+              "type": "menu"
+            },
+            "digit": "1"
+          }
+        ],
+        "promptId": 39,
+        "timeoutSeconds": 5
+      },
+      {
+        "attempts": 2,
+        "fallback": {
+          "type": "hangup"
+        },
+        "key": "level1",
+        "name": "Main",
+        "options": [
+          {
+            "destination": {
+              "menuKey": "level2",
+              "type": "menu"
+            },
+            "digit": "1"
+          }
+        ],
+        "promptId": 39,
+        "timeoutSeconds": 5
+      },
+      {
+        "attempts": 2,
+        "fallback": {
+          "type": "hangup"
+        },
+        "key": "level2",
+        "name": "Main",
+        "options": [
+          {
+            "destination": {
+              "menuKey": "level3",
+              "type": "menu"
+            },
+            "digit": "1"
+          }
+        ],
+        "promptId": 39,
+        "timeoutSeconds": 5
+      },
+      {
+        "attempts": 2,
+        "fallback": {
+          "type": "hangup"
+        },
+        "key": "level3",
+        "name": "Main",
+        "options": [
+          {
+            "destination": {
+              "menuKey": "level4",
+              "type": "menu"
+            },
+            "digit": "1"
+          }
+        ],
+        "promptId": 39,
+        "timeoutSeconds": 5
+      },
+      {
+        "attempts": 2,
+        "fallback": {
+          "type": "hangup"
+        },
+        "key": "level4",
+        "name": "Main",
+        "options": [
+          {
+            "destination": {
+              "extensionId": 43,
+              "type": "extension"
+            },
+            "digit": "1"
+          }
+        ],
+        "promptId": 40,
+        "timeoutSeconds": 5
+      }
+    ]
   },
-  "pending": false
+  "draft": {
+    "bindings": [
+      {
+        "lineId": 26,
+        "menuKey": "main",
+        "number": "+966500000001"
+      }
+    ],
+    "closedPromptId": 39,
+    "menus": [
+      {
+        "attempts": 2,
+        "fallback": {
+          "type": "hangup"
+        },
+        "key": "main",
+        "name": "Main",
+        "options": [
+          {
+            "destination": {
+              "menuKey": "level1",
+              "type": "menu"
+            },
+            "digit": "1"
+          }
+        ],
+        "promptId": 39,
+        "timeoutSeconds": 5
+      },
+      {
+        "attempts": 2,
+        "fallback": {
+          "type": "hangup"
+        },
+        "key": "level1",
+        "name": "Main",
+        "options": [
+          {
+            "destination": {
+              "menuKey": "level2",
+              "type": "menu"
+            },
+            "digit": "1"
+          }
+        ],
+        "promptId": 39,
+        "timeoutSeconds": 5
+      },
+      {
+        "attempts": 2,
+        "fallback": {
+          "type": "hangup"
+        },
+        "key": "level2",
+        "name": "Main",
+        "options": [
+          {
+            "destination": {
+              "menuKey": "level3",
+              "type": "menu"
+            },
+            "digit": "1"
+          }
+        ],
+        "promptId": 39,
+        "timeoutSeconds": 5
+      },
+      {
+        "attempts": 2,
+        "fallback": {
+          "type": "hangup"
+        },
+        "key": "level3",
+        "name": "Main",
+        "options": [
+          {
+            "destination": {
+              "menuKey": "level4",
+              "type": "menu"
+            },
+            "digit": "1"
+          }
+        ],
+        "promptId": 39,
+        "timeoutSeconds": 5
+      },
+      {
+        "attempts": 2,
+        "fallback": {
+          "type": "hangup"
+        },
+        "key": "level4",
+        "name": "Main",
+        "options": [
+          {
+            "destination": {
+              "extensionId": 43,
+              "type": "extension"
+            },
+            "digit": "1"
+          }
+        ],
+        "promptId": 40,
+        "timeoutSeconds": 5
+      }
+    ]
+  },
+  "pending": false,
+  "revision": 2
 }
