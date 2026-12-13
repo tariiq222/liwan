@@ -7,9 +7,9 @@ import { salesFormField, salesRefusalKey, salesRefusalParams, type SalesOrderFie
 import { emptySalesDraft, hasSalesDraftErrors, salesCreateBody, salesDraftFromOrder, salesDraftSnapshot, salesPatchBody, salesPaymentWithDefaultPercent, validateSalesDraft, type SalesDraftErrors, type SalesOrderDraft, type SalesPaymentDraft } from '@/composables/sales/salesOrderDraft'
 import { useCreateSalesOrder, useUpdateSalesOrder } from '@/composables/sales/useSalesOrders'
 import { useSalesSettings } from '@/composables/sales/useSalesSettings'
-import SalesLinesEditor from './SalesLinesEditor.vue'
 import SalesPaymentChoice from './SalesPaymentChoice.vue'
 import SalesTemplatePicker from './SalesTemplatePicker.vue'
+import { useSalesLinesEditor } from '@/composables/sales/useSalesLinesEditor'
 
 // The create form of the route-backed panel and the edit page of a quotation: the customer, the salesperson (for a
 // holder of the assign right), the validity date, the terms, how it asks to be paid (while the tenant can take payments)
@@ -61,6 +61,9 @@ const refusalMessage = computed(() => {
 const refusedLine = computed(() => refusedField.value?.kind === 'line' && refusedField.value.index < draft.value.lines.length
   ? { index: refusedField.value.index, field: refusedField.value.field, message: refusalMessage.value }
   : null)
+const draftLines = computed({ get: () => draft.value.lines, set: lines => { draft.value.lines = lines } })
+const lineErrors = computed(() => errors.value.lines)
+const { editorProps: linesProps, pick: pickLineProduct } = useSalesLinesEditor(draftLines, lineErrors, refusedLine)
 const headerError = (field: SalesOrderField) => refusedField.value?.kind === 'order' && refusedField.value.field === field ? refusalMessage.value : undefined
 const alertVisible = computed(() => !!formError.value && !refusedLine.value && !(refusedField.value?.kind === 'order' && (refusedField.value.field !== 'salesperson_id' || canAssign.value)))
 
@@ -142,7 +145,7 @@ async function submit() {
         <SalesTemplatePicker v-if="!props.order" v-model="draft.templateId" :disabled="off" :error="headerError('template_id')" />
         <template v-if="!draft.templateId">
           <UAlert v-if="errors.noLines" role="alert" color="error" variant="subtle" :title="t('sales.lines.errors.none')" />
-          <SalesLinesEditor v-model="draft.lines" :errors="errors.lines" :refused="refusedLine" :disabled="off" />
+          <SharedLinesEditor v-model="draft.lines" v-bind="linesProps" :disabled="off" @pick="pickLineProduct" />
         </template>
       </SharedFormSection>
       <SharedFormActions>
