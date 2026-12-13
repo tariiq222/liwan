@@ -10,12 +10,13 @@ const initial: TelephonyMyRouting = {
   extensions: [{ id: 11, number: '1002', userName: 'نورة العتيبي' }, { id: 12, number: '1003', userName: 'محمد الغامدي' }],
   queues: [{ id: 8, number: '6000', name: 'خدمة العملاء' }, { id: 9, number: '6001', name: 'المبيعات' }],
 }
-function scenario(options: { values?: Partial<TelephonyMyRouting>; status?: number; saveFailed?: boolean } = {}) {
+function scenario(options: { values?: Partial<TelephonyMyRouting>; status?: number; unassigned?: boolean; saveFailed?: boolean } = {}) {
   let saved = { ...initial, ...options.values }
   let pendingReads = 0
   return { msw: { handlers: { routing: [
     http.get('/api/v1/telephony/my-routing', () => {
-      if (options.status) return HttpResponse.json({ code: options.status === 404 ? 'not_found' : options.status === 403 ? 'forbidden' : 'server_error', message: 'تعذّر تحميل تفضيلات المكالمات' }, { status: options.status })
+      if (options.unassigned) return HttpResponse.json(null)
+      if (options.status) return HttpResponse.json({ code: options.status === 403 ? 'forbidden' : 'server_error', message: 'تعذّر تحميل تفضيلات المكالمات' }, { status: options.status })
       if (pendingReads > 0 && --pendingReads === 0) saved = { ...saved, pending: false }
       return HttpResponse.json(saved)
     }),
@@ -39,7 +40,7 @@ export const Default: Story = { name: 'الافتراضيات · بدون تحو
 export const DoNotDisturb: Story = { name: 'عدم الإزعاج ووجهتان مختلفتان', parameters: scenario({ values: { doNotDisturb: true, dndDestination: { type: 'extension', id: 11 }, noAnswerDestination: { type: 'queue', id: 8 }, ringSeconds: 30 } }) }
 export const Pending: Story = { name: 'المزامنة قيد الانتظار', parameters: scenario({ values: { doNotDisturb: true, pending: true } }) }
 export const WithoutQueues: Story = { name: 'تحويلات فقط دون طوابير', parameters: scenario({ values: { queues: [] } }) }
-export const Unassigned: Story = { name: 'دون تحويلة نشطة', parameters: scenario({ status: 404 }) }
+export const Unassigned: Story = { name: 'دون تحويلة نشطة', parameters: scenario({ unassigned: true }) }
 export const Forbidden: Story = { name: 'دون صلاحية', parameters: scenario({ status: 403 }) }
 export const LoadFailed: Story = { name: 'تعذّر التحميل', parameters: scenario({ status: 500 }) }
 export const SaveFailed: Story = { name: 'تعذّر الحفظ مع بقاء التعديلات', parameters: scenario({ saveFailed: true }) }

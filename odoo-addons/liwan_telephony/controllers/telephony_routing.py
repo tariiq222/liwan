@@ -26,7 +26,9 @@ class TelephonyRoutingController(http.Controller):
     @requires_feature(EVENTS_FEATURE, operation='read')
     @requires_capability('telephony.use')
     def get_my_routing(self, **_):
-        return dump_my_routing(owned_extension())
+        """Null for a user without an extension in the current company."""
+        extension = _user_extension()
+        return dump_my_routing(extension) if extension else None
 
     @http.route('/api/v1/telephony/my-routing', type='json2', auth='user', methods=['PATCH'])
     @api_handler

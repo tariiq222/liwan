@@ -11,12 +11,12 @@ const { $api } = useApi()
 const hydrated = useHydrated()
 const queryClient = useQueryClient()
 const queryKey = ['telephony', 'my-routing'] as const
-const routing = useQuery<TelephonyMyRouting>({
+const routing = useQuery<TelephonyMyRouting | null>({
   queryKey,
   enabled: () => props.canEdit,
   refetchInterval: query => query.state.data?.pending ? 3_000 : false,
-  retry: (attempt, error) => !(error instanceof ApiError && [403, 404].includes(error.status)) && attempt < 1,
-  queryFn: ({ signal }) => $api<TelephonyMyRouting>('/api/v1/telephony/my-routing', { schema: TelephonyMyRoutingSchema, signal }),
+  retry: (attempt, error) => !(error instanceof ApiError && error.status === 403) && attempt < 1,
+  queryFn: ({ signal }) => $api<TelephonyMyRouting | null>('/api/v1/telephony/my-routing', { schema: TelephonyMyRoutingSchema.nullable(), signal }),
 })
 interface Draft { doNotDisturb: boolean; ringSeconds: string; dndDestination: string; noAnswerDestination: string }
 const destinationValue = (value: TelephonyMyRoutingWrite['dndDestination']) => value ? `${value.type}:${value.id}` : 'none'
@@ -76,7 +76,7 @@ const ringError = computed(() => {
   const seconds = Number(draft.value.ringSeconds)
   return invalid.value && (!Number.isInteger(seconds) || seconds < 5 || seconds > 60) ? t('telephony.routing.invalid') : undefined
 })
-const unassigned = computed(() => routing.error.value instanceof ApiError && routing.error.value.status === 404)
+const unassigned = computed(() => routing.data.value === null)
 const forbidden = computed(() => !props.canEdit || (routing.error.value instanceof ApiError && routing.error.value.status === 403))
 const locked = computed(() => !hydrated.value || !props.canEdit || denied.value || !routing.data.value || state.value.saving || state.value.reloading || state.value.conflict)
 async function saveRouting() { if (!locked.value) await save() }

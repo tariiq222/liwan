@@ -24,14 +24,14 @@ const field = (root: Node, id: string) => all(root).find(el => el.props['data-te
 const stored = () => ({ extension: { id: 10, number: '1001', userName: 'أحمد' }, doNotDisturb: false, ringSeconds: 20, dndDestination: null, noAnswerDestination: null, pending: false, extensions: [{ id: 11, number: '1002', userName: 'نورة' }], queues: [{ id: 8, number: '6000', name: 'الدعم' }] })
 const settle = async () => { for (let i = 0; i < 3; i++) { await new Promise(resolve => setTimeout(resolve)); await Vue.nextTick() } }
 
-async function mount(options: { hydrated?: boolean; canEdit?: boolean; loadError?: Error; pending?: boolean } = {}) {
+async function mount(options: { hydrated?: boolean; canEdit?: boolean; unassigned?: boolean; pending?: boolean } = {}) {
   const source = Vue.ref<ReturnType<typeof stored>>()
   const error = Vue.ref<unknown>(null)
   const loading = Vue.ref(true)
   const hydrated = Vue.ref(options.hydrated ?? true)
   const $api = vi.fn(async (_path: string, request: { method?: string; body?: object }) => {
     if (request.method === 'PATCH') return { ...stored(), ...request.body, pending: true }
-    if (options.loadError) throw options.loadError
+    if (options.unassigned) return null
     return { ...stored(), pending: options.pending ?? false }
   })
   const globals = { ref: Vue.ref, computed: Vue.computed, useApi: () => ({ $api }), useHydrated: () => hydrated, useI18n: () => ({ t: (key: string) => key }) }
@@ -122,7 +122,7 @@ describe('personal call routing', () => {
     screen.hydrated.value = true; await Vue.nextTick()
     expect(field(screen.root, 'routing-dnd').props.disabled).toBe(false)
     screen.app.unmount()
-    const missing = await mount({ loadError: new ApiError(404, 'not_found', 'No extension') })
+    const missing = await mount({ unassigned: true })
     expect(field(missing.root, 'routing-unassigned')).toBeTruthy()
     expect(field(missing.root, 'routing-dnd')).toBeUndefined()
     missing.app.unmount()

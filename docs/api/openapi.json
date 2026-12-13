@@ -181428,7 +181428,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "get_my_routing",
+        "summary": "Null for a user without an extension in the current company.",
         "tags": [
           "liwan_telephony"
         ],

@@ -51,7 +51,9 @@ class TestTelephonyRouting(LiwanTelephonyCase):
 
     def test_ownership_capability_feature_and_company(self):
         self.sign_in(self.phone_user, PHONE_USER_PASSWORD)
-        assert_refused(self, self.api('GET', PATH), 404, 'not_found')
+        unassigned = self.api('GET', PATH)
+        self.assertEqual(unassigned.status_code, 200, unassigned.text)
+        self.assertIsNone(unassigned.json())
         assert_refused(self, self.api('PATCH', PATH, json=DEFAULT), 404, 'not_found')
         self.spare_extension.user_id = self.phone_user
         response = self.api('PATCH', PATH, json={**DEFAULT, 'doNotDisturb': True})
@@ -239,7 +241,7 @@ class TestTelephonyRouting(LiwanTelephonyCase):
             self.assertTrue(self.extension.routing_dnd)
             self.assertEqual(self.extension.routing_revision, original)
             self.sign_in(self.phone_user, PHONE_USER_PASSWORD)
-            assert_refused(self, self.api('GET', PATH), 404, 'not_found')
+            self.assertIsNone(self.api('GET', PATH).json())
         self.set_agent(url='')
         with self.assertRaises(ApiError) as refused:
             self.extension.write({'user_id': self.phone_user.id})
