@@ -15,13 +15,17 @@ from odoo import Command, fields, http
 from odoo.http import request
 
 from .common import require_capability
-from .write_support import attempt, is_period_locked, period_locked
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
     requires_feature,
 )
 from odoo.addons.liwan_finance.models.closing_service import CLOSING_REF
+from odoo.addons.liwan_finance.models.posting_gate import (
+    attempt,
+    is_period_locked,
+    period_locked,
+)
 from odoo.addons.liwan_finance.serializers.closing import (
     dump_closing_preview,
     dump_fiscal_year,
@@ -232,9 +236,9 @@ class FinanceClosingController(http.Controller):
         for code, message, details in _blockers(company, plan):
             raise ApiError(422, code, message, details=details or None)
         if plan['lines']:
-            if is_period_locked(plan['date_to'], plan['journal']):
+            if is_period_locked(plan['date_to'], plan['journal'], company=company):
                 raise period_locked()
-            plan['closing_entry'] = attempt(lambda: _post_closing_entry(plan), day=plan['date_to'], journal=plan['journal'])
+            plan['closing_entry'] = attempt(lambda: _post_closing_entry(plan), day=plan['date_to'], journal=plan['journal'], company=company)
         # The lock date is written by the setup elevation, so finance.setup.manage was checked above. Only ever later than the current lock (the plan is not closed): the tighten-only rule of the setup route.
         attempt(
             lambda: request.env['liwan.finance.setup']._liwan_write_company(company, {'fiscalyear_lock_date': plan['date_to']}),

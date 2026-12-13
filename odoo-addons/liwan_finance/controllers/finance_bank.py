@@ -9,7 +9,7 @@ from odoo.http import request
 from .common import filter_domain, list_page, require_capability
 from .finance_partners import company_partners_domain
 from .idempotency import idempotent
-from .write_support import attempt, company_records, require_open_period
+from .write_support import company_records
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
@@ -18,6 +18,7 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
+from odoo.addons.liwan_finance.models.posting_gate import attempt, require_open_period
 from odoo.addons.liwan_finance.serializers.bank import (
     dump_bank_line,
     dump_bank_statement_detail,

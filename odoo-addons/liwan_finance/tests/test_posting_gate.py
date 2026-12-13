@@ -1,0 +1,319 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+from contextlib import contextmanager
+from unittest.mock import patch
+
+from odoo import Command
+from odoo.exceptions import UserError
+from odoo.tests import tagged
+
+from .oca_common import LiwanFinanceOcaCase
+from .write_common import INVOICES
+from odoo.addons.liwan_finance.controllers import finance_bank
+from odoo.addons.liwan_finance.models.posting_gate import PostingKind, PostingRefused
+
+LOCKED_DAY = '2026-10-10'
+OPEN_DAY = '2026-11-02'
+LOCK = '2026-10-31'
+IMPORT = '/api/v1/finance/bank-statements/import'
+CSV = 'Date,Description,Amount\n{rows}\n'
+MAPPING = {'date': 'Date', 'payment_ref': 'Description', 'amount': 'Amount'}
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestPostingGate(LiwanFinanceOcaCase):
+    """Odoo posts into a closed period by moving the date; ``account.move._post`` refuses it for every origin a user
+    can act through and keeps Odoo's behaviour for the entries Odoo itself posts for them."""
+
+    def lock(self):
+        self.company.fiscalyear_lock_date = LOCK
+
+    def force_lock(self, day):
+        """Lock ``day`` without the check that refuses a lock above unreconciled statement lines."""
+        self.env.cr.execute('UPDATE res_company SET fiscalyear_lock_date = %s WHERE id = %s', (day, self.company.id))
+        self.env['res.company'].invalidate_model()
+
+    def draft_entry(self, day=LOCKED_DAY, **values):
+        return self.env['account.move'].with_company(self.company).create({
+            'move_type': 'entry', 'date': day, 'journal_id': self._journal(self.company, 'general').id,
+            'line_ids': [
+                Command.create({'account_id': self.account('101001').id, 'debit': 10, 'credit': 0, 'name': 'gate'}),
+                Command.create({'account_id': self.account('500001').id, 'debit': 0, 'credit': 10, 'name': 'gate'}),
+            ],
+            **values,
+        })
+
+    def draft_invoice(self, move_type='out_invoice', day=LOCKED_DAY):
+        return self.env['account.move'].with_company(self.company).create({
+            'move_type': move_type, 'partner_id': self.partner.id, 'invoice_date': day,
+            'invoice_line_ids': [Command.create({
+                'name': 'Service', 'quantity': 1, 'price_unit': 100, 'tax_ids': [Command.set(self.sale_vat.ids)],
+            })],
+        })
+
+    def draft_payment(self, day=LOCKED_DAY):
+        return self.env['account.payment'].with_company(self.company).create({
+            'payment_type': 'inbound', 'partner_type': 'customer', 'partner_id': self.partner.id,
+            'amount': 10, 'date': day, 'journal_id': self.bank.id,
+        })
+
+    def assertGateRefuses(self, post):  # noqa: N802
+        with self.assertRaises(PostingRefused) as refusal:
+            post()
+        self.assertEqual((refusal.exception.code, refusal.exception.field), ('period_locked', 'date'))
+        self.assertIsInstance(refusal.exception, UserError)
+
+    @contextmanager
+    def kinds_seen(self):
+        """The kinds the gate resolves while the block runs."""
+        seen = []
+        model = type(self.env['account.move'])
+        original = model._liwan_posting_kind
+
+        def spy(record):
+            kind = original(record)
+            seen.append(kind.name)
+            return kind
+
+        with patch.object(model, '_liwan_posting_kind', spy):
+            yield seen
+
+    # --- origins a user acts through: refused ---------------------------------------------------------------
+
+    def test_an_invoice_is_refused_in_a_locked_period(self):
+        invoice = self.draft_invoice()
+        self.lock()
+        self.assertGateRefuses(invoice.action_post)
+        self.assertEqual(invoice.state, 'draft')
+        self.company.fiscalyear_lock_date = False
+        invoice.action_post()
+        self.assertEqual(invoice.state, 'posted')
+
+    def test_a_credit_note_is_refused_in_a_locked_period(self):
+        note = self.draft_invoice('out_refund')
+        self.assertEqual(note._liwan_posting_kind().name, 'customer_credit_note')
+        self.lock()
+        self.assertGateRefuses(note.action_post)
+
+    def test_an_entry_is_refused_in_a_locked_period(self):
+        entry = self.draft_entry()
+        self.assertEqual(entry._liwan_posting_kind().name, 'entry')
+        self.lock()
+        self.assertGateRefuses(entry.action_post)
+        self.assertEqual(entry.state, 'draft')
+
+    def test_a_payment_is_refused_in_a_locked_period(self):
+        payment = self.draft_payment()
+        self.lock()
+        self.assertGateRefuses(payment.action_post)
+        self.assertEqual(payment.state, 'draft')
+
+    def test_a_payment_without_an_outstanding_account_is_refused_in_a_locked_period(self):
+        payment = self.draft_payment()
+        payment.outstanding_account_id = False
+        self.lock()
+        self.assertGateRefuses(payment.action_post)
+        self.assertEqual(payment.state, 'draft')
+        self.company.fiscalyear_lock_date = False
+        payment.action_post()
+        self.assertFalse(payment.move_id)
+
+    def test_the_payment_register_wizard_is_refused_in_a_locked_period(self):
+        self.lock()
+        wizard = self.env['account.payment.register'].with_context(
+            active_model='account.move', active_ids=self.invoice.ids,
+        ).create({'payment_date': LOCKED_DAY, 'journal_id': self.bank.id, 'amount': 100})
+        self.assertGateRefuses(wizard.action_create_payments)
+
+    def test_a_year_end_closing_entry_is_refused_in_a_locked_period(self):
+        closing = self.draft_entry(liwan_closing_year=2024)
+        self.assertEqual(closing._liwan_posting_kind().name, 'closing')
+        self.lock()
+        self.assertGateRefuses(closing.action_post)
+
+    def test_the_auto_post_cron_leaves_a_refused_move_a_draft_and_stops_trying(self):
+        """The cron catches a UserError per move, writes the reason on it and sets ``auto_post`` to ``no``."""
+        entry = self.draft_entry(auto_post='at_date')
+        self.lock()
+        # A test cursor refuses the commit and rollback of the cron; the refusal happens before any write.
+        with patch.object(type(self.env['ir.cron']), '_commit_progress'), patch.object(self.env.cr, 'rollback'):
+            self.env['account.move']._autopost_draft_entries()
+        self.assertEqual((entry.state, entry.auto_post), ('draft', 'no'))
+        self.assertIn('locked', entry.message_ids[:1].body)
+
+    def test_a_statement_import_with_a_line_in_a_locked_period_is_refused_whole(self):
+        self.lock()
+        before = self.env['account.bank.statement.line'].search_count([])
+        rows = f'{OPEN_DAY},Open line,10\n{LOCKED_DAY},Locked line,5'
+        body = {
+            'journal_id': self.bank.id, 'content': CSV.format(rows=rows), 'mapping': MAPPING,
+            'balance_start': 0, 'balance_end_real': 15,
+        }
+        self.assertRefused(self.api('POST', IMPORT, json=body), 422, 'period_locked', 'lines[1].date')
+        # Without the route's own check the gate still refuses the whole file.
+        with patch.object(finance_bank, 'require_open_period'):
+            self.assertRefused(self.api('POST', IMPORT, json=body), 422, 'period_locked', 'date')
+        self.assertEqual(self.env['account.bank.statement.line'].search_count([]), before)
+
+    def test_a_statement_line_move_is_refused_in_a_locked_period(self):
+        statement = self.env['account.bank.statement'].with_company(self.company).create({
+            'line_ids': [Command.create({
+                'journal_id': self.bank.id, 'date': OPEN_DAY, 'payment_ref': 'Line', 'amount': 10,
+            })],
+        })
+        self.assertEqual(statement.line_ids.move_id._liwan_posting_kind().name, 'bank_statement_line')
+        self.lock()
+        self.assertGateRefuses(lambda: self.env['account.bank.statement.line'].with_company(self.company).create({
+            'journal_id': self.bank.id, 'date': LOCKED_DAY, 'payment_ref': 'Late', 'amount': 5,
+        }))
+
+    def test_depreciation_in_a_locked_period_lands_in_the_error_log(self):
+        profile = self.asset_profile(self.company)
+        asset = self.env['account.asset'].with_company(self.company).create({
+            'profile_id': profile.id, 'name': 'Table', 'purchase_value': 12000, 'date_start': '2024-01-01',
+        })
+        asset.validate()
+        self.lock()
+        moves, error_log = asset._compute_entries('2025-12-31', check_triggers=True)
+        self.assertFalse(moves)
+        self.assertIn('locked', error_log)
+
+    def test_the_disposal_of_an_asset_is_refused_in_a_locked_period(self):
+        profile = self.asset_profile(self.company)
+        asset = self.env['account.asset'].with_company(self.company).create({
+            'profile_id': profile.id, 'name': 'Table', 'purchase_value': 12000, 'date_start': '2024-01-01',
+        })
+        asset.validate()
+        move = self.draft_entry()
+        move.line_ids.with_context(allow_asset=True).write({'asset_id': asset.id})
+        self.assertEqual(move._liwan_posting_kind().name, 'asset')
+        self.lock()
+        self.assertGateRefuses(move.action_post)
+
+    def test_the_reversal_of_a_user_entry_is_refused_in_a_locked_period(self):
+        entry = self.draft_entry(OPEN_DAY)
+        entry.action_post()
+        reversal = entry._reverse_moves([{'date': LOCKED_DAY}])
+        self.assertEqual(reversal._liwan_posting_kind().name, 'entry')
+        self.lock()
+        self.assertGateRefuses(reversal.action_post)
+
+    def statement_line(self, day):
+        statement = self.env['account.bank.statement'].with_company(self.company).create({
+            'line_ids': [Command.create({
+                'journal_id': self.bank.id, 'date': day, 'payment_ref': 'Deposit', 'amount': 750,
+                'partner_id': self.partner.id,
+            })],
+        })
+        return statement.line_ids
+
+    def reconcile(self, line):
+        receivable = self.invoice.line_ids.filtered(lambda item: item.account_id.account_type == 'asset_receivable')
+        line.reconcile_data_info = line._default_reconcile_data()
+        line._add_account_move_line(receivable)
+        line.reconcile_bank_line()
+
+    def test_reconciling_a_statement_line_of_a_locked_period_is_refused(self):
+        line = self.statement_line('2026-10-26')
+        self.force_lock(LOCK)
+        with self.assertRaises(UserError):  # Odoo's own lock check on the posted entry comes before the gate
+            self.reconcile(line)
+
+    # --- entries Odoo posts for a user action: unchanged -----------------------------------------------------
+
+    def test_a_system_kind_keeps_odoos_behaviour_and_moves_the_date(self):
+        kinds = self.env['account.move']._liwan_posting_kinds()
+        for name in ('exchange_difference', 'cash_basis', 'gateway_payment'):
+            with self.subTest(kind=name):
+                entry = self.draft_entry()
+                self.assertTrue(kinds[name].system)
+                self.lock()
+                entry._liwan_as_posting_kind(name).action_post()
+                self.assertEqual(entry.state, 'posted')
+                self.assertGreater(entry.date.isoformat(), LOCK)
+                self.company.fiscalyear_lock_date = False
+
+    def test_the_rate_difference_of_a_reconciliation_is_posted_as_the_exchange_difference_kind(self):
+        usd = self.env.ref('base.USD')
+        usd.active = True
+        for day, rate in (('2026-10-01', 3.75), ('2026-10-20', 3.80)):
+            self.env['res.currency.rate'].create({
+                'currency_id': usd.id, 'name': day, 'rate': 1 / rate, 'company_id': self.company.id,
+            })
+        invoice = self.env['account.move'].with_company(self.company).create({
+            'move_type': 'out_invoice', 'partner_id': self.partner.id, 'invoice_date': '2026-10-01',
+            'currency_id': usd.id,
+            'invoice_line_ids': [Command.create({'name': 'Export', 'quantity': 1, 'price_unit': 1000, 'tax_ids': [Command.clear()]})],
+        })
+        invoice.action_post()
+        with self.kinds_seen() as seen:
+            wizard = self.env['account.payment.register'].with_context(
+                active_model='account.move', active_ids=invoice.ids,
+            ).create({'payment_date': '2026-10-20', 'journal_id': self.bank.id})
+            wizard.action_create_payments()
+        self.assertIn('exchange_difference', seen)
+        self.assertIn('payment', seen)
+
+    def test_an_entry_of_the_cash_basis_is_a_system_kind(self):
+        entry = self.draft_entry(OPEN_DAY)
+        entry.action_post()
+        receivable = self.invoice.line_ids.filtered(lambda line: line.account_id.account_type == 'asset_receivable')
+        partial = self.env['account.partial.reconcile'].create({
+            'debit_move_id': receivable.id, 'credit_move_id': entry.line_ids[1].id, 'amount': 1, 'debit_amount_currency': 1,
+            'credit_amount_currency': 1,
+        })
+        cash_basis = self.draft_entry(tax_cash_basis_rec_id=partial.id)
+        self.assertEqual(cash_basis._liwan_posting_kind().name, 'cash_basis')
+        self.lock()
+        cash_basis.action_post()
+        self.assertEqual(cash_basis.state, 'posted')
+        reversal = self.env['account.move'].create({
+            'move_type': 'entry', 'date': LOCKED_DAY, 'reversed_entry_id': cash_basis.id,
+            'journal_id': cash_basis.journal_id.id, 'line_ids': [
+                Command.create({'account_id': self.account('101001').id, 'debit': 0, 'credit': 10, 'name': 'rev'}),
+                Command.create({'account_id': self.account('500001').id, 'debit': 10, 'credit': 0, 'name': 'rev'}),
+            ],
+        })
+        self.assertEqual(reversal._liwan_posting_kind().name, 'cash_basis')
+        reversal.action_post()
+        self.assertEqual(reversal.state, 'posted')
+
+    def test_a_gateway_payment_is_a_system_kind(self):
+        provider = self.env['payment.provider'].sudo().search([], limit=1)
+        method = self.env.ref('payment.payment_method_unknown')
+        payment = self.draft_payment()
+        transaction = self.env['payment.transaction'].sudo().create({
+            'provider_id': provider.id, 'payment_method_id': method.id, 'amount': 10, 'currency_id': payment.currency_id.id,
+            'partner_id': self.partner.id, 'reference': 'GATE-1', 'operation': 'online_redirect',
+        })
+        payment.payment_transaction_id = transaction
+        self.assertEqual(payment._liwan_posting_kind().name, 'gateway_payment')
+        self.lock()
+        payment.action_post()
+        self.assertEqual(payment.move_id._liwan_posting_kind().name, 'gateway_payment')
+        self.assertEqual(payment.move_id.state, 'posted')
+
+    # --- the registry -----------------------------------------------------------------------------------------
+
+    def test_a_kind_named_by_a_string_is_refused(self):
+        entry = self.draft_entry(OPEN_DAY)
+        with self.assertRaises(PostingRefused) as refusal:
+            entry.with_context(liwan_posting_kind='cash_basis').action_post()
+        self.assertEqual(refusal.exception.code, 'invalid')
+        self.assertEqual(entry.state, 'draft')
+
+    def test_a_registered_kind_extends_the_registry_through_super(self):
+        original = type(self.env['account.move'])._liwan_posting_kinds
+
+        def kinds(record):
+            return {**original(record), 'custom': PostingKind('custom')}
+
+        with patch.object(type(self.env['account.move']), '_liwan_posting_kinds', kinds):
+            entry = self.draft_entry(OPEN_DAY)
+            self.assertEqual(entry._liwan_as_posting_kind('custom')._liwan_posting_kind().name, 'custom')
+            self.lock()
+            self.assertGateRefuses(self.draft_entry(LOCKED_DAY)._liwan_as_posting_kind('custom').action_post)
+
+    def test_an_invoice_posted_through_the_route_in_an_open_period_still_posts(self):
+        draft = self.create_invoice(self.invoice_body(invoice_date=OPEN_DAY))
+        self.lock()
+        self.assertEqual(self.api('POST', f'{INVOICES}/{draft["id"]}/post', json={}).status_code, 200)

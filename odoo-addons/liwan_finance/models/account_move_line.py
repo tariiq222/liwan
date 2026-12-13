@@ -41,6 +41,17 @@ class AccountMoveLine(models.Model):
         if refused:
             raise ValidationError(self.env._('A sales line of a company not registered for VAT has no tax.'))
 
+    def _create_exchange_difference_moves(self, exchange_diff_values_list):
+        """Stock creates and posts the rate difference entries of a reconciliation before it links them to it, so no
+        stored fact tells the gate they are system entries; they are posted as the ``exchange_difference`` kind.
+        Only a reconciliation reaches this, and the entry follows the user action that caused it, which the gate
+        already judged."""
+        kind = self.env['account.move']._liwan_posting_kinds()['exchange_difference']
+        moves = super(AccountMoveLine, self.with_context(liwan_posting_kind=kind))._create_exchange_difference_moves(
+            exchange_diff_values_list,
+        )
+        return moves.with_env(self.env)
+
     def _compute_tax_ids(self):
         """Stock taxes first, then a line of a sale document of an establishment not registered for VAT loses every
         tax it does not keep (plan D20).

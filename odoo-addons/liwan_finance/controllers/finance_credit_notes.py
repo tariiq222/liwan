@@ -10,13 +10,13 @@ from .idempotency import (
     idempotent,
     require_delivery_capability,
 )
-from .write_support import attempt, require_open_period
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
     requires_capability,
     requires_feature,
 )
+from odoo.addons.liwan_finance.models.posting_gate import attempt, require_open_period
 from odoo.addons.liwan_finance.serializers.credit_note import parse_credit_note
 from odoo.addons.liwan_finance.serializers.invoice import dump_invoice_detail
 from odoo.addons.liwan_finance.serializers.zatca import is_other_environment_invoice

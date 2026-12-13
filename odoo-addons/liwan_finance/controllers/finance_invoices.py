@@ -13,13 +13,14 @@ from .common import (
 )
 from .finance_partners import company_partners_domain
 from .idempotency import idempotent
-from .write_support import attempt, company_records, require_open_period, require_state
+from .write_support import company_records, require_state
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
     requires_capability,
     requires_feature,
 )
+from odoo.addons.liwan_finance.models.posting_gate import attempt, require_open_period
 from odoo.addons.liwan_finance.serializers.invoice import (
     WRITABLE_MOVE_TYPES,
     dump_invoice_detail,

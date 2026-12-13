@@ -11,7 +11,7 @@ capability offers is in neither list.
 from odoo import api, models
 
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
-from odoo.addons.liwan_finance.controllers.write_support import (
+from odoo.addons.liwan_finance.models.posting_gate import (
     is_period_locked,
     zatca_blocks_posting,
 )

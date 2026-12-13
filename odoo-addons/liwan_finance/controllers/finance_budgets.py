@@ -10,13 +10,14 @@ from .common import (
     require_capability,
     state_summary,
 )
-from .write_support import attempt, company_records
+from .write_support import company_records
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
     parse_positive_int,
     requires_feature,
 )
+from odoo.addons.liwan_finance.models.posting_gate import attempt
 from odoo.addons.liwan_finance.serializers.budget import (
     check_period,
     dump_budget_detail,

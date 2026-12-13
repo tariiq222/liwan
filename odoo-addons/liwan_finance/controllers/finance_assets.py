@@ -5,18 +5,17 @@ from odoo.http import request
 
 from .common import list_page, parse_choice, require_capability, state_summary
 from .finance_partners import company_partners_domain
-from .write_support import (
-    attempt,
-    company_records,
-    is_period_locked,
-    period_locked,
-    require_state,
-)
+from .write_support import company_records, require_state
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
     parse_positive_int,
     requires_feature,
+)
+from odoo.addons.liwan_finance.models.posting_gate import (
+    attempt,
+    is_period_locked,
+    period_locked,
 )
 from odoo.addons.liwan_finance.serializers.asset import (
     dump_asset_detail,
@@ -112,7 +111,7 @@ class FinanceAssetController(http.Controller):
         """A draft asset on a profile: the depreciation method comes from the profile, the board when it is validated."""
         require_capability('finance.assets.manage')
         values = _asset_values(parse_asset_create(payload))
-        asset = attempt(lambda: request.env['account.asset'].create(values), day=values['date_start'])
+        asset = attempt(lambda: request.env['account.asset'].create(values), day=values['date_start'], company=request.env.company)
         request.env['liwan.finance.audit.event']._liwan_log('asset_created', asset, fields_written=tuple(values), outcome=asset.state)
         return request.make_json_response(dump_asset_detail(asset), status=201)
 

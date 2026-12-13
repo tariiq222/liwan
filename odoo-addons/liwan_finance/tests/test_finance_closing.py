@@ -248,7 +248,7 @@ class TestFinanceClosing(ClosingCase):
     def test_a_second_closing_entry_for_the_same_year_and_company_is_refused_by_the_database(self):
         entry = self.env['account.move'].browse(self.close().json()['closing_entry']['id'])
         self.assertEqual(entry.liwan_closing_year, 2025)
-        duplicate = self._entry(self.company, '2025-12-30', self.expense, self.cash, 1)
+        duplicate = self._entry(self.company, '2025-12-30', self.expense, self.cash, 1, post=False)
         with self.assertRaises(IntegrityError), mute_logger('odoo.sql_db'), self.env.cr.savepoint():
             duplicate.liwan_closing_year = 2025
             duplicate.flush_recordset()

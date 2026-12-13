@@ -13,19 +13,18 @@ from .common import (
 )
 from .finance_partners import company_partners_domain
 from .idempotency import idempotent
-from .write_support import (
-    attempt,
-    company_records,
-    require_balanced,
-    require_open_period,
-    require_state,
-)
+from .write_support import company_records, require_state
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
     parse_positive_int,
     requires_capability,
     requires_feature,
+)
+from odoo.addons.liwan_finance.models.posting_gate import (
+    attempt,
+    require_balanced,
+    require_open_period,
 )
 from odoo.addons.liwan_finance.serializers.entry import (
     dump_entries,
@@ -164,7 +163,7 @@ class FinanceEntryController(http.Controller):
         journal = request.env['account.journal'].browse(values['journal_id'])
         require_open_period(values['date'], journal, company=request.env.company)
         written = tuple(values)  # account.move.create renames and adds keys in place
-        entry = attempt(lambda: request.env['account.move'].create(values), day=values['date'], journal=journal)
+        entry = attempt(lambda: request.env['account.move'].create(values), day=values['date'], journal=journal, company=request.env.company)
         request.env['liwan.finance.audit.event']._liwan_log(
             'entry_created', entry, fields_written=written, outcome=entry.state,
         )
