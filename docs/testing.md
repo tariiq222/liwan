@@ -492,8 +492,7 @@ parsed with their strict schema by `src/fixtures.test.ts`, which runs in `npm te
   four recordings and runs `tools/contract_fixtures.py --compare DIR [DIR ...]`, which merges them and judges the
   structure (key paths, JSON types, nullness) against the committed files. The compare fails closed: it needs exactly
   the N directories whose `shard.txt` markers name finished shards 1..N.
-- `tools/contract_fixtures.py` owns the split: `--addons --shard k/N` prints the addons of a shard, `--shards` the
-  shard count, `--mark k/N DIR` writes the marker. Sharding changes no result because the recorder keeps the largest
+- `tools/contract_fixtures.py` owns the split: `--addons --shard k/N` prints the addons of a shard, `--mark k/N DIR` writes the marker. Sharding changes no result because the recorder keeps the largest
   response per route under a total order, `fixture_rank` in `odoo-addons/liwan_api/tests/common.py` (size, then the
   serialised text), the single source that the merge reuses; the maxima of the shards merged equal the single-run
   maximum. The recording must still stay apart from other addons' tests: mixing them changes the largest response

@@ -222,6 +222,32 @@ class ContractFixturesJobTest(unittest.TestCase):
         self.assertIn('."contract-fixtures-record".result == "success" and ."contract-fixtures".result == "success"', self.aggregate())
 
 
+class ChainedJobsTest(unittest.TestCase):
+    """Jobs chained behind another stage keep running after a skipped upstream stage; none may use always()."""
+    workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+    CHAIN = {'vendor-admin': ['scope', 'ai-service'], 'control-plane': ['scope', 'vendor-admin'],
+             'restore-drill': ['scope', 'upgrade'], 'image': ['scope', 'restore-drill']}
+
+    def job(self, name):
+        return re.search(rf'(?ms)^  {name}:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n)', self.workflow).group(1)
+
+    def test_each_chained_job_names_its_needs_and_gates_on_scope_and_its_stage(self):
+        for name, needs in self.CHAIN.items():
+            job = self.job(name)
+            with self.subTest(job=name):
+                self.assertIn(f"    needs: [{', '.join(needs)}]\n", job)
+                self.assertIn("    if: ${{ !cancelled() && needs.scope.result == 'success' && "
+                              f"contains(fromJSON(needs.scope.outputs.stages), '{name}') }}}}\n", job)
+                # Job level only: a step of `image` keeps `if: always()` to upload the SBOM after a failure.
+                self.assertNotRegex(job, r'(?m)^    if:.*always\(\)')
+
+    def test_the_aggregate_reads_the_draft_condition_its_name_uses(self):
+        aggregate = self.job('ci-result')
+        draft = "github.event_name == 'pull_request' && github.event.pull_request.draft"
+        self.assertIn(f"name: ${{{{ {draft} && 'ci-draft' || 'ci-result' }}}}", aggregate)
+        self.assertIn(f"IS_DRAFT: ${{{{ {draft} }}}}", aggregate)
+
+
 class PublishCIGateTest(unittest.TestCase):
     """A release tag must not publish a commit whose full ci run on main never passed; publish.sh check runs the gate."""
     SHA = 'a' * 40

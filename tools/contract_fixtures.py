@@ -8,22 +8,23 @@ run (opt-in through ``LIWAN_CONTRACT_FIXTURES``). The vitest suite in
     python3 -B tools/contract_fixtures.py            # regenerate the committed fixtures
     python3 -B tools/contract_fixtures.py --check    # fail when their structure differs from a fresh run
     python3 -B tools/contract_fixtures.py --addons --shard k/N   # the fixture addons of shard k of N, comma-separated
-    python3 -B tools/contract_fixtures.py --shards               # the shard count of the CI run
     python3 -B tools/contract_fixtures.py --mark k/N DIR         # write the shard marker into a recording directory
     python3 -B tools/contract_fixtures.py --compare DIR [DIR ...]  # merge the shard recordings, compare with the committed fixtures
 
 The recorder keeps, per route, the response that is largest in ``fixture_rank`` order (size, then serialised
 text; ``odoo-addons/liwan_api/tests/common.py``). Merging shard directories applies that same function, so the
 merged result equals a single run whatever the split. Every recording directory carries a ``shard.txt``
-marker (``k/N``), written once its Odoo run is green; ``--compare`` fails unless the directories are exactly
-the N shards 1/N..N/N, so a missing, duplicated, unfinished or empty recording cannot pass.
+marker (``k/N``). In CI (``deploy/ci/contract-fixtures.sh``) it is written only after that shard's Odoo run is
+green; the local ``record()`` marks its single 1/1 recording whatever the exit code and judges the code itself.
+``--compare`` fails unless the directories are exactly the N shards 1/N..N/N, so a missing, duplicated,
+unfinished or empty CI recording cannot pass.
 
 Drift is judged on structure (key paths, JSON types, nullness), not bytes, so dates, numbers
 and ids cannot make the check flaky. Writing refuses when the Odoo run fails.
 
 This runs the Odoo tests of the fixture addons on a scratch database (slow), so it is
 not part of ``npm test``. The full-dispatch CI run (``deploy/ci/contract-fixtures.sh --shard k/N``) records
-the fixtures of its shard's addons (``--addons --shard``), one job per shard (``--shards``), and a final job
+the fixtures of its shard's addons (``--addons --shard``), one job per shard, and a final job
 calls ``--compare`` with every shard's directory.
 """
 from __future__ import annotations
@@ -220,16 +221,12 @@ def main(argv=None):
                         help='merge the shard recordings in the DIRs (exactly shards 1/N..N/N) and compare their structure with the committed fixtures; runs no tests')
     parser.add_argument('--addons', action='store_true', help='with --shard: print the fixture addons of that shard, comma-separated, and exit')
     parser.add_argument('--shard', metavar='k/N', help='the shard --addons prints')
-    parser.add_argument('--shards', action='store_true', help='print the shard count of the CI run and exit')
     parser.add_argument('--mark', nargs=2, metavar=('k/N', 'DIR'), help='write the finished-shard marker of shard k/N into DIR and exit')
     parser.add_argument('--base', default='main', help='base ref passed to odoo_test.py (default: main)')
     args = parser.parse_args(argv)
     if args.addons != bool(args.shard):
         parser.error('--addons and --shard go together')
     try:
-        if args.shards:
-            sys.stdout.write('%d\n' % SHARD_COUNT)
-            return 0
         if args.addons:
             sys.stdout.write(','.join(shard_addons(args.shard)) + '\n')
             return 0

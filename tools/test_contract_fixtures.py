@@ -287,13 +287,6 @@ class CliTest(unittest.TestCase):
             with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 contract_fixtures.main(argv)
 
-    def test_the_shard_count_is_four_and_printed(self):
-        self.assertEqual(contract_fixtures.SHARD_COUNT, 4)
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            self.assertEqual(contract_fixtures.main(['--shards']), 0)
-        self.assertEqual(out.getvalue(), '4\n')
-
 
 if __name__ == '__main__':
     unittest.main()
