@@ -1,4 +1,4 @@
-"""The 20 private routes Odoo calls on the FreeSWITCH cell agent, authenticated with per-tenant reverse HMAC-SHA256.
+"""The 22 private routes Odoo calls on the FreeSWITCH cell agent, authenticated with per-tenant reverse HMAC-SHA256.
 
 Every request verifies ``X-Liwan-Telephony-Timestamp``, ``X-Liwan-Telephony-Signature`` and
 ``X-Liwan-Telephony-Database`` over ``<timestamp>\\n<METHOD>\\n<path>\\n<raw_body>`` by resolving
@@ -26,6 +26,7 @@ from pbx_agent.cell_db import CellStoreError, LineRouteRow, QueueMemberRow, Queu
 from pbx_agent.destinations import E164_PATTERN, EXTENSION_NUMBER, TARGET_PATTERNS
 from pbx_agent.esl import EslError
 from pbx_agent.hours import BusinessHoursRequest
+from pbx_agent.ivr import MAX_IVR_BODY_BYTES, IvrRequest, IvrRevisionConflict, IvrTenantPurged, PromptMedia
 from pbx_agent.object_storage import ObjectStorageError, RecordingObjectStore, S3RecordingStore
 from pbx_agent.queue_status import MAX_QUEUES, QueueStatus
 from pbx_agent.recordings import (
@@ -283,9 +284,20 @@ async def _verify_reverse(
     *,
     now: float,
     queue: EventQueue | None = None,
+    max_body_bytes: int | None = None,
 ) -> tuple[bytes, TenantConfig]:
     """Authenticate an Odoo -> pbx-agent request strictly against the database's own ``reverse_key``."""
-    raw_body = await request.body()
+    if max_body_bytes is None:
+        raw_body = await request.body()
+    else:
+        chunks = []
+        size = 0
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > max_body_bytes:
+                raise HTTPException(status_code=413)
+            chunks.append(chunk)
+        raw_body = b"".join(chunks)
     path = _request_path(request)
     timestamp = request.headers.get(EVENT_TIMESTAMP_HEADER)
     signature = request.headers.get(EVENT_SIGNATURE_HEADER)
@@ -500,7 +512,7 @@ def register_odoo_routes(
     queue: EventQueue | None = None,
     clock: Callable[[], float] = time.time,
 ) -> None:
-    """Mount all 20 private Odoo -> pbx-agent routes on ``app``."""
+    """Mount all 22 private Odoo -> pbx-agent routes on ``app``."""
     statuses = queue_status or QueueStatus(store, esl, clock=clock)
     rec_store = object_store if object_store is not None else S3RecordingStore(clock=clock)
     line_locks = _LineLocks()
@@ -680,6 +692,36 @@ def register_odoo_routes(
             "sip_port": tenant.sip_port,
             "static_address": tenant.static_address,
         }
+
+    @app.put("/routing/ivr/{company_id}")
+    async def sync_ivr(company_id: str, request: Request) -> dict:
+        raw_body, tenant = await _verify_reverse(request, settings, now=clock(), queue=queue, max_body_bytes=MAX_IVR_BODY_BYTES)
+        body = _parse_body(raw_body, IvrRequest, tenant)
+        parsed_id = _require_record_id(company_id)
+        snapshot = body.snapshot(tenant.tenant_id, parsed_id)
+        try:
+            for destination in snapshot.destinations():
+                if destination.type != "hangup" and not await run_in_threadpool(
+                    store.destination_belongs_to_company, tenant.tenant_id, company_id=parsed_id,
+                    target_type=destination.type, target=destination.target,
+                ):
+                    raise HTTPException(status_code=422, detail="IVR destination must be active in the same company")
+            for binding in snapshot.bindings:
+                line = await run_in_threadpool(store.get_line, tenant.tenant_id, line_id=binding.line_id)
+                if (line is None or not line.active or line.company_id != parsed_id
+                        or not any(route.did == binding.did for route in line.routes)):
+                    raise HTTPException(status_code=422, detail="IVR binding must be an active company line DID")
+            applied, revision = await run_in_threadpool(
+                PromptMedia(settings.ivr_media_dir).publish, store, snapshot, prompts=body.prompts,
+                is_purged=queue.is_tenant_purged,
+            )
+        except IvrTenantPurged as error:
+            raise HTTPException(status_code=403) from error
+        except IvrRevisionConflict as error:
+            raise HTTPException(status_code=409) from error
+        except (CellStoreError, OSError, ValueError) as error:
+            raise HTTPException(status_code=502) from error
+        return {"applied": applied, "revision": revision, "company_id": parsed_id}
 
     @app.put("/routing/hours/{company_id}")
     async def sync_hours(company_id: str, request: Request) -> dict:

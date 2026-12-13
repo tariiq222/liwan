@@ -71,6 +71,7 @@ class LiwanTelephonyCron(models.AbstractModel):
         if not self.env['liwan.telephony.agent']._liwan_is_configured():
             return
         self._liwan_resync_business_hours()
+        self.env['liwan.telephony.ivr']._liwan_resync()
         if not self.env['liwan.entitlement.service']._liwan_feature_included(QUEUES_FEATURE):
             return
         settings = self.env['liwan.telephony.settings']._liwan_current()

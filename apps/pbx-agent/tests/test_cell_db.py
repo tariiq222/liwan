@@ -432,11 +432,12 @@ class PostgresCellStoreTest(unittest.TestCase):
         result = store.purge_tenant("acme")
         self.assertTrue(result.existed)
         self.assertEqual(result.line_ids, (3, 9))
-        self.assertEqual(result.rows_deleted, 10)
+        self.assertEqual(result.rows_deleted, 11)
         self.assertEqual(
             executed,
             [
                 (SELECT_TENANT_LINE_IDS_SQL, ("acme",)),
+                ("DELETE FROM fs_ivr WHERE tenant_id = %s", ("acme",)),
                 (DELETE_TENANT_INBOUND_ROUTES_SQL, ("acme",)),
                 (DELETE_TENANT_LINES_SQL, ("acme",)),
                 (DELETE_TENANT_SESSIONS_SQL, ("acme",)),

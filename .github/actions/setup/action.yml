@@ -61,7 +61,7 @@ runs:
         archives="$cache/archives"
         lists="$cache/lists"
         mkdir -p "$archives/partial"
-        packages=(build-essential libpq-dev libldap2-dev libsasl2-dev postgresql-client-16)
+        packages=(build-essential libpq-dev libldap2-dev libsasl2-dev postgresql-client-16 ffmpeg)
         # A stalled mirror can hang apt without an error, so every call has a time limit (seconds) and the network path
         # is retried.
         apt_get() {

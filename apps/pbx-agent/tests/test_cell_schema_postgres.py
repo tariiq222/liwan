@@ -76,3 +76,13 @@ class CellSchemaPostgresTest(unittest.TestCase):
             self.conn.execute("LOCK TABLE fs_queues IN ACCESS SHARE MODE")
             self.store.check_schema()
             self.store.check_schema()
+
+    def test_missing_ivr_table_is_created_and_repeated_start_runs_no_ddl_for_it(self) -> None:
+        self.conn.execute(SCHEMA_SQL.read_text())
+        self.conn.execute("DROP TABLE fs_ivr")
+        self.store.check_schema()
+        self.assertEqual(self.conn.execute("SELECT to_regclass('fs_ivr') IS NOT NULL").fetchone(), (True,))
+        # CREATE TABLE ... REFERENCES cell_tenants would need SHARE ROW EXCLUSIVE on it, which a writer's lock blocks.
+        with self.conn.transaction():
+            self.conn.execute("LOCK TABLE cell_tenants IN ROW EXCLUSIVE MODE")
+            self.store.check_schema()

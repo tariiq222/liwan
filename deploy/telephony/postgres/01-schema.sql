@@ -134,3 +134,12 @@ CREATE TABLE IF NOT EXISTS fs_business_hours (
     policy JSONB NOT NULL,
     PRIMARY KEY (tenant_id, company_id)
 );
+
+-- Immutable validated company IVR activation; media contains only tenant-local content digest references.
+CREATE TABLE IF NOT EXISTS fs_ivr (
+    tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE,
+    company_id INTEGER NOT NULL CHECK (company_id > 0),
+    revision BIGINT NOT NULL CHECK (revision > 0),
+    policy JSONB NOT NULL,
+    PRIMARY KEY (tenant_id, company_id)
+);
