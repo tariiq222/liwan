@@ -39,7 +39,7 @@ Follow environment-bringup.md section A in its own order ("Order on a fresh host
 
 | Rows | On a rebuilt host |
 | --- | --- |
-| A1 DNS, A2 edge route | Do not move DNS yet. Both are step 13. |
+| A1 DNS, A2 edge route | Do not move DNS yet. Both are step 13. Production follows the section C differences instead: its stack's own Caddy terminates TLS on ports 80 and 443 with no Openship edge (C2), so rows A2.1 to A2.7 do not apply and its step 13 is DNS only. |
 | A3.1 to A3.6 | As written. |
 | A3.2 `init-host.sh` | As written, but only after step 2 below is prepared. It creates the control private directory and the three control database password files that `restore-keys` replaces. |
 | A4.1 to A4.3, A4.5 to A4.23 | Fill every env file from its template. Leave the rings (`LIWAN_SECRET_KEYS`, `AI_KEY_ENCRYPTION_KEYS`, `AI_TOKEN_KEY`, `ADMIN_SECRET_KEYS`, `PAYMENT_TOKEN_KEYS`) as the templates ship them. Leave `CONTROL_DATABASE_URL`, `CONTROL_MIGRATION_DATABASE_URL` and the pgpass line for `liwan_control` as placeholders until step 3. Do not run the `ensure_secrets.sh` part of A4.8 yet: it would generate `AI_TOKEN_KEY` and `AI_KEY_ENCRYPTION_KEYS`. Step 3 runs it for the values the bundle does not hold. |
@@ -65,7 +65,9 @@ python3 -B -m deploy.recovery_bundle restore-keys --environment <staging|product
 ```
 
 Run it once with `--dry-run`, read the plan, then without. Exit 2 is a refusal that wrote nothing; recovery-keys.md lists
-refusals a to f. A second run that finds everything in place exits 0.
+refusals a to f. A second run that finds everything in place exits 0. A ring file given with `--ring-env-file` outside the default paths leaves
+`post-run-recovery-record` MISSING, because that check reads only the default files: see A6.1e, which puts the control-plane
+scheduler's ring in `/etc/liwan/control-backup.env`.
 
 ### 3. Fix the four places the tool does not write
 
@@ -81,7 +83,7 @@ Three values the bundle does not hold are still placeholders: `AI_SERVICE_TOKEN`
 because the `db` volume that step creates reads `AI_DB_PASSWORD` only once, when it is first initialised, and creates the
 role `liwan_ai` only if it is set then. Run the new-host commands of A4.8 with the `sed` list cut to those three names:
 `ensure_secrets.sh` leaves the rings that `restore-keys` wrote byte for byte, and the `awk` step of that row rewrites
-`AI_DATABASE_URL`. Without this, `shared-ai-usage-key` and `shared-required-values` stay MISSING and `post-run-ai-role`
+`AI_DATABASE_URL`. Without this, `shared-ai-usage-key` stays MISSING and `post-run-ai-role`
 fails.
 
 Then, as the recovery-keys.md page says:
@@ -208,7 +210,7 @@ migration, have their own recovery in the README; follow it there.
 Install and enable A6.3 (the service health alert) and the timers of A6.4, A6.5 and A6.6 as those rows say. A6.3 needs the
 first release done, because the role login it describes is given after the first release. Steps 12 and 14 need the timers:
 `bringup.py` counts `liwan-control-backup`, `liwan-control-backup-daily`, `liwan-tenant-backup`, `liwan-host-checks` and
-`liwan-host-watch` as readiness items. The worker is started only by the release (A6.2); nothing here starts it by hand.
+`liwan-host-watch` as readiness items. The worker is started only by the release (A6.2); nothing here starts it by hand. The certificate check of `liwan-host-checks.timer` connects to the public name, so it alerts on every run until DNS moves in step 13. That is expected.
 
 ### 12. Verify on the host
 
@@ -218,7 +220,7 @@ step 10 has ended `committed` and step 11 has installed the timers:
 1. `python3 -B /opt/liwan/current/deploy/release/bringup.py --environment <env>` (no `--post-run`) ends
    `RESULT: bringup ok`. It reads the units, the timers, the keys and the config.
 2. The host-only rows that `--post-run` reads, each by the command of its row: A8.2a, A8.2b, A8.3 (its `status` and
-   permit commands; step 14 runs its `--post-run` command), A8.3a, A8.4, A8.4a, A8.4b, A8.7 and A8.8. `--post-run` cannot be
+   permit commands; step 14 runs its `--post-run` command), A8.3a, A8.4, A8.4a, A8.4b, A8.7, A8.8, A4.4a and A3.4b. `--post-run` cannot be
    limited to some items, so these rows are how a failure is found before DNS moves.
 3. Backup age for every tenant id from step 7: `python3 -B -m deploy.backup age --tenant <tenant-id>` reports `stale: false`
    (A6.4). A tenant restored from an older artifact stays stale until its next hourly capture.
@@ -228,7 +230,8 @@ step 10 has ended `committed` and step 11 has installed the timers:
 ### 13. Edge route and DNS
 
 Named manual actions, last so that no customer reaches a half-restored host: A2 (Openship credential and edge route, rows
-A2.1 to A2.7) and A1 (point the host and wildcard names at the new address, rows A1.1 and A1.2). Step 14 holds the checks
+A2.1 to A2.7) and A1 (point the host and wildcard names at the new address, rows A1.1 and A1.2). On production, with the stack's own Caddy (C2),
+A2 does not apply: step 13 is DNS only, and the certificate is issued after DNS. Step 14 holds the checks
 that need the public name. When the lost host is staging, the panel and its edge do not exist yet (gap 8).
 
 ### 14. Verify through the public names
