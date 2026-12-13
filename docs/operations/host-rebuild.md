@@ -42,11 +42,11 @@ Follow environment-bringup.md section A in its own order ("Order on a fresh host
 | A1 DNS, A2 edge route | Do not move DNS yet. Both are step 13. |
 | A3.1 to A3.6 | As written. |
 | A3.2 `init-host.sh` | As written, but only after step 2 below is prepared. It creates the control private directory and the three control database password files that `restore-keys` replaces. |
-| A4.1 to A4.3, A4.5 to A4.23 | Fill every env file from its template. Leave the rings (`LIWAN_SECRET_KEYS`, `AI_KEY_ENCRYPTION_KEYS`, `AI_TOKEN_KEY`, `ADMIN_SECRET_KEYS`, `PAYMENT_TOKEN_KEYS`) as the templates ship them. Leave `CONTROL_DATABASE_URL`, `CONTROL_MIGRATION_DATABASE_URL` and the pgpass line for `liwan_control` as placeholders until step 3. Do not run the `ensure_secrets.sh` part of A4.8 that generates `AI_TOKEN_KEY` and `AI_KEY_ENCRYPTION_KEYS`. |
+| A4.1 to A4.3, A4.5 to A4.23 | Fill every env file from its template. Leave the rings (`LIWAN_SECRET_KEYS`, `AI_KEY_ENCRYPTION_KEYS`, `AI_TOKEN_KEY`, `ADMIN_SECRET_KEYS`, `PAYMENT_TOKEN_KEYS`) as the templates ship them. Leave `CONTROL_DATABASE_URL`, `CONTROL_MIGRATION_DATABASE_URL` and the pgpass line for `liwan_control` as placeholders until step 3. Do not run the `ensure_secrets.sh` part of A4.8 yet: it would generate `AI_TOKEN_KEY` and `AI_KEY_ENCRYPTION_KEYS`. Step 3 runs it for the values the bundle does not hold. |
 | A4.4 release config | Set `LIWAN_BACKUP_KEYRING_DIR` and `LIWAN_BACKUP_KEY_ID` as the old host did, but create the keyring directory empty (mode 0700) and put no key in it. |
 | A6.1c backup keyring | Create `/etc/liwan/backup-keys` and `/etc/liwan/effect.env` as the row says, but skip the `openssl rand` that writes `k1`. |
 | A3.2b tenant storage files | Skip `oci_naming_key` generation. `restore-keys` writes it. |
-| A4.7a release proof | Do not run `bringup.py --apply` for `release-proof-key` yet. `restore-keys` writes the signing key. |
+| A4.7a release proof | Do not run `bringup.py --apply` for `release-proof-key` yet. `restore-keys` writes the signing key. Set the verifying pair (`LIWAN_RELEASE_REQUIRE_PROOF_URL`, `LIWAN_RELEASE_PROOF_PUBLIC_KEY`) and copy the other environment's `.pub` as the row says; `release-proof-public-key` and `release-proof-egress` read them. |
 | A5 read credentials, A6.1, A6.1d, A7 | As written. Install the units, do not start the worker. Do not install A6.3 and the timers of A6.4 to A6.6 yet (step 11). |
 | A8 first release | Do not run it. A rebuilt host is brought up by steps 4 and 10, not by a first deploy. |
 
@@ -76,11 +76,34 @@ recovery-keys.md, "After it runs", lists four places that repeat a restored key 
 3. `CONTROL_DATABASE_URL` in the control env file and in `shared-worker.env` (A4.6).
 4. The `liwan_control` line for port `15432` in `/etc/liwan-release/pgpass`.
 
-Then, as the same page says:
+Three values the bundle does not hold are still placeholders: `AI_SERVICE_TOKEN`, `AI_DB_PASSWORD` and `LIWAN_AI_USAGE_KEY`
+(recovery-keys.md, "What the bundle holds"). `AI_DATABASE_URL` carries `AI_DB_PASSWORD`. Generate them now, before step 4,
+because the `db` volume that step creates reads `AI_DB_PASSWORD` only once, when it is first initialised, and creates the
+role `liwan_ai` only if it is set then. Run the new-host commands of A4.8 with the `sed` list cut to those three names:
+`ensure_secrets.sh` leaves the rings that `restore-keys` wrote byte for byte, and the `awk` step of that row rewrites
+`AI_DATABASE_URL`. Without this, `shared-ai-usage-key` and `shared-required-values` stay MISSING and `post-run-ai-role`
+fails.
+
+Then, as the recovery-keys.md page says:
 
 ```sh
 python3 -B /opt/liwan/current/deploy/release/bringup.py --environment <env> --apply
 ```
+
+Then make the verification record that `post-run-recovery-record` reads (row A6.1e). The host lost its record with the
+rest of `/var/lib/liwan-release`, and `--apply` does not write it. Do not export a new bundle: use the one from step 2.
+Download one tenant artifact and one `control-plane` artifact from the bucket as recovery-keys.md, "Bring-up step", item 3
+says (the `control-plane` one must be sealed with the control-plane backup scheduler's ring), and run `verify` once per
+artifact (item 4 there):
+
+```sh
+install -d -m 0700 /var/tmp/recovery-work
+python3 -B -m deploy.recovery_bundle verify --bundle <path to the bundle> \
+    --artifact <directory of one fetched artifact> --work-dir /var/tmp/recovery-work
+```
+
+Each run that succeeds adds its source to the record and exits 0. The bring-up check also compares the record with the keys
+now on the host, so do not change a key between this step and step 14.
 
 ### 4. First `release.py rebuild` call
 
@@ -121,7 +144,7 @@ recovery paragraphs. It also covers a restore that is older than the build (migr
 
 Run steps 1 to 4 of control-plane-backup-restore.md, "Reconcile after a restore up to one hour old", with the workers
 stopped: the invoice sequence, payments in the window, tenant status markers and entitlements. Write down the capture start
-time and the time the old host stopped. The width of that window is the control plane's data loss (step 14).
+time and the time the old host stopped. The width of that window is the control plane's data loss (step 15).
 
 ### 7. Republish the registry
 
@@ -170,7 +193,7 @@ per-tenant bucket is reported in `bucket_references` and is not verified (gap 2)
 ### 9. Check each record
 
 For every record, read `restore_verified` and `data_loss_window_seconds` (run start minus capture time). Keep the list: it
-is the loss report in step 14.
+is the loss report in step 15.
 
 ### 10. Second `release.py rebuild` call
 
@@ -183,31 +206,46 @@ migration, have their own recovery in the README; follow it there.
 ### 11. Service alert and timers
 
 Install and enable A6.3 (the service health alert) and the timers of A6.4, A6.5 and A6.6 as those rows say. A6.3 needs the
-first release done, because the role login it describes is given after the first release. Step 12 needs the timers:
+first release done, because the role login it describes is given after the first release. Steps 12 and 14 need the timers:
 `bringup.py` counts `liwan-control-backup`, `liwan-control-backup-daily`, `liwan-tenant-backup`, `liwan-host-checks` and
 `liwan-host-watch` as readiness items. The worker is started only by the release (A6.2); nothing here starts it by hand.
 
-### 12. Verify
+### 12. Verify on the host
 
-Run these in order, none before step 10 has ended `committed` and step 11 has installed the timers:
+Everything here runs on the host and reaches no public name, so no customer is involved. Run these in order, none before
+step 10 has ended `committed` and step 11 has installed the timers:
 
-1. `python3 -B /opt/liwan/current/deploy/release/bringup.py --environment <env> --post-run` ends `RESULT: bringup ok`
-   (row C7 for production; A8.3 and A8.8 give the individual items).
-2. Edge and tenant answer: the commands of A8.5 and A9.1 (`curl` of `https://app.<domain>/favicon.ico`, then of one
-   restored tenant's host). No tenant readiness route is documented; the compose health checks and these
-   requests are the evidence (gap 3).
-3. `python3 -B -m deploy.host_checks` exits 0 with the channel configured (A6.6).
-4. Backup age for every tenant id from step 7: `python3 -B -m deploy.backup age --tenant <tenant-id>` reports `stale: false`
+1. `python3 -B /opt/liwan/current/deploy/release/bringup.py --environment <env>` (no `--post-run`) ends
+   `RESULT: bringup ok`. It reads the units, the timers, the keys and the config.
+2. The host-only rows that `--post-run` reads, each by the command of its row: A8.2a, A8.2b, A8.3 (its `status` and
+   permit commands; step 14 runs its `--post-run` command), A8.3a, A8.4, A8.4a, A8.4b, A8.7 and A8.8. `--post-run` cannot be
+   limited to some items, so these rows are how a failure is found before DNS moves.
+3. Backup age for every tenant id from step 7: `python3 -B -m deploy.backup age --tenant <tenant-id>` reports `stale: false`
    (A6.4). A tenant restored from an older artifact stays stale until its next hourly capture.
-5. The shared worker is `active` and logs `commercial_scheduler_tick` (A8.7).
+4. The compose health checks (`docker ps`) show every container of the stack healthy. No tenant readiness route is
+   documented (gap 3).
 
 ### 13. Edge route and DNS
 
 Named manual actions, last so that no customer reaches a half-restored host: A2 (Openship credential and edge route, rows
-A2.1 to A2.7) and A1 (point the host and wildcard names at the new address, rows A1.1 and A1.2). Then repeat the probes of
-A8.5 over the public name. When the lost host is staging, the panel and its edge do not exist yet (gap 8).
+A2.1 to A2.7) and A1 (point the host and wildcard names at the new address, rows A1.1 and A1.2). Step 14 holds the checks
+that need the public name. When the lost host is staging, the panel and its edge do not exist yet (gap 8).
 
-### 14. Record what was lost
+### 14. Verify through the public names
+
+Run these in order, after step 13 and after the edge answers with its certificate:
+
+1. `python3 -B /opt/liwan/current/deploy/release/bringup.py --environment <env> --post-run` ends `RESULT: bringup ok`
+   (row C7 for production; A8.3 and A8.8 give the individual items). Three of its items are not host-only.
+   `post-run-edge-answer` (A8.5) is a `curl` of `https://<LIWAN_PROSPECT_HOST>/favicon.ico` with a valid certificate, so it
+   needs step 13. `release-proof-egress` (A8.2c) requests the proof URL of the other environment (A4.7a), so it needs that
+   environment up and does not depend on this host's DNS. `post-run-recovery-record` needs the record made in step 3.
+2. Edge and tenant answer: the commands of A8.5 and A9.1 (`curl` of `https://app.<domain>/favicon.ico`, then of one
+   restored tenant's host). The compose health checks of step 12 and these requests are the evidence (gap 3).
+3. `python3 -B -m deploy.host_checks` exits 0 with the channel configured (A6.6). Its certificate check connects to the
+   edge address in `LIWAN_HOST_CHECKS_TLS_HOST`, so it needs step 13 too.
+
+### 15. Record what was lost
 
 Data written between the last capture and the loss is gone. The target is one hour (RPO), from hourly captures at minute
 15; there is no point-in-time recovery. Write the loss for each part:
@@ -230,7 +268,7 @@ first RTO measurement.
    upgrades the restored database first does not exist (deploy/OPERATIONS.md, "Restore under the original name").
 2. Tenants whose attachments live in a per-tenant OCI bucket: capture refuses them today, so no artifact exists for them and
    nothing in this page restores their files. The second call refuses a restored tenant with `bucket_references` other than 0.
-3. No tenant readiness route is documented. Step 12 relies on health checks and the A8.5 and A9.1 requests.
+3. No tenant readiness route is documented. Steps 12 and 14 rely on health checks and the A8.5 and A9.1 requests.
 4. The contents of the state directory are lost with the host (`reservations/`, `tenant-storage/`, `credentials/` and the
    rest). It is not proven that no running tenant needs them.
 5. Restore time for many tenants is unmeasured. About forty tenants one after another against the 4 hour RTO is unproven,
@@ -240,8 +278,8 @@ first RTO measurement.
    not been drilled on a host (its steps are covered by fake-command tests, `deploy/release/test_rebuild.py`). This page has
    never been run.
 7. When staging is the lost host, no source for `--tag` is documented before the control database is restored. The staging
-   job history is in the Openship panel on the lost host (environment-bringup.md, "How it fits together" and B1), and the tooling
-   server's backups are not covered (environment-bringup.md, "Not covered here"). The newest catalog version in the control
+   job history is in the Openship panel on the lost host (environment-bringup.md, "How it fits together" and B1), and no backup
+   of the Openship panel on staging is documented. The newest catalog version in the control
    database is readable only after step 5, which needs the first call. B7 says staging follows the highest release tag, but
    the README says the highest tag is not necessarily the one the host served. The owner has to name the tag.
 8. When staging is the lost host, step 13 cannot start from A2: that section assumes the Openship panel and its edge already
