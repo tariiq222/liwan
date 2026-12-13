@@ -26,7 +26,9 @@ Related pages: [environment-bringup.md](environment-bringup.md) (row numbers suc
 - The release tag the lost host served, for `--tag` in steps 4 and 10. The highest tag is not necessarily the one the lost
   host served. The "Rebuild" section of [deploy/release/README.md](../../deploy/release/README.md) names where to find it: the
   newest `release-...` catalog version in the restored control database and staging's job history. The control database is
-  restored only in step 5, so the first call needs the tag from staging's job history. The host must run that release when
+  restored only in step 5, so the first call needs the tag from staging's job history. That source works when production is
+  the lost host: the history lives in the Openship panel on the staging host, which is still up. When staging is the lost
+  host the panel is lost with it and no source for the tag is documented (gap 7). The host must run that release when
   tenants are restored (gap 1).
 
 ## Order of the steps
@@ -45,7 +47,7 @@ Follow environment-bringup.md section A in its own order ("Order on a fresh host
 | A6.1c backup keyring | Create `/etc/liwan/backup-keys` and `/etc/liwan/effect.env` as the row says, but skip the `openssl rand` that writes `k1`. |
 | A3.2b tenant storage files | Skip `oci_naming_key` generation. `restore-keys` writes it. |
 | A4.7a release proof | Do not run `bringup.py --apply` for `release-proof-key` yet. `restore-keys` writes the signing key. |
-| A5 read credentials, A6.1, A6.1d, A7 | As written. Install the units, do not start the worker. Do not install the timers of A6.4 to A6.6 yet (step 12). |
+| A5 read credentials, A6.1, A6.1d, A7 | As written. Install the units, do not start the worker. Do not install A6.3 and the timers of A6.4 to A6.6 yet (step 11). |
 | A8 first release | Do not run it. A rebuilt host is brought up by steps 4 and 10, not by a first deploy. |
 
 Do not start `control-db` in this step. Its bootstrap password is read only when its volume is first created, so it must
@@ -131,7 +133,9 @@ docker compose <compose files> --profile admin run --rm --pull never -T control-
 ```
 
 It needs no vendor session and no step-up, and the control API does not have to run: `control-admin` depends on `control-db`
-only. That page says what each refusal means and what to do when the call answers `registry_lock_unavailable` (its step 2a).
+only. That page says what each refusal means and what to do when the call answers `registry_lock_unavailable` (its step 2a). It
+answers `shared_onboarding_forbidden` when the restored control database holds an onboarding in stage `activating` with an
+enabled binding; that page's remedy needs the shared worker, which cannot start at this point (gap 9).
 
 Read back the published registry:
 
@@ -176,9 +180,16 @@ changes anything (the refusal codes are in the README's "Rebuild" section, among
 and writes `served.json` and the worker permit. A halt before the open, and a failure during or after the control
 migration, have their own recovery in the README; follow it there.
 
-### 11. Verify
+### 11. Service alert and timers
 
-Run these in order, none before step 10 has ended `committed`:
+Install and enable A6.3 (the service health alert) and the timers of A6.4, A6.5 and A6.6 as those rows say. A6.3 needs the
+first release done, because the role login it describes is given after the first release. Step 12 needs the timers:
+`bringup.py` counts `liwan-control-backup`, `liwan-control-backup-daily`, `liwan-tenant-backup`, `liwan-host-checks` and
+`liwan-host-watch` as readiness items. The worker is started only by the release (A6.2); nothing here starts it by hand.
+
+### 12. Verify
+
+Run these in order, none before step 10 has ended `committed` and step 11 has installed the timers:
 
 1. `python3 -B /opt/liwan/current/deploy/release/bringup.py --environment <env> --post-run` ends `RESULT: bringup ok`
    (row C7 for production; A8.3 and A8.8 give the individual items).
@@ -190,16 +201,11 @@ Run these in order, none before step 10 has ended `committed`:
    (A6.4). A tenant restored from an older artifact stays stale until its next hourly capture.
 5. The shared worker is `active` and logs `commercial_scheduler_tick` (A8.7).
 
-### 12. Workers and timers
-
-Install and enable the timers of A6.3, A6.4, A6.5 and A6.6 as those rows say. The worker is started only by the release
-(A6.2); nothing here starts it by hand.
-
 ### 13. Edge route and DNS
 
 Named manual actions, last so that no customer reaches a half-restored host: A2 (Openship credential and edge route, rows
 A2.1 to A2.7) and A1 (point the host and wildcard names at the new address, rows A1.1 and A1.2). Then repeat the probes of
-A8.5 over the public name.
+A8.5 over the public name. When the lost host is staging, the panel and its edge do not exist yet (gap 8).
 
 ### 14. Record what was lost
 
@@ -224,7 +230,7 @@ first RTO measurement.
    upgrades the restored database first does not exist (deploy/OPERATIONS.md, "Restore under the original name").
 2. Tenants whose attachments live in a per-tenant OCI bucket: capture refuses them today, so no artifact exists for them and
    nothing in this page restores their files. The second call refuses a restored tenant with `bucket_references` other than 0.
-3. No tenant readiness route is documented. Step 11 relies on health checks and the A8.5 and A9.1 requests.
+3. No tenant readiness route is documented. Step 12 relies on health checks and the A8.5 and A9.1 requests.
 4. The contents of the state directory are lost with the host (`reservations/`, `tenant-storage/`, `credentials/` and the
    rest). It is not proven that no running tenant needs them.
 5. Restore time for many tenants is unmeasured. About forty tenants one after another against the 4 hour RTO is unproven,
@@ -233,3 +239,19 @@ first RTO measurement.
 6. `restore-keys`, `restore-original` and the registry recovery are tested offline only, and `release.py rebuild` itself has
    not been drilled on a host (its steps are covered by fake-command tests, `deploy/release/test_rebuild.py`). This page has
    never been run.
+7. When staging is the lost host, no source for `--tag` is documented before the control database is restored. The staging
+   job history is in the Openship panel on the lost host (environment-bringup.md, "How it fits together" and B1), and the tooling
+   server's backups are not covered (environment-bringup.md, "Not covered here"). The newest catalog version in the control
+   database is readable only after step 5, which needs the first call. B7 says staging follows the highest release tag, but
+   the README says the highest tag is not necessarily the one the host served. The owner has to name the tag.
+8. When staging is the lost host, step 13 cannot start from A2: that section assumes the Openship panel and its edge already
+   run on the host, and no row in environment-bringup.md installs the panel (tooling-server.md records only that it was
+   freshly installed, Openship 1.0.1, compose mode). The job `liwan-staging-release` (A7.1) and the server record of
+   `liwanos-prod` also live only in that panel.
+9. A restored control database can hold an onboarding in stage `activating` with an enabled binding. Then `registry-recover`
+   refuses the whole host with `shared_onboarding_forbidden` (deploy/shared/README.md, "Recovery on an empty or rebuilt
+   host"), and that page's remedy is to start the shared worker and wait. The worker unit starts only when
+   `/var/lib/liwan-release/worker-permit` exists (deploy/release/README.md), the release writes the permit at `committed`
+   in the second `rebuild` call, and that call refuses with `rebuild_no_tenants` while the registry is empty
+   (`deploy/release/release.py`, `require_restored`). No exit from this loop is documented. Whether a given backup holds
+   such an onboarding is not checked here.
