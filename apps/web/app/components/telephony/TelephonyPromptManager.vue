@@ -41,6 +41,7 @@ function chooseFile(event: Event) {
   file.value = chosen
   if (!name.value.trim()) name.value = chosen.name.replace(/\.(wav|mp3)$/i, '').slice(0, 80)
 }
+function selectFile() { if (!locked.value) fileInput.value?.inputRef?.click() }
 async function upload() {
   if (locked.value || !file.value || !name.value.trim() || name.value.trim().length > 80) return
   busy.value = true; error.value = ''
@@ -83,13 +84,18 @@ defineExpose({ listen })
   <SharedRecordSection id="prompts" variant="panel" :title="t('telephony.ivr.prompts.title')" :description="t('telephony.ivr.prompts.hint')">
     <div class="grid gap-(--liwan-gap-card)">
       <UAlert v-if="error" role="alert" color="error" variant="subtle" :description="error" />
-      <div class="liwan-auto-grid liwan-field-grid">
+      <div class="grid items-start gap-(--liwan-gap-card) lg:grid-cols-3">
+      <SharedSubCard class="grid gap-(--liwan-gap-card)">
+        <h3 class="text-sm font-semibold">{{ t('telephony.ivr.prompts.addRecording') }}</h3>
         <UFormField name="prompt-name" :label="t('telephony.ivr.prompts.name')"><UInput v-model="name" class="w-full" :maxlength="80" :disabled="locked" data-testid="prompt-name" /></UFormField>
         <UFormField name="prompt-file" :label="t('telephony.ivr.prompts.file')">
-          <UInput ref="fileInput" type="file" accept=".wav,.mp3,audio/wav,audio/mpeg" class="w-full" :disabled="locked" data-testid="prompt-file" @change="chooseFile" />
+          <UInput ref="fileInput" type="file" accept=".wav,.mp3,audio/wav,audio/mpeg" class="sr-only" tabindex="-1" :disabled="locked" data-testid="prompt-file" @change="chooseFile" />
+          <div class="grid gap-2"><UButton type="button" color="neutral" variant="outline" icon="i-lucide-folder-open" :label="t('telephony.ivr.prompts.chooseFile')" :disabled="locked" data-testid="prompt-choose-file" @click="selectFile" /><bdi class="block min-w-0 truncate text-xs text-muted" :title="file?.name">{{ file?.name ?? t('telephony.ivr.prompts.noFile') }}</bdi></div>
         </UFormField>
-      </div>
-      <div><UButton type="button" icon="i-lucide-upload" :label="t('telephony.ivr.prompts.upload')" :loading="busy" :disabled="locked || !file || !name.trim()" data-testid="prompt-upload" @click="upload" /></div>
+        <UButton type="button" icon="i-lucide-upload" :label="t('telephony.ivr.prompts.upload')" :loading="busy" :disabled="locked || !file || !name.trim()" data-testid="prompt-upload" @click="upload" />
+      </SharedSubCard>
+      <div class="grid min-w-0 gap-(--liwan-gap-card) lg:col-span-2">
+      <h3 class="text-sm font-semibold">{{ t('telephony.ivr.prompts.readyLibrary') }}</h3>
       <SharedEmptyState v-if="!prompts.length" :title="t('telephony.ivr.prompts.empty')" icon="i-lucide-audio-lines" />
       <SharedSubCard v-for="prompt in prompts" :key="prompt.id">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -105,6 +111,8 @@ defineExpose({ listen })
         </div>
         <audio v-if="preview?.id === prompt.id" :src="preview.src" controls preload="none" class="mt-2 w-full" :aria-label="t('telephony.ivr.prompts.preview', { name: prompt.name })" data-testid="prompt-audio" @error="error = t('telephony.ivr.prompts.playbackError')" />
       </SharedSubCard>
+      </div>
+      </div>
       <SharedInlineConfirm v-if="deleting !== null" :title="t('telephony.ivr.prompts.deleteTitle')" :description="t('telephony.ivr.prompts.deleteHint')" :confirm-label="t('telephony.ivr.prompts.delete')" :pending="busy" @confirm="remove" @cancel="deleting = null" />
     </div>
   </SharedRecordSection>

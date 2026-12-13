@@ -412,5 +412,5 @@ class IvrPublicationTest(unittest.TestCase):
                 with self.assertRaises(TimeoutError):
                     purging.result(timeout=0.05)
                 self.assertTrue((self.settings.ivr_media_dir / "acme").is_dir())
-            self.assertEqual(purging.result(timeout=1), 1)
+            self.assertEqual(purging.result(timeout=1), 2)
         self.assertFalse((self.settings.ivr_media_dir / "acme").exists())

@@ -121646,42 +121646,64 @@
                     "additionalProperties": false,
                     "properties": {
                       "destination": {
-                        "oneOf": [
+                        "anyOf": [
                           {
-                            "additionalProperties": false,
-                            "properties": {
-                              "queueId": {
-                                "exclusiveMinimum": 0,
-                                "maximum": 9007199254740991,
-                                "type": "integer"
+                            "oneOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "queueId": {
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  "type": {
+                                    "const": "queue",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "queueId"
+                                ],
+                                "type": "object"
                               },
-                              "type": {
-                                "const": "queue",
-                                "type": "string"
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "extensionId": {
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  "type": {
+                                    "const": "extension",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "extensionId"
+                                ],
+                                "type": "object"
                               }
-                            },
-                            "required": [
-                              "type",
-                              "queueId"
-                            ],
-                            "type": "object"
+                            ]
                           },
                           {
                             "additionalProperties": false,
                             "properties": {
-                              "extensionId": {
-                                "exclusiveMinimum": 0,
-                                "maximum": 9007199254740991,
-                                "type": "integer"
+                              "menuKey": {
+                                "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+                                "type": "string"
                               },
                               "type": {
-                                "const": "extension",
+                                "const": "menu",
                                 "type": "string"
                               }
                             },
                             "required": [
                               "type",
-                              "extensionId"
+                              "menuKey"
                             ],
                             "type": "object"
                           }
@@ -121737,42 +121759,64 @@
       },
       "TelephonyIvrDestinationSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "oneOf": [
+        "anyOf": [
           {
-            "additionalProperties": false,
-            "properties": {
-              "queueId": {
-                "exclusiveMinimum": 0,
-                "maximum": 9007199254740991,
-                "type": "integer"
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "queueId": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "type": {
+                    "const": "queue",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "queueId"
+                ],
+                "type": "object"
               },
-              "type": {
-                "const": "queue",
-                "type": "string"
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "extensionId": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "type": {
+                    "const": "extension",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "extensionId"
+                ],
+                "type": "object"
               }
-            },
-            "required": [
-              "type",
-              "queueId"
-            ],
-            "type": "object"
+            ]
           },
           {
             "additionalProperties": false,
             "properties": {
-              "extensionId": {
-                "exclusiveMinimum": 0,
-                "maximum": 9007199254740991,
-                "type": "integer"
+              "menuKey": {
+                "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+                "type": "string"
               },
               "type": {
-                "const": "extension",
+                "const": "menu",
                 "type": "string"
               }
             },
             "required": [
               "type",
-              "extensionId"
+              "menuKey"
             ],
             "type": "object"
           }
@@ -121920,42 +121964,64 @@
               "additionalProperties": false,
               "properties": {
                 "destination": {
-                  "oneOf": [
+                  "anyOf": [
                     {
-                      "additionalProperties": false,
-                      "properties": {
-                        "queueId": {
-                          "exclusiveMinimum": 0,
-                          "maximum": 9007199254740991,
-                          "type": "integer"
+                      "oneOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "queueId": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "type": {
+                              "const": "queue",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "queueId"
+                          ],
+                          "type": "object"
                         },
-                        "type": {
-                          "const": "queue",
-                          "type": "string"
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "extensionId": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "type": {
+                              "const": "extension",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "extensionId"
+                          ],
+                          "type": "object"
                         }
-                      },
-                      "required": [
-                        "type",
-                        "queueId"
-                      ],
-                      "type": "object"
+                      ]
                     },
                     {
                       "additionalProperties": false,
                       "properties": {
-                        "extensionId": {
-                          "exclusiveMinimum": 0,
-                          "maximum": 9007199254740991,
-                          "type": "integer"
+                        "menuKey": {
+                          "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+                          "type": "string"
                         },
                         "type": {
-                          "const": "extension",
+                          "const": "menu",
                           "type": "string"
                         }
                       },
                       "required": [
                         "type",
-                        "extensionId"
+                        "menuKey"
                       ],
                       "type": "object"
                     }
@@ -122003,42 +122069,64 @@
         "additionalProperties": false,
         "properties": {
           "destination": {
-            "oneOf": [
+            "anyOf": [
               {
-                "additionalProperties": false,
-                "properties": {
-                  "queueId": {
-                    "exclusiveMinimum": 0,
-                    "maximum": 9007199254740991,
-                    "type": "integer"
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "queueId": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "type": {
+                        "const": "queue",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "queueId"
+                    ],
+                    "type": "object"
                   },
-                  "type": {
-                    "const": "queue",
-                    "type": "string"
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "extensionId": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "type": {
+                        "const": "extension",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "extensionId"
+                    ],
+                    "type": "object"
                   }
-                },
-                "required": [
-                  "type",
-                  "queueId"
-                ],
-                "type": "object"
+                ]
               },
               {
                 "additionalProperties": false,
                 "properties": {
-                  "extensionId": {
-                    "exclusiveMinimum": 0,
-                    "maximum": 9007199254740991,
-                    "type": "integer"
+                  "menuKey": {
+                    "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+                    "type": "string"
                   },
                   "type": {
-                    "const": "extension",
+                    "const": "menu",
                     "type": "string"
                   }
                 },
                 "required": [
                   "type",
-                  "extensionId"
+                  "menuKey"
                 ],
                 "type": "object"
               }
@@ -122184,42 +122272,64 @@
                         "additionalProperties": false,
                         "properties": {
                           "destination": {
-                            "oneOf": [
+                            "anyOf": [
                               {
-                                "additionalProperties": false,
-                                "properties": {
-                                  "queueId": {
-                                    "exclusiveMinimum": 0,
-                                    "maximum": 9007199254740991,
-                                    "type": "integer"
+                                "oneOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "queueId": {
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991,
+                                        "type": "integer"
+                                      },
+                                      "type": {
+                                        "const": "queue",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "type",
+                                      "queueId"
+                                    ],
+                                    "type": "object"
                                   },
-                                  "type": {
-                                    "const": "queue",
-                                    "type": "string"
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "extensionId": {
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991,
+                                        "type": "integer"
+                                      },
+                                      "type": {
+                                        "const": "extension",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "type",
+                                      "extensionId"
+                                    ],
+                                    "type": "object"
                                   }
-                                },
-                                "required": [
-                                  "type",
-                                  "queueId"
-                                ],
-                                "type": "object"
+                                ]
                               },
                               {
                                 "additionalProperties": false,
                                 "properties": {
-                                  "extensionId": {
-                                    "exclusiveMinimum": 0,
-                                    "maximum": 9007199254740991,
-                                    "type": "integer"
+                                  "menuKey": {
+                                    "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+                                    "type": "string"
                                   },
                                   "type": {
-                                    "const": "extension",
+                                    "const": "menu",
                                     "type": "string"
                                   }
                                 },
                                 "required": [
                                   "type",
-                                  "extensionId"
+                                  "menuKey"
                                 ],
                                 "type": "object"
                               }
@@ -122398,42 +122508,64 @@
                         "additionalProperties": false,
                         "properties": {
                           "destination": {
-                            "oneOf": [
+                            "anyOf": [
                               {
-                                "additionalProperties": false,
-                                "properties": {
-                                  "queueId": {
-                                    "exclusiveMinimum": 0,
-                                    "maximum": 9007199254740991,
-                                    "type": "integer"
+                                "oneOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "queueId": {
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991,
+                                        "type": "integer"
+                                      },
+                                      "type": {
+                                        "const": "queue",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "type",
+                                      "queueId"
+                                    ],
+                                    "type": "object"
                                   },
-                                  "type": {
-                                    "const": "queue",
-                                    "type": "string"
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "extensionId": {
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991,
+                                        "type": "integer"
+                                      },
+                                      "type": {
+                                        "const": "extension",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "type",
+                                      "extensionId"
+                                    ],
+                                    "type": "object"
                                   }
-                                },
-                                "required": [
-                                  "type",
-                                  "queueId"
-                                ],
-                                "type": "object"
+                                ]
                               },
                               {
                                 "additionalProperties": false,
                                 "properties": {
-                                  "extensionId": {
-                                    "exclusiveMinimum": 0,
-                                    "maximum": 9007199254740991,
-                                    "type": "integer"
+                                  "menuKey": {
+                                    "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+                                    "type": "string"
                                   },
                                   "type": {
-                                    "const": "extension",
+                                    "const": "menu",
                                     "type": "string"
                                   }
                                 },
                                 "required": [
                                   "type",
-                                  "extensionId"
+                                  "menuKey"
                                 ],
                                 "type": "object"
                               }
@@ -122633,42 +122765,64 @@
                         "additionalProperties": false,
                         "properties": {
                           "destination": {
-                            "oneOf": [
+                            "anyOf": [
                               {
-                                "additionalProperties": false,
-                                "properties": {
-                                  "queueId": {
-                                    "exclusiveMinimum": 0,
-                                    "maximum": 9007199254740991,
-                                    "type": "integer"
+                                "oneOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "queueId": {
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991,
+                                        "type": "integer"
+                                      },
+                                      "type": {
+                                        "const": "queue",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "type",
+                                      "queueId"
+                                    ],
+                                    "type": "object"
                                   },
-                                  "type": {
-                                    "const": "queue",
-                                    "type": "string"
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "extensionId": {
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991,
+                                        "type": "integer"
+                                      },
+                                      "type": {
+                                        "const": "extension",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "type",
+                                      "extensionId"
+                                    ],
+                                    "type": "object"
                                   }
-                                },
-                                "required": [
-                                  "type",
-                                  "queueId"
-                                ],
-                                "type": "object"
+                                ]
                               },
                               {
                                 "additionalProperties": false,
                                 "properties": {
-                                  "extensionId": {
-                                    "exclusiveMinimum": 0,
-                                    "maximum": 9007199254740991,
-                                    "type": "integer"
+                                  "menuKey": {
+                                    "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+                                    "type": "string"
                                   },
                                   "type": {
-                                    "const": "extension",
+                                    "const": "menu",
                                     "type": "string"
                                   }
                                 },
                                 "required": [
                                   "type",
-                                  "extensionId"
+                                  "menuKey"
                                 ],
                                 "type": "object"
                               }
@@ -124793,6 +124947,9 @@
                     "fewest_calls"
                   ],
                   "type": "string"
+                },
+                "waitTimeAnnouncement": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -124807,6 +124964,7 @@
                 "maxWaitingCallers",
                 "holdMusic",
                 "positionAnnouncement",
+                "waitTimeAnnouncement",
                 "positionAnnouncementSeconds",
                 "recording",
                 "callbackEnabled",
@@ -125708,6 +125866,9 @@
               "fewest_calls"
             ],
             "type": "string"
+          },
+          "waitTimeAnnouncement": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -125722,6 +125883,7 @@
           "maxWaitingCallers",
           "holdMusic",
           "positionAnnouncement",
+          "waitTimeAnnouncement",
           "positionAnnouncementSeconds",
           "recording",
           "callbackEnabled",
@@ -126028,6 +126190,9 @@
               "fewest_calls"
             ],
             "type": "string"
+          },
+          "waitTimeAnnouncement": {
+            "type": "boolean"
           }
         },
         "type": "object"

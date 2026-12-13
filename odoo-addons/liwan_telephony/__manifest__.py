@@ -2,7 +2,7 @@
 {
     'name': 'liwan Telephony',
     'summary': 'liwan platform: the Telephony application — calls, extensions, lines and the machine event route',
-    'version': '19.0.1.10.0',
+    'version': '19.0.1.11.0',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',

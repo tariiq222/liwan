@@ -35,8 +35,8 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 
 from pbx_agent.callbacks import PRIVATE_DESTINATIONS, origin_token
-from pbx_agent.callcenter import HOLD_MUSIC, NO_ANSWER_PREFIX, STRATEGIES, no_answer_destination, queue_name
-from pbx_agent.ivr import IVR_CHOICE, PromptMedia, continuation_token, verify_continuation
+from pbx_agent.callcenter import HOLD_MUSIC, NO_ANSWER_PREFIX, QUEUE_ANNOUNCEMENT, STRATEGIES, no_answer_destination, queue_name
+from pbx_agent.ivr import IVR_CHOICE, MAX_MENU_DEPTH, PromptMedia, continuation_token, verify_continuation
 from pbx_agent.recordings import recording_gate, recording_target
 
 if TYPE_CHECKING:
@@ -616,15 +616,61 @@ def _render_ivr_choice(tenant, params, *, settings, store, now, waiting_count, s
     line = store.get_line(tenant.tenant_id, line_id=continuation["line"])
     if line is None or not line.active or line.company_id != continuation["company"]:
         return NOT_FOUND_XML
-    menu = continuation["menu"]
+    media = PromptMedia(settings.ivr_media_dir)
+    snapshot = media.restore(tenant.tenant_id, continuation["snapshot"], now=now)
+    if (snapshot is None or snapshot.database != tenant.database or snapshot.company_id != line.company_id
+            or snapshot.revision != continuation["revision"]):
+        return NOT_FOUND_XML
+    menu = next((menu for menu in snapshot.menus if menu.key == continuation["menu"]), None)
+    if menu is None:
+        return NOT_FOUND_XML
     digit = params.get("variable_liwan_ivr_digit", "")
     destination = next((option.destination for option in menu.options if option.digit == digit), menu.fallback)
+    prefix = [_action("sched_cancel", "liwan_ivr_${uuid}"), _action("unset", "liwan_ivr_safety_timer"),
+              _action("unset", "liwan_ivr_token"), _action("unset", "liwan_ivr_digit")]
+    if destination.type == "menu":
+        if continuation["depth"] >= MAX_MENU_DEPTH:
+            return NOT_FOUND_XML
+        submenu = next((menu for menu in snapshot.menus if menu.key == destination.target), None)
+        if submenu is None:
+            return NOT_FOUND_XML
+        return _render_ivr_menu(tenant, line.line_id, snapshot, submenu, call_id=continuation["call"], now=now,
+                                snapshot_name=continuation["snapshot"], depth=continuation["depth"] + 1,
+                                expires=continuation["exp"], prefix=prefix, caller_answered=True,
+                                context=tenant.context, settings=settings, store=store,
+                                waiting_count=waiting_count, sound_available=sound_available)
     return _ivr_destination(tenant, line.line_id, line.company_id, destination, context=tenant.context,
                             settings=settings, store=store, waiting_count=waiting_count,
-                            sound_available=sound_available, caller_answered=True,
-                            prefix=[_action("sched_cancel", "liwan_ivr_${uuid}"),
-                                    _action("unset", "liwan_ivr_safety_timer"),
-                                    _action("unset", "liwan_ivr_token"), _action("unset", "liwan_ivr_digit")])
+                            sound_available=sound_available, caller_answered=True, prefix=prefix)
+
+
+def _render_ivr_menu(tenant, line_id, snapshot, menu, *, call_id, now, prefix, caller_answered=False,
+                     snapshot_name=None, depth=1, expires=None, is_tenant_purged=None, **kwargs):
+    media = PromptMedia(kwargs["settings"].ivr_media_dir)
+    prompt = media.path(snapshot, menu.prompt_id)
+    if snapshot_name is None and prompt is not None:
+        snapshot_name = media.retain(snapshot, now=now, is_purged=is_tenant_purged or (lambda _: False))
+    token = None if snapshot_name is None else continuation_token(
+        tenant, call_id=call_id, company_id=snapshot.company_id, line_id=line_id, menu=menu, now=now,
+        snapshot=snapshot_name, revision=snapshot.revision, depth=depth, expires=expires,
+    )
+    if prompt is None or token is None:
+        return _ivr_destination(tenant, line_id, snapshot.company_id, menu.fallback,
+                                prefix=prefix, caller_answered=caller_answered, **kwargs)
+    digits = "".join(sorted(option.digit for option in menu.options))
+    duration_ms = next(prompt.duration_ms for prompt in snapshot.prompts if prompt.id == menu.prompt_id)
+    safety_seconds = math.ceil(menu.attempts * (duration_ms / 1000 + menu.timeout_seconds)) + 10
+    actions = [*prefix, *_tenant_call_actions(tenant, direction="in", line_id=line_id),
+               _action("set", "liwan_auto_answered=true"),
+               _action("set", f"liwan_ivr_token={token}"), _action("unset", "liwan_ivr_digit"),
+               _action("set", "liwan_ivr_safety_timer=${sched_api(+" + str(safety_seconds)
+                       + " liwan_ivr_${uuid} uuid_kill ${uuid} ALLOTTED_TIMEOUT)}")]
+    if not caller_answered:
+        actions.append(_action("answer", ""))
+    actions.extend([_action("play_and_get_digits", f"1 1 {menu.attempts} {menu.timeout_seconds * 1000} # "
+                            f"{prompt} silence_stream://1 liwan_ivr_digit ^[{digits}]$"),
+                    _action("transfer", f"{IVR_CHOICE} XML {tenant.context}")])
+    return _dialplan_xml(kwargs["context"], "liwan_ivr", actions)
 
 
 def _callback_caller_hidden(params: Mapping[str, str]) -> bool:
@@ -651,6 +697,7 @@ def _render_inbound(
     call_id: str = "",
     caller_number: str = "",
     caller_hidden: bool = False,
+    is_tenant_purged: Callable[[str], bool] | None = None,
 ) -> str:
     """Choose hours, then IVR, only after the caller's line and DID have been authenticated."""
     line = store.get_line(tenant.tenant_id, line_id=line_id)
@@ -689,24 +736,8 @@ def _render_inbound(
                                 if binding.line_id == line_id and binding.did in _did_candidates(did)), None)
                 menu = next((menu for menu in snapshot.menus if binding is not None and menu.key == binding.menu_key), None)
                 if menu is not None:
-                    prompt = media.path(snapshot, menu.prompt_id)
-                    token = continuation_token(tenant, call_id=call_id, company_id=line.company_id, line_id=line_id, menu=menu, now=now)
-                    if prompt is None or token is None:
-                        return _ivr_destination(tenant, line_id, line.company_id, menu.fallback, **kwargs)
-                    digits = "".join(sorted(option.digit for option in menu.options))
-                    duration_ms = next(prompt.duration_ms for prompt in snapshot.prompts if prompt.id == menu.prompt_id)
-                    safety_seconds = math.ceil(menu.attempts * (duration_ms / 1000 + menu.timeout_seconds)) + 10
-                    actions = [*prefix, *_tenant_call_actions(tenant, direction="in", line_id=line_id),
-                               _action("set", "liwan_auto_answered=true"),
-                               _action("set", f"liwan_ivr_token={token}"),
-                               _action("unset", "liwan_ivr_digit"),
-                               _action("set", "liwan_ivr_safety_timer=${sched_api(+" + str(safety_seconds)
-                                       + " liwan_ivr_${uuid} uuid_kill ${uuid} ALLOTTED_TIMEOUT)}"),
-                               _action("answer", ""),
-                               _action("play_and_get_digits", f"1 1 {menu.attempts} {menu.timeout_seconds * 1000} # "
-                                       f"{prompt} silence_stream://1 liwan_ivr_digit ^[{digits}]$"),
-                               _action("transfer", f"{IVR_CHOICE} XML {tenant.context}")]
-                    return _dialplan_xml(context, "liwan_ivr", actions)
+                    return _render_ivr_menu(tenant, line_id, snapshot, menu, call_id=call_id, now=now, prefix=prefix,
+                                            is_tenant_purged=is_tenant_purged, **kwargs)
     return _inbound_destination(tenant, line_id, target_type, target, prefix=prefix, caller_answered=caller_answered, **kwargs)
 
 
@@ -723,6 +754,7 @@ def _render_mode_b_inbound(
     call_id: str = "",
     caller_number: str = "",
     caller_hidden: bool = False,
+    is_tenant_purged: Callable[[str], bool] | None = None,
 ) -> str:
     if not raw_line_id.isascii() or not raw_line_id.isdigit():
         return NOT_FOUND_XML
@@ -740,7 +772,7 @@ def _render_mode_b_inbound(
     return _render_inbound(
         tenant, mode_b_line_id, did, target_type, target, context=tenant.context, settings=settings, store=store,
         now=now, waiting_count=waiting_count, sound_available=sound_available, call_id=call_id,
-        caller_number=caller_number, caller_hidden=caller_hidden,
+        caller_number=caller_number, caller_hidden=caller_hidden, is_tenant_purged=is_tenant_purged,
     )
 
 
@@ -753,6 +785,7 @@ def _render_tenant_dialplan(
     now: float,
     waiting_count: Callable[[str, int], int],
     sound_available: Callable[[str], bool],
+    is_tenant_purged: Callable[[str], bool] | None = None,
 ) -> str:
     # Fail-closed domain check: the channel domain MUST match the tenant's own domain.
     domain = (
@@ -794,6 +827,7 @@ def _render_tenant_dialplan(
             dest,
             call_id=params.get("Unique-ID") or params.get("variable_uuid") or "",
             caller_number=params.get("Caller-Caller-ID-Number") or "", caller_hidden=_callback_caller_hidden(params),
+            is_tenant_purged=is_tenant_purged,
             settings=settings,
             store=store,
             now=now,
@@ -931,6 +965,7 @@ def _render_public_dialplan(
         now=now, waiting_count=waiting_count, sound_available=sound_available,
         call_id=params.get("Unique-ID") or params.get("variable_uuid") or "",
         caller_number=params.get("Caller-Caller-ID-Number") or "", caller_hidden=_callback_caller_hidden(params),
+        is_tenant_purged=is_tenant_purged,
     )
 
 
@@ -993,6 +1028,7 @@ def _render_dialplan(
             now=now,
             waiting_count=waiting_count,
             sound_available=sound_available,
+            is_tenant_purged=is_tenant_purged,
         )
     return NOT_FOUND_XML
 
@@ -1257,17 +1293,24 @@ def render_xml_curl(
     waiting_count: Callable[[str, int], int] = lambda _tenant_id, _queue_id: 0,
     sound_available: Callable[[str], bool] = lambda _path: False,
     callbacks=None,
+    announcements=None,
 ) -> str:
     """Render one FreeSWITCH ``mod_xml_curl`` response document."""
     section = (params.get("section") or "").strip().lower()
     if section == "directory":
         return _render_directory(params, settings=settings, store=store, now=clock(), is_tenant_purged=is_tenant_purged)
     if section == "dialplan":
-        private_hunt = (params.get("Hunt-Destination-Number") or "") in PRIVATE_DESTINATIONS
+        private_hunt = (params.get("Hunt-Destination-Number") or "") in PRIVATE_DESTINATIONS | {QUEUE_ANNOUNCEMENT}
         context = ((params.get("Hunt-Context") if private_hunt else None)
                    or params.get("Caller-Context") or params.get("Hunt-Context") or "").strip()
         tenant = settings.tenants.by_context(context)
         domain = (params.get("variable_domain_name") or params.get("domain") or "").strip().lower()
+        destination = params.get("Hunt-Destination-Number") if private_hunt else params.get("Caller-Destination-Number")
+        if destination == QUEUE_ANNOUNCEMENT:
+            if (announcements is None or tenant is None or domain != tenant.domain
+                    or (is_tenant_purged is not None and is_tenant_purged(tenant.tenant_id))):
+                return NOT_FOUND_XML
+            return announcements.render_announcement(tenant, params)
         if (callbacks is not None and tenant is not None and domain == tenant.domain
                 and (is_tenant_purged is None or not is_tenant_purged(tenant.tenant_id))):
             continuation = callbacks.render(tenant, params)
@@ -1305,6 +1348,7 @@ def register_xml_curl_route(
     waiting_count: Callable[[str, int], int],
     sound_available: Callable[[str], bool],
     callbacks=None,
+    announcements=None,
 ) -> None:
     """Mount the internal ``POST /fs/xml-curl`` route on ``app``."""
 
@@ -1324,5 +1368,6 @@ def register_xml_curl_route(
             waiting_count=waiting_count,
             sound_available=sound_available,
             callbacks=callbacks,
+            announcements=announcements,
         )
         return Response(content=xml, media_type=XML_MEDIA_TYPE)

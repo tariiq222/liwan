@@ -5,7 +5,7 @@ import { storyContext } from '../support/context'
 import { ivrConfig, ivrPrompts } from './telephonyIvrFixtures'
 const meta = {
  title: 'Settings/TelephonyPromptManager', component: TelephonyPromptManager,
- parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/apps/telephony/ivr.vue:89', 'رفع التسجيلات والاستماع وحماية التسجيلات المرتبطة من الإزالة.'), msw: { handlers: [http.get('/api/v1/telephony/prompts/:id/preview', () => HttpResponse.json({ contentBase64: 'UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==' }))] } },
+ parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/telephony/TelephonyIvrWorkspace.vue:112', 'رفع التسجيلات والاستماع وحماية التسجيلات المرتبطة من الإزالة.'), msw: { handlers: [http.get('/api/v1/telephony/prompts/:id/preview', () => HttpResponse.json({ contentBase64: 'UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==' }))] } },
  args: { prompts: ivrPrompts, configs: [ivrConfig], disabled: false },
  render: args => ({ components: { TelephonyPromptManager }, setup: () => ({ args }), template: '<div dir="rtl" lang="ar" class="max-w-4xl"><TelephonyPromptManager v-bind="args" /></div>' }),
 } satisfies Meta<typeof TelephonyPromptManager>

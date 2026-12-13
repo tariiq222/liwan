@@ -73,6 +73,7 @@ QUEUE_FIELDS = (
     'max_waiting_callers',
     'hold_music',
     'position_announcement',
+    'wait_time_announcement',
     'position_announcement_seconds',
     'recording',
     'callback_enabled',
@@ -192,6 +193,7 @@ IVR_OPTION_FIELDS = (
     'destination_type',
     'extension_id',
     'queue_id',
+    'target_menu_id',
     'create_date',
     'write_date',
 )

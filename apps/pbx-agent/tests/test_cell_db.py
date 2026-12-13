@@ -261,13 +261,14 @@ class PostgresCellStoreTest(unittest.TestCase):
             "FROM fs_queue_members": [(4, "1001", 1), (4, "1002", 2), (5, "2001", 1)],
             "FROM fs_queues": [
                 ("acme", 4, "Support", "700", "ring_all", 300, 3, 0, "default", False, 45, "policy", "external",
-                 "+966500000000", True, None, False, 30, None, 0, 0),
+                 "+966500000000", True, None, False, 30, None, 0, 0, True),
             ],
         }
         store = PostgresCellStore("postgresql://u:p@host/db", connect=lambda _dsn, **_kw: _FakeConn([], replies))
         (queue,) = store.list_queues("acme")
         self.assertEqual((queue.queue_id, queue.number, queue.strategy), (4, "700", "ring_all"))
         self.assertEqual((queue.no_answer_type, queue.no_answer_target), ("external", "+966500000000"))
+        self.assertTrue(queue.wait_time_announcement)
         self.assertEqual([(m.extension, m.position) for m in queue.members], [("1001", 1), ("1002", 2)])
 
     def test_stale_cache_entries_are_cleared_when_postgres_returns_none(self) -> None:

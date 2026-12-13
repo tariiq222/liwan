@@ -37,6 +37,7 @@ const QueueObjectSchema = z.strictObject({
   maxWaitingCallers: z.number().int().min(0).max(500),
   holdMusic: TelephonyHoldMusicSchema,
   positionAnnouncement: z.boolean(),
+  waitTimeAnnouncement: z.boolean(),
   positionAnnouncementSeconds: z.number().int().min(15).max(300),
   recording: TelephonyQueueRecordingSchema,
   callbackEnabled: z.boolean(),

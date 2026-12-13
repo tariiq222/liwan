@@ -17,3 +17,4 @@ export const Edit: Story = { name: 'تعديل', args: { queue: telephonyQueues[
 export const LoadFailed: Story = { name: 'تعذر التحميل', parameters: telephonyHandlers({ failure: true }) }
 
 export const Callback: Story = { name: 'Callback consent', args: { callbackAvailable: true, queue: { ...telephonyQueues[0]!, callbackEnabled: true, callbackPromptId: 4 } }, parameters: telephonyHandlers() }
+export const WaitEstimate: Story = { name: 'إعلان مدة الانتظار من البيانات الفعلية', args: { queue: { ...telephonyQueues[0]!, positionAnnouncement: false, waitTimeAnnouncement: true } }, parameters: telephonyHandlers() }

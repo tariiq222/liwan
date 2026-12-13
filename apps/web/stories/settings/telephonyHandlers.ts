@@ -13,7 +13,7 @@ export const telephonyQueues: TelephonyQueue[] = [
   {
     id: 8, name: 'خدمة العملاء', number: '6000', companyId: 1, active: true, strategy: 'longest_idle',
     maxWaitSeconds: 300, noAnswerRetries: 3, maxWaitingCallers: 0, holdMusic: 'default',
-    positionAnnouncement: true, positionAnnouncementSeconds: 45, recording: 'policy',
+    positionAnnouncement: true, waitTimeAnnouncement: false, positionAnnouncementSeconds: 45, recording: 'policy',
     callbackEnabled: false, callbackDelaySeconds: 30, callbackPromptId: null, noAnswerDestination: hangup,
     members: [
       { extension: { id: 10, number: '1001', userName: 'أحمد السالم' }, position: 1 },
@@ -23,7 +23,7 @@ export const telephonyQueues: TelephonyQueue[] = [
   {
     id: 9, name: 'المبيعات', number: '6001', companyId: 1, active: false, strategy: 'ring_all',
     maxWaitSeconds: 120, noAnswerRetries: 1, maxWaitingCallers: 10, holdMusic: 'ringback',
-    positionAnnouncement: false, positionAnnouncementSeconds: 45, recording: 'never',
+    positionAnnouncement: false, waitTimeAnnouncement: false, positionAnnouncementSeconds: 45, recording: 'never',
     callbackEnabled: false, callbackDelaySeconds: 30, callbackPromptId: null,
     noAnswerDestination: { ...hangup, type: 'queue', queue: { id: 8, name: 'خدمة العملاء' } },
     members: [],
@@ -66,8 +66,8 @@ const options: TelephonySettingsOptions = {
     destinationType: ['extension', 'queue', 'announcement', 'external', 'hangup'],
     announcement: ['unavailable', 'try_later', 'closed'],
   },
-  defaults: {},
-  ranges: {},
+  defaults: { waitTimeAnnouncement: false, positionAnnouncementSeconds: 45 },
+  ranges: { positionAnnouncementSeconds: [15, 300] },
 }
 
 const list = <T>(items: T[]) => ({ items, total: items.length })

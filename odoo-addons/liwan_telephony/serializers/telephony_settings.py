@@ -86,6 +86,7 @@ def dump_telephony_options():
             'maxWaitSeconds': DEFAULT_MAX_WAIT_SECONDS,
             'noAnswerRetries': DEFAULT_NO_ANSWER_RETRIES,
             'positionAnnouncement': DEFAULT_POSITION_ANNOUNCEMENT,
+            'waitTimeAnnouncement': False,
             'positionAnnouncementSeconds': DEFAULT_POSITION_ANNOUNCEMENT_SECONDS,
             'recording': DEFAULT_QUEUE_RECORDING,
             'callbackEnabled': False,

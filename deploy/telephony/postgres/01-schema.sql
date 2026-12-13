@@ -99,6 +99,7 @@ CREATE TABLE IF NOT EXISTS fs_queues (
     max_waiting_callers INTEGER NOT NULL,
     hold_music VARCHAR(16) NOT NULL CHECK (hold_music IN ('default', 'ringback', 'silence')),
     position_announcement BOOLEAN NOT NULL,
+    wait_time_announcement BOOLEAN NOT NULL DEFAULT FALSE,
     position_announcement_seconds INTEGER NOT NULL,
     recording VARCHAR(16) NOT NULL CHECK (recording IN ('policy', 'never')),
     no_answer_type VARCHAR(16) NOT NULL

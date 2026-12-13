@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from pbx_agent.callcenter import AGENT_EXTENSION, queue_name
+from pbx_agent.callcenter import AGENT_EXTENSION, queue_name, split_table
 from pbx_agent.cell_db import CellStoreError
 from pbx_agent.esl import EslError
 
@@ -59,14 +59,15 @@ def _members(reply: str, tenant: TenantConfig, queue_id: int, now: float) -> tup
         raise ValueError('incomplete queue snapshot')
     if lines == ['+OK']:
         return [], []
-    header = lines[0].split('|')
+    header, rows = split_table(reply)
     required = {'queue', 'session_uuid', 'joined_epoch', 'bridge_epoch', 'serving_agent', 'state'}
     if not required.issubset(header) or len(set(header)) != len(header) or len(lines) > MAX_MEMBERS + 2:
         raise ValueError('invalid queue columns')
+    if len(rows) != len(lines) - 2:
+        raise ValueError('invalid queue row')
     waiting, active = [], []
     seen = set()
-    for line in lines[1:-1]:
-        values = line.split('|')
+    for values in rows:
         if len(values) != len(header):
             raise ValueError('invalid queue row')
         row = dict(zip(header, values))

@@ -6,7 +6,6 @@ import binascii
 import hashlib
 import hmac
 import io
-import json
 import math
 import os
 import re
@@ -23,16 +22,19 @@ from pbx_agent.destinations import E164_PATTERN, TARGET_PATTERNS
 from pbx_agent.signing import CALL_ID, TENANT_ID
 
 MAX_IVR_BODY_BYTES = 16 * 1024 * 1024
-# A menu can take at most 3 * (120-second prompt + 30-second timeout). An hour keeps media available well beyond that.
+# Five menus take at most 5 * 3 * (120-second prompt + 30-second timeout).
 MEDIA_GRACE_SECONDS = 3600
-CONTINUATION_SECONDS = 900
+CONTINUATION_SECONDS = 3600
+MAX_MENU_DEPTH = 5
 IVR_CHOICE = "liwan_ivr_choice"
 DIGEST = re.compile(r"[a-f0-9]{64}\.wav")
+SNAPSHOT = re.compile(r"snapshot-[a-f0-9]{64}\.json")
+MENU_KEY = r"^[a-zA-Z0-9_-]{1,48}$"
 
 
 class IvrDestination(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
-    type: Literal["extension", "queue", "hangup"]
+    type: Literal["extension", "queue", "hangup", "menu"]
     target: str | None
 
     @model_validator(mode="after")
@@ -40,6 +42,9 @@ class IvrDestination(BaseModel):
         if self.type == "hangup":
             if self.target is not None:
                 raise ValueError("hangup has no target")
+        elif self.type == "menu":
+            if self.target is None or not re.fullmatch(MENU_KEY, self.target):
+                raise ValueError("invalid menu key")
         elif self.target is None or not TARGET_PATTERNS[self.type].fullmatch(self.target):
             raise ValueError("invalid destination")
         return self
@@ -53,7 +58,7 @@ class IvrOption(BaseModel):
     @model_validator(mode="after")
     def routed_option(self):
         if self.destination.type == "hangup":
-            raise ValueError("options must target a queue or extension")
+            raise ValueError("options must target a queue, extension or menu")
         return self
 
 
@@ -68,6 +73,8 @@ class IvrMenu(BaseModel):
 
     @model_validator(mode="after")
     def unique_digits(self):
+        if self.fallback.type == "menu":
+            raise ValueError("fallback cannot target a menu")
         if len({option.digit for option in self.options}) != len(self.options):
             raise ValueError("duplicate digit")
         return self
@@ -140,6 +147,27 @@ class IvrConfig(BaseModel):
             raise ValueError("duplicate DID binding")
         if any(binding.menu_key not in keys for binding in self.bindings):
             raise ValueError("unknown menu")
+        menus = {menu.key: menu for menu in self.menus}
+        heights = {}
+
+        def depth(key, path):
+            if key not in menus:
+                raise ValueError("unknown submenu")
+            if key in path:
+                raise ValueError("menu cycle")
+            if key in heights:
+                return heights[key]
+            height = 1
+            for option in menus[key].options:
+                if option.destination.type == "menu":
+                    height = max(height, 1 + depth(option.destination.target, (*path, key)))
+            if height > MAX_MENU_DEPTH:
+                raise ValueError("at most five menu levels")
+            heights[key] = height
+            return height
+
+        for key in menus:
+            depth(key, ())
         referenced = {menu.prompt_id for menu in self.menus}
         if self.closed_prompt_id is not None:
             referenced.add(self.closed_prompt_id)
@@ -166,7 +194,8 @@ class IvrRow(IvrConfig):
         for menu in self.menus:
             yield menu.fallback
             for option in menu.options:
-                yield option.destination
+                if option.destination.type != "menu":
+                    yield option.destination
 
 
 class IvrRevisionConflict(ValueError):
@@ -228,43 +257,97 @@ class PromptMedia:
 
     def stage(self, row: IvrRow, *, prompts: tuple[IvrPrompt, ...]) -> None:
         self.stage_tenant(row.tenant_id, prompts=prompts)
+        data = row.model_dump_json().encode()
+        self._write(self.tenant_dir(row.tenant_id) / self.snapshot_name(row), data)
+
+    @staticmethod
+    def snapshot_name(row: IvrRow) -> str:
+        return "snapshot-" + hashlib.sha256(row.model_dump_json().encode()).hexdigest() + ".json"
+
+    def retain(self, row: IvrRow, *, now: float, is_purged=lambda _: False) -> str | None:
+        """Pin an existing activation for a new call; never recreate a purged directory."""
+        with self.lock(row.tenant_id):
+            name = self.snapshot_name(row)
+            path = self.tenant_dir(row.tenant_id) / name
+            if is_purged(row.tenant_id) or path.is_symlink() or not path.parent.is_dir():
+                return None
+            if not path.is_file():
+                # Existing cells already hold validated DB routing and immutable WAVs. Upgrade only within the
+                # existing tenant directory, under the same lock as purge, after verifying every prompt digest.
+                for prompt in row.prompts:
+                    audio = self.path(row, prompt.id)
+                    if audio is None or hashlib.sha256(audio.read_bytes()).hexdigest() + ".wav" != prompt.filename:
+                        return None
+                if is_purged(row.tenant_id):
+                    return None
+                self._write(path, row.model_dump_json().encode())
+            os.utime(path, (now, now))
+            return name
+
+    def restore(self, tenant_id: str, name: str, *, now: float) -> IvrRow | None:
+        if not SNAPSHOT.fullmatch(name):
+            return None
+        with self.lock(tenant_id):
+            path = self.tenant_dir(tenant_id) / name
+            if path.is_symlink() or not path.is_file() or path.stat().st_mtime < now - CONTINUATION_SECONDS:
+                return None
+            data = path.read_bytes()
+            if len(data) > 256 * 1024 or "snapshot-" + hashlib.sha256(data).hexdigest() + ".json" != name:
+                return None
+            try:
+                row = IvrRow.model_validate_json(data)
+            except ValueError:
+                return None
+            return row if row.tenant_id == tenant_id else None
+
+    @staticmethod
+    def _write(destination: Path, data: bytes) -> None:
+        if destination.is_symlink():
+            raise ValueError("unsafe media file")
+        if destination.is_file() and destination.read_bytes() == data:
+            os.utime(destination, None)
+            return
+        descriptor, name = tempfile.mkstemp(prefix=".stage-", dir=destination.parent)
+        try:
+            with os.fdopen(descriptor, "wb") as output:
+                output.write(data)
+                output.flush()
+                os.fsync(output.fileno())
+            os.chmod(name, 0o640)
+            os.replace(name, destination)
+        finally:
+            if os.path.exists(name):
+                os.unlink(name)
 
     def stage_tenant(self, tenant_id: str, *, prompts: tuple[IvrPrompt, ...]) -> None:
         """Stage validated immutable prompts for an owning tenant configuration."""
         directory = self.tenant_dir(tenant_id)
         directory.mkdir(parents=True, mode=0o750, exist_ok=True)
         for prompt in prompts:
-            destination = directory / prompt.filename
-            if destination.is_symlink():
-                raise ValueError("unsafe media file")
-            if destination.is_file() and destination.read_bytes() == prompt.audio():
-                os.utime(destination, None)
-                continue
-            descriptor, name = tempfile.mkstemp(prefix=".stage-", dir=directory)
-            try:
-                with os.fdopen(descriptor, "wb") as output:
-                    output.write(prompt.audio())
-                    output.flush()
-                    os.fsync(output.fileno())
-                os.chmod(name, 0o640)
-                os.replace(name, destination)
-            finally:
-                if os.path.exists(name):
-                    os.unlink(name)
+            self._write(directory / prompt.filename, prompt.audio())
 
     def sweep(self, store, tenant_id: str, *, now: float) -> None:
         with self.lock(tenant_id):
             # Strict DB read: failure must not collect a current snapshot's media.
-            current = {prompt.filename for row in store.list_ivr(tenant_id) for prompt in row.prompts}
+            rows = store.list_ivr(tenant_id)
+            current = {prompt.filename for row in rows for prompt in row.prompts}
+            current.update(self.snapshot_name(row) for row in rows)
             directory = self.tenant_dir(tenant_id)
             if not directory.is_dir():
                 return
+            retained = set()
+            for path in directory.iterdir():
+                if SNAPSHOT.fullmatch(path.name):
+                    row = self.restore(tenant_id, path.name, now=now)
+                    if row is not None:
+                        retained.update(prompt.filename for prompt in row.prompts)
             for path in directory.iterdir():
                 if path.is_symlink() or not path.is_file():
                     continue
                 if path.name in current:
                     os.utime(path, (now, now))
-                elif (DIGEST.fullmatch(path.name) or path.name.startswith(".stage-")) and path.stat().st_mtime < now - MEDIA_GRACE_SECONDS:
+                elif path.name not in retained and (DIGEST.fullmatch(path.name) or SNAPSHOT.fullmatch(path.name)
+                                                   or path.name.startswith(".stage-")) and path.stat().st_mtime < now - MEDIA_GRACE_SECONDS:
                     path.unlink()
 
     def purge(self, tenant_id: str) -> int:
@@ -281,29 +364,44 @@ class PromptMedia:
             return deleted
 
 
-def continuation_token(tenant, *, call_id: str, company_id: int, line_id: int, menu: IvrMenu, now: float) -> str | None:
+class IvrContinuation(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    call: str
+    tenant: str
+    company: StrictInt = Field(gt=0)
+    line: StrictInt = Field(gt=0)
+    revision: StrictInt = Field(gt=0)
+    snapshot: str = Field(pattern=r"^snapshot-[a-f0-9]{64}\.json$")
+    menu: str = Field(pattern=MENU_KEY)
+    depth: StrictInt = Field(ge=1, le=MAX_MENU_DEPTH)
+    exp: StrictInt
+
+
+def continuation_token(tenant, *, call_id: str, company_id: int, line_id: int, menu: IvrMenu, revision: int,
+                       snapshot: str, now: float, depth: int = 1, expires: int | None = None) -> str | None:
     if not CALL_ID.fullmatch(call_id):
         return None
-    body = json.dumps({"call": call_id, "tenant": tenant.tenant_id, "company": company_id, "line": line_id,
-                       "menu": menu.model_dump(), "exp": int(now) + CONTINUATION_SECONDS}, separators=(",", ":")).encode()
+    continuation = IvrContinuation(call=call_id, tenant=tenant.tenant_id, company=company_id, line=line_id,
+                                   menu=menu.key, revision=revision, snapshot=snapshot, depth=depth,
+                                   exp=expires if expires is not None else int(now) + CONTINUATION_SECONDS)
+    body = continuation.model_dump_json().encode()
     encoded = base64.urlsafe_b64encode(body).decode().rstrip("=")
     signature = hmac.new(tenant.reverse_key, b"ivr\n" + encoded.encode(), hashlib.sha256).hexdigest()
     return encoded + "." + signature
 
 
 def verify_continuation(tenant, token: str, *, call_id: str, now: float) -> dict | None:
-    if len(token) > 8192 or not CALL_ID.fullmatch(call_id):
+    if len(token) > 1024 or not CALL_ID.fullmatch(call_id):
         return None
     encoded, _, signature = token.partition(".")
     expected = hmac.new(tenant.reverse_key, b"ivr\n" + encoded.encode(), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(signature, expected):
         return None
     try:
-        body = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+        body = IvrContinuation.model_validate_json(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))).model_dump()
         if (body["call"] != call_id or body["tenant"] != tenant.tenant_id or body["exp"] <= now
                 or body["exp"] > now + CONTINUATION_SECONDS):
             return None
-        body["menu"] = IvrMenu.model_validate(body["menu"])
         return body
     except (ValueError, KeyError, TypeError, binascii.Error):
         return None

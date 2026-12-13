@@ -90,6 +90,7 @@ class CellSchemaPostgresTest(unittest.TestCase):
     def test_missing_callback_schema_is_created_and_repeated_start_runs_no_ddl_or_lock(self) -> None:
         callback_columns = (
             "callback_enabled", "callback_delay_seconds", "callback_prompt", "callback_revision", "callback_expires_at",
+            "wait_time_announcement",
         )
         indexes = ("idx_fs_lines_company_default", "idx_fs_lines_caller_id", "idx_fs_routes_did")
         self.conn.execute(SCHEMA_SQL.read_text())
@@ -131,7 +132,10 @@ class CellSchemaPostgresTest(unittest.TestCase):
 
     def test_each_missing_callback_column_and_index_is_restored_independently(self) -> None:
         self.conn.execute(SCHEMA_SQL.read_text())
-        for column in ("callback_enabled", "callback_delay_seconds", "callback_prompt", "callback_revision", "callback_expires_at"):
+        for column in (
+            "callback_enabled", "callback_delay_seconds", "callback_prompt", "callback_revision", "callback_expires_at",
+            "wait_time_announcement",
+        ):
             with self.subTest(column=column):
                 self.conn.execute(f"ALTER TABLE fs_queues DROP COLUMN {column}")
                 self.store.check_schema()
