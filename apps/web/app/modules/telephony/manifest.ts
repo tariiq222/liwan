@@ -27,9 +27,14 @@ const manifest: AppManifest = {
     { id: 'telephony-agents', labelKey: 'telephony.agent.title', icon: 'i-lucide-headset', to: '/calls/agents', capability: 'telephony.supervise', feature: QUEUES_FEATURE },
   ],
   landing: [{ path: '/calls', capability: 'telephony.use' }],
-  isNavActive: (path, target) => (target === '/calls' && ['/calls/agents', '/calls/reports', '/calls/routing'].includes(path) ? false : undefined),
+  isNavActive: (path, target) => {
+    if (target === '/calls/reports' && path.startsWith('/calls/report-schedules/')) return true
+    if (target === '/calls' && (['/calls/agents', '/calls/reports', '/calls/routing'].includes(path) || path.startsWith('/calls/report-schedules/'))) return false
+    return undefined
+  },
   routeCapabilities: [
     { pattern: /^\/settings\/apps\/telephony\/ivr$/, capability: 'telephony.manage', feature: 'telephony.ivr' },
+    { pattern: /^\/calls\/report-schedules\/(?:new|[^/]+\/edit)$/, capability: 'telephony.supervise', feature: QUEUES_FEATURE },
     { pattern: /^\/calls\/reports$/, capability: 'telephony.supervise', feature: QUEUES_FEATURE },
     { pattern: /^\/calls\/agents$/, capability: 'telephony.supervise', feature: QUEUES_FEATURE },
     { pattern: /^\/calls(?:\/|$)/, capability: 'telephony.use' },

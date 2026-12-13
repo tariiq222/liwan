@@ -39,11 +39,7 @@ NO_RECORDING = 'This call has no recording.'
 
 def can_listen():
     """Whether the user may listen: the listening capability and the recording feature being readable, both."""
-    env = request.env
-    return (
-        env['liwan.access.service']._liwan_has_capability(env.user, 'telephony.recordings.listen', company=env.company)
-        and env['liwan.entitlement.service']._liwan_feature_read(RECORDING_FEATURE)
-    )
+    return request.env['liwan.telephony.report.service']._liwan_can_listen()
 
 
 def get_company_call(call_id):

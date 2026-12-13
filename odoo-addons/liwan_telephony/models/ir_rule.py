@@ -2,6 +2,7 @@
 from odoo import api, models
 from odoo.fields import Domain
 
+from .feature_registry import EVENTS_FEATURE, QUEUES_FEATURE
 from .telephony_ivr import IVR_MODELS
 
 # The machine identity the event route acts as. It holds the one capability its group backs and reads and writes the
@@ -17,6 +18,13 @@ class LiwanTelephonyIrRule(models.Model):
     @api.model
     def _liwan_fresh_company_domain(self, model_name, mode):
         domain = super()._liwan_fresh_company_domain(model_name, mode)
+        if model_name in ('liwan.telephony.report.schedule', 'liwan.telephony.report.attempt') and not self.env.su:
+            service = self.env['liwan.access.service']
+            use = service._liwan_operation_capability_company_ids('telephony.use')
+            supervise = service._liwan_operation_capability_company_ids('telephony.supervise')
+            entitlements = self.env['liwan.entitlement.service']
+            features = all(entitlements._liwan_feature_included(key) for key in (EVENTS_FEATURE, QUEUES_FEATURE))
+            return domain & Domain('company_id', 'in', list(set(use) & set(supervise)) if features else [])
         if model_name in IVR_MODELS and not self.env.su:
             return domain & Domain('company_id', 'in', self.env['liwan.access.service']._liwan_operation_capability_company_ids('telephony.manage'))
         if (model_name != 'liwan.telephony.call' or mode != 'read' or self.env.su
