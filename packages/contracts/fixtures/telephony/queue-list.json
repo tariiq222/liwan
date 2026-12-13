@@ -5,13 +5,30 @@
       "callbackDelaySeconds": 30,
       "callbackEnabled": false,
       "callbackPromptId": null,
-      "companyId": 3,
+      "companyId": 1,
       "holdMusic": "default",
       "id": 1,
       "maxWaitSeconds": 300,
       "maxWaitingCallers": 0,
-      "members": [],
-      "name": "Queue p1",
+      "members": [
+        {
+          "extension": {
+            "id": 2,
+            "number": "1001",
+            "userName": "Telephony Manager"
+          },
+          "position": 1
+        },
+        {
+          "extension": {
+            "id": 3,
+            "number": "1002",
+            "userName": "Phone User"
+          },
+          "position": 2
+        }
+      ],
+      "name": "Support",
       "noAnswerDestination": {
         "announcement": null,
         "extension": null,
@@ -20,12 +37,12 @@
         "type": "hangup"
       },
       "noAnswerRetries": 3,
-      "number": "7801",
+      "number": "7001",
       "positionAnnouncement": false,
-      "waitTimeAnnouncement": false,
       "positionAnnouncementSeconds": 45,
       "recording": "policy",
-      "strategy": "longest_idle"
+      "strategy": "longest_idle",
+      "waitTimeAnnouncement": false
     }
   ],
   "total": 1

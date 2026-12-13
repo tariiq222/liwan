@@ -2,8 +2,8 @@
   "active": false,
   "frequency": "daily",
   "id": 1,
-  "lastRunAt": null,
-  "lastStatus": "never",
+  "lastRunAt": "2026-01-01T00:00:00Z",
+  "lastStatus": "queued",
   "name": "Daily",
   "nextRunAt": null,
   "queue": {
