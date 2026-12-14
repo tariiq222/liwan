@@ -259,6 +259,7 @@ sys.exit(3)
         (self.root / 'deploy/odoo/upgrade_smoke.py').touch()
         (self.root / 'deploy/odoo/reseal_secrets.py').touch()
         (self.root / 'deploy/ci/upgrade_secret_box_fixture.py').touch()
+        (self.root / 'deploy/ci/upgrade_lagging_modules_fixture.py').touch()
         git_at(self.root, 'init', '-q')
         git_at(self.root, 'add', 'deploy/odoo')
         git_at(self.root, '-c', 'user.name=CI test', '-c', 'user.email=ci@example.invalid',
@@ -272,6 +273,7 @@ if 'shell' not in args: sys.exit(0)
 phase = next(Path(a.split('=', 1)[1]).stem for a in args if a.startswith('--logfile='))
 markers = {
  'seed-secret-box': 'SECRET_UPGRADE_BARE_FERNET_OK',
+ 'seed-lagging-modules': 'UPGRADE_LAGGING_MODULES_OK stock=account oca=account_asset_management',
  'box-check': 'SECRET_UPGRADE_FIXTURE_OK',
  'box-record-reseal': 'SECRET_RESEAL_OK',
  'box-verify-rerun': 'SECRET_RESEAL_RERUN_OK',
@@ -311,9 +313,9 @@ if 'deploy/classification.py' in args: Path(args[args.index('--output')+1]).writ
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
         calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
         odoo = [x for x in calls if x[0] == 'odoo-python']
-        self.assertEqual(len(odoo), 15)
-        self.assertTrue(all(x[1].endswith('/old-odoo/odoo-bin') for x in odoo[:2]))
-        self.assertEqual([x[1] for x in odoo[2:]], [str(self.odoo / 'odoo-bin')] * 13)
+        self.assertEqual(len(odoo), 16)
+        self.assertTrue(all(x[1].endswith('/old-odoo/odoo-bin') for x in odoo[:3]))
+        self.assertEqual([x[1] for x in odoo[3:]], [str(self.odoo / 'odoo-bin')] * 13)
         self.assertIn('SECRET_RESEAL_ROLLBACK_OK', process.stdout)
         self.assertIn('SECRET_RESEAL_RETIRED_OK', process.stdout)
         self.assertEqual(git_at(self.odoo, 'rev-parse', 'HEAD'), previous_pin)
