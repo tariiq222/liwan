@@ -26,7 +26,7 @@
     # balance sheet, Zakat base), mis_builder_budget (budgets by account) and account_statement_import_camt (the CAMT
     # parser behind the bank statement import, with account_statement_import_file and _base; no wizard is used).
     'depends': [
-        'liwan_api', 'liwan_notify', 'liwan_customers', 'liwan_products', 'liwan_integrations_sa', 'analytic', 'account', 'account_debit_note', 'base_vat', 'l10n_sa', 'l10n_sa_edi',
+        'liwan_api', 'liwan_notify', 'liwan_customers', 'liwan_products', 'liwan_integrations_sa', 'analytic', 'account', 'account_payment', 'account_debit_note', 'base_vat', 'l10n_sa', 'l10n_sa_edi',
         'account_financial_report', 'partner_statement', 'account_asset_management',
         'account_reconcile_oca', 'mis_builder', 'mis_builder_budget',
         'account_statement_import_base', 'account_statement_import_file', 'account_statement_import_camt',

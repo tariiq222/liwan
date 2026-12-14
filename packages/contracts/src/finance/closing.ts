@@ -22,7 +22,7 @@ export const FinanceFiscalYearSchema = z.object({
 }).strict()
 
 export const FinanceClosingBlockerCodeSchema = z.enum([
-  'year_not_ended', 'has_drafts', 'previous_year_open', 'account_not_closable',
+  'year_not_ended', 'has_drafts', 'unposted_depreciation', 'previous_year_open', 'account_not_closable',
   'no_retained_earnings_account', 'no_general_journal',
 ])
 

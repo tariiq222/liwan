@@ -11,7 +11,8 @@ capability offers is in neither list.
 from odoo import api, models
 
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
-from odoo.addons.liwan_finance.controllers.write_support import (
+from odoo.addons.liwan_finance.models.posting_gate import (
+    accounting_date,
     is_period_locked,
     zatca_blocks_posting,
 )
@@ -70,7 +71,7 @@ class LiwanFinanceActions(models.AbstractModel):
             return self._liwan_resolve(invoice.company_id, receipt, write_block)
         draft, posted = invoice.state == 'draft', invoice.state == 'posted'
         locked = 'period_locked' if is_period_locked(
-            invoice.invoice_date or invoice.date, invoice.journal_id, bool(invoice.invoice_line_ids.tax_ids), company=invoice.company_id,
+            accounting_date(invoice), invoice.journal_id, bool(invoice.invoice_line_ids.tax_ids), company=invoice.company_id,
         ) else None
         payments = posted and bool(invoice.reconciled_payment_ids.filtered(lambda payment: payment.state not in LIVE_PAYMENT_EXCLUDED))
         transition = 'has_payments' if payments else locked if posted else None

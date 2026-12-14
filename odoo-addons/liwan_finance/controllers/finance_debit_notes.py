@@ -9,13 +9,13 @@ from .finance_credit_notes import (
 )
 from .finance_invoices import _lock_context
 from .idempotency import created_response, idempotent
-from .write_support import attempt, require_open_period
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
     requires_capability,
     requires_feature,
 )
+from odoo.addons.liwan_finance.models.posting_gate import attempt, require_open_period
 from odoo.addons.liwan_finance.serializers.debit_note import parse_debit_note
 from odoo.addons.liwan_finance.serializers.invoice import dump_invoice_detail
 

@@ -46,3 +46,15 @@ class TestFinanceZatcaMapping(LiwanFinanceWriteCase):
         _draft, result = self._post(ready=True)
         self.assertRefused(result, 422, 'invalid')
         self.assertEqual(result.json()['message'], self.REFUSAL)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestFinanceCreateRefusal(LiwanFinanceWriteCase):
+    """A create Odoo rejects outside a locked period is a plain 422 ``invalid``, never a server error."""
+
+    def test_a_create_odoo_rejects_in_an_open_period_is_422_invalid(self):
+        refusal = UserError('The journal entry cannot be created.')
+        with patch.object(type(self.env['account.move']), 'create', side_effect=refusal):
+            result = self.api('POST', INVOICES, json=self.invoice_body())
+        self.assertRefused(result, 422, 'invalid')
+        self.assertEqual(result.json()['message'], str(refusal))

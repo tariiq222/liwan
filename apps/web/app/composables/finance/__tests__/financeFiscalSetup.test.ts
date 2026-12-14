@@ -179,6 +179,15 @@ describe('the messages a refusal becomes', () => {
       .toBe('t:finance.setup.fiscal.errors.fiscal_year_has_posted_entries')
   })
 
+  it('words the unposted depreciation refusal with the line count, in the card and under its field', () => {
+    const counted = (key: string, params?: Record<string, unknown>) => `${key}:${JSON.stringify(params)}`
+    const refusal = new ApiError(422, 'unposted_depreciation', 'server text', 'fiscalyear_lock_date', { count: 2 })
+    const expected = 'finance.setup.fiscal.errors.unposted_depreciation:{"count":2}'
+    expect(financeFiscalErrorKey('unposted_depreciation')).toBe('finance.setup.fiscal.errors.unposted_depreciation')
+    expect(financeFiscalSaveMessage(refusal, counted)).toBe(expected)
+    expect(financeFiscalFieldError(refusal, 'fiscalyear_lock_date', counted)).toBe(expected)
+  })
+
   it('keeps the server text for a code it does not know and never claims success', () => {
     expect(financeFiscalSaveMessage(new ApiError(422, 'unknown_refusal', 'server text'), t)).toBe('server text')
     expect(financeFiscalSaveMessage({ status: 0, message: 'socket hang up' }, t)).toBe('t:errors.saveUncertain')

@@ -54,6 +54,12 @@ describe('finance closing contracts', () => {
     expect(() => FinanceClosingPreviewSchema.parse({ ...PREVIEW, blockers: [{ code: 'x', message: 'm', details: {} }] })).toThrow()
   })
 
+  it('accepts the unposted depreciation blocker and its refusal code', () => {
+    const blocker = { code: 'unposted_depreciation', message: 'post the depreciation', details: { count: 2 } }
+    expect(FinanceClosingPreviewSchema.parse({ ...PREVIEW, blockers: [blocker] }).blockers).toEqual([blocker])
+    expect(FinanceClosingErrorCodeSchema.parse('unposted_depreciation')).toBe('unposted_depreciation')
+  })
+
   it('lists the closing refusals', () => {
     expect(FinanceClosingErrorCodeSchema.parse('already_closed')).toBe('already_closed')
     expect(FinanceClosingErrorCodeSchema.parse('year_not_ended')).toBe('year_not_ended')

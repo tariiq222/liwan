@@ -4,12 +4,13 @@ from odoo.exceptions import MissingError
 from odoo.http import request
 
 from .common import list_page, parse_choice, require_capability
-from .write_support import attempt, company_records, currency_id_of
+from .write_support import company_records, currency_id_of
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
     requires_feature,
 )
+from odoo.addons.liwan_finance.models.posting_gate import attempt
 from odoo.addons.liwan_finance.serializers.journal import (
     dump_journal,
     dump_journals,

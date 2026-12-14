@@ -1,5 +1,4 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from contextlib import contextmanager
 from datetime import date
 from functools import partial
 from typing import NamedTuple
@@ -15,7 +14,6 @@ from odoo.tools import mute_logger
 
 from .common import RUNS, VALID_IBAN, PayrollFinanceCase
 from odoo.addons.liwan_api.controllers.common import ApiError
-from odoo.addons.liwan_finance.controllers import write_support
 from odoo.addons.liwan_hr.rules import LiwanHrRule
 from odoo.addons.liwan_hr.tests.common import set_hr_feature
 from odoo.addons.liwan_hr_finance.models.account_move import AccountMove as PayrollMove
@@ -52,34 +50,6 @@ class RaceFixture(NamedTuple):
     plan_id: int
     center_id: int
     account_ids: tuple
-
-
-class RaceRequest:
-    """Stands in for ``odoo.http.request`` while the posting helpers run outside a browser request.
-
-    ``is_period_locked`` reads the company from ``request.env`` when the caller names none, as ``refusal``
-    does; the falsy stand-in also keeps ``odoo.service.model.retrying`` from reaching into a request
-    session, its uploaded files or its input stream when it re-runs a request after a serialization
-    failure.
-    """
-
-    def __init__(self, env):
-        self.env = env
-
-    def __bool__(self):
-        return False
-
-
-@contextmanager
-def race_request():
-    """Bind a mutable :class:`RaceRequest` where the finance write helpers read the request."""
-    original = write_support.request
-    stub = RaceRequest(None)
-    write_support.request = stub
-    try:
-        yield stub
-    finally:
-        write_support.request = original
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -287,15 +257,25 @@ class TestPayrollPosting(PayrollFinanceCase):
         self.assertFalse(self.env['account.move'].search_count([('liwan_payroll_origin', '=', 'run')]))
         self.assertEqual(self.api('GET', f"{RUNS}/{run['id']}").json()['state'], 'approved')
 
+    def test_the_payroll_kinds_are_registered_and_none_is_a_system_kind(self):
+        kinds = self.env['account.move']._liwan_posting_kinds()
+        self.assertEqual({'payroll_run', 'payroll_payment', 'payroll_eos_provision'} - set(kinds), set())
+        self.assertFalse(any(kinds[name].system for name in kinds if name.startswith('payroll_')))
+        self.assertIn('entry', kinds)
+
+    def test_a_run_posts_as_the_payroll_run_kind(self):
+        run = self.env['hr.payslip.run'].browse(self._approved_run([self.e1, self.e2], MONTH)['id'])
+        with self.kinds_seen() as seen:
+            self.env['liwan.hr.payroll.posting']._liwan_post(run)
+        self.assertEqual(set(seen), {'payroll_run'})
+
     def test_post_reads_the_lock_of_the_run_company_while_working_elsewhere(self):
         """The lock of the run's own company refuses the post, not the one of the session's working company."""
         run = self.env['hr.payslip.run'].browse(self._approved_run([self.e1, self.e2], MONTH)['id'])
         self.company.hard_lock_date = date(2026, 11, 30)
         env = self.env(context={'allowed_company_ids': [self.other_company.id, self.company.id]})
-        with race_request() as request_stub:
-            request_stub.env = env
-            with self.assertRaises(ApiError) as refusal:
-                env['liwan.hr.payroll.posting']._liwan_post(run)
+        with self.assertRaises(ApiError) as refusal:
+            env['liwan.hr.payroll.posting']._liwan_post(run)
         self.assertEqual((refusal.exception.status, refusal.exception.code), (422, 'period_locked'))
         self.assertEqual(refusal.exception.field, 'date')
         self.assertEqual(run.liwan_state, 'approved')
@@ -306,9 +286,7 @@ class TestPayrollPosting(PayrollFinanceCase):
         run = self.env['hr.payslip.run'].browse(self._approved_run([self.e1, self.e2], MONTH)['id'])
         self.other_company.hard_lock_date = date(2026, 11, 30)
         env = self.env(context={'allowed_company_ids': [self.other_company.id, self.company.id]})
-        with race_request() as request_stub:
-            request_stub.env = env
-            move = env['liwan.hr.payroll.posting']._liwan_post(run)
+        move = env['liwan.hr.payroll.posting']._liwan_post(run)
         self.assertEqual((move.company_id, move.state), (self.company, 'posted'))
         self.assertEqual(run.liwan_state, 'posted')
 
@@ -318,10 +296,9 @@ class TestPayrollPosting(PayrollFinanceCase):
         self.other_company.hard_lock_date = date(2026, 11, 30)
         env = self.env(context={'allowed_company_ids': [self.other_company.id, self.company.id]})
         refused = UserError('the analytic distribution is not valid')
-        with race_request() as request_stub, patch.object(
+        with patch.object(
             self.env.registry['account.move'], 'action_post', side_effect=refused,
         ):
-            request_stub.env = env
             with self.assertRaises(ApiError) as refusal:
                 env['liwan.hr.payroll.posting']._liwan_post(run)
         self.assertEqual((refusal.exception.status, refusal.exception.code), (422, 'invalid'))
@@ -479,9 +456,7 @@ class TestPayrollAccountingRace(TransactionCase):
             run._liwan_compute()
             run._liwan_approve()
             if posted:
-                with race_request() as request_stub:
-                    request_stub.env = env
-                    env['liwan.hr.payroll.posting']._liwan_post(run)
+                env['liwan.hr.payroll.posting']._liwan_post(run)
             fixture = RaceFixture(
                 company.id, run.id, run.name, journal.id, bank.id, department.id, employee.id,
                 structure.id, plan.id, center.id, tuple(account.id for account in accounts),
@@ -561,34 +536,30 @@ class TestPayrollAccountingRace(TransactionCase):
     def test_concurrent_posting_books_one_entry(self):
         fixture = self._fixture(POST_RACE_MONTH)
         try:
-            with race_request() as request_stub:
-                with self.registry.cursor() as loser:
-                    loser_env = api.Environment(loser, SUPERUSER_ID, {'allowed_company_ids': [fixture.company_id]})
-                    request_stub.env = loser_env
-                    loser_run = loser_env['hr.payslip.run'].browse(fixture.run_id)
-                    self.assertEqual(loser_run.liwan_state, 'approved')  # the loser's own snapshot
-                    with self.registry.cursor() as winner:
-                        winner_env = api.Environment(
-                            winner, SUPERUSER_ID, {'allowed_company_ids': [fixture.company_id]},
-                        )
-                        request_stub.env = winner_env
-                        move = winner_env['liwan.hr.payroll.posting']._liwan_post(
-                            winner_env['hr.payslip.run'].browse(fixture.run_id),
-                        )
-                        winner.commit()
-                        self.assertEqual(move.state, 'posted')
-                    request_stub.env = loser_env
-                    with mute_logger('odoo.sql_db'), self.assertLogs('odoo.service.model', level='INFO') as logs:
-                        with self.assertRaises(LiwanHrRule) as refusal:
-                            service_model.retrying(
-                                partial(loser_env['liwan.hr.payroll.posting']._liwan_post, loser_run),
-                                env=loser_env,
-                            )
-                    self.assertEqual(refusal.exception.status, 403)
-                    self.assertEqual(refusal.exception.code, 'transition_forbidden')
-                    self.assertTrue(
-                        any('SERIALIZATION_FAILURE' in line for line in logs.output), logs.output,
+            with self.registry.cursor() as loser:
+                loser_env = api.Environment(loser, SUPERUSER_ID, {'allowed_company_ids': [fixture.company_id]})
+                loser_run = loser_env['hr.payslip.run'].browse(fixture.run_id)
+                self.assertEqual(loser_run.liwan_state, 'approved')  # the loser's own snapshot
+                with self.registry.cursor() as winner:
+                    winner_env = api.Environment(
+                        winner, SUPERUSER_ID, {'allowed_company_ids': [fixture.company_id]},
                     )
+                    move = winner_env['liwan.hr.payroll.posting']._liwan_post(
+                        winner_env['hr.payslip.run'].browse(fixture.run_id),
+                    )
+                    winner.commit()
+                    self.assertEqual(move.state, 'posted')
+                with mute_logger('odoo.sql_db'), self.assertLogs('odoo.service.model', level='INFO') as logs:
+                    with self.assertRaises(LiwanHrRule) as refusal:
+                        service_model.retrying(
+                            partial(loser_env['liwan.hr.payroll.posting']._liwan_post, loser_run),
+                            env=loser_env,
+                        )
+                self.assertEqual(refusal.exception.status, 403)
+                self.assertEqual(refusal.exception.code, 'transition_forbidden')
+                self.assertTrue(
+                    any('SERIALIZATION_FAILURE' in line for line in logs.output), logs.output,
+                )
             self.assertEqual(self._reading(fixture), ('posted', 1, 0))
         finally:
             self._cleanup(fixture)
@@ -596,38 +567,34 @@ class TestPayrollAccountingRace(TransactionCase):
     def test_concurrent_payment_books_one_payment(self):
         fixture = self._fixture(PAYMENT_RACE_MONTH, posted=True)
         try:
-            with race_request() as request_stub:
-                with self.registry.cursor() as loser:
-                    loser_env = api.Environment(loser, SUPERUSER_ID, {'allowed_company_ids': [fixture.company_id]})
-                    request_stub.env = loser_env
-                    loser_run = loser_env['hr.payslip.run'].browse(fixture.run_id)
-                    self.assertEqual(loser_run.liwan_state, 'posted')  # the loser's own snapshot
-                    with self.registry.cursor() as winner:
-                        winner_env = api.Environment(
-                            winner, SUPERUSER_ID, {'allowed_company_ids': [fixture.company_id]},
-                        )
-                        request_stub.env = winner_env
-                        payment = winner_env['liwan.hr.payroll.posting']._liwan_record_payment(
-                            winner_env['hr.payslip.run'].browse(fixture.run_id),
-                            winner_env['account.journal'].browse(fixture.bank_id), date(2027, 8, 1),
-                        )
-                        winner.commit()
-                        self.assertEqual(payment.state, 'in_process')
-                    request_stub.env = loser_env
-                    with mute_logger('odoo.sql_db'), self.assertLogs('odoo.service.model', level='INFO') as logs:
-                        with self.assertRaises(LiwanHrRule) as refusal:
-                            service_model.retrying(
-                                partial(
-                                    loser_env['liwan.hr.payroll.posting']._liwan_record_payment,
-                                    loser_run, loser_env['account.journal'].browse(fixture.bank_id), date(2027, 8, 1),
-                                ),
-                                env=loser_env,
-                            )
-                    self.assertEqual(refusal.exception.status, 403)
-                    self.assertEqual(refusal.exception.code, 'transition_forbidden')
-                    self.assertTrue(
-                        any('SERIALIZATION_FAILURE' in line for line in logs.output), logs.output,
+            with self.registry.cursor() as loser:
+                loser_env = api.Environment(loser, SUPERUSER_ID, {'allowed_company_ids': [fixture.company_id]})
+                loser_run = loser_env['hr.payslip.run'].browse(fixture.run_id)
+                self.assertEqual(loser_run.liwan_state, 'posted')  # the loser's own snapshot
+                with self.registry.cursor() as winner:
+                    winner_env = api.Environment(
+                        winner, SUPERUSER_ID, {'allowed_company_ids': [fixture.company_id]},
                     )
+                    payment = winner_env['liwan.hr.payroll.posting']._liwan_record_payment(
+                        winner_env['hr.payslip.run'].browse(fixture.run_id),
+                        winner_env['account.journal'].browse(fixture.bank_id), date(2027, 8, 1),
+                    )
+                    winner.commit()
+                    self.assertEqual(payment.state, 'in_process')
+                with mute_logger('odoo.sql_db'), self.assertLogs('odoo.service.model', level='INFO') as logs:
+                    with self.assertRaises(LiwanHrRule) as refusal:
+                        service_model.retrying(
+                            partial(
+                                loser_env['liwan.hr.payroll.posting']._liwan_record_payment,
+                                loser_run, loser_env['account.journal'].browse(fixture.bank_id), date(2027, 8, 1),
+                            ),
+                            env=loser_env,
+                        )
+                self.assertEqual(refusal.exception.status, 403)
+                self.assertEqual(refusal.exception.code, 'transition_forbidden')
+                self.assertTrue(
+                    any('SERIALIZATION_FAILURE' in line for line in logs.output), logs.output,
+                )
             self.assertEqual(self._reading(fixture), ('paid', 1, 1))
         finally:
             self._cleanup(fixture)

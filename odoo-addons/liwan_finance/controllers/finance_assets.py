@@ -5,18 +5,17 @@ from odoo.http import request
 
 from .common import list_page, parse_choice, require_capability, state_summary
 from .finance_partners import company_partners_domain
-from .write_support import (
-    attempt,
-    company_records,
-    is_period_locked,
-    period_locked,
-    require_state,
-)
+from .write_support import company_records, require_state
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
     parse_positive_int,
     requires_feature,
+)
+from odoo.addons.liwan_finance.models.posting_gate import (
+    attempt,
+    is_period_locked,
+    period_locked,
 )
 from odoo.addons.liwan_finance.serializers.asset import (
     dump_asset_detail,
@@ -37,6 +36,11 @@ def _find_asset(asset_id):
     if not asset:
         raise MissingError(request.env._('account.asset %(id)s does not exist', id=asset_id))
     return asset
+
+
+def _locked_lines_details(lines):
+    """The ``details`` of a ``period_locked`` refusal naming the depreciation lines a lock date covers."""
+    return {'lines': [{'asset_id': line.asset_id.id, 'line_id': line.id, 'date': dump_day(line.line_date)} for line in lines]}
 
 
 def _asset_values(parsed, company=None):
@@ -112,7 +116,7 @@ class FinanceAssetController(http.Controller):
         """A draft asset on a profile: the depreciation method comes from the profile, the board when it is validated."""
         require_capability('finance.assets.manage')
         values = _asset_values(parse_asset_create(payload))
-        asset = attempt(lambda: request.env['account.asset'].create(values), day=values['date_start'])
+        asset = attempt(lambda: request.env['account.asset'].create(values))
         request.env['liwan.finance.audit.event']._liwan_log('asset_created', asset, fields_written=tuple(values), outcome=asset.state)
         return request.make_json_response(dump_asset_detail(asset), status=201)
 
@@ -157,7 +161,7 @@ class FinanceAssetController(http.Controller):
         asset = _find_asset(asset_id)
         require_state(asset, 'draft', 'not_draft')
         company = asset.company_id
-        attempt(asset.unlink, company=company)
+        attempt(asset.unlink)
         request.env['liwan.finance.audit.event']._liwan_log(
             'asset_deleted', asset, fields_written=('unlink',), outcome='deleted', company=company,
         )
@@ -184,13 +188,17 @@ class FinanceAssetController(http.Controller):
 
         This is the OCA wizard's job, done with its ``_compute_entries`` (recompute triggers included) in the
         caller's rights: the wizard itself needs the full Accountant group. A line that cannot be posted
-        refuses the whole request (422 ``invalid``): nothing is posted.
+        refuses the whole request (422 ``invalid``): nothing is posted. A line due in a locked period is 422
+        ``period_locked`` on ``date``, ``details.lines`` naming it.
         """
         require_capability('finance.assets.manage')
         day = parse_compute_depreciation(payload)['date']
         if day > fields.Date.context_today(request.env['account.asset']):
             raise ApiError(422, 'invalid', 'date must not be in the future', field='date')
         assets = request.env['account.asset'].search([('company_id', 'in', request.env.companies.ids), ('state', '=', 'open')])
+        locked = assets._liwan_locked_due_lines(day)
+        if locked:
+            raise period_locked(field='date', details=_locked_lines_details(locked))
         move_ids, error_log = attempt(lambda: assets._compute_entries(day, check_triggers=True), day=day, company=assets.company_id)
         if error_log:
             raise ApiError(422, 'invalid', error_log.strip())
@@ -219,6 +227,10 @@ class FinanceAssetController(http.Controller):
         parsed = parse_asset_dispose(payload)
         if is_period_locked(parsed['date_remove'], asset.profile_id.journal_id, company=asset.company_id):
             raise period_locked(field='date_remove')
+        # The removal books the depreciation due up to its date first.
+        locked = asset._liwan_locked_due_lines(parsed['date_remove'])
+        if locked:
+            raise period_locked(field='date_remove', details=_locked_lines_details(locked))
         accounts = {}
         for field, profile_field, wizard_field in (
             ('sale_account_id', None, 'account_sale_id'),

@@ -6,12 +6,7 @@ from odoo import Command, api, fields, models
 
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_core.models.protected_write import marked
-from odoo.addons.liwan_finance.controllers.write_support import (
-    attempt,
-    is_period_locked,
-    period_locked,
-    require_balanced,
-)
+from odoo.addons.liwan_finance.models.posting_gate import attempt, require_balanced
 from odoo.addons.liwan_hr.models.payroll_math import money
 from odoo.addons.liwan_hr_finance.models.account_move import NET_CREATE_MARKER
 from odoo.addons.liwan_hr_finance.models.payroll_finance_settings import account_field
@@ -147,7 +142,7 @@ class LiwanHrPayrollPosting(models.AbstractModel):
                 Command.create({key: value for key, value in line.items() if key != 'employee_id'}) for line in lines
             ],
         })
-        attempt(move.action_post, day=run.date_end, journal=journal, company=run.company_id)
+        attempt(move._liwan_as_posting_kind(f'payroll_{origin}').action_post, day=run.date_end, journal=journal, company=run.company_id)
         return move
 
     def _liwan_preview(self, run):
@@ -167,8 +162,6 @@ class LiwanHrPayrollPosting(models.AbstractModel):
         journal = self._liwan_journal(settings)
         lines, _warnings = self._liwan_posting_lines(run, settings)
         require_balanced(lines, company=run.company_id)
-        if is_period_locked(run.date_end, journal, company=run.company_id):  # the run's company owns the lock
-            raise period_locked(field='date')
         with marked(self.env, {NET_CREATE_MARKER: [self.env.uid]}):
             move = self._liwan_create_entry(run, journal, run.name, 'run', lines)
         run.write({'liwan_move_id': move.id, 'liwan_state': 'posted'})
@@ -188,8 +181,6 @@ class LiwanHrPayrollPosting(models.AbstractModel):
             raise ApiError(422, 'invalid', 'the run has no posted payroll entry', field='state')
         if fields.Date.to_date(day) < move.date:
             raise ApiError(422, 'invalid', 'the payment date is before the payroll entry', field='date')
-        if is_period_locked(day, journal, company=run.company_id):  # the run's company owns the lock
-            raise period_locked(field='date')
         owed = move.line_ids.filtered('liwan_payroll_net_salary')
         payable = owed.account_id
         currency = run.company_id.currency_id
@@ -201,11 +192,12 @@ class LiwanHrPayrollPosting(models.AbstractModel):
         if amount <= 0:
             raise ApiError(422, 'invalid', 'the run owes no salaries payable', field='state')
         owed = owed.filtered(lambda line: not line.reconciled)
+        kinds = self.env['account.move']._liwan_posting_kinds()
         payment = self.env['account.payment'].create({
             'payment_type': 'outbound', 'partner_type': 'supplier', 'amount': float(amount),
             'date': day, 'journal_id': journal.id, 'memo': run.name, 'destination_account_id': payable.id,
         })
-        attempt(payment.action_post, day=day, journal=journal, company=run.company_id)
+        attempt(payment.with_context(liwan_posting_kind=kinds['payroll_payment']).action_post, day=day, journal=journal, company=run.company_id)
         payment.move_id.liwan_payroll_origin = 'payment'
         (owed | payment.move_id.line_ids.filtered(lambda line: line.account_id == payable and line.debit > 0)).reconcile()
         if not all(owed.mapped('reconciled')):

@@ -2,7 +2,10 @@
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, UserError
 
+from odoo.addons.liwan_finance.models.posting_gate import PostingKind
+
 NET_CREATE_MARKER = 'liwan_hr_finance.net_salary_create'
+PAYROLL_KINDS = ('payroll_run', 'payroll_payment', 'payroll_eos_provision')
 
 
 class AccountMoveLine(models.Model):
@@ -32,6 +35,9 @@ class AccountMove(models.Model):
         string='Payroll origin', copy=False, readonly=True, index='btree_not_null',
         help='What generated the entry, like origin_payment_id for a payment entry.',
     )
+
+    def _liwan_posting_kinds(self):
+        return {**super()._liwan_posting_kinds(), **{name: PostingKind(name) for name in PAYROLL_KINDS}}
 
     def _liwan_forward(self, method, *args, **kwargs):
         """Run the stock ``method`` once the entry is known not to be one payroll generated."""

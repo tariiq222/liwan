@@ -5,7 +5,7 @@ from decimal import Decimal
 from odoo import api, fields, models
 
 from odoo.addons.liwan_api.controllers.common import ApiError
-from odoo.addons.liwan_finance.controllers.write_support import (
+from odoo.addons.liwan_finance.models.posting_gate import (
     is_period_locked,
     period_locked,
     require_balanced,
