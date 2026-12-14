@@ -5,7 +5,7 @@ import { saveErrorMessage } from '@/utils/formFeedback'
 import { salesRefusalKey, salesTemplateFormField, type SalesTemplateField } from '@/composables/sales/salesErrors'
 import { emptySalesTemplateDraft, hasSalesTemplateDraftErrors, salesTemplateBody, salesTemplateDraftFromTemplate, salesTemplateDraftSnapshot, validateSalesTemplateDraft, type SalesTemplateDraft, type SalesTemplateDraftErrors } from '@/composables/sales/salesTemplateDraft'
 import { useCreateSalesTemplate, useUpdateSalesTemplate } from '@/composables/sales/useSalesTemplates'
-import SalesLinesEditor from './SalesLinesEditor.vue'
+import { useSalesLinesEditor } from '@/composables/sales/useSalesLinesEditor'
 
 // The create form of the route-backed panel and the edit page of a quotation template: its name, how many days a quotation
 // started from it stays valid (0 keeps the tenant's setting), its terms and its lines. The lines carry a product and a
@@ -41,6 +41,9 @@ const refusalMessage = computed(() => {
 const refusedLine = computed(() => refusedField.value?.kind === 'line' && refusedField.value.index < draft.value.lines.length
   ? { index: refusedField.value.index, field: refusedField.value.field, message: refusalMessage.value }
   : null)
+const draftLines = computed({ get: () => draft.value.lines, set: lines => { draft.value.lines = lines } })
+const lineErrors = computed(() => errors.value.lines)
+const { editorProps: linesProps, pick: pickLineProduct } = useSalesLinesEditor(draftLines, lineErrors, refusedLine, false)
 const headerError = (field: SalesTemplateField) => refusedField.value?.kind === 'template' && refusedField.value.field === field ? refusalMessage.value : undefined
 const alertVisible = computed(() => !!formError.value && !refusedField.value)
 
@@ -86,7 +89,7 @@ async function submit() {
     </SharedFormSection>
     <SharedFormSection panel :title="t('sales.templates.form.lines')" :description="t('sales.templates.form.linesHint')">
       <p v-if="errors.noLines" role="alert" class="text-sm text-error">{{ t('sales.lines.errors.none') }}</p>
-      <SalesLinesEditor v-model="draft.lines" :errors="errors.lines" :refused="refusedLine" :disabled="off" :priced="false" />
+      <SharedLinesEditor v-model="draft.lines" v-bind="linesProps" :disabled="off" @pick="pickLineProduct" />
     </SharedFormSection>
     <SharedFormActions>
       <UButton type="button" color="neutral" variant="outline" :to="props.backTo" :label="t('app.cancel')" />

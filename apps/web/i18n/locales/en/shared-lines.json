@@ -1,0 +1,20 @@
+{
+  "sharedLines": {
+    "empty": "No lines.",
+    "product": "Product",
+    "productSearch": "Search a product for the line",
+    "changeProduct": "Change product",
+    "removeProduct": "Remove product",
+    "description": "Description",
+    "quantity": "Quantity",
+    "unitPrice": "Unit price",
+    "discount": "Discount %",
+    "amount": "Line amount",
+    "moveUp": "Move line up",
+    "moveDown": "Move line down",
+    "remove": "Remove line {number}",
+    "aria": "Line {number}: {field}",
+    "productNone": "No product",
+    "pickProduct": "Pick a product"
+  }
+}

@@ -15,7 +15,9 @@ function vueFiles(dir: string): string[] {
   })
 }
 
-const inputs = vueFiles(finance).flatMap(file =>
+// The shared line editor holds the quantity, price and discount boxes of the invoice lines.
+const shared = resolve(finance, '../shared/form')
+const inputs = [...vueFiles(finance), ...vueFiles(shared)].flatMap(file =>
   (readFileSync(file, 'utf8').match(/<UInput\b[^>]*>/g) ?? []).map(tag => ({ file: relative(finance, file), tag })))
 
 describe('finance decimal inputs keep the typed string', () => {
