@@ -8,11 +8,12 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 from deploy.shared.test_dbselect import load_module  # noqa: E402 - the module of the Odoo listing, loaded by path, as its own test does
-from tools.shared_saas_lifecycle.test_tenant_drop_effect import POSTGRES_AVAILABLE, PostgresCluster  # noqa: E402
+from tools.shared_saas_lifecycle.test_tenant_drop_effect import POSTGRES_AVAILABLE, PostgresCluster  # noqa: E402 - path set above
 
 from deploy.release.tenant_postgres import (tenant_create_database_sql, tenant_isolation_sql, tenant_isolation_statements,
                                             POSTGRES_ADMIN_ROLE, ODOO_RUNTIME_ROLE, RUNTIME_ROLE_RULES,
-                                            runtime_role_assertion_sql, tenant_bootstrap_sql, session_role, cluster_connect_grant_sql)
+                                            runtime_role_assertion_sql, tenant_bootstrap_sql, session_role, cluster_connect_grant_sql,
+                                            ALL_RULES, BINDING_RULE, RULES_AT_ANY_TIME)
 
 
 class TenantIsolationTests(unittest.TestCase):
@@ -88,6 +89,19 @@ class RuntimeRoleTests(unittest.TestCase):
         self.assertIn("d.datname <> ALL(ARRAY['tenant_a', 'tenant_b']::text[])", sql)
         self.assertIn("rolname = 'odoo'", sql)
         self.assertNotIn('%(', sql)
+
+    def test_the_rules_asked_for_are_the_rules_raised_in_their_own_order(self):
+        self.assertEqual(ALL_RULES, tuple(reason for reason, _ in RUNTIME_ROLE_RULES))
+        self.assertEqual(RULES_AT_ANY_TIME, tuple(reason for reason in ALL_RULES if reason != BINDING_RULE))
+        sql = runtime_role_assertion_sql('odoo', ['tenant_a'], RULES_AT_ANY_TIME)
+        self.assertEqual(sql.count('RAISE EXCEPTION'), len(ALL_RULES) - 1)
+        self.assertNotIn(BINDING_RULE, sql)
+        self.assertEqual(runtime_role_assertion_sql('odoo', ['tenant_a']), runtime_role_assertion_sql('odoo', ['tenant_a'], ALL_RULES))
+        only = runtime_role_assertion_sql('odoo', ['tenant_a'], (BINDING_RULE,))
+        self.assertEqual(only.count('RAISE EXCEPTION'), 1)
+        for reasons in ((), ('no_such_rule',), (BINDING_RULE, 'no_such_rule')):
+            with self.assertRaisesRegex(ValueError, 'runtime_rules_rejected'):
+                runtime_role_assertion_sql('odoo', ['tenant_a'], reasons)
 
     def test_assertion_accepts_no_databases_and_rejects_unsafe_input(self):
         self.assertIn('ARRAY[]::text[]', runtime_role_assertion_sql('odoo', []))

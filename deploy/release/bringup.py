@@ -39,8 +39,8 @@ from typing import Callable
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from deploy import alerts  # noqa: E402 - path set just above
-from deploy.backup import cli  # noqa: E402
-from deploy.backup.errors import BackupError  # noqa: E402
+from deploy.backup import cli  # noqa: E402 - path set above
+from deploy.backup.errors import BackupError  # noqa: E402 - path set above
 from deploy.release import common, pools, proof  # noqa: E402
 from deploy.release.release import (  # noqa: E402
     CONFIG_KEYS, CONTROL_DB_PORT, PROOF_DIR_KEY, PROOF_KEY_FILE_KEY, PROOF_PUBLIC_KEY_KEY, PROOF_URL_KEY, RELEASE_FOLDER,

@@ -169,7 +169,11 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    run's marker until step 8 starts the candidate `proxy`, and visitors get the missing listener for that window instead.
    From the next release on the running proxy carries the gate and answers the 503 from the moment the marker is persisted.
 6. Snapshot every database (`CREATE DATABASE ... TEMPLATE`) and hard-link every filestore.
-7. Upgrade every tenant database (`tools/upgrade_log_guard.py` on its log, then `deploy/odoo/upgrade_smoke.py`); with two or
+7. Upgrade every tenant database with `-u base -i <upgradeModules>`: `-u base` is Odoo's own "every installed module", so
+   stock and OCA modules are raised with the LiwanOS ones (a module left behind would make the cron schema gate skip the
+   tenant), and `-i` installs the release modules the tenant lacks. Every installed module is reloaded per tenant, so this
+   step, and with it the maintenance window, is longer than an upgrade of the release modules alone and grows with the
+   tenant's installed set. Then `tools/upgrade_log_guard.py` on its log and `deploy/odoo/upgrade_smoke.py`; with two or
    more tenants the canary goes first and the others wait for its probe ("The canary tenant"). Then
    converge the control roles again (idempotent; a first deploy has no control database before this) and migrate the control plane as the
    owner role (a populated database must sit on a version this build knows: one that is unknown, or newer
@@ -374,6 +378,7 @@ tag of the release whose snapshots are kept, which is the release being left, no
 | `backup_in_progress`, `worker_drain_timed_out`, `worker_drain_uncertain` | a capture still ran after 600 seconds, or the shared worker did not drain: both waits are made before the restore starts, so the site keeps serving, the worker gets its permit back and nothing is changed. Wait for the backup or the worker, then run the command again |
 | `lock_held` | another run holds the host or the pool lock; unlike the other commands, which answer `nothing to do`, the restore is refused (exit 2) so that it never looks done |
 | `grace_snapshots_missing` | a snapshot database or filestore copy the record names is gone or is not the one it recorded |
+| `bound_databases_unreadable` | the record was written before it held the registry's bound database list (the previous tool version), and the registry cannot be read to supply it: fix the registry (`tenant_registry_unavailable`), then run the command again |
 
 **What it does.** It builds a run from the record, takes the backup hold and drains the worker (the two waits that can refuse),
 and then takes the rollback path, so everything `rollback` does applies: the
@@ -672,7 +677,7 @@ is started again.
 | `canary_unknown` | `refused`, 2 | The same place, the same record. | The key names an id the tenant registry does not hold (the database name is not an id). Correct it, then `rollback` and start again. |
 | `invalid_snapshot_grace` | `refused`, 2 | `prepare`, first of all, in phase `verified`: nothing is recorded in `failed.json`. | `LIWAN_RELEASE_SNAPSHOT_GRACE_HOURS` is not a whole number from 0 to 720. Fix the release config and start the job again. |
 | `snapshot_grace_drop_failed` | `failed`, 4 (`rolled back` when it ends a run in `prepare`) | Dropping the kept snapshots of an earlier release, at the start of `run`, in `prepare` or in `prune-snapshots`. | A `psql` statement failed (the database container is down or restarting). The record stays; the next run retries. |
-| `no_grace_record`, `grace_release_mismatch`, `grace_expired`, `run_unfinished`, `halt_record_present`, `tenant_created_since`, `tenant_deleted_since`, `grace_snapshots_missing`, `backup_in_progress`, `worker_drain_timed_out`, `worker_drain_uncertain`, `lock_held`, `release_required` | `refused`, 2 | `emergency-restore`, before anything is stopped. | Each cause and its remedy are in "Emergency restore of a committed release". |
+| `no_grace_record`, `grace_release_mismatch`, `grace_expired`, `run_unfinished`, `halt_record_present`, `tenant_created_since`, `tenant_deleted_since`, `grace_snapshots_missing`, `backup_in_progress`, `worker_drain_timed_out`, `worker_drain_uncertain`, `lock_held`, `release_required`, `bound_databases_unreadable` | `refused`, 2 | `emergency-restore`, before anything is stopped. | Each cause and its remedy are in "Emergency restore of a committed release". |
 | `canary_probe_failed` | `rolled back`, 4 | `upgrading`, after the canary was upgraded and the candidate started privately; no other tenant has been upgraded. | The sign-in page, the API read or the cron heartbeat of the canary failed ("The canary tenant"). The job log holds the `CANARY_SIGN_IN_*` or `CANARY_PROBE_*` line that names the part; read the candidate's `web` and `odoo` logs, fix it and release again. |
 
 ## State: one directory per pool
@@ -964,7 +969,7 @@ inside a tenant database is the `pg_dump` of the capture. The tenant template is
 (`tenant_bootstrap_sql`) as `postgres` in the still empty `_build` database, and a copy needs no admin session inside the new tenant database at all. The release checks this with a single SQL assertion run as `postgres` (`runtime_role_assertion_sql`), in the prepare
 step when a release is already served, before the first image pull and the first admin size query (`RESULT: refused runtime_role_rejected`, nothing stopped
 and the served release untouched; the candidate is recorded in `failed.json`, so the schedule alerts once per candidate and `rollback` clears it), again at the capture step with the tenant
-databases of the stopped worker, and in the start step before any application starts (the run rolls back). A volume that still has a privileged `odoo` or no
+databases of the stopped worker (the same refusal, recorded the same way, with the worker's permit returned), and in the start step before any application starts (the run rolls back). A volume that still has a privileged `odoo` or no
 `postgres` role fails both checks. The refusal is recorded (`failed.json`) only when the output names the role problem (a rule of `RUNTIME_ROLE_RULES`, or
 `role "postgres" does not exist` / a failed authentication of `postgres`); any other failure of that SQL (a `db` container that is restarting, a timeout) is the
 ordinary `runtime_role_check_failed`, rolled back or retried by the next run, and never persisted.
@@ -973,8 +978,11 @@ The assertion also guards the cron of every tenant (owner decision 2026-12-14). 
 database whose schema lags the code stops the cron of all tenants. So the role must own no database at all (`database_owner_rejected`), and every non-template database
 other than `postgres` that accepts connections and on which it holds an explicit `CONNECT` entry must be bound by the tenant registry (`unbound_database_granted`).
 The registry's bound list comes from `backup-binding.mjs --databases` of the candidate's checkout and counts retired tenants (their database stays until the drop). The
-refusal names the databases (`unbound_database_granted: cap_tpl`), nothing is stopped, and the fix is to drop the stray database or have it bound; it is never granted away. The list
-is read once at the inventory step and kept in the run record, so the capture, start and rollback checks use the same list. The rule
+refusal names the databases (`unbound_database_granted: cap_tpl`); the fix is to drop the stray database. It is never granted away and never bound to make the release pass. The two refusal points differ:
+the prepare step asserts every rule except the binding one (`RULES_AT_ANY_TIME`), because the worker still runs and a tenant being provisioned holds `CONNECT` before the registry binds it;
+the binding rule is asserted at the capture step, after the worker was drained, so a refusal there has stopped nothing but the worker, which gets its permit back. Both record the candidate in `failed.json`, so `rollback` comes first. The list
+is read once at the inventory step and kept in the run record, so the capture, start and rollback checks use the same list; a record written before that field existed reads the registry once where it needs the list and is refused as
+`bound_databases_unreadable` when the registry cannot be read. The rule
 uses the same predicate as `odoo-addons/liwan_shared_dbselect`, and `deploy/release/test_tenant_postgres.py` proves it on a throwaway cluster.
 
 The release does not convert such a volume: the cutover of an existing host is an operator step (bring-up guide, A4.4a) and MUST be done BEFORE the first release that carries
@@ -1047,7 +1055,7 @@ exit 2, leaves the journal as it was and issues only reads and the version check
 | `restored_version_refused` | `deploy/odoo/restored_version_check.py`, piped into an Odoo shell on each tenant database, did not exit 0 and print `RESTORED_VERSION_OK` alone on a line, or printed a `RESTORED_VERSION_REFUSED` line: a tenant has an installed module (every installed module with a manifest in this checkout) newer than this checkout, or one the checkout lacks. Rebuild with the release the host was running |
 | `rebuild_gate_failed` | a read it needs (the database list) failed |
 
-When all pass, the run continues with the ordinary steps and nothing of its own: the canary, `upgrade` (`-u` and `-i`, the log
+When all pass, the run continues with the ordinary steps and nothing of its own: the canary, `upgrade` (`-u base` and `-i`, the log
 guard and the smoke check of every tenant, then the control migration, which never sets `CONTROL_ALLOW_EMPTY_DATABASE`),
 `start`, the sign-in and API and cron probes of every enabled tenant, `open`, the commit with `served.json` and the worker
 permit, the proof and the cleanup. Neither `served.json` nor the permit is written before the probes pass.

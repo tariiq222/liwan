@@ -23,7 +23,7 @@ from unittest import mock
 from deploy import alerts, host_checks
 from deploy.backup import cli
 from deploy.backup.errors import BackupError
-from deploy.release import tenant_postgres
+from deploy.release import tenant_postgres, tenant_template
 
 HERE = Path(__file__).resolve().parent / 'control-plane'
 NOW = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
@@ -484,7 +484,11 @@ class TestUnboundDatabases(HostRunCase):
 
     def test_it_runs_once_after_the_tenant_checks_with_the_names_and_never_when_nothing_is_unbound(self):
         recorder = Recorder()
-        self.run_host(recorder, unbound=lambda psql, bound: [STRAY, 'other_db'])
+        first = self.memory()
+        host_checks.run(CONFIG, Recorder(), first, tenants=list, databases=list, unbound=lambda psql, bound: [STRAY, 'other_db'],
+                        heartbeat=lambda url: None)
+        first.save()
+        self.run_host(recorder, unbound=lambda psql, bound: [STRAY, 'other_db'], now=NOW + timedelta(minutes=5))
         self.assertEqual(recorder.calls[-1], ['database_unbound', '--host', 'app-1', '--databases', f'{STRAY},other_db'])
         self.assertEqual(recorder.commands().count('database_unbound'), 1)
         clean = Recorder()
@@ -514,7 +518,7 @@ class TestUnboundDatabases(HostRunCase):
         self.run_real(NOW, STRAY)
         self.run_real(NOW + timedelta(minutes=5))
         self.assertEqual(self.run_real(NOW + timedelta(minutes=10), STRAY)[1], [])
-        self.assertEqual(self.memory().sightings, {'database_unbound|app-1': STRAY})
+        self.assertEqual(self.memory().sightings, {STRAY: NOW + timedelta(minutes=10)})
 
     def test_it_clears_when_gone_so_the_next_appearance_needs_two_sightings_again(self):
         self.run_real(NOW, STRAY)
@@ -524,10 +528,14 @@ class TestUnboundDatabases(HostRunCase):
         self.assertEqual((self.memory().entries, self.memory().sightings), ({}, {}))
         self.assertEqual(self.run_real(NOW + timedelta(minutes=15), STRAY)[1], [])
 
-    def test_another_set_of_databases_waits_for_its_own_second_sighting(self):
+    def test_a_new_database_waits_for_its_own_second_sighting_and_the_standing_one_is_named_alone(self):
         self.run_real(NOW, STRAY)
-        self.assertEqual(self.run_real(NOW + timedelta(minutes=5), STRAY, 'second_db')[1], [])
-        self.assertEqual(len(self.run_real(NOW + timedelta(minutes=10), STRAY, 'second_db')[1]), 1)
+        sent = self.run_real(NOW + timedelta(minutes=5), STRAY, 'second_db')[1]
+        self.assertEqual(len(sent), 1)
+        self.assertNotIn('second_db', sent[0])
+        sent = self.run_real(NOW + timedelta(minutes=10), STRAY, 'second_db')[1]
+        self.assertEqual(len(sent), 1)
+        self.assertIn('second_db', sent[0])
 
     def test_an_alert_nobody_received_is_tried_again_on_the_next_run(self):
         self.run_real(NOW, STRAY)
@@ -610,13 +618,20 @@ class TestTheUnboundQuery(unittest.TestCase):
         answer = 'zz_stray\ncap_tpl\ndb_acme\ncap_tpl\n'
         self.assertEqual(host_checks.unbound_databases('psql', ['db_acme'], self.probes(answer)), ['cap_tpl', 'zz_stray'])
 
-    def test_a_template_under_construction_is_exempt_but_a_built_template_is_not(self):
+    def test_only_a_template_build_name_is_a_build(self):
         build = 'liwan_template_' + 'a' * 16 + '_' + 'b' * 16 + '_build'
-        built = build.removesuffix('_build')
         self.assertTrue(host_checks.is_template_build(build))
-        self.assertFalse(host_checks.is_template_build(built))
+        self.assertFalse(host_checks.is_template_build(build.removesuffix('_build')))
         self.assertFalse(host_checks.is_template_build('liwan_template_x_build'))
-        self.assertEqual(host_checks.unbound_databases('psql', [], self.probes(f'{build}\n{built}\n')), [built])
+
+    def test_a_template_build_is_not_filtered_by_the_query_and_it_needs_no_file_time(self):
+        build = 'liwan_template_' + 'a' * 16 + '_' + 'b' * 16 + '_build'
+        seen: list[str] = []
+        names = host_checks.unbound_databases('psql', [], self.probes(f'{build}\ncap_tpl\n', seen))
+        self.assertEqual(names, sorted([build, 'cap_tpl']))
+        self.assertEqual(len(seen), 1)
+        self.assertNotIn('pg_stat_file', seen[0])
+
 
     def test_an_answer_that_is_not_a_list_of_names_is_a_failed_check(self):
         with self.assertRaises(alerts.CheckError):
@@ -626,6 +641,41 @@ class TestTheUnboundQuery(unittest.TestCase):
         probes = alerts.Probes(query=lambda *args: self.fail('queried'))
         with self.assertRaises(ValueError):
             host_checks.unbound_databases('psql', ["x'; drop"], probes)
+
+
+class TestStrayDatabasesMemory(StateCase):
+    BUILD = 'liwan_template_' + 'a' * 16 + '_' + 'b' * 16 + '_build'
+    WORST_CASE = timedelta(seconds=tenant_template.BUILD_WORST_CASE_SECONDS)
+
+    def sight(self, now: datetime, *names: str) -> list[str]:
+        memory = self.memory(now)
+        stray = memory.stray_databases(names)
+        memory.dirty = True
+        memory.save()
+        return stray
+
+    def test_a_template_build_is_tolerated_until_it_was_first_seen_longer_ago_than_the_worst_case(self):
+        self.assertEqual(self.sight(NOW, self.BUILD, STRAY), [])
+        self.assertEqual(self.sight(NOW + timedelta(minutes=5), self.BUILD, STRAY), [STRAY])
+        self.assertEqual(self.sight(NOW + self.WORST_CASE, self.BUILD, STRAY), [STRAY])
+        self.assertEqual(self.sight(NOW + self.WORST_CASE + timedelta(seconds=1), self.BUILD, STRAY), [STRAY, self.BUILD])
+
+    def test_a_build_that_disappeared_starts_its_clock_again(self):
+        self.sight(NOW, self.BUILD)
+        self.sight(NOW + timedelta(minutes=5))
+        self.assertEqual(self.memory().sightings, {})
+        self.assertEqual(self.sight(NOW + self.WORST_CASE + timedelta(minutes=10), self.BUILD), [])
+
+    def test_a_first_sighting_stamped_in_the_future_is_taken_again(self):
+        self.sight(NOW + timedelta(days=30), self.BUILD, STRAY)
+        self.assertEqual(self.sight(NOW, self.BUILD, STRAY), [])
+        self.assertEqual(self.memory().sightings, {self.BUILD: NOW, STRAY: NOW})
+
+    def test_a_sighting_without_a_time_zone_is_a_damaged_state(self):
+        self.state.write_text(json.dumps({'version': 1, 'announced': {}, 'sightings': {STRAY: '2026-12-11T12:00:00'}}),
+                              encoding='utf-8')
+        with self.assertRaises(host_checks.StateError):
+            self.memory()
 
 
 class TestRegisteredDatabases(unittest.TestCase):

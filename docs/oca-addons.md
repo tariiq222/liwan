@@ -52,7 +52,8 @@ The OCA path always comes last, after the existing entries, so nothing existing 
   `python3 -B tools/oca_addons.py fetch` first**; without it `npm run test:odoo` and `npm run e2e:odoo`
   stop with a "run fetch" message;
 - CI: the `setup` action (`odoo: 'true'`) fetches and exports `LIWAN_OCA_DIR`; `deploy/ci/odoo.sh`,
-  `upgrade.sh` (the upgraded tree only) and `restore-drill.sh` append it. The standalone and bridge
+  `upgrade.sh` (both the previous release's tree and the upgraded one, so the baseline installs and the upgrade loads
+  the same pinned OCA modules) and `restore-drill.sh` append it. The standalone and bridge
   tasks stages install fixed non-finance modules and do not use it;
 - other launchers: `deploy/check_isolated.py` (`--with-oca` on `odoo`, `upgrade` and `runtime`; the `odoo-isolated`
   check of `deploy/verification-checks.json` and the `deploy/OPERATIONS.md` examples pass it),

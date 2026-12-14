@@ -430,6 +430,8 @@ class RebuildTest(unittest.TestCase):
         self.assertFalse((case.state / 'run.json').exists() or (case.state / 'halted.json').exists() or case.pool.marker.exists())
         self.assertEqual(case.alerts, [])
         self.assertEqual(len(self.upgrades()), tenants)
+        for call in self.upgrades():  # a rebuild raises every installed module of the restored tenants too
+            case.assert_upgrades_every_installed_module(call)
 
     def test_the_second_call_upgrades_probes_every_enabled_tenant_and_commits_without_the_empty_database_flag(self):
         case = self.case

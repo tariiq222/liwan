@@ -348,12 +348,28 @@ class TenantTemplates:
     def build(self, name: str, modules: list[str], container: str, classification_dir: Path) -> None:
         """Install ``modules`` into the build database, read them back, then seal it under ``name``.
 
-        ``classification_dir`` is the host directory the Odoo containers mount at ``CLASSIFICATION_MOUNT``. Whatever an interrupted build left under the build name is dropped first; the final name is untouched until
-        the rename, so a failed build never leaves a template that looks usable.
+        ``classification_dir`` is the host directory the Odoo containers mount at ``CLASSIFICATION_MOUNT``. Whatever an
+        interrupted build left under the build name is dropped first; the final name is untouched until the rename, so a
+        failed build never leaves a template that looks usable. The build database is open to the runtime role while it is
+        installed, so a build that fails for any reason drops it again before the error is raised.
         """
         build = name + BUILD_SUFFIX
+        try:
+            self._drop_build(build)
+            self._install_and_seal(build, name, modules, container, classification_dir)
+        except Exception as error:
+            try:
+                self._drop_build(build)  # drops are idempotent: nothing to drop is not an error
+            except Exception as cleanup:
+                raise TemplateError('template_build_cleanup_failed',
+                                    f'{build} was left behind after {error}; drop it as the admin role') from cleanup
+            raise
+
+    def _drop_build(self, build: str) -> None:
         self._psql('postgres', drop_sql(build))
         self._filestore(remove_filestore_script(build))
+
+    def _install_and_seal(self, build: str, name: str, modules: list[str], container: str, classification_dir: Path) -> None:
         self._psql('postgres', tenant_create_database_sql(build) + ';\n' + tenant_isolation_sql(build, ODOO_RUNTIME_ROLE))
         self._psql(build, tenant_bootstrap_sql(ODOO_RUNTIME_ROLE))
         classification_file = Path(classification_dir) / (build + '.json')

@@ -288,7 +288,10 @@ module without a manifest fails). Any error on a database excludes it for that c
 (database name and reason category only, no data) when the excluded set changes. That read-only `SELECT` is an
 owner-approved R9 exception (2026-12-14); the module runs no other SQL on Odoo tables and no write. `deploy/odoo/upgrade_smoke.py`
 runs the same gate (`schema_problem`) on the tenant database after an upgrade, so a release refuses a database the cron list
-would skip. Host selection still goes through `dbfilter = ^%h$`. The module is not installable and is
+would skip. The release and `deploy/ci/upgrade.sh` therefore upgrade every installed module of a tenant (`-u base`, Odoo's own
+"all"; `-i` keeps the release modules so new ones install), because stock and OCA modules are never dependents of a LiwanOS
+module and a list-only `-u` would leave them behind. The cost is a longer maintenance window: every installed module is
+reloaded per tenant. Host selection still goes through `dbfilter = ^%h$`. The module is not installable and is
 named in `server_wide_modules = base,web,liwan_shared_dbselect` of the shared and restore configs (required by
 `deploy/shared/validate_odoo_config.py`). No other monkey patch of Odoo is allowed.
 That list carries no `rpc`: Odoo builds its database-free router from it alone, so stock `rpc` would serve `/xmlrpc`

@@ -43,6 +43,13 @@ RUNTIME_ROLE_RULES = (
 )
 
 
+# The rule that compares the role's grants with the registry's bound list. A tenant being provisioned is granted CONNECT before
+# the registry binds it, so it is asserted only while the worker is stopped; every other rule holds at any time.
+BINDING_RULE = 'unbound_database_granted'
+ALL_RULES = tuple(reason for reason, _ in RUNTIME_ROLE_RULES)
+RULES_AT_ANY_TIME = tuple(reason for reason in ALL_RULES if reason != BINDING_RULE)
+
+
 def runtime_role_offenders_sql(reason, role, databases):
     """The SQL scalar of the rule of RUNTIME_ROLE_RULES named ``reason`` for ``role`` and the bound ``databases``: the names
     that violate it, NULL when it holds. Every name is checked as an identifier first."""
@@ -52,19 +59,22 @@ def runtime_role_offenders_sql(reason, role, databases):
     return dict(RUNTIME_ROLE_RULES)[reason] % literals
 
 
-def runtime_role_assertion_sql(role, databases):
+def runtime_role_assertion_sql(role, databases, reasons=ALL_RULES):
     """One statement that raises in PostgreSQL unless ``role`` is a plain login role that owns no database at all.
 
     ``databases`` is every database the tenant registry binds, retired tenants included. Run it as the admin role; it
-    raises the reason of the first violated rule of RUNTIME_ROLE_RULES, followed by the names that violate it (a missing
-    role, a privileged attribute, any membership, a database the role owns, any grantee other than the owner holding
-    CREATE on a bound database, or an explicit CONNECT on a database the registry does not bind).
+    raises the reason of the first violated rule of ``reasons`` (all of RUNTIME_ROLE_RULES by default, in their order),
+    followed by the names that violate it (a missing role, a privileged attribute, any membership, a database the role
+    owns, any grantee other than the owner holding CREATE on a bound database, or an explicit CONNECT on a database the
+    registry does not bind).
     """
     if not isinstance(databases, (list, tuple)):
         raise ValueError('runtime_databases_rejected')
+    if not reasons or not set(reasons) <= set(ALL_RULES):
+        raise ValueError('runtime_rules_rejected')
     checks = ' '.join(f"offenders := {runtime_role_offenders_sql(reason, role, databases)}; "
                       f"IF offenders IS NOT NULL THEN RAISE EXCEPTION '{reason}: %', offenders; END IF;"
-                      for reason, _ in RUNTIME_ROLE_RULES)
+                      for reason in ALL_RULES if reason in reasons)
     return f'DO $$ DECLARE offenders text; BEGIN {checks} END $$'
 
 

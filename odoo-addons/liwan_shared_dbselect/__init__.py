@@ -81,7 +81,7 @@ def database_schema_problem(database):
     """``schema_problem`` of one database; a database that cannot be judged counts as having a problem."""
     import odoo  # noqa: PLC0415 - same
     try:
-        with closing(odoo.sql_db.db_connect(database, readonly=True).cursor()) as cr:
+        with closing(odoo.sql_db.db_connect(database).cursor()) as cr:
             return schema_problem(cr)
     except Exception:
         _logger.debug('Schema gate could not read %s', database, exc_info=True)

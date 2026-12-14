@@ -895,9 +895,10 @@ checks and exits non-zero. After the first database timeout the other database c
 `database_unbound` asks PostgreSQL which databases the runtime role `odoo` is served (the same two rules the release
 applies, `database_owner_rejected` and `unbound_database_granted` in `deploy/release/tenant_postgres.py`) and compares them with
 every database the registry binds, retired tenants included (`node deploy/shared/backup-binding.mjs --databases "$registry"`).
-It announces only the same set of databases seen in two runs in a row, because provisioning clones a tenant database before
-the registry is published, and it never counts a template under construction (`liwan_template_*_build`). It clears when the
-databases are gone. A registry or a query that cannot be read is `check_failed` (`bound_databases` or `unbound_databases`) and
+It names only databases seen in two runs in a row, because provisioning clones a tenant database before
+the registry is published, and it names a template build (`liwan_template_*_build`) only once it was first seen longer ago than the build's worst case (`BUILD_WORST_CASE_SECONDS`,
+about 45 minutes). PostgreSQL keeps no creation time and the host-checks role cannot read file times, so the state file records when each such database was first seen and forgets it when it is gone. A failed build drops its own database,
+so an older one is a stray like any other. It clears when the databases are gone. A registry or a query that cannot be read is `check_failed` (`bound_databases` or `unbound_databases`) and
 fails the run, never a clean result. What to do is in [A database that is not bound](#a-database-that-is-not-bound).
 
 The two Oracle VMs watch each other (owner decision D1, 2026-12-11), with no third server and no hosted
@@ -920,8 +921,10 @@ The operator procedure and the per-alert first action are in
 Raised by the `database_unbound` alert, or by a release that stops with `unbound_database_granted: <names>` or
 `database_owner_rejected: <names>`. The runtime role `odoo` can be served those databases, but the tenant registry binds none of
 them. Odoo's cron walks every database it is served, and one that is behind the code (a half-built clone, a leftover from a
-failed provisioning, a manual copy) stalls cron for every tenant. The release refuses before anything is stopped, so nothing
-needs recovering after the refusal; the alert is the same finding on a running host. The alert needs the same databases in two
+failed provisioning, a manual copy) stalls cron for every tenant. The release refuses with nothing to recover. `database_owner_rejected`
+is refused in the prepare step with nothing stopped. `unbound_database_granted` is refused at the capture step, after the worker was drained:
+only the worker was stopped and it gets its permit back (a tenant being provisioned holds `CONNECT` before the registry binds it, so the prepare step does not assert it).
+Both write the candidate to `failed.json`, so the next `run` answers `nothing to do` until `rollback` clears it. The alert is the same finding on a running host. The alert needs the same databases in two
 runs in a row (about ten minutes), so a tenant being provisioned does not fire it.
 
 1. List what the role can reach and compare with the registry (as the admin role):
@@ -941,7 +944,7 @@ runs in a row (about ten minutes), so a tenant being provisioned does not fire i
 3. Remove it, through the tenant drop effect when it belongs to a tenant that was removed, or by hand as the admin role
    (`DROP DATABASE "<name>"`) after step 2. Do not grant it, bind it in the registry or add it to a list to make the
    release or the alert pass: it would then be served and run cron like a tenant.
-4. Run the release again, or wait for the next `liwan-host-checks.timer` run; the alert clears when the database is gone.
+4. After a refusal, run `rollback` first: the candidate is recorded in `failed.json` and `run` does nothing for it until `rollback` clears it. Then run the release again. For the alert alone, wait for the next `liwan-host-checks.timer` run; it clears when the database is gone.
 
 ## Error reporting (owner decision 2026-11-18)
 

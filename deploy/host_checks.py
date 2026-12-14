@@ -27,8 +27,10 @@ Rules, each with a test that fails when it is removed:
   repeat every five minutes. A damaged state file is announced once, the checks run on an empty memory, the run exits 1 and
   the file is rewritten only after that announcement was delivered. A state file that cannot be written is announced alone:
   every other alert is withheld for that run (the checks still run and count), because nothing could remember them.
-* ``database_unbound`` is announced only when the same databases were seen in two runs in a row (a tenant database is cloned
-  before the registry is published), never for a template under construction, and it clears when they are gone. A registry or
+* ``database_unbound`` names only the databases seen in two runs in a row (a tenant database is cloned before the registry
+  is published), and a template build only once it was first seen longer ago than its worst case (the release builds it while
+  customers are served; the memory holds when each database was first seen, because PostgreSQL keeps no creation time and
+  the host-checks role cannot read file times), and it clears when they are gone. A registry or
   a query that cannot be read is a failed check, never a clean one.
 * After the first database timeout of a run the remaining database checks are not run: a dead database costs one wait.
 
@@ -79,8 +81,6 @@ VALUE_TRACKED_EVENTS = frozenset({
     alerts.AlertEvent.CHECKOUT_UNRESOLVED.value.name, alerts.AlertEvent.CHECK_FAILED.value.name,
     alerts.AlertEvent.BACKUP_FAILED.value.name, alerts.AlertEvent.DATABASE_UNBOUND.value.name,
 })
-# Events that are announced only when the previous run saw exactly the same thing.
-CONFIRMED_EVENTS = frozenset({alerts.AlertEvent.DATABASE_UNBOUND.value.name})
 DATABASE_COMMANDS = alerts.TENANT_CHECK_COMMANDS | {alerts.AlertEvent.DB_CONNECTIONS_HIGH.value.name}
 
 # The rules of the release's runtime role assertion that name a database the runtime role can be served.
@@ -180,12 +180,12 @@ def state_path(env: Mapping[str, str], variable: str, filename: str) -> Path:
 
 
 class Announcements:
-    """What earlier runs announced per (check, target), and what the last run saw of the checks that need a second
-    sighting; a missing file is an empty memory, a damaged one an empty memory that is rewritten only after its own
+    """What earlier runs announced per (check, target), and when each database the runtime role is served
+    without a registry binding was first seen; a missing file is an empty memory, a damaged one an empty memory that is rewritten only after its own
     announcement (``state_file``) was delivered."""
 
     def __init__(self, path: Path, now: datetime, entries: dict[str, dict[str, str]] | None = None,
-                 sightings: dict[str, str] | None = None) -> None:
+                 sightings: dict[str, datetime] | None = None) -> None:
         self.path = path
         self.now = now
         self.entries = entries if entries is not None else {}
@@ -214,15 +214,14 @@ class Announcements:
         try:
             data = json.loads(text)
             entries = data['announced']
-            sightings = data.get('sightings', {})
+            sightings = {name: datetime.fromisoformat(seen) for name, seen in data.get('sightings', {}).items()}
             valid = (data['version'] == STATE_VERSION and isinstance(entries, dict)
                      and all(isinstance(key, str) and isinstance(entry, dict)
                              and all(isinstance(entry.get(field), str) for field in ('event', 'signature', 'at'))
                              and datetime.fromisoformat(entry['at']).utcoffset() is not None
                              for key, entry in entries.items())
-                     and isinstance(sightings, dict)
-                     and all(isinstance(key, str) and isinstance(seen, str) for key, seen in sightings.items()))
-        except (ValueError, KeyError, TypeError):
+                     and all(isinstance(name, str) and seen.utcoffset() is not None for name, seen in sightings.items()))
+        except (ValueError, KeyError, TypeError, AttributeError):
             valid = False
         if not valid:
             raise StateError(f'the state file {path} is damaged; fix or remove it')
@@ -236,20 +235,27 @@ class Announcements:
     def _signature(message: alerts.AlertMessage) -> str:
         return message.observed if message.event.value.name in VALUE_TRACKED_EVENTS else ''
 
-    def confirmed(self, check: Check, message: alerts.AlertMessage) -> bool:
-        """Whether the run before saw exactly what this one did; this sighting is remembered for the next run."""
-        key = self._key(check)
-        if self.sightings.get(key) == message.observed:
-            return True
-        self.sightings[key] = message.observed
-        self.dirty = True
-        return False
+    def stray_databases(self, names: Iterable[str]) -> list[str]:
+        """The databases to announce out of the ones seen now, sorted; remembers when each was first seen and forgets the
+        ones gone. A template build is announced only once it is older than ``tenant_template.BUILD_WORST_CASE_SECONDS``
+        (a failed build drops its own database, so an older one is a stray), any other database on its second sighting."""
+        seen = set(names)
+        for name in [name for name in self.sightings if name not in seen]:
+            del self.sightings[name]
+            self.dirty = True
+        worst_case = timedelta(seconds=tenant_template.BUILD_WORST_CASE_SECONDS)
+        announce = []
+        for name in sorted(seen):
+            first = self.sightings.get(name)
+            if first is None or first > self.now:  # a first sighting, or one stamped by a clock that jumped back
+                self.sightings[name] = self.now
+                self.dirty = True
+            elif not is_template_build(name) or self.now - first > worst_case:
+                announce.append(name)
+        return announce
 
     def gate(self, check: Check, message: alerts.AlertMessage) -> bool:
-        """True to send: it is confirmed when it needs a second sighting, and nothing was announced for it, its value
-        changed, or the interval ran out."""
-        if message.event.value.name in CONFIRMED_EVENTS and not self.confirmed(check, message):
-            return False
+        """True to send: nothing was announced for it, its value changed, or the interval ran out."""
         entry = self.entries.get(self._key(check))
         if entry is None:
             return True
@@ -275,16 +281,15 @@ class Announcements:
 
     def clear(self, check: Check) -> None:
         key = self._key(check)
-        if self.entries.pop(key, None) is not None or self.sightings.pop(key, None) is not None:
+        if self.entries.pop(key, None) is not None:
             self.dirty = True
 
     def retain(self, checks: Iterable[Check]) -> None:
         """Forget the checks a complete run no longer made (a retired tenant)."""
         keep = {self._key(check) for check in checks}
-        for memory in (self.entries, self.sightings):
-            for key in [key for key in memory if key not in keep]:
-                del memory[key]
-                self.dirty = True
+        for key in [key for key in self.entries if key not in keep]:
+            del self.entries[key]
+            self.dirty = True
 
     def writable(self) -> bool:
         """Whether a file can be created next to the state file, tried before the checks so a run knows if it can remember."""
@@ -307,7 +312,7 @@ class Announcements:
             try:
                 with os.fdopen(handle, 'w', encoding='utf-8') as out:
                     json.dump({'version': STATE_VERSION, 'announced': dict(sorted(self.entries.items())),
-                               'sightings': dict(sorted(self.sightings.items()))}, out)
+                               'sightings': {name: seen.isoformat() for name, seen in sorted(self.sightings.items())}}, out)
                     out.flush()
                     os.fsync(out.fileno())
                 os.chmod(temporary, 0o600)
@@ -486,7 +491,7 @@ def unbound_databases(psql: str, bound: list[str], probes: alerts.Probes = alert
     if not all(alerts.DATABASE_PATTERN.fullmatch(name) for name in names):
         message = 'psql answered something that is not a list of database names'
         raise alerts.CheckError(message)
-    return sorted(name for name in names if name not in bound and not is_template_build(name))
+    return sorted(name for name in names if name not in bound)
 
 
 def check_unbound_databases(session: Session, config: HostChecksConfig, *,
@@ -507,6 +512,7 @@ def check_unbound_databases(session: Session, config: HostChecksConfig, *,
         session.failed(CODE_UNBOUND_DATABASES, config.host, REASON_UNBOUND_DATABASES, error)
         return
     session.passed(CODE_UNBOUND_DATABASES, config.host)
+    stray = session.memory.stray_databases(stray)
     if stray:
         session.check([alerts.AlertEvent.DATABASE_UNBOUND.value.name, '--host', config.host, '--databases', ','.join(stray)])
     else:

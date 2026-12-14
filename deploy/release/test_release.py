@@ -209,7 +209,7 @@ class FakePostgres:
             if case.runtime_role_violation:
                 return 'privileged_or_missing_role: odoo'
             bound = set(re.findall(r"'([^']+)'", re.search(r'ARRAY\[(.*?)\]', statement).group(1)))
-            stray = sorted(case.stray_databases - bound)
+            stray = sorted(case.stray_databases - bound) if 'unbound_database_granted' in statement else []
             return f'unbound_database_granted: {", ".join(stray)}' if stray else None
         if statement.startswith(('GRANT', 'REVOKE')):
             return self.require(names[0], True) or self.change_acl(statement, names)
@@ -801,6 +801,12 @@ class ReleaseTest(unittest.TestCase):
             config = self.paths.config_root / 'staging.env'
             config.write_text(config.read_text() + f'{release.CANARY_KEY}={canary}\n')
 
+    @staticmethod
+    def assert_upgrades_every_installed_module(call):
+        """``-u base`` raises every installed module (stock and OCA included); ``-i`` carries the release's module list."""
+        assert call[call.index('-u') + 1] == release.UPGRADE_ALL_MODULES == 'base', call
+        assert call[call.index('-i') + 1] == 'liwan_core,liwan_api', call
+
     # --- a clean run -----------------------------------------------------------------------------------
     def test_new_release_is_applied(self):
         self.assertEqual(self.main(), release.EXIT_OK)
@@ -812,7 +818,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(['docker', 'tag', f'{REGISTRY}/liwan-odoo@{AMD64}', f'liwan-odoo:{NEW}'], self.runner.calls)
         upgrade = next(call for call in self.runner.calls if '-u' in call)
         self.assertIn('/usr/local/bin/liwan-odoo', upgrade)
-        self.assertEqual(upgrade[upgrade.index('-u') + 1], 'liwan_core,liwan_api')
+        self.assert_upgrades_every_installed_module(upgrade)
         self.assertEqual(len(self.control_migrations()), 1)
         self.assertNotIn('-e', self.control_migrations()[0])  # a served host never declares its database fresh
         self.assertEqual(len(self.commands('capture')), 2)
@@ -1849,6 +1855,8 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.served(), NEW)
         upgraded = [call[call.index('-d') + 1] for call in self.commands('-u')]
         self.assertEqual(upgraded, ['tenant_one', 'tenant_two'])
+        for call in self.commands('-u'):  # the canary and the tenants behind it are upgraded the same way
+            self.assert_upgrades_every_installed_module(call)
         self.assertEqual(len(self.control_migrations()), 1)  # the control plane is migrated once, with the canary
 
     def test_the_probe_goes_to_the_canary_tenant_only(self):
@@ -3648,16 +3656,42 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(len(self.assertion_runs()), 1)
         self.assertEqual(os.readlink(self.paths.current), str(self.paths.releases / OLD))
 
-    def test_a_database_the_registry_does_not_bind_is_refused_before_anything_stops_and_is_named(self):
+    def assertion_statements(self):
+        return [stdin for call, stdin in zip(self.runner.calls, self.runner.stdins)
+                if 'psql' in call and stdin and 'privileged_or_missing_role' in stdin]
+
+    def test_the_prepare_step_asserts_the_owner_rule_and_the_capture_adds_the_binding_rule(self):
+        self.assertEqual(self.main(), release.EXIT_OK)
+        prepare, capture, start = self.assertion_statements()
+        self.assertNotIn('unbound_database_granted', prepare)  # the worker still runs: a tenant being provisioned holds CONNECT first
+        for reason in ('privileged_or_missing_role', 'database_owner_rejected', 'database_create_granted'):
+            self.assertIn(reason, prepare)
+        self.assertIn('unbound_database_granted', capture)
+        self.assertIn('unbound_database_granted', start)
+
+    def test_a_database_the_registry_does_not_bind_is_refused_at_the_capture_after_the_worker_drained_and_is_named(self):
         self.stray_databases = {'cap_tpl'}
         self.assertEqual(self.main(), release.EXIT_REFUSED)
         self.assertEqual(self.result(), 'refused runtime_role_rejected')
         self.assertIn('unbound_database_granted: cap_tpl', self.log_stream.getvalue())
         self.assertEqual(self.served(), OLD)
-        self.assertEqual(self.image_pulls(), [])
-        self.assertEqual(self.compose_stops(), [])
+        self.assertEqual(self.commands('capture'), [])
         self.assertEqual(self.commands('-u'), [])
-        self.assertEqual(len(self.assertion_runs()), 1)
+        self.assertEqual(len(self.assertion_runs()), 2)  # prepare passed, the capture refused
+        self.assertTrue(self.permit.exists())  # only the worker was stopped, and it is permitted again
+        self.assertEqual(json.loads((self.state / 'failed.json').read_text())['reason'], 'runtime_role_rejected')
+        self.assertFalse(self.pool.marker.exists())
+
+    def test_a_tenant_being_provisioned_while_the_release_prepares_does_not_refuse_it(self):
+        self.stray_databases = {'tenant_new'}  # cloned and granted CONNECT, its registry entry not published yet
+
+        def published(argv, stdin):
+            if 'pull' in argv:  # the prepare step has passed; the worker drains and finishes the tenant before the inventory
+                self.retired_names = ['tenant_new']
+        self.on_command = published
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.served(), NEW)
+        self.assertFalse((self.state / 'failed.json').exists())
 
     def test_every_check_of_the_role_gets_the_databases_the_registry_binds_retired_tenants_included(self):
         self.two_tenants()
@@ -4469,6 +4503,42 @@ class ReleaseTest(unittest.TestCase):
         releaser.prune(run)
         self.assertFalse((self.paths.releases / ANCIENT).exists() or (self.state / f'releases/{ANCIENT}.json').exists())
 
+    def without_bound(self, path):
+        record = release.read_json(path)
+        del record['bound']
+        release.write_json(path, record)
+
+    def registry_reads(self):
+        return [call for call in self.runner.calls if call[0] == 'node' and '--databases' in call]
+
+    def test_a_run_record_without_the_bound_list_reads_the_registry_once_where_the_capture_needs_it(self):
+        self.serve(OLD)
+        self.interrupted('quiescing')
+        self.without_bound(self.state / 'run.json')
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.served(), NEW)
+        self.assertEqual(len(self.registry_reads()), 1)  # the transition read: the inventory already ran, so this is the only one
+        self.assertIn("'tenant_one'", self.assertion_statements()[0])
+
+    def test_a_rollback_of_a_run_record_without_the_bound_list_starts_the_database_with_the_registry_list(self):
+        self.serve(OLD)
+        self.interrupted('upgrading')
+        self.without_bound(self.state / 'run.json')
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back interrupted')
+        self.assertEqual(self.served(), OLD)
+        self.assertEqual(len(self.registry_reads()), 1)
+        self.assertIn("'tenant_one'", self.assertion_statements()[-1])
+
+    def test_a_run_record_without_the_bound_list_halts_the_rollback_with_a_named_reason_when_the_registry_cannot_be_read(self):
+        self.serve(OLD)
+        self.interrupted('upgrading')
+        self.without_bound(self.state / 'run.json')
+        unreadable = release.ReleaseError('tenant_registry_unavailable')
+        with mock.patch.object(release.Releaser, 'bound_databases', side_effect=unreadable):
+            self.assertEqual(self.main(), release.EXIT_ROLLBACK_FAILED)
+        self.assertEqual(self.result(), 'halted bound_databases_unreadable')
+
     # --- the emergency restore ---------------------------------------------------------------------------------
     def emergency(self, name=NEW, *extra):
         return self.main('emergency-restore', '--environment', 'staging', '--release', name, *extra)
@@ -4568,6 +4638,25 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.runner.reachable['proxy'], OLD)
         self.assertEqual(self.main(), release.EXIT_HALTED)  # the restored-from release is not applied again by itself
         self.assertEqual(self.result(), f'nothing to do: {NEW} failed before (emergency_restore); run "rollback" to try it again')
+
+    def test_the_emergency_restore_of_a_record_without_the_bound_list_reads_the_registry_once(self):
+        self.two_tenants()
+        self.committed()
+        self.without_bound(self.pool.grace)
+        before = len(self.registry_reads())
+        self.assertEqual(self.emergency(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back emergency_restore')
+        self.assertEqual(self.served(), OLD)
+        self.assertEqual(len(self.registry_reads()) - before, 1)
+        self.assertIn("ARRAY['tenant_one', 'tenant_two']", self.assertion_statements()[-1])
+
+    def test_the_emergency_restore_of_a_record_without_the_bound_list_is_refused_when_the_registry_cannot_be_read(self):
+        self.two_tenants()
+        self.committed()
+        self.without_bound(self.pool.grace)
+        unreadable = release.ReleaseError('tenant_registry_unavailable')
+        with mock.patch.object(release.Releaser, 'bound_databases', side_effect=unreadable):
+            self.assert_refused_and_untouched('bound_databases_unreadable')
 
     def test_the_emergency_restore_accepts_the_tag_of_the_release(self):
         self.committed()
