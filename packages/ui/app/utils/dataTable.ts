@@ -116,7 +116,9 @@ function joinStyle(existing: MetaValue, added: Record<string, string>): MetaValu
 
 interface ColumnLike { id?: string; accessorKey?: string; header?: unknown; meta?: Record<string, unknown> }
 /** The title column's cell: it takes the width the other columns leave and truncates instead of pushing the table past its card. */
-const TITLE_CELL_CLASS = 'w-full max-w-0 overflow-hidden text-ellipsis whitespace-nowrap'
+const TITLE_CELL_CLASS = 'max-w-0 overflow-hidden text-ellipsis whitespace-nowrap'
+/** `fillTitle`: the title cell also asks for the whole row, so the other columns keep their natural width. */
+const TITLE_FILL_CLASS = 'w-full'
 const idOf = (column: ColumnLike) => column.id ?? column.accessorKey
 
 /** A quoted CSS string for `content: var(--liwan-label)`. */
@@ -128,7 +130,7 @@ const cssString = (text: string) => JSON.stringify(text.replace(/\s+/g, ' ').tri
  * end, and a column whose header is a string carries it as `--liwan-label`, the label of its cell in the stacked row card.
  * The caller's own `meta` classes and styles are kept. `columns` already holds the select column first when `selectable`.
  */
-export function decorateColumns<T>(columns: TableColumn<T>[], selectable: boolean): TableColumn<T>[] {
+export function decorateColumns<T>(columns: TableColumn<T>[], selectable: boolean, fillTitle = false): TableColumn<T>[] {
   const first = selectable ? 1 : 0
   // The title column is the first data column unless a column flags `meta.title` (a table whose first column is a narrow record number).
   const flagged = columns.findIndex(column => (column as ColumnLike).meta?.title === true)
@@ -149,7 +151,7 @@ export function decorateColumns<T>(columns: TableColumn<T>[], selectable: boolea
     } else if (index === first || index === titleAt) {
       const classes = [index === first && 'liwan-sticky-start', index === titleAt && 'liwan-cell-title', index === first && selectable && 'liwan-sticky-second'].filter(Boolean).join(' ')
       th = classes
-      td = flagged >= 0 && index === titleAt ? `${classes} ${TITLE_CELL_CLASS}` : classes
+      td = flagged >= 0 && index === titleAt ? `${classes} ${fillTitle ? `${TITLE_FILL_CLASS} ` : ''}${TITLE_CELL_CLASS}` : classes
     } else if (typeof source.header === 'string' && source.header) {
       label = source.header
     }

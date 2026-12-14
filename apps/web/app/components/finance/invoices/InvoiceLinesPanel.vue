@@ -25,7 +25,7 @@ const totals = computed(() => [
 
 <template>
   <SharedRecordSection variant="list" :title="t('financeDocuments.form.lines')" data-testid="finance-invoice-lines-panel">
-    <SharedDataTable bare :rows="invoice.lines" :columns="columns" row-key="id" :caption="t('financeDocuments.form.lines')">
+    <SharedDataTable bare fill-title :rows="invoice.lines" :columns="columns" row-key="id" :caption="t('financeDocuments.form.lines')">
       <template #name-cell="{ row }">
         <p>{{ row.original.name }}</p>
         <p v-if="row.original.product" class="text-sm text-muted" :data-testid="`finance-line-product-${row.original.id}`">{{ t('financeDocuments.record.product', { name: row.original.product.name }) }}</p>

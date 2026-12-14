@@ -100,8 +100,14 @@ describe('decorateColumns', () => {
     const [num, name, other] = decorateColumns([{ accessorKey: 'id', header: () => '#' }, { accessorKey: 'name', header: 'Name', meta: { title: true } }, { accessorKey: 'x', header: 'X' }] as never, false)
     expect(meta(num).class?.td).toBe('liwan-sticky-start')
     expect(meta(name).class?.th).toBe('liwan-cell-title')
-    expect(meta(name).class?.td).toBe('liwan-cell-title w-full max-w-0 overflow-hidden text-ellipsis whitespace-nowrap')
+    expect(meta(name).class?.td).toBe('liwan-cell-title max-w-0 overflow-hidden text-ellipsis whitespace-nowrap')
     expect(meta(other).class?.td).toBeUndefined()
+  })
+
+  it('makes the flagged title cell ask for the whole row only with fillTitle', () => {
+    const columns = [{ accessorKey: 'id', header: () => '#' }, { accessorKey: 'name', header: 'Name', meta: { title: true } }] as never
+    expect(meta(decorateColumns(columns, false, true)[1]!).class?.td).toBe('liwan-cell-title w-full max-w-0 overflow-hidden text-ellipsis whitespace-nowrap')
+    expect(meta(decorateColumns(columns, false)[1]!).class?.td).not.toContain('w-full')
   })
 
   it('treats a column flagged meta.actions as the actions column', () => {

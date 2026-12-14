@@ -110,7 +110,7 @@ const label = (invoice: FinanceInvoice) => invoiceTitle(invoice, t('financeDocum
         </template>
       </SharedEmptyState>
       <div v-else class="min-w-0 [&_table]:w-full [&_table]:min-w-[max(100%,880px)]">
-        <SharedDataTable bare :rows="items" :columns="columns" row-key="id" :row-to="recordTo" :loading="query.isPending.value" :caption="t(`financeDocuments.kinds.${moveType}.title`)">
+        <SharedDataTable bare fill-title :rows="items" :columns="columns" row-key="id" :row-to="recordTo" :loading="query.isPending.value" :caption="t(`financeDocuments.kinds.${moveType}.title`)">
           <template #record_number-cell="{ row }"><SharedRecordNumber :value="row.original.id" /></template>
           <template #name-cell="{ row }">
             <span class="flex flex-col items-start gap-1">

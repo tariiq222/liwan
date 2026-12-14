@@ -52,6 +52,8 @@ const props = withDefaults(defineProps<{
   sortKeys?: Record<string, string>
   /** Draw each row as a card in a narrow container (default). Off for a table that must stay a table. */
   stack?: boolean
+  /** The flagged title column takes all the width the other columns leave and they keep their natural width. Off: the columns share the spare room. */
+  fillTitle?: boolean
 }>(), {
   stack: true,
   sort: null,
@@ -75,7 +77,7 @@ useRowNavigation(body)
 
 const tableColumns = computed<TableColumn<T>[]>(() => decorateColumns(props.selectable
   ? [{ id: 'select', enableSorting: false, enableHiding: false, meta: { class: { td: 'liwan-select-cell' } } }, ...props.columns]
-  : props.columns, props.selectable))
+  : props.columns, props.selectable, props.fillTitle))
 const hasActions = computed(() => {
   const last = props.columns.at(-1)
   return !!last && (columnId(last) === 'actions' || !!(last.meta as { actions?: boolean } | undefined)?.actions)
@@ -184,11 +186,14 @@ function measure() {
   if (table && title && !stacked) {
     const floor = TITLE_FLOOR_REM * parseFloat(getComputedStyle(document.documentElement).fontSize)
     settleTableMin(frame, () => {
-      // Sampled at the columns' own width: a table stretched to its card spreads the spare room over the other columns, and the minimum
-      // built from that would keep the stretch as if it were content, so a table that fits would still scroll.
       const { width, minWidth } = table.style
-      table.style.width = 'max-content'
-      table.style.minWidth = '0'
+      // fillTitle: sampled at the columns' own width. A table stretched to its card spreads the spare room over the other columns, and the
+      // minimum built from that would keep the stretch as if it were content, so a table that fits would still scroll.
+      // A fixed-layout table reads its declared widths, and max-content would switch it to auto layout, so it is sampled as it stands.
+      if (props.fillTitle && getComputedStyle(table).tableLayout !== 'fixed') {
+        table.style.width = 'max-content'
+        table.style.minWidth = '0'
+      }
       const sample = { tableWidth: table.offsetWidth, titleWidth: title.offsetWidth, declaredMin: parseFloat(getComputedStyle(title).minWidth) }
       table.style.width = width
       table.style.minWidth = minWidth
