@@ -46,7 +46,7 @@ FIXTURE_DIR_ENV = 'LIWAN_CONTRACT_FIXTURES'
 FIXTURE_MANIFEST = Path(__file__).resolve().parents[3] / 'packages' / 'contracts' / 'fixtures' / 'manifest.json'
 DATETIME_PREFIX = re.compile(r'^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}')
 ROUTE_PLACEHOLDER = re.compile(r'\\\{\w+\\\}')  # an escaped {name} in a manifest route
-_recorded_sizes = {}
+_recorded_ranks = {}
 
 
 def _normalize_fixture(body):
@@ -89,21 +89,31 @@ def _fixture_name(method, path, status):
     return None
 
 
+def fixture_rank(body):
+    """Order of the responses recorded for one fixture: ``(size, serialised text)``, the largest wins.
+
+    The text is exactly what the recorder writes. Comparing it after the size makes the order total, so the
+    response kept does not depend on which test ran first or on how fixture addons were split across shards.
+    Pure and importing nothing but ``json``: ``tools/contract_fixtures.py`` compiles this function alone
+    (this module imports odoo) and merges shard directories with the same rule.
+    """
+    return len(json.dumps(body)), json.dumps(body, indent=2, sort_keys=True, ensure_ascii=False) + '\n'
+
+
 def record_contract_fixture(method, path, response):
     """Opt-in recorder (``LIWAN_CONTRACT_FIXTURES=<dir>``): keep the richest response per manifest fixture."""
     directory = os.environ.get(FIXTURE_DIR_ENV)
     name = directory and _fixture_name(method, path, response.status_code)
     if not name:
         return
-    body = _normalize_fixture(response.json())
-    size = len(json.dumps(body))
+    rank = fixture_rank(_normalize_fixture(response.json()))
     key = (directory, name)
-    if size <= _recorded_sizes.get(key, 0):
+    if rank <= _recorded_ranks.get(key, (0, '')):
         return
-    _recorded_sizes[key] = size
+    _recorded_ranks[key] = rank
     target = Path(directory) / f'{name}.json'
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(body, indent=2, sort_keys=True, ensure_ascii=False) + '\n')
+    target.write_text(rank[1], encoding='utf-8')
 
 
 class LiwanApiCase(HttpCase):
