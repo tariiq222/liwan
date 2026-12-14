@@ -393,6 +393,23 @@ class TestFinanceBank(LiwanFinanceOcaCase):
             self.assertEqual({row['reason'] for row in plan['review']}, {'no_match'})
             self.assertEqual(len(plan['review']), 25)
 
+    def test_uniquely_matched_lines_cost_no_query_each(self):
+        def matched_plan_queries(count):
+            invoices = [self.sale(self.partner, 200 + number, '2026-11-30') for number in range(count)]
+            rows = [
+                {'date': '2026-10-28', 'payment_ref': f'Receipt {invoice.name}', 'amount': invoice.amount_total}
+                for invoice in invoices
+            ]
+            body, _lines = self.statement(lines=rows, balance_end_real=sum(row['amount'] for row in rows))
+            self.env.invalidate_all()
+            before = self.env.cr.sql_log_count
+            plan = self.auto(body['id'])
+            self.assertEqual(len(plan['matched']), count)
+            return self.env.cr.sql_log_count - before
+
+        matched_plan_queries(1)  # the first plan fills the access and rule caches
+        self.assertEqual(matched_plan_queries(10), matched_plan_queries(3))
+
     def test_chunked_matching_gives_the_plan_of_one_big_chunk(self):
         body, _lines = self.statement()
         whole = self.auto(body['id'])

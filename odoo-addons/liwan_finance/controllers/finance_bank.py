@@ -61,6 +61,11 @@ def _find_statement_line(line_id):
     return line
 
 
+def _open_items_base_domain(company):
+    """Posted items of the reconcilable accounts of ``company``."""
+    return [('company_id', '=', company.id), ('parent_state', '=', 'posted'), ('account_id.reconcile', '=', True)]
+
+
 def _open_items_domain(line):
     """Posted, unreconciled items of a reconcilable account, on the side of the line's money direction.
 
@@ -68,8 +73,7 @@ def _open_items_domain(line):
     the statement lines' own journal items); money in clears debit balances, money out credit balances.
     """
     return [
-        ('company_id', '=', line.company_id.id), ('parent_state', '=', 'posted'),
-        ('account_id.reconcile', '=', True), ('statement_line_id', '!=', line.id),
+        *_open_items_base_domain(line.company_id), ('statement_line_id', '!=', line.id),
         ('amount_residual', '>' if line.amount > 0 else '<', 0),
     ]
 
@@ -166,8 +170,7 @@ def _certain_matches(lines, *, item_id=None):
         # Give the ORM a conservative amount and reference filter. The exact checks below reject unaccented SQL
         # matches that are not the same token and items that belong to the line itself.
         domain = Domain([
-            ('company_id', '=', company.id), ('parent_state', '=', 'posted'), ('account_id.reconcile', '=', True),
-            ('reconciled', '=', False), ('amount_residual', 'in', list(by_amount)),
+            *_open_items_base_domain(company), ('reconciled', '=', False), ('amount_residual', 'in', list(by_amount)),
         ]) & identity
         if item_id is not None:
             domain &= Domain('id', '=', item_id)
@@ -177,7 +180,8 @@ def _certain_matches(lines, *, item_id=None):
         while True:
             page = items.search_fetch(
                 domain & Domain('id', '>', last_id),
-                ['amount_residual', 'partner_id', 'move_name', 'statement_line_id'], order='id', limit=AUTO_MATCH_PAGE_SIZE,
+                ['amount_residual', 'partner_id', 'move_name', 'statement_line_id', 'currency_id', 'move_id'],
+                order='id', limit=AUTO_MATCH_PAGE_SIZE,
             )
             for item in page:
                 residual = item.amount_residual
@@ -353,6 +357,8 @@ class FinanceBankController(http.Controller):
         matched, review = [], []
         open_lines = statement.line_ids.filtered(lambda item: not item.is_reconciled and item.company_id == statement.company_id)
         found = _certain_matches(open_lines)
+        # the entry of every candidate is read once here, not once per matched line
+        request.env['account.move.line'].concat(*found.values()).move_id.fetch(['name'])
         settled = request.env['account.move.line']
         for line in open_lines:
             # an item this run reconciled for an earlier line is no longer a candidate
