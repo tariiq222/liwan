@@ -44,6 +44,7 @@ const FISCAL_ERROR_KEYS: Record<string, string> = {
   lock_date_loosening: 'finance.setup.fiscal.errors.lock_date_loosening',
   draft_entries_in_period: 'finance.setup.fiscal.errors.draft_entries_in_period',
   unreconciled_bank_lines: 'finance.setup.fiscal.errors.unreconciled_bank_lines',
+  unposted_depreciation: 'finance.setup.fiscal.errors.unposted_depreciation',
   invalid_request_context: 'finance.setup.fiscal.errors.invalid_request_context',
   request_context_changed: 'finance.setup.fiscal.errors.request_context_changed',
 }
@@ -139,6 +140,11 @@ export function financeFiscalErrorKey(code: string): string | null {
   return FISCAL_ERROR_KEYS[code] ?? null
 }
 
+/** The user-language text of a known refusal; the line count the server reports in `details` fills the sentences that name it. */
+function fiscalErrorText(cause: ApiError, key: string, t: Translate): string {
+  return t(key, { count: typeof cause.details?.count === 'number' ? cause.details.count : 0 })
+}
+
 /** The precondition refused because this screen's identity is no longer the signed-in one. */
 export function isFinanceContextChanged(cause: unknown): boolean {
   return cause instanceof ApiError && cause.code === 'request_context_changed'
@@ -149,7 +155,7 @@ export function isFinanceContextChanged(cause: unknown): boolean {
 export function financeFiscalSaveMessage(cause: unknown, t: Translate): string {
   if (cause instanceof ApiError) {
     const key = financeFiscalErrorKey(cause.code)
-    if (key) return t(key)
+    if (key) return fiscalErrorText(cause, key, t)
   }
   return saveErrorMessage(cause, t('errors.generic'), t('errors.saveUncertain'))
 }
@@ -158,7 +164,7 @@ export function financeFiscalSaveMessage(cause: unknown, t: Translate): string {
 export function financeFiscalFieldError(cause: unknown, field: FinanceFiscalField, t: Translate): string | undefined {
   if (!(cause instanceof ApiError) || cause.field !== field) return undefined
   const key = financeFiscalErrorKey(cause.code)
-  return key ? t(key) : cause.message
+  return key ? fiscalErrorText(cause, key, t) : cause.message
 }
 
 export function financeSetupScopeToken(scope: FinanceSetupScope): string {

@@ -24,8 +24,15 @@ describe('selected closing year', () => {
 describe('closing blockers and errors', () => {
   it('words a blocker by its code, with the draft count the server reports', () => {
     const blocker = { code: 'has_drafts', message: 'post or delete', details: { drafts: 3 } } as const
-    expect(blockerText(blocker, t)).toBe('financeGovernance.closing.blockers.has_drafts:{"drafts":3}')
+    expect(blockerText(blocker, t)).toBe('financeGovernance.closing.blockers.has_drafts:{"drafts":3,"count":0}')
     expect(blockerText({ code: 'year_not_ended', message: 'x', details: {} }, t)).toContain('blockers.year_not_ended')
+  })
+
+  it('words the unposted depreciation blocker with the line count and the close refusal likewise', () => {
+    const blocker = { code: 'unposted_depreciation', message: 'post it', details: { count: 2 } } as const
+    expect(blockerText(blocker, t)).toBe('financeGovernance.closing.blockers.unposted_depreciation:{"drafts":0,"count":2}')
+    expect(closingErrorMessage(new ApiError(422, 'unposted_depreciation', 'raw', undefined, { count: 2 }), t))
+      .toBe('financeGovernance.closing.blockers.unposted_depreciation:{"drafts":0,"count":2}')
   })
 
   it('explains a known code in the user language and falls back to the server text', () => {
