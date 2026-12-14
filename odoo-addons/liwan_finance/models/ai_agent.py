@@ -49,9 +49,9 @@ FINANCE_AI_TOOLS = (
     ),
     read_tool(
         OWNER, FEATURE, 'finance.get_settings', 'finance.setup.read',
-        ('يعرض أقسام المالية المفعّلة لهذه الشركة وغير المفعّلة', 'Show which optional sections of Finance are switched on for this company'),
+        ('يعرض أقسام المالية المفعّلة لهذه الشركة وغير المفعّلة وكيف يعامل استيراد كشف الحساب السطور داخل فترة مقفلة', 'Show which optional sections of Finance are switched on for this company and how a bank statement import treats lines in a locked period'),
         '/api/v1/finance/settings', {}, {},
-        [f'modules.{key}' for key in MODULE_KEYS],
+        [*(f'modules.{key}' for key in MODULE_KEYS), 'statement_locked_lines'],
     ),
 )
 

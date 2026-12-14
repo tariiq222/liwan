@@ -623,8 +623,15 @@ reads the defaults and gets its record, copied from its parent, on its first wri
 | `multi_currency` | on | refused (422 `foreign_currency_items_open`) while a posted, unreconciled item of a reconcilable account is in a foreign currency |
 | `recurring`, `cheques`, `approvals` | off | stored, editable and returned; their features do not exist yet, so no route is gated by them |
 
-- `GET /settings` (`finance.setup.read`, held in the working company): `{modules, can_manage, revision}`. `PATCH /settings`
-  `{modules: {<key>: bool}, revision}` (`finance.setup.manage` in the working company and in its parent, else 403
+- `statement_locked_lines` (company scope, default `refuse_file`; a branch copies its parent's value) is what a bank
+  statement import does with lines dated inside a locked period, for future imports only. `refuse_file` refuses the whole
+  file (422 `period_locked` on `lines[i].date` of the first locked line, `details.rows` naming the file rows of all of
+  them). `import_open_lines` leaves the locked lines out and moves the opening balance by their amounts, so the
+  statement still closes where the file does; the answer carries `skipped_locked: {rows, total}` (empty and zero
+  otherwise), and a file whose every line is locked is refused. A manual `POST /bank-statements` always refuses.
+- `GET /settings` (`finance.setup.read`, held in the working company): `{modules, statement_locked_lines, can_manage,
+  revision}`. `PATCH /settings` `{modules?: {<key>: bool}, statement_locked_lines?, revision}` with at least one of the
+  two (`finance.setup.manage` in the working company and in its parent, else 403
   `forbidden`; a stale `revision` is 409 `conflict`; a write that changes no switch keeps the revision and writes nothing).
   `GET /settings/presets` (`finance.setup.manage`): the sectors `services`, `trading`, `contracting`, `import_distribution`
   with the switches each writes (`cheques` off for services, on for the others; `multi_currency` on) and whether the
@@ -633,8 +640,10 @@ reads the defaults and gets its record, copied from its parent, on its first wri
   (`requires_finance_module(key)` in `controllers/common.py`, 403 `module_disabled`) both hold, in that order. ZATCA has no
   switch and works with every one off. The routes of `assets` and `asset-profiles`, `budgets` and the budget report,
   `analytic-plans`, `analytic-accounts` and the analytic reports are gated; a currency other than the company's on an
-  invoice, account or journal is the `multi_currency` section's (`liwan.finance.settings._liwan_require_currency`).
-- Each write that changes a switch is one `finance_settings_changed` audit event naming the keys and `old>new`; a refused
+  invoice, account or journal is the `multi_currency` section's (`liwan.finance.settings._liwan_require_currency`); a
+  non-empty `asset_profile_id` on an invoice line is the `assets` section's and a non-empty `analytic_distribution` on an
+  invoice or entry line is the `analytic` section's (empty values always pass; reads are never gated).
+- Each write that changes a switch or the locked-lines choice is one `finance_settings_changed` audit event naming the keys and `old>new`; a refused
   write leaves none. The export carries the `finance_settings` dataset and the AI agent reads the settings with
   `finance.get_settings`.
 

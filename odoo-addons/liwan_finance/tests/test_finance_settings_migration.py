@@ -38,6 +38,8 @@ class TestFinanceSettingsMigration(LiwanFinanceCase):
         self.assertEqual(len(self.row(self.branch)), 1)
         self.assertTrue(self.row(self.parent).module_assets)
         self.assertFalse(self.row(self.parent).module_cheques)
+        self.assertEqual(self.row(self.parent).statement_locked_lines, 'refuse_file')
+        self.assertEqual(self.row(self.branch).statement_locked_lines, 'refuse_file')
 
     def test_branch_copies_the_parent_values(self):
         self.row(self.parent).write({'module_assets': False, 'module_cheques': True})

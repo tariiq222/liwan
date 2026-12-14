@@ -303,6 +303,17 @@
       "readOnly": "Changing the sections needs the finance setup management right in the main company.",
       "on": "On",
       "off": "Off",
+      "statementLockedLines": {
+        "title": "Bank statement import",
+        "hint": "What an import does with lines dated inside a locked period. It applies to future imports only.",
+        "label": "Lines in a locked period",
+        "options": {
+          "refuse_file": "Refuse the whole file",
+          "refuse_fileHint": "The file is not imported and the locked rows are named.",
+          "import_open_lines": "Import the open lines",
+          "import_open_linesHint": "Lines in open periods are imported and locked ones are skipped; the opening balance moves by their total."
+        }
+      },
       "modules": {
         "assets": {
           "title": "Fixed assets",

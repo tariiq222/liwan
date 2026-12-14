@@ -24,8 +24,8 @@ def _require_held_here(capability):
 
 def dump_current():
     settings = request.env['liwan.finance.settings']
-    modules, revision = settings._liwan_snapshot()
-    return dump_settings(modules, revision, settings._liwan_can_manage())
+    modules, statement_locked_lines, revision = settings._liwan_snapshot()
+    return dump_settings(modules, statement_locked_lines, revision, settings._liwan_can_manage())
 
 
 class FinanceSettingsController(http.Controller):
@@ -44,8 +44,8 @@ class FinanceSettingsController(http.Controller):
     def write_settings(self, **payload):
         require_capability(SETUP_MANAGE)
         _require_held_here(SETUP_MANAGE)
-        modules, revision = parse_settings_patch(payload)
-        request.env['liwan.finance.settings']._liwan_current()._liwan_apply(modules, revision)
+        revision, modules, statement_locked_lines = parse_settings_patch(payload)
+        request.env['liwan.finance.settings']._liwan_current()._liwan_apply(revision, modules, statement_locked_lines)
         return dump_current()
 
     @http.route('/api/v1/finance/settings/presets', type='json2', auth='user', methods=['GET'], readonly=True)

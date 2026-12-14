@@ -22,9 +22,16 @@ const modules = z.object({
 
 export const FinanceModulesSchema = modules
 
+/**
+ * What a bank statement import does with lines dated inside a locked period: `refuse_file` refuses the whole file,
+ * `import_open_lines` imports the lines of open periods and skips the locked ones (company scope; future imports only).
+ */
+export const FinanceStatementLockedLinesSchema = z.enum(['refuse_file', 'import_open_lines'])
+
 /** `can_manage`: the caller holds `finance.setup.manage` in the working company and in the root company. */
 export const FinanceSettingsSchema = z.object({
   modules,
+  statement_locked_lines: FinanceStatementLockedLinesSchema,
   can_manage: z.boolean(),
   revision: z.number().int().positive(),
 }).strict()
@@ -33,11 +40,14 @@ const modulesPatch = modules.partial().strict().refine(
   patch => Object.keys(patch).length > 0, { message: 'nothing to change' },
 )
 
-/** PATCH /finance/settings: the switches to change, read at `revision` (409 `conflict` when it is stale). */
+/** PATCH /finance/settings: the switches and/or the locked-lines choice to change (at least one), read at `revision` (409 `conflict` when it is stale). */
 export const FinanceSettingsPatchSchema = z.object({
-  modules: modulesPatch,
+  modules: modulesPatch.optional(),
+  statement_locked_lines: FinanceStatementLockedLinesSchema.optional(),
   revision: z.number().int().positive(),
-}).strict()
+}).strict().refine(
+  patch => patch.modules !== undefined || patch.statement_locked_lines !== undefined, { message: 'nothing to change' },
+)
 
 /** The sector preset keys: named bundles of settings values (`GET /finance/settings/presets`). */
 export const FinanceSettingsPresetKeySchema = z.enum(['services', 'trading', 'contracting', 'import_distribution'])
@@ -59,6 +69,7 @@ export const FinanceSettingsPresetListSchema = z.object({
 
 export type FinanceModuleKey = z.infer<typeof FinanceModuleKeySchema>
 export type FinanceModules = z.infer<typeof FinanceModulesSchema>
+export type FinanceStatementLockedLines = z.infer<typeof FinanceStatementLockedLinesSchema>
 export type FinanceSettings = z.infer<typeof FinanceSettingsSchema>
 export type FinanceSettingsPatch = z.infer<typeof FinanceSettingsPatchSchema>
 export type FinanceSettingsPresetKey = z.infer<typeof FinanceSettingsPresetKeySchema>

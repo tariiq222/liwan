@@ -130,6 +130,15 @@ const FinanceBankFileImportSchema = z.object({
 /** POST /bank-statements/import. */
 export const FinanceBankImportSchema = z.union([FinanceBankCsvImportSchema, FinanceBankFileImportSchema])
 
+/**
+ * The answer to an import: the new statement and the lines of locked periods left out of it (`rows` are the file's row
+ * numbers). Both are empty and zero unless the company imports the open lines of a file that has locked ones
+ * (`statement_locked_lines`); the opening balance of the statement already counts the skipped amounts.
+ */
+export const FinanceBankImportResultSchema = FinanceBankStatementDetailSchema.extend({
+  skipped_locked: z.object({ rows: z.array(z.number().int().positive()), total: z.number() }).strict(),
+}).strict()
+
 const importRowErrors = z.array(z.object({ row: z.number().int().positive(), field: z.enum(['date', 'amount']), message: z.string() }).strict())
 
 /** A CSV file read without a mapping. */
@@ -195,6 +204,7 @@ export type FinanceBankReconcile = z.infer<typeof FinanceBankReconcileSchema>
 export type FinanceBankImportMapping = z.infer<typeof FinanceBankImportMappingSchema>
 export type FinanceBankStatementPatch = z.infer<typeof FinanceBankStatementPatchSchema>
 export type FinanceBankImport = z.infer<typeof FinanceBankImportSchema>
+export type FinanceBankImportResult = z.infer<typeof FinanceBankImportResultSchema>
 export type FinanceBankImportPreview = z.infer<typeof FinanceBankImportPreviewSchema>
 export type FinanceBankImportFormat = z.infer<typeof FinanceBankImportFormatSchema>
 export type FinanceBankImportRead = z.infer<typeof FinanceBankImportReadSchema>

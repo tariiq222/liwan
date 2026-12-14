@@ -27850,6 +27850,166 @@
           }
         ]
       },
+      "FinanceBankImportResultSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "balance_end": {
+            "type": "number"
+          },
+          "balance_end_real": {
+            "type": "number"
+          },
+          "balance_start": {
+            "type": "number"
+          },
+          "currency": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "journal": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "amount": {
+                  "type": "number"
+                },
+                "amount_residual": {
+                  "type": "number"
+                },
+                "date": {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "type": "string"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "is_reconciled": {
+                  "type": "boolean"
+                },
+                "partner": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "payment_ref": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "date",
+                "payment_ref",
+                "partner",
+                "amount",
+                "is_reconciled",
+                "amount_residual"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "lines_count": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "skipped_locked": {
+            "additionalProperties": false,
+            "properties": {
+              "rows": {
+                "items": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "total": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "rows",
+              "total"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "date",
+          "journal",
+          "currency",
+          "balance_start",
+          "balance_end",
+          "balance_end_real",
+          "lines_count",
+          "lines",
+          "skipped_locked"
+        ],
+        "type": "object"
+      },
       "FinanceBankImportSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "anyOf": [
@@ -35924,10 +36084,16 @@
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
             "type": "integer"
+          },
+          "statement_locked_lines": {
+            "enum": [
+              "refuse_file",
+              "import_open_lines"
+            ],
+            "type": "string"
           }
         },
         "required": [
-          "modules",
           "revision"
         ],
         "type": "object"
@@ -36127,10 +36293,18 @@
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
             "type": "integer"
+          },
+          "statement_locked_lines": {
+            "enum": [
+              "refuse_file",
+              "import_open_lines"
+            ],
+            "type": "string"
           }
         },
         "required": [
           "modules",
+          "statement_locked_lines",
           "can_manage",
           "revision"
         ],
@@ -36840,6 +37014,14 @@
           "balance"
         ],
         "type": "object"
+      },
+      "FinanceStatementLockedLinesSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "refuse_file",
+          "import_open_lines"
+        ],
+        "type": "string"
       },
       "FinanceSummarySchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",

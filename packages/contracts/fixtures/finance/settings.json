@@ -9,5 +9,6 @@
     "multi_currency": true,
     "recurring": false
   },
-  "revision": 2
+  "revision": 2,
+  "statement_locked_lines": "refuse_file"
 }

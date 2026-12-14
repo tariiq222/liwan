@@ -207,6 +207,7 @@ SETTINGS_FIELDS = (
     'company_id',
     'revision',
     *(f'module_{key}' for key in MODULE_KEYS),
+    'statement_locked_lines',
     'create_date',
     'write_date',
 )

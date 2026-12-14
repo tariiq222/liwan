@@ -12,6 +12,13 @@ MODULE_DEFAULTS = {
     'recurring': False, 'cheques': False, 'approvals': False,
 }
 MODULE_KEYS = tuple(MODULE_DEFAULTS)
+# What a bank statement import does with lines dated inside a locked period: refuse the whole file, or import the
+# lines of the open periods and skip the locked ones.
+STATEMENT_LOCKED_LINES = (
+    ('refuse_file', 'Refuse the whole file'), ('import_open_lines', 'Import the open lines'),
+)
+STATEMENT_LOCKED_LINES_KEYS = tuple(key for key, _label in STATEMENT_LOCKED_LINES)
+STATEMENT_LOCKED_LINES_DEFAULT = 'refuse_file'
 MODULE_DISABLED = 'module_disabled'
 AUDIT_ACTION = 'finance_settings_changed'
 
@@ -21,8 +28,9 @@ class LiwanFinanceSettings(models.Model):
 
     One record per company, and a new branch starts with a copy of its parent's. The section is open for a company when its
     entitlement (``finance.enabled``) and its switch both hold. Switching a section off keeps its data and hides it; two
-    sections refuse it while the data is still in use (``_liwan_switch_off_refusals``). ``revision`` refuses a write based
-    on a stale read. Changed by a holder of ``finance.setup.manage`` in the working company and in its parent.
+    sections refuse it while the data is still in use (``_liwan_switch_off_refusals``). ``statement_locked_lines`` is how
+    a bank statement import treats lines inside a locked period; it changes future imports only. ``revision`` refuses a
+    write based on a stale read. Changed by a holder of ``finance.setup.manage`` in the working company and in its parent.
     """
     _name = 'liwan.finance.settings'
     _description = 'LiwanOS finance settings'
@@ -45,6 +53,10 @@ class LiwanFinanceSettings(models.Model):
     module_cheques = fields.Boolean(default=MODULE_DEFAULTS['cheques'])
     # Approval of documents before posting. Stored now; the section arrives with its own part.
     module_approvals = fields.Boolean(default=MODULE_DEFAULTS['approvals'])
+    statement_locked_lines = fields.Selection(
+        STATEMENT_LOCKED_LINES, required=True, default=STATEMENT_LOCKED_LINES_DEFAULT,
+        help='What a bank statement import does with lines dated inside a locked period.',
+    )
 
     _company_unique = models.Constraint('UNIQUE(company_id)', 'one finance settings record per company')
     _revision_positive = models.Constraint('CHECK(revision > 0)', 'the revision is a positive number')
@@ -71,6 +83,7 @@ class LiwanFinanceSettings(models.Model):
         values = {
             f'module_{key}': source[f'module_{key}'] if source else default for key, default in MODULE_DEFAULTS.items()
         }
+        values['statement_locked_lines'] = source.statement_locked_lines if source else STATEMENT_LOCKED_LINES_DEFAULT
         return self.create({'company_id': company.id, **values})
 
     @api.model
@@ -87,10 +100,18 @@ class LiwanFinanceSettings(models.Model):
         return {key: row[f'module_{key}'] for key in MODULE_KEYS} if row else dict(MODULE_DEFAULTS)
 
     @api.model
-    def _liwan_snapshot(self, company=None):
-        """``(modules, revision)`` as the settings screen reads them; the revision of a company without a record is its first."""
+    def _liwan_statement_locked_lines(self, company=None):
+        """How a bank statement import treats lines inside a locked period for ``company`` (the working one by default),
+        the default while it has no record. Reads only."""
         row = self._liwan_row(company or self.env.company)
-        return self._liwan_modules(company), row.revision if row else 1
+        return row.statement_locked_lines if row else STATEMENT_LOCKED_LINES_DEFAULT
+
+    @api.model
+    def _liwan_snapshot(self, company=None):
+        """``(modules, statement_locked_lines, revision)`` as the settings screen reads them; the revision of a company
+        without a record is its first."""
+        row = self._liwan_row(company or self.env.company)
+        return self._liwan_modules(company), self._liwan_statement_locked_lines(company), row.revision if row else 1
 
     @api.model
     def _liwan_module_enabled(self, key, company=None):
@@ -156,11 +177,12 @@ class LiwanFinanceSettings(models.Model):
             )
         return refusals
 
-    def _liwan_apply(self, modules, revision):
-        """Write the switches ``modules`` (``{key: bool}``) read at ``revision``; the record after the write is ``self``.
+    def _liwan_apply(self, revision, modules=None, statement_locked_lines=None):
+        """Write the switches ``modules`` (``{key: bool}``) and/or the ``statement_locked_lines`` choice read at
+        ``revision``; the record after the write is ``self``.
 
         403 ``forbidden`` unless ``_liwan_can_manage``; 409 ``conflict`` on a stale read; 422 on a section that cannot be
-        switched off yet. A refusal changes nothing and leaves no audit event; a write that changes no switch leaves the
+        switched off yet. A refusal changes nothing and leaves no audit event; a write that changes nothing leaves the
         revision as it was.
         """
         self.ensure_one()
@@ -170,8 +192,9 @@ class LiwanFinanceSettings(models.Model):
         if self.revision != revision:
             code = 'conflict'
             raise LiwanAccessRule(code, 'the finance settings changed since they were read', status=409)
-        changed = {key: value for key, value in modules.items() if self[f'module_{key}'] != value}
-        if not changed:
+        changed = {key: value for key, value in (modules or {}).items() if self[f'module_{key}'] != value}
+        choice_changed = statement_locked_lines is not None and statement_locked_lines != self.statement_locked_lines
+        if not changed and not choice_changed:
             return self
         refusals = self._liwan_switch_off_refusals() if any(not value for value in changed.values()) else {}
         for key, value in changed.items():
@@ -179,10 +202,16 @@ class LiwanFinanceSettings(models.Model):
                 code, message = refusals[key]
                 raise LiwanAccessRule(code, message, field=f'modules.{key}', status=422)
         before = {key: self[f'module_{key}'] for key in changed}
-        self.write({**{f'module_{key}': value for key, value in changed.items()}, 'revision': revision + 1})
+        written = {f'module_{key}': value for key, value in changed.items()}
+        outcome = [f'{key}: {str(before[key]).lower()}>{str(value).lower()}' for key, value in changed.items()]
+        fields_written = [f'modules.{key}' for key in changed]
+        if choice_changed:
+            outcome.append(f'statement_locked_lines: {self.statement_locked_lines}>{statement_locked_lines}')
+            fields_written.append('statement_locked_lines')
+            written['statement_locked_lines'] = statement_locked_lines
+        self.write({**written, 'revision': revision + 1})
         self.env['liwan.finance.audit.event']._liwan_log(
-            AUDIT_ACTION, self, fields_written=tuple(f'modules.{key}' for key in changed),
-            outcome='; '.join(f'{key}: {str(before[key]).lower()}>{str(value).lower()}' for key, value in changed.items()),
+            AUDIT_ACTION, self, fields_written=tuple(fields_written), outcome='; '.join(outcome),
         )
         return self
 

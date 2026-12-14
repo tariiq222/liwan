@@ -9,14 +9,15 @@ import {
 const MODULES = {
   assets: true, budgets: true, analytic: true, multi_currency: true, recurring: false, cheques: false, approvals: false,
 }
-const SETTINGS = { modules: MODULES, can_manage: true, revision: 1 }
+const SETTINGS = { modules: MODULES, statement_locked_lines: 'refuse_file', can_manage: true, revision: 1 }
 
 describe('finance settings contract', () => {
-  it('carries the seven module switches and nothing else', () => {
+  it('carries the seven module switches, the locked-lines choice and nothing else', () => {
     expect(FINANCE_MODULE_KEYS).toEqual(Object.keys(MODULES))
     expect(FinanceSettingsSchema.parse(SETTINGS)).toEqual(SETTINGS)
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, modules: { ...MODULES, zatca: true } })).toThrow()
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, modules: { ...MODULES, assets: 'yes' } })).toThrow()
+    expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, statement_locked_lines: 'import_all' })).toThrow()
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, revision: 0 })).toThrow()
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, secret: 1 })).toThrow()
   })
@@ -28,6 +29,15 @@ describe('finance settings contract', () => {
     expect(() => FinanceSettingsPatchSchema.parse({ modules: { cheques: true } })).toThrow()
     expect(() => FinanceSettingsPatchSchema.parse({ modules: { zatca: false }, revision: 3 })).toThrow()
     expect(() => FinanceSettingsPatchSchema.parse({ modules: { cheques: 1 }, revision: 3 })).toThrow()
+  })
+
+  it('accepts a patch of the locked-lines choice alone, the switches alone or both, never neither', () => {
+    const choice = { statement_locked_lines: 'import_open_lines', revision: 2 }
+    expect(FinanceSettingsPatchSchema.parse(choice)).toEqual(choice)
+    const both = { modules: { cheques: true }, statement_locked_lines: 'refuse_file', revision: 2 }
+    expect(FinanceSettingsPatchSchema.parse(both)).toEqual(both)
+    expect(() => FinanceSettingsPatchSchema.parse({ revision: 2 })).toThrow()
+    expect(() => FinanceSettingsPatchSchema.parse({ statement_locked_lines: 'skip', revision: 2 })).toThrow()
   })
 
   it('lists the sector presets', () => {

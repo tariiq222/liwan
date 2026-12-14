@@ -108,11 +108,11 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
                 self.assertIs(self.row()[f'module_{key}'], default)
 
     def test_the_read_carries_the_revision_and_whether_the_caller_may_manage(self):
-        self.assertEqual(self.read(), {'modules': MODULE_DEFAULTS, 'can_manage': True, 'revision': 1})
+        self.assertEqual(self.read(), {'modules': MODULE_DEFAULTS, 'statement_locked_lines': 'refuse_file', 'can_manage': True, 'revision': 1})
 
     def test_a_company_without_a_record_reads_the_defaults_and_its_first_write_creates_the_record(self):
         self.row().unlink()
-        self.assertEqual(self.read(), {'modules': MODULE_DEFAULTS, 'can_manage': True, 'revision': 1})
+        self.assertEqual(self.read(), {'modules': MODULE_DEFAULTS, 'statement_locked_lines': 'refuse_file', 'can_manage': True, 'revision': 1})
         self.assertFalse(self.row())
         self.assertEqual(self.write_ok({'cheques': True})['revision'], 2)
         self.assertTrue(self.row().module_cheques)
@@ -167,10 +167,96 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
             ({'modules': {'cheques': True}, 'revision': True}, 'revision'),
             ({'modules': {'cheques': True}, 'revision': revision, 'secret': 1}, 'secret'),
             ({'revision': revision}, None),
+            ({'statement_locked_lines': 'skip', 'revision': revision}, 'statement_locked_lines'),
+            ({'statement_locked_lines': None, 'revision': revision}, 'statement_locked_lines'),
+            ({'statement_locked_lines': True, 'revision': revision}, 'statement_locked_lines'),
         ):
             with self.subTest(payload=payload):
                 self.assertRefused(self.api('PATCH', SETTINGS, json=payload), 422, 'invalid', field)
-        self.assertEqual(self.read(), {'modules': MODULE_DEFAULTS, 'can_manage': True, 'revision': revision})
+        self.assertEqual(self.read(), {'modules': MODULE_DEFAULTS, 'statement_locked_lines': 'refuse_file', 'can_manage': True, 'revision': revision})
+
+    # --- the locked-lines choice ------------------------------------------------------------------------
+
+    def choose(self, value, revision=None):
+        return self.api('PATCH', SETTINGS, json={
+            'statement_locked_lines': value, 'revision': revision or self.read()['revision'],
+        })
+
+    def test_the_locked_lines_choice_starts_at_refuse_file(self):
+        self.assertEqual(self.read()['statement_locked_lines'], 'refuse_file')
+        self.assertEqual(self.row().statement_locked_lines, 'refuse_file')
+
+    def test_the_choice_is_written_alone_and_bumps_the_revision(self):
+        result = self.choose('import_open_lines')
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(
+            (result.json()['statement_locked_lines'], result.json()['modules'], result.json()['revision']),
+            ('import_open_lines', MODULE_DEFAULTS, 2),
+        )
+        self.assertEqual(self.row().statement_locked_lines, 'import_open_lines')
+
+    def test_the_choice_and_the_switches_are_written_together(self):
+        result = self.api('PATCH', SETTINGS, json={
+            'modules': {'cheques': True}, 'statement_locked_lines': 'import_open_lines', 'revision': 1,
+        })
+        self.assertEqual(result.status_code, 200, result.text)
+        body = result.json()
+        self.assertEqual((body['modules']['cheques'], body['statement_locked_lines'], body['revision']), (True, 'import_open_lines', 2))
+
+    def test_the_switches_alone_leave_the_choice_as_it_was(self):
+        self.choose('import_open_lines')
+        self.assertEqual(self.write_ok({'cheques': True})['statement_locked_lines'], 'import_open_lines')
+
+    def test_writing_the_same_choice_keeps_the_revision_and_leaves_no_event(self):
+        result = self.choose('refuse_file')
+        self.assertEqual((result.status_code, result.json()['revision']), (200, 1))
+        self.assertFalse(self.events())
+
+    def test_a_stale_revision_refuses_the_choice(self):
+        self.write_ok({'cheques': True})
+        self.assertRefused(self.choose('import_open_lines', revision=1), 409, 'conflict')
+        self.assertEqual(self.row().statement_locked_lines, 'refuse_file')
+
+    def test_the_choice_is_audited_with_what_it_changed_from_and_to(self):
+        self.choose('import_open_lines')
+        self.api('PATCH', SETTINGS, json={'modules': {'cheques': True}, 'statement_locked_lines': 'refuse_file', 'revision': 2})
+        self.assertEqual(
+            [(event.fields_written, event.outcome) for event in self.events()],
+            [
+                ('statement_locked_lines', 'statement_locked_lines: refuse_file>import_open_lines'),
+                ('modules.cheques, statement_locked_lines', 'cheques: false>true; statement_locked_lines: import_open_lines>refuse_file'),
+            ],
+        )
+
+    def test_a_reader_cannot_change_the_choice(self):
+        self.authenticate(READER_LOGIN, PASSWORD)
+        self.assertRefused(self.choose('import_open_lines', revision=1), 403, 'forbidden')
+        self.assertEqual(self.row().statement_locked_lines, 'refuse_file')
+        self.assertFalse(self.events())
+
+    def test_a_branch_manager_without_the_right_in_the_parent_cannot_change_the_choice(self):
+        branch = self.branch_of(self.company)
+        self.grantee(BRANCH_MANAGER_LOGIN, [branch], member=[self.company, branch])
+        self.authenticate(BRANCH_MANAGER_LOGIN, PASSWORD)
+        self.switch_to(branch)
+        self.assertRefused(self.choose('import_open_lines'), 403, 'forbidden')
+        self.assertEqual(self.row(branch).statement_locked_lines, 'refuse_file')
+
+    def test_a_new_branch_copies_the_choice_and_then_stands_alone(self):
+        self.choose('import_open_lines')
+        branch = self.branch_of(self.company)
+        self.assertEqual(self.row(branch).statement_locked_lines, 'import_open_lines')
+        self.choose('refuse_file')
+        self.assertEqual(self.row(branch).statement_locked_lines, 'import_open_lines')
+
+    def test_a_branch_without_a_record_gets_the_choice_of_its_parent_on_its_first_write(self):
+        branch = self.branch_of(self.company)
+        self.choose('import_open_lines')
+        self.row(branch).unlink()
+        self.grantee(BOTH_MANAGER_LOGIN, [self.company, branch], member=[self.company, branch])
+        self.authenticate(BOTH_MANAGER_LOGIN, PASSWORD)
+        self.switch_to(branch)
+        self.assertEqual(self.write_ok({'approvals': True})['statement_locked_lines'], 'import_open_lines')
 
     # --- who may read and write ------------------------------------------------------------------------
 
@@ -392,4 +478,4 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         tool = self.env['liwan.ai.tool.registry']._liwan_ai_tool_map()['finance.get_settings']
         self.assertEqual((tool['kind'], tool['capability']), ('read', 'finance.setup.read'))
         self.assertEqual(tool['route'], {'method': 'GET', 'path': SETTINGS})
-        self.assertEqual(tool['result_summary'], [f'modules.{key}' for key in MODULE_KEYS])
+        self.assertEqual(tool['result_summary'], [*(f'modules.{key}' for key in MODULE_KEYS), 'statement_locked_lines'])

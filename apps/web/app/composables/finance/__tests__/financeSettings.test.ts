@@ -4,12 +4,13 @@ import { FinanceSettingsPresetListSchema, FinanceSettingsSchema } from '@liwan/c
 import { financePresetChanges, financePresetPatch, financeSectionsOf, financeSettingsKey } from '../useFinanceSettings'
 
 const modules = { assets: true, budgets: false, analytic: false, multi_currency: false, recurring: false, cheques: false, approvals: false }
-const settings: FinanceSettings = { modules, can_manage: true, revision: 4 }
+const settings: FinanceSettings = { modules, statement_locked_lines: 'refuse_file', can_manage: true, revision: 4 }
 const services: FinanceSettingsPreset = { key: 'services', values: { modules: { assets: false, budgets: true } }, matches: false }
 
 describe('finance settings', () => {
   it('reads the contract shapes the server sends', () => {
     expect(FinanceSettingsSchema.parse(settings).revision).toBe(4)
+    expect(FinanceSettingsSchema.parse(settings).statement_locked_lines).toBe('refuse_file')
     expect(FinanceSettingsPresetListSchema.parse({ items: [services], total: 1 }).items[0]!.key).toBe('services')
   })
 

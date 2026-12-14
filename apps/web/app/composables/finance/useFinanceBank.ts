@@ -4,6 +4,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import {
   FinanceBankAutoReconcileSchema,
   FinanceBankImportPreviewSchema,
+  FinanceBankImportResultSchema,
   FinanceBankImportReadSchema,
   FinanceBankLineSchema,
   FinanceBankStatementDetailSchema,
@@ -109,7 +110,7 @@ export function useImportFinanceBankStatement() {
   const { $api } = useApi()
   const key = crypto.randomUUID()
   return useBankWrite((body: FinanceBankImport) =>
-    $api('/api/v1/finance/bank-statements/import', { method: 'POST', body, headers: { 'Idempotency-Key': key }, schema: FinanceBankStatementDetailSchema }))
+    $api('/api/v1/finance/bank-statements/import', { method: 'POST', body, headers: { 'Idempotency-Key': key }, schema: FinanceBankImportResultSchema }))
 }
 
 export function useUnreconcileFinanceBankLine() {
