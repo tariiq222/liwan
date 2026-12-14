@@ -57,6 +57,10 @@ class TestFinanceModulesGate(LiwanFinanceOcaCase):
     def switch(self, **modules):
         self.env['liwan.finance.settings']._liwan_ensure(self.company).write({f'module_{key}': value for key, value in modules.items()})
 
+    def quiet_get(self, path):
+        """A read that the contract-fixture recorder does not keep: these lists must not outgrow the recorded ones."""
+        return self.url_open(path, json={}, headers={'Content-Type': 'application/json'}, method='GET')
+
     def code_of(self, method, path):
         """The error code a route answers with, or ``None`` when it does not refuse."""
         result = self.api(method, path, json={})
@@ -118,7 +122,7 @@ class TestFinanceModulesGate(LiwanFinanceOcaCase):
         self.switch(**{key: False for key in MODULE_KEYS})
         for path in OPEN_ROUTES:
             with self.subTest(path=path):
-                self.assertEqual(self.api('GET', path).status_code, 200)
+                self.assertEqual(self.quiet_get(path).status_code, 200)
 
     # --- multi-currency inputs --------------------------------------------------------------------------
 
