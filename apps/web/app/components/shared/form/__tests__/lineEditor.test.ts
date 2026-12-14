@@ -9,6 +9,23 @@ describe('parseDecimal', () => {
     expect(parseDecimal('   ')).toBeNaN()
     expect(parseDecimal('abc')).toBeNaN()
   })
+
+  it('reads plain decimals with an optional sign and a bare point', () => {
+    expect(parseDecimal('0')).toBe(0)
+    expect(parseDecimal('-2')).toBe(-2)
+    expect(parseDecimal('+4.5')).toBe(4.5)
+    expect(parseDecimal('.5')).toBe(0.5)
+    expect(parseDecimal('5.')).toBe(5)
+    expect(parseDecimal('007')).toBe(7)
+  })
+
+  it('rejects what Number() would accept but is not a plain decimal', () => {
+    for (const typed of ['0x10', '0b11', '0o7', '1e3', '1E-2', 'Infinity', '-Infinity', '.', '-', '+']) expect(parseDecimal(typed)).toBeNaN()
+  })
+
+  it('rejects inner spaces, a comma and Arabic-Indic digits as it always did', () => {
+    for (const typed of ['1 000', '1,5', '١٢']) expect(parseDecimal(typed)).toBeNaN()
+  })
 })
 
 describe('lineAmount', () => {

@@ -26,8 +26,10 @@ export interface LineEditorProduct {
   currency: { name: string }
 }
 
-/** A typed number: blank is not a number. */
-export const parseDecimal = (value: string): number => value.trim() === '' ? Number.NaN : Number(value)
+const PLAIN_DECIMAL = /^[+-]?(\d+\.?\d*|\.\d+)$/
+
+/** A typed number: only a plain decimal counts; blank, hex, an exponent or `Infinity` are not numbers. */
+export const parseDecimal = (value: string): number => PLAIN_DECIMAL.test(value.trim()) ? Number(value) : Number.NaN
 
 /** The line's amount before tax: quantity x price less the discount; zero while any of the three is not a number. */
 export function lineAmount(line: Pick<LineEditorLine, 'quantity' | 'priceUnit' | 'discount'>): number {
