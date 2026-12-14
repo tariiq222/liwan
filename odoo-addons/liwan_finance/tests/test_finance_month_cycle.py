@@ -52,7 +52,7 @@ class TestFinanceMonthCycle(LiwanFinanceCase):
         2000 + 15% = 2300 is credited in full, so the payable, the input VAT and the expenses are as before it. Period
         lock: the books are locked up to 2026-10-31, an entry dated in October is refused with ``period_locked`` and a
         sale of 2000 + 15% = 2300 dated 2026-11-03 posts. Year-end close of 2026 (run on 2027-01-15): revenue 9000 + 2000
-        = 11000, expenses 4000 + 25 + 200 = 4225, profit 6775 moves to retained earnings.
+        = 11000, expenses 4000 + 25 + 3 x 200 = 4625, profit 6375 moves to retained earnings.
 
         Trial balance at 2026-12-31 after the close (all profit and loss accounts at zero):
 
@@ -63,10 +63,10 @@ class TestFinanceMonthCycle(LiwanFinanceCase):
         | Furniture                                       | 12000 |        |
         | Input VAT (600 + 300 - 300)                     |   600 |        |
         | Payable (8000 + 4600 - 2000)                    |       |  10600 |
-        | Accumulated depreciation                        |       |    200 |
+        | Accumulated depreciation                        |       |    600 |
         | Output VAT (1500 - 150 + 300)                   |       |   1650 |
         | Share capital                                   |       |  62000 |
-        | Retained earnings                               |       |   6775 |
+        | Retained earnings                               |       |   6375 |
         | Total                                           | 81225 |  81225 |
         """
         self.authenticate(LOGIN, PASSWORD)
@@ -226,18 +226,23 @@ class TestFinanceMonthCycle(LiwanFinanceCase):
         input_vat = self.env['account.move'].browse(bill['id']).line_ids.filtered('tax_line_id').account_id
         retained = Account.search([('account_type', '=', 'equity_unaffected'), ('company_ids', 'in', self.fresh.ids)], limit=1)
         with freeze_time('2027-01-15 09:00:00'):
+            # The close refuses a year with depreciation still due: November and December are posted first.
+            refused = self.api('POST', f'{API}/fiscal-years/2026/close', json={})
+            self.assertEqual((refused.status_code, refused.json()['code'], refused.json()['details']), (422, 'unposted_depreciation', {'count': 2}), refused.text)
+            rest = self.call('POST', '/assets/compute-depreciation', {'date': '2026-12-31'})
+            self.assertEqual(len(rest['entries']), 2)
             year = self.call('POST', '/fiscal-years/2026/close', {})
-        self.assertEqual((year['state'], year['result']), ('closed', 6775))
+        self.assertEqual((year['state'], year['result']), ('closed', 6775 - 2 * 200))
         closing = self.env['account.move'].browse(year['closing_entry']['id'])
         self.assertEqual((closing.state, closing.date.isoformat()), ('posted', '2026-12-31'))
         self.assertEqual((sum(closing.line_ids.mapped('debit')), sum(closing.line_ids.mapped('credit'))), (11000, 11000))
         retained_line = closing.line_ids.filtered(lambda line: line.account_id == retained)
-        self.assertEqual((retained_line.debit, retained_line.credit), (0, 6775))
+        self.assertEqual((retained_line.debit, retained_line.credit), (0, 6775 - 2 * 200))
         trial = self.call('GET', '/reports/trial-balance?date_from=2026-01-01&date_to=2026-12-31')
         ending = {row['account']['id']: row['ending_balance'] for row in trial['accounts']}
         expected = {
             bank_account: 38975, receivable: 29650, furniture: 12000, input_vat: 600,
-            payable: -10600, accumulated: -200, output_vat: -1650, capital: -62000, retained: -6775,
+            payable: -10600, accumulated: -600, output_vat: -1650, capital: -62000, retained: -6375,
         }
         for account, balance in expected.items():
             self.assertEqual(ending.get(account.id), balance, account.display_name)
