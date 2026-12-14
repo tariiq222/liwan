@@ -191,8 +191,8 @@ class TestFinanceMonthCycle(LiwanFinanceCase):
         self.assertEqual((refund['move_type'], refund['amount_total']), ('in_refund', 2300))
         self.assertEqual(self.call('GET', f'/invoices/{second_bill["id"]}')['amount_residual'], 0)
         payable_report = self.call('GET', '/reports/aged-partner-balance?date_to=2026-10-31&kind=payable')
-        # The aged report counts what we owe as a credit balance.
-        self.assertEqual(payable_report['totals']['total'], -(8000 + 4600 - 2000))
+        # The aged report shows what we owe suppliers as a positive amount.
+        self.assertEqual(payable_report['totals']['total'], 8000 + 4600 - 2000)
         vat = {box['code']: box for box in self.call('GET', f'/reports/vat-return?{OCTOBER}')['boxes']}
         self.assertEqual((vat['sa_7']['base'], vat['sa_7']['tax'], vat['sa_16']['tax']), (4000, 600, 750))
         profit = self.figures(self.call('GET', f'/reports/profit-loss?{OCTOBER}'))

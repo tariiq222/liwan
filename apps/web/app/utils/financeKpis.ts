@@ -38,12 +38,11 @@ export function financeOverviewTiles(figures: FinanceOverviewFigures, t: Transla
 /**
  * What customers owe (`receivable`) or what the company owes vendors (`payable`), from the aged balance report: only
  * the rows of a named partner count, so payroll and tax liabilities booked on a payable account without a partner stay
- * out. Payable balances are credits (negative in the report) and are shown as a positive amount owed.
+ * out. The report gives what is owed to vendors as a positive amount, so both kinds sum the same way.
  */
 export function agedOwed(report: Pick<FinanceAgedPartnerBalance, 'kind' | 'currency' | 'accounts'>): { total: number; currency: string } {
   const open = report.accounts.flatMap(account => account.partners).filter(row => row.partner !== null).reduce((sum, row) => sum + row.total, 0)
-  const total = (report.kind === 'payable' ? -open : open) + 0
-  return { total: Math.round(total * 100) / 100, currency: report.currency }
+  return { total: Math.round(open * 100) / 100, currency: report.currency }
 }
 
 /** One tile a finance list can show: the query it adds over the list's own filters, absent on its total tile. */

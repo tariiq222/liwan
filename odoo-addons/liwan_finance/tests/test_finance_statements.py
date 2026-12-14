@@ -101,7 +101,7 @@ class TestFinanceStatements(LiwanFinanceOcaCase):
 
     def test_the_aged_payables_and_the_partner_filter(self):
         payables = self._get('aged-partner-balance', '?date_to=2026-11-30&kind=payable')
-        self.assertEqual((payables['kind'], payables['totals']['days_1_30'], payables['totals']['total']), ('payable', -460, -460))
+        self.assertEqual((payables['kind'], payables['totals']['days_1_30'], payables['totals']['total']), ('payable', 460, 460))
         one = self._get('aged-partner-balance', f'?date_to=2026-11-30&partner_id={self.riyadh.id}')
         self.assertEqual(one['totals']['total'], 345)
 
@@ -154,7 +154,7 @@ class TestFinanceStatements(LiwanFinanceOcaCase):
             'partner-statement', f'?partner_id={self.vendor.id}&type=outstanding&kind=payable&date_to=2026-11-30',
         )
         self.assertEqual(statement['kind'], 'payable')
-        self.assertEqual(statement['currencies'][0]['amount_due'], -460)
+        self.assertEqual(statement['currencies'][0]['amount_due'], 460)
 
     # --- refusals ---------------------------------------------------------------------------------------
 

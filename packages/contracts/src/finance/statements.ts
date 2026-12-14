@@ -83,7 +83,10 @@ export const FinanceAgedAccountSchema = z.object({
   partners: z.array(FinanceAgedPartnerSchema),
 }).strict()
 
-/** Open balances as of `date_to`, aged from their due date. */
+/**
+ * Open balances as of `date_to`, aged from their due date. Amounts are what is owed: a payable report (`kind`
+ * payable) shows the amount owed to suppliers as positive, and an advance paid to a supplier as negative.
+ */
 export const FinanceAgedPartnerBalanceSchema = z.object({
   date_to: day,
   kind: KindSchema,
