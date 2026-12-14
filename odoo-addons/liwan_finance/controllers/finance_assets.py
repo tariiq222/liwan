@@ -38,6 +38,11 @@ def _find_asset(asset_id):
     return asset
 
 
+def _locked_lines_details(lines):
+    """The ``details`` of a ``period_locked`` refusal naming the depreciation lines a lock date covers."""
+    return {'lines': [{'asset_id': line.asset_id.id, 'line_id': line.id, 'date': dump_day(line.line_date)} for line in lines]}
+
+
 def _asset_values(parsed, company=None):
     """ORM values of the parsed keys; related records are resolved in ``company`` (the session's for a creation)."""
     company = company or request.env.company
@@ -108,10 +113,16 @@ class FinanceAssetController(http.Controller):
     @api_handler
     @requires_feature('finance.enabled', operation='write')
     def create_asset(self, **payload):
-        """A draft asset on a profile: the depreciation method comes from the profile, the board when it is validated."""
+        """A draft asset on a profile: the depreciation method comes from the profile, the board when it is validated.
+
+        A start date in a locked period is 422 ``period_locked``, as it is when a draft is corrected.
+        """
         require_capability('finance.assets.manage')
         values = _asset_values(parse_asset_create(payload))
-        asset = attempt(lambda: request.env['account.asset'].create(values), day=values['date_start'], company=request.env.company)
+        journal = request.env['account.asset.profile'].browse(values['profile_id']).journal_id
+        if is_period_locked(values['date_start'], journal, company=request.env.company):
+            raise period_locked(field='date_start')
+        asset = attempt(lambda: request.env['account.asset'].create(values), company=request.env.company)
         request.env['liwan.finance.audit.event']._liwan_log('asset_created', asset, fields_written=tuple(values), outcome=asset.state)
         return request.make_json_response(dump_asset_detail(asset), status=201)
 
@@ -193,9 +204,7 @@ class FinanceAssetController(http.Controller):
         assets = request.env['account.asset'].search([('company_id', 'in', request.env.companies.ids), ('state', '=', 'open')])
         locked = assets._liwan_locked_due_lines(day)
         if locked:
-            raise period_locked(field='date', details={'lines': [
-                {'asset_id': line.asset_id.id, 'line_id': line.id, 'date': dump_day(line.line_date)} for line in locked
-            ]})
+            raise period_locked(field='date', details=_locked_lines_details(locked))
         move_ids, error_log = attempt(lambda: assets._compute_entries(day, check_triggers=True), day=day, company=assets.company_id)
         if error_log:
             raise ApiError(422, 'invalid', error_log.strip())
@@ -224,6 +233,10 @@ class FinanceAssetController(http.Controller):
         parsed = parse_asset_dispose(payload)
         if is_period_locked(parsed['date_remove'], asset.profile_id.journal_id, company=asset.company_id):
             raise period_locked(field='date_remove')
+        # The removal books the depreciation due up to its date first.
+        locked = asset._liwan_locked_due_lines(parsed['date_remove'])
+        if locked:
+            raise period_locked(field='date_remove', details=_locked_lines_details(locked))
         accounts = {}
         for field, profile_field, wizard_field in (
             ('sale_account_id', None, 'account_sale_id'),

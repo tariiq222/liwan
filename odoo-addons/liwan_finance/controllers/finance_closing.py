@@ -139,6 +139,9 @@ def _blockers(company, plan):
     ])
     if drafts:
         blockers.append(('has_drafts', 'post or delete the draft entries of the year first', {'drafts': drafts}))
+    unposted = request.env['account.asset.line']._liwan_unposted_depreciation_count(company, plan['date_to'])
+    if unposted:
+        blockers.append(('unposted_depreciation', 'post the depreciation due in the year first', {'count': unposted}))
     # Earlier years covered by a lock date are allowed to keep unallocated results (the balance sheet shows them).
     floor = _lock_floor(company)
     earlier = [('date', '<', plan['date_from']), *([('date', '>', floor)] if floor else [])]

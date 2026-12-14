@@ -99,10 +99,15 @@ class AccountMove(models.Model):
             return kinds['closing']
         return kinds[MOVE_TYPE_KINDS[self.move_type]]
 
-    def _liwan_require_postable(self):
-        """Refuse the posting of a move whose kind is not a system one when a lock date covers its accounting date."""
+    def _liwan_require_postable(self, soft=False):
+        """Refuse the posting of a move whose kind is not a system one when a lock date covers its accounting date.
+
+        A soft post leaves a move dated after today to the cron that posts it on its date, as stock does, and the
+        gate sees it again then.
+        """
+        today = fields.Date.context_today(self)
         for move in self:
-            if move._liwan_posting_kind().system:
+            if move._liwan_posting_kind().system or (soft and move.date > today):
                 continue
             day = move._get_accounting_date_source()
             if is_period_locked(day, move.journal_id, move._affect_tax_report(), company=move.company_id):
@@ -117,7 +122,7 @@ class AccountMove(models.Model):
         The constraint on ``account.move.line.tax_ids`` sees a write of the taxes only: a draft taxed while the
         establishment was registered would otherwise post with its VAT after it left the registration.
         """
-        self._liwan_require_postable()
+        self._liwan_require_postable(soft)
         self.invoice_line_ids._liwan_require_kept_taxes()
         return super()._post(soft)
 

@@ -23,6 +23,7 @@ from . import (
     line_payload,
     mis_report,
     notification_types,
+    payment_transaction,
     posting_gate,
     privacy_hooks,
     products_service,

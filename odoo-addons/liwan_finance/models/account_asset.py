@@ -28,6 +28,19 @@ class AccountAsset(models.Model):
 class AccountAssetLine(models.Model):
     _inherit = 'account.asset.line'
 
+    @api.model
+    def _liwan_unposted_depreciation_count(self, company, day):
+        """The depreciation lines of the running assets of ``company`` and its branches up to ``day`` that no entry
+        exists for and the board did not open as opening entries.
+
+        A lock date up to ``day`` would leave them due for good: the gate refuses their entries and so every
+        computation of depreciation.
+        """
+        return self.search_count([
+            ('company_id', 'child_of', company.ids), ('asset_id.state', '=', 'open'), ('type', '=', 'depreciate'),
+            ('move_check', '=', False), ('init_entry', '=', False), ('line_date', '<=', day),
+        ])
+
     @api.model_create_multi
     def create(self, vals_list):
         """A depreciation line of a locked period is an opening balance entry, whichever lock covers it.
