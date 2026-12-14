@@ -7,7 +7,7 @@ from uuid import uuid4
 from odoo import SUPERUSER_ID, Command, api
 from odoo.models import Model
 from odoo.service import model as service_model
-from odoo.tests import TransactionCase, tagged
+from odoo.tests import TransactionCase, new_test_user, tagged
 
 from .oca_common import BANK, BANK_LINES, LiwanFinanceOcaCase
 from .write_common import PASSWORD
@@ -475,6 +475,82 @@ class TestFinanceBank(LiwanFinanceOcaCase):
         self.other_invoice.invalidate_recordset()
         self.bill.invalidate_recordset()
         self.assertEqual((self.other_invoice.amount_residual, self.bill.amount_residual), (1150, 460))
+
+    def test_auto_match_stays_inside_the_branch_of_the_line(self):
+        currency = self.company.currency_id
+        branch = self.env['res.company'].create({'name': 'Bank Branch', 'parent_id': self.company.id, 'currency_id': currency.id})
+        sibling = self.env['res.company'].create({'name': 'Bank Sibling', 'parent_id': self.company.id, 'currency_id': currency.id})
+        self._unlink_zatca(branch)
+        self._unlink_zatca(sibling)
+        partner = self.env['res.partner'].create({'name': 'Branch scope customer', 'liwan_party': True})
+        accounts = self.env['account.account'].search([('company_ids', 'in', self.company.ids)])
+        receivable = self.partner.with_company(self.company).property_account_receivable_id
+        payable = self.partner.with_company(self.company).property_account_payable_id
+        income = accounts.filtered(lambda account: account.account_type == 'income')[:1]
+        for company in (branch, sibling):
+            partner.with_company(company).write({
+                'property_account_receivable_id': receivable.id, 'property_account_payable_id': payable.id,
+            })
+
+        def open_item(company):
+            # Stock picks a parent's journal for a branch document; the API uses the company's own journal, which
+            # is also the only one a branch user can read.
+            journal = self.env['account.journal'].search([('company_id', '=', company.id), ('type', '=', 'sale')], limit=1)
+            invoice = self.env['account.move'].with_company(company).create({
+                'move_type': 'out_invoice', 'partner_id': partner.id, 'journal_id': journal.id,
+                'invoice_date': '2026-10-18', 'invoice_date_due': '2026-11-01',
+                'invoice_line_ids': [Command.create({
+                    'name': 'Branch scope', 'quantity': 1, 'price_unit': 333, 'account_id': income.id, 'tax_ids': [Command.clear()],
+                })],
+            })
+            invoice.action_post()
+            return invoice
+
+        in_parent, in_sibling = open_item(self.company), open_item(sibling)
+        for other in (in_parent, in_sibling):
+            item = self.receivable(other)
+            self.assertEqual((item.partner_id, item.account_id.reconcile, item.amount_residual), (partner, True, 333))
+        user = new_test_user(
+            self.env, login='branch_bank_manager', password=PASSWORD, groups='liwan_core.group_employee',
+            company_id=branch.id, company_ids=[Command.set(branch.ids)],
+        )
+        role = self.env['liwan.access.role'].with_company(branch)._liwan_access_create({
+            'key': 'branch_bank_manager_branch', 'name_ar': 'Branch bank manager',
+            'permission_ids': [Command.set(self.env.ref('liwan_finance.role_finance_manager').permission_ids.ids)],
+        })
+        self.env['liwan.access.assignment']._liwan_access_create({
+            'user_id': user.id, 'role_id': role.id, 'company_id': branch.id,
+        })
+        journal = self.env['account.journal'].with_company(branch).create({
+            'name': 'Branch scope bank', 'code': 'BSCB', 'type': 'bank', 'company_id': branch.id,
+        })
+        statement = self.env['account.bank.statement'].with_company(branch).create({
+            'date': '2026-10-28',
+            'line_ids': [Command.create({
+                'journal_id': journal.id, 'date': '2026-10-28', 'payment_ref': 'Branch receipt',
+                'partner_id': partner.id, 'amount': 333,
+            })],
+        })
+        line = statement.line_ids
+        self.authenticate('branch_bank_manager', PASSWORD)
+
+        plan = self.auto(statement.id, apply=True)
+        self.assertEqual(plan['matched'], [])
+        self.assertEqual([(row['line_id'], row['reason']) for row in plan['review']], [(line.id, 'no_match')])
+        (in_parent | in_sibling).invalidate_recordset()
+        self.assertEqual((in_parent.amount_residual, in_sibling.amount_residual), (333, 333))
+
+        in_branch = open_item(branch)
+        # The branch item is a candidate in principle: reconcilable, open and readable by the branch user.
+        item = self.receivable(in_branch)
+        self.assertEqual((item.company_id, item.account_id.reconcile, item.amount_residual), (branch, True, 333))
+        self.assertEqual(self.env['account.move.line'].with_user(user).with_company(branch).search([('id', '=', item.id)]), item)
+        plan = self.auto(statement.id, apply=True)
+        self.assertEqual([(row['line_id'], row['move_line_id']) for row in plan['matched']], [
+            (line.id, self.receivable(in_branch).id),
+        ])
+        (in_parent | in_sibling | in_branch).invalidate_recordset()
+        self.assertEqual((in_parent.amount_residual, in_sibling.amount_residual, in_branch.amount_residual), (333, 333, 0))
 
     def test_auto_match_one_remaining_candidate_after_manual_reconciliation(self):
         second = self.env['account.move'].with_company(self.company).create({
