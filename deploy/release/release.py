@@ -612,6 +612,8 @@ class Releaser:
 
     def resume(self, run: dict) -> int:
         self.log(f'resuming {run["commit"]} at {run["phase"]}')
+        if run['previous'] is not None and run['phase'] not in (*PRE_SNAPSHOT_PHASES, *POST_OPEN_PHASES):
+            self.run_bound(run)  # services may be stopped: a record without the list is refused here, not halfway through a restart or swap
         if run['phase'] in (*ROLLBACK_PHASES, 'rolled_back'):
             return self.roll_back(run, run.get('failure', 'interrupted'))
         return self.forward(run)
@@ -2096,9 +2098,13 @@ class Releaser:
             raise FencePersistenceError(path) from error
 
     def roll_back(self, run: dict, reason: str) -> int:
+        if run['phase'] == 'rolled_back' and run['failedPhase'] in PRE_SNAPSHOT_PHASES:
+            return self.finish_cancel(run)
+        if run['previous'] is not None:
+            # Before maintenance, a stop or a swap: the restore starts the database against this list, so a record without it is
+            # refused here (nothing changed, the run stays resumable) instead of halting after the databases were swapped back.
+            self.run_bound(run)
         if run['phase'] == 'rolled_back':
-            if run['failedPhase'] in PRE_SNAPSHOT_PHASES:
-                return self.finish_cancel(run)
             return self.finish_rollback(run, resumed=True)
         run.update(failure=reason, failedPhase=run.get('failedPhase', run['phase']))
         self.set_phase(run, 'rolling_back')
@@ -2458,11 +2464,15 @@ class Releaser:
     def hold_and_drain(self, run: dict) -> None:
         """The two waits a rollback makes, made before it starts, so that a capture still running (``backup_in_progress``) or a
         worker that will not drain is a refusal with the site serving: once the rollback starts only ``rollback`` can end it.
-        A refused drain gives the worker its permit back; the hold is released by the caller on every path."""
+        The runtime role is asserted with every rule against the list the snapshots were taken with, once the worker has drained
+        (a tenant being provisioned holds ``CONNECT`` before the registry binds it): a database the registry bound after the
+        commit (a tenant created and retired in the grace period) would make the restored stack refuse to start after the
+        swap. A refusal or a failed drain gives the worker its permit back; the hold is released by the caller on every path."""
         self.take_hold(run)
         self.fence_worker()
         try:
             self.drain_worker()
+            self.assert_runtime_role(self.pool.current.resolve(), self.run_bound(run))
         except ReleaseError:
             self.permit_worker(run['commit'], 'committed')
             raise

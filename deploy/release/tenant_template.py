@@ -57,6 +57,10 @@ COMMAND_TIMEOUT_SECONDS = 90
 # the container of a failed run. Whoever waits for a build (deploy/release/release.py) waits longer than this.
 BUILD_WORST_CASE_SECONDS = INSTALL_TIMEOUT_SECONDS + SHELL_TIMEOUT_SECONDS + 11 * COMMAND_TIMEOUT_SECONDS
 CLONE_TIMEOUT_SECONDS = 300
+# The HTTP password check that verifies a provisioned tenant (tools/shared_saas_lifecycle/odoo_effect.py ``verify``).
+PASSWORD_CHECK_TIMEOUT_SECONDS = 45
+# The AI service setup that provisioning runs (odoo_effect.py ``run_ai_initialization``).
+AI_SETUP_TIMEOUT_SECONDS = 300
 TERMINATE_WAIT_MS = 10000  # pg_terminate_backend waits this long for each backend to be gone before the rename
 BUILD_MARKER = 'LIWAN_TEMPLATE_BUILD:'
 IDENTITY_MARKER = 'LIWAN_TENANT_IDENTITY:'

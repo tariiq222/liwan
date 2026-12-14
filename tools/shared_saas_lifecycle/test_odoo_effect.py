@@ -764,7 +764,11 @@ class TenantCloneOrderTests(unittest.TestCase):
             with self.assertRaisesRegex(odoo_effect.EffectError, '^runtime_command_failed$'):
                 self.apply(runner)
         container = self.PROJECT + '-effect-aaaaaaaa-install'
-        self.assertEqual([args for args, _ in self.commands[-2:]], [['docker', 'kill', container], ['docker', 'rm', '--force', container]])
+        # The container goes first; only then is the build database dropped (psql) and its filestore removed.
+        kill = self.commands.index((['docker', 'kill', container], ''))
+        self.assertEqual([args for args, _ in self.commands[kill:kill + 2]], [['docker', 'kill', container], ['docker', 'rm', '--force', container]])
+        self.assertEqual([command_kind(args) for args, _ in self.commands[kill + 2:]], ['psql', 'filestore'])
+        self.assertIn('DROP DATABASE IF EXISTS "' + self.template + '_build"', self.commands[kill + 2][1])
 
     def test_the_tenant_classification_is_the_one_the_template_was_installed_with(self):
         written = {}
@@ -784,7 +788,10 @@ class TenantCloneOrderTests(unittest.TestCase):
             with self.assertRaisesRegex(odoo_effect.EffectError, '^runtime_command_failed$'):
                 self.apply(runner)
             self.assertEqual(list((Path(raw).resolve() / 'classifications').iterdir()), [])
-        self.assertEqual([kind for kind in self.kinds() if kind in ('install', 'shell', 'psql')][-1], 'install')
+        kinds = self.kinds()
+        # After the failed install: kill and rm of the container (both classed 'config'), then the build database is dropped; nothing is cloned.
+        self.assertEqual(kinds[kinds.index('install') + 1:], ['config', 'config', 'psql', 'filestore'])
+        self.assertIn('DROP DATABASE IF EXISTS "' + self.template + '_build"', self.commands[-2][1])
         self.assertIsNone(runner.current_container)
 
     def test_the_copy_gets_its_own_identity_in_the_shell_that_applies_the_policy(self):
@@ -1042,7 +1049,7 @@ class RealTemplateTests(unittest.TestCase):
         with self.assertRaisesRegex(tenant_template.TemplateError, '^template_modules_not_installed$'):
             self.ensure()
         self.assertFalse(self.cluster.exists(self.TEMPLATE))
-        self.assertTrue(self.cluster.exists(self.TEMPLATE + '_build'))
+        self.assertFalse(self.cluster.exists(self.TEMPLATE + '_build'))  # the failed build drops its own database
         self.installed = True
         self.assertEqual(self.ensure(), (self.TEMPLATE, True))
         self.assertFalse(self.cluster.exists(self.TEMPLATE + '_build'))

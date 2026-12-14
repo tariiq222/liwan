@@ -4530,14 +4530,25 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(len(self.registry_reads()), 1)
         self.assertIn("'tenant_one'", self.assertion_statements()[-1])
 
-    def test_a_run_record_without_the_bound_list_halts_the_rollback_with_a_named_reason_when_the_registry_cannot_be_read(self):
+    def test_a_run_record_without_the_bound_list_is_refused_with_a_named_reason_before_the_rollback_changes_anything(self):
         self.serve(OLD)
         self.interrupted('upgrading')
         self.without_bound(self.state / 'run.json')
         unreadable = release.ReleaseError('tenant_registry_unavailable')
-        with mock.patch.object(release.Releaser, 'bound_databases', side_effect=unreadable):
-            self.assertEqual(self.main(), release.EXIT_ROLLBACK_FAILED)
-        self.assertEqual(self.result(), 'halted bound_databases_unreadable')
+        before, sql_before = len(self.runner.calls), len(self.runner.stdins)
+        for command in ((), ('rollback', '--environment', 'staging')):  # the scheduled resume and the operator's rollback
+            with mock.patch.object(release.Releaser, 'bound_databases', side_effect=unreadable):
+                self.assertEqual(self.main(*command), release.EXIT_REFUSED)
+            self.assertEqual(self.result(), 'refused bound_databases_unreadable')
+        self.assertFalse([call for call in self.runner.calls[before:] if ('compose' in call and 'stop' in call)
+                          or call[:2] in (['systemctl', 'stop'], ['systemctl', 'start'])])
+        self.assertFalse([sql for sql in self.runner.stdins[sql_before:]
+                          if sql and ('RENAME TO' in sql or 'DROP DATABASE' in sql or 'ALLOW_CONNECTIONS' in sql)])
+        self.assertEqual(release.read_json(self.state / 'run.json')['phase'], 'upgrading')  # untouched, still resumable
+        self.assertFalse((self.state / 'halted.json').exists() or (self.state / 'failed.json').exists())
+        self.assertEqual(self.main(), release.EXIT_FAILED)  # the registry answers again: the same record rolls back
+        self.assertEqual(self.result(), 'rolled back interrupted')
+        self.assertEqual(self.served(), OLD)
 
     # --- the emergency restore ---------------------------------------------------------------------------------
     def emergency(self, name=NEW, *extra):
@@ -4657,6 +4668,28 @@ class ReleaseTest(unittest.TestCase):
         unreadable = release.ReleaseError('tenant_registry_unavailable')
         with mock.patch.object(release.Releaser, 'bound_databases', side_effect=unreadable):
             self.assert_refused_and_untouched('bound_databases_unreadable')
+
+    def test_the_emergency_restore_is_refused_when_a_database_the_snapshots_do_not_bind_holds_connect(self):
+        self.committed()
+        self.retired_names = ['tenant_late']  # created and retired in the grace period: the registry binds it, the kept list lacks it
+        self.stray_databases = {'tenant_late'}
+        before, sql_before = len(self.runner.calls), len(self.runner.stdins)
+        self.assertEqual(self.emergency(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused runtime_role_rejected')
+        self.assertIn("ARRAY['tenant_one']", self.assertion_statements()[-1])
+        self.assertIn('unbound_database_granted', self.assertion_statements()[-1])
+        self.assertFalse([call for call in self.runner.calls[before:] if 'compose' in call and 'stop' in call])
+        self.assertFalse([sql for sql in self.runner.stdins[sql_before:]
+                          if sql and ('RENAME TO' in sql or 'DROP DATABASE' in sql or 'ALLOW_CONNECTIONS' in sql)])
+        self.assertEqual(self.served(), NEW)
+        self.assertTrue(self.pool.grace.exists() and self.kept_snapshot_databases())
+        self.assertFalse((self.state / 'run.json').exists() or (self.state / 'halted.json').exists()
+                         or (self.state / 'failed.json').exists() or self.pool.marker.exists())
+        permit = release.read_json(self.permit)
+        self.assertEqual((permit['commit'], permit['state']), (NEW, 'committed'))  # the worker has its permit back
+        self.assertTrue(self.worker_running)
+        self.assertNotIn('WARNING', self.log_stream.getvalue())
+        self.assert_all_lockable()
 
     def test_the_emergency_restore_accepts_the_tag_of_the_release(self):
         self.committed()

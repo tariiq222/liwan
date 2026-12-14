@@ -27,10 +27,11 @@ Rules, each with a test that fails when it is removed:
   repeat every five minutes. A damaged state file is announced once, the checks run on an empty memory, the run exits 1 and
   the file is rewritten only after that announcement was delivered. A state file that cannot be written is announced alone:
   every other alert is withheld for that run (the checks still run and count), because nothing could remember them.
-* ``database_unbound`` names only the databases seen in two runs in a row (a tenant database is cloned before the registry
-  is published), and a template build only once it was first seen longer ago than its worst case (the release builds it while
-  customers are served; the memory holds when each database was first seen, because PostgreSQL keeps no creation time and
-  the host-checks role cannot read file times), and it clears when they are gone. A registry or
+* ``database_unbound`` names a database only once it was first seen longer ago than its worst case: a tenant database
+  ``PROVISIONING_WORST_CASE_SECONDS`` (it is cloned and granted before the registry is published), a template build
+  ``tenant_template.BUILD_WORST_CASE_SECONDS`` (the release builds it while customers are served). The memory holds when each
+  database was first seen, because PostgreSQL keeps no creation time and the host-checks role cannot read file times, and it
+  clears when they are gone. A registry or
   a query that cannot be read is a failed check, never a clean one.
 * After the first database timeout of a run the remaining database checks are not run: a dead database costs one wait.
 
@@ -70,6 +71,10 @@ EXIT_REFUSED = 2
 HEARTBEAT_TIMEOUT_SECONDS = 30
 PROBE_TIMEOUT_SECONDS = 30
 WATCH_ARGUMENT = 'watch'
+# The longest a tenant database holds CONNECT before the registry publishes it (the clone grants it, the control plane publishes
+# after the provisioning steps): the clone, the two Odoo shells, the HTTP password check and the AI setup, all from tenant_template.
+PROVISIONING_WORST_CASE_SECONDS = (tenant_template.CLONE_TIMEOUT_SECONDS + 2 * tenant_template.SHELL_TIMEOUT_SECONDS
+                                   + tenant_template.PASSWORD_CHECK_TIMEOUT_SECONDS + tenant_template.AI_SETUP_TIMEOUT_SECONDS)
 
 # The same alert is repeated after this long even when nothing changed, so a problem nobody answered is not forgotten.
 RENOTIFY_AFTER = timedelta(hours=24)
@@ -237,20 +242,21 @@ class Announcements:
 
     def stray_databases(self, names: Iterable[str]) -> list[str]:
         """The databases to announce out of the ones seen now, sorted; remembers when each was first seen and forgets the
-        ones gone. A template build is announced only once it is older than ``tenant_template.BUILD_WORST_CASE_SECONDS``
-        (a failed build drops its own database, so an older one is a stray), any other database on its second sighting."""
+        ones gone. A database is announced only once it is older than its worst case: a template build's
+        ``tenant_template.BUILD_WORST_CASE_SECONDS`` (a failed build drops its own database, so an older one is a stray), any
+        other database's ``PROVISIONING_WORST_CASE_SECONDS`` (a tenant database is cloned and granted before the registry
+        publishes it)."""
         seen = set(names)
         for name in [name for name in self.sightings if name not in seen]:
             del self.sightings[name]
             self.dirty = True
-        worst_case = timedelta(seconds=tenant_template.BUILD_WORST_CASE_SECONDS)
         announce = []
         for name in sorted(seen):
             first = self.sightings.get(name)
             if first is None or first > self.now:  # a first sighting, or one stamped by a clock that jumped back
                 self.sightings[name] = self.now
                 self.dirty = True
-            elif not is_template_build(name) or self.now - first > worst_case:
+            elif self.now - first > timedelta(seconds=worst_case_seconds(name)):
                 announce.append(name)
         return announce
 
@@ -471,6 +477,11 @@ def registered_tenants() -> list[str]:
 def registered_databases() -> list[str]:
     """Every database the registry binds, retired tenants included (a retired tenant keeps its database until the drop step)."""
     return cli.registry_databases(cli.registry_path())
+
+
+def worst_case_seconds(database: str) -> int:
+    """How long ``database`` may exist unbound without being a stray."""
+    return tenant_template.BUILD_WORST_CASE_SECONDS if is_template_build(database) else PROVISIONING_WORST_CASE_SECONDS
 
 
 def is_template_build(database: str) -> bool:

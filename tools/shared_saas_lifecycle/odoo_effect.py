@@ -21,7 +21,7 @@ import threading
 
 from deploy.backup.tenant_restore import AI_TENANT_SCHEMA
 from deploy.release.tenant_postgres import ODOO_RUNTIME_ROLE, POSTGRES_ADMIN_ROLE
-from deploy.release.tenant_template import BUILD_CONTAINER_SUFFIX, TenantTemplates, classification, identity_script, require_identity
+from deploy.release.tenant_template import AI_SETUP_TIMEOUT_SECONDS, BUILD_CONTAINER_SUFFIX, PASSWORD_CHECK_TIMEOUT_SECONDS, TenantTemplates, classification, identity_script, require_identity
 
 from tools.liwan_cli.managed_verify import ERROR_CODES, VerificationError, build_policy_script, build_snapshot_script, parse_snapshot
 from tools.shared_saas_lifecycle.catalog_source import CatalogSourceError, resolve_catalog_path
@@ -397,7 +397,7 @@ class Runner:
         self.current_container = self.config['projectName'] + '-effect-' + self.request['attemptId'][:8] + '-ai-' + step
         try:
             self.command(self.base + ['run', '--rm', '--no-deps', '-T', '--name', self.current_container,
-                'ai', 'python', '-m', 'liwan_ai_service.store', *arguments], timeout=300)
+                'ai', 'python', '-m', 'liwan_ai_service.store', *arguments], timeout=AI_SETUP_TIMEOUT_SECONDS)
         finally:
             self.current_container = None
 
@@ -628,7 +628,7 @@ print('LIWAN_SHARED_ADMIN:' + json.dumps(result))
         # establishes a usable pending session on the routed database without sending a code.
         result = json.loads(self.command(
             self.base + ['exec', '-T', 'odoo', '/opt/venv/bin/python', '-'],
-            stdin=password_step_script(self.database, credentials), timeout=45,
+            stdin=password_step_script(self.database, credentials), timeout=PASSWORD_CHECK_TIMEOUT_SECONDS,
         ))
         return verified_observation(self.request, result == {'passwordStepVerified': True})
 

@@ -895,8 +895,8 @@ checks and exits non-zero. After the first database timeout the other database c
 `database_unbound` asks PostgreSQL which databases the runtime role `odoo` is served (the same two rules the release
 applies, `database_owner_rejected` and `unbound_database_granted` in `deploy/release/tenant_postgres.py`) and compares them with
 every database the registry binds, retired tenants included (`node deploy/shared/backup-binding.mjs --databases "$registry"`).
-It names only databases seen in two runs in a row, because provisioning clones a tenant database before
-the registry is published, and it names a template build (`liwan_template_*_build`) only once it was first seen longer ago than the build's worst case (`BUILD_WORST_CASE_SECONDS`,
+It names a database only once it was first seen longer ago than its worst case, because provisioning clones and grants a tenant database before
+the registry is published: `PROVISIONING_WORST_CASE_SECONDS` (`deploy/host_checks.py`, 1005 seconds, about 17 minutes: the clone, two Odoo shells, the password check and the AI setup, each at its timeout) for any database, and for a template build (`liwan_template_*_build`) the build's worst case (`BUILD_WORST_CASE_SECONDS`,
 about 45 minutes). PostgreSQL keeps no creation time and the host-checks role cannot read file times, so the state file records when each such database was first seen and forgets it when it is gone. A failed build drops its own database,
 so an older one is a stray like any other. It clears when the databases are gone. A registry or a query that cannot be read is `check_failed` (`bound_databases` or `unbound_databases`) and
 fails the run, never a clean result. What to do is in [A database that is not bound](#a-database-that-is-not-bound).
@@ -924,8 +924,8 @@ them. Odoo's cron walks every database it is served, and one that is behind the 
 failed provisioning, a manual copy) stalls cron for every tenant. The release refuses with nothing to recover. `database_owner_rejected`
 is refused in the prepare step with nothing stopped. `unbound_database_granted` is refused at the capture step, after the worker was drained:
 only the worker was stopped and it gets its permit back (a tenant being provisioned holds `CONNECT` before the registry binds it, so the prepare step does not assert it).
-Both write the candidate to `failed.json`, so the next `run` answers `nothing to do` until `rollback` clears it. The alert is the same finding on a running host. The alert needs the same databases in two
-runs in a row (about ten minutes), so a tenant being provisioned does not fire it.
+Both write the candidate to `failed.json`, so the next `run` answers `nothing to do` until `rollback` clears it. The alert is the same finding on a running host. The alert waits until a database was first seen more than
+`PROVISIONING_WORST_CASE_SECONDS` ago (about 17 minutes, so the fifth five-minute run), so a tenant being provisioned does not fire it; a database still there after that is a stray.
 
 1. List what the role can reach and compare with the registry (as the admin role):
 

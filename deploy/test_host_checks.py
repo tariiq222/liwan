@@ -463,6 +463,8 @@ class TestWhatIsRemembered(HostRunCase):
 
 STRAY = 'cap_tpl'
 UNBOUND_COMMAND = ['database_unbound', '--host', 'app-1', '--databases', STRAY]
+PROVISIONING = timedelta(seconds=host_checks.PROVISIONING_WORST_CASE_SECONDS)
+AGED = NOW + PROVISIONING + timedelta(seconds=1)  # a database first seen at NOW is older than any provisioning by now
 
 
 class TestUnboundDatabases(HostRunCase):
@@ -488,7 +490,7 @@ class TestUnboundDatabases(HostRunCase):
         host_checks.run(CONFIG, Recorder(), first, tenants=list, databases=list, unbound=lambda psql, bound: [STRAY, 'other_db'],
                         heartbeat=lambda url: None)
         first.save()
-        self.run_host(recorder, unbound=lambda psql, bound: [STRAY, 'other_db'], now=NOW + timedelta(minutes=5))
+        self.run_host(recorder, unbound=lambda psql, bound: [STRAY, 'other_db'], now=AGED)
         self.assertEqual(recorder.calls[-1], ['database_unbound', '--host', 'app-1', '--databases', f'{STRAY},other_db'])
         self.assertEqual(recorder.commands().count('database_unbound'), 1)
         clean = Recorder()
@@ -501,18 +503,21 @@ class TestUnboundDatabases(HostRunCase):
         self.run_host(Recorder(), config=config, unbound=lambda psql, bound: seen.append((psql, bound)) or [])
         self.assertEqual(seen, [('/opt/psql', ['db_acme', 'db_beta'])])
 
-    def test_it_fires_on_the_second_consecutive_sighting_and_names_the_databases(self):
+    def test_it_fires_once_the_database_is_older_than_the_provisioning_worst_case_and_names_it(self):
         code, sent = self.run_real(NOW, STRAY)
         self.assertEqual((code, sent), (host_checks.EXIT_OK, []))
-        code, sent = self.run_real(NOW + timedelta(minutes=5), STRAY)
+        for minutes in (5, 10, 15):  # two timer runs, and more, while a tenant is still being provisioned
+            self.assertEqual(self.run_real(NOW + timedelta(minutes=minutes), STRAY), (host_checks.EXIT_OK, []))
+        self.assertEqual(self.run_real(NOW + PROVISIONING, STRAY)[1], [])
+        code, sent = self.run_real(AGED, STRAY)
         self.assertEqual((code, len(sent)), (host_checks.EXIT_OK, 1))
         self.assertIn(STRAY, sent[0])
         self.assertIn('database_unbound', sent[0])
 
     def test_a_standing_one_is_not_repeated_within_the_interval(self):
         self.run_real(NOW, STRAY)
-        self.run_real(NOW + timedelta(minutes=5), STRAY)
-        self.assertEqual(self.run_real(NOW + timedelta(minutes=10), STRAY)[1], [])
+        self.assertEqual(len(self.run_real(AGED, STRAY)[1]), 1)
+        self.assertEqual(self.run_real(AGED + timedelta(minutes=5), STRAY)[1], [])
 
     def test_one_that_vanished_between_two_runs_never_fires_and_is_forgotten(self):
         self.run_real(NOW, STRAY)
@@ -520,20 +525,21 @@ class TestUnboundDatabases(HostRunCase):
         self.assertEqual(self.run_real(NOW + timedelta(minutes=10), STRAY)[1], [])
         self.assertEqual(self.memory().sightings, {STRAY: NOW + timedelta(minutes=10)})
 
-    def test_it_clears_when_gone_so_the_next_appearance_needs_two_sightings_again(self):
+    def test_it_clears_when_gone_so_the_next_appearance_waits_for_its_own_worst_case(self):
         self.run_real(NOW, STRAY)
-        self.run_real(NOW + timedelta(minutes=5), STRAY)
+        self.run_real(AGED, STRAY)
         self.assertIn('database_unbound|app-1', self.memory().entries)
-        self.run_real(NOW + timedelta(minutes=10))
+        self.run_real(AGED + timedelta(minutes=5))
         self.assertEqual((self.memory().entries, self.memory().sightings), ({}, {}))
-        self.assertEqual(self.run_real(NOW + timedelta(minutes=15), STRAY)[1], [])
+        self.assertEqual(self.run_real(AGED + timedelta(minutes=10), STRAY)[1], [])
+        self.assertEqual(self.run_real(AGED + timedelta(minutes=15), STRAY)[1], [])
 
-    def test_a_new_database_waits_for_its_own_second_sighting_and_the_standing_one_is_named_alone(self):
+    def test_a_new_database_waits_for_its_own_worst_case_and_the_standing_one_is_named_alone(self):
         self.run_real(NOW, STRAY)
-        sent = self.run_real(NOW + timedelta(minutes=5), STRAY, 'second_db')[1]
+        sent = self.run_real(AGED, STRAY, 'second_db')[1]
         self.assertEqual(len(sent), 1)
         self.assertNotIn('second_db', sent[0])
-        sent = self.run_real(NOW + timedelta(minutes=10), STRAY, 'second_db')[1]
+        sent = self.run_real(AGED + PROVISIONING + timedelta(seconds=1), STRAY, 'second_db')[1]
         self.assertEqual(len(sent), 1)
         self.assertIn('second_db', sent[0])
 
@@ -548,14 +554,14 @@ class TestUnboundDatabases(HostRunCase):
         def dispatch(argv, gate):
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 return alerts.dispatch(argv, env=ENV, transports=alerts.Transports(telegram=down),
-                                       now=NOW + timedelta(minutes=5), probes=healthy_probes(), gate=gate)
+                                       now=AGED, probes=healthy_probes(), gate=gate)
 
         code, _ = self.quietly(lambda: host_checks.run(
-            CONFIG, dispatch, self.memory(NOW + timedelta(minutes=5)), tenants=lambda: ['acme'],
+            CONFIG, dispatch, self.memory(AGED), tenants=lambda: ['acme'],
             binding=lambda tenant: {'database': 'db_acme'}, databases=lambda: [],
             unbound=lambda psql, bound: [STRAY], heartbeat=lambda url: None))
         self.assertEqual((code, len(calls)), (host_checks.EXIT_FAILED, 1))
-        self.assertEqual(len(self.run_real(NOW + timedelta(minutes=10), STRAY)[1]), 1)
+        self.assertEqual(len(self.run_real(AGED + timedelta(minutes=5), STRAY)[1]), 1)
 
     def test_an_unreadable_registry_is_a_failed_check_and_nothing_is_called_clean(self):
         def broken():
@@ -646,6 +652,7 @@ class TestTheUnboundQuery(unittest.TestCase):
 class TestStrayDatabasesMemory(StateCase):
     BUILD = 'liwan_template_' + 'a' * 16 + '_' + 'b' * 16 + '_build'
     WORST_CASE = timedelta(seconds=tenant_template.BUILD_WORST_CASE_SECONDS)
+    PROVISIONING = PROVISIONING
 
     def sight(self, now: datetime, *names: str) -> list[str]:
         memory = self.memory(now)
@@ -654,9 +661,23 @@ class TestStrayDatabasesMemory(StateCase):
         memory.save()
         return stray
 
+    def test_any_other_database_is_tolerated_until_it_was_first_seen_longer_ago_than_the_provisioning_worst_case(self):
+        self.assertEqual(self.sight(NOW, STRAY), [])
+        for minutes in (5, 10, 15):
+            self.assertEqual(self.sight(NOW + timedelta(minutes=minutes), STRAY), [])
+        self.assertEqual(self.sight(NOW + self.PROVISIONING, STRAY), [])
+        self.assertEqual(self.sight(NOW + self.PROVISIONING + timedelta(seconds=1), STRAY), [STRAY])
+        self.assertEqual(self.sight(NOW + self.WORST_CASE + timedelta(minutes=5), STRAY), [STRAY])  # still announced, never silenced
+
+    def test_the_provisioning_worst_case_covers_the_clone_the_shells_the_password_check_and_the_ai_setup(self):
+        self.assertEqual(host_checks.PROVISIONING_WORST_CASE_SECONDS, 300 + 180 + 45 + 180 + 300)
+        self.assertGreater(host_checks.PROVISIONING_WORST_CASE_SECONDS, 2 * 300)  # more than two timer runs
+        self.assertLess(host_checks.PROVISIONING_WORST_CASE_SECONDS, tenant_template.BUILD_WORST_CASE_SECONDS)
+
     def test_a_template_build_is_tolerated_until_it_was_first_seen_longer_ago_than_the_worst_case(self):
         self.assertEqual(self.sight(NOW, self.BUILD, STRAY), [])
-        self.assertEqual(self.sight(NOW + timedelta(minutes=5), self.BUILD, STRAY), [STRAY])
+        self.assertEqual(self.sight(NOW + timedelta(minutes=5), self.BUILD, STRAY), [])
+        self.assertEqual(self.sight(NOW + self.PROVISIONING + timedelta(seconds=1), self.BUILD, STRAY), [STRAY])
         self.assertEqual(self.sight(NOW + self.WORST_CASE, self.BUILD, STRAY), [STRAY])
         self.assertEqual(self.sight(NOW + self.WORST_CASE + timedelta(seconds=1), self.BUILD, STRAY), [STRAY, self.BUILD])
 
