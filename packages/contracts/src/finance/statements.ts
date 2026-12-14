@@ -117,6 +117,10 @@ export const FinanceStatementCurrencySchema = z.object({
   buckets: z.object(agedBuckets).strict().nullable(),
 }).strict()
 
+/**
+ * A partner statement. A supplier statement (`kind` payable) shows amounts owed to the supplier as positive and
+ * advances paid to the supplier as negative; the line `debit` and `credit` stay as in the ledger.
+ */
 export const FinancePartnerStatementSchema = z.object({
   type: z.enum(['activity', 'outstanding']),
   kind: KindSchema,

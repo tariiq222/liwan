@@ -191,3 +191,20 @@ class TestFinanceStatements(LiwanFinanceOcaCase):
     def test_the_reports_of_the_other_company_stay_out_of_the_figures(self):
         rows = self._by_code(self._get('trial-balance', YEAR))
         self.assertEqual(rows['102011']['debit'], 1150 + 345)
+
+    def test_a_vendor_activity_statement_shows_what_is_owed_as_positive(self):
+        statement = self._get(
+            'partner-statement', f'?partner_id={self.vendor.id}&kind=payable&date_from=2026-10-01&date_to=2026-10-31',
+        )
+        self.assertEqual((statement['type'], statement['kind']), ('activity', 'payable'))
+        block = statement['currencies'][0]
+        self.assertEqual((block['balance_forward'], block['amount_due'], block['ending_balance']), (0, 460, 460))
+        # the ledger keeps the bill as a credit; only the owed amounts are shown positive
+        self.assertEqual(
+            [(line['debit'], line['credit'], line['open_amount'], line['balance']) for line in block['lines']],
+            [(0, 460, 460, 460)],
+        )
+        buckets = block['buckets']
+        self.assertEqual(buckets['total'], 460)
+        self.assertEqual(sum(value for name, value in buckets.items() if name != 'total'), 460)
+        self.assertTrue(all(value >= 0 for value in buckets.values()))
