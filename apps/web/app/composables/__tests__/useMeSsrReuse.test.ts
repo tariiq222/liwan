@@ -59,7 +59,7 @@ function runtime(server: boolean, transport: (url: string, options: any) => unkn
 function subject(server: boolean) {
   let active!: ReturnType<typeof runtime>
   const useMe = evaluate(readFileSync(resolve(import.meta.dirname, '../useMe.ts'), 'utf8'), {
-    computed: Vue.computed, MeSchema, createError,
+    computed: Vue.computed, MeSchema, createError, useTenantSections: () => ({ value: {} }),
     useRequestHeaders: () => server ? { cookie: active.cookie } : {},
     useNuxtData: (key: string) => active.useNuxtData(key),
     useNuxtApp: () => active.app,

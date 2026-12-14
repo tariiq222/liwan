@@ -9,9 +9,12 @@ import ClosingView from '@/components/finance/governance/ClosingView.vue'
 import ZatcaView from '@/components/finance/governance/ZatcaView.vue'
 import FiscalHardLockCard from '@/components/finance/FiscalHardLockCard.vue'
 import FiscalSetupCard from '@/components/finance/FiscalSetupCard.vue'
+import FinanceModulesCard from '@/components/finance/settings/FinanceModulesCard.vue'
+import FinancePresetsCard from '@/components/finance/settings/FinancePresetsCard.vue'
 import { financeSetupProgress } from '@/composables/finance/financeSetupSteps'
 import { financeSetupScopeToken } from '@/composables/finance/financeFiscalSetup'
 import { useFinanceSetup } from '@/composables/finance/useFinanceSetup'
+import { useFinancePresets, useFinanceSettings } from '@/composables/finance/useFinanceSettings'
 import type { PageHeaderTag } from '@liwan/ui/app/utils/pageHeaderTag'
 
 const { t } = useI18n()
@@ -20,6 +23,19 @@ const { parts, shows, tabItems, inTab } = useSettingsPage('finance')
 const canManage = computed(() => can('finance.setup.manage'))
 const setup = useFinanceSetup(computed(() => can('finance.setup.read')))
 const data = computed(() => setup.data.value)
+// The section switches and, for the manager only, the sector presets.
+const settings = useFinanceSettings(computed(() => can('finance.setup.read')))
+const presets = useFinancePresets(() => shows('presets'))
+async function reloadSettings() {
+  const result = await settings.refetch()
+  if (result.isError) throw result.error
+  if (!result.data) throw new Error(t('errors.generic'))
+  return result.data
+}
+async function reloadPresets() {
+  const result = await presets.refetch()
+  if (result.isError) throw result.error
+}
 
 // The finance settings: one page of cards. Setup is the first; analytic accounting, fiscal closing and e-invoicing follow;
 // the audit log is a preview with a link to its full page.
@@ -111,6 +127,15 @@ const ZATCA_TONE = { not_started: 'neutral', compliance_checked: 'info', onboard
     </SharedPageState>
     </section>
 
+    <section v-if="shows('modules')" v-show="inTab('modules')" class="grid gap-(--liwan-gap-card)" data-testid="finance-sections">
+      <SharedPageState empty-icon="i-lucide-settings" :loading="settings.isLoading.value" :error="settings.data.value ? null : settings.error.value" :empty="!settings.data.value" @retry="settings.refetch">
+        <template v-if="settings.data.value">
+          <UAlert v-if="!settings.data.value.can_manage" color="info" variant="subtle" icon="i-lucide-lock" :title="t('finance.sections.readOnlyTitle')" :description="t('finance.sections.readOnly')" data-testid="finance-sections-readonly" />
+          <FinancePresetsCard v-if="shows('presets') && presets.data.value" :settings="settings.data.value" :presets="presets.data.value.items" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" :reload-presets="reloadPresets" />
+          <FinanceModulesCard :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
+        </template>
+      </SharedPageState>
+    </section>
     <section v-if="shows('analytic')" v-show="inTab('analytic')" id="analytic" class="liwan-settings-anchor grid gap-(--liwan-gap-card)">
       <AnalyticPlansSection />
       <AnalyticAccountsSection />

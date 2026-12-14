@@ -80,7 +80,7 @@ function fixture(options: { access?: string; server?: boolean; hydrating?: boole
   } }
   const identitySource = readFileSync(resolve(import.meta.dirname, '../../composables/useMe.ts'), 'utf8').replace(/^import[^\n]*\n/gm, '').replace(/^export /gm, '').replaceAll('import.meta.server', String(!!options.server))
   const identityCode = ts.transpileModule(identitySource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
-  const productionUseMe = new Function('computed', 'MeSchema', 'useRequestHeaders', 'useNuxtApp', 'useNuxtData', 'useFetch', `${identityCode}\nreturn useMe`)(Vue.computed, MeSchema, () => ({}), () => ({ isHydrating: options.hydrating }), () => ({ data: me }), () => identityRequest)
+  const productionUseMe = new Function('computed', 'MeSchema', 'useTenantSections', 'useRequestHeaders', 'useNuxtApp', 'useNuxtData', 'useFetch', `${identityCode}\nreturn useMe`)(Vue.computed, MeSchema, () => ({ value: {} }), () => ({}), () => ({ isHydrating: options.hydrating }), () => ({ data: me }), () => identityRequest)
   const useMe = (settings?: { immediate?: boolean }) => { if (settings?.immediate !== false) identityRequests++; return productionUseMe(settings) }
   const Pass = Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('div', slots.default?.()) })
   const Layout = Vue.defineComponent({ setup(_, { slots }) { layouts++; layoutKeys.push(Vue.getCurrentInstance()!.vnode.key); return () => Vue.h('section', slots.default?.()) } })
