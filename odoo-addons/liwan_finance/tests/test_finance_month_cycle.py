@@ -1,11 +1,13 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""A whole month of a small company, run through the LiwanOS routes, against figures worked out by hand.
+"""A month of a small company and the steps that follow it, run through the LiwanOS routes, against figures worked out by hand.
 
 The expected numbers are in the docstring of the test; an accountant can check them without running anything. The
 company charges VAT, so it is registered for it first. The only shortcut is ZATCA: the sales journals of the registered
 company are taken off the e-invoicing format (as the fixtures of this addon do), because a registered Saudi company
 cannot post a sales invoice before a journal is onboarded to the ZATCA sandbox.
 """
+from freezegun import freeze_time
+
 from odoo.tests import tagged
 
 from .common import SAUDI_VAT, LiwanFinanceCase
@@ -14,6 +16,7 @@ LOGIN = 'finance_month_cycle_manager'
 PASSWORD = 'finance_month_cycle_pass_123'
 API = '/api/v1/finance'
 OCTOBER = 'date_from=2026-10-01&date_to=2026-10-31'
+FURNITURE_CODES = ('106002', '106007', '400064')
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -29,6 +32,9 @@ class TestFinanceMonthCycle(LiwanFinanceCase):
         self.assertEqual(result.status_code, status, f'{method} {path}: {result.text}')
         return result.json()
 
+    def assert_period_locked(self, result):
+        self.assertEqual((result.status_code, result.json()['code']), (422, 'period_locked'), result.text)
+
     def figures(self, report):
         return {line['code']: line['value'] for line in report['lines']}
 
@@ -40,6 +46,28 @@ class TestFinanceMonthCycle(LiwanFinanceCase):
 
         Results: revenue 9000, expenses 4000 + 25, net profit 4975; bank 50000 + 3000 - 2000 - 25 = 50975;
         VAT return: box 1 base 9000 tax 1350, box 7 base 4000 tax 600, net VAT 750; cash: opening 50000, closing 50975.
+
+        Then the steps after the month. Depreciation: furniture bought on 2026-10-01 for 12000 from the bank, five years
+        in monthly steps, so October books 12000 / 60 = 200 and the book value is 11800. Purchase return: a second bill of
+        2000 + 15% = 2300 is credited in full, so the payable, the input VAT and the expenses are as before it. Period
+        lock: the books are locked up to 2026-10-31, an entry dated in October is refused with ``period_locked`` and a
+        sale of 2000 + 15% = 2300 dated 2026-11-03 posts. Year-end close of 2026 (run on 2027-01-15): revenue 9000 + 2000
+        = 11000, expenses 4000 + 25 + 200 = 4225, profit 6775 moves to retained earnings.
+
+        Trial balance at 2026-12-31 after the close (all profit and loss accounts at zero):
+
+        | Account                                         | Debit | Credit |
+        | ----------------------------------------------- | ----- | ------ |
+        | Bank (50000 + 3000 - 2000 - 25 - 12000)         | 38975 |        |
+        | Receivable (20000 + 11500 - 1150 - 3000 + 2300) | 29650 |        |
+        | Furniture                                       | 12000 |        |
+        | Input VAT (600 + 300 - 300)                     |   600 |        |
+        | Payable (8000 + 4600 - 2000)                    |       |  10600 |
+        | Accumulated depreciation                        |       |    200 |
+        | Output VAT (1500 - 150 + 300)                   |       |   1650 |
+        | Share capital                                   |       |  62000 |
+        | Retained earnings                               |       |   6775 |
+        | Total                                           | 81225 |  81225 |
         """
         self.authenticate(LOGIN, PASSWORD)
         self.fresh.write({'vat': SAUDI_VAT, 'liwan_vat_registered': True})
@@ -49,12 +77,13 @@ class TestFinanceMonthCycle(LiwanFinanceCase):
         bank = journals.filtered(lambda journal: journal.type == 'bank')[:1]
         misc = journals.filtered(lambda journal: journal.type == 'general')[:1]
         bank_account = bank.default_account_id
-        receivable = Account.search([('account_type', '=', 'asset_receivable'), ('company_ids', 'in', self.fresh.ids)], limit=1)
-        payable = Account.search([('account_type', '=', 'liability_payable'), ('company_ids', 'in', self.fresh.ids)], limit=1)
         capital = Account.browse(self.call('POST', '/accounts', {'code': '310900', 'name': 'Share capital', 'account_type': 'equity'}, 201)['id'])
         fees = Account.search([('account_type', '=', 'expense'), ('company_ids', 'in', self.fresh.ids)], limit=1)
         customer = self.call('POST', '/partners', {'name': 'Noor Trading', 'customer': True}, 201)
         vendor = self.call('POST', '/partners', {'name': 'Gulf Supplies', 'vendor': True}, 201)
+        # The accounts the invoices and bills of the partners post to, so the opening balances sit beside them.
+        receivable = self.env['res.partner'].with_company(self.fresh).browse(customer['id']).property_account_receivable_id
+        payable = self.env['res.partner'].with_company(self.fresh).browse(vendor['id']).property_account_payable_id
         taxes = self.call('GET', '/taxes?q=15')['items']
         sale_vat = next(tax['id'] for tax in taxes if tax['type_tax_use'] == 'sale' and tax['amount'] == 15)
         purchase_vat = next(tax['id'] for tax in taxes if tax['type_tax_use'] == 'purchase' and tax['amount'] == 15)
@@ -124,3 +153,95 @@ class TestFinanceMonthCycle(LiwanFinanceCase):
         aged = self.call('GET', '/reports/aged-partner-balance?date_to=2026-10-31&kind=receivable')
         self.assertEqual(aged['totals']['total'], 20000 + 8500 - 1150)
         self.assertEqual(self.call('GET', f'/invoices/{sale["id"]}')['payment_state'], 'partial')
+
+        # 8. Depreciation: furniture bought from the bank, depreciated for October.
+        accounts = {code: Account.search([('code', '=', code), ('company_ids', 'in', self.fresh.ids)], limit=1) for code in FURNITURE_CODES}
+        furniture, accumulated, depreciation_expense = (accounts[code] for code in FURNITURE_CODES)
+        purchase = self.call('POST', '/entries', {'journal_id': misc.id, 'date': '2026-10-01', 'ref': 'Furniture', 'lines': [
+            {'account_id': furniture.id, 'name': 'Furniture', 'debit': 12000, 'credit': 0},
+            {'account_id': bank_account.id, 'name': 'Furniture', 'debit': 0, 'credit': 12000},
+        ]}, 201)
+        self.call('POST', f'/entries/{purchase["id"]}/post')
+        profile = self.call('POST', '/asset-profiles', {
+            'name': 'Furniture 5 years monthly', 'asset_account_id': furniture.id, 'depreciation_account_id': accumulated.id,
+            'expense_account_id': depreciation_expense.id, 'journal_id': misc.id,
+            'method': 'linear', 'method_time': 'number', 'method_number': 60, 'method_period': 'month',
+        }, 201)
+        asset = self.call('POST', '/assets', {'profile_id': profile['id'], 'name': 'Office furniture', 'purchase_value': 12000, 'date_start': '2026-10-01'}, 201)
+        asset = self.call('POST', f'/assets/{asset["id"]}/validate')
+        self.assertEqual(asset['state'], 'open')
+        done = self.call('POST', '/assets/compute-depreciation', {'date': '2026-10-31'})
+        self.assertEqual(len(done['entries']), 1)
+        entry = self.env['account.move'].browse(done['entries'][0]['id'])
+        self.assertEqual(
+            sorted((line.account_id.id, line.debit, line.credit) for line in entry.line_ids),
+            sorted([(depreciation_expense.id, 200, 0), (accumulated.id, 0, 200)]),
+        )
+        self.assertEqual((entry.state, entry.date.isoformat()), ('posted', '2026-10-31'))
+        asset = self.call('GET', f'/assets/{asset["id"]}')
+        self.assertEqual((asset['value_depreciated'], asset['value_residual']), (200, 11800))
+
+        # 9. Purchase return: a second bill credited in full.
+        second_bill = self.call('POST', '/invoices', {'move_type': 'in_invoice', 'partner_id': vendor['id'], 'invoice_date': '2026-10-26', 'lines': [
+            {'name': 'Equipment parts', 'quantity': 1, 'price_unit': 2000, 'tax_ids': [purchase_vat]}]}, 201)
+        second_bill = self.call('POST', f'/invoices/{second_bill["id"]}/post')
+        self.assertEqual(second_bill['amount_total'], 2300)
+        refund = self.call('POST', f'/invoices/{second_bill["id"]}/credit-note', {'date': '2026-10-28'}, 201)
+        refund = self.call('POST', f'/invoices/{refund["id"]}/post')
+        self.assertEqual((refund['move_type'], refund['amount_total']), ('in_refund', 2300))
+        self.assertEqual(self.call('GET', f'/invoices/{second_bill["id"]}')['amount_residual'], 0)
+        payable_report = self.call('GET', '/reports/aged-partner-balance?date_to=2026-10-31&kind=payable')
+        # The aged report counts what we owe as a credit balance.
+        self.assertEqual(payable_report['totals']['total'], -(8000 + 4600 - 2000))
+        vat = {box['code']: box for box in self.call('GET', f'/reports/vat-return?{OCTOBER}')['boxes']}
+        self.assertEqual((vat['sa_7']['base'], vat['sa_7']['tax'], vat['sa_16']['tax']), (4000, 600, 750))
+        profit = self.figures(self.call('GET', f'/reports/profit-loss?{OCTOBER}'))
+        self.assertEqual(profit['net_profit'], 4975 - 200)
+
+        # 10. Period lock: the two statement lines left are matched with their payments, then October is closed.
+        for line in (line for line in statement['lines'] if line['payment_ref'] != 'Bank fee'):
+            proposal = self.call('GET', f'/bank-statement-lines/{line["id"]}/reconcile-proposals')['items'][0]
+            self.assertTrue(proposal['exact'], line['payment_ref'])
+            self.assertTrue(self.call('POST', f'/bank-statement-lines/{line["id"]}/reconcile', {'move_line_ids': [proposal['id']]})['is_reconciled'])
+        user = self.env['res.users'].search([('login', '=', LOGIN)])
+        locked = self.setup_api('PATCH', f'{API}/setup/fiscal', user=user, company=self.fresh, json={'fiscalyear_lock_date': '2026-10-31'})
+        self.assertEqual(locked.status_code, 200, locked.text)
+        late_entry = self.api('POST', f'{API}/entries', json={'journal_id': misc.id, 'date': '2026-10-30', 'lines': [
+            {'account_id': fees.id, 'name': 'Late', 'debit': 10, 'credit': 0},
+            {'account_id': bank_account.id, 'name': 'Late', 'debit': 0, 'credit': 10},
+        ]})
+        self.assert_period_locked(late_entry)
+        late_sale = self.api('POST', f'{API}/invoices', json={'move_type': 'out_invoice', 'partner_id': customer['id'], 'invoice_date': '2026-10-30', 'lines': [
+            {'name': 'Late', 'quantity': 1, 'price_unit': 100, 'tax_ids': [sale_vat]}]})
+        self.assert_period_locked(late_sale)
+        november = self.call('POST', '/invoices', {'move_type': 'out_invoice', 'partner_id': customer['id'], 'invoice_date': '2026-11-03', 'lines': [
+            {'name': 'Consulting', 'quantity': 1, 'price_unit': 2000, 'tax_ids': [sale_vat]}]}, 201)
+        november = self.call('POST', f'/invoices/{november["id"]}/post')
+        self.assertEqual((november['state'], november['amount_total']), ('posted', 2300))
+
+        # 11. Year-end close of 2026, run once the year has ended.
+        income_account = self.env['account.move'].browse(sale['id']).line_ids.filtered(lambda line: line.display_type == 'product').account_id
+        expense_account = self.env['account.move'].browse(bill['id']).line_ids.filtered(lambda line: line.display_type == 'product').account_id
+        output_vat = self.env['account.move'].browse(sale['id']).line_ids.filtered('tax_line_id').account_id
+        input_vat = self.env['account.move'].browse(bill['id']).line_ids.filtered('tax_line_id').account_id
+        retained = Account.search([('account_type', '=', 'equity_unaffected'), ('company_ids', 'in', self.fresh.ids)], limit=1)
+        with freeze_time('2027-01-15 09:00:00'):
+            year = self.call('POST', '/fiscal-years/2026/close', {})
+        self.assertEqual((year['state'], year['result']), ('closed', 6775))
+        closing = self.env['account.move'].browse(year['closing_entry']['id'])
+        self.assertEqual((closing.state, closing.date.isoformat()), ('posted', '2026-12-31'))
+        self.assertEqual((sum(closing.line_ids.mapped('debit')), sum(closing.line_ids.mapped('credit'))), (11000, 11000))
+        retained_line = closing.line_ids.filtered(lambda line: line.account_id == retained)
+        self.assertEqual((retained_line.debit, retained_line.credit), (0, 6775))
+        trial = self.call('GET', '/reports/trial-balance?date_from=2026-01-01&date_to=2026-12-31')
+        ending = {row['account']['id']: row['ending_balance'] for row in trial['accounts']}
+        expected = {
+            bank_account: 38975, receivable: 29650, furniture: 12000, input_vat: 600,
+            payable: -10600, accumulated: -200, output_vat: -1650, capital: -62000, retained: -6775,
+        }
+        for account, balance in expected.items():
+            self.assertEqual(ending.get(account.id), balance, account.display_name)
+        for account in (income_account, expense_account, fees, depreciation_expense):
+            self.assertEqual(ending.get(account.id, 0), 0, account.display_name)
+        self.assertEqual(sum(ending.values()), 0)
+        self.assertEqual(sum(balance for balance in ending.values() if balance > 0), 81225)

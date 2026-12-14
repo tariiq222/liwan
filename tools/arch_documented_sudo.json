@@ -158,7 +158,7 @@
     "odoo-addons/liwan_finance/models/setup_service.py": {
       "count": 1,
       "kind": "own_design",
-      "reason": "finance setup, after the finance.setup.manage check and a field whitelist (owner approved 2026-10-18). Line 53, `company.sudo().write(vals)` (fiscal settings write): the blocker is the res.company write ACL `access_res_company_group_erp_manager` (/Users/tariq/code/odoo/odoo/addons/base/security/ir.model.access.csv:42), which grants write on `res.company` only to group_erp_manager; unelevated it fails with 'Access Denied by ACLs ... write, model: res.company' (E3-FIN82)."
+      "reason": "finance setup, after the finance.setup.manage check and a field whitelist (owner approved 2026-10-18). `_liwan_write_company` calls `company.sudo().write(vals)` (fiscal settings write): the blocker is the res.company write ACL `access_res_company_group_erp_manager` (/Users/tariq/code/odoo/odoo/addons/base/security/ir.model.access.csv:42), which grants write on `res.company` only to group_erp_manager; unelevated it fails with 'Access Denied by ACLs ... write, model: res.company' (E3-FIN82)."
     },
     "odoo-addons/liwan_finance/models/zatca_service.py": {
       "count": 1,

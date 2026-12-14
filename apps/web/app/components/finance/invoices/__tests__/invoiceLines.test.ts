@@ -10,13 +10,13 @@ import {
   hasInvoiceErrors,
   invoiceDraftDirty,
   invoiceDraftFromRecord,
-  lineSubtotal,
   newLine,
   offersAssetProfile,
   offersProduct,
   validateInvoiceDraft,
   type InvoiceTaxEstimateInput,
 } from '../invoiceLines'
+import { lineAmount } from '../../../shared/form/lineEditor'
 
 function filled() {
   const draft = emptyInvoiceDraft()
@@ -102,8 +102,8 @@ describe('editor state', () => {
   })
 
   it('shows the amount before tax while typing', () => {
-    expect(lineSubtotal({ quantity: '2', priceUnit: '150', discount: '10' })).toBeCloseTo(270)
-    expect(lineSubtotal({ quantity: '', priceUnit: '150', discount: '0' })).toBe(0)
+    expect(lineAmount({ quantity: '2', priceUnit: '150', discount: '10' })).toBeCloseTo(270)
+    expect(lineAmount({ quantity: '', priceUnit: '150', discount: '0' })).toBe(0)
   })
 })
 

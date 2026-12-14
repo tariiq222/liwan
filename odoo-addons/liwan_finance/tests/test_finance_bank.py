@@ -374,6 +374,67 @@ class TestFinanceBank(LiwanFinanceOcaCase):
             ])
             self.assertEqual(plan['review'], [])
 
+    def test_lines_are_matched_in_chunks_with_one_search_per_chunk(self):
+        rows = [{'date': '2026-10-28', 'payment_ref': f'Deposit {number}', 'amount': 1000 + number} for number in range(25)]
+        body, _lines = self.statement(lines=rows, balance_end_real=sum(row['amount'] for row in rows))
+        original = Model.search_fetch
+        searches = []
+
+        def counting(model, *args, **kwargs):
+            if model._name == 'account.move.line':
+                searches.append(args)
+            return original(model, *args, **kwargs)
+
+        for chunk, expected in ((10, 3), (finance_bank.AUTO_MATCH_CHUNK, 1)):
+            searches.clear()
+            with patch.object(finance_bank, 'AUTO_MATCH_CHUNK', chunk), patch.object(Model, 'search_fetch', counting):
+                plan = self.auto(body['id'])
+            self.assertEqual((len(searches), plan['matched']), (expected, []))
+            self.assertEqual({row['reason'] for row in plan['review']}, {'no_match'})
+            self.assertEqual(len(plan['review']), 25)
+
+    def test_uniquely_matched_lines_cost_no_query_each(self):
+        def matched_plan_queries(count):
+            invoices = [self.sale(self.partner, 200 + number, '2026-11-30') for number in range(count)]
+            rows = [
+                {'date': '2026-10-28', 'payment_ref': f'Receipt {invoice.name}', 'amount': invoice.amount_total}
+                for invoice in invoices
+            ]
+            body, _lines = self.statement(lines=rows, balance_end_real=sum(row['amount'] for row in rows))
+            self.env.invalidate_all()
+            before = self.env.cr.sql_log_count
+            plan = self.auto(body['id'])
+            self.assertEqual(len(plan['matched']), count)
+            return self.env.cr.sql_log_count - before
+
+        matched_plan_queries(1)  # the first plan fills the access and rule caches
+        self.assertEqual(matched_plan_queries(10), matched_plan_queries(3))
+
+    def test_chunked_matching_gives_the_plan_of_one_big_chunk(self):
+        body, _lines = self.statement()
+        whole = self.auto(body['id'])
+        with patch.object(finance_bank, 'AUTO_MATCH_CHUNK', 1):
+            self.assertEqual(self.auto(body['id']), whole)
+        self.assertEqual(len(whole['matched']), 2)
+
+    def test_an_item_settled_for_an_earlier_line_leaves_the_later_lines_candidates(self):
+        first, second = self.sale(self.partner, 100, '2026-11-30'), self.sale(self.partner, 100, '2026-11-30')
+        body, lines = self.statement(lines=[
+            {'date': '2026-10-29', 'payment_ref': f'Payment {first.name}', 'amount': 115},
+            {'date': '2026-10-28', 'payment_ref': 'Receipt', 'partner_id': self.partner.id, 'amount': 115},
+        ], balance_end_real=230)
+        by_entry, by_partner = lines[f'Payment {first.name}'], lines['Receipt']
+        plan = self.auto(body['id'])
+        self.assertEqual([item['line_id'] for item in plan['matched']], [by_entry])
+        self.assertEqual([(row['line_id'], row['reason']) for row in plan['review']], [(by_partner, 'ambiguous')])
+        # the line dated later is settled first, so the partner's line is left with the one item still open
+        plan = self.auto(body['id'], apply=True)
+        self.assertEqual(
+            [(item['line_id'], item['move_line_id']) for item in plan['matched']],
+            [(by_entry, self.receivable(first).id), (by_partner, self.receivable(second).id)],
+        )
+        self.assertEqual(plan['review'], [])
+
     def test_auto_match_requires_a_full_case_insensitive_entry_token(self):
         entry = self.invoice.name
         body, lines = self.statement(lines=[
