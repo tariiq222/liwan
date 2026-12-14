@@ -1,7 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from contextlib import contextmanager
 from datetime import date
-from unittest.mock import patch
 
 from odoo.addons.liwan_finance.tests.analytic_common import AnalyticCase
 
@@ -24,21 +22,6 @@ class PayrollFinanceCase(AnalyticCase):
     ``accounts`` maps every payroll account role of the settings to a distinct account of the first
     company's chart (``ACCOUNT_ROLES`` gives the type each role takes); ``foreign_account`` belongs to the second.
     """
-
-    @contextmanager
-    def kinds_seen(self):
-        """The posting kinds the gate resolves while the block runs."""
-        seen = []
-        model = type(self.env['account.move'])
-        original = model._liwan_posting_kind
-
-        def spy(record):
-            kind = original(record)
-            seen.append(kind.name)
-            return kind
-
-        with patch.object(model, '_liwan_posting_kind', spy):
-            yield seen
 
     @classmethod
     def setUpClass(cls):
