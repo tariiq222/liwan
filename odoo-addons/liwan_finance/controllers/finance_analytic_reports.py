@@ -2,7 +2,7 @@
 from odoo import http
 from odoo.http import request
 
-from .common import list_page, parse_period, require_capability
+from .common import list_page, parse_period, require_capability, requires_finance_module
 from .finance_analytic import find_analytic_account
 from .write_support import company_records
 from odoo.addons.liwan_api.controllers.common import (
@@ -22,6 +22,7 @@ class FinanceAnalyticReportController(http.Controller):
     @http.route('/api/v1/finance/reports/analytic', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('finance.enabled', operation='read')
+    @requires_finance_module('analytic')
     def analytic_report(self, **_):
         """Income, expense and net per cost center of the current company; ``plan_id`` limits it to a plan and its sub-plans."""
         require_capability('finance.analytic.read')
@@ -36,6 +37,7 @@ class FinanceAnalyticReportController(http.Controller):
     @http.route('/api/v1/finance/reports/analytic/lines', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('finance.enabled', operation='read')
+    @requires_finance_module('analytic')
     def analytic_report_lines(self, **_):
         """The analytic items behind one row of the report (``account_id`` is required), newest first, paged."""
         require_capability('finance.analytic.read')

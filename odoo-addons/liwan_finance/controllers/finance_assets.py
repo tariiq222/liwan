@@ -3,7 +3,13 @@ from odoo import fields, http
 from odoo.exceptions import MissingError
 from odoo.http import request
 
-from .common import list_page, parse_choice, require_capability, state_summary
+from .common import (
+    list_page,
+    parse_choice,
+    require_capability,
+    requires_finance_module,
+    state_summary,
+)
 from .finance_partners import company_partners_domain
 from .write_support import (
     attempt,
@@ -83,6 +89,7 @@ class FinanceAssetController(http.Controller):
     @http.route('/api/v1/finance/assets', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('finance.enabled', operation='read')
+    @requires_finance_module('assets')
     def list_assets(self, **_):
         """Fixed assets, filtered by ``state``, ``profile_id`` and ``q``."""
         require_capability('finance.assets.read')
@@ -91,6 +98,7 @@ class FinanceAssetController(http.Controller):
     @http.route('/api/v1/finance/assets/summary', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('finance.enabled', operation='read')
+    @requires_finance_module('assets')
     def summary_assets(self, **_):
         """All tile counts for the list filters, independently of its selected state and page."""
         require_capability('finance.assets.read')
@@ -100,6 +108,7 @@ class FinanceAssetController(http.Controller):
     @http.route('/api/v1/finance/assets/<int:asset_id>', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('finance.enabled', operation='read')
+    @requires_finance_module('assets')
     def get_asset(self, asset_id, **_):
         """An asset with its depreciation board."""
         require_capability('finance.assets.read')
@@ -108,6 +117,7 @@ class FinanceAssetController(http.Controller):
     @http.route('/api/v1/finance/assets', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
+    @requires_finance_module('assets')
     def create_asset(self, **payload):
         """A draft asset on a profile: the depreciation method comes from the profile, the board when it is validated."""
         require_capability('finance.assets.manage')
@@ -119,6 +129,7 @@ class FinanceAssetController(http.Controller):
     @http.route('/api/v1/finance/assets/<int:asset_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
+    @requires_finance_module('assets')
     def patch_asset(self, asset_id, **payload):
         """Corrects a draft asset: the keys of a creation body, any of them. The profile (so the method) can change too.
 
@@ -151,6 +162,7 @@ class FinanceAssetController(http.Controller):
     @http.route('/api/v1/finance/assets/<int:asset_id>', type='json2', auth='user', methods=['DELETE'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
+    @requires_finance_module('assets')
     def delete_asset(self, asset_id, **_):
         """Removes a draft asset; OCA refuses any other (422 ``invalid``)."""
         require_capability('finance.assets.manage')
@@ -166,6 +178,7 @@ class FinanceAssetController(http.Controller):
     @http.route('/api/v1/finance/assets/<int:asset_id>/validate', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
+    @requires_finance_module('assets')
     def validate_asset(self, asset_id, **_):
         """Runs the asset (draft to running) and computes its depreciation board."""
         require_capability('finance.assets.manage')
@@ -179,6 +192,7 @@ class FinanceAssetController(http.Controller):
     @http.route('/api/v1/finance/assets/compute-depreciation', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
+    @requires_finance_module('assets')
     def compute_depreciation(self, **payload):
         """Posts the entry of every running asset's due depreciation line up to ``date`` (not in the future).
 
@@ -204,6 +218,7 @@ class FinanceAssetController(http.Controller):
     @http.route('/api/v1/finance/assets/<int:asset_id>/dispose', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
+    @requires_finance_module('assets')
     def dispose_asset(self, asset_id, **payload):
         """Sells or scraps a running asset: the OCA removal wizard books the last depreciation up to the date, clears the
         asset and its accumulated depreciation, and books the proceeds and the gain or loss. The entry is posted.

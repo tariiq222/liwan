@@ -1,4 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo.http import request
+
 from .analytic import distribution_shares, parse_distribution
 from .common import dump_day, dump_number, dump_ref
 from .parsing import (
@@ -155,6 +157,8 @@ def _parse_editable(payload):
         parsed['payment_term_id'] = None if payload['payment_term_id'] is None else parse_id(payload['payment_term_id'], 'payment_term_id')
     if 'currency' in payload:
         parsed['currency'] = parse_text(payload['currency'], 'currency', required=True).upper()
+        # A currency other than the company's is the multi-currency section's.
+        request.env['liwan.finance.settings']._liwan_require_currency(parsed['currency'])
     if 'ref' in payload:
         parsed['ref'] = parse_text(payload['ref'], 'ref')
     if 'lines' in payload:

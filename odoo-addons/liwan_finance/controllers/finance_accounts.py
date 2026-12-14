@@ -46,6 +46,7 @@ def _find_own_account(account_id):
 def _values(parsed):
     values = {key: parsed[key] for key in ('code', 'name', 'account_type', 'reconcile') if key in parsed}
     if 'currency' in parsed:
+        request.env['liwan.finance.settings']._liwan_require_currency(parsed['currency'])
         values['currency_id'] = currency_id_of(parsed['currency'])
     return values
 

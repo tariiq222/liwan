@@ -25,6 +25,8 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 | `GET /journals` (`type`, `archived=true\|false`), `GET /journals/<id>` | `finance.journals.read` |
 | `POST /journals` (201), `PATCH /journals/<id>`, `POST /journals/<id>/archive`, `/unarchive` | `finance.journals.manage` |
 | `GET /setup` | `finance.setup.read` |
+| `GET /settings` (the optional-section switches), `GET /settings/presets` | `finance.setup.read`, `finance.setup.manage` |
+| `PATCH /settings` | `finance.setup.manage` (working company and its parent) |
 | `PATCH /setup/fiscal` | `finance.setup.manage` |
 | `POST /setup/fiscal/lock` | `finance.setup.manage` |
 | `GET /reports/vat?date_from&date_to`, `GET /reports/vat-return?date_from&date_to`, `GET /reports/vat-return/items?code&column&date_from&date_to`, `GET /reports/withholding?date_from&date_to` | `finance.reports.read` |
@@ -606,6 +608,36 @@ Odoo's translated names, in the language of the request user; nothing is hardcod
 - `GET /reports/vat?date_from&date_to`: `finance.reports.read`. Per tax base and tax amount for sales
   and purchases of the posted entries of the current company, and `net_payable` (output minus input VAT)
 
+## Finance settings: the optional sections (`liwan.finance.settings`)
+
+One record per company (`_liwan_scope = 'company'`) holds the tenant's switches for the optional sections of Finance. A new
+branch starts with a copy of its parent's values (a `res.company` creation by the superuser provisions the record, so the
+administrator flow `_liwan_create_branch` and the operator's branch fulfilment both reach it); a company without a record
+reads the defaults and gets its record, copied from its parent, on its first write.
+
+| Switch (`modules.<key>`) | Default | Switch-off rule |
+| --- | --- | --- |
+| `assets` | on | refused (422 `assets_running`) while an asset is running (`open`); the data stays |
+| `budgets` | on | allowed; the data stays and `models/budget_guard.py` stops guarding it |
+| `analytic` | on | allowed; the data stays |
+| `multi_currency` | on | refused (422 `foreign_currency_items_open`) while a posted, unreconciled item of a reconcilable account is in a foreign currency |
+| `recurring`, `cheques`, `approvals` | off | stored, editable and returned; their features do not exist yet, so no route is gated by them |
+
+- `GET /settings` (`finance.setup.read`, held in the working company): `{modules, can_manage, revision}`. `PATCH /settings`
+  `{modules: {<key>: bool}, revision}` (`finance.setup.manage` in the working company and in its parent, else 403
+  `forbidden`; a stale `revision` is 409 `conflict`; a write that changes no switch keeps the revision and writes nothing).
+  `GET /settings/presets` (`finance.setup.manage`): the sectors `services`, `trading`, `contracting`, `import_distribution`
+  with the switches each writes (`cheques` off for services, on for the others; `multi_currency` on) and whether the
+  settings already hold them; applying one is an ordinary `PATCH`.
+- A section is open when its entitlement (`finance.enabled`, `requires_feature`, 403 `feature_not_included`) and its switch
+  (`requires_finance_module(key)` in `controllers/common.py`, 403 `module_disabled`) both hold, in that order. ZATCA has no
+  switch and works with every one off. The routes of `assets` and `asset-profiles`, `budgets` and the budget report,
+  `analytic-plans`, `analytic-accounts` and the analytic reports are gated; a currency other than the company's on an
+  invoice, account or journal is the `multi_currency` section's (`liwan.finance.settings._liwan_require_currency`).
+- Each write that changes a switch is one `finance_settings_changed` audit event naming the keys and `old>new`; a refused
+  write leaves none. The export carries the `finance_settings` dataset and the AI agent reads the settings with
+  `finance.get_settings`.
+
 ## Setup elevation (documented `sudo()` cases)
 
 Stock refuses `res.company` writes without the Access Rights group. `liwan.finance.setup` elevates in exactly
@@ -958,9 +990,10 @@ takes the profile's method), `POST /assets/<id>/validate` (draft to running, com
 line of the running assets up to `date`, and applies the pending recompute triggers, through OCA's
 `account.asset._compute_entries(date, check_triggers=True)` in the caller's rights; the OCA wizard is not used because it
 needs the full Accountant group. A line that cannot be posted refuses the whole request with 422, nothing is posted).
-`salvage_value` above `purchase_value` is 422. Not covered:
-asset disposal or sale (a wizard with accounting regimes), editing a validated asset, groups, asset creation from an
-invoice line, and the recompute triggers (a board is not recomputed when the fiscal year changes).
+`salvage_value` above `purchase_value` is 422. A draft is edited and deleted (see "Draft assets: edit and delete"), a
+running asset is sold or scrapped (see "Asset disposal"), and a vendor-bill line with an `asset_profile_id` becomes a draft
+asset when the bill is posted (`controllers/finance_assets.py`, `tests/test_finance_invoice_assets.py`). Not covered:
+editing a validated asset, groups, and the recompute triggers (a board is not recomputed when the fiscal year changes).
 
 ### Bank (`finance.bank.*`)
 

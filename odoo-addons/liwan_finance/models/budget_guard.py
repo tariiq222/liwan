@@ -10,12 +10,19 @@ TRANSITION_SOURCES = {
 }
 
 
+def guarded(env, budgets):
+    """The ``budgets`` whose company has the budgets section switched on: a switched-off section keeps its data and is no
+    longer guarded, so what is left of it can be tidied up through the ORM."""
+    settings = env['liwan.finance.settings']
+    return budgets.filtered(lambda budget: settings._liwan_module_enabled('budgets', budget.company_id or env.company))
+
+
 class LiwanFinanceBudgetGuard(models.Model):
-    """A budget changes state only along the route matrix, whoever calls the ORM."""
+    """A budget changes state only along the route matrix, whoever calls the ORM, while the budgets section is on."""
     _inherit = 'mis.budget.by.account'
 
     def _liwan_check_transition(self, action):
-        for budget in self:
+        for budget in guarded(self.env, self):
             if budget.state not in TRANSITION_SOURCES[action]:
                 raise UserError(self.env._('A %(state)s budget cannot be changed this way.', state=budget.state))
 
@@ -41,7 +48,7 @@ class LiwanFinanceBudgetItemGuard(models.Model):
     _inherit = 'mis.budget.by.account.item'
 
     def _liwan_require_draft(self, budgets):
-        if any(budget.state != 'draft' for budget in budgets):
+        if any(budget.state != 'draft' for budget in guarded(self.env, budgets)):
             raise UserError(self.env._('The lines of a budget can only be changed while it is a draft.'))
 
     @api.model_create_multi

@@ -1,0 +1,201 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo.exceptions import UserError
+from odoo.tests import tagged
+
+from .oca_common import LiwanFinanceOcaCase
+from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_finance.models.finance_settings import MODULE_KEYS
+
+FINANCE = '/api/v1/finance'
+# The routes each optional section closes; the bodies are empty because the gate answers before anything is read.
+SECTION_ROUTES = {
+    'assets': (
+        ('GET', f'{FINANCE}/assets'), ('GET', f'{FINANCE}/assets/summary'), ('GET', f'{FINANCE}/assets/1'),
+        ('POST', f'{FINANCE}/assets'), ('PATCH', f'{FINANCE}/assets/1'), ('DELETE', f'{FINANCE}/assets/1'),
+        ('POST', f'{FINANCE}/assets/1/validate'), ('POST', f'{FINANCE}/assets/compute-depreciation'),
+        ('POST', f'{FINANCE}/assets/1/dispose'),
+        ('GET', f'{FINANCE}/asset-profiles'), ('GET', f'{FINANCE}/asset-profiles/1'), ('POST', f'{FINANCE}/asset-profiles'),
+        ('PATCH', f'{FINANCE}/asset-profiles/1'), ('POST', f'{FINANCE}/asset-profiles/1/archive'),
+        ('POST', f'{FINANCE}/asset-profiles/1/unarchive'),
+    ),
+    'budgets': (
+        ('GET', f'{FINANCE}/budgets'), ('GET', f'{FINANCE}/budgets/summary'), ('GET', f'{FINANCE}/budgets/1'),
+        ('POST', f'{FINANCE}/budgets'), ('PATCH', f'{FINANCE}/budgets/1'), ('POST', f'{FINANCE}/budgets/1/confirm'),
+        ('POST', f'{FINANCE}/budgets/1/cancel'), ('POST', f'{FINANCE}/budgets/1/reset-to-draft'),
+        ('POST', f'{FINANCE}/budgets/1/lines'), ('PATCH', f'{FINANCE}/budgets/1/lines/1'),
+        ('POST', f'{FINANCE}/budgets/1/lines/distribute'), ('DELETE', f'{FINANCE}/budgets/1/lines/1'),
+        ('GET', f'{FINANCE}/reports/budget-vs-actual'),
+    ),
+    'analytic': (
+        ('GET', f'{FINANCE}/analytic-plans'), ('GET', f'{FINANCE}/analytic-plans/1'), ('POST', f'{FINANCE}/analytic-plans'),
+        ('PATCH', f'{FINANCE}/analytic-plans/1'), ('GET', f'{FINANCE}/analytic-accounts'),
+        ('GET', f'{FINANCE}/analytic-accounts/1'), ('POST', f'{FINANCE}/analytic-accounts'),
+        ('PATCH', f'{FINANCE}/analytic-accounts/1'),
+        ('GET', f'{FINANCE}/reports/analytic'), ('GET', f'{FINANCE}/reports/analytic/lines'),
+    ),
+}
+# Routes that carry no section: they answer with every switch off.
+OPEN_ROUTES = (
+    f'{FINANCE}/setup', f'{FINANCE}/zatca/status', f'{FINANCE}/invoices', f'{FINANCE}/payments', f'{FINANCE}/accounts',
+    f'{FINANCE}/journals', f'{FINANCE}/partners', f'{FINANCE}/settings',
+)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestFinanceModulesGate(LiwanFinanceOcaCase):
+    """A section is open when its entitlement and its switch both hold; ZATCA has no switch."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        usd = cls.env.ref('base.USD')
+        usd.active = True
+        cls.env['res.currency.rate'].create({
+            'currency_id': usd.id, 'name': '2026-10-01', 'rate': 1 / 3.75, 'company_id': cls.company.id,
+        })
+
+    def switch(self, **modules):
+        self.env['liwan.finance.settings']._liwan_ensure(self.company).write({f'module_{key}': value for key, value in modules.items()})
+
+    def code_of(self, method, path):
+        """The error code a route answers with, or ``None`` when it does not refuse."""
+        result = self.api(method, path, json={})
+        return result.json().get('code') if result.status_code >= 400 else None
+
+    def assertModuleDisabled(self, result):  # noqa: N802
+        self.assertRefused(result, 403, 'module_disabled')
+
+    # --- sections ---------------------------------------------------------------------------------------
+
+    def test_every_route_of_a_switched_off_section_answers_module_disabled(self):
+        for key, routes in SECTION_ROUTES.items():
+            self.switch(**{key: False})
+            for method, path in routes:
+                with self.subTest(section=key, method=method, path=path):
+                    self.assertModuleDisabled(self.api(method, path, json={}))
+
+    def test_a_switched_on_section_answers_as_before(self):
+        for key, routes in SECTION_ROUTES.items():
+            self.switch(**{key: True})
+            for method, path in routes:
+                with self.subTest(section=key, method=method, path=path):
+                    self.assertNotEqual(self.code_of(method, path), 'module_disabled')
+
+    def test_switching_one_section_off_closes_it_alone(self):
+        self.switch(budgets=False)
+        self.assertModuleDisabled(self.api('GET', f'{FINANCE}/budgets'))
+        self.assertEqual(self.api('GET', f'{FINANCE}/assets').status_code, 200)
+        self.assertEqual(self.api('GET', f'{FINANCE}/analytic-plans').status_code, 200)
+
+    def test_a_section_reopens_with_its_data(self):
+        budget = self.api('POST', f'{FINANCE}/budgets', json={
+            'name': 'Budget 2026', 'date_from': '2026-01-01', 'date_to': '2026-12-31',
+        })
+        self.assertEqual(budget.status_code, 201, budget.text)
+        self.switch(budgets=False)
+        self.assertModuleDisabled(self.api('GET', f'{FINANCE}/budgets/{budget.json()["id"]}'))
+        self.switch(budgets=True)
+        self.assertEqual(self.api('GET', f'{FINANCE}/budgets/{budget.json()["id"]}').status_code, 200)
+
+    def test_the_gate_answers_for_the_working_company_only(self):
+        self.switch(assets=False)
+        self.assertModuleDisabled(self.api('GET', f'{FINANCE}/assets'))
+        self.assertTrue(self.env['liwan.finance.settings']._liwan_row(self.other_company).module_assets)
+
+    # --- entitlement first ------------------------------------------------------------------------------
+
+    def test_a_missing_entitlement_answers_feature_not_included_whatever_the_switch(self):
+        set_probe_feature(self, key='finance.enabled', enabled=False)
+        for switched in (True, False):
+            self.switch(assets=switched, budgets=switched, analytic=switched)
+            for path in (f'{FINANCE}/assets', f'{FINANCE}/budgets', f'{FINANCE}/analytic-plans'):
+                with self.subTest(switched=switched, path=path):
+                    self.assertRefused(self.api('GET', path), 403, 'feature_not_included')
+
+    # --- ZATCA and the sections without a switch --------------------------------------------------------
+
+    def test_zatca_and_the_core_routes_work_with_every_switch_off(self):
+        self.switch(**{key: False for key in MODULE_KEYS})
+        for path in OPEN_ROUTES:
+            with self.subTest(path=path):
+                self.assertEqual(self.api('GET', path).status_code, 200)
+
+    # --- multi-currency inputs --------------------------------------------------------------------------
+
+    def test_a_foreign_currency_input_needs_the_multi_currency_section(self):
+        self.switch(multi_currency=False)
+        self.assertModuleDisabled(self.api('POST', f'{FINANCE}/invoices', json=self.invoice_body(currency='USD', invoice_date='2026-10-01')))
+        self.assertModuleDisabled(self.api('POST', f'{FINANCE}/accounts', json={
+            'code': 'FX0001', 'name': 'Dollar cash', 'account_type': 'asset_current', 'currency': 'USD',
+        }))
+        self.assertModuleDisabled(self.api('POST', f'{FINANCE}/journals', json={
+            'name': 'Dollar bank', 'code': 'BUSD', 'type': 'bank', 'currency': 'USD',
+            'default_account_id': self.account('101001').id,
+        }))
+
+    def test_the_company_currency_and_no_currency_stay_open_with_the_section_off(self):
+        self.switch(multi_currency=False)
+        invoice = self.api('POST', f'{FINANCE}/invoices', json=self.invoice_body(currency='SAR'))
+        self.assertEqual(invoice.status_code, 201, invoice.text)
+        patched = self.api('PATCH', f'{FINANCE}/invoices/{invoice.json()["id"]}', json={'currency': 'SAR'})
+        self.assertEqual(patched.status_code, 200, patched.text)
+        account = self.api('POST', f'{FINANCE}/accounts', json={
+            'code': 'FX0002', 'name': 'Plain cash', 'account_type': 'asset_current', 'currency': None,
+        })
+        self.assertEqual(account.status_code, 201, account.text)
+
+    def test_a_foreign_currency_input_is_accepted_with_the_section_on(self):
+        invoice = self.api('POST', f'{FINANCE}/invoices', json=self.invoice_body(currency='USD', invoice_date='2026-10-01'))
+        self.assertEqual(invoice.status_code, 201, invoice.text)
+        account = self.api('POST', f'{FINANCE}/accounts', json={
+            'code': 'FX0003', 'name': 'Dollar cash', 'account_type': 'asset_current', 'currency': 'USD',
+        })
+        self.assertEqual(account.status_code, 201, account.text)
+
+    # --- the budget guard -------------------------------------------------------------------------------
+
+    def orm_budget(self):
+        return self.env['mis.budget.by.account'].with_company(self.company).create({
+            'name': 'ORM', 'date_from': '2026-01-01', 'date_to': '2026-12-31', 'company_id': self.company.id,
+        })
+
+    def orm_item(self, budget):
+        expense = self.env['account.account'].with_company(self.company).create({
+            'code': '600911', 'name': 'Guarded expense', 'account_type': 'expense',
+        })
+        return self.env['mis.budget.by.account.item'].create({
+            'budget_id': budget.id, 'account_id': expense.id, 'debit': 5, 'company_id': self.company.id,
+            'date_from': '2026-01-01', 'date_to': '2026-12-31',
+        })
+
+    def test_the_budget_guard_blocks_while_the_section_is_on(self):
+        budget = self.orm_budget()
+        item = self.orm_item(budget)
+        budget.action_confirm()
+        with self.assertRaisesRegex(UserError, 'cannot be changed this way'):
+            budget.action_confirm()
+        with self.assertRaisesRegex(UserError, 'only be changed while it is a draft'):
+            item.write({'debit': 9})
+
+    def test_the_budget_guard_stops_blocking_when_the_section_is_off(self):
+        budget = self.orm_budget()
+        item = self.orm_item(budget)
+        budget.action_confirm()
+        self.switch(budgets=False)
+        budget.action_confirm()
+        item.write({'debit': 9})
+        self.assertEqual(item.debit, 9)
+        item.unlink()
+        self.assertFalse(item.exists())
+
+    def test_the_budget_guard_follows_the_company_of_the_budget(self):
+        budget = self.orm_budget()
+        self.switch(budgets=False)
+        other = self.env['mis.budget.by.account'].with_company(self.other_company).create({
+            'name': 'Other', 'date_from': '2026-01-01', 'date_to': '2026-12-31', 'company_id': self.other_company.id,
+        })
+        other.action_confirm()
+        with self.assertRaisesRegex(UserError, 'cannot be changed this way'):
+            other.action_confirm()
+        budget.action_confirm()
+        budget.action_confirm()

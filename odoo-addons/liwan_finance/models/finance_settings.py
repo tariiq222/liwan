@@ -1,0 +1,204 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo import api, fields, models
+
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+
+SETUP_READ = 'finance.setup.read'
+SETUP_MANAGE = 'finance.setup.manage'
+# The optional sections of Finance and whether each is open for a company that never chose: the sections that already
+# existed stay open, the ones whose features do not exist yet stay closed. ZATCA has no switch.
+MODULE_DEFAULTS = {
+    'assets': True, 'budgets': True, 'analytic': True, 'multi_currency': True,
+    'recurring': False, 'cheques': False, 'approvals': False,
+}
+MODULE_KEYS = tuple(MODULE_DEFAULTS)
+MODULE_DISABLED = 'module_disabled'
+AUDIT_ACTION = 'finance_settings_changed'
+
+
+class LiwanFinanceSettings(models.Model):
+    """The company's switches for the optional sections of Finance.
+
+    One record per company, and a new branch starts with a copy of its parent's. The section is open for a company when its
+    entitlement (``finance.enabled``) and its switch both hold. Switching a section off keeps its data and hides it; two
+    sections refuse it while the data is still in use (``_liwan_switch_off_refusals``). ``revision`` refuses a write based
+    on a stale read. Changed by a holder of ``finance.setup.manage`` in the working company and in its parent.
+    """
+    _name = 'liwan.finance.settings'
+    _description = 'LiwanOS finance settings'
+    _liwan_scope = 'company'
+    _rec_name = 'company_id'
+
+    company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade')
+    revision = fields.Integer(required=True, default=1)
+    # Fixed assets and their depreciation.
+    module_assets = fields.Boolean(default=MODULE_DEFAULTS['assets'])
+    # Budgets and budget versus actual.
+    module_budgets = fields.Boolean(default=MODULE_DEFAULTS['budgets'])
+    # Analytic plans, analytic accounts and their reports.
+    module_analytic = fields.Boolean(default=MODULE_DEFAULTS['analytic'])
+    # Documents, accounts and journals in a currency other than the company's.
+    module_multi_currency = fields.Boolean(default=MODULE_DEFAULTS['multi_currency'])
+    # Recurring documents. Stored now; the section arrives with its own part.
+    module_recurring = fields.Boolean(default=MODULE_DEFAULTS['recurring'])
+    # Cheques. Stored now; the section arrives with its own part.
+    module_cheques = fields.Boolean(default=MODULE_DEFAULTS['cheques'])
+    # Approval of documents before posting. Stored now; the section arrives with its own part.
+    module_approvals = fields.Boolean(default=MODULE_DEFAULTS['approvals'])
+
+    _company_unique = models.Constraint('UNIQUE(company_id)', 'one finance settings record per company')
+    _revision_positive = models.Constraint('CHECK(revision > 0)', 'the revision is a positive number')
+
+    @api.model
+    def _liwan_row(self, company):
+        return self.search([('company_id', '=', company.id)], limit=1)
+
+    @api.model
+    def _liwan_ensure(self, company):
+        """The settings record of ``company``, created when missing with a copy of its parent's values (the defaults for a root).
+
+        A missing record is the state of a company created before this application, or of a branch created in a path that
+        did not provision it; the creation is the caller's own, so only a manager (or the superuser provisioning a company)
+        reaches it. The parent is read from its own session; a caller who is not a member of it copies nothing.
+        """
+        row = self._liwan_row(company)
+        if row:
+            return row
+        parent = company.parent_id
+        source = self.with_company(parent)._liwan_row(parent) if parent and (
+            self.env.su or parent in self.env.user.company_ids
+        ) else self.browse()
+        values = {
+            f'module_{key}': source[f'module_{key}'] if source else default for key, default in MODULE_DEFAULTS.items()
+        }
+        return self.create({'company_id': company.id, **values})
+
+    @api.model
+    def _liwan_current(self):
+        """The settings record of the working company, created when missing."""
+        return self._liwan_ensure(self.env.company)
+
+    @api.model
+    def _liwan_modules(self, company=None):
+        """``{key: bool}`` of the switches of ``company`` (the working one by default), the defaults while it has no record.
+
+        Reads only, so a route that merely checks a section never writes."""
+        row = self._liwan_row(company or self.env.company)
+        return {key: row[f'module_{key}'] for key in MODULE_KEYS} if row else dict(MODULE_DEFAULTS)
+
+    @api.model
+    def _liwan_snapshot(self, company=None):
+        """``(modules, revision)`` as the settings screen reads them; the revision of a company without a record is its first."""
+        row = self._liwan_row(company or self.env.company)
+        return self._liwan_modules(company), row.revision if row else 1
+
+    @api.model
+    def _liwan_module_enabled(self, key, company=None):
+        return self._liwan_modules(company)[key]
+
+    @api.model
+    def _liwan_require_module(self, key):
+        """403 ``module_disabled`` unless the section ``key`` is switched on for the working company.
+
+        The entitlement is checked by ``requires_feature``, which runs first, so a tenant without Finance still gets
+        ``feature_not_included``."""
+        if not self._liwan_module_enabled(key):
+            raise LiwanAccessRule(MODULE_DISABLED, f'the {key} section is switched off', status=403, details={'module': key})
+
+    @api.model
+    def _liwan_require_currency(self, code):
+        """A currency typed into an account, journal or document: a foreign one needs the multi-currency section.
+
+        ``None`` clears the currency and the company's own currency is not foreign, so both pass."""
+        if code is not None and code != self.env.company.currency_id.name:
+            self._liwan_require_module('multi_currency')
+
+    @api.model
+    def _liwan_holds(self, capability):
+        """Whether the caller holds ``capability`` in the working company itself (a grant in a branch below it is not enough)."""
+        return self.env['liwan.access.service']._liwan_has_capability(self.env.user, capability, company=self.env.company)
+
+    @api.model
+    def _liwan_can_manage(self):
+        """Whether the caller holds ``finance.setup.manage`` in the working company and in its parent: a branch binds
+        itself to the settings of the company it belongs to, so the manager of a branch alone only reads them.
+
+        The access service sees the working company and the companies below it, so the parent's grant is read from the
+        parent's own session (``with_company``); a caller who is not a member of the parent holds nothing there."""
+        company = self.env.company
+        parent = company.parent_id or company
+        if parent not in self.env.user.company_ids:
+            return False
+        access = self.env['liwan.access.service']
+        return all(
+            access.with_company(holder)._liwan_has_capability(self.env.user, SETUP_MANAGE, company=holder)
+            for holder in (company, parent)
+        )
+
+    def _liwan_switch_off_refusals(self):
+        """``{key: (code, message)}`` of the sections that cannot be switched off while their data is in use.
+
+        Switching off keeps the data, so most sections never refuse; a running asset keeps depreciating and a foreign
+        currency item keeps its currency, so those two do."""
+        self.ensure_one()
+        company = self.company_id
+        refusals = {}
+        if self.env['account.asset'].search_count([('company_id', '=', company.id), ('state', '=', 'open')], limit=1):
+            refusals['assets'] = ('assets_running', 'running assets must be closed or removed before switching assets off')
+        foreign_items = self.env['account.move.line'].search_count([
+            ('company_id', '=', company.id), ('parent_state', '=', 'posted'), ('reconciled', '=', False),
+            ('account_id.reconcile', '=', True), ('currency_id', '!=', company.currency_id.id),
+            ('amount_residual_currency', '!=', 0),
+        ], limit=1)
+        if foreign_items:
+            refusals['multi_currency'] = (
+                'foreign_currency_items_open', 'open foreign currency items must be settled before switching it off',
+            )
+        return refusals
+
+    def _liwan_apply(self, modules, revision):
+        """Write the switches ``modules`` (``{key: bool}``) read at ``revision``; the record after the write is ``self``.
+
+        403 ``forbidden`` unless ``_liwan_can_manage``; 409 ``conflict`` on a stale read; 422 on a section that cannot be
+        switched off yet. A refusal changes nothing and leaves no audit event; a write that changes no switch leaves the
+        revision as it was.
+        """
+        self.ensure_one()
+        if not self._liwan_can_manage():
+            code = 'forbidden'
+            raise LiwanAccessRule(code, 'the finance settings belong to the managers of the company and its parent', status=403)
+        if self.revision != revision:
+            code = 'conflict'
+            raise LiwanAccessRule(code, 'the finance settings changed since they were read', status=409)
+        changed = {key: value for key, value in modules.items() if self[f'module_{key}'] != value}
+        if not changed:
+            return self
+        refusals = self._liwan_switch_off_refusals() if any(not value for value in changed.values()) else {}
+        for key, value in changed.items():
+            if not value and key in refusals:
+                code, message = refusals[key]
+                raise LiwanAccessRule(code, message, field=f'modules.{key}', status=422)
+        before = {key: self[f'module_{key}'] for key in changed}
+        self.write({**{f'module_{key}': value for key, value in changed.items()}, 'revision': revision + 1})
+        self.env['liwan.finance.audit.event']._liwan_log(
+            AUDIT_ACTION, self, fields_written=tuple(f'modules.{key}' for key in changed),
+            outcome='; '.join(f'{key}: {str(before[key]).lower()}>{str(value).lower()}' for key, value in changed.items()),
+        )
+        return self
+
+
+class ResCompany(models.Model):
+    _inherit = 'res.company'
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        """Provision the settings of a company created by the superuser (tenant provisioning and branch creation), so a
+        new branch starts with a copy of its parent's; any other creation reaches its record when it is first written."""
+        companies = super().create(vals_list)
+        if self.env.su:
+            settings = self.env['liwan.finance.settings']
+            for company in companies:
+                if company.parent_id:
+                    settings._liwan_ensure(company.parent_id)
+                settings._liwan_ensure(company)
+        return companies

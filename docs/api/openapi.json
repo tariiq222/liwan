@@ -33479,6 +33479,56 @@
         ],
         "type": "object"
       },
+      "FinanceModuleKeySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "assets",
+          "budgets",
+          "analytic",
+          "multi_currency",
+          "recurring",
+          "cheques",
+          "approvals"
+        ],
+        "type": "string"
+      },
+      "FinanceModulesSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "analytic": {
+            "type": "boolean"
+          },
+          "approvals": {
+            "type": "boolean"
+          },
+          "assets": {
+            "type": "boolean"
+          },
+          "budgets": {
+            "type": "boolean"
+          },
+          "cheques": {
+            "type": "boolean"
+          },
+          "multi_currency": {
+            "type": "boolean"
+          },
+          "recurring": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "assets",
+          "budgets",
+          "analytic",
+          "multi_currency",
+          "recurring",
+          "cheques",
+          "approvals"
+        ],
+        "type": "object"
+      },
       "FinanceMoveStateSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
@@ -35832,6 +35882,253 @@
           "code",
           "label",
           "value"
+        ],
+        "type": "object"
+      },
+      "FinanceSettingsPatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "modules": {
+            "additionalProperties": false,
+            "properties": {
+              "analytic": {
+                "type": "boolean"
+              },
+              "approvals": {
+                "type": "boolean"
+              },
+              "assets": {
+                "type": "boolean"
+              },
+              "budgets": {
+                "type": "boolean"
+              },
+              "cheques": {
+                "type": "boolean"
+              },
+              "multi_currency": {
+                "type": "boolean"
+              },
+              "recurring": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "revision": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "modules",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "FinanceSettingsPresetKeySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "services",
+          "trading",
+          "contracting",
+          "import_distribution"
+        ],
+        "type": "string"
+      },
+      "FinanceSettingsPresetListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "key": {
+                  "enum": [
+                    "services",
+                    "trading",
+                    "contracting",
+                    "import_distribution"
+                  ],
+                  "type": "string"
+                },
+                "matches": {
+                  "type": "boolean"
+                },
+                "values": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "modules": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "analytic": {
+                          "type": "boolean"
+                        },
+                        "approvals": {
+                          "type": "boolean"
+                        },
+                        "assets": {
+                          "type": "boolean"
+                        },
+                        "budgets": {
+                          "type": "boolean"
+                        },
+                        "cheques": {
+                          "type": "boolean"
+                        },
+                        "multi_currency": {
+                          "type": "boolean"
+                        },
+                        "recurring": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "modules"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "key",
+                "values",
+                "matches"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "FinanceSettingsPresetSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "enum": [
+              "services",
+              "trading",
+              "contracting",
+              "import_distribution"
+            ],
+            "type": "string"
+          },
+          "matches": {
+            "type": "boolean"
+          },
+          "values": {
+            "additionalProperties": false,
+            "properties": {
+              "modules": {
+                "additionalProperties": false,
+                "properties": {
+                  "analytic": {
+                    "type": "boolean"
+                  },
+                  "approvals": {
+                    "type": "boolean"
+                  },
+                  "assets": {
+                    "type": "boolean"
+                  },
+                  "budgets": {
+                    "type": "boolean"
+                  },
+                  "cheques": {
+                    "type": "boolean"
+                  },
+                  "multi_currency": {
+                    "type": "boolean"
+                  },
+                  "recurring": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "modules"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "key",
+          "values",
+          "matches"
+        ],
+        "type": "object"
+      },
+      "FinanceSettingsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "can_manage": {
+            "type": "boolean"
+          },
+          "modules": {
+            "additionalProperties": false,
+            "properties": {
+              "analytic": {
+                "type": "boolean"
+              },
+              "approvals": {
+                "type": "boolean"
+              },
+              "assets": {
+                "type": "boolean"
+              },
+              "budgets": {
+                "type": "boolean"
+              },
+              "cheques": {
+                "type": "boolean"
+              },
+              "multi_currency": {
+                "type": "boolean"
+              },
+              "recurring": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "assets",
+              "budgets",
+              "analytic",
+              "multi_currency",
+              "recurring",
+              "cheques",
+              "approvals"
+            ],
+            "type": "object"
+          },
+          "revision": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "modules",
+          "can_manage",
+          "revision"
         ],
         "type": "object"
       },
@@ -146940,6 +147237,124 @@
           ],
           "feature_operation": "read",
           "handler": "zakat_base",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/settings": {
+      "get": {
+        "operationId": "liwan_finance.FinanceSettingsController.read_settings.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "read_settings",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceSettingsController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "read_settings",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_finance.FinanceSettingsController.write_settings.patch",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "write_settings",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceSettingsController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "write_settings",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/settings/presets": {
+      "get": {
+        "operationId": "liwan_finance.FinanceSettingsController.read_presets.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "The sector presets: structured values the caller applies with an ordinary ``PATCH /settings``.",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceSettingsController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "read_presets",
           "readonly": true,
           "route_type": "json2"
         }

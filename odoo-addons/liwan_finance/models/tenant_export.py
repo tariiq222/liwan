@@ -12,6 +12,7 @@ from odoo.addons.liwan_api.models.tenant_export_hooks import (
     REASON_RUNTIME,
     model_dataset,
 )
+from odoo.addons.liwan_finance.models.finance_settings import MODULE_KEYS
 
 APP = 'finance'
 PARTNER_SCOPE = 'Only accounting partners (customers and vendors with a non-zero customer or supplier rank).'
@@ -201,6 +202,14 @@ PARTNER_FIELDS = (
     'create_date',
     'write_date',
 )
+SETTINGS_FIELDS = (
+    'id',
+    'company_id',
+    'revision',
+    *(f'module_{key}' for key in MODULE_KEYS),
+    'create_date',
+    'write_date',
+)
 ZAKAT_ADJUSTMENT_FIELDS = (
     'id',
     'company_id',
@@ -252,6 +261,9 @@ class LiwanFinanceTenantExport(models.AbstractModel):
                 fields=PARTNER_FIELDS,
                 domain=['|', ('supplier_rank', '>', 0), ('customer_rank', '>', 0)],
                 scope=PARTNER_SCOPE,
+            ),
+            model_dataset(
+                self.env, APP, 'finance_settings', 'Settings', 'liwan.finance.settings', fields=SETTINGS_FIELDS,
             ),
             model_dataset(
                 self.env, APP, 'finance_zakat_adjustments', 'Zakat adjustments', 'liwan.finance.zakat.adjustment',

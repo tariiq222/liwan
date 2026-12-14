@@ -3,7 +3,7 @@ from odoo import http
 from odoo.exceptions import MissingError
 from odoo.http import request
 
-from .common import list_page, parse_choice, require_capability
+from .common import list_page, parse_choice, require_capability, requires_finance_module
 from .write_support import attempt, company_records
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
@@ -75,6 +75,7 @@ class FinanceAssetProfileController(http.Controller):
     @http.route('/api/v1/finance/asset-profiles', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('finance.enabled', operation='read')
+    @requires_finance_module('assets')
     def list_asset_profiles(self, **_):
         """The asset profiles of the current company (``archived=true`` for the archived ones)."""
         require_capability('finance.assets.read')
@@ -85,6 +86,7 @@ class FinanceAssetProfileController(http.Controller):
     @http.route('/api/v1/finance/asset-profiles/<int:profile_id>', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('finance.enabled', operation='read')
+    @requires_finance_module('assets')
     def get_asset_profile(self, profile_id):
         require_capability('finance.assets.read')
         return dump_asset_profile(_find_profile(profile_id))
@@ -92,6 +94,7 @@ class FinanceAssetProfileController(http.Controller):
     @http.route('/api/v1/finance/asset-profiles', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
+    @requires_finance_module('assets')
     def create_asset_profile(self, **payload):
         require_capability('finance.assets.manage')
         values = _values(parse_profile_create(payload), request.env.company)
@@ -102,6 +105,7 @@ class FinanceAssetProfileController(http.Controller):
     @http.route('/api/v1/finance/asset-profiles/<int:profile_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
+    @requires_finance_module('assets')
     def patch_asset_profile(self, profile_id, **payload):
         require_capability('finance.assets.manage')
         profile = _find_profile(profile_id)
@@ -115,6 +119,7 @@ class FinanceAssetProfileController(http.Controller):
     @http.route('/api/v1/finance/asset-profiles/<int:profile_id>/archive', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
+    @requires_finance_module('assets')
     def archive_asset_profile(self, profile_id, **_):
         """An archived profile cannot be chosen for a new asset; the assets that use it keep running."""
         require_capability('finance.assets.manage')
@@ -126,6 +131,7 @@ class FinanceAssetProfileController(http.Controller):
     @http.route('/api/v1/finance/asset-profiles/<int:profile_id>/unarchive', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
+    @requires_finance_module('assets')
     def unarchive_asset_profile(self, profile_id, **_):
         require_capability('finance.assets.manage')
         profile = _find_profile(profile_id)
