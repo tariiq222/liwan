@@ -5,11 +5,13 @@ from odoo.http import request
 
 from .common import list_page, parse_choice, require_capability, state_summary
 from .finance_partners import company_partners_domain
+from .idempotency import delivery_id, idempotent, require_delivery_capability
 from .write_support import company_records, require_state
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
     parse_positive_int,
+    requires_capability,
     requires_feature,
 )
 from odoo.addons.liwan_finance.models.posting_gate import (
@@ -41,6 +43,12 @@ def _find_asset(asset_id):
 def _locked_lines_details(lines):
     """The ``details`` of a ``period_locked`` refusal naming the depreciation lines a lock date covers."""
     return {'lines': [{'asset_id': line.asset_id.id, 'line_id': line.id, 'date': dump_day(line.line_date)} for line in lines]}
+
+
+def _guard_asset_delivery(body, **_):
+    """The caller can still read the asset a repeated key answers with, and still holds the capability."""
+    asset = _find_asset(delivery_id(body))
+    require_delivery_capability(asset.company_id, 'finance.assets.manage')
 
 
 def _asset_values(parsed, company=None):
@@ -112,9 +120,13 @@ class FinanceAssetController(http.Controller):
     @http.route('/api/v1/finance/assets', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
+    @requires_capability('finance.assets.manage')
+    @idempotent(guard=_guard_asset_delivery)
     def create_asset(self, **payload):
-        """A draft asset on a profile: the depreciation method comes from the profile, the board when it is validated."""
-        require_capability('finance.assets.manage')
+        """A draft asset on a profile: the depreciation method comes from the profile, the board when it is validated.
+
+        A repeated ``Idempotency-Key`` answers with the first asset instead of creating a second one.
+        """
         values = _asset_values(parse_asset_create(payload))
         asset = attempt(lambda: request.env['account.asset'].create(values))
         request.env['liwan.finance.audit.event']._liwan_log('asset_created', asset, fields_written=tuple(values), outcome=asset.state)
@@ -212,15 +224,17 @@ class FinanceAssetController(http.Controller):
     @http.route('/api/v1/finance/assets/<int:asset_id>/dispose', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
+    @requires_capability('finance.assets.manage')
+    @idempotent(guard=_guard_asset_delivery)
     def dispose_asset(self, asset_id, **payload):
         """Sells or scraps a running asset: the OCA removal wizard books the last depreciation up to the date, clears the
         asset and its accumulated depreciation, and books the proceeds and the gain or loss. The entry is posted.
 
         The gain account (``plus_account_id``) and loss account (``min_account_id``) default to the profile's; a missing one
         that the result needs is 422 ``invalid``. ``sale_value`` above zero needs ``sale_account_id`` (where the proceeds
-        are debited: a bank, cash or receivable account).
+        are debited: a bank, cash or receivable account). A repeated ``Idempotency-Key`` answers with the first result
+        instead of booking a second removal.
         """
-        require_capability('finance.assets.manage')
         asset = _find_asset(asset_id)
         if asset.state not in ('open', 'close'):
             raise ApiError(422, 'invalid_state', f'only a running or fully depreciated asset can be disposed of, it is {asset.state}')

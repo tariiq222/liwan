@@ -10,7 +10,7 @@ import {
   type FinanceAssetDispose,
   type FinanceAssetUpdate,
 } from '@liwan/contracts'
-import { financeEntryKeys } from '@/composables/finance/useFinanceEntries'
+import { financeEntryKeys } from './useFinanceEntries'
 import type { AssetListParams } from '@/components/finance/assets/assetListParams'
 
 export const financeAssetKeys = {
@@ -59,9 +59,12 @@ function useAssetWrite<T, R>(request: (input: T) => Promise<R>) {
   })
 }
 
+/** The key stays with the form instance: saving again after a lost answer replays the first asset instead of creating a second one. */
 export function useCreateFinanceAsset() {
   const { $api } = useApi()
-  return useAssetWrite((body: FinanceAssetCreate) => $api('/api/v1/finance/assets', { method: 'POST', body, schema: FinanceAssetDetailSchema }))
+  const key = crypto.randomUUID()
+  return useAssetWrite((body: FinanceAssetCreate) =>
+    $api('/api/v1/finance/assets', { method: 'POST', body, headers: { 'Idempotency-Key': key }, schema: FinanceAssetDetailSchema }))
 }
 
 export function useUpdateFinanceAsset() {
@@ -93,12 +96,17 @@ export function useComputeFinanceDepreciation() {
   })
 }
 
-/** Sells or scraps a running asset: the removal entry is posted, so the entries and the reports refresh too. */
+/**
+ * Sells or scraps a running asset: the removal entry is posted, so the entries and the reports refresh too.
+ * The key stays with the form instance, so a retry after a lost answer replays the first removal instead of booking a second one.
+ */
 export function useDisposeFinanceAsset() {
   const { $api } = useApi()
   const qc = useQueryClient()
+  const key = crypto.randomUUID()
   return useMutation({
-    mutationFn: ({ id, body }: { id: number; body: FinanceAssetDispose }) => $api(`/api/v1/finance/assets/${id}/dispose`, { method: 'POST', body, schema: FinanceAssetDetailSchema }),
+    mutationFn: ({ id, body }: { id: number; body: FinanceAssetDispose }) =>
+      $api(`/api/v1/finance/assets/${id}/dispose`, { method: 'POST', body, headers: { 'Idempotency-Key': key }, schema: FinanceAssetDetailSchema }),
     onSuccess: () => Promise.all([
       qc.invalidateQueries({ queryKey: financeAssetKeys.all }),
       qc.invalidateQueries({ queryKey: financeEntryKeys.all }),
