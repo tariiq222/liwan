@@ -111,6 +111,15 @@ class TestFinanceActions(LiwanFinanceOcaCase):
         self.assertLessEqual({'cancel', 'reset_to_draft'}, allowed)
         self.assertNotIn('cancel', blocked)
 
+    def test_a_posted_invoice_is_judged_on_its_date_not_its_invoice_date(self):
+        posted = self.make_invoice('posted')
+        self.env.cr.execute("UPDATE account_move SET date = '2026-11-15' WHERE id = %s", [posted['id']])
+        self.env['account.move'].invalidate_model(['date'])
+        self.company.fiscalyear_lock_date = LOCKED
+        allowed, blocked = self.actions(self.read(f'{INVOICES}/{posted["id"]}'))
+        self.assertLessEqual({'cancel', 'reset_to_draft'}, allowed)
+        self.assertNotIn('reset_to_draft', blocked)
+
     def test_a_closed_period_blocks_what_the_server_refuses_as_period_locked(self):
         draft, posted = self.make_invoice(), self.make_invoice('posted')
         self.company.fiscalyear_lock_date = LOCKED

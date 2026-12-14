@@ -39,8 +39,11 @@ def is_period_locked(day, journal=None, has_tax=False, *, company):
 
 
 def accounting_date(move):
-    """The day ``move`` posts on: its invoice date, else today for a sale document posted without one (Odoo dates
-    it then), else its date."""
+    """The day a lock date judges ``move`` on: its date once posted (Odoo locks on it, and a vendor bill's can be
+    later than its invoice date), else its invoice date, else today for a sale document without one (Odoo dates it
+    then), else its date."""
+    if move.state == 'posted':
+        return move.date
     if move.invoice_date:
         return move.invoice_date
     if move.is_sale_document(include_receipts=True):
