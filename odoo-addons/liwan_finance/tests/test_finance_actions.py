@@ -112,13 +112,14 @@ class TestFinanceActions(LiwanFinanceOcaCase):
         self.assertNotIn('cancel', blocked)
 
     def test_a_posted_invoice_is_judged_on_its_date_not_its_invoice_date(self):
-        posted = self.make_invoice('posted')
-        self.env.cr.execute("UPDATE account_move SET date = '2026-11-15' WHERE id = %s", [posted['id']])
-        self.env['account.move'].invalidate_model(['date'])
-        self.company.fiscalyear_lock_date = LOCKED
-        allowed, blocked = self.actions(self.read(f'{INVOICES}/{posted["id"]}'))
+        bill = self.posted_invoice(self.bill_body(invoice_date='2026-10-18'))
+        self.assertGreater(str(self.env['account.move'].browse(bill['id']).date), '2026-10-20')
+        self.company.fiscalyear_lock_date = '2026-10-20'
+        allowed, blocked = self.actions(self.read(f'{INVOICES}/{bill["id"]}'))
         self.assertLessEqual({'cancel', 'reset_to_draft'}, allowed)
-        self.assertNotIn('reset_to_draft', blocked)
+        self.assertFalse({'cancel', 'reset_to_draft'} & set(blocked))
+        result = self.api('POST', f'{INVOICES}/{bill["id"]}/reset-to-draft', json={})
+        self.assertEqual(result.status_code, 200, result.text)
 
     def test_a_closed_period_blocks_what_the_server_refuses_as_period_locked(self):
         draft, posted = self.make_invoice(), self.make_invoice('posted')
