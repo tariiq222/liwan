@@ -20,6 +20,9 @@ def company_analytic_domain():
 def distribution_values(distribution, field, company=None):
     """ORM ``analytic_distribution`` for ``{account id: percent}``, else 422 ``invalid`` on ``field``.
 
+    A non-empty distribution needs the analytic section of Finance (403 ``module_disabled`` while it is off); an empty one
+    is an explicit "none" and always passes.
+
     Every account must be active, company-owned and natively compatible with
     the document company when supplied; otherwise the existing pinned-company lookup applies. Odoo's own rule applies: the
     percentages of one root plan add up to at most 100 (a part left out is unallocated); a plan its
@@ -27,6 +30,7 @@ def distribution_values(distribution, field, company=None):
     """
     if not distribution:
         return False
+    request.env['liwan.finance.settings']._liwan_require_module('analytic')
     domain = (request.env['account.analytic.account']._check_company_domain(company)
               if company is not None else company_analytic_domain())
     if company is not None:

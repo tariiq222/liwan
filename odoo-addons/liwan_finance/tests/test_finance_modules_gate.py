@@ -53,6 +53,11 @@ class TestFinanceModulesGate(LiwanFinanceOcaCase):
         cls.env['res.currency.rate'].create({
             'currency_id': usd.id, 'name': '2026-10-01', 'rate': 1 / 3.75, 'company_id': cls.company.id,
         })
+        cls.profile = cls.asset_profile(cls.company)
+        plan = cls.env['account.analytic.plan'].create({'name': 'Branches'})
+        cls.cost_center = cls.env['account.analytic.account'].create({
+            'name': 'Riyadh', 'plan_id': plan.id, 'company_id': cls.company.id,
+        })
 
     def switch(self, **modules):
         self.env['liwan.finance.settings']._liwan_ensure(self.company).write({f'module_{key}': value for key, value in modules.items()})
@@ -155,6 +160,89 @@ class TestFinanceModulesGate(LiwanFinanceOcaCase):
             'code': 'FX0003', 'name': 'Dollar cash', 'account_type': 'asset_current', 'currency': 'USD',
         })
         self.assertEqual(account.status_code, 201, account.text)
+
+    # --- asset profile and analytic inputs of a document line -------------------------------------------
+
+    def capital_bill(self, **line):
+        return self.bill_body(lines=[{
+            'name': 'Meeting table', 'quantity': 1, 'price_unit': 12000, 'account_id': self.account('106002').id, **line,
+        }])
+
+    def split_invoice(self, distribution):
+        body = self.invoice_body()
+        body['lines'][0]['analytic_distribution'] = distribution
+        return body
+
+    def entry_body(self, distribution):
+        expense = self.env['account.account'].with_company(self.company).search([
+            ('company_ids', 'in', self.company.id), ('account_type', '=', 'expense'),
+        ], limit=1)
+        income = self.env['account.account'].with_company(self.company).search([
+            ('company_ids', 'in', self.company.id), ('account_type', '=', 'income'),
+        ], limit=1)
+        debit = {'account_id': expense.id, 'name': 'Rent', 'debit': 500}
+        if distribution is not None:
+            debit['analytic_distribution'] = distribution
+        return {
+            'journal_id': self._journal(self.company, 'general').id, 'date': '2026-10-18',
+            'lines': [debit, {'account_id': income.id, 'name': 'Rent', 'credit': 500}],
+        }
+
+    def test_an_asset_profile_on_a_line_needs_the_assets_section(self):
+        self.switch(assets=False)
+        self.assertModuleDisabled(self.api('POST', f'{FINANCE}/invoices', json=self.capital_bill(asset_profile_id=self.profile.id)))
+        self.switch(assets=True)
+        created = self.api('POST', f'{FINANCE}/invoices', json=self.capital_bill(asset_profile_id=self.profile.id))
+        self.assertEqual(created.status_code, 201, created.text)
+        self.switch(assets=False)
+        self.assertModuleDisabled(self.api(
+            'PATCH', f'{FINANCE}/invoices/{created.json()["id"]}',
+            json={'lines': self.capital_bill(asset_profile_id=self.profile.id)['lines']},
+        ))
+
+    def test_a_line_without_an_asset_profile_stays_open_with_the_assets_section_off(self):
+        self.switch(assets=False)
+        for body in (self.capital_bill(), self.capital_bill(asset_profile_id=None)):
+            created = self.api('POST', f'{FINANCE}/invoices', json=body)
+            self.assertEqual(created.status_code, 201, created.text)
+            patched = self.api('PATCH', f'{FINANCE}/invoices/{created.json()["id"]}', json={'lines': body['lines']})
+            self.assertEqual(patched.status_code, 200, patched.text)
+
+    def test_an_analytic_distribution_on_an_invoice_line_needs_the_analytic_section(self):
+        distribution = {str(self.cost_center.id): 100}
+        self.switch(analytic=False)
+        self.assertModuleDisabled(self.api('POST', f'{FINANCE}/invoices', json=self.split_invoice(distribution)))
+        self.switch(analytic=True)
+        created = self.api('POST', f'{FINANCE}/invoices', json=self.split_invoice(distribution))
+        self.assertEqual(created.status_code, 201, created.text)
+        self.switch(analytic=False)
+        self.assertModuleDisabled(self.api(
+            'PATCH', f'{FINANCE}/invoices/{created.json()["id"]}', json={'lines': self.split_invoice(distribution)['lines']},
+        ))
+
+    def test_an_empty_analytic_distribution_stays_open_with_the_analytic_section_off(self):
+        self.switch(analytic=False)
+        for body in (self.invoice_body(), self.split_invoice({})):
+            created = self.api('POST', f'{FINANCE}/invoices', json=body)
+            self.assertEqual(created.status_code, 201, created.text)
+            patched = self.api('PATCH', f'{FINANCE}/invoices/{created.json()["id"]}', json={'lines': body['lines']})
+            self.assertEqual(patched.status_code, 200, patched.text)
+
+    def test_an_analytic_distribution_on_an_entry_line_needs_the_analytic_section(self):
+        distribution = {str(self.cost_center.id): 100}
+        self.switch(analytic=False)
+        self.assertModuleDisabled(self.api('POST', f'{FINANCE}/entries', json=self.entry_body(distribution)))
+        for open_body in (self.entry_body(None), self.entry_body({})):
+            created = self.api('POST', f'{FINANCE}/entries', json=open_body)
+            self.assertEqual(created.status_code, 201, created.text)
+            self.assertModuleDisabled(self.api(
+                'PATCH', f'{FINANCE}/entries/{created.json()["id"]}', json={'lines': self.entry_body(distribution)['lines']},
+            ))
+        self.switch(analytic=True)
+        created = self.api('POST', f'{FINANCE}/entries', json=self.entry_body(distribution))
+        self.assertEqual(created.status_code, 201, created.text)
+        patched = self.api('PATCH', f'{FINANCE}/entries/{created.json()["id"]}', json={'lines': self.entry_body(distribution)['lines']})
+        self.assertEqual(patched.status_code, 200, patched.text)
 
     # --- the budget guard -------------------------------------------------------------------------------
 

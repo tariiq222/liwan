@@ -109,9 +109,10 @@ def _require_not_final_zatca_content(invoice):
 
 
 def _asset_profile(profile_id, index, tax_use, company):
-    """The asset profile a vendor-bill line capitalises into; creating the asset is the fixed-assets capability."""
+    """The asset profile a vendor-bill line capitalises into: needs the assets section, and creating the asset is the fixed-assets capability."""
     if tax_use != 'purchase':
         raise ApiError(422, 'invalid', 'only a vendor bill line can create an asset', field=f'lines[{index}].asset_profile_id')
+    request.env['liwan.finance.settings']._liwan_require_module('assets')
     require_capability('finance.assets.manage')
     return company_records(
         'account.asset.profile', [profile_id], f'lines[{index}].asset_profile_id', [('company_id', '=', company.id)],
