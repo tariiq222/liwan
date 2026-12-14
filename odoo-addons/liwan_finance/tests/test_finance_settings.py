@@ -5,6 +5,11 @@ from odoo.tests import new_test_user, tagged
 from .common import OUTSIDER_LOGIN, OUTSIDER_PASSWORD
 from .oca_common import ASSETS, LiwanFinanceOcaCase
 from .write_common import PASSWORD
+from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_finance.controllers.finance_settings import (
+    FINANCE_READ_CAPABILITIES,
+)
+from odoo.addons.liwan_finance.models.access_service import FINANCE_PERMISSIONS
 from odoo.addons.liwan_finance.models.finance_presets import SECTOR_PRESETS
 from odoo.addons.liwan_finance.models.finance_settings import (
     MODULE_DEFAULTS,
@@ -14,7 +19,10 @@ from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTE
 
 SETTINGS = '/api/v1/finance/settings'
 PRESETS = f'{SETTINGS}/presets'
+SECTIONS = '/api/v1/finance/sections'
+INVOICES = '/api/v1/finance/invoices'
 READER_LOGIN = 'finance_settings_reader'
+INVOICES_READER_LOGIN = 'finance_sections_invoices_reader'
 MANAGER_ONLY_LOGIN = 'finance_settings_manager'
 BRANCH_MANAGER_LOGIN = 'finance_settings_branch_manager'
 BOTH_MANAGER_LOGIN = 'finance_settings_both_manager'
@@ -302,6 +310,38 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         self.assertRefused(self.api('GET', SETTINGS), 403, 'forbidden')
         self.assertRefused(self.write({'cheques': True}, revision=1), 403, 'forbidden')
 
+    # --- the sections route ----------------------------------------------------------------------------
+
+    def test_a_finance_reader_without_the_setup_right_reads_the_switches_alone(self):
+        self.write_ok({'budgets': False, 'cheques': True})
+        self.user_with(INVOICES_READER_LOGIN, ['finance.invoices.read'])
+        self.authenticate(INVOICES_READER_LOGIN, PASSWORD)
+        result = self.api('GET', SECTIONS)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json(), {'modules': {**MODULE_DEFAULTS, 'budgets': False, 'cheques': True}})
+        self.assertRefused(self.api('GET', SETTINGS), 403, 'forbidden')
+
+    def test_the_switches_are_read_in_the_working_company(self):
+        branch = self.branch_of(self.company)
+        self.grantee(BOTH_MANAGER_LOGIN, [self.company, branch], member=[self.company, branch])
+        self.authenticate(BOTH_MANAGER_LOGIN, PASSWORD)
+        self.switch_to(branch)
+        self.write_ok({'cheques': True})
+        self.assertTrue(self.api('GET', SECTIONS).json()['modules']['cheques'])
+        self.switch_to(self.company)
+        self.assertFalse(self.api('GET', SECTIONS).json()['modules']['cheques'])
+
+    def test_the_readers_of_the_switches_are_every_finance_read_capability(self):
+        self.assertEqual(set(FINANCE_READ_CAPABILITIES), {key for key in FINANCE_PERMISSIONS if key.endswith('.read')})
+
+    def test_a_user_without_a_finance_capability_cannot_read_the_switches(self):
+        self.authenticate(OUTSIDER_LOGIN, OUTSIDER_PASSWORD)
+        self.assertRefused(self.api('GET', SECTIONS), 403, 'forbidden')
+
+    def test_a_missing_entitlement_closes_the_switches_route_too(self):
+        set_probe_feature(self, key='finance.enabled', enabled=False)
+        self.assertRefused(self.api('GET', SECTIONS), 403, 'feature_not_included')
+
     # --- audit -----------------------------------------------------------------------------------------
 
     def test_a_change_is_audited_with_what_it_changed_from_and_to(self):
@@ -362,6 +402,39 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         move.button_cancel()
         self.assertFalse(self.write_ok({'multi_currency': False})['modules']['multi_currency'])
         self.assertTrue(move.exists())
+
+    def test_assets_cannot_be_switched_off_while_a_draft_vendor_bill_carries_an_asset_profile(self):
+        bill = self.api('POST', INVOICES, json=self.bill_body(lines=[{
+            'name': 'Meeting table', 'quantity': 1, 'price_unit': 12000, 'account_id': self.account('106002').id,
+            'asset_profile_id': self.profile.id,
+        }]))
+        self.assertEqual(bill.status_code, 201, bill.text)
+        self.assertRefused(self.write({'assets': False}), 422, 'assets_in_draft_bills', 'modules.assets')
+        self.assertTrue(self.read()['modules']['assets'])
+        self.assertFalse(self.events())
+        deleted = self.api('DELETE', f'{INVOICES}/{bill.json()["id"]}')
+        self.assertEqual(deleted.status_code, 204, deleted.text)
+        self.assertFalse(self.write_ok({'assets': False})['modules']['assets'])
+
+    def test_a_draft_bill_without_an_asset_profile_does_not_hold_assets_on(self):
+        bill = self.api('POST', INVOICES, json=self.bill_body())
+        self.assertEqual(bill.status_code, 201, bill.text)
+        self.assertFalse(self.write_ok({'assets': False})['modules']['assets'])
+
+    def test_multi_currency_cannot_be_switched_off_while_a_draft_is_in_a_foreign_currency(self):
+        draft = self.api('POST', INVOICES, json=self.invoice_body(currency='USD', invoice_date='2026-10-01'))
+        self.assertEqual(draft.status_code, 201, draft.text)
+        self.assertRefused(self.write({'multi_currency': False}), 422, 'foreign_currency_drafts', 'modules.multi_currency')
+        self.assertTrue(self.read()['modules']['multi_currency'])
+        self.assertFalse(self.events())
+        deleted = self.api('DELETE', f'{INVOICES}/{draft.json()["id"]}')
+        self.assertEqual(deleted.status_code, 204, deleted.text)
+        self.assertFalse(self.write_ok({'multi_currency': False})['modules']['multi_currency'])
+
+    def test_a_draft_in_the_company_currency_does_not_hold_multi_currency_on(self):
+        draft = self.api('POST', INVOICES, json=self.invoice_body())
+        self.assertEqual(draft.status_code, 201, draft.text)
+        self.assertFalse(self.write_ok({'multi_currency': False})['modules']['multi_currency'])
 
     def test_multi_currency_switches_off_with_company_currency_items_only(self):
         self.posted_invoice()
@@ -435,6 +508,28 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         self.authenticate(BOTH_MANAGER_LOGIN, PASSWORD)
         self.switch_to(branch)
         self.assertEqual(self.write_ok({'approvals': True})['modules'], {**MODULE_DEFAULTS, 'cheques': True, 'approvals': True})
+
+    def test_a_branch_without_a_record_reads_its_parents_values(self):
+        branch = self.branch_of(self.company)
+        self.write_ok({'cheques': True, 'budgets': False})
+        self.choose('import_open_lines')
+        self.row(branch).unlink()
+        self.grantee(BOTH_MANAGER_LOGIN, [self.company, branch], member=[self.company, branch])
+        self.authenticate(BOTH_MANAGER_LOGIN, PASSWORD)
+        self.switch_to(branch)
+        body = self.read()
+        self.assertEqual(body['modules'], {**MODULE_DEFAULTS, 'cheques': True, 'budgets': False})
+        self.assertEqual((body['statement_locked_lines'], body['revision']), ('import_open_lines', 1))
+        self.assertEqual(self.api('GET', SECTIONS).json()['modules'], body['modules'])
+        self.assertFalse(self.row(branch))
+
+    def test_a_branch_without_a_record_reads_its_closest_ancestor_with_one(self):
+        branch = self.branch_of(self.company)
+        sub_branch = self.branch_of(branch, name='Finance Settings Sub Branch')
+        self.write_ok({'cheques': True})
+        self.row(branch).unlink()
+        self.row(sub_branch).unlink()
+        self.assertTrue(self.env['liwan.finance.settings']._liwan_modules(sub_branch)['cheques'])
 
     def test_one_company_never_reads_or_changes_the_settings_of_another(self):
         self.write_ok({'cheques': True})

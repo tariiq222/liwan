@@ -66,6 +66,20 @@ class LiwanFinanceSettings(models.Model):
         return self.search([('company_id', '=', company.id)], limit=1)
 
     @api.model
+    def _liwan_source_row(self, company):
+        """The record that answers for ``company``: its own, else the closest ancestor's.
+
+        A branch created outside the superuser has no record until its first write, and until then it reads what that
+        record would start with. A company the caller is not a member of is not read from its own session: it answers
+        nothing, so the caller reads the defaults."""
+        if not (self.env.su or company in self.env.user.company_ids):
+            return self.browse()
+        row = self.with_company(company)._liwan_row(company)
+        if row or not company.parent_id:
+            return row
+        return self._liwan_source_row(company.parent_id)
+
+    @api.model
     def _liwan_ensure(self, company):
         """The settings record of ``company``, created when missing with a copy of its parent's values (the defaults for a root).
 
@@ -76,10 +90,7 @@ class LiwanFinanceSettings(models.Model):
         row = self._liwan_row(company)
         if row:
             return row
-        parent = company.parent_id
-        source = self.with_company(parent)._liwan_row(parent) if parent and (
-            self.env.su or parent in self.env.user.company_ids
-        ) else self.browse()
+        source = self._liwan_source_row(company.parent_id) if company.parent_id else self.browse()
         values = {
             f'module_{key}': source[f'module_{key}'] if source else default for key, default in MODULE_DEFAULTS.items()
         }
@@ -93,23 +104,24 @@ class LiwanFinanceSettings(models.Model):
 
     @api.model
     def _liwan_modules(self, company=None):
-        """``{key: bool}`` of the switches of ``company`` (the working one by default), the defaults while it has no record.
+        """``{key: bool}`` of the switches of ``company`` (the working one by default): its own, else its parent's while it
+        has no record of its own, else the defaults.
 
         Reads only, so a route that merely checks a section never writes."""
-        row = self._liwan_row(company or self.env.company)
+        row = self._liwan_source_row(company or self.env.company)
         return {key: row[f'module_{key}'] for key in MODULE_KEYS} if row else dict(MODULE_DEFAULTS)
 
     @api.model
     def _liwan_statement_locked_lines(self, company=None):
-        """How a bank statement import treats lines inside a locked period for ``company`` (the working one by default),
-        the default while it has no record. Reads only."""
-        row = self._liwan_row(company or self.env.company)
+        """How a bank statement import treats lines inside a locked period for ``company`` (the working one by default):
+        its own, else its parent's while it has no record of its own, else the default. Reads only."""
+        row = self._liwan_source_row(company or self.env.company)
         return row.statement_locked_lines if row else STATEMENT_LOCKED_LINES_DEFAULT
 
     @api.model
     def _liwan_snapshot(self, company=None):
         """``(modules, statement_locked_lines, revision)`` as the settings screen reads them; the revision of a company
-        without a record is its first."""
+        without a record of its own is its first, the one its record is created with."""
         row = self._liwan_row(company or self.env.company)
         return self._liwan_modules(company), self._liwan_statement_locked_lines(company), row.revision if row else 1
 
@@ -159,21 +171,34 @@ class LiwanFinanceSettings(models.Model):
     def _liwan_switch_off_refusals(self):
         """``{key: (code, message)}`` of the sections that cannot be switched off while their data is in use.
 
-        Switching off keeps the data, so most sections never refuse; a running asset keeps depreciating and a foreign
-        currency item keeps its currency, so those two do."""
+        Switching off keeps the data, so most sections never refuse. A running asset keeps depreciating and a foreign
+        currency item keeps its currency, and a draft that already carries an asset profile or a foreign currency could
+        not be saved or posted by the routes once the section is closed, so those four cases do."""
         self.ensure_one()
         company = self.company_id
         refusals = {}
         if self.env['account.asset'].search_count([('company_id', '=', company.id), ('state', '=', 'open')], limit=1):
             refusals['assets'] = ('assets_running', 'running assets must be closed or removed before switching assets off')
-        foreign_items = self.env['account.move.line'].search_count([
+        elif self.env['account.move.line'].search_count([
+            ('company_id', '=', company.id), ('parent_state', '=', 'draft'),
+            ('move_id.move_type', 'in', ('in_invoice', 'in_refund')), ('asset_profile_id', '!=', False),
+        ], limit=1):
+            refusals['assets'] = (
+                'assets_in_draft_bills', 'draft vendor bills with an asset profile must be posted or removed before switching assets off',
+            )
+        if self.env['account.move.line'].search_count([
             ('company_id', '=', company.id), ('parent_state', '=', 'posted'), ('reconciled', '=', False),
             ('account_id.reconcile', '=', True), ('currency_id', '!=', company.currency_id.id),
             ('amount_residual_currency', '!=', 0),
-        ], limit=1)
-        if foreign_items:
+        ], limit=1):
             refusals['multi_currency'] = (
                 'foreign_currency_items_open', 'open foreign currency items must be settled before switching it off',
+            )
+        elif self.env['account.move'].search_count([
+            ('company_id', '=', company.id), ('state', '=', 'draft'), ('currency_id', '!=', company.currency_id.id),
+        ], limit=1):
+            refusals['multi_currency'] = (
+                'foreign_currency_drafts', 'draft documents in a foreign currency must be posted or removed before switching it off',
             )
         return refusals
 

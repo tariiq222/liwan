@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   FINANCE_MODULE_KEYS,
+  FinanceSectionsSchema,
   FinanceSettingsPatchSchema,
   FinanceSettingsPresetListSchema,
   FinanceSettingsSchema,
@@ -20,6 +21,14 @@ describe('finance settings contract', () => {
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, statement_locked_lines: 'import_all' })).toThrow()
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, revision: 0 })).toThrow()
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, secret: 1 })).toThrow()
+  })
+
+  it('carries the switches alone for a reader without the settings right', () => {
+    expect(FinanceSectionsSchema.parse({ modules: MODULES })).toEqual({ modules: MODULES })
+    expect(() => FinanceSectionsSchema.parse(SETTINGS)).toThrow()
+    expect(() => FinanceSectionsSchema.parse({ modules: { ...MODULES, zatca: true } })).toThrow()
+    expect(() => FinanceSectionsSchema.parse({ modules: { ...MODULES, assets: 'yes' } })).toThrow()
+    expect(() => FinanceSectionsSchema.parse({ modules: MODULES, revision: 1 })).toThrow()
   })
 
   it('accepts a patch of some switches with the revision', () => {

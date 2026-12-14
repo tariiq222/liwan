@@ -3,9 +3,11 @@ import { computed, toValue, watch } from 'vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
   FINANCE_MODULE_KEYS,
+  FinanceSectionsSchema,
   FinanceSettingsPresetListSchema,
   FinanceSettingsSchema,
   type FinanceModules,
+  type FinanceSections,
   type FinanceSettings,
   type FinanceSettingsPatch,
   type FinanceSettingsPreset,
@@ -28,10 +30,10 @@ export function financeSectionsOf(modules: FinanceModules): Record<string, boole
 /** Hands the switches to the identity, so the navigation, the palette and the create buttons follow them at once. */
 export function usePublishFinanceSections() {
   const sections = useTenantSections()
-  return (settings: FinanceSettings) => { sections.value = { ...sections.value, ...financeSectionsOf(settings.modules) } }
+  return (read: FinanceSections) => { sections.value = { ...sections.value, ...financeSectionsOf(read.modules) } }
 }
 
-/** The finance settings of the signed-in identity; holders of any finance read right may read them (`can_manage` says who may write). */
+/** The finance settings, read by the holders of `finance.setup.read` (`can_manage` says who may write); other finance readers get the switches from `useLoadFinanceSections`. */
 export function useFinanceSettings(enabled: MaybeRefOrGetter<boolean> = true) {
   const { $api } = useApi()
   const { scope } = useFinanceSetupScope()
@@ -92,8 +94,9 @@ type SessionIdentity = { id: number; company: { id: number }; capabilities: read
 
 /**
  * Reads the switches once per user and company, before the first page renders (the route middleware), so a direct link
- * to a switched-off section is judged on the server render too. The server enforces every switch itself: a read that
- * fails leaves the sections open and is tried again on the next navigation.
+ * to a switched-off section is judged on the server render too. Every finance reader may read them (`/finance/sections`,
+ * not the settings). The server enforces every switch itself: a read that fails leaves the sections open and is not
+ * tried again until the user or the company changes.
  */
 export function useLoadFinanceSections() {
   const { $api } = useApi()
@@ -104,10 +107,11 @@ export function useLoadFinanceSections() {
     const owner = `${me.id}:${me.company.id}`
     if (loadedFor.value === owner) return
     try {
-      publish(await $api('/api/v1/finance/settings', { schema: FinanceSettingsSchema }))
-      loadedFor.value = owner
+      publish(await $api('/api/v1/finance/sections', { schema: FinanceSectionsSchema }))
     } catch (error) {
-      console.warn('[liwan] finance settings unavailable; sections stay open', error)
+      console.warn('[liwan] finance sections unavailable; sections stay open', error)
+    } finally {
+      loadedFor.value = owner
     }
   }
 }

@@ -62,7 +62,7 @@ def _find_entry(entry_id):
     return entry
 
 
-def _line_command(line, index, company):
+def _line_command(line, index, company, stored):
     values = {key: line[key] for key in ('name', 'debit', 'credit')}
     values['account_id'] = company_records(
         'account.account', [line['account_id']], f'lines[{index}].account_id',
@@ -74,13 +74,15 @@ def _line_command(line, index, company):
         ).id
     if 'analytic_distribution' in line:
         values['analytic_distribution'] = distribution_values(
-            line['analytic_distribution'], f'lines[{index}].analytic_distribution', company=company,
+            line['analytic_distribution'], f'lines[{index}].analytic_distribution', company=company, stored=stored,
         )
     return Command.create(values)
 
 
-def _entry_values(parsed, company):
-    """ORM values for the parsed keys of a create/patch body; related records are checked in the company."""
+def _entry_values(parsed, company, stored=()):
+    """ORM values for the parsed keys of a create/patch body; related records are checked in the company.
+
+    ``stored`` are the analytic distributions the entry's lines already hold (see ``distribution_values``)."""
     values = {key: parsed[key] for key in ('date',) if key in parsed}
     if 'ref' in parsed:
         values['ref'] = parsed['ref'] or False
@@ -94,7 +96,7 @@ def _entry_values(parsed, company):
         # A body that carries lines replaces every existing line of the entry.
         values['line_ids'] = [
             Command.clear(),
-            *(_line_command(line, index, company) for index, line in enumerate(parsed['lines'])),
+            *(_line_command(line, index, company, stored) for index, line in enumerate(parsed['lines'])),
         ]
     return values
 
@@ -180,7 +182,7 @@ class FinanceEntryController(http.Controller):
         parsed = parse_entry_patch(payload)
         if 'lines' in parsed:
             require_plain_distributions(entry.line_ids)
-        values = _entry_values(parsed, entry.company_id)
+        values = _entry_values(parsed, entry.company_id, entry.line_ids.mapped('analytic_distribution'))
         day = values.get('date') or entry.date
         journal = request.env['account.journal'].browse(values.get('journal_id') or entry.journal_id.id)
         require_open_period(day, journal, company=entry.company_id)

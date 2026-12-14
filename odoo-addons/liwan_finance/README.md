@@ -613,14 +613,14 @@ Odoo's translated names, in the language of the request user; nothing is hardcod
 One record per company (`_liwan_scope = 'company'`) holds the tenant's switches for the optional sections of Finance. A new
 branch starts with a copy of its parent's values (a `res.company` creation by the superuser provisions the record, so the
 administrator flow `_liwan_create_branch` and the operator's branch fulfilment both reach it); a company without a record
-reads the defaults and gets its record, copied from its parent, on its first write.
+reads its parent's values (the defaults for a root) and gets its record, copied from its parent, on its first write.
 
 | Switch (`modules.<key>`) | Default | Switch-off rule |
 | --- | --- | --- |
-| `assets` | on | refused (422 `assets_running`) while an asset is running (`open`); the data stays |
-| `budgets` | on | allowed; the data stays and `models/budget_guard.py` stops guarding it |
-| `analytic` | on | allowed; the data stays |
-| `multi_currency` | on | refused (422 `foreign_currency_items_open`) while a posted, unreconciled item of a reconcilable account is in a foreign currency |
+| `assets` | on | refused (422 `assets_running`) while an asset is running (`open`), and (422 `assets_in_draft_bills`) while a draft vendor bill carries an asset profile on a line; the data stays |
+| `budgets` | on | allowed; the data stays and `models/budget_guard.py` keeps guarding it |
+| `analytic` | on | allowed; the data stays, and a draft keeps saving the distribution its lines already hold |
+| `multi_currency` | on | refused (422 `foreign_currency_items_open`) while a posted, unreconciled item of a reconcilable account is in a foreign currency, and (422 `foreign_currency_drafts`) while a draft document is in a foreign currency |
 | `recurring`, `cheques`, `approvals` | off | stored, editable and returned; their features do not exist yet, so no route is gated by them |
 
 - `statement_locked_lines` (company scope, default `refuse_file`; a branch copies its parent's value) is what a bank
@@ -629,6 +629,8 @@ reads the defaults and gets its record, copied from its parent, on its first wri
   them). `import_open_lines` leaves the locked lines out and moves the opening balance by their amounts, so the
   statement still closes where the file does; the answer carries `skipped_locked: {rows, total}` (empty and zero
   otherwise), and a file whose every line is locked is refused. A manual `POST /bank-statements` always refuses.
+- `GET /sections` (any finance read capability): `{modules}`, the on/off map of the sections alone, which the navigation
+  of every finance reader follows (the settings below need `finance.setup.read`).
 - `GET /settings` (`finance.setup.read`, held in the working company): `{modules, statement_locked_lines, can_manage,
   revision}`. `PATCH /settings` `{modules?: {<key>: bool}, statement_locked_lines?, revision}` with at least one of the
   two (`finance.setup.manage` in the working company and in its parent, else 403
@@ -642,7 +644,8 @@ reads the defaults and gets its record, copied from its parent, on its first wri
   `analytic-plans`, `analytic-accounts` and the analytic reports are gated; a currency other than the company's on an
   invoice, account or journal is the `multi_currency` section's (`liwan.finance.settings._liwan_require_currency`); a
   non-empty `asset_profile_id` on an invoice line is the `assets` section's and a non-empty `analytic_distribution` on an
-  invoice or entry line is the `analytic` section's (empty values always pass; reads are never gated).
+  invoice or entry line is the `analytic` section's (empty values always pass, and so does a distribution identical to one
+  the document's existing lines already hold, so a draft saved before the section was switched off can still be saved; reads are never gated).
 - Each write that changes a switch or the locked-lines choice is one `finance_settings_changed` audit event naming the keys and `old>new`; a refused
   write leaves none. The export carries the `finance_settings` dataset and the AI agent reads the settings with
   `finance.get_settings`.

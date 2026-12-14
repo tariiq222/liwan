@@ -10,10 +10,15 @@ from odoo.addons.liwan_finance.models.finance_settings import (
 )
 
 
+def dump_sections(modules):
+    """The on/off map of the optional sections, as every finance reader may see it."""
+    return {'modules': {key: modules[key] for key in MODULE_KEYS}}
+
+
 def dump_settings(modules, statement_locked_lines, revision, can_manage):
     """The settings wire shape; ``can_manage`` is whether the caller passes the authorization of a settings write."""
     return {
-        'modules': {key: modules[key] for key in MODULE_KEYS},
+        **dump_sections(modules),
         'statement_locked_lines': statement_locked_lines,
         'can_manage': can_manage,
         'revision': revision,

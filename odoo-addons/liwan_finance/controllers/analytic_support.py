@@ -17,11 +17,21 @@ def company_analytic_domain():
     return [('company_id', 'in', request.env.companies.ids)]
 
 
-def distribution_values(distribution, field, company=None):
+def _is_stored(distribution, stored):
+    """Whether ``distribution`` is exactly one of the ``stored`` distributions of the document's existing lines."""
+    wanted = {str(account_id): float(percent) for account_id, percent in distribution.items()}
+    return any(
+        wanted == {key: float(percent) for key, percent in (line_distribution or {}).items()}
+        for line_distribution in stored
+    )
+
+
+def distribution_values(distribution, field, company=None, stored=()):
     """ORM ``analytic_distribution`` for ``{account id: percent}``, else 422 ``invalid`` on ``field``.
 
-    A non-empty distribution needs the analytic section of Finance (403 ``module_disabled`` while it is off); an empty one
-    is an explicit "none" and always passes.
+    A non-empty distribution needs the analytic section of Finance (403 ``module_disabled`` while it is off), unless it
+    repeats one the document's existing lines already hold (``stored``), so a draft saved before the section was switched
+    off can still be saved; an empty one is an explicit "none" and always passes.
 
     Every account must be active, company-owned and natively compatible with
     the document company when supplied; otherwise the existing pinned-company lookup applies. Odoo's own rule applies: the
@@ -30,7 +40,8 @@ def distribution_values(distribution, field, company=None):
     """
     if not distribution:
         return False
-    request.env['liwan.finance.settings']._liwan_require_module('analytic')
+    if not _is_stored(distribution, stored):
+        request.env['liwan.finance.settings']._liwan_require_module('analytic')
     domain = (request.env['account.analytic.account']._check_company_domain(company)
               if company is not None else company_analytic_domain())
     if company is not None:

@@ -65,6 +65,14 @@
       "schema": "FinanceSetupSchema"
     },
     {
+      "name": "finance/sections",
+      "addon": "liwan_finance",
+      "method": "GET",
+      "route": "/api/v1/finance/sections",
+      "status": 200,
+      "schema": "FinanceSectionsSchema"
+    },
+    {
       "name": "finance/settings",
       "addon": "liwan_finance",
       "method": "GET",

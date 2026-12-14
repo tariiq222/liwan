@@ -2924,6 +2924,38 @@
       "handler": "zakat_base",
       "no_capability_reason": null
     },
+    "GET /api/v1/finance/sections": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.accounts.read",
+        "finance.analytic.read",
+        "finance.assets.read",
+        "finance.audit.read",
+        "finance.bank.read",
+        "finance.budgets.read",
+        "finance.closing.read",
+        "finance.entries.read",
+        "finance.invoices.read",
+        "finance.journals.read",
+        "finance.partners.read",
+        "finance.payment_terms.read",
+        "finance.payments.read",
+        "finance.reports.read",
+        "finance.setup.read",
+        "finance.statements.read",
+        "finance.taxes.read",
+        "finance.zakat.read",
+        "finance.zatca.read"
+      ],
+      "capability_match": "any",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "read_sections",
+      "no_capability_reason": null
+    },
     "GET /api/v1/finance/settings": {
       "addon": "liwan_finance",
       "auth": "user",

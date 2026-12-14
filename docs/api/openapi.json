@@ -36049,6 +36049,52 @@
         ],
         "type": "object"
       },
+      "FinanceSectionsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "modules": {
+            "additionalProperties": false,
+            "properties": {
+              "analytic": {
+                "type": "boolean"
+              },
+              "approvals": {
+                "type": "boolean"
+              },
+              "assets": {
+                "type": "boolean"
+              },
+              "budgets": {
+                "type": "boolean"
+              },
+              "cheques": {
+                "type": "boolean"
+              },
+              "multi_currency": {
+                "type": "boolean"
+              },
+              "recurring": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "assets",
+              "budgets",
+              "analytic",
+              "multi_currency",
+              "recurring",
+              "cheques",
+              "approvals"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "modules"
+        ],
+        "type": "object"
+      },
       "FinanceSettingsPatchSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -147423,6 +147469,46 @@
           ],
           "feature_operation": "read",
           "handler": "zakat_base",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/sections": {
+      "get": {
+        "operationId": "liwan_finance.FinanceSettingsController.read_sections.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Which optional sections are open: the navigation of every finance reader follows it, while the settings",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceSettingsController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "read_sections",
           "readonly": true,
           "route_type": "json2"
         }

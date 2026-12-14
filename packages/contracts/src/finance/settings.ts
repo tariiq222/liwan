@@ -22,6 +22,9 @@ const modules = z.object({
 
 export const FinanceModulesSchema = modules
 
+/** `GET /finance/sections`: the on/off map alone, for every finance reader (the settings need `finance.setup.read`). */
+export const FinanceSectionsSchema = z.object({ modules }).strict()
+
 /**
  * What a bank statement import does with lines dated inside a locked period: `refuse_file` refuses the whole file,
  * `import_open_lines` imports the lines of open periods and skips the locked ones (company scope; future imports only).
@@ -69,6 +72,7 @@ export const FinanceSettingsPresetListSchema = z.object({
 
 export type FinanceModuleKey = z.infer<typeof FinanceModuleKeySchema>
 export type FinanceModules = z.infer<typeof FinanceModulesSchema>
+export type FinanceSections = z.infer<typeof FinanceSectionsSchema>
 export type FinanceStatementLockedLines = z.infer<typeof FinanceStatementLockedLinesSchema>
 export type FinanceSettings = z.infer<typeof FinanceSettingsSchema>
 export type FinanceSettingsPatch = z.infer<typeof FinanceSettingsPatchSchema>

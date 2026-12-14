@@ -217,7 +217,8 @@ class TestFinanceModulesGate(LiwanFinanceOcaCase):
         self.assertEqual(created.status_code, 201, created.text)
         self.switch(analytic=False)
         self.assertModuleDisabled(self.api(
-            'PATCH', f'{FINANCE}/invoices/{created.json()["id"]}', json={'lines': self.split_invoice(distribution)['lines']},
+            'PATCH', f'{FINANCE}/invoices/{created.json()["id"]}',
+            json={'lines': self.split_invoice({str(self.cost_center.id): 50})['lines']},
         ))
 
     def test_an_empty_analytic_distribution_stays_open_with_the_analytic_section_off(self):
@@ -244,6 +245,40 @@ class TestFinanceModulesGate(LiwanFinanceOcaCase):
         patched = self.api('PATCH', f'{FINANCE}/entries/{created.json()["id"]}', json={'lines': self.entry_body(distribution)['lines']})
         self.assertEqual(patched.status_code, 200, patched.text)
 
+    def test_a_draft_keeps_saving_the_distribution_its_lines_already_hold_with_the_analytic_section_off(self):
+        distribution = {str(self.cost_center.id): 100}
+        other = self.env['account.analytic.account'].create({
+            'name': 'Jeddah', 'plan_id': self.cost_center.plan_id.id, 'company_id': self.company.id,
+        })
+        changed = {str(self.cost_center.id): 60, str(other.id): 40}
+        created = self.api('POST', f'{FINANCE}/invoices', json=self.split_invoice(distribution))
+        self.assertEqual(created.status_code, 201, created.text)
+        entry = self.api('POST', f'{FINANCE}/entries', json=self.entry_body(distribution))
+        self.assertEqual(entry.status_code, 201, entry.text)
+        self.switch(analytic=False)
+        invoice_path = f'{FINANCE}/invoices/{created.json()["id"]}'
+        entry_path = f'{FINANCE}/entries/{entry.json()["id"]}'
+        # The same distribution is saved again, as the web resends what the draft holds.
+        for path, body in ((invoice_path, self.split_invoice(distribution)), (entry_path, self.entry_body(distribution))):
+            patched = self.api('PATCH', path, json={'lines': body['lines']})
+            self.assertEqual(patched.status_code, 200, patched.text)
+        # A changed distribution, or one on a new line, is still refused.
+        invoice_lines = self.split_invoice(distribution)['lines']
+        entry_lines = self.entry_body(distribution)['lines']
+        self.assertModuleDisabled(self.api('PATCH', invoice_path, json={'lines': self.split_invoice(changed)['lines']}))
+        self.assertModuleDisabled(self.api('PATCH', entry_path, json={'lines': self.entry_body(changed)['lines']}))
+        self.assertModuleDisabled(self.api('PATCH', invoice_path, json={
+            'lines': [*invoice_lines, {**invoice_lines[0], 'analytic_distribution': {str(other.id): 100}}],
+        }))
+        extra = {**entry_lines[0], 'analytic_distribution': {str(other.id): 100}}
+        self.assertModuleDisabled(self.api('PATCH', entry_path, json={'lines': [*entry_lines, extra, entry_lines[1]]}))
+        # A draft that holds none cannot take a new one.
+        plain = self.api('POST', f'{FINANCE}/entries', json=self.entry_body(None))
+        self.assertEqual(plain.status_code, 201, plain.text)
+        self.assertModuleDisabled(self.api(
+            'PATCH', f'{FINANCE}/entries/{plain.json()["id"]}', json={'lines': self.entry_body(distribution)['lines']},
+        ))
+
     # --- the budget guard -------------------------------------------------------------------------------
 
     def orm_budget(self):
@@ -260,34 +295,15 @@ class TestFinanceModulesGate(LiwanFinanceOcaCase):
             'date_from': '2026-01-01', 'date_to': '2026-12-31',
         })
 
-    def test_the_budget_guard_blocks_while_the_section_is_on(self):
+    def test_the_budget_guard_blocks_whatever_the_section(self):
         budget = self.orm_budget()
         item = self.orm_item(budget)
         budget.action_confirm()
-        with self.assertRaisesRegex(UserError, 'cannot be changed this way'):
-            budget.action_confirm()
-        with self.assertRaisesRegex(UserError, 'only be changed while it is a draft'):
-            item.write({'debit': 9})
-
-    def test_the_budget_guard_stops_blocking_when_the_section_is_off(self):
-        budget = self.orm_budget()
-        item = self.orm_item(budget)
-        budget.action_confirm()
-        self.switch(budgets=False)
-        budget.action_confirm()
-        item.write({'debit': 9})
-        self.assertEqual(item.debit, 9)
-        item.unlink()
-        self.assertFalse(item.exists())
-
-    def test_the_budget_guard_follows_the_company_of_the_budget(self):
-        budget = self.orm_budget()
-        self.switch(budgets=False)
-        other = self.env['mis.budget.by.account'].with_company(self.other_company).create({
-            'name': 'Other', 'date_from': '2026-01-01', 'date_to': '2026-12-31', 'company_id': self.other_company.id,
-        })
-        other.action_confirm()
-        with self.assertRaisesRegex(UserError, 'cannot be changed this way'):
-            other.action_confirm()
-        budget.action_confirm()
-        budget.action_confirm()
+        for section_on in (True, False):
+            self.switch(budgets=section_on)
+            with self.assertRaisesRegex(UserError, 'cannot be changed this way'):
+                budget.action_confirm()
+            with self.assertRaisesRegex(UserError, 'only be changed while it is a draft'):
+                item.write({'debit': 9})
+            with self.assertRaisesRegex(UserError, 'only be changed while it is a draft'):
+                item.unlink()

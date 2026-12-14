@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { ref } from 'vue'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { FinanceSettings, FinanceSettingsPreset } from '@liwan/contracts'
 import { FinanceSettingsPresetListSchema, FinanceSettingsSchema } from '@liwan/contracts'
-import { financePresetChanges, financePresetPatch, financeSectionsOf, financeSettingsKey } from '../useFinanceSettings'
+import { financePresetChanges, financePresetPatch, financeSectionsOf, financeSettingsKey, useLoadFinanceSections } from '../useFinanceSettings'
 
 const modules = { assets: true, budgets: false, analytic: false, multi_currency: false, recurring: false, cheques: false, approvals: false }
 const settings: FinanceSettings = { modules, statement_locked_lines: 'refuse_file', can_manage: true, revision: 4 }
@@ -35,5 +36,67 @@ describe('finance settings', () => {
 
   it('keeps the settings cache under the finance prefix the write invalidations reach', () => {
     expect(financeSettingsKey.slice(0, 1)).toEqual(['finance'])
+  })
+})
+
+describe('useLoadFinanceSections', () => {
+  const identity = (capabilities: string[], company = 3) => ({
+    id: 9, company: { id: company }, capabilities, entitlements: { 'finance.enabled': true as boolean },
+  })
+
+  function setup(api: ReturnType<typeof vi.fn>) {
+    const sections = ref<Record<string, boolean>>({})
+    const states = new Map<string, ReturnType<typeof ref>>()
+    vi.stubGlobal('useApi', () => ({ $api: api }))
+    vi.stubGlobal('useTenantSections', () => sections)
+    vi.stubGlobal('useState', (key: string, init: () => unknown) => {
+      if (!states.has(key)) states.set(key, ref(init()))
+      return states.get(key)
+    })
+    return { sections, load: useLoadFinanceSections() }
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('reads the sections route, which any finance reader may use, and publishes the switches', async () => {
+    const api = vi.fn().mockResolvedValue({ modules })
+    const { sections, load } = setup(api)
+    await load(identity(['finance.invoices.read']))
+    expect(api).toHaveBeenCalledTimes(1)
+    expect(api.mock.calls[0]![0]).toBe('/api/v1/finance/sections')
+    expect(sections.value['finance.budgets']).toBe(false)
+    expect(sections.value['finance.assets']).toBe(true)
+  })
+
+  it('reads once per user and company, and again when the company changes', async () => {
+    const api = vi.fn().mockResolvedValue({ modules })
+    const { load } = setup(api)
+    await load(identity(['finance.invoices.read']))
+    await load(identity(['finance.invoices.read']))
+    expect(api).toHaveBeenCalledTimes(1)
+    await load(identity(['finance.invoices.read'], 4))
+    expect(api).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not request them again after a failed read, and leaves the sections open', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const api = vi.fn().mockRejectedValue(new Error('offline'))
+    const { sections, load } = setup(api)
+    await load(identity(['finance.invoices.read']))
+    await load(identity(['finance.invoices.read']))
+    expect(api).toHaveBeenCalledTimes(1)
+    expect(sections.value).toEqual({})
+  })
+
+  it('asks nothing of a user without a finance capability or the finance entitlement', async () => {
+    const api = vi.fn()
+    const { load } = setup(api)
+    await load(identity(['tasks.read']))
+    await load({ ...identity(['finance.invoices.read']), entitlements: { 'finance.enabled': false } })
+    await load(null)
+    expect(api).not.toHaveBeenCalled()
   })
 })

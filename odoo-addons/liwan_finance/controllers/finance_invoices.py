@@ -186,7 +186,7 @@ def _lines_have_tax(lines, move_type, company):
     )
 
 
-def _line_command(line, index, tax_use, company):
+def _line_command(line, index, tax_use, company, stored):
     values = {key: line[key] for key in ('quantity', 'price_unit', 'discount')}
     # A line with a product and no label takes the product's, which stock computes.
     if 'name' in line:
@@ -209,7 +209,7 @@ def _line_command(line, index, tax_use, company):
         values['asset_profile_id'] = _asset_profile(line['asset_profile_id'], index, tax_use, company).id
     if 'analytic_distribution' in line:
         values['analytic_distribution'] = distribution_values(
-            line['analytic_distribution'], f'lines[{index}].analytic_distribution', company=company,
+            line['analytic_distribution'], f'lines[{index}].analytic_distribution', company=company, stored=stored,
         )
     return Command.create(values)
 
@@ -267,12 +267,13 @@ def _effective_invoice_conversion(invoice, parsed, company):
     _require_invoice_conversion(currency, company, invoice_date, lines)
 
 
-def _move_values(parsed, move_type, company):
+def _move_values(parsed, move_type, company, stored=()):
     """ORM values for the parsed keys of a create/patch body; related records are checked for the document company.
 
     Line taxes must be of the document's kind: sale taxes on customer documents, purchase taxes on vendor ones.
     Accounting references follow stock ancestor compatibility; all lookups retain
-    native visibility while checking compatibility with the document owner.
+    native visibility while checking compatibility with the document owner. ``stored`` are the analytic distributions
+    the document's lines already hold (see ``distribution_values``).
     """
     values = {}
     if 'move_type' in parsed:
@@ -305,7 +306,7 @@ def _move_values(parsed, move_type, company):
         # A body that carries lines replaces every existing line of the invoice.
         values['invoice_line_ids'] = [
             Command.clear(),
-            *(_line_command(line, index, _tax_use(move_type), company) for index, line in enumerate(parsed['lines'])),
+            *(_line_command(line, index, _tax_use(move_type), company, stored) for index, line in enumerate(parsed['lines'])),
         ]
     return values
 
@@ -414,7 +415,7 @@ class FinanceInvoiceController(http.Controller):
                 require_capability('finance.assets.manage')
         resolve_line_products(parsed, invoice.move_type, invoice.company_id, invoice)
         _effective_invoice_conversion(invoice, parsed, invoice.company_id)
-        values = _move_values(parsed, invoice.move_type, invoice.company_id)
+        values = _move_values(parsed, invoice.move_type, invoice.company_id, invoice.invoice_line_ids.mapped('analytic_distribution'))
         written = tuple(values)  # account.move.write adds is_manually_modified in place
         lock = {
             'day': values.get('invoice_date') or _lock_context(invoice)['day'],
