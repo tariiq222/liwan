@@ -3,7 +3,7 @@ import type { NuxtError } from '#app'
 import { ar, en } from '@nuxt/ui/locale'
 import { createReusableTemplate } from '@vueuse/core'
 import { htmlAttrsFor } from '@/utils/appearance'
-import { firstAllowedPath } from '@/utils/accessPolicy'
+import { canReach, disabledSectionForPath, firstAllowedPath } from '@/utils/accessPolicy'
 import { lockedApplicationView } from '@/utils/lockedApplication'
 import { useCustomerCapabilities } from '@/composables/useSubscription'
 import SessionQueryProvider from '@/components/shell/SessionQueryProvider'
@@ -18,6 +18,8 @@ const { t, locale, localeProperties } = useI18n()
 const { branding } = useBranding()
 const { mode, fontSize } = useAppearance()
 
+const { me } = useMe()
+const route = useRoute()
 const status = computed(() => props.error.statusCode)
 const forbidden = computed(() => status.value === 403)
 const notFound = computed(() => status.value === 404)
@@ -26,18 +28,22 @@ const planCode = computed(() => {
   const code = (props.error.data as { code?: unknown } | undefined)?.code
   return forbidden.value && (code === 'feature_not_included' || code === 'tenant_read_only') ? code : null
 })
-const title = computed(() => t(planCode.value ? 'errors.pageUnavailableTitle' : forbidden.value ? 'errors.pageForbiddenTitle' : notFound.value ? 'errors.pageNotFoundTitle' : 'errors.pageErrorTitle'))
+// A section the company switched off in its own settings is not a plan or permission problem: it says so and points the manager to the switch.
+const sectionDisabled = computed(() => {
+  const code = (props.error.data as { code?: unknown } | undefined)?.code
+  return forbidden.value && code === 'section_disabled' && me.value ? disabledSectionForPath(me.value, route.path) : null
+})
+const sectionCanManage = computed(() => Boolean(sectionDisabled.value && canReach(me.value, sectionDisabled.value.capability)))
+const title = computed(() => t(sectionDisabled.value ? 'errors.sectionDisabled.title' : planCode.value ? 'errors.pageUnavailableTitle' : forbidden.value ? 'errors.pageForbiddenTitle' : notFound.value ? 'errors.pageNotFoundTitle' : 'errors.pageErrorTitle'))
 const description = computed(() => t(planCode.value ? `errors.codes.${planCode.value}` : forbidden.value ? 'errors.forbidden' : notFound.value ? 'errors.pageNotFound' : 'errors.pageError'))
 const hint = computed(() => (forbidden.value && !planCode.value ? t('errors.pageForbidden') : undefined))
 // Only an unexpected failure may pass on a second try; a missing or forbidden page stays the same.
 const canRetry = computed(() => !forbidden.value && !notFound.value)
 // A signed-in user keeps the rail, header and sidebar around the error; sign-in and outage errors have no identity to build them from.
-const { me } = useMe()
 // This file replaces the app, so the shell's sidebar and top bar (which read counts through vue-query) need the session's query client here too.
 const queryOwner = useSessionQueryScope().current
 // A closed application names itself and the way forward; the view needs the identity and the failed route.
 const { can } = useCustomerCapabilities()
-const route = useRoute()
 const locked = computed(() => (planCode.value && me.value ? lockedApplicationView(me.value, route.path, planCode.value, can('subscription.manage')) : null))
 const lockedApplicationName = computed(() => (locked.value?.labelKey ? t(locked.value.labelKey) : null))
 const productName = computed(() => branding.value?.name ?? t('app.productName'))
@@ -70,6 +76,16 @@ function goBack() {
   <UApp :locale="locale === 'ar' ? ar : en">
     <DefineBody v-slot="{ heading }">
       <SubscriptionLockedApplication v-if="locked" :application="lockedApplicationName" :cause="locked.cause" :audience="locked.audience" :data-path="locked.dataPath" :heading="heading" />
+      <section v-else-if="sectionDisabled" class="mx-auto grid max-w-md justify-items-center gap-3 py-12 text-center" data-testid="section-disabled">
+        <UIcon name="i-lucide-toggle-left" class="size-8 text-muted" aria-hidden="true" />
+        <h1 v-if="heading" class="text-xl font-semibold text-highlighted">{{ t('errors.sectionDisabled.title') }}</h1>
+        <p class="text-sm text-default">{{ t('errors.sectionDisabled.body', { name: t(sectionDisabled.labelKey) }) }}</p>
+        <p class="text-sm text-muted">{{ t(sectionCanManage ? 'errors.sectionDisabled.manager' : 'errors.sectionDisabled.other') }}</p>
+        <div class="mt-2 flex flex-wrap justify-center gap-2">
+          <UButton v-if="sectionCanManage" size="lg" icon="i-lucide-settings" :label="t('errors.sectionDisabled.open')" @click="clearError({ redirect: sectionDisabled.settingsTo })" />
+          <UButton size="lg" icon="i-lucide-house" color="neutral" variant="outline" :label="t('errors.goHome')" @click="goHome" />
+        </div>
+      </section>
       <section v-else class="mx-auto grid max-w-md justify-items-center gap-3 py-12 text-center" data-testid="app-error">
         <UIcon :name="icon" class="size-8 text-muted" aria-hidden="true" />
         <h1 v-if="heading" class="text-xl font-semibold text-highlighted">{{ title }}</h1>

@@ -1,5 +1,5 @@
 import { FinanceZatcaCertificateBellKindSchema } from '@liwan/contracts'
-import type { AppContextLink, AppIcon, AppManifest } from '../types'
+import type { AppContextLink, AppIcon, AppManifest, AppSection } from '../types'
 import { financeBellHref, financeBellTitle } from './bell'
 import { financeNavActive, financeSectionOf, invoiceRecordPath, type FinanceSection } from './routes'
 import { costCenterPicker } from './recordPicker'
@@ -67,6 +67,16 @@ const SUB_LISTS: Partial<Record<FinanceSection, AppContextLink[]>> = {
   ],
 }
 
+// The optional sections a tenant switches in the finance settings (`finance_modules`). Budgets, assets and analytic accounting
+// have screens; the other switches (multi-currency, recurring, cheques, approvals) have none yet. Each key matches a module of the contract.
+const SETTINGS_TO = '/settings/apps/finance#modules'
+const MANAGE_SETTINGS = 'finance.setup.manage'
+const FINANCE_SECTIONS: AppSection[] = [
+  { key: 'finance.budgets', labelKey: 'finance.nav.budgets', settingsTo: SETTINGS_TO, capability: MANAGE_SETTINGS },
+  { key: 'finance.assets', labelKey: 'finance.nav.assets', settingsTo: SETTINGS_TO, capability: MANAGE_SETTINGS },
+  { key: 'finance.analytic', labelKey: 'finance.nav.analyticSettings', settingsTo: SETTINGS_TO, capability: MANAGE_SETTINGS },
+]
+
 const manifest: AppManifest = {
   id: 'finance',
   feature: 'finance.enabled',
@@ -91,16 +101,20 @@ const manifest: AppManifest = {
   ],
   // One page of cards; the audit card previews the log and its full list is a page of its own. The setup records (accounts, journals,
     // taxes, payment terms, asset profiles) are lists with their own filters in the URL, so each is a page of its own.
+  sections: FINANCE_SECTIONS,
   settings: {
     id: 'finance', labelKey: 'nav.finance', icon: 'i-lucide-landmark', to: '/settings/apps/finance',
     parts: [
       { id: 'setup', labelKey: 'finance.setup.title', icon: 'i-lucide-landmark', capability: 'finance.setup.read' },
+      // The sections the tenant switches on or off, and the sector presets that set several of them at once (the manager's card).
+      { id: 'modules', labelKey: 'finance.sections.title', icon: 'i-lucide-toggle-right', capability: 'finance.setup.read' },
+      { id: 'presets', labelKey: 'finance.sections.presets.title', icon: 'i-lucide-wand-sparkles', capability: 'finance.setup.manage' },
       { id: 'accounts', labelKey: 'finance.nav.accountsSettings', icon: 'i-lucide-list-tree', capability: 'finance.accounts.read', to: '/settings/apps/finance/accounts' },
       { id: 'journals', labelKey: 'finance.nav.journalsSettings', icon: 'i-lucide-notebook', capability: 'finance.journals.read', to: '/settings/apps/finance/journals' },
       { id: 'taxes', labelKey: 'finance.nav.taxesSettings', icon: 'i-lucide-percent', capability: 'finance.taxes.read', to: '/settings/apps/finance/taxes' },
       { id: 'payment-terms', labelKey: 'finance.nav.paymentTermsSettings', icon: 'i-lucide-calendar-clock', capability: 'finance.payment_terms.read', to: '/settings/apps/finance/payment-terms' },
       { id: 'asset-profiles', labelKey: 'finance.nav.assetProfilesSettings', icon: 'i-lucide-layers', capability: 'finance.assets.read', to: '/settings/apps/finance/asset-profiles' },
-      { id: 'analytic', labelKey: 'finance.nav.analyticSettings', icon: 'i-lucide-chart-pie', capability: 'finance.analytic.read' },
+      { id: 'analytic', labelKey: 'finance.nav.analyticSettings', icon: 'i-lucide-chart-pie', capability: 'finance.analytic.read', section: 'finance.analytic' },
       { id: 'closing', labelKey: 'finance.nav.closing', icon: 'i-lucide-calendar-check', capability: 'finance.closing.read' },
       { id: 'zatca', labelKey: 'finance.nav.zatca', icon: 'i-lucide-qr-code', capability: 'finance.zatca.read' },
       { id: 'audit', labelKey: 'finance.nav.audit', icon: 'i-lucide-history', capability: 'finance.audit.read', within: '/settings/apps/finance/audit' },
@@ -109,6 +123,7 @@ const manifest: AppManifest = {
     // in the sidebar.
     groups: [
       { id: 'setup', labelKey: 'finance.settingsGroups.setup', parts: ['setup'] },
+      { id: 'sections', labelKey: 'finance.settingsGroups.sections', parts: ['modules', 'presets'] },
       { id: 'accounting', labelKey: 'finance.settingsGroups.accounting', parts: ['analytic', 'closing'] },
       { id: 'zatca', labelKey: 'finance.settingsGroups.zatca', parts: ['zatca'] },
       { id: 'audit', labelKey: 'finance.settingsGroups.audit', parts: ['audit'] },
@@ -145,12 +160,12 @@ const manifest: AppManifest = {
     { pattern: /^\/finance\/bank\/statements\/new$/, capability: 'finance.bank.manage' },
     { pattern: /^\/finance\/bank\/statements\/[^/]+\/lines\/[^/]+$/, capability: 'finance.bank.manage' },
     { pattern: /^\/finance\/bank\/statements(?:\/|$)/, capability: 'finance.bank.read' },
-    { pattern: /^\/finance\/budgets\/new$/, capability: 'finance.budgets.manage' },
-    { pattern: /^\/finance\/budgets(?:\/|$)/, capability: 'finance.budgets.read' },
-    { pattern: /^\/finance\/assets\/new$/, capability: 'finance.assets.manage' },
-    { pattern: /^\/finance\/assets(?:\/|$)/, capability: 'finance.assets.read' },
-    { pattern: /^\/finance\/reports\/analytic$/, capability: 'finance.analytic.read' },
-    { pattern: /^\/finance\/reports\/budget-vs-actual$/, capability: 'finance.budgets.read' },
+    { pattern: /^\/finance\/budgets\/new$/, capability: 'finance.budgets.manage', section: 'finance.budgets' },
+    { pattern: /^\/finance\/budgets(?:\/|$)/, capability: 'finance.budgets.read', section: 'finance.budgets' },
+    { pattern: /^\/finance\/assets\/new$/, capability: 'finance.assets.manage', section: 'finance.assets' },
+    { pattern: /^\/finance\/assets(?:\/|$)/, capability: 'finance.assets.read', section: 'finance.assets' },
+    { pattern: /^\/finance\/reports\/analytic$/, capability: 'finance.analytic.read', section: 'finance.analytic' },
+    { pattern: /^\/finance\/reports\/budget-vs-actual$/, capability: 'finance.budgets.read', section: 'finance.budgets' },
     { pattern: /^\/finance\/reports\/zakat-base$/, capability: 'finance.zakat.read' },
     { pattern: /^\/finance\/reports\/(vat|vat-return|withholding)$/, capability: 'finance.reports.read' },
     { pattern: /^\/finance\/reports\/(profit-loss|balance-sheet|cash-flow|trial-balance|general-ledger|aged-partner-balance|partner-statement)$/, capability: 'finance.statements.read' },
@@ -159,8 +174,10 @@ const manifest: AppManifest = {
     { pattern: /^\/settings\/apps\/finance\/journals\/(new|[^/]+\/edit)$/, capability: 'finance.journals.manage' },
     { pattern: /^\/settings\/apps\/finance\/taxes\/(new|[^/]+\/edit)$/, capability: 'finance.taxes.manage' },
     { pattern: /^\/settings\/apps\/finance\/payment-terms\/(new|[^/]+\/edit)$/, capability: 'finance.payment_terms.manage' },
-    { pattern: /^\/settings\/apps\/finance\/asset-profiles\/(new|[^/]+\/edit)$/, capability: 'finance.assets.manage' },
-    { pattern: /^\/settings\/apps\/finance\/analytic-(?:plans|accounts)\/(new|[^/]+\/edit)$/, capability: 'finance.analytic.manage' },
+    { pattern: /^\/settings\/apps\/finance\/asset-profiles\/(new|[^/]+\/edit)$/, capability: 'finance.assets.manage', section: 'finance.assets' },
+    { pattern: /^\/settings\/apps\/finance\/asset-profiles(?:\/|$)/, capability: 'finance.assets.read', section: 'finance.assets' },
+    { pattern: /^\/settings\/apps\/finance\/analytic-(?:plans|accounts)\/(new|[^/]+\/edit)$/, capability: 'finance.analytic.manage', section: 'finance.analytic' },
+    { pattern: /^\/settings\/apps\/finance\/analytic-(?:plans|accounts)(?:\/|$)/, capability: 'finance.analytic.read', section: 'finance.analytic' },
   ],
   search: [partnersSearch, invoicesSearch],
   recordPickers: [costCenterPicker],

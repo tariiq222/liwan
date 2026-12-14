@@ -354,6 +354,13 @@
       "missing_dependency": "Add the required dependent permissions first.",
       "feature_not_included": "This feature is not included in your plan.",
       "tenant_suspended": "Your company’s subscription is suspended, so this session has ended. Contact your company administrator."
+    },
+    "sectionDisabled": {
+      "title": "Section switched off",
+      "body": "The «{name}» section is switched off in your company's finance settings.",
+      "manager": "You can turn it on in the finance settings.",
+      "other": "Ask your finance administrator to turn it on.",
+      "open": "Open section settings"
     }
   },
   "account": {

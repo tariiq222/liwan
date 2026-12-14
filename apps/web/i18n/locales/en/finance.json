@@ -292,7 +292,64 @@
       "accounting": "Analytics and closing",
       "zatca": "E-invoicing",
       "audit": "Audit log",
-      "label": "Finance settings sections"
+      "label": "Finance settings sections",
+      "sections": "Sections"
+    },
+    "sections": {
+      "title": "Sections",
+      "hint": "Turn on the optional sections your company needs. Turning a section off hides it from menus, search and create buttons; its data is kept.",
+      "readOnlyTitle": "View only",
+      "readOnly": "Changing the sections needs the finance setup management right in the main company.",
+      "on": "On",
+      "off": "Off",
+      "modules": {
+        "assets": {
+          "title": "Fixed assets",
+          "hint": "The asset register, asset profiles and depreciation."
+        },
+        "budgets": {
+          "title": "Budgets",
+          "hint": "Planning budgets and the budget versus actual report."
+        },
+        "analytic": {
+          "title": "Analytic accounting",
+          "hint": "Analytic plans, accounts and cost centers."
+        },
+        "multi_currency": {
+          "title": "Multiple currencies",
+          "hint": "Invoices and payments in a currency other than the company's."
+        },
+        "recurring": {
+          "title": "Recurring transactions",
+          "hint": "Invoices and entries that repeat on a schedule."
+        },
+        "cheques": {
+          "title": "Cheques",
+          "hint": "Tracking issued and received cheques."
+        },
+        "approvals": {
+          "title": "Approvals",
+          "hint": "Approving documents before they are posted."
+        }
+      },
+      "presets": {
+        "title": "Section presets by sector",
+        "hint": "A preset sets several sections at once. Choose one to see what would change; nothing is written until you confirm.",
+        "apply": "Apply preset",
+        "current": "Current",
+        "nothingToChange": "The sections already match this preset.",
+        "preview": "Sections that would change: {count}",
+        "confirmTitle": "Apply the «{name}» preset?",
+        "confirmBody": "Only the sections listed change. The data of switched-off sections is kept.",
+        "services": "Services",
+        "servicesHint": "Service and consulting companies.",
+        "trading": "Trading",
+        "tradingHint": "Buying and selling, with fixed assets.",
+        "contracting": "Contracting",
+        "contractingHint": "Projects with budgets and cost centers.",
+        "import_distribution": "Import and distribution",
+        "import_distributionHint": "Importing in several currencies, and distribution."
+      }
     }
   }
 }

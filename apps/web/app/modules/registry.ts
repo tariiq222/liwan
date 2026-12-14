@@ -7,6 +7,8 @@ export type TenantIdentity = {
   capabilities?: readonly string[]
   modules?: readonly string[]
   entitlements?: Record<string, boolean | number | null>
+  /** The tenant's own switches for optional sections (`<app>.<section>`), read client-side; a key not listed is open. */
+  sections?: Readonly<Record<string, boolean>>
   platform?: {
     readable_features: readonly string[]
     writable_features: readonly string[]
@@ -118,6 +120,14 @@ export function hasFeature(identity: TenantIdentity, key: string | null, write =
     return list.includes(key)
   }
   return identity?.entitlements?.[key] === true
+}
+
+/**
+ * Whether the tenant has switched an optional section on: a section its settings never listed (or that has not loaded
+ * yet) is open, because the server enforces the switch on every route and this only decides what the screen offers.
+ */
+export function sectionOpen(identity: TenantIdentity, key: string | null | undefined): boolean {
+  return !key || identity?.sections?.[key] !== false
 }
 
 /**

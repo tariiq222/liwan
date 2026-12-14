@@ -77,6 +77,13 @@ const byId = (rows, route, base) => {
   return rows.find(row => /^\d+$/.test(raw) && row.id === Number(raw))
 }
 
+// Every optional section on, so the finance screens a spec opens stay reachable; a manager in the preview user's place may change them.
+const financeSettings = {
+  modules: { assets: true, budgets: true, analytic: true, multi_currency: true, recurring: true, cheques: true, approvals: true },
+  can_manage: false,
+  revision: 1,
+}
+
 export function financePreviewData(path, url) {
   const route = String(path || '/').replace(/\/+$/, '') || '/'
   const q = url.searchParams.get('q') ?? ''
@@ -91,6 +98,8 @@ export function financePreviewData(path, url) {
   if (route === '/api/v1/finance/countries') return page(countries.filter(row => matches(`${row.name} ${row.code}`, q)), url)
   if (/^\/api\/v1\/finance\/countries\/\d+\/states$/.test(route)) return page(states, url)
   if (route === '/api/v1/finance/setup') return setup
+  if (route === '/api/v1/finance/settings') return financeSettings
+  if (route === '/api/v1/finance/settings/presets') return { items: [], total: 0 }
   if (route === '/api/v1/finance/branch-strictness') return { scope: 'finance', enabled: false }
   if (route === '/api/v1/finance/invoices') {
     const state = url.searchParams.get('state')

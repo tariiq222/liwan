@@ -57,7 +57,12 @@ export function useMe(options: { immediate?: boolean } = {}) {
     },
   })
   const { data, refresh, error } = request
-  const me = computed(() => (error.value ? null : data.value ?? null))
+  const sections = useTenantSections()
+  // The identity carries the tenant's own section switches on top of what `/me` says, so every access check reads one object.
+  const me = computed(() => {
+    if (error.value || !data.value) return null
+    return Object.keys(sections.value).length ? { ...data.value, sections: sections.value } : data.value
+  })
   // Ownership is cache/view provenance only, never a source of authorization.
   // Nuxt settles data/error before status, so pending and unverified failures
   // must not look like a confirmed anonymous session to lifecycle consumers.

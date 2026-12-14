@@ -67,6 +67,22 @@ export interface AppSettingsPart {
   navTo?: string
   /** The part belongs to the root company: a branch session does not see it listed (a direct link still opens its page, which says why). */
   rootOnly?: boolean
+  /** The tenant's switch (`AppSection.key`) the part needs on top of its capability: a card with no page of its own, which no route rule can gate. */
+  section?: string
+}
+/**
+ * An optional section the tenant switches on or off in the application's own settings. Entries gate on it by naming `key`
+ * in a route rule (`section`) or a settings part; a switched-off section leaves every nav, palette and create entry, and a
+ * direct link opens the «section disabled» state, which sends a holder of `capability` to `settingsTo`.
+ */
+export interface AppSection {
+  /** `<manifest id>.<name>`, the key of `TenantIdentity.sections`. */
+  key: string
+  labelKey: string
+  /** Where the switch lives. */
+  settingsTo: string
+  /** Who may change it. */
+  capability: string
 }
 /**
  * One tab of a long settings page: its label and the parts it shows. A page with groups shows one tab per group; a
@@ -396,9 +412,13 @@ export interface AppManifest {
   defaultRail?: string
   /** The configuration page this application adds to Settings > Applications. */
   settings?: AppSettingsPage
+  /** The optional sections the tenant switches in that page; `routeCapabilities` and settings parts refer to them by key. */
+  sections?: AppSection[]
   contextLinks?: (path: string | undefined) => AppContextLink[]  // keyed by rail id via link module in nav
   routeCapabilities?: Array<{
     pattern: RegExp; capability: string; feature?: string; capabilityFeature?: string
+    /** The tenant's switch (`AppSection.key`) the route needs on top of its capability. */
+    section?: string
     /**
      * Further keys the route accepts. Read as the server reads them (`liwan_api` `requires_capability`): with the
      * default `match: 'all'` the capability and one of these are both required (CRM's create route needs read *and*
