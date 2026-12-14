@@ -12,13 +12,12 @@ import {
   invoiceDraftDirty,
   offersAssetProfile,
   offersProduct,
-  lineSubtotal,
   newLine,
   validateInvoiceDraft,
   type InvoiceFormDraft,
 } from './invoiceLines'
 import { formatAmount } from './formatAmount'
-import InvoiceLineProduct from './InvoiceLineProduct.vue'
+import { lineAmount } from '@/components/shared/form/lineEditor'
 import PartnerPicker from './PartnerPicker.vue'
 import { financeErrorMessage } from '../financeErrors'
 import { financeErrorKey } from './invoiceErrors'
@@ -69,9 +68,6 @@ const profileItems = computed(() => [
   { value: NO_PROFILE, label: t('financeDocuments.form.noAssetProfile') },
   ...(profiles.data.value?.items ?? []).map(profile => ({ value: String(profile.id), label: profile.name })),
 ])
-function pickProfile(line: InvoiceFormDraft['lines'][number], value: unknown) {
-  line.assetProfileId = value === NO_PROFILE ? null : Number(value)
-}
 
 // A customer invoice or credit note line may name a product of the products service; a vendor bill line may not.
 const showProduct = computed(() => offersProduct(props.moveType))
@@ -86,7 +82,7 @@ const summaryRef = ref<{ focus: () => void } | null>(null)
 const dirty = computed(() => !saved.value && invoiceDraftDirty(draft, baseline))
 const errors = computed(() => validateInvoiceDraft(draft))
 const shown = computed(() => attempted.value ? errors.value : null)
-const subtotal = computed(() => draft.lines.reduce((sum, line) => sum + lineSubtotal(line), 0))
+const subtotal = computed(() => draft.lines.reduce((sum, line) => sum + lineAmount(line), 0))
 const taxEstimate = computed(() => taxes.data.value ? estimateInvoiceTotals(draft.lines, taxes.data.value.items, taxUse.value) : null)
 
 const summaryErrors = computed<ErrorSummaryItem[]>(() => {
@@ -103,8 +99,21 @@ const summaryErrors = computed<ErrorSummaryItem[]>(() => {
   return list
 })
 
-function addLine() { draft.lines.push(newLine()) }
-function removeLine(index: number) { if (draft.lines.length > 1) draft.lines.splice(index, 1) }
+// The messages the line editor shows at each field once a save was attempted.
+const lineMessages = computed(() => (shown.value?.lines ?? []).map(lineErr => ({
+  ...(lineErr.name ? { name: t('financeDocuments.form.lineNameRequired') } : {}),
+  ...(lineErr.quantity ? { quantity: t('financeDocuments.form.quantityInvalid') } : {}),
+  ...(lineErr.priceUnit ? { priceUnit: t('financeDocuments.form.priceInvalid') } : {}),
+  ...(lineErr.discount ? { discount: t('financeDocuments.form.discountInvalid') } : {}),
+})))
+const lineTotals = computed(() => [
+  { id: 'subtotal', label: t('financeDocuments.form.subtotal'), amount: taxEstimate.value ? taxEstimate.value.untaxed : subtotal.value },
+  ...(taxEstimate.value ? [
+    { id: 'tax', label: taxEstimate.value.rate !== null ? t('financeDocuments.form.estimatedTax', { rate: taxEstimate.value.rate }) : t('financeDocuments.form.estimatedTaxPlain'), amount: taxEstimate.value.tax },
+    { id: 'total', label: t('financeDocuments.form.estimatedTotal'), amount: taxEstimate.value.total, strong: true },
+  ] : []),
+])
+const lineActions = computed(() => [{ kind: 'line', label: t('financeDocuments.form.addLine') }])
 
 async function submit() {
   if (!hydrated.value || pending.value) return
@@ -167,57 +176,31 @@ async function submit() {
       </SharedFormSection>
 
       <SharedFormSection panel :title="t('financeDocuments.form.lines')" :description="t('financeDocuments.form.linesHint')">
-        <ol class="grid gap-4" data-testid="finance-invoice-lines">
-          <li v-for="(line, index) in draft.lines" :key="line.key" :data-testid="`finance-invoice-line-${index}`">
-            <SharedSubCard>
-              <div class="grid gap-3 md:grid-cols-[minmax(0,1fr)_6rem_8rem_6rem] md:items-start">
-                <UFormField v-if="showProduct" class="md:col-span-4" :label="t('financeDocuments.form.product')" :name="`finance-line-product-${index}`" :description="t('financeDocuments.form.productHint')">
-                  <InvoiceLineProduct v-model:product-id="line.productId" :product-name="line.productName" :disabled="!hydrated || pending" @resolve="product => applyLineProduct(line, product, draft.currency)" />
-                </UFormField>
-                <UFormField :data-field="`finance-line-name-${index}`" :label="t('financeDocuments.form.lineName')" :name="`finance-line-name-${index}`" required :error="shown?.lines[index]?.name ? t('financeDocuments.form.lineNameRequired') : undefined" class="md:col-span-1">
-                  <UInput v-model="line.name" class="w-full" maxlength="255" :disabled="!hydrated || pending" :aria-label="t('financeDocuments.form.lineAria', { number: index + 1, field: t('financeDocuments.form.lineName') })" />
-                </UFormField>
-                <UFormField :data-field="`finance-line-quantity-${index}`" :label="t('financeDocuments.form.quantity')" :name="`finance-line-quantity-${index}`" :error="shown?.lines[index]?.quantity ? t('financeDocuments.form.quantityInvalid') : undefined">
-                  <UInput v-model="line.quantity" dir="ltr" inputmode="decimal" class="w-full tabular-nums" :disabled="!hydrated || pending" :aria-label="t('financeDocuments.form.lineAria', { number: index + 1, field: t('financeDocuments.form.quantity') })" />
-                </UFormField>
-                <UFormField :data-field="`finance-line-price-${index}`" :label="t('financeDocuments.form.unitPrice')" :name="`finance-line-price-${index}`" :error="shown?.lines[index]?.priceUnit ? t('financeDocuments.form.priceInvalid') : undefined">
-                  <UInput v-model="line.priceUnit" dir="ltr" inputmode="decimal" class="w-full tabular-nums" :placeholder="line.productId ? t('financeDocuments.form.priceFromProduct') : undefined" :disabled="!hydrated || pending" :aria-label="t('financeDocuments.form.lineAria', { number: index + 1, field: t('financeDocuments.form.unitPrice') })" />
-                </UFormField>
-                <UFormField :data-field="`finance-line-discount-${index}`" :label="t('financeDocuments.form.discount')" :name="`finance-line-discount-${index}`" :error="shown?.lines[index]?.discount ? t('financeDocuments.form.discountInvalid') : undefined">
-                  <UInput v-model="line.discount" dir="ltr" inputmode="decimal" class="w-full tabular-nums" :disabled="!hydrated || pending" :aria-label="t('financeDocuments.form.lineAria', { number: index + 1, field: t('financeDocuments.form.discount') })" />
-                </UFormField>
-                <UFormField v-if="showAssetProfile" class="md:col-span-4" :label="t('financeDocuments.form.assetProfile')" :name="`finance-line-asset-profile-${index}`" :description="t('financeDocuments.form.assetProfileHint')">
-                  <USelect :model-value="line.assetProfileId ? String(line.assetProfileId) : NO_PROFILE" :items="profileItems" class="w-full" :loading="profiles.isLoading.value" :disabled="!hydrated || pending" :aria-label="t('financeDocuments.form.lineAria', { number: index + 1, field: t('financeDocuments.form.assetProfile') })" :data-testid="`finance-line-asset-profile-${index}`" @update:model-value="value => pickProfile(line, value)" />
-                </UFormField>
-                <div class="flex flex-wrap items-center justify-between gap-3 md:col-span-4">
-                  <USwitch v-model="line.noTax" :label="t('financeDocuments.form.noTax')" :disabled="!hydrated || pending" />
-                  <div class="flex items-center gap-3">
-                    <span class="text-sm text-muted">{{ t('financeDocuments.form.lineSubtotal') }} <span class="font-semibold text-highlighted tabular-nums"><bdi dir="ltr">{{ formatAmount(lineSubtotal(line)) }}</bdi></span></span>
-                    <UButton type="button" color="error" variant="ghost" icon="i-lucide-trash-2" :disabled="!hydrated || pending || draft.lines.length === 1" :aria-label="t('financeDocuments.form.removeLine', { number: index + 1 })" @click="removeLine(index)" />
-                  </div>
-                </div>
-              </div>
-            </SharedSubCard>
-          </li>
-        </ol>
-        <div class="mt-4 flex flex-wrap items-start justify-between gap-4">
-          <UButton type="button" color="neutral" variant="outline" icon="i-lucide-plus" :disabled="!hydrated || pending" :label="t('financeDocuments.form.addLine')" data-testid="finance-invoice-add-line" @click="addLine" />
-          <dl class="ms-auto grid min-w-64 gap-1 text-sm tabular-nums" data-testid="finance-invoice-totals">
-            <div class="flex items-center justify-between gap-6">
-              <dt class="text-muted">{{ t('financeDocuments.form.subtotal') }}</dt>
-              <dd class="font-medium text-highlighted"><bdi dir="ltr">{{ formatAmount(taxEstimate ? taxEstimate.untaxed : subtotal) }}</bdi></dd>
-            </div>
-            <div v-if="taxEstimate" class="flex items-center justify-between gap-6">
-              <dt class="text-muted">{{ taxEstimate.rate !== null ? t('financeDocuments.form.estimatedTax', { rate: taxEstimate.rate }) : t('financeDocuments.form.estimatedTaxPlain') }}</dt>
-              <dd class="font-medium text-highlighted"><bdi dir="ltr">{{ formatAmount(taxEstimate.tax) }}</bdi></dd>
-            </div>
-            <div v-if="taxEstimate" class="flex items-center justify-between gap-6 border-t border-default pt-1 font-semibold text-highlighted">
-              <dt>{{ t('financeDocuments.form.estimatedTotal') }}</dt>
-              <dd><bdi dir="ltr">{{ formatAmount(taxEstimate.total) }}</bdi></dd>
-            </div>
-            <p class="text-xs text-muted">{{ t('financeDocuments.form.taxAtSave') }}</p>
-          </dl>
-        </div>
+        <SharedLinesEditor
+          v-model="draft.lines"
+          id-prefix="finance-line"
+          :product-mode="showProduct ? 'optional' : 'none'"
+          :product-hint="t('financeDocuments.form.productHint')"
+          :price-placeholder="t('financeDocuments.form.priceFromProduct')"
+          :errors="lineMessages"
+          :add-actions="lineActions"
+          :create-line="newLine"
+          :min-lines="1"
+          :format="formatAmount"
+          :totals="lineTotals"
+          :totals-note="t('financeDocuments.form.taxAtSave')"
+          :disabled="!hydrated || pending"
+          @pick="(index, product) => applyLineProduct(draft.lines[index]!, product, draft.currency)"
+        >
+          <template #tax="{ line, disabled, patch: patchLine }">
+            <USwitch :model-value="line.noTax" :label="t('financeDocuments.form.noTax')" :disabled="disabled" @update:model-value="value => patchLine({ noTax: value })" />
+          </template>
+          <template v-if="showAssetProfile" #extra="{ line, index, disabled, patch: patchLine }">
+            <UFormField :label="t('financeDocuments.form.assetProfile')" :name="`finance-line-asset-profile-${index}`" :description="t('financeDocuments.form.assetProfileHint')">
+              <USelect :model-value="line.assetProfileId ? String(line.assetProfileId) : NO_PROFILE" :items="profileItems" class="w-full" :loading="profiles.isLoading.value" :disabled="disabled" :aria-label="t('sharedLines.aria', { number: index + 1, field: t('financeDocuments.form.assetProfile') })" :data-testid="`finance-line-asset-profile-${index}`" @update:model-value="value => patchLine({ assetProfileId: value === NO_PROFILE ? null : Number(value) })" />
+            </UFormField>
+          </template>
+        </SharedLinesEditor>
       </SharedFormSection>
 
       <SharedFormActions>

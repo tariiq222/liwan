@@ -1,5 +1,6 @@
-import type { ProductPick, SalesLineKind, SalesOrder, SalesOrderCreate, SalesOrderLineInput, SalesOrderPatch, SalesPaymentToConfirm } from '@liwan/contracts'
+import type { SalesLineKind, SalesOrder, SalesOrderCreate, SalesOrderLineInput, SalesOrderPatch, SalesPaymentToConfirm } from '@liwan/contracts'
 import { SALES_LIMITS, SALES_PREPAYMENT_PERCENT } from '@liwan/contracts'
+import { parseDecimal, type LineEditorProduct } from '../../components/shared/form/lineEditor'
 
 /**
  * One line of the editor. Numbers stay strings until they are validated. `unitPrice` is only a preview: the saved price
@@ -76,27 +77,15 @@ export function salesDraftFromOrder(order: SalesOrder): SalesOrderDraft {
 }
 
 /** The line after the user picked a product (or dropped it): the pick price stands in until the server prices it. */
-export function withPickedProduct(line: SalesLineDraft, product: ProductPick | null): SalesLineDraft {
+export function withPickedProduct(line: SalesLineDraft, product: LineEditorProduct | null): SalesLineDraft {
   return { ...line, productId: product?.id ?? null, productName: product?.name ?? '', unitPrice: product?.unit_price ?? null, currency: product?.currency.name ?? null, unit: null }
 }
-
-/** The lines with one moved by `delta` places; a move past either end changes nothing. */
-export function moveSalesLine(lines: SalesLineDraft[], index: number, delta: number): SalesLineDraft[] {
-  const target = index + delta
-  if (index < 0 || index >= lines.length || target < 0 || target >= lines.length) return lines
-  const moved = [...lines]
-  const [line] = moved.splice(index, 1)
-  moved.splice(target, 0, line!)
-  return moved
-}
-
-const decimal = (value: string) => value.trim() === '' ? Number.NaN : Number(value)
 
 /** What is wrong with one line: a product line needs a product, a quantity and a discount in range; a section or note its text. */
 export function salesLineProblems(line: SalesLineDraft): Partial<Record<SalesLineProblem, true>> {
   if (line.kind !== 'product') return line.name.trim() ? {} : { name: true }
-  const quantity = decimal(line.quantity)
-  const discount = decimal(line.discount)
+  const quantity = parseDecimal(line.quantity)
+  const discount = parseDecimal(line.discount)
   return {
     ...(line.productId ? {} : { product: true as const }),
     ...(Number.isFinite(quantity) && quantity > 0 && quantity <= SALES_LIMITS.quantity ? {} : { quantity: true as const }),
@@ -130,7 +119,7 @@ function paymentBody(draft: SalesOrderDraft, offered: boolean): Pick<SalesOrderC
 export function salesLinePayload(line: SalesLineDraft): SalesOrderLineInput {
   const id = line.id ? { id: line.id } : {}
   if (line.kind !== 'product') return { ...id, kind: line.kind, name: line.name.trim() }
-  return { ...id, kind: 'product', product_id: line.productId!, quantity: decimal(line.quantity), discount_percent: decimal(line.discount) }
+  return { ...id, kind: 'product', product_id: line.productId!, quantity: parseDecimal(line.quantity), discount_percent: parseDecimal(line.discount) }
 }
 
 /**
@@ -164,8 +153,8 @@ export function salesPatchBody(order: SalesOrder, draft: SalesOrderDraft, canAss
 /** The amount of a product line at the product's price, as the user types; zero until the price and the numbers are known. The tax is the server's, on save. */
 export function salesLineAmount(line: Pick<SalesLineDraft, 'kind' | 'unitPrice' | 'quantity' | 'discount'>): number {
   if (line.kind !== 'product' || line.unitPrice === null) return 0
-  const quantity = decimal(line.quantity)
-  const discount = decimal(line.discount)
+  const quantity = parseDecimal(line.quantity)
+  const discount = parseDecimal(line.discount)
   if (!Number.isFinite(quantity) || !Number.isFinite(discount)) return 0
   return Math.round(quantity * line.unitPrice * (1 - discount / 100) * 100) / 100
 }

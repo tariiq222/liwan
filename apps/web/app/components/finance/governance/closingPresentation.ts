@@ -25,16 +25,24 @@ export function blockerKey(code: string): string {
   return `financeGovernance.closing.blockers.${code}`
 }
 
-/** The Arabic sentence of a blocker; the draft count the server reports in `details` fills the drafts sentence. */
+/** The counts a blocker reports in `details`: the draft entries and the unposted depreciation lines; 0 when absent. */
+function blockerParams(details: Record<string, unknown> | undefined): { drafts: number, count: number } {
+  const read = (key: string): number => {
+    const value = details?.[key]
+    return typeof value === 'number' ? value : 0
+  }
+  return { drafts: read('drafts'), count: read('count') }
+}
+
+/** The Arabic sentence of a blocker; the counts the server reports in `details` fill the drafts and depreciation sentences. */
 export function blockerText(blocker: FinanceClosingBlocker, t: (key: string, params?: Record<string, unknown>) => string): string {
-  const drafts = typeof blocker.details.drafts === 'number' ? blocker.details.drafts : 0
-  return t(blockerKey(blocker.code), { drafts })
+  return t(blockerKey(blocker.code), blockerParams(blocker.details))
 }
 
 /** The message to show for a failed close: the user's language for a known code, else the server's own text. */
 export function closingErrorMessage(cause: unknown, t: (key: string, params?: Record<string, unknown>) => string): string {
   return financeErrorMessage(cause, closingErrorKey, t, error => BLOCKER_CODES.includes(error.code)
-    ? { drafts: typeof error.details?.drafts === 'number' ? error.details.drafts : 0 }
+    ? blockerParams(error.details)
     : undefined)
 }
 

@@ -1,5 +1,6 @@
 import type { FinanceInvoiceCreate, FinanceInvoiceDetail, FinanceInvoiceLine, FinanceInvoiceLineInput, FinanceInvoicePatch } from '@liwan/contracts'
 import type { FinanceMoveType } from './invoiceKinds'
+import { lineAmount, parseDecimal } from '../../shared/form/lineEditor'
 
 /** Only a vendor bill line can capitalise into an asset, and only for a caller who manages fixed assets. */
 export function offersAssetProfile(moveType: FinanceMoveType, canManageAssets: boolean): boolean {
@@ -81,12 +82,10 @@ export function invoiceDraftFromRecord(invoice: FinanceInvoiceDetail): InvoiceFo
   }
 }
 
-const decimal = (value: string) => value.trim() === '' ? Number.NaN : Number(value)
-
 function lineProblems(line: InvoiceLineDraft): Partial<Record<InvoiceLineField, true>> {
-  const quantity = decimal(line.quantity)
-  const price = decimal(line.priceUnit)
-  const discount = decimal(line.discount)
+  const quantity = parseDecimal(line.quantity)
+  const price = parseDecimal(line.priceUnit)
+  const discount = parseDecimal(line.discount)
   return {
     ...(line.name.trim() ? {} : { name: true as const }),
     ...(Number.isFinite(quantity) && quantity >= 0 ? {} : { quantity: true as const }),
@@ -135,9 +134,9 @@ export function buildLinePayload(line: InvoiceLineDraft): FinanceInvoiceLineInpu
   const taxIds = line.noTax ? [] : line.taxIds
   return {
     name: line.name.trim(),
-    quantity: decimal(line.quantity),
-    ...(line.productId && line.priceUnit.trim() === '' ? {} : { price_unit: decimal(line.priceUnit) }),
-    discount: decimal(line.discount),
+    quantity: parseDecimal(line.quantity),
+    ...(line.productId && line.priceUnit.trim() === '' ? {} : { price_unit: parseDecimal(line.priceUnit) }),
+    discount: parseDecimal(line.discount),
     ...(line.productId ? { product_id: line.productId } : {}),
     ...(taxIds ? { tax_ids: taxIds } : {}),
     ...(line.accountId ? { account_id: line.accountId } : {}),
@@ -164,15 +163,6 @@ export function buildInvoiceCreate(moveType: FinanceMoveType, draft: InvoiceForm
 /** A patch always carries the whole editor: the lines in it replace the draft's lines. */
 export function buildInvoicePatch(draft: InvoiceFormDraft): FinanceInvoicePatch {
   return headerPayload(draft)
-}
-
-/** The line's amount before tax, as the user sees it while typing. */
-export function lineSubtotal(line: Pick<InvoiceLineDraft, 'quantity' | 'priceUnit' | 'discount'>): number {
-  const quantity = decimal(line.quantity)
-  const price = decimal(line.priceUnit)
-  const discount = decimal(line.discount)
-  if (![quantity, price, discount].every(Number.isFinite)) return 0
-  return quantity * price * (1 - discount / 100)
 }
 
 export interface InvoiceTaxEstimateInput {
@@ -211,7 +201,7 @@ export function estimateInvoiceTotals(
   const appliedRates = new Set<number>()
 
   for (const line of lines) {
-    const raw = lineSubtotal(line)
+    const raw = lineAmount(line)
     if (line.noTax) {
       untaxed += raw
       total += raw

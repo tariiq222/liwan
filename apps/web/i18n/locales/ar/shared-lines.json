@@ -1,0 +1,20 @@
+{
+  "sharedLines": {
+    "empty": "لا توجد بنود.",
+    "product": "المنتج",
+    "productSearch": "ابحث عن منتج للبند",
+    "changeProduct": "تغيير المنتج",
+    "removeProduct": "إزالة المنتج",
+    "description": "الوصف",
+    "quantity": "الكمية",
+    "unitPrice": "سعر الوحدة",
+    "discount": "الخصم %",
+    "amount": "مبلغ البند",
+    "moveUp": "نقل البند للأعلى",
+    "moveDown": "نقل البند للأسفل",
+    "remove": "حذف البند {number}",
+    "aria": "البند {number}: {field}",
+    "productNone": "بدون منتج",
+    "pickProduct": "اختيار منتج"
+  }
+}

@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import re
+from collections import defaultdict
 
 from odoo import Command, http
 from odoo.exceptions import MissingError, UserError
@@ -9,7 +10,7 @@ from odoo.http import request
 from .common import filter_domain, list_page, require_capability
 from .finance_partners import company_partners_domain
 from .idempotency import idempotent
-from .write_support import attempt, company_records, require_open_period
+from .write_support import company_records
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
@@ -18,6 +19,7 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
+from odoo.addons.liwan_finance.models.posting_gate import attempt, require_open_period
 from odoo.addons.liwan_finance.serializers.bank import (
     dump_bank_line,
     dump_bank_statement_detail,
@@ -37,6 +39,8 @@ STATEMENT_JOURNAL_TYPES = ('bank', 'cash')
 # The proposals are ranked in Python (exact amount first), so at most this many open items are examined.
 MAX_PROPOSAL_CANDIDATES = 1000
 AUTO_MATCH_PAGE_SIZE = 256
+# Statement lines whose candidates one search looks up together.
+AUTO_MATCH_CHUNK = 200
 ENTRY_TOKEN = re.compile(r'\w+(?:[./-]+\w+)*')
 
 
@@ -58,6 +62,11 @@ def _find_statement_line(line_id):
     return line
 
 
+def _open_items_base_domain(company):
+    """Posted items of the reconcilable accounts of ``company``."""
+    return [('company_id', '=', company.id), ('parent_state', '=', 'posted'), ('account_id.reconcile', '=', True)]
+
+
 def _open_items_domain(line):
     """Posted, unreconciled items of a reconcilable account, on the side of the line's money direction.
 
@@ -65,8 +74,7 @@ def _open_items_domain(line):
     the statement lines' own journal items); money in clears debit balances, money out credit balances.
     """
     return [
-        ('company_id', '=', line.company_id.id), ('parent_state', '=', 'posted'),
-        ('account_id.reconcile', '=', True), ('statement_line_id', '!=', line.id),
+        *_open_items_base_domain(line.company_id), ('statement_line_id', '!=', line.id),
         ('amount_residual', '>' if line.amount > 0 else '<', 0),
     ]
 
@@ -126,51 +134,75 @@ def _reconcile_line(line, items, account=None, label=None):
     line.reconcile_bank_line()
 
 
-def _certain_matches(line, *, item_id=None):
-    """Find all exact matches, or recheck one previously proven item after locking it."""
-    items = line.env['account.move.line']
+def _match_terms(line):
+    """``(amount, partners, lower-case entry tokens)`` that tie open items to ``line``; None for a foreign-currency line."""
     currency = line.company_id.currency_id
     if line.currency_id != currency or line.foreign_currency_id:
-        return items.browse()
-
-    amount = currency.round(line.amount)
-    rounding = currency.rounding
+        return None
     partners = set((line.partner_id | line.partner_id.commercial_partner_id).ids)
-    entry_tokens = set(ENTRY_TOKEN.findall(line.payment_ref or ''))
-    identity = Domain('partner_id', 'in', partners) | Domain.OR(
-        Domain('move_name', '=ilike', token.replace('_', r'\_')) for token in entry_tokens
-    )
-    tokens = {token.lower() for token in entry_tokens}
-    # Give the ORM a conservative signed range and reference filter. The exact checks below
-    # reject adjacent currency units and unaccented SQL matches that are not the same token.
-    domain = Domain([
-        *_open_items_domain(line), ('reconciled', '=', False),
-        ('amount_residual', '>=', amount - rounding), ('amount_residual', '<=', amount + rounding),
-    ]) & identity
-    if item_id is not None:
-        domain &= Domain('id', '=', item_id)
+    return currency.round(line.amount), partners, {token.lower() for token in ENTRY_TOKEN.findall(line.payment_ref or '')}
 
-    matches = []
-    last_id = 0
-    while True:
-        page = items.search_fetch(
-            domain & Domain('id', '>', last_id), ['amount_residual', 'partner_id', 'move_name'],
-            order='id', limit=AUTO_MATCH_PAGE_SIZE,
-        )
-        matches.extend(
-            item.id for item in page
-            if currency.compare_amounts(item.amount_residual, amount) == 0
-            and (item.partner_id.id in partners or (item.move_name or '').lower() in tokens)
-        )
-        if len(page) < AUTO_MATCH_PAGE_SIZE:
-            break
-        last_id = page[-1].id
 
-    candidates = items.browse(matches)
-    # Foreign items still count toward ambiguity, but cannot be auto-reconciled on their own.
-    if len(candidates) == 1 and candidates.currency_id != currency:
-        return items.browse()
-    return candidates
+def _certain_matches(lines, *, item_id=None):
+    """``{line: candidate items}`` for statement lines of one company: the exact matches of each, or one previously
+    proven item rechecked after locking it.
+
+    The lines are matched ``AUTO_MATCH_CHUNK`` at a time with one search over the open items whose residual equals
+    one of the amounts (a stored residual is rounded to the currency), so a statement costs a handful of
+    searches however many lines it has; the partner, the entry token and the sign are checked per line.
+    """
+    items = lines.env['account.move.line']
+    found = {line: items for line in lines}
+    terms = {line: line_terms for line in lines if (line_terms := _match_terms(line))}
+    if not terms:
+        return found
+    company = lines[:1].company_id
+    currency = company.currency_id
+    for start in range(0, len(terms), AUTO_MATCH_CHUNK):
+        chunk = list(terms)[start:start + AUTO_MATCH_CHUNK]
+        by_amount = defaultdict(list)
+        for line in chunk:
+            by_amount[terms[line][0]].append(line)
+        partners = set().union(*(terms[line][1] for line in chunk))
+        entry_tokens = set().union(*(terms[line][2] for line in chunk))
+        identity = Domain('partner_id', 'in', partners) | Domain.OR(
+            Domain('move_name', '=ilike', token.replace('_', r'\_')) for token in entry_tokens
+        )
+        # Give the ORM a conservative amount and reference filter. The exact checks below reject unaccented SQL
+        # matches that are not the same token and items that belong to the line itself.
+        domain = Domain([
+            *_open_items_base_domain(company), ('reconciled', '=', False), ('amount_residual', 'in', list(by_amount)),
+        ]) & identity
+        if item_id is not None:
+            domain &= Domain('id', '=', item_id)
+
+        matches = defaultdict(list)
+        last_id = 0
+        while True:
+            page = items.search_fetch(
+                domain & Domain('id', '>', last_id),
+                ['amount_residual', 'partner_id', 'move_name', 'statement_line_id', 'currency_id', 'move_id'],
+                order='id', limit=AUTO_MATCH_PAGE_SIZE,
+            )
+            for item in page:
+                residual = item.amount_residual
+                for line in by_amount.get(currency.round(residual), ()):
+                    _amount, line_partners, line_tokens = terms[line]
+                    if (
+                        (residual > 0 if line.amount > 0 else residual < 0)
+                        and item.statement_line_id != line
+                        and (item.partner_id.id in line_partners or (item.move_name or '').lower() in line_tokens)
+                    ):
+                        matches[line].append(item.id)
+            if len(page) < AUTO_MATCH_PAGE_SIZE:
+                break
+            last_id = page[-1].id
+
+        for line in chunk:
+            candidates = items.browse(matches[line])
+            # Foreign items still count toward ambiguity, but cannot be auto-reconciled on their own.
+            found[line] = items.browse() if len(candidates) == 1 and candidates.currency_id != currency else candidates
+    return found
 
 
 class FinanceBankController(http.Controller):
@@ -324,10 +356,14 @@ class FinanceBankController(http.Controller):
             raise ApiError(422, 'invalid', 'apply must be a boolean', field='apply')
         statement = _find_statement(statement_id)
         matched, review = [], []
-        for line in statement.line_ids.filtered(lambda item: not item.is_reconciled):
-            if line.company_id != statement.company_id:
-                continue
-            candidates = _certain_matches(line)
+        open_lines = statement.line_ids.filtered(lambda item: not item.is_reconciled and item.company_id == statement.company_id)
+        found = _certain_matches(open_lines)
+        # the entry of every candidate is read once here, not once per matched line
+        request.env['account.move.line'].concat(*found.values()).move_id.fetch(['name'])
+        settled = request.env['account.move.line']
+        for line in open_lines:
+            # an item this run reconciled for an earlier line is no longer a candidate
+            candidates = found[line] - settled
             if apply and len(candidates) == 1:
                 try:
                     with request.env.cr.savepoint():
@@ -341,9 +377,10 @@ class FinanceBankController(http.Controller):
                             raise MissingError(request.env._('The statement line is no longer available.'))
                         candidates.lock_for_update()
                         candidates.invalidate_recordset()
-                        candidates = _certain_matches(line, item_id=candidates.id)
+                        candidates = _certain_matches(line, item_id=candidates.id)[line]
                         if candidates:
                             _reconcile_line(line, candidates)
+                            settled |= candidates
                 except (ApiError, UserError) as error:
                     review.append({'line_id': line.id, 'reason': 'failed', 'candidates': candidates.ids, 'message': str(error)})
                     continue

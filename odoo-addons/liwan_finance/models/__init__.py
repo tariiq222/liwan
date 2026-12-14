@@ -1,9 +1,11 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from . import (
     access_service,
+    account_asset,
     account_journal,
     account_move,
     account_move_line,
+    account_payment,
     action_service,
     ai_agent,
     ai_readiness,
@@ -22,6 +24,8 @@ from . import (
     line_payload,
     mis_report,
     notification_types,
+    payment_transaction,
+    posting_gate,
     privacy_hooks,
     products_service,
     res_company,

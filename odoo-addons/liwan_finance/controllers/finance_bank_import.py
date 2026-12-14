@@ -8,7 +8,7 @@ from odoo.http import request
 from .common import require_capability
 from .finance_bank import STATEMENT_JOURNAL_TYPES, _creation_outcome, _statement_values
 from .idempotency import idempotent
-from .write_support import attempt, company_records
+from .write_support import company_records
 from odoo.addons.base.models.res_bank import sanitize_account_number
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
@@ -16,6 +16,7 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
+from odoo.addons.liwan_finance.models.posting_gate import attempt
 from odoo.addons.liwan_finance.serializers.bank import dump_bank_statement_detail
 from odoo.addons.liwan_finance.serializers.common import dump_day
 from odoo.addons.liwan_finance.serializers.parsing import (

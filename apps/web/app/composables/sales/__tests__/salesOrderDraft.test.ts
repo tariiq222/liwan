@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ProductPick, SalesOrder } from '@liwan/contracts'
 import {
-  emptySalesDraft, hasSalesDraftErrors, moveSalesLine, newSalesLine, salesCreateBody, salesDraftFromOrder, salesDraftSnapshot,
+  emptySalesDraft, hasSalesDraftErrors, newSalesLine, salesCreateBody, salesDraftFromOrder, salesDraftSnapshot,
   salesLineAmount, salesPatchBody, salesPaymentWithDefaultPercent, validateSalesDraft, withPickedProduct,
 } from '../salesOrderDraft'
 
@@ -89,10 +89,7 @@ describe('sales order draft', () => {
     expect(hasSalesDraftErrors(validateSalesDraft({ ...base, payment: { mode: 'percent', percent: null } }))).toBe(true)
   })
 
-  it('moves lines within the list and amounts a product line at the product price', () => {
-    const [a, b, c] = [newSalesLine(), newSalesLine('section'), newSalesLine('note')]
-    expect(moveSalesLine([a, b, c], 2, -1)).toEqual([a, c, b])
-    expect(moveSalesLine([a, b, c], 0, -1)).toEqual([a, b, c])
+  it('amounts a product line at the product price', () => {
     expect(salesLineAmount({ kind: 'product', unitPrice: 100, quantity: '3', discount: '10' })).toBe(270)
     expect(salesLineAmount({ kind: 'product', unitPrice: null, quantity: '3', discount: '0' })).toBe(0)
     expect(salesLineAmount({ kind: 'note', unitPrice: 100, quantity: '1', discount: '0' })).toBe(0)

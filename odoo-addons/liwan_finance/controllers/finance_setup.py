@@ -79,13 +79,30 @@ def parse_fiscal_vals(payload, company):
             'the fiscal year end cannot be changed after journal entries have been posted',
         )
     _require_no_unreconciled_lines(vals, company)
+    _require_no_unposted_depreciation(vals, company)
     return vals
+
+
+def _lock_of(vals):
+    """``(field, date)`` of the fiscal or hard lock ``vals`` writes."""
+    field = 'hard_lock_date' if vals.get('hard_lock_date') else 'fiscalyear_lock_date'
+    return field, vals.get(field)
+
+
+def _require_no_unposted_depreciation(vals, company):
+    """A fiscal or hard lock needs the depreciation due up to it posted: its entries would be refused for good."""
+    field, lock = _lock_of(vals)
+    count = request.env['account.asset.line']._liwan_unposted_depreciation_count(company, lock) if lock else 0
+    if count:
+        raise ApiError(
+            422, 'unposted_depreciation', 'depreciation due up to the lock date must be posted first',
+            field=field, details={'count': count},
+        )
 
 
 def _require_no_unreconciled_lines(vals, company):
     """A fiscal or hard lock needs every bank statement line up to it reconciled; stock refuses with an English sentence, this names the count."""
-    field = 'hard_lock_date' if vals.get('hard_lock_date') else 'fiscalyear_lock_date'
-    lock = vals.get(field)
+    field, lock = _lock_of(vals)
     if not lock:
         return
     count = request.env['account.bank.statement.line'].search_count([
@@ -129,6 +146,7 @@ def parse_hard_lock_vals(payload, company):
         )
     vals = {'hard_lock_date': lock}
     _require_no_unreconciled_lines(vals, company)
+    _require_no_unposted_depreciation(vals, company)
     return vals
 
 

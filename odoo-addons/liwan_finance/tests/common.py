@@ -1,4 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from contextlib import contextmanager
+from unittest.mock import patch
+
 from odoo import Command
 from odoo.tests import new_test_user
 
@@ -35,6 +38,21 @@ class LiwanFinanceCase(LiwanApiCase):
     """The shared liwan_api fixture plus two Saudi companies with the l10n_sa chart,
     a finance manager and an outsider in the first one, and a posted sale invoice
     of 1000 SAR with 15% VAT in each company."""
+
+    @contextmanager
+    def kinds_seen(self):
+        """The posting kinds the gate resolves while the block runs."""
+        seen = []
+        model = type(self.env['account.move'])
+        original = model._liwan_posting_kind
+
+        def spy(record):
+            kind = original(record)
+            seen.append(kind.name)
+            return kind
+
+        with patch.object(model, '_liwan_posting_kind', spy):
+            yield seen
 
     @classmethod
     def _assert_company_price_mode(cls, company, expected):
