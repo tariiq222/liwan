@@ -94,7 +94,7 @@ class FinanceAssetProfileController(http.Controller):
     @requires_feature('finance.enabled', operation='write')
     def create_asset_profile(self, **payload):
         require_capability('finance.assets.manage')
-        values = _values(parse_profile_create(payload), request.env.company)
+        values = {'prorata': True, **_values(parse_profile_create(payload), request.env.company)}
         profile = attempt(lambda: request.env['account.asset.profile'].create({**values, 'company_id': request.env.company.id}))
         request.env['liwan.finance.audit.event']._liwan_log('asset_profile_created', profile, fields_written=values)
         return request.make_json_response(dump_asset_profile(profile), status=201)

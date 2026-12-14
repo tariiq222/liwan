@@ -37,6 +37,10 @@ class TestFinanceAssetProfiles(LiwanFinanceOcaCase):
         self.assertEqual(validated.status_code, 200, validated.text)
         self.assertEqual(len(validated.json()['lines']) - 1, 4)
 
+    def test_prorata_defaults_to_true_on_create_and_an_explicit_false_is_kept(self):
+        self.assertTrue(self.create()['prorata'])
+        self.assertFalse(self.create(name='Vehicles flat', prorata=False)['prorata'])
+
     def test_an_unused_profile_changes_freely_and_a_used_one_is_fixed(self):
         profile = self.create()
         edited = self.api('PATCH', f'{PROFILES}/{profile["id"]}', json={'method_number': 6, 'name': 'Vehicles 6 years'})

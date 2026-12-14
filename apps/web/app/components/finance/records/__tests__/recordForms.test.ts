@@ -129,6 +129,11 @@ describe('asset profile drafts', () => {
     expect(assetProfileValid({ ...assetProfileDraft(profile), methodNumber: 2.5 })).toBe(false)
   })
 
+  it('starts a new profile prorated and keeps what an existing one says', () => {
+    expect(assetProfileDraft().prorata).toBe(true)
+    expect(assetProfileDraft(profile).prorata).toBe(false)
+  })
+
   it('builds a body the contract accepts and sends only the changes on edit', () => {
     expect(FinanceAssetProfileCreateSchema.parse(assetProfileCreate(assetProfileDraft(profile)))).toMatchObject({ name: 'Vehicles', journal_id: 7, method_number: 5 })
     expect(assetProfilePatch(profile, assetProfileDraft(profile))).toBeNull()
