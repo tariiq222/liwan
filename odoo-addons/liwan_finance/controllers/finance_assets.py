@@ -116,7 +116,7 @@ class FinanceAssetController(http.Controller):
         """A draft asset on a profile: the depreciation method comes from the profile, the board when it is validated."""
         require_capability('finance.assets.manage')
         values = _asset_values(parse_asset_create(payload))
-        asset = attempt(lambda: request.env['account.asset'].create(values), day=values['date_start'], company=request.env.company)
+        asset = attempt(lambda: request.env['account.asset'].create(values), company=request.env.company)
         request.env['liwan.finance.audit.event']._liwan_log('asset_created', asset, fields_written=tuple(values), outcome=asset.state)
         return request.make_json_response(dump_asset_detail(asset), status=201)
 

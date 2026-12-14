@@ -121,6 +121,14 @@ class TestFinanceActions(LiwanFinanceOcaCase):
         self.assertRefused(self.api('POST', f'{INVOICES}/{draft["id"]}/post', json={}), 422, 'period_locked')
         self.assertRefused(self.api('POST', f'{INVOICES}/{posted["id"]}/cancel', json={}), 422, 'period_locked')
 
+    def test_a_sale_draft_without_an_invoice_date_is_judged_on_the_day_it_posts(self):
+        draft = self.make_invoice()
+        self.env['account.move'].browse(draft['id']).write({'invoice_date': False, 'date': '2026-10-15'})
+        self.company.fiscalyear_lock_date = LOCKED
+        allowed, blocked = self.actions(self.read(f'{INVOICES}/{draft["id"]}'))
+        self.assertIn('post', allowed)
+        self.assertNotIn('post', blocked)
+
     def test_a_reader_is_offered_only_the_print(self):
         posted = self.make_invoice('posted')
         self.user_with('invoice_reader', ['finance.invoices.read'])
