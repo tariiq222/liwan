@@ -34,9 +34,10 @@ class AccountAssetLine(models.Model):
         exists for and the board did not open as opening entries.
 
         A lock date up to ``day`` would leave them due for good: the gate refuses their entries and so every
-        computation of depreciation.
+        computation of depreciation. The count spans every branch, whatever the caller can read: a lock date binds
+        them all, and only the number leaves this method.
         """
-        return self.search_count([
+        return self.sudo().search_count([
             ('company_id', 'child_of', company.ids), ('asset_id.state', '=', 'open'), ('type', '=', 'depreciate'),
             ('move_check', '=', False), ('init_entry', '=', False), ('line_date', '<=', day),
         ])

@@ -113,16 +113,10 @@ class FinanceAssetController(http.Controller):
     @api_handler
     @requires_feature('finance.enabled', operation='write')
     def create_asset(self, **payload):
-        """A draft asset on a profile: the depreciation method comes from the profile, the board when it is validated.
-
-        A start date in a locked period is 422 ``period_locked``, as it is when a draft is corrected.
-        """
+        """A draft asset on a profile: the depreciation method comes from the profile, the board when it is validated."""
         require_capability('finance.assets.manage')
         values = _asset_values(parse_asset_create(payload))
-        journal = request.env['account.asset.profile'].browse(values['profile_id']).journal_id
-        if is_period_locked(values['date_start'], journal, company=request.env.company):
-            raise period_locked(field='date_start')
-        asset = attempt(lambda: request.env['account.asset'].create(values), company=request.env.company)
+        asset = attempt(lambda: request.env['account.asset'].create(values), day=values['date_start'], company=request.env.company)
         request.env['liwan.finance.audit.event']._liwan_log('asset_created', asset, fields_written=tuple(values), outcome=asset.state)
         return request.make_json_response(dump_asset_detail(asset), status=201)
 

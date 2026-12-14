@@ -9,6 +9,7 @@ with the field the caller wrote; ``refusal`` turns what the gate or Odoo refused
 from dataclasses import dataclass
 from datetime import date
 
+from odoo import fields
 from odoo.exceptions import AccessError, MissingError, UserError
 
 from odoo.addons.liwan_api.controllers.common import ApiError
@@ -35,6 +36,16 @@ class PostingRefused(UserError):
 def is_period_locked(day, journal=None, has_tax=False, *, company):
     """True when ``company`` (one or several, each owning its own lock dates) locks ``day`` for ``journal``."""
     return bool(day) and any(owner._get_violated_lock_dates(day, has_tax, journal) for owner in company)
+
+
+def accounting_date(move):
+    """The day ``move`` posts on: its invoice date, else today for a sale document posted without one (Odoo dates
+    it then), else its date."""
+    if move.invoice_date:
+        return move.invoice_date
+    if move.is_sale_document(include_receipts=True):
+        return fields.Date.context_today(move)
+    return move.date
 
 
 def locked_through(company, journal):

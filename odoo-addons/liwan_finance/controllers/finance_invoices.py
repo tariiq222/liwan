@@ -20,7 +20,11 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
-from odoo.addons.liwan_finance.models.posting_gate import attempt, require_open_period
+from odoo.addons.liwan_finance.models.posting_gate import (
+    accounting_date,
+    attempt,
+    require_open_period,
+)
 from odoo.addons.liwan_finance.serializers.invoice import (
     WRITABLE_MOVE_TYPES,
     dump_invoice_detail,
@@ -308,7 +312,7 @@ def _move_values(parsed, move_type, company):
 def _lock_context(invoice):
     """What ``attempt`` needs to tell a lock-date refusal from any other one."""
     return {
-        'day': invoice.invoice_date or invoice.date,
+        'day': accounting_date(invoice),
         'journal': invoice.journal_id,
         'has_tax': bool(invoice.invoice_line_ids.tax_ids),
         'company': invoice.company_id,

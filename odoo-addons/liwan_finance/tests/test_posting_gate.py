@@ -372,6 +372,27 @@ class TestPostingGate(LiwanFinanceOcaCase):
         self.assertEqual((entry.state, entry.auto_post), ('draft', 'at_date'))
         self.assertGateRefuses(lambda: entry._post(soft=False))
 
+    def draft_undated_sale(self, day):
+        """A draft sale invoice dated ``day`` that carries no invoice date: Odoo dates it on the day it posts."""
+        invoice = self.draft_invoice(day=OPEN_DAY)
+        invoice.invoice_date = False
+        invoice.date = day
+        return invoice
+
+    def test_a_sale_invoice_without_an_invoice_date_posts_today_though_its_date_is_now_locked(self):
+        today = fields.Date.context_today(self.env.user)
+        invoice = self.draft_undated_sale(today - timedelta(days=60))
+        self.force_lock((today - timedelta(days=30)).isoformat())
+        invoice.action_post()
+        self.assertEqual((invoice.state, invoice.date), ('posted', today))
+
+    def test_a_sale_invoice_without_an_invoice_date_is_refused_when_a_lock_covers_today(self):
+        today = fields.Date.context_today(self.env.user)
+        invoice = self.draft_undated_sale(today + timedelta(days=30))
+        self.force_lock(today.isoformat())
+        self.assertGateRefuses(invoice.action_post)
+        self.assertEqual(invoice.state, 'draft')
+
     # --- depreciation due under a lock ------------------------------------------------------------------------
 
     def due_asset(self):
@@ -423,11 +444,31 @@ class TestPostingGate(LiwanFinanceOcaCase):
         self.assertRefused(result, 422, 'period_locked', 'date_remove')
         self.assertEqual([line['date'] for line in result.json()['details']['lines']], ['2024-12-31'])
 
-    def test_an_asset_cannot_start_in_a_locked_period(self):
+    def test_an_asset_may_start_in_a_locked_period_and_its_locked_lines_are_opening_entries(self):
         body = {'profile_id': self.asset_profile(self.company).id, 'name': 'Table', 'purchase_value': 12000, 'date_start': '2024-01-01'}
         self.lock()
-        self.assertRefused(self.api('POST', ASSETS, json=body), 422, 'period_locked', 'date_start')
-        self.assertEqual(self.api('POST', ASSETS, json={**body, 'date_start': OPEN_DAY}).status_code, 201)
+        result = self.api('POST', ASSETS, json=body)
+        self.assertEqual(result.status_code, 201, result.text)
+        asset = self.env['account.asset'].browse(result.json()['id'])
+        asset.validate()
+        dated = {line.line_date.isoformat(): line.init_entry for line in asset.depreciation_line_ids if line.type == 'depreciate'}
+        self.assertEqual(
+            dated, {'2024-12-31': True, '2025-12-31': True, '2026-12-31': False, '2027-12-31': False, '2028-12-31': False},
+        )
+
+    def test_a_branch_asset_with_unposted_depreciation_blocks_a_hard_lock_set_from_the_parent(self):
+        """The lock covers every branch whether or not the user who sets it can read the branch's assets."""
+        branch = self.env['res.company'].create({'name': 'Gate branch', 'parent_id': self.company.id})
+        asset = self.env['account.asset'].create({
+            'profile_id': self.asset_profile(self.company).id, 'name': 'Branch table', 'purchase_value': 12000,
+            'date_start': '2024-01-01', 'company_id': branch.id,
+        })
+        asset.validate()
+        self.assertEqual(asset.company_id, branch)
+        lock = {'hard_lock_date': '2025-12-31', 'confirm': True}
+        self.refused_lock(
+            self.setup_api('POST', f'{SETUP}/fiscal/lock', user=self.manager, company=self.company, json=lock), 'hard_lock_date',
+        )
 
     # --- the registry -----------------------------------------------------------------------------------------
 

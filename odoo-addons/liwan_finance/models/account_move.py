@@ -7,6 +7,7 @@ from odoo.tools.image import image_data_uri
 from odoo.addons.liwan_finance.models.posting_gate import (
     PostingKind,
     PostingRefused,
+    accounting_date,
     is_period_locked,
 )
 from odoo.addons.liwan_finance.serializers.zatca import ZATCA_FORMAT_CODE
@@ -107,9 +108,9 @@ class AccountMove(models.Model):
         """
         today = fields.Date.context_today(self)
         for move in self:
-            if move._liwan_posting_kind().system or (soft and move.date > today):
+            day = accounting_date(move)
+            if move._liwan_posting_kind().system or (soft and day > today):
                 continue
-            day = move._get_accounting_date_source()
             if is_period_locked(day, move.journal_id, move._affect_tax_report(), company=move.company_id):
                 raise PostingRefused(
                     self.env._('The accounting period is locked for %(date)s.', date=day), 'period_locked', 'date',
