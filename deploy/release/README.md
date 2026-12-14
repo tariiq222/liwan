@@ -150,7 +150,7 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    deactivating, reloading or in maintenance, no `*-effect-*` container of the project and no
    `<LIWAN_CONTROL_STATE_DIR>/runtime-gate`, all within 310 seconds (the unit
    allows 300 for its stop). `worker_drain_timed_out` or `worker_drain_uncertain` refuses the release before anything else is
-   stopped ("Refusals of the fence"). Then read the tenant list with `deploy/shared/backup-binding.mjs --list`. With two or
+   stopped ("Refusals of the fence"). Then read the tenant list with `deploy/shared/backup-binding.mjs --list` and every bound database, retired tenants included, with `--databases`. With two or
    more tenants the canary is resolved from it ("The canary tenant"); a missing or unknown one is refused here.
 4. Capture: first the database role check (below), then an encrypted `python3 -B -m deploy.backup capture` of every tenant and the control plane. The
    control database's roles are then converged (`deploy/control-plane/ensure-roles.sh`, "Control database roles" below) and the control copy is restored into the scratch database `liwan_control_rehearsal` and the candidate's own `control-migrate` is run on it (below,
@@ -969,6 +969,14 @@ databases of the stopped worker, and in the start step before any application st
 `role "postgres" does not exist` / a failed authentication of `postgres`); any other failure of that SQL (a `db` container that is restarting, a timeout) is the
 ordinary `runtime_role_check_failed`, rolled back or retried by the next run, and never persisted.
 
+The assertion also guards the cron of every tenant (owner decision 2026-12-14). Odoo serves, and runs cron on, every database the runtime role can connect to, and one
+database whose schema lags the code stops the cron of all tenants. So the role must own no database at all (`database_owner_rejected`), and every non-template database
+other than `postgres` that accepts connections and on which it holds an explicit `CONNECT` entry must be bound by the tenant registry (`unbound_database_granted`).
+The registry's bound list comes from `backup-binding.mjs --databases` of the candidate's checkout and counts retired tenants (their database stays until the drop). The
+refusal names the databases (`unbound_database_granted: cap_tpl`), nothing is stopped, and the fix is to drop the stray database or have it bound; it is never granted away. The list
+is read once at the inventory step and kept in the run record, so the capture, start and rollback checks use the same list. The rule
+uses the same predicate as `odoo-addons/liwan_shared_dbselect`, and `deploy/release/test_tenant_postgres.py` proves it on a throwaway cluster.
+
 The release does not convert such a volume: the cutover of an existing host is an operator step (bring-up guide, A4.4a) and MUST be done BEFORE the first release that carries
 this change. That first release is driven by the release command that is already served (the job runs `/opt/liwan/current/deploy/release/release.py`), which has no
 assertion, so `runtime_role_rejected` protects only releases that already run the new code. What protects an operator who forgot is different: the `db` health check in
@@ -1035,7 +1043,7 @@ exit 2, leaves the journal as it was and issues only reads and the version check
 | `control_restore_missing`, `control_restore_unverified` | no control plane record, or it lacks `restore_verified: true` and `target_db` `liwan_control` (an empty `liwan_control` exists on every new host, so only the record tells it from a restored one) |
 | `canary_required`, `canary_unknown`, `canary_disabled` | the canary config of two or more tenants, as in "The canary tenant" |
 | `tenant_database_closed` | a tenant database does not accept connections (`datallowconn` is false); the message gives the `ALTER DATABASE ... ALLOW_CONNECTIONS true` that opens it |
-| `runtime_role_rejected` | the role check of `run` (a plain login runtime role that owns no tenant database and holds no `CREATE` on one besides its owner) fails on a restored database; it runs here, before any Odoo shell opens one |
+| `runtime_role_rejected` | the role check of `run` (a plain login runtime role that owns no database, holds no `CREATE` on a bound one besides its owner, and has no explicit `CONNECT` on a database the registry does not bind) fails on a restored database; it runs here, before any Odoo shell opens one |
 | `restored_version_refused` | `deploy/odoo/restored_version_check.py`, piped into an Odoo shell on each tenant database, did not exit 0 and print `RESTORED_VERSION_OK` alone on a line, or printed a `RESTORED_VERSION_REFUSED` line: a tenant has an installed module (every installed module with a manifest in this checkout) newer than this checkout, or one the checkout lacks. Rebuild with the release the host was running |
 | `rebuild_gate_failed` | a read it needs (the database list) failed |
 

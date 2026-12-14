@@ -47,7 +47,7 @@ edge; private HTTP hops are assumed protected. Cookies always Secure in shared.
 Odoo MUST have `proxy_mode=False`, `dbfilter=^%h$`, `list_db=False`. Guard sets Odoo
 Host to the registry's validated database identifier, not user input, and does not
 send X-Odoo-Database. Thus monodb discovery is restricted to that exact name, never
-the sole unrelated DB. No stock Odoo source changes. One documented R9 exception, the server-wide module `liwan_shared_dbselect` (`server_wide_modules = base,web,liwan_shared_dbselect`, required by the config validator); see `docs/agents/odoo-rules.md` "Shared database list (R9 exception)". Stock filestore
+the sole unrelated DB. No stock Odoo source changes. One documented R9 exception, the server-wide module `liwan_shared_dbselect` (`server_wide_modules = base,web,liwan_shared_dbselect`, required by the config validator). It binds two database lists: HTTP lists only databases with an explicit `CONNECT` entry in `datacl` that the runtime role does not own; cron lists those minus any whose `ir_module_module` is behind the running code (a read-only schema gate, so one stale database cannot kill the cron worker for all tenants). See `docs/agents/odoo-rules.md` "Shared database list (R9 exception)". Stock filestore
 layout is `data_dir/filestore/<database>`: runtime registry rejects database != filestore.
 Odoo sessions are unwrapped only on the Odoo hop after tenant binding verification.
 

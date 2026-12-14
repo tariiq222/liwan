@@ -1,5 +1,14 @@
 """Infrastructure SQL guards never operate on Odoo business tables."""
+import re
+import subprocess
+import sys
 import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO))
+from deploy.shared.test_dbselect import load_module  # noqa: E402 - the module of the Odoo listing, loaded by path, as its own test does
+from tools.shared_saas_lifecycle.test_tenant_drop_effect import POSTGRES_AVAILABLE, PostgresCluster  # noqa: E402
 
 from deploy.release.tenant_postgres import (tenant_create_database_sql, tenant_isolation_sql, tenant_isolation_statements,
                                             POSTGRES_ADMIN_ROLE, ODOO_RUNTIME_ROLE, RUNTIME_ROLE_RULES,
@@ -62,20 +71,21 @@ class RuntimeRoleTests(unittest.TestCase):
 
     def test_rules_keep_their_order(self):
         self.assertEqual(['privileged_or_missing_role', 'role_membership_rejected', 'database_owner_rejected',
-                          'database_create_granted'],
+                          'database_create_granted', 'unbound_database_granted'],
                          [reason for reason, _ in RUNTIME_ROLE_RULES])
 
     def test_assertion_raises_the_reason_of_every_rule(self):
         sql = runtime_role_assertion_sql('odoo', ['tenant_a', 'tenant_b'])
-        self.assertTrue(sql.startswith('DO $$ BEGIN ') and sql.endswith(' END $$'))
+        self.assertTrue(sql.startswith('DO $$ DECLARE offenders text; BEGIN ') and sql.endswith(' END $$'))
         for reason, _ in RUNTIME_ROLE_RULES:
-            self.assertIn(f"RAISE EXCEPTION '{reason}'", sql)
+            self.assertIn(f"RAISE EXCEPTION '{reason}: %', offenders", sql)
         self.assertEqual(len(RUNTIME_ROLE_RULES), sql.count('RAISE EXCEPTION'))
         for attribute in ('rolsuper', 'rolcreatedb', 'rolcreaterole', 'rolreplication', 'rolbypassrls', 'rolcanlogin'):
             self.assertIn(attribute, sql)
         self.assertIn('pg_auth_members', sql)
         self.assertIn("a.privilege_type = 'CREATE' AND a.grantee <> d.datdba", sql)
         self.assertIn("d.datname = ANY(ARRAY['tenant_a', 'tenant_b']::text[])", sql)
+        self.assertIn("d.datname <> ALL(ARRAY['tenant_a', 'tenant_b']::text[])", sql)
         self.assertIn("rolname = 'odoo'", sql)
         self.assertNotIn('%(', sql)
 
@@ -87,3 +97,77 @@ class RuntimeRoleTests(unittest.TestCase):
                 runtime_role_assertion_sql(role, databases)
         with self.assertRaises(ValueError):
             runtime_role_assertion_sql('odoo', 'tenant_a')
+
+
+BOUND = ['bound_a', 'bound_b']
+RETIRED = ['retired_one']  # bound by the registry like the others: a retired tenant keeps its database until the drop
+STRAY = ['stray_one', 'stray_two']
+# Granted to the runtime role but never a stray: the cluster database, a closed one, a template, one it holds no explicit entry on.
+IGNORED = ['postgres', 'closed_stray', 'template_stray', 'public_only']
+
+
+def refusal(cluster, sql):
+    """(reason, names) of the first rule the assertion raised, or None when it passed."""
+    try:
+        cluster.sql('postgres', sql)
+    except subprocess.CalledProcessError as error:
+        return re.search(r'ERROR:  (\w+): (.*)', error.stderr.decode()).groups()
+    return None
+
+
+@unittest.skipUnless(POSTGRES_AVAILABLE, 'initdb, pg_ctl and psql are required for the real PostgreSQL tests')
+class RuntimeRoleOnAClusterTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.cluster = PostgresCluster()
+        for name in (*BOUND, *RETIRED, *STRAY, 'closed_stray', 'template_stray'):
+            cls.cluster.sql('postgres', f'CREATE DATABASE {name}')
+            cls.cluster.sql('postgres', f'REVOKE CONNECT ON DATABASE {name} FROM PUBLIC')
+            cls.cluster.sql('postgres', f'GRANT CONNECT ON DATABASE {name} TO odoo')
+        cls.cluster.sql('postgres', 'ALTER DATABASE closed_stray WITH ALLOW_CONNECTIONS false')
+        cls.cluster.sql('postgres', 'ALTER DATABASE template_stray WITH IS_TEMPLATE true')
+        cls.cluster.sql('postgres', 'CREATE DATABASE public_only')  # the default ACL: PUBLIC holds CONNECT, odoo no explicit entry
+        cls.cluster.sql('postgres', 'GRANT CONNECT ON DATABASE postgres TO odoo')  # deploy/db/init-runtime-role.sh
+        cls.listing = load_module().CONNECTABLE_DATABASES_SQL.replace('%s', "('postgres', 'template0')")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.cluster.stop()
+
+    def assertion(self, bound):
+        return runtime_role_assertion_sql('odoo', bound)
+
+    def test_every_bound_database_is_accepted_and_a_stray_one_is_refused_by_name(self):
+        self.assertEqual(('unbound_database_granted', ', '.join(STRAY)),
+                         refusal(self.cluster, self.assertion([*BOUND, *RETIRED])))
+        self.assertIsNone(refusal(self.cluster, self.assertion([*BOUND, *RETIRED, *STRAY])))
+
+    def test_a_retired_tenants_database_counts_as_bound_and_dropping_it_from_the_list_makes_it_stray(self):
+        self.assertEqual(('unbound_database_granted', ', '.join(RETIRED + STRAY)),
+                         refusal(self.cluster, self.assertion(BOUND)))
+
+    def test_postgres_templates_closed_and_ungranted_databases_are_ignored(self):
+        entries = {name: self.cluster.sql('postgres', f"SELECT coalesce(datacl::text, '') ~ 'odoo=' FROM pg_database WHERE datname = '{name}'")
+                   for name in IGNORED}
+        self.assertEqual({'postgres': 't', 'closed_stray': 't', 'template_stray': 't', 'public_only': 'f'}, entries)
+        self.assertIsNone(refusal(self.cluster, self.assertion([*BOUND, *RETIRED, *STRAY])))  # none of IGNORED is in the list given
+
+    def test_the_rule_flags_what_the_odoo_listing_shows_the_role_minus_the_bound_list(self):
+        listed = self.cluster.sql('postgres', self.listing, role='odoo').splitlines()
+        self.assertEqual(sorted([*BOUND, *RETIRED, *STRAY]), listed)
+        for bound in ([], BOUND, [*BOUND, *RETIRED], [*BOUND, 'stray_two'], listed, [*listed, 'not_a_database']):
+            with self.subTest(bound=bound):
+                expected = [name for name in listed if name not in bound]
+                self.assertEqual(('unbound_database_granted', ', '.join(expected)) if expected else None,
+                                 refusal(self.cluster, self.assertion(bound)))
+
+    def test_a_database_the_role_owns_is_refused_by_name_whatever_the_list_and_its_acl(self):
+        for name, options in (('owned_null', ''), ('owned_template', 'IS_TEMPLATE true ALLOW_CONNECTIONS false')):
+            with self.subTest(database=name):
+                self.cluster.sql('postgres', f'CREATE DATABASE {name} OWNER odoo {options}')
+                try:
+                    for bound in ([], [*BOUND, *RETIRED, *STRAY, name]):  # bound or not, the role owns none
+                        self.assertEqual(('database_owner_rejected', name), refusal(self.cluster, self.assertion(bound)))
+                finally:
+                    self.cluster.sql('postgres', f'ALTER DATABASE {name} WITH IS_TEMPLATE false')
+                    self.cluster.sql('postgres', f'DROP DATABASE {name}')

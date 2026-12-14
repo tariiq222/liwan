@@ -2,8 +2,9 @@
 """The host's measuring alert checks, and the watcher that probes the other host from outside.
 
 ``python3 -B -m deploy.host_checks`` (``liwan-host-checks.timer``) runs the checks of ``deploy/alerts.py`` that measure for
-themselves: the certificate, the inodes and the PostgreSQL connections once, and the stuck queues, the stuck crons and the
-unresolved Paymob checkouts for every tenant the published registry still binds.
+themselves: the certificate, the inodes and the PostgreSQL connections once, the databases the runtime role can be served
+that the registry does not bind (``database_unbound``) once, and the stuck queues, the stuck crons and the unresolved Paymob
+checkouts for every tenant the published registry still binds.
 
 ``python3 -B -m deploy.host_checks watch`` (``liwan-host-watch.timer``) runs on the OTHER host (owner decision D1: the two
 Oracle VMs watch each other) with bucket and HTTPS probes only: the watched host's public health addresses must answer over
@@ -26,6 +27,9 @@ Rules, each with a test that fails when it is removed:
   repeat every five minutes. A damaged state file is announced once, the checks run on an empty memory, the run exits 1 and
   the file is rewritten only after that announcement was delivered. A state file that cannot be written is announced alone:
   every other alert is withheld for that run (the checks still run and count), because nothing could remember them.
+* ``database_unbound`` is announced only when the same databases were seen in two runs in a row (a tenant database is cloned
+  before the registry is published), never for a template under construction, and it clears when they are gone. A registry or
+  a query that cannot be read is a failed check, never a clean one.
 * After the first database timeout of a run the remaining database checks are not run: a dead database costs one wait.
 
 Environment (names only; see ``host-checks.env.example`` and ``host-watch.env.example``). Exit codes: 0 every check ended
@@ -51,6 +55,7 @@ from deploy import alerts
 from deploy.backup import cli, schedule
 from deploy.backup.errors import BackupError
 from deploy.backup.manifest import require_tenant
+from deploy.release import tenant_postgres, tenant_template
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -72,9 +77,14 @@ STATE_VERSION = 1
 VALUE_TRACKED_EVENTS = frozenset({
     alerts.AlertEvent.QUEUE_STUCK.value.name, alerts.AlertEvent.CRON_STUCK.value.name,
     alerts.AlertEvent.CHECKOUT_UNRESOLVED.value.name, alerts.AlertEvent.CHECK_FAILED.value.name,
-    alerts.AlertEvent.BACKUP_FAILED.value.name,
+    alerts.AlertEvent.BACKUP_FAILED.value.name, alerts.AlertEvent.DATABASE_UNBOUND.value.name,
 })
+# Events that are announced only when the previous run saw exactly the same thing.
+CONFIRMED_EVENTS = frozenset({alerts.AlertEvent.DATABASE_UNBOUND.value.name})
 DATABASE_COMMANDS = alerts.TENANT_CHECK_COMMANDS | {alerts.AlertEvent.DB_CONNECTIONS_HIGH.value.name}
+
+# The rules of the release's runtime role assertion that name a database the runtime role can be served.
+UNBOUND_RULES = ('database_owner_rejected', 'unbound_database_granted')
 
 ENV_HOST = 'LIWAN_HOST_CHECKS_HOST'
 ENV_TLS_HOST = 'LIWAN_HOST_CHECKS_TLS_HOST'
@@ -93,11 +103,15 @@ REASON_TENANT_BINDING = 'the database of the tenant could not be read from the r
 REASON_STATE_FILE = 'the state file was damaged or unreadable, so earlier announcements are forgotten'
 REASON_STATE_UNWRITABLE = 'the state file cannot be written, so other alerts are withheld until it can'
 REASON_FRESHNESS = 'the freshness check could not run'
+REASON_BOUND_DATABASES = 'the databases the registry binds could not be read'
+REASON_UNBOUND_DATABASES = 'the databases granted to the runtime role could not be read'
 TARGET_REGISTRY = 'tenant-registry'
 CODE_TENANT_LIST = 'tenant_list'
 CODE_TENANT_BINDING = 'tenant_binding'
 CODE_HTTPS_PROBE = 'https_probe'
 CODE_BACKUP_AGE = 'backup_age'
+CODE_BOUND_DATABASES = 'bound_databases'
+CODE_UNBOUND_DATABASES = 'unbound_databases'
 CODE_STATE_FILE = 'state_file'
 CHECK_FAILED_PREFIX = f'{alerts.AlertEvent.CHECK_FAILED.value.name}.'
 STATE_CHECK = f'{CHECK_FAILED_PREFIX}{CODE_STATE_FILE}'
@@ -166,13 +180,16 @@ def state_path(env: Mapping[str, str], variable: str, filename: str) -> Path:
 
 
 class Announcements:
-    """What earlier runs announced per (check, target); a missing file is an empty memory, a damaged one an empty memory
-    that is rewritten only after its own announcement (``state_file``) was delivered."""
+    """What earlier runs announced per (check, target), and what the last run saw of the checks that need a second
+    sighting; a missing file is an empty memory, a damaged one an empty memory that is rewritten only after its own
+    announcement (``state_file``) was delivered."""
 
-    def __init__(self, path: Path, now: datetime, entries: dict[str, dict[str, str]] | None = None) -> None:
+    def __init__(self, path: Path, now: datetime, entries: dict[str, dict[str, str]] | None = None,
+                 sightings: dict[str, str] | None = None) -> None:
         self.path = path
         self.now = now
         self.entries = entries if entries is not None else {}
+        self.sightings = sightings if sightings is not None else {}
         self.dirty = False
         self.damaged = False
 
@@ -197,16 +214,19 @@ class Announcements:
         try:
             data = json.loads(text)
             entries = data['announced']
+            sightings = data.get('sightings', {})
             valid = (data['version'] == STATE_VERSION and isinstance(entries, dict)
                      and all(isinstance(key, str) and isinstance(entry, dict)
                              and all(isinstance(entry.get(field), str) for field in ('event', 'signature', 'at'))
                              and datetime.fromisoformat(entry['at']).utcoffset() is not None
-                             for key, entry in entries.items()))
+                             for key, entry in entries.items())
+                     and isinstance(sightings, dict)
+                     and all(isinstance(key, str) and isinstance(seen, str) for key, seen in sightings.items()))
         except (ValueError, KeyError, TypeError):
             valid = False
         if not valid:
             raise StateError(f'the state file {path} is damaged; fix or remove it')
-        return cls(path, now, entries)
+        return cls(path, now, entries, sightings)
 
     @staticmethod
     def _key(check: Check) -> str:
@@ -216,8 +236,20 @@ class Announcements:
     def _signature(message: alerts.AlertMessage) -> str:
         return message.observed if message.event.value.name in VALUE_TRACKED_EVENTS else ''
 
+    def confirmed(self, check: Check, message: alerts.AlertMessage) -> bool:
+        """Whether the run before saw exactly what this one did; this sighting is remembered for the next run."""
+        key = self._key(check)
+        if self.sightings.get(key) == message.observed:
+            return True
+        self.sightings[key] = message.observed
+        self.dirty = True
+        return False
+
     def gate(self, check: Check, message: alerts.AlertMessage) -> bool:
-        """True to send: nothing was announced for it, its value changed, or the interval ran out."""
+        """True to send: it is confirmed when it needs a second sighting, and nothing was announced for it, its value
+        changed, or the interval ran out."""
+        if message.event.value.name in CONFIRMED_EVENTS and not self.confirmed(check, message):
+            return False
         entry = self.entries.get(self._key(check))
         if entry is None:
             return True
@@ -242,15 +274,17 @@ class Announcements:
             self.dirty = True
 
     def clear(self, check: Check) -> None:
-        if self.entries.pop(self._key(check), None) is not None:
+        key = self._key(check)
+        if self.entries.pop(key, None) is not None or self.sightings.pop(key, None) is not None:
             self.dirty = True
 
     def retain(self, checks: Iterable[Check]) -> None:
         """Forget the checks a complete run no longer made (a retired tenant)."""
         keep = {self._key(check) for check in checks}
-        for key in [key for key in self.entries if key not in keep]:
-            del self.entries[key]
-            self.dirty = True
+        for memory in (self.entries, self.sightings):
+            for key in [key for key in memory if key not in keep]:
+                del memory[key]
+                self.dirty = True
 
     def writable(self) -> bool:
         """Whether a file can be created next to the state file, tried before the checks so a run knows if it can remember."""
@@ -272,7 +306,8 @@ class Announcements:
             handle, temporary = tempfile.mkstemp(dir=self.path.parent, prefix='.state.')
             try:
                 with os.fdopen(handle, 'w', encoding='utf-8') as out:
-                    json.dump({'version': STATE_VERSION, 'announced': dict(sorted(self.entries.items()))}, out)
+                    json.dump({'version': STATE_VERSION, 'announced': dict(sorted(self.entries.items())),
+                               'sightings': dict(sorted(self.sightings.items()))}, out)
                     out.flush()
                     os.fsync(out.fileno())
                 os.chmod(temporary, 0o600)
@@ -304,12 +339,17 @@ class Session:
             return False
         return self.memory.gate(check, message)
 
+    def skip_while_database_down(self) -> bool:
+        """True (and counted as not run) once a database check of this run timed out."""
+        if self.database_down:
+            self.skipped += 1
+            self.complete = False
+        return self.database_down
+
     def check(self, argv: list[str]) -> None:
         """Run one command: never raises, and counts every way it can end badly."""
         database = argv[0] in DATABASE_COMMANDS
-        if database and self.database_down:
-            self.skipped += 1
-            self.complete = False
+        if database and self.skip_while_database_down():
             return
         try:
             outcome = self.dispatch(argv, self.gate)
@@ -423,9 +463,61 @@ def registered_tenants() -> list[str]:
     return cli.registry_tenants()
 
 
+def registered_databases() -> list[str]:
+    """Every database the registry binds, retired tenants included (a retired tenant keeps its database until the drop step)."""
+    return cli.registry_databases(cli.registry_path())
+
+
+def is_template_build(database: str) -> bool:
+    """A template database that is being installed, which the release builds while customers are served."""
+    return bool(tenant_template.TEMPLATE_DATABASE.fullmatch(database)) and database.endswith(tenant_template.BUILD_SUFFIX)
+
+
+def unbound_databases(psql: str, bound: list[str], probes: alerts.Probes = alerts.Probes()) -> list[str]:
+    """The databases the runtime role can be served (the release refuses the same two rules) that ``bound`` lacks, sorted.
+
+    The rules of ``tenant_postgres.RUNTIME_ROLE_RULES`` answer a comma-separated list of names, one row per name here.
+    """
+    offenders = ', '.join(f"({tenant_postgres.runtime_role_offenders_sql(reason, tenant_postgres.ODOO_RUNTIME_ROLE, bound)})"
+                          for reason in UNBOUND_RULES)
+    sql = f"SELECT unnest(string_to_array(offenders, ', ')) FROM (VALUES {offenders}) AS v(offenders)"
+    answer = probes.query(psql, alerts.MAINTENANCE_DATABASE, sql)
+    names = {name.strip() for name in answer.splitlines() if name.strip()}
+    if not all(alerts.DATABASE_PATTERN.fullmatch(name) for name in names):
+        message = 'psql answered something that is not a list of database names'
+        raise alerts.CheckError(message)
+    return sorted(name for name in names if name not in bound and not is_template_build(name))
+
+
+def check_unbound_databases(session: Session, config: HostChecksConfig, *,
+                            databases: Callable[[], list[str]], unbound: Callable[[str, list[str]], list[str]]) -> None:
+    """Alert on databases the runtime role is granted that the registry does not bind; clear when there are none."""
+    try:
+        bound = databases()
+    except UNEXPECTED_FAILURE as error:
+        session.failed(CODE_BOUND_DATABASES, TARGET_REGISTRY, REASON_BOUND_DATABASES, error)
+        return
+    session.passed(CODE_BOUND_DATABASES, TARGET_REGISTRY)
+    if session.skip_while_database_down():
+        return
+    try:
+        stray = unbound(config.psql or alerts.DEFAULT_PSQL, bound)
+    except UNEXPECTED_FAILURE as error:
+        session.database_down = isinstance(error, alerts.CheckTimeout)
+        session.failed(CODE_UNBOUND_DATABASES, config.host, REASON_UNBOUND_DATABASES, error)
+        return
+    session.passed(CODE_UNBOUND_DATABASES, config.host)
+    if stray:
+        session.check([alerts.AlertEvent.DATABASE_UNBOUND.value.name, '--host', config.host, '--databases', ','.join(stray)])
+    else:
+        session.memory.clear((alerts.AlertEvent.DATABASE_UNBOUND.value.name, config.host))
+
+
 def run(config: HostChecksConfig, dispatch: Dispatch, memory: Announcements, *,
         tenants: Callable[[], list[str]] = registered_tenants,
         binding: Callable[[str], dict[str, object]] = cli.registry_binding,
+        databases: Callable[[], list[str]] = registered_databases,
+        unbound: Callable[[str, list[str]], list[str]] = unbound_databases,
         heartbeat: Callable[[str], None] = send_heartbeat) -> int:
     """Run every check, and call the heartbeat only when all of them ended well."""
     session = Session(dispatch, memory)
@@ -448,6 +540,7 @@ def run(config: HostChecksConfig, dispatch: Dispatch, memory: Announcements, *,
         session.passed(CODE_TENANT_BINDING, tenant)
         for argv in config.tenant_commands(database):
             session.check(argv)
+    check_unbound_databases(session, config, databases=databases, unbound=unbound)
 
     code = session.finish()
     if code != EXIT_OK or config.heartbeat_url is None:

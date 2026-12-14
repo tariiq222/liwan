@@ -1330,6 +1330,13 @@ class ReadCredentialAccessTest(unittest.TestCase):
 
 
 class PostRunTest(unittest.TestCase):
+    def setUp(self):
+        real_exists = Path.exists  # the fake host has no disk: the registry file the checks name counts as published
+        patcher = mock.patch.object(Path, 'exists', autospec=True,
+                                    side_effect=lambda path: path.name == 'registry.json' or real_exists(path))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def post_host(self, extra=''):
         host = seeded_host()
         host.files[f'{SRV}/shared.env'] = regular(0o600, text=SHARED_TEXT + extra)
@@ -1532,6 +1539,34 @@ class PostRunTest(unittest.TestCase):
         self.assertEqual(['-U', 'postgres', '-d', 'postgres'], call[4:8])
         self.only(host, ['docker', 'exec'], (1, SECRET))
         self.assertEqual('MISSING', self.post(host, 'post-run-runtime-role'))
+
+    def test_runtime_role_assertion_gets_the_databases_the_registry_binds(self):
+        host = self.post_host()
+        host.overrides = [(lambda argv: argv[0] == 'node', (0, 'tenant_a\ntenant_b\n'))]
+        self.assertEqual('ok', self.post(host, 'post-run-runtime-role'))
+        node = next(call for call in host.calls if call[0] == 'node' and '--databases' in call)
+        self.assertEqual(['--databases', f'{SRV}/state/registry/registry.json'], node[2:])
+        sql = next(call for call in host.calls if call[:2] == ['docker', 'exec'] and '-c' in call)[-1]
+        self.assertIn("ARRAY['tenant_a', 'tenant_b']", sql)
+
+    def test_runtime_role_row_names_an_unbound_granted_database(self):
+        host = self.post_host()
+        host.overrides = [(lambda argv: argv[0] == 'node', (0, 'tenant_a\n')),
+                          (lambda argv: argv[:2] == ['docker', 'exec'], (3, 'ERROR:  unbound_database_granted: stray_db\n'))]
+        line = line_of(run(host, '--post-run')[1], 'post-run-runtime-role')
+        self.assertTrue(line.startswith('MISSING'))
+        self.assertIn('unbound_database_granted: stray_db', line)
+
+    def test_runtime_role_row_is_never_ok_when_the_registry_cannot_be_read(self):
+        for name, answer in (('node failed', (1, SECRET)), ('invalid name', (0, 'Bad-Name\n'))):
+            with self.subTest(name):
+                host = self.post_host()
+                host.overrides = [(lambda argv: argv[0] == 'node', answer)]
+                line = line_of(run(host, '--post-run')[1], 'post-run-runtime-role')
+                self.assertTrue(line.startswith('MISSING'))
+                self.assertIn('cannot read the bound databases', line)
+                self.assertNotIn(SECRET, line)
+                self.assertFalse(any(call[:2] == ['docker', 'exec'] and '-c' in call for call in host.calls))
 
     def test_postgres_client_and_server_must_be_16_4_or_later(self):
         for client, server, expected in (('pg_dump (PostgreSQL) 16.4', '16.4\n', 'ok'), ('pg_dump (PostgreSQL) 16.3', '16.4\n', 'MISSING'),

@@ -67,7 +67,7 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from deploy.backup import lock as backup_lock  # noqa: E402 - path set just above
+from deploy.backup import cli, lock as backup_lock  # noqa: E402 - path set just above
 from deploy.backup.errors import BackupError  # noqa: E402
 from deploy.release import databases, image_prune, pools, proof  # noqa: E402
 from deploy.release.common import (  # noqa: E402
@@ -724,7 +724,7 @@ class Releaser:
         self.prepare_odoo_config(target)
         self.require_renderable(run, target)
         if run['previous'] is not None:  # before the first image pull and the first size query, both of which assume the admin role
-            self.assert_runtime_role(self.pool.current.resolve(), {'tenants': self.tenants(target)})
+            self.assert_runtime_role(self.pool.current.resolve(), self.bound_databases(target))
         images = self.images(target, run['document'])
         for image in self.external_images(target):  # not recorded below: no old release's prune may remove one
             self.pull(image)
@@ -744,7 +744,7 @@ class Releaser:
         self.prepare(run)
         checkout = self.checkout(run['commit'])
         self.activate(run['commit'], run['document']['release']['odooCommit'])
-        self.start_database(checkout, {'tenants': []})  # the registry is not recovered yet: only the role rules are checked
+        self.start_database(checkout, [])  # the registry is not recovered yet: no database is bound, so none may exist
         self.ensure_control_roles(checkout)
 
     def pull(self, image: str) -> None:
@@ -837,6 +837,7 @@ class Releaser:
         self.fence_worker()
         self.drain_worker()
         run['tenants'] = self.tenants(self.checkout(run['commit']))
+        run['bound'] = self.bound_databases(self.checkout(run['commit']))
         if run['previous'] is None and run['tenants'] and not rebuilding(run):  # a rebuild's tenants are the ones it restored
             raise ReleaseError('bootstrap_with_tenants', EXIT_REFUSED)
         run['canary'] = self.resolve_canary(run['tenants'])
@@ -863,21 +864,37 @@ class Releaser:
                                'cannot pass the probe, so name an enabled one')
         return canary
 
-    def tenants(self, checkout: Path) -> list[dict]:
-        registry = Path(read_env_file(Path(self.config['LIWAN_SHARED_ENV_FILE']))['LIWAN_TENANT_REGISTRY_DIR'])
-        registry_file = registry / 'registry.json'
+    def registry_file(self) -> Path:
+        return Path(read_env_file(Path(self.config['LIWAN_SHARED_ENV_FILE']))['LIWAN_TENANT_REGISTRY_DIR']) / 'registry.json'
+
+    def registry_listing(self, checkout: Path, option: str) -> str | None:
+        """What ``backup-binding.mjs`` of ``checkout`` prints for ``option``; None when no tenant was ever created on this host."""
+        registry_file = self.registry_file()
         if not registry_file.exists():
-            return []  # no tenant was ever created on this host
+            return None
         try:
-            _, output = self.run_command(['node', str(checkout / 'deploy/shared/backup-binding.mjs'), '--list',
-                                          str(registry_file)])
+            return self.run_command(['node', str(checkout / 'deploy/shared/backup-binding.mjs'), option, str(registry_file)])[1]
         except CommandFailed:
             raise ReleaseError('tenant_registry_unavailable') from None
+
+    def tenants(self, checkout: Path) -> list[dict]:
+        output = self.registry_listing(checkout, '--list')
+        if output is None:
+            return []
         try:
             items = json.loads(output)
         except ValueError:
             raise ReleaseError('tenant_registry_unavailable') from None
         return [self.checked_tenant(item) for item in items]
+
+    def bound_databases(self, checkout: Path) -> list[str]:
+        """Every database the registry binds, retired tenants included: a retired tenant keeps its database until the drop."""
+        try:
+            return cli.registry_databases(self.registry_file(), checkout / 'deploy/shared/backup-binding.mjs', self.run_command)
+        except CommandFailed:
+            raise ReleaseError('tenant_registry_unavailable') from None
+        except BackupError:
+            raise ReleaseError('invalid_tenant_registry', EXIT_REFUSED) from None
 
     def checked_tenant(self, item: dict) -> dict:
         """The registry names the filestore like the database; the backup package places it at <data>/filestore/<name>."""
@@ -895,7 +912,7 @@ class Releaser:
         migration rehearsed on that copy. Both happen before anything enters maintenance."""
         if run['previous'] is None:
             return  # first deploy: no stack has run, so there is no data to copy
-        self.assert_runtime_role(self.pool.current.resolve(), run)  # refused before anything but the worker stopped
+        self.assert_runtime_role(self.pool.current.resolve(), run['bound'])  # refused before anything but the worker stopped
         self.take_hold(run)  # before the captures: a timer capture running now is waited for, and a later one yields
         work = self.file(f'runs/{run["commit"]}/backup')
         common = ['--kind', 'hourly', '--work-root', str(work), '--pg-dump', self.config['LIWAN_RELEASE_PG_DUMP']]
@@ -1414,19 +1431,21 @@ class Releaser:
         never opens a session inside a tenant database, where tenant-controlled code could run with admin rights."""
         return self.run_command(self.psql_command(checkout, control=control), stdin=sql, env=self.child_env)[1].strip()
 
-    def assert_runtime_role(self, checkout: Path, run: dict) -> None:
-        """Odoo's database role must be a plain login role that owns no tenant database; an old volume that still has
-        a privileged ``odoo`` (or no admin role at all) is refused here instead of running on, as is a DB_ADMIN_PASSWORD
-        that the volume's admin role rejects. Only a failure whose output names the role problem is a refusal about the
+    def assert_runtime_role(self, checkout: Path, bound: list[str]) -> None:
+        """Odoo's database role must be a plain login role that owns no database and has no CONNECT on a database the
+        registry does not bind (``bound``: every database it binds, retired tenants included): Odoo serves and runs cron on
+        every such database, so a stray one stalls the cron of every tenant. An old volume that still has a privileged
+        ``odoo`` (or no admin role at all) is refused here instead of running on, as is a DB_ADMIN_PASSWORD that the
+        volume's admin role rejects. Only a failure whose output names the role problem is a refusal about the
         volume (recorded once per candidate); any other failure (a db container that is restarting, a timeout) is an
         ordinary failure that the next run retries."""
-        names = [tenant['database'] for tenant in run['tenants']]
-        sql = runtime_role_assertion_sql(ODOO_RUNTIME_ROLE, names) + ';\n'
+        sql = runtime_role_assertion_sql(ODOO_RUNTIME_ROLE, bound) + ';\n'
         code, output = self.run_command(self.psql_command(checkout), stdin=sql, env=self.child_env, check=False)
         if code == 0:
             return
         if runtime_role_failure_output(output):
-            raise ReleaseError('runtime_role_rejected', EXIT_REFUSED)
+            raise ReleaseError('runtime_role_rejected', EXIT_REFUSED,
+                               '\n'.join(line for line in output.splitlines() if runtime_role_failure_output(line)))  # names the databases
         for line in output.splitlines()[-FAILURE_TAIL_LINES:]:
             self.log('  ' + line)
         raise ReleaseError('runtime_role_check_failed')
@@ -1695,13 +1714,13 @@ class Releaser:
             reason = 'timed out' if code == TIMED_OUT else f'exited {code}' if code != 0 else 'printed no success marker'
             raise ReleaseError('canary_probe_failed', detail=f'the {what} {reason}')
 
-    def start_database(self, checkout: Path, run: dict) -> None:
+    def start_database(self, checkout: Path, bound: list[str]) -> None:
         self.run_command(self.compose(checkout) + [*UP, 'db'])
-        self.assert_runtime_role(checkout, run)  # before any application connects
+        self.assert_runtime_role(checkout, bound)  # before any application connects
 
     def start_private(self, checkout: Path, run: dict) -> None:
         command = self.compose(checkout)
-        self.start_database(checkout, run)
+        self.start_database(checkout, run['bound'])
         # The control project creates three networks the shared stack joins as external.
         self.run_command(self.control_compose(checkout) + [*UP, *CONTROL_SERVICES])
         self.run_command(command + [*UP, *APP_SERVICES])
@@ -1962,7 +1981,7 @@ class Releaser:
         candidate opened (the time ``served.json`` records), which is when customers began to write to it."""
         committed = read_json(self.file('served.json'))['at']
         expires = (datetime.fromisoformat(committed) + timedelta(hours=self.snapshot_grace_hours())).isoformat(timespec='seconds')
-        record = {key: run[key] for key in ('commit', 'ref', 'previous', 'previousReleaseEnv', 'tenants', 'snapshots', 'access')}
+        record = {key: run[key] for key in ('commit', 'ref', 'previous', 'previousReleaseEnv', 'tenants', 'bound', 'snapshots', 'access')}
         write_json(self.pool.grace, {**record, 'committedAt': committed, 'expiresAt': expires})
         self.log(f'the snapshots of {run["previous"]["commit"]} are kept until {expires}')
 
@@ -2298,7 +2317,7 @@ class Releaser:
                 self.require_tenant_restored(run, checkout, tenant)
             self.require_control_restored(run)
             self.resolve_canary(tenants)
-            self.assert_runtime_role(checkout, {'tenants': tenants})  # before any Odoo shell opens a restored database
+            self.assert_runtime_role(checkout, self.bound_databases(checkout))  # before any Odoo shell opens a restored database
             for tenant in tenants:
                 self.require_restored_version(checkout, tenant)
         except CommandFailed as error:
@@ -2406,7 +2425,7 @@ class Releaser:
         self.require_same_tenants(record)
         self.require_worker_fence()
         self.require_kept_snapshots(record)
-        run = {**{key: record[key] for key in ('commit', 'ref', 'previous', 'previousReleaseEnv', 'tenants', 'snapshots', 'access')},
+        run = {**{key: record[key] for key in ('commit', 'ref', 'previous', 'previousReleaseEnv', 'tenants', 'bound', 'snapshots', 'access')},
                'phase': 'committed', 'emergency': True, 'startedAt': now()}
         self.hold_and_drain(run)
         self.log(f'WARNING: restoring {record["previous"]["commit"]} discards everything written since {record["committedAt"]}: '
