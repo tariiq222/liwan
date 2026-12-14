@@ -111,6 +111,16 @@ class TestFinanceActions(LiwanFinanceOcaCase):
         self.assertLessEqual({'cancel', 'reset_to_draft'}, allowed)
         self.assertNotIn('cancel', blocked)
 
+    def test_a_posted_invoice_is_judged_on_its_date_not_its_invoice_date(self):
+        bill = self.posted_invoice(self.bill_body(invoice_date='2026-10-18'))
+        self.assertGreater(str(self.env['account.move'].browse(bill['id']).date), '2026-10-20')
+        self.company.fiscalyear_lock_date = '2026-10-20'
+        allowed, blocked = self.actions(self.read(f'{INVOICES}/{bill["id"]}'))
+        self.assertLessEqual({'cancel', 'reset_to_draft'}, allowed)
+        self.assertFalse({'cancel', 'reset_to_draft'} & set(blocked))
+        result = self.api('POST', f'{INVOICES}/{bill["id"]}/reset-to-draft', json={})
+        self.assertEqual(result.status_code, 200, result.text)
+
     def test_a_closed_period_blocks_what_the_server_refuses_as_period_locked(self):
         draft, posted = self.make_invoice(), self.make_invoice('posted')
         self.company.fiscalyear_lock_date = LOCKED
@@ -120,6 +130,14 @@ class TestFinanceActions(LiwanFinanceOcaCase):
         self.assertEqual({key: blocked[key] for key in ('cancel', 'reset_to_draft')}, {'cancel': 'period_locked', 'reset_to_draft': 'period_locked'})
         self.assertRefused(self.api('POST', f'{INVOICES}/{draft["id"]}/post', json={}), 422, 'period_locked')
         self.assertRefused(self.api('POST', f'{INVOICES}/{posted["id"]}/cancel', json={}), 422, 'period_locked')
+
+    def test_a_sale_draft_without_an_invoice_date_is_judged_on_the_day_it_posts(self):
+        draft = self.make_invoice()
+        self.env['account.move'].browse(draft['id']).write({'invoice_date': False, 'date': '2026-10-15'})
+        self.company.fiscalyear_lock_date = LOCKED
+        allowed, blocked = self.actions(self.read(f'{INVOICES}/{draft["id"]}'))
+        self.assertIn('post', allowed)
+        self.assertNotIn('post', blocked)
 
     def test_a_reader_is_offered_only_the_print(self):
         posted = self.make_invoice('posted')

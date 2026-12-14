@@ -29916,6 +29916,7 @@
         "enum": [
           "year_not_ended",
           "has_drafts",
+          "unposted_depreciation",
           "previous_year_open",
           "account_not_closable",
           "no_retained_earnings_account",
@@ -29931,6 +29932,7 @@
             "enum": [
               "year_not_ended",
               "has_drafts",
+              "unposted_depreciation",
               "previous_year_open",
               "account_not_closable",
               "no_retained_earnings_account",
@@ -29963,6 +29965,7 @@
           "period_locked",
           "year_not_ended",
           "has_drafts",
+          "unposted_depreciation",
           "previous_year_open",
           "account_not_closable",
           "no_retained_earnings_account",
@@ -30024,6 +30027,7 @@
                   "enum": [
                     "year_not_ended",
                     "has_drafts",
+                    "unposted_depreciation",
                     "previous_year_open",
                     "account_not_closable",
                     "no_retained_earnings_account",

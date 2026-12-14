@@ -47,3 +47,9 @@ access_finance_audit_zatca_submit_event,finance audit zatca submit: liwan.financ
 access_finance_audit_zatca_environment_event,finance audit zatca environment: liwan.finance.audit.event,model_liwan_finance_audit_event,group_cap_finance_zatca_environment,0,0,1,0
 access_finance_partners_manage_partner_bank,finance partners manage: res.partner.bank,base.model_res_partner_bank,group_cap_finance_partners_manage,1,1,1,0
 access_finance_partners_manage_bank,finance partners manage: res.bank,base.model_res_bank,group_cap_finance_partners_manage,1,1,1,0
+access_finance_setup_manage_asset,finance setup manage: account.asset,account_asset_management.model_account_asset,group_cap_finance_setup_manage,1,0,0,0
+access_finance_setup_manage_asset_line,finance setup manage: account.asset.line,account_asset_management.model_account_asset_line,group_cap_finance_setup_manage,1,0,0,0
+access_finance_closing_read_asset,finance closing read: account.asset,account_asset_management.model_account_asset,group_cap_finance_closing_read,1,0,0,0
+access_finance_closing_read_asset_line,finance closing read: account.asset.line,account_asset_management.model_account_asset_line,group_cap_finance_closing_read,1,0,0,0
+access_finance_closing_manage_asset,finance closing manage: account.asset,account_asset_management.model_account_asset,group_cap_finance_closing_manage,1,0,0,0
+access_finance_closing_manage_asset_line,finance closing manage: account.asset.line,account_asset_management.model_account_asset_line,group_cap_finance_closing_manage,1,0,0,0

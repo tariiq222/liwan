@@ -14,12 +14,17 @@ from .idempotency import (
     idempotent,
     require_delivery_capability,
 )
-from .write_support import attempt, company_records, is_period_locked, period_locked
+from .write_support import company_records
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
     requires_capability,
     requires_feature,
+)
+from odoo.addons.liwan_finance.models.posting_gate import (
+    attempt,
+    is_period_locked,
+    period_locked,
 )
 from odoo.addons.liwan_finance.serializers.parsing import parse_id_list
 from odoo.addons.liwan_finance.serializers.payment import (
@@ -340,7 +345,7 @@ class FinancePaymentController(http.Controller):
             payment.action_post()
             return payment
 
-        payment = attempt(create, day=parsed['payment_date'], journal=journal)
+        payment = attempt(create, day=parsed['payment_date'], journal=journal, company=request.env.company)
         request.env['liwan.finance.audit.event']._liwan_log('payment_created', payment, outcome=payment.state)
         return request.make_json_response(dump_payment(payment), status=201)
 
@@ -377,7 +382,7 @@ class FinancePaymentController(http.Controller):
             _reconcile_transfer(outbound | inbound)
             return outbound, inbound
 
-        outbound, inbound = attempt(create, day=parsed['payment_date'], journal=source)
+        outbound, inbound = attempt(create, day=parsed['payment_date'], journal=source, company=company)
         for payment in (outbound, inbound):
             request.env['liwan.finance.audit.event']._liwan_log('transfer_created', payment, outcome=payment.state)
         return request.make_json_response({'outbound': dump_payment(outbound), 'inbound': dump_payment(inbound)}, status=201)
