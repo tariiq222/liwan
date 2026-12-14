@@ -77,6 +77,7 @@ class RuntimeRoleTests(unittest.TestCase):
         self.database = 'liwan_role_test_' + uuid.uuid4().hex[:12]
         self.addCleanup(self.drop, self.database)
         self.create_tenant(self.database)
+        self.bound = [self.database]  # every tenant database the registry would bind
 
     def drop(self, database):
         self.cluster.sql('postgres', f'DROP DATABASE IF EXISTS "{database}" WITH (FORCE)')
@@ -180,6 +181,7 @@ class RuntimeRoleTests(unittest.TestCase):
     def target(self):
         target = 'liwan_scratch_' + uuid.uuid4().hex
         self.addCleanup(self.drop, target)
+        self.bound.append(target)
         return target
 
     def test_a_backup_and_restore_round_trip_returns_the_tables_to_their_owning_roles(self):
@@ -198,7 +200,7 @@ class RuntimeRoleTests(unittest.TestCase):
                 self.assertEqual(self.cluster.sql(target, "SELECT string_agg(extname || ':' || pg_get_userbyid(extowner), ',' ORDER BY extname) FROM pg_extension WHERE extname <> 'plpgsql'"),
                                  'pg_trgm:postgres,pgcrypto:postgres,vector:postgres')
                 self.assertEqual(self.cluster.sql('postgres', f"SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '{target}'"), POSTGRES_ADMIN_ROLE)
-                self.cluster.sql('postgres', runtime_role_assertion_sql(ODOO_RUNTIME_ROLE, [target]))
+                self.cluster.sql('postgres', runtime_role_assertion_sql(ODOO_RUNTIME_ROLE, self.bound))
                 # Odoo keeps its AI queue grants: the schema USAGE from the skeleton and the table grants the liwan_ai pass restored.
                 done = self.as_runtime(target, "INSERT INTO liwan_ai.ai_outbox (body) VALUES ('again'); INSERT INTO res_partner (name) VALUES ('sara'); CREATE TABLE after_restore (id int)")
                 self.assertEqual(done.returncode, 0, done.stderr)
@@ -217,7 +219,7 @@ class RuntimeRoleTests(unittest.TestCase):
         self.assertEqual(self.owners(target)[:2], ['evil_log:odoo', 'ir_config_parameter:odoo'])
         self.assertEqual(self.cluster.sql(target, "SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace AND pg_get_userbyid(relowner) <> 'odoo' "
                                                   "AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = pg_class.oid AND d.deptype = 'e')"), '0')
-        self.cluster.sql('postgres', runtime_role_assertion_sql(ODOO_RUNTIME_ROLE, [target]))
+        self.cluster.sql('postgres', runtime_role_assertion_sql(ODOO_RUNTIME_ROLE, self.bound))
 
     def test_the_old_superuser_restore_would_have_been_exploited_by_the_same_fixture(self):
         """Control: the fixture bites. The pre-change restore (admin session, dumped owners) lets planted code reach superuser power."""

@@ -384,10 +384,48 @@ class StepTests(unittest.TestCase):
                     return original(argv, stdin=stdin, timeout=timeout)
                 with self.assertRaisesRegex(TemplateError, '^template_command_timeout$'):
                     TenantTemplates(COMPOSE, run).build('liwan_template_x', MODULES, 'liwan-template-build', Path(raw))
-                self.assertEqual([argv for argv, _, _ in stack.calls[-2:]],
-                                 [['docker', 'kill', 'liwan-template-build'], ['docker', 'rm', '--force', 'liwan-template-build']])
+                removal = [['docker', 'kill', 'liwan-template-build'], ['docker', 'rm', '--force', 'liwan-template-build']]
+                self.assertEqual([argv for argv, _, _ in stack.calls[-4:-2]], removal)
                 self.assertFalse(any('RENAME TO' in stdin for _, stdin, _ in stack.calls))
                 self.assertEqual(list(Path(raw).iterdir()), [])
+
+    def test_a_failed_build_drops_its_open_build_database_and_filestore_again(self):
+        build = 'liwan_template_x_build'
+        for failing in ('-i', 'shell'):
+            with tempfile.TemporaryDirectory() as raw:
+                stack = FakeStack(fail=lambda argv: failing in argv)
+                with self.assertRaisesRegex(TemplateError, '^template_command_failed$'):
+                    TenantTemplates(COMPOSE, stack).build('liwan_template_x', MODULES, 'liwan-template-build', Path(raw))
+                drop = f'DROP DATABASE IF EXISTS "{build}" WITH (FORCE);\n'
+                self.assertEqual(stack.sql().count(drop), 2)  # the one before the build and the one after its failure
+                self.assertIn(drop, stack.sql()[-1:])
+                scripts = [argv[-1] for argv, _, _ in stack.calls if '/opt/venv/bin/python' in argv]
+                self.assertEqual(scripts[-1], tenant_template.remove_filestore_script(build))
+
+    def test_a_build_database_that_cannot_be_dropped_is_named_and_the_cause_is_kept(self):
+        build = 'liwan_template_x_build'
+        with tempfile.TemporaryDirectory() as raw:
+            drops = []
+
+            def run(argv, *, stdin='', timeout=90):
+                if '-i' in argv:
+                    raise TemplateError('template_command_timeout')
+                if stdin.startswith('DROP DATABASE'):
+                    drops.append(stdin)
+                    if len(drops) > 1:
+                        raise TemplateError('template_command_failed')
+                return FakeStack()(argv, stdin=stdin, timeout=timeout)
+            with self.assertRaises(TemplateError) as raised:
+                TenantTemplates(COMPOSE, run).build('liwan_template_x', MODULES, 'liwan-template-build', Path(raw))
+        self.assertEqual(str(raised.exception), 'template_build_cleanup_failed')
+        self.assertEqual(raised.exception.detail, f'{build} was left behind after template_command_timeout; drop it as the admin role')
+        self.assertEqual(str(raised.exception.__cause__), 'template_command_failed')
+
+    def test_a_successful_build_is_dropped_once_only_before_it_starts(self):
+        with tempfile.TemporaryDirectory() as raw:
+            stack = FakeStack()
+            TenantTemplates(COMPOSE, stack).build('liwan_template_x', MODULES, 'liwan-template-build', Path(raw))
+        self.assertEqual(len([sql for sql in stack.sql() if sql.startswith('DROP DATABASE')]), 1)
 
     def test_a_build_fits_inside_the_time_the_release_waits_for_it(self):
         from deploy.release import release  # noqa: PLC0415 - only this test needs the release command

@@ -37,7 +37,7 @@ class UpgradeBaselineTest(unittest.TestCase):
             return source[start:source.index('\n}', start)]
 
         seed = source.index('LIWAN_UPGRADE_BOX_STAGE=seed')
-        upgrade = source.index('-u "$MODULES" -i "$MODULES"')
+        upgrade = source.index('-u base -i "$MODULES"')
         check = source.index('box_stage check SECRET_UPGRADE_FIXTURE_OK')
         self.assertLess(source.index(' -i "$MODULES" --without-demo=all'), seed)
         self.assertIn('baseline_id=k1', source[:seed])
@@ -52,3 +52,11 @@ class UpgradeBaselineTest(unittest.TestCase):
         self.assertIn('tenant_shell "box-$1" < deploy/ci/upgrade_secret_box_fixture.py', stage)
         self.assertIn('grep -Fxq "$2" "$SCRATCH_ROOT/box-$1.log"', stage)
         self.assertIn('$PWD/odoo-addons', function_body('tenant_shell'))
+
+    def test_lagging_stock_and_oca_modules_are_seeded_before_the_upgrade_that_must_raise_them(self):
+        source = (upgrade_baseline.ROOT / 'deploy/ci/upgrade.sh').read_text()
+        seed = source.index('< deploy/ci/upgrade_lagging_modules_fixture.py')
+        self.assertLess(source.index(' -i "$MODULES" --without-demo=all'), seed)
+        self.assertLess(seed, source.index('-u base -i "$MODULES"'))
+        self.assertIn('$SCRATCH_ROOT/baseline/odoo-addons', source[:seed][source.rindex('odoo-bin" shell', 0, seed):])
+        self.assertNotIn('-u "$MODULES"', source)

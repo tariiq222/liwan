@@ -58,6 +58,13 @@ LIWAN_INBOX_SECRET_KEY="$legacy_master" LIWAN_SECRET_KEY_ID="$baseline_id" \
 grep -qxE 'SECRET_UPGRADE_(BARE_FERNET|BASELINE)_OK' "$SCRATCH_ROOT/secret-box-seed.log"
 export LIWAN_SECRET_KEY_ID="$current_id"
 unset legacy_master baseline_id ring LIWAN_INBOX_SECRET_KEY
+# One stock and one OCA module left behind their manifest version, without a migration script: only `-u base` raises them.
+LIWAN_COMMERCIAL_CONFIG="$SCRATCH_ROOT/baseline-classification.json" \
+  "$ODOO_PYTHON" "$BASE_ODOO_ROOT/odoo-bin" shell "${ODOO_DB_ARGS[@]}" \
+  --addons-path="$BASE_ODOO_ROOT/odoo/addons,$BASE_ODOO_ROOT/addons,$SCRATCH_ROOT/baseline/odoo-addons,$OCA_PATH" \
+  --data-dir="$SCRATCH_ROOT/data" --logfile="$SCRATCH_ROOT/logs/seed-lagging-modules.log" \
+  -d "$SCRATCH_DB" --no-http < deploy/ci/upgrade_lagging_modules_fixture.py | tee "$SCRATCH_ROOT/lagging-modules-seed.log"
+grep -q '^UPGRADE_LAGGING_MODULES_OK stock=[a-z0-9_]* oca=[a-z0-9_]*$' "$SCRATCH_ROOT/lagging-modules-seed.log"
 fixture="$SCRATCH_ROOT/document-approval.json"
 if [ -f "$SCRATCH_ROOT/baseline/odoo-addons/liwan_documents_hr/__manifest__.py" ] \
   && [ -f "$SCRATCH_ROOT/baseline/odoo-addons/liwan_hr_operations/__manifest__.py" ]; then
@@ -68,14 +75,15 @@ if [ -f "$SCRATCH_ROOT/baseline/odoo-addons/liwan_documents_hr/__manifest__.py" 
     -d "$SCRATCH_DB" --no-http < deploy/odoo/seed_document_approval_upgrade.py > "$fixture"
   python3 -m json.tool "$fixture" >/dev/null
 fi
-# Upgrade to this commit. -i installs the addons the previous release did
-# not have (liwan_meetings, liwan_meetings_pmo); Odoo skips the installed ones.
+# Upgrade to this commit like the release does: -u base raises every installed module (stock and OCA included, so the
+# cron schema gate finds none behind); -i installs the addons the previous release did not have (liwan_meetings,
+# liwan_meetings_pmo); Odoo skips the installed ones.
 python3 deploy/classification.py fixture --database "$SCRATCH_DB" --mode saas --output "$SCRATCH_ROOT/upgrade-classification.json"
 export LIWAN_COMMERCIAL_CONFIG="$SCRATCH_ROOT/upgrade-classification.json"
 "$ODOO_PYTHON" "$ODOO_ROOT/odoo-bin" "${ODOO_DB_ARGS[@]}" \
   --addons-path="$ODOO_ROOT/odoo/addons,$ODOO_ROOT/addons,$PWD/odoo-addons,$OCA_PATH" \
   --data-dir="$SCRATCH_ROOT/data" --logfile="$SCRATCH_ROOT/logs/upgrade.log" \
-  -d "$SCRATCH_DB" -u "$MODULES" -i "$MODULES" --http-port="$ODOO_PORT" --workers=0 --max-cron-threads=0 --stop-after-init 2>&1 | tee "$SCRATCH_ROOT/upgrade-output.log"
+  -d "$SCRATCH_DB" -u base -i "$MODULES" --http-port="$ODOO_PORT" --workers=0 --max-cron-threads=0 --stop-after-init 2>&1 | tee "$SCRATCH_ROOT/upgrade-output.log"
 python3 -B tools/upgrade_log_guard.py "$SCRATCH_ROOT/logs/upgrade.log"
 # Each shell opens a new scratch connection. The CI PostgreSQL bootstrap role can set log_min_error_statement.
 tenant_shell() {

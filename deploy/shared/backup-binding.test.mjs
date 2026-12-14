@@ -40,15 +40,20 @@ test('an unbound tenant exits 2 with no output', () => {
   assert.deepEqual(resolve('nobody'), { status: 2, out: null })
 })
 
-function list(registry, { pending = false } = {}) {
+function run(flag, registry, { pending = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'backup-binding-'))
   try {
     const path = join(dir, 'registry.json')
     writeFileSync(path, typeof registry === 'string' ? registry : JSON.stringify(registry))
     if (pending) writeFileSync(`${path}.pending`, '')
-    const result = spawnSync('node', [RESOLVER, '--list', path], { encoding: 'utf8' })
-    return { status: result.status, out: result.stdout ? JSON.parse(result.stdout) : null }
+    const result = spawnSync('node', [RESOLVER, flag, path], { encoding: 'utf8' })
+    return { status: result.status, stdout: result.stdout }
   } finally { rmSync(dir, { recursive: true, force: true }) }
+}
+
+function list(registry, options) {
+  const { status, stdout } = run('--list', registry, options)
+  return { status, out: stdout ? JSON.parse(stdout) : null }
 }
 
 test('--list prints every non-retired tenant once, suspended ones included', () => {
@@ -72,4 +77,19 @@ test('--list exits 2 with no output while a publication is pending', () => {
 test('--list exits 2 with no output for an invalid registry', () => {
   assert.deepEqual(list('{"schemaVersion":2}'), { status: 2, out: null })
   assert.deepEqual(list('not json'), { status: 2, out: null })
+})
+
+const databases = (registry, options) => run('--databases', registry, options)
+
+test('--databases prints every bound database, retired and suspended tenants included, sorted', () => {
+  assert.deepEqual(databases({ ...base, snapshotRevision: 1, targets }), { status: 0, stdout: 'liwan_gone\nliwan_live\nliwan_paused\n' })
+})
+
+test('--databases of the deny-all bootstrap registry prints nothing', () => {
+  assert.deepEqual(databases({ ...base, snapshotRevision: 0, targets: [] }), { status: 0, stdout: '' })
+})
+
+test('--databases exits 2 with no output while a publication is pending or for an invalid registry', () => {
+  assert.deepEqual(databases({ ...base, snapshotRevision: 1, targets }, { pending: true }), { status: 2, stdout: '' })
+  assert.deepEqual(databases('{"schemaVersion":2}'), { status: 2, stdout: '' })
 })

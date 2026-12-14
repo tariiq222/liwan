@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The sixteen owner alerts: which events exist, who receives them, and what a failure must show.
+"""The seventeen owner alerts: which events exist, who receives them, and what a failure must show.
 
 Every assertion here fails when the rule it defends is removed from
 ``deploy/alerts.py``: dropping an event from the enum, letting an unknown name
@@ -161,6 +161,8 @@ def one_message(event: AlertEvent) -> AlertMessage:
     if event is AlertEvent.CHECKOUT_UNRESOLVED:
         return alerts.check_checkouts(fake_probes(answers={'payment_provider': '3'}), psql='psql',
                                       database=TENANT_DATABASE, timestamp=NOW)
+    if event is AlertEvent.DATABASE_UNBOUND:
+        return alerts.database_unbound_message(host='app-1', databases=['cap_tpl', 'old_db'], timestamp=NOW)
     if event is AlertEvent.CHECK_FAILED:
         return alerts.check_failed_message(check='cron_stuck', target=TENANT_DATABASE,
                                            reason='psql exited 2', timestamp=NOW)
@@ -172,13 +174,13 @@ def has_arabic(text: str) -> bool:
     return any(letter in text for letter in ARABIC_LETTERS)
 
 
-class TestTheSixteenEvents(unittest.TestCase):
-    def test_exactly_the_sixteen_decided_events_exist_and_no_other(self):
+class TestTheSeventeenEvents(unittest.TestCase):
+    def test_exactly_the_seventeen_decided_events_exist_and_no_other(self):
         self.assertEqual(
             sorted(event.value.name for event in AlertEvent),
             ['backup_failed', 'backup_stale', 'check_failed', 'checkout_unresolved',
              'container_unhealthy', 'cron_stuck',
-             'db_connections_high', 'deploy_failed', 'deploy_rollback_failed', 'disk_high',
+             'database_unbound', 'db_connections_high', 'deploy_failed', 'deploy_rollback_failed', 'disk_high',
              'inodes_high', 'queue_stuck', 'restore_drill_failed', 'service_down',
              'service_recovered', 'tls_expiring'],
         )
@@ -1056,6 +1058,26 @@ class TestRepeatedChecks(unittest.TestCase):
         self.assertEqual(outcome.check, ('check_failed.https_probe', 'prod'))
         outcome, _ = self.dispatch(['disk_high', '--host', 'h', '--used-percent', '99'], fake_probes())
         self.assertIsNone(outcome.check)
+
+    def test_unbound_databases_are_named_in_the_alert_and_keyed_by_the_host(self):
+        seen = []
+
+        def hold(check, message):
+            seen.append((check, message.event, message.observed))
+            return True
+
+        outcome, calls = self.dispatch(['database_unbound', '--host', 'app-1', '--databases', 'cap_tpl,old_db'],
+                                       fake_probes(), hold)
+        self.assertEqual(seen, [(('database_unbound', 'app-1'), AlertEvent.DATABASE_UNBOUND, 'cap_tpl، old_db')])
+        self.assertEqual((outcome.code, len(calls)), (alerts.EXIT_OK, 1))
+        self.assertIn('cap_tpl', calls[0])
+        self.assertIn('old_db', calls[0])
+
+    def test_unbound_databases_that_are_not_identifiers_or_not_named_are_refused(self):
+        for value in ('', ',', "x'; drop", 'host=other dbname=x'):
+            with self.subTest(value=value):
+                outcome, calls = self.dispatch(['database_unbound', '--host', 'app-1', '--databases', value], fake_probes())
+                self.assertEqual((outcome.code, calls), (alerts.EXIT_REFUSED, []))
 
     def test_only_a_database_that_did_not_answer_in_time_is_a_timeout(self):
         timeout = fake_probes()

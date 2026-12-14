@@ -108,6 +108,7 @@ class Env(dict):
 class TestResealSecrets(unittest.TestCase):
     def setUp(self):
         self.current = 'k1'
+        self.gate_reason = None
         self.ring = {'k1', 'k2'}
         self.sealed = {}
         self.box = SimpleNamespace(
@@ -143,8 +144,13 @@ class TestResealSecrets(unittest.TestCase):
             'odoo.addons': SimpleNamespace(),
             'odoo.addons.liwan_core': SimpleNamespace(),
             'odoo.addons.liwan_core.models': SimpleNamespace(secret_box=self.box),
+            'odoo.addons.liwan_shared_dbselect': SimpleNamespace(schema_problem=self.schema_problem),
             'psycopg2': SimpleNamespace(Error=PostgresError),
         }
+
+    def schema_problem(self, cr):
+        self.assertIs(cr, self.env.cr)
+        return self.gate_reason
 
     def execute(self, query, *, log_exceptions=True):
         self.assertFalse(log_exceptions)
@@ -403,3 +409,11 @@ class TestResealSecrets(unittest.TestCase):
         code, stdout, _ = self.run_script('upgrade_smoke')
         self.assertEqual(code, 1)
         self.assertIn('UPGRADE_SMOKE_FAIL liwan_inbox state=to upgrade\n', stdout)
+
+    def test_upgrade_smoke_refuses_a_database_the_cron_schema_gate_would_skip(self):
+        self.gate_reason = 'module_version_differs'
+        code, stdout, _ = self.run_script('upgrade_smoke')
+        self.assertEqual(code, 1)
+        self.assertIn('UPGRADE_SMOKE_FAIL cron schema gate refuses this database: module_version_differs\n', stdout)
+        self.assertIn('UPGRADE_SMOKE_FAILED\n', stdout)
+        self.assertNotIn('UPGRADE_SMOKE_OK', stdout)

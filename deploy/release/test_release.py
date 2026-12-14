@@ -206,7 +206,11 @@ class FakePostgres:
                 self.acls[names[1]] = self.acls.pop(names[0], None)
             return error
         if statement.startswith('DO $$') and 'privileged_or_missing_role' in statement:
-            return 'privileged_or_missing_role' if case.runtime_role_violation else None
+            if case.runtime_role_violation:
+                return 'privileged_or_missing_role: odoo'
+            bound = set(re.findall(r"'([^']+)'", re.search(r'ARRAY\[(.*?)\]', statement).group(1)))
+            stray = sorted(case.stray_databases - bound) if 'unbound_database_granted' in statement else []
+            return f'unbound_database_granted: {", ".join(stray)}' if stray else None
         if statement.startswith(('GRANT', 'REVOKE')):
             return self.require(names[0], True) or self.change_acl(statement, names)
         if statement.startswith('ALTER DATABASE'):
@@ -434,6 +438,8 @@ class FakeRunner:
             case.worker_running = case.permit.exists()
             case.worker_started_after_served.append((case.state / 'served.json').exists()
                                                     and case.served_commit() == case.expected_worker_commit)
+        if argv[0] == 'node' and '--databases' in argv:
+            return 0, ''.join(f'{name}\n' for name in sorted(case.tenant_names + case.retired_names))
         if argv[0] == 'node':
             return 0, json.dumps([{'tenantId': f't{index}', 'database': name, 'enabled': f't{index}' not in case.suspended_tenants,
                                    'filestore': name}
@@ -697,6 +703,8 @@ class ReleaseTest(unittest.TestCase):
         self.stop_at_create = False
         self.fail_create = False
         self.runtime_role_violation = False
+        self.retired_names = []  # databases of retired tenants: the registry still binds them
+        self.stray_databases = set()  # databases the runtime role can connect to that the registry may not bind
         self.admin_role_missing = False
         self.admin_password_wrong = False
         self.db_unreachable = False
@@ -793,6 +801,12 @@ class ReleaseTest(unittest.TestCase):
             config = self.paths.config_root / 'staging.env'
             config.write_text(config.read_text() + f'{release.CANARY_KEY}={canary}\n')
 
+    @staticmethod
+    def assert_upgrades_every_installed_module(call):
+        """``-u base`` raises every installed module (stock and OCA included); ``-i`` carries the release's module list."""
+        assert call[call.index('-u') + 1] == release.UPGRADE_ALL_MODULES == 'base', call
+        assert call[call.index('-i') + 1] == 'liwan_core,liwan_api', call
+
     # --- a clean run -----------------------------------------------------------------------------------
     def test_new_release_is_applied(self):
         self.assertEqual(self.main(), release.EXIT_OK)
@@ -804,7 +818,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(['docker', 'tag', f'{REGISTRY}/liwan-odoo@{AMD64}', f'liwan-odoo:{NEW}'], self.runner.calls)
         upgrade = next(call for call in self.runner.calls if '-u' in call)
         self.assertIn('/usr/local/bin/liwan-odoo', upgrade)
-        self.assertEqual(upgrade[upgrade.index('-u') + 1], 'liwan_core,liwan_api')
+        self.assert_upgrades_every_installed_module(upgrade)
         self.assertEqual(len(self.control_migrations()), 1)
         self.assertNotIn('-e', self.control_migrations()[0])  # a served host never declares its database fresh
         self.assertEqual(len(self.commands('capture')), 2)
@@ -1841,6 +1855,8 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.served(), NEW)
         upgraded = [call[call.index('-d') + 1] for call in self.commands('-u')]
         self.assertEqual(upgraded, ['tenant_one', 'tenant_two'])
+        for call in self.commands('-u'):  # the canary and the tenants behind it are upgraded the same way
+            self.assert_upgrades_every_installed_module(call)
         self.assertEqual(len(self.control_migrations()), 1)  # the control plane is migrated once, with the canary
 
     def test_the_probe_goes_to_the_canary_tenant_only(self):
@@ -2230,7 +2246,7 @@ class ReleaseTest(unittest.TestCase):
                'previous': {'commit': OLD, 'odooCommit': 'e' * 40, 'version': [1, 0, 6]},
                'previousReleaseEnv': release.release_env_text(OLD, 'e' * 40), 'phase': phase,
                'tenants': [{'tenantId': 't1', 'database': name, 'filestore': str(self.filestore(name))} for name in names],
-               'snapshots': {}, 'access': {}}
+               'bound': names, 'snapshots': {}, 'access': {}}
         write_smoke(self.paths.releases / NEW)
         if phase != 'verified':
             self.permit.unlink(missing_ok=True)
@@ -3640,6 +3656,66 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(len(self.assertion_runs()), 1)
         self.assertEqual(os.readlink(self.paths.current), str(self.paths.releases / OLD))
 
+    def assertion_statements(self):
+        return [stdin for call, stdin in zip(self.runner.calls, self.runner.stdins)
+                if 'psql' in call and stdin and 'privileged_or_missing_role' in stdin]
+
+    def test_the_prepare_step_asserts_the_owner_rule_and_the_capture_adds_the_binding_rule(self):
+        self.assertEqual(self.main(), release.EXIT_OK)
+        prepare, capture, start = self.assertion_statements()
+        self.assertNotIn('unbound_database_granted', prepare)  # the worker still runs: a tenant being provisioned holds CONNECT first
+        for reason in ('privileged_or_missing_role', 'database_owner_rejected', 'database_create_granted'):
+            self.assertIn(reason, prepare)
+        self.assertIn('unbound_database_granted', capture)
+        self.assertIn('unbound_database_granted', start)
+
+    def test_a_database_the_registry_does_not_bind_is_refused_at_the_capture_after_the_worker_drained_and_is_named(self):
+        self.stray_databases = {'cap_tpl'}
+        self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused runtime_role_rejected')
+        self.assertIn('unbound_database_granted: cap_tpl', self.log_stream.getvalue())
+        self.assertEqual(self.served(), OLD)
+        self.assertEqual(self.commands('capture'), [])
+        self.assertEqual(self.commands('-u'), [])
+        self.assertEqual(len(self.assertion_runs()), 2)  # prepare passed, the capture refused
+        self.assertTrue(self.permit.exists())  # only the worker was stopped, and it is permitted again
+        self.assertEqual(json.loads((self.state / 'failed.json').read_text())['reason'], 'runtime_role_rejected')
+        self.assertFalse(self.pool.marker.exists())
+
+    def test_a_tenant_being_provisioned_while_the_release_prepares_does_not_refuse_it(self):
+        self.stray_databases = {'tenant_new'}  # cloned and granted CONNECT, its registry entry not published yet
+
+        def published(argv, stdin):
+            if 'pull' in argv:  # the prepare step has passed; the worker drains and finishes the tenant before the inventory
+                self.retired_names = ['tenant_new']
+        self.on_command = published
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.served(), NEW)
+        self.assertFalse((self.state / 'failed.json').exists())
+
+    def test_every_check_of_the_role_gets_the_databases_the_registry_binds_retired_tenants_included(self):
+        self.two_tenants()
+        self.retired_names = ['tenant_gone']
+        self.stray_databases = {'tenant_gone'}  # granted, not live: only the registry's retired entry keeps it from being stray
+        self.assertEqual(self.main(), release.EXIT_OK)
+        runs = [stdin for call, stdin in zip(self.runner.calls, self.runner.stdins)
+                if 'psql' in call and stdin and 'privileged_or_missing_role' in stdin]
+        self.assertGreaterEqual(len(runs), 3)  # prepare, capture, and a start step for each database start
+        for stdin in runs:
+            self.assertIn("ARRAY['tenant_gone', 'tenant_one', 'tenant_two']", stdin)
+
+    def test_the_bound_databases_are_read_with_the_candidates_own_resolver(self):
+        self.assertEqual(self.main(), release.EXIT_OK)
+        reads = [call for call in self.runner.calls if call[0] == 'node' and '--databases' in call]
+        self.assertTrue(reads)
+        self.assertTrue(all(str(self.paths.releases / NEW) in call[1] for call in reads))
+
+    def test_an_invalid_bound_database_name_is_refused_before_anything_stops(self):
+        self.retired_names = ['Not-A-Database']
+        self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused invalid_tenant_registry')
+        self.assertEqual(self.compose_stops(), [])
+
     def test_an_old_volume_without_the_admin_role_is_refused_before_any_pull_and_once_per_candidate(self):
         self.admin_role_missing = True  # every `-U postgres` session fails, not only the role assertion
         self.assertEqual(self.main(), release.EXIT_REFUSED)
@@ -3731,7 +3807,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.served(), NEW)
         self.assertFalse(self.compose_stops() or self.commands('capture'))
         self.assertEqual(len(self.sql), 1)  # only the runtime role assertion, run before any application starts
-        self.assertIn("RAISE EXCEPTION 'privileged_or_missing_role'", self.sql[0])
+        self.assertIn("RAISE EXCEPTION 'privileged_or_missing_role: %', offenders", self.sql[0])
         (migration,) = self.control_migrations()
         self.assertEqual(migration[-3:], ['-e', 'CONTROL_ALLOW_EMPTY_DATABASE=1', 'control-migrate'])
         (roles,) = self.role_calls  # no capture on a first deploy, so the roles are made once, before the migration that needs them
@@ -4261,8 +4337,9 @@ class ReleaseTest(unittest.TestCase):
         self.two_tenants()
         self.committed()
         record = self.grace()
-        self.assertEqual(sorted(record), ['access', 'commit', 'committedAt', 'expiresAt', 'previous', 'previousReleaseEnv',
-                                          'ref', 'snapshots', 'tenants'])
+        self.assertEqual(sorted(record), ['access', 'bound', 'commit', 'committedAt', 'expiresAt', 'previous',
+                                          'previousReleaseEnv', 'ref', 'snapshots', 'tenants'])
+        self.assertEqual(record['bound'], [tenant['database'] for tenant in record['tenants']])  # what an emergency restore's role check needs, read from the registry once
         self.assertEqual((record['commit'], record['ref']), (NEW, 'refs/tags/release/19.0.1.0.7'))
         self.assertEqual(record['previous']['commit'], OLD)
         self.assertEqual(record['previousReleaseEnv'], release.release_env_text(OLD, 'e' * 40))
@@ -4426,6 +4503,53 @@ class ReleaseTest(unittest.TestCase):
         releaser.prune(run)
         self.assertFalse((self.paths.releases / ANCIENT).exists() or (self.state / f'releases/{ANCIENT}.json').exists())
 
+    def without_bound(self, path):
+        record = release.read_json(path)
+        del record['bound']
+        release.write_json(path, record)
+
+    def registry_reads(self):
+        return [call for call in self.runner.calls if call[0] == 'node' and '--databases' in call]
+
+    def test_a_run_record_without_the_bound_list_reads_the_registry_once_where_the_capture_needs_it(self):
+        self.serve(OLD)
+        self.interrupted('quiescing')
+        self.without_bound(self.state / 'run.json')
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.served(), NEW)
+        self.assertEqual(len(self.registry_reads()), 1)  # the transition read: the inventory already ran, so this is the only one
+        self.assertIn("'tenant_one'", self.assertion_statements()[0])
+
+    def test_a_rollback_of_a_run_record_without_the_bound_list_starts_the_database_with_the_registry_list(self):
+        self.serve(OLD)
+        self.interrupted('upgrading')
+        self.without_bound(self.state / 'run.json')
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back interrupted')
+        self.assertEqual(self.served(), OLD)
+        self.assertEqual(len(self.registry_reads()), 1)
+        self.assertIn("'tenant_one'", self.assertion_statements()[-1])
+
+    def test_a_run_record_without_the_bound_list_is_refused_with_a_named_reason_before_the_rollback_changes_anything(self):
+        self.serve(OLD)
+        self.interrupted('upgrading')
+        self.without_bound(self.state / 'run.json')
+        unreadable = release.ReleaseError('tenant_registry_unavailable')
+        before, sql_before = len(self.runner.calls), len(self.runner.stdins)
+        for command in ((), ('rollback', '--environment', 'staging')):  # the scheduled resume and the operator's rollback
+            with mock.patch.object(release.Releaser, 'bound_databases', side_effect=unreadable):
+                self.assertEqual(self.main(*command), release.EXIT_REFUSED)
+            self.assertEqual(self.result(), 'refused bound_databases_unreadable')
+        self.assertFalse([call for call in self.runner.calls[before:] if ('compose' in call and 'stop' in call)
+                          or call[:2] in (['systemctl', 'stop'], ['systemctl', 'start'])])
+        self.assertFalse([sql for sql in self.runner.stdins[sql_before:]
+                          if sql and ('RENAME TO' in sql or 'DROP DATABASE' in sql or 'ALLOW_CONNECTIONS' in sql)])
+        self.assertEqual(release.read_json(self.state / 'run.json')['phase'], 'upgrading')  # untouched, still resumable
+        self.assertFalse((self.state / 'halted.json').exists() or (self.state / 'failed.json').exists())
+        self.assertEqual(self.main(), release.EXIT_FAILED)  # the registry answers again: the same record rolls back
+        self.assertEqual(self.result(), 'rolled back interrupted')
+        self.assertEqual(self.served(), OLD)
+
     # --- the emergency restore ---------------------------------------------------------------------------------
     def emergency(self, name=NEW, *extra):
         return self.main('emergency-restore', '--environment', 'staging', '--release', name, *extra)
@@ -4525,6 +4649,47 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.runner.reachable['proxy'], OLD)
         self.assertEqual(self.main(), release.EXIT_HALTED)  # the restored-from release is not applied again by itself
         self.assertEqual(self.result(), f'nothing to do: {NEW} failed before (emergency_restore); run "rollback" to try it again')
+
+    def test_the_emergency_restore_of_a_record_without_the_bound_list_reads_the_registry_once(self):
+        self.two_tenants()
+        self.committed()
+        self.without_bound(self.pool.grace)
+        before = len(self.registry_reads())
+        self.assertEqual(self.emergency(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back emergency_restore')
+        self.assertEqual(self.served(), OLD)
+        self.assertEqual(len(self.registry_reads()) - before, 1)
+        self.assertIn("ARRAY['tenant_one', 'tenant_two']", self.assertion_statements()[-1])
+
+    def test_the_emergency_restore_of_a_record_without_the_bound_list_is_refused_when_the_registry_cannot_be_read(self):
+        self.two_tenants()
+        self.committed()
+        self.without_bound(self.pool.grace)
+        unreadable = release.ReleaseError('tenant_registry_unavailable')
+        with mock.patch.object(release.Releaser, 'bound_databases', side_effect=unreadable):
+            self.assert_refused_and_untouched('bound_databases_unreadable')
+
+    def test_the_emergency_restore_is_refused_when_a_database_the_snapshots_do_not_bind_holds_connect(self):
+        self.committed()
+        self.retired_names = ['tenant_late']  # created and retired in the grace period: the registry binds it, the kept list lacks it
+        self.stray_databases = {'tenant_late'}
+        before, sql_before = len(self.runner.calls), len(self.runner.stdins)
+        self.assertEqual(self.emergency(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused runtime_role_rejected')
+        self.assertIn("ARRAY['tenant_one']", self.assertion_statements()[-1])
+        self.assertIn('unbound_database_granted', self.assertion_statements()[-1])
+        self.assertFalse([call for call in self.runner.calls[before:] if 'compose' in call and 'stop' in call])
+        self.assertFalse([sql for sql in self.runner.stdins[sql_before:]
+                          if sql and ('RENAME TO' in sql or 'DROP DATABASE' in sql or 'ALLOW_CONNECTIONS' in sql)])
+        self.assertEqual(self.served(), NEW)
+        self.assertTrue(self.pool.grace.exists() and self.kept_snapshot_databases())
+        self.assertFalse((self.state / 'run.json').exists() or (self.state / 'halted.json').exists()
+                         or (self.state / 'failed.json').exists() or self.pool.marker.exists())
+        permit = release.read_json(self.permit)
+        self.assertEqual((permit['commit'], permit['state']), (NEW, 'committed'))  # the worker has its permit back
+        self.assertTrue(self.worker_running)
+        self.assertNotIn('WARNING', self.log_stream.getvalue())
+        self.assert_all_lockable()
 
     def test_the_emergency_restore_accepts_the_tag_of_the_release(self):
         self.committed()

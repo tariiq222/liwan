@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Piped into `odoo-bin shell`: verify settled modules and coverage of stored key ids."""
+"""Piped into `odoo-bin shell`: verify settled modules, the cron schema gate and coverage of stored key ids."""
 import os
 import sys
 
@@ -9,6 +9,7 @@ from odoo.exceptions import UserError
 from odoo.fields import Domain
 
 from odoo.addons.liwan_core.models import secret_box
+from odoo.addons.liwan_shared_dbselect import schema_problem
 
 PG_LOG_PREREQUISITE = (
     'Unsupported PostgreSQL statement logging. Require log_statement not mod/all and '
@@ -112,6 +113,9 @@ def main(env):
         problems.append('no liwan module is installed')
     if not installed.filtered(lambda module: module.name == 'liwan_platform'):
         problems.append('liwan_platform is not installed')
+    if reason := schema_problem(env.cr):
+        # The shared runtime's cron list would skip this database: its cron would silently stop.
+        problems.append(f'cron schema gate refuses this database: {reason}')
     inspected, key_problems = sealed_key_problems(env, require_sealed=require_sealed == '1')
     problems.extend(key_problems)
     sys.stdout.write(f'UPGRADE_SMOKE_SEALED inspected={inspected}\n')

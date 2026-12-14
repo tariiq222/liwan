@@ -427,6 +427,22 @@ class TestRegistryList(unittest.TestCase):
             with mock.patch.dict(os.environ, {cli.REGISTRY_ENVIRONMENT_VARIABLE: str(missing)}):
                 self.assertEqual(cli.registry_tenants(), [])
 
+    def test_the_databases_include_retired_tenants_and_a_missing_file_binds_nothing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            registry = Path(directory) / 'registry.json'
+            registry.write_text(json.dumps({'schemaVersion': 1, 'snapshotRevision': 1, 'targets': [
+                {'host': 'a.example', 'tenantId': 'acme', 'database': 'liwan_acme', 'filestore': 'liwan_acme',
+                 'enabled': True, 'registryRevision': 1},
+                {'host': 'c.example', 'tenantId': 'gone', 'database': 'liwan_gone', 'filestore': 'liwan_gone',
+                 'enabled': False, 'retired': True, 'registryRevision': 2},
+            ]}), encoding='utf-8')
+            self.assertEqual(sorted(cli.registry_databases(registry)), ['liwan_acme', 'liwan_gone'])
+            self.assertEqual(cli.registry_databases(Path(directory) / 'absent.json'), [])
+            with self.assertRaises(BackupError):
+                cli.registry_databases(registry, run=lambda argv: (0, 'Bad-Name\n'))
+            with self.assertRaises(BackupError):
+                cli.registry_databases(registry, run=lambda argv: (1, ''))
+
 
 class TestUnits(unittest.TestCase):
     SERVICE = (HERE / 'liwan-tenant-backup.service').read_text()

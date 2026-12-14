@@ -11,6 +11,7 @@ import http.client
 import io
 import json
 import ssl
+import subprocess
 import tempfile
 import unittest
 import urllib.error
@@ -20,7 +21,9 @@ from pathlib import Path
 from unittest import mock
 
 from deploy import alerts, host_checks
+from deploy.backup import cli
 from deploy.backup.errors import BackupError
+from deploy.release import tenant_postgres, tenant_template
 
 HERE = Path(__file__).resolve().parent / 'control-plane'
 NOW = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
@@ -81,10 +84,11 @@ class StateCase(unittest.TestCase):
 
 class HostRunCase(StateCase):
     def run_host(self, dispatch, *, tenants=lambda: ['acme', 'beta'], heartbeat=None, config=CONFIG,
-                 binding=lambda tenant: {'database': f'db_{tenant}'}):
+                 binding=lambda tenant: {'database': f'db_{tenant}'}, databases=lambda: ['db_acme', 'db_beta'],
+                 unbound=lambda psql, bound: [], now: datetime = NOW):
         heartbeats: list[str] = []
         code, stderr = self.quietly(lambda: host_checks.run(
-            config, dispatch, self.memory(), tenants=tenants, binding=binding,
+            config, dispatch, self.memory(now), tenants=tenants, binding=binding, databases=databases, unbound=unbound,
             heartbeat=heartbeat or heartbeats.append))
         return code, heartbeats, stderr
 
@@ -334,7 +338,7 @@ def healthy_probes(*, cron: str = '0', error: str | None = None) -> alerts.Probe
 
 
 class TestWhatIsRemembered(HostRunCase):
-    def real_run(self, now: datetime, probes: alerts.Probes, *, transport=None):
+    def real_run(self, now: datetime, probes: alerts.Probes, *, transport=None, unbound=lambda psql, bound: []):
         sent: list[str] = []
         failing = transport
 
@@ -346,7 +350,7 @@ class TestWhatIsRemembered(HostRunCase):
         memory = host_checks.Announcements.load_or_reset(self.state, now)
         code, _ = self.quietly(lambda: host_checks.run(
             CONFIG, dispatch, memory, tenants=lambda: ['acme'], binding=lambda tenant: {'database': 'db_acme'},
-            heartbeat=lambda url: None))
+            databases=lambda: ['db_acme'], unbound=unbound, heartbeat=lambda url: None))
         return code, sent
 
     def test_the_first_alert_is_sent_and_the_same_one_is_held_back_within_the_interval(self):
@@ -429,7 +433,8 @@ class TestWhatIsRemembered(HostRunCase):
         self.assertIn('cron_stuck|db_acme', memory.entries)
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
-            host_checks.run(CONFIG, Recorder(), memory, tenants=list, heartbeat=lambda url: None)
+            host_checks.run(CONFIG, Recorder(), memory, tenants=list, databases=list, unbound=lambda psql, bound: [],
+                            heartbeat=lambda url: None)
         self.assertEqual(host_checks.Announcements.load(self.state, NOW).entries, {})
 
     def test_the_state_is_flushed_to_disk_before_it_replaces_the_old_file(self):
@@ -454,6 +459,277 @@ class TestWhatIsRemembered(HostRunCase):
         self.state.write_text(json.dumps({'version': 1, 'announced': {'k|t': {'event': 'x'}}}), encoding='utf-8')
         with self.assertRaises(host_checks.StateError):
             self.memory()
+
+
+STRAY = 'cap_tpl'
+UNBOUND_COMMAND = ['database_unbound', '--host', 'app-1', '--databases', STRAY]
+PROVISIONING = timedelta(seconds=host_checks.PROVISIONING_WORST_CASE_SECONDS)
+AGED = NOW + PROVISIONING + timedelta(seconds=1)  # a database first seen at NOW is older than any provisioning by now
+
+
+class TestUnboundDatabases(HostRunCase):
+    """A database the runtime role can be served that the registry does not bind (what stalled cron on staging)."""
+
+    def run_real(self, now, *stray, bound=lambda: ['db_acme'], unbound=None):
+        sent: list[str] = []
+
+        def dispatch(argv, gate):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                return alerts.dispatch(argv, env=ENV, transports=alerts.Transports(telegram=sent.append), now=now,
+                                       probes=healthy_probes(), gate=gate)
+
+        memory = host_checks.Announcements.load_or_reset(self.state, now)
+        code, _ = self.quietly(lambda: host_checks.run(
+            CONFIG, dispatch, memory, tenants=lambda: ['acme'], binding=lambda tenant: {'database': 'db_acme'},
+            databases=bound, unbound=unbound or (lambda psql, known: list(stray)), heartbeat=lambda url: None))
+        return code, sent
+
+    def test_it_runs_once_after_the_tenant_checks_with_the_names_and_never_when_nothing_is_unbound(self):
+        recorder = Recorder()
+        first = self.memory()
+        host_checks.run(CONFIG, Recorder(), first, tenants=list, databases=list, unbound=lambda psql, bound: [STRAY, 'other_db'],
+                        heartbeat=lambda url: None)
+        first.save()
+        self.run_host(recorder, unbound=lambda psql, bound: [STRAY, 'other_db'], now=AGED)
+        self.assertEqual(recorder.calls[-1], ['database_unbound', '--host', 'app-1', '--databases', f'{STRAY},other_db'])
+        self.assertEqual(recorder.commands().count('database_unbound'), 1)
+        clean = Recorder()
+        self.run_host(clean)
+        self.assertNotIn('database_unbound', clean.commands())
+
+    def test_the_query_gets_the_registry_databases_and_the_configured_psql(self):
+        seen = []
+        config = host_checks.HostChecksConfig.from_environment({**ENV, 'LIWAN_HOST_CHECKS_PSQL': '/opt/psql'})
+        self.run_host(Recorder(), config=config, unbound=lambda psql, bound: seen.append((psql, bound)) or [])
+        self.assertEqual(seen, [('/opt/psql', ['db_acme', 'db_beta'])])
+
+    def test_it_fires_once_the_database_is_older_than_the_provisioning_worst_case_and_names_it(self):
+        code, sent = self.run_real(NOW, STRAY)
+        self.assertEqual((code, sent), (host_checks.EXIT_OK, []))
+        for minutes in (5, 10, 15):  # two timer runs, and more, while a tenant is still being provisioned
+            self.assertEqual(self.run_real(NOW + timedelta(minutes=minutes), STRAY), (host_checks.EXIT_OK, []))
+        self.assertEqual(self.run_real(NOW + PROVISIONING, STRAY)[1], [])
+        code, sent = self.run_real(AGED, STRAY)
+        self.assertEqual((code, len(sent)), (host_checks.EXIT_OK, 1))
+        self.assertIn(STRAY, sent[0])
+        self.assertIn('database_unbound', sent[0])
+
+    def test_a_standing_one_is_not_repeated_within_the_interval(self):
+        self.run_real(NOW, STRAY)
+        self.assertEqual(len(self.run_real(AGED, STRAY)[1]), 1)
+        self.assertEqual(self.run_real(AGED + timedelta(minutes=5), STRAY)[1], [])
+
+    def test_one_that_vanished_between_two_runs_never_fires_and_is_forgotten(self):
+        self.run_real(NOW, STRAY)
+        self.run_real(NOW + timedelta(minutes=5))
+        self.assertEqual(self.run_real(NOW + timedelta(minutes=10), STRAY)[1], [])
+        self.assertEqual(self.memory().sightings, {STRAY: NOW + timedelta(minutes=10)})
+
+    def test_it_clears_when_gone_so_the_next_appearance_waits_for_its_own_worst_case(self):
+        self.run_real(NOW, STRAY)
+        self.run_real(AGED, STRAY)
+        self.assertIn('database_unbound|app-1', self.memory().entries)
+        self.run_real(AGED + timedelta(minutes=5))
+        self.assertEqual((self.memory().entries, self.memory().sightings), ({}, {}))
+        self.assertEqual(self.run_real(AGED + timedelta(minutes=10), STRAY)[1], [])
+        self.assertEqual(self.run_real(AGED + timedelta(minutes=15), STRAY)[1], [])
+
+    def test_a_new_database_waits_for_its_own_worst_case_and_the_standing_one_is_named_alone(self):
+        self.run_real(NOW, STRAY)
+        sent = self.run_real(AGED, STRAY, 'second_db')[1]
+        self.assertEqual(len(sent), 1)
+        self.assertNotIn('second_db', sent[0])
+        sent = self.run_real(AGED + PROVISIONING + timedelta(seconds=1), STRAY, 'second_db')[1]
+        self.assertEqual(len(sent), 1)
+        self.assertIn('second_db', sent[0])
+
+    def test_an_alert_nobody_received_is_tried_again_on_the_next_run(self):
+        self.run_real(NOW, STRAY)
+        calls = []
+
+        def down(message):
+            calls.append(message)
+            raise OSError('down')
+
+        def dispatch(argv, gate):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                return alerts.dispatch(argv, env=ENV, transports=alerts.Transports(telegram=down),
+                                       now=AGED, probes=healthy_probes(), gate=gate)
+
+        code, _ = self.quietly(lambda: host_checks.run(
+            CONFIG, dispatch, self.memory(AGED), tenants=lambda: ['acme'],
+            binding=lambda tenant: {'database': 'db_acme'}, databases=lambda: [],
+            unbound=lambda psql, bound: [STRAY], heartbeat=lambda url: None))
+        self.assertEqual((code, len(calls)), (host_checks.EXIT_FAILED, 1))
+        self.assertEqual(len(self.run_real(AGED + timedelta(minutes=5), STRAY)[1]), 1)
+
+    def test_an_unreadable_registry_is_a_failed_check_and_nothing_is_called_clean(self):
+        def broken():
+            raise BackupError('could not read the bound databases from the registry')
+
+        recorder = Recorder()
+        code, heartbeats, stderr = self.run_host(recorder, databases=broken, unbound=lambda psql, bound: self.fail('queried'))
+        self.assertEqual((code, heartbeats), (host_checks.EXIT_FAILED, []))
+        self.assertIn('bound_databases', stderr)
+        self.assertIn('check_failed', recorder.commands())
+        self.assertNotIn('database_unbound', recorder.commands())
+
+    def test_a_failing_query_is_a_failed_check_and_a_timeout_stops_later_database_checks(self):
+        def broken(psql, bound):
+            raise alerts.CheckError('psql exited 2')
+
+        recorder = Recorder()
+        code, _, stderr = self.run_host(recorder, unbound=broken)
+        self.assertEqual(code, host_checks.EXIT_FAILED)
+        self.assertIn('unbound_databases app-1', stderr)
+        self.assertNotIn('database_unbound', recorder.commands())
+
+        def slow(psql, bound):
+            raise alerts.CheckTimeout('slow')
+
+        session = host_checks.Session(Recorder(), self.memory())
+        self.quietly(lambda: host_checks.check_unbound_databases(session, CONFIG, databases=lambda: [], unbound=slow))
+        self.assertTrue(session.database_down)
+        host_checks.check_unbound_databases(session, CONFIG, databases=lambda: [], unbound=slow)
+        self.assertEqual(session.skipped, 1)
+
+    def test_a_database_check_that_timed_out_earlier_in_the_run_skips_this_one(self):
+        recorder = Recorder(codes={'db_connections_high': alerts.EXIT_CHECK_FAILED}, timed_out=frozenset({'db_connections_high'}))
+        code, _, stderr = self.run_host(recorder, unbound=lambda psql, bound: self.fail('queried'))
+        self.assertEqual(code, host_checks.EXIT_FAILED)
+        self.assertIn('database check(s) were not run', stderr)
+
+
+class TestTheUnboundQuery(unittest.TestCase):
+    def probes(self, answer: str, seen: list[str] | None = None) -> alerts.Probes:
+        def query(psql, database, sql):
+            if seen is not None:
+                seen.append(sql)
+            return answer
+
+        return alerts.Probes(query=query)
+
+    def test_it_uses_the_release_rules_with_the_role_and_the_bound_databases(self):
+        seen: list[str] = []
+        host_checks.unbound_databases('psql', ['db_acme', 'db_beta'], self.probes('', seen))
+        for reason in host_checks.UNBOUND_RULES:
+            self.assertIn(tenant_postgres.runtime_role_offenders_sql(reason, 'odoo', ['db_acme', 'db_beta']), seen[0])
+
+    def test_an_empty_registry_still_renders_a_typed_array(self):
+        seen: list[str] = []
+        host_checks.unbound_databases('psql', [], self.probes('', seen))
+        self.assertIn('ARRAY[]::text[]', seen[0])
+
+    def test_names_are_sorted_and_what_the_registry_binds_is_not_reported(self):
+        answer = 'zz_stray\ncap_tpl\ndb_acme\ncap_tpl\n'
+        self.assertEqual(host_checks.unbound_databases('psql', ['db_acme'], self.probes(answer)), ['cap_tpl', 'zz_stray'])
+
+    def test_only_a_template_build_name_is_a_build(self):
+        build = 'liwan_template_' + 'a' * 16 + '_' + 'b' * 16 + '_build'
+        self.assertTrue(host_checks.is_template_build(build))
+        self.assertFalse(host_checks.is_template_build(build.removesuffix('_build')))
+        self.assertFalse(host_checks.is_template_build('liwan_template_x_build'))
+
+    def test_a_template_build_is_not_filtered_by_the_query_and_it_needs_no_file_time(self):
+        build = 'liwan_template_' + 'a' * 16 + '_' + 'b' * 16 + '_build'
+        seen: list[str] = []
+        names = host_checks.unbound_databases('psql', [], self.probes(f'{build}\ncap_tpl\n', seen))
+        self.assertEqual(names, sorted([build, 'cap_tpl']))
+        self.assertEqual(len(seen), 1)
+        self.assertNotIn('pg_stat_file', seen[0])
+
+
+    def test_an_answer_that_is_not_a_list_of_names_is_a_failed_check(self):
+        with self.assertRaises(alerts.CheckError):
+            host_checks.unbound_databases('psql', [], self.probes('ERROR: permission denied; drop table'))
+
+    def test_a_bound_name_that_is_not_an_identifier_is_refused_before_any_query(self):
+        probes = alerts.Probes(query=lambda *args: self.fail('queried'))
+        with self.assertRaises(ValueError):
+            host_checks.unbound_databases('psql', ["x'; drop"], probes)
+
+
+class TestStrayDatabasesMemory(StateCase):
+    BUILD = 'liwan_template_' + 'a' * 16 + '_' + 'b' * 16 + '_build'
+    WORST_CASE = timedelta(seconds=tenant_template.BUILD_WORST_CASE_SECONDS)
+    PROVISIONING = PROVISIONING
+
+    def sight(self, now: datetime, *names: str) -> list[str]:
+        memory = self.memory(now)
+        stray = memory.stray_databases(names)
+        memory.dirty = True
+        memory.save()
+        return stray
+
+    def test_any_other_database_is_tolerated_until_it_was_first_seen_longer_ago_than_the_provisioning_worst_case(self):
+        self.assertEqual(self.sight(NOW, STRAY), [])
+        for minutes in (5, 10, 15):
+            self.assertEqual(self.sight(NOW + timedelta(minutes=minutes), STRAY), [])
+        self.assertEqual(self.sight(NOW + self.PROVISIONING, STRAY), [])
+        self.assertEqual(self.sight(NOW + self.PROVISIONING + timedelta(seconds=1), STRAY), [STRAY])
+        self.assertEqual(self.sight(NOW + self.WORST_CASE + timedelta(minutes=5), STRAY), [STRAY])  # still announced, never silenced
+
+    def test_the_provisioning_worst_case_covers_the_clone_the_shells_the_password_check_and_the_ai_setup(self):
+        self.assertEqual(host_checks.PROVISIONING_WORST_CASE_SECONDS, 300 + 180 + 45 + 180 + 300)
+        self.assertGreater(host_checks.PROVISIONING_WORST_CASE_SECONDS, 2 * 300)  # more than two timer runs
+        self.assertLess(host_checks.PROVISIONING_WORST_CASE_SECONDS, tenant_template.BUILD_WORST_CASE_SECONDS)
+
+    def test_a_template_build_is_tolerated_until_it_was_first_seen_longer_ago_than_the_worst_case(self):
+        self.assertEqual(self.sight(NOW, self.BUILD, STRAY), [])
+        self.assertEqual(self.sight(NOW + timedelta(minutes=5), self.BUILD, STRAY), [])
+        self.assertEqual(self.sight(NOW + self.PROVISIONING + timedelta(seconds=1), self.BUILD, STRAY), [STRAY])
+        self.assertEqual(self.sight(NOW + self.WORST_CASE, self.BUILD, STRAY), [STRAY])
+        self.assertEqual(self.sight(NOW + self.WORST_CASE + timedelta(seconds=1), self.BUILD, STRAY), [STRAY, self.BUILD])
+
+    def test_a_build_that_disappeared_starts_its_clock_again(self):
+        self.sight(NOW, self.BUILD)
+        self.sight(NOW + timedelta(minutes=5))
+        self.assertEqual(self.memory().sightings, {})
+        self.assertEqual(self.sight(NOW + self.WORST_CASE + timedelta(minutes=10), self.BUILD), [])
+
+    def test_a_first_sighting_stamped_in_the_future_is_taken_again(self):
+        self.sight(NOW + timedelta(days=30), self.BUILD, STRAY)
+        self.assertEqual(self.sight(NOW, self.BUILD, STRAY), [])
+        self.assertEqual(self.memory().sightings, {self.BUILD: NOW, STRAY: NOW})
+
+    def test_a_sighting_without_a_time_zone_is_a_damaged_state(self):
+        self.state.write_text(json.dumps({'version': 1, 'announced': {}, 'sightings': {STRAY: '2026-12-11T12:00:00'}}),
+                              encoding='utf-8')
+        with self.assertRaises(host_checks.StateError):
+            self.memory()
+
+
+class TestRegisteredDatabases(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.registry = Path(directory.name) / 'registry.json'
+        self.registry.write_text('{}', encoding='utf-8')
+        patcher = mock.patch.dict('os.environ', {cli.REGISTRY_ENVIRONMENT_VARIABLE: str(self.registry)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def answer(self, stdout='', returncode=0):
+        return mock.patch('subprocess.run', return_value=subprocess.CompletedProcess([], returncode, stdout, ''))
+
+    def test_every_database_the_registry_prints_is_returned_through_the_binding_reader(self):
+        with self.answer('db_acme\ndb_retired\n') as run:
+            self.assertEqual(host_checks.registered_databases(), ['db_acme', 'db_retired'])
+        self.assertEqual(run.call_args.args[0], ['node', str(cli.REGISTRY_RESOLVER), '--databases', str(self.registry)])
+
+    def test_a_registry_that_binds_nothing_is_an_empty_list(self):
+        with self.answer(''):
+            self.assertEqual(host_checks.registered_databases(), [])
+
+    def test_a_failing_reader_and_a_bad_name_are_errors_never_an_empty_list_but_a_missing_file_binds_nothing(self):
+        with self.answer('', returncode=2), self.assertRaises(BackupError):
+            host_checks.registered_databases()
+        with self.answer('bad name;\n'), self.assertRaises(BackupError):
+            host_checks.registered_databases()
+        with mock.patch('subprocess.run', side_effect=subprocess.TimeoutExpired('node', 10)), self.assertRaises(BackupError):
+            host_checks.registered_databases()
+        self.registry.unlink()
+        self.assertEqual(host_checks.registered_databases(), [])
 
 
 class TestTheWatcher(StateCase):

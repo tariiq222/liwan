@@ -157,7 +157,8 @@ Schedule a maintenance window. Fence the deployment's writers: drain old Odoo
 processes and the shared worker, and pause tenant provisioning, restores, and
 other direct writers. Do not run a release in parallel. **Only after the writer
 fence is in place**, take the authoritative [release tenant inventory](release/README.md#the-fence-during-a-release):
-`node "$checkout/deploy/shared/backup-binding.mjs" --list "$registry"`, where
+`node "$checkout/deploy/shared/backup-binding.mjs" --list "$registry"` (`--databases` prints every database the
+registry binds, retired tenants included, one per line), where
 `registry` is the deployed `LIWAN_TENANT_REGISTRY_DIR/registry.json` file. Include
 suspended tenants and any additional offline tenant database that can return to
 service. The retirement proof is the census of every tenant **plus the writer
@@ -699,7 +700,7 @@ Storage), and restore is performed by support on request.
 | Encryption | `deploy/backup/artifact.py` (`encrypt_file`/`decrypt_file` through the `openssl` CLI) |
 | Offsite transport | `deploy/s3_client.py` (SigV4; a real S3 store and a filesystem store) |
 | Restore drill | `python3 -B -m deploy.backup drill` (restores the newest artifact into a scratch database) |
-| Alerts | `deploy/alerts.py` (email and Telegram; sixteen events) |
+| Alerts | `deploy/alerts.py` (email and Telegram; seventeen events) |
 
 Every credential is an environment variable, never a repository file:
 
@@ -720,7 +721,8 @@ LIWAN_TENANT_REGISTRY_PATH # absolute path to the trusted shared tenant registry
 
 `liwan-tenant-backup.timer` (`deploy/control-plane/`) starts `liwan-tenant-backup.service` at minute 15 of every hour. One run is
 `python3 -B -m deploy.backup.schedule`: it lists the tenants the published registry still binds (the list `deploy/shared/backup-binding.mjs --list`
-gives the release; retired tenants are left out, suspended ones are kept), then for each tenant in turn captures an `hourly` artifact (and a
+gives the release; retired tenants are left out, suspended ones are kept; `--databases` is the other list, every bound database
+retired ones included, used by the unbound-database checks), then for each tenant in turn captures an `hourly` artifact (and a
 `daily` one in the 02:00 UTC hour), prunes, and checks that the newest complete artifact is within the RPO. The check runs after the capture,
 so it reports a tenant whose capture produced nothing new, not the normal gap between two runs. A failed capture or prune raises `backup_failed`
 and a stale or missing newest artifact raises `backup_stale`, both through `deploy/alerts.py` with the tenant id as the target; one tenant's
@@ -864,31 +866,40 @@ Restoring onto a newer release needs a step that upgrades the restored database 
 ## Alerts (owner decisions 2026-11-06)
 
 Alerts reach the owner by **email and Telegram** (never WhatsApp). `deploy/alerts.py`
-emits exactly sixteen events: failed backup, backup older than the RPO, disk above the
+emits exactly seventeen events: failed backup, backup older than the RPO, disk above the
 threshold, container unhealthy, restore drill failed, deploy failed (rolled back, deploys
 halted), deploy rollback failed (service left in maintenance), vendor service down and
 recovered, TLS certificate under 14 days, inodes at 80%, PostgreSQL connections at 80%,
-stuck queues, stuck crons, Paymob checkouts left unresolved for a day, and a check that could not run. Nothing else. A channel
+stuck queues, stuck crons, Paymob checkouts left unresolved for a day, a database granted to the runtime role that the registry does not bind, and a check that could not run. Nothing else. A channel
 that fails to deliver is reported, never silently dropped, and one failing channel
 does not stop the other. The bot token, chat id and SMTP credentials are environment
 values the owner provides.
 
 The measuring checks (`tls_expiring`, `inodes_high`, `db_connections_high`, and `queue_stuck`,
-`cron_stuck`, `checkout_unresolved` per tenant) are run together by `python3 -B -m deploy.host_checks`,
-started by `liwan-host-checks.timer`. One failing check does not stop the others. The run exits non-zero
+`cron_stuck`, `checkout_unresolved` per tenant, and `database_unbound` once) are run together by
+`python3 -B -m deploy.host_checks`, started by `liwan-host-checks.timer`. One failing check does not stop the others. The run exits non-zero
 when an alert was not delivered, a check could not measure, or no alert channel is configured, so the unit
 shows failed. After a run in which every check ended well it calls the optional
 `LIWAN_HOST_CHECKS_HEARTBEAT_URL` (https, a secret, never printed). The run remembers what it announced
 (the unit's `StateDirectory`): the same alert for the same check and target is sent again only after 24 hours,
 or earlier when its value changes, and a cleared condition is forgotten, so a standing problem does not repeat every
 five minutes. An early re-send on a changed value applies to the counted events (stuck queues, stuck crons, unresolved
-checkouts) and to `check_failed` and `backup_failed`; the certificate days, inode and connection percentages and a
+checkouts), to `database_unbound` (its names) and to `check_failed` and `backup_failed`; the certificate days, inode and connection percentages and a
 backup's age change on every run, so their changes are not news (inodes going from 81% to 99% stays silent for up to
 24 hours). A damaged or unreadable state file is announced as `check_failed` (`state_file`), the run goes on with
 an empty memory and exits non-zero, and the file is rewritten only after that announcement was delivered (otherwise it
 stays damaged and the next run announces it again). A state file that cannot be written (read-only filesystem, unwritable
 directory) is announced alone: the run withholds every other alert, because nothing could remember them, still runs the
 checks and exits non-zero. After the first database timeout the other database checks of that run are not run.
+
+`database_unbound` asks PostgreSQL which databases the runtime role `odoo` is served (the same two rules the release
+applies, `database_owner_rejected` and `unbound_database_granted` in `deploy/release/tenant_postgres.py`) and compares them with
+every database the registry binds, retired tenants included (`node deploy/shared/backup-binding.mjs --databases "$registry"`).
+It names a database only once it was first seen longer ago than its worst case, because provisioning clones and grants a tenant database before
+the registry is published: `PROVISIONING_WORST_CASE_SECONDS` (`deploy/host_checks.py`, 1005 seconds, about 17 minutes: the clone, two Odoo shells, the password check and the AI setup, each at its timeout) for any database, and for a template build (`liwan_template_*_build`) the build's worst case (`BUILD_WORST_CASE_SECONDS`,
+about 45 minutes). PostgreSQL keeps no creation time and the host-checks role cannot read file times, so the state file records when each such database was first seen and forgets it when it is gone. A failed build drops its own database,
+so an older one is a stray like any other. It clears when the databases are gone. A registry or a query that cannot be read is `check_failed` (`bound_databases` or `unbound_databases`) and
+fails the run, never a clean result. What to do is in [A database that is not bound](#a-database-that-is-not-bound).
 
 The two Oracle VMs watch each other (owner decision D1, 2026-12-11), with no third server and no hosted
 service. `python3 -B -m deploy.host_checks watch`, started by `liwan-host-watch.timer` on the OTHER host,
@@ -904,6 +915,36 @@ Jeddah-wide outage), nobody watches. Neither timer has been installed on a live 
 
 The operator procedure and the per-alert first action are in
 [operations/saas-commercial-runbook.md](../docs/operations/saas-commercial-runbook.md) §5.
+
+## A database that is not bound
+
+Raised by the `database_unbound` alert, or by a release that stops with `unbound_database_granted: <names>` or
+`database_owner_rejected: <names>`. The runtime role `odoo` can be served those databases, but the tenant registry binds none of
+them. Odoo's cron walks every database it is served, and one that is behind the code (a half-built clone, a leftover from a
+failed provisioning, a manual copy) stalls cron for every tenant. The release refuses with nothing to recover. `database_owner_rejected`
+is refused in the prepare step with nothing stopped. `unbound_database_granted` is refused at the capture step, after the worker was drained:
+only the worker was stopped and it gets its permit back (a tenant being provisioned holds `CONNECT` before the registry binds it, so the prepare step does not assert it).
+Both write the candidate to `failed.json`, so the next `run` answers `nothing to do` until `rollback` clears it. The alert is the same finding on a running host. The alert waits until a database was first seen more than
+`PROVISIONING_WORST_CASE_SECONDS` ago (about 17 minutes, so the fifth five-minute run), so a tenant being provisioned does not fire it; a database still there after that is a stray.
+
+1. List what the role can reach and compare with the registry (as the admin role):
+
+   ```sql
+   SELECT datname FROM pg_database WHERE has_database_privilege('odoo', oid, 'CONNECT') AND NOT datistemplate;
+   ```
+
+   ```bash
+   node "$checkout/deploy/shared/backup-binding.mjs" --databases "$registry"
+   ```
+
+   A database in the first list and not in the second is the one named in the alert or the refusal. The first list also
+   shows `postgres` and the databases of every tenant; those are expected.
+2. Confirm it is not a tenant: no tenant in the registry names it, and it is not the database of a tenant that is being
+   provisioned right now. A database that appears in the registry later is no longer reported.
+3. Remove it, through the tenant drop effect when it belongs to a tenant that was removed, or by hand as the admin role
+   (`DROP DATABASE "<name>"`) after step 2. Do not grant it, bind it in the registry or add it to a list to make the
+   release or the alert pass: it would then be served and run cron like a tenant.
+4. After a refusal, run `rollback` first: the candidate is recorded in `failed.json` and `run` does nothing for it until `rollback` clears it. Then run the release again. For the alert alone, wait for the next `liwan-host-checks.timer` run; it clears when the database is gone.
 
 ## Error reporting (owner decision 2026-11-18)
 

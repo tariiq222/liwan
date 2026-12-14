@@ -23,7 +23,7 @@ import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 from deploy import s3_client
 from deploy.backup.bucket import DirectoryBucket
@@ -47,6 +47,7 @@ from deploy.backup.snapshot import CaptureSource, validate_filestore
 from deploy.backup.store import build_store
 from deploy.backup.tenant_restore import RestoreRequest, RestoreTerminated, load_runtime_config, restore_original
 from deploy.backup.verify import PostgresConnection, RestoreTools, restore_verified
+from deploy.release import tenant_postgres
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -248,7 +249,7 @@ def _registry_source(args: argparse.Namespace) -> CaptureSource:
     )
 
 
-def _registry_path() -> Path:
+def registry_path() -> Path:
     registry = Path(os.environ.get(REGISTRY_ENVIRONMENT_VARIABLE, ''))
     require(registry.is_absolute(), f'{REGISTRY_ENVIRONMENT_VARIABLE} must be an absolute tenant registry path')
     return registry
@@ -259,7 +260,7 @@ def registry_tenants() -> list[str]:
 
     A host whose registry file does not exist yet has no tenant, the same answer the release gives.
     """
-    registry = _registry_path()
+    registry = registry_path()
     if not registry.exists():
         return []
     try:
@@ -273,9 +274,35 @@ def registry_tenants() -> list[str]:
         raise BackupError('could not read the list of tenants from the registry') from error
 
 
+def resolve_registry(argv: list[str]) -> tuple[int, str]:
+    """Runs the registry resolver; the answer is its exit code and standard output."""
+    result = subprocess.run(argv, check=False, capture_output=True, text=True, timeout=REGISTRY_TIMEOUT_SECONDS)
+    return result.returncode, result.stdout
+
+
+def registry_databases(registry: Path, resolver: Path = REGISTRY_RESOLVER,
+                       run: Callable[[list[str]], tuple[int, str]] = resolve_registry) -> list[str]:
+    """Every database ``resolver`` (``backup-binding.mjs``; a release passes its candidate checkout's) lists for the registry
+    file ``registry``, retired tenants included: a retired tenant keeps its database until the drop step.
+
+    A registry file that does not exist yet binds nothing. An unreadable registry or a name that is not a database identifier
+    raises ``BackupError``; ``run`` is how the caller executes the resolver (its own failures pass through untouched).
+    """
+    if not registry.exists():
+        return []
+    try:
+        code, output = run(['node', str(resolver), '--databases', str(registry)])
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise BackupError('could not read the bound databases from the registry') from error
+    names = output.split()
+    require(code == 0, 'tenant registry is unavailable')
+    require(all(tenant_postgres.IDENTIFIER.fullmatch(name) for name in names), 'tenant registry names an invalid database')
+    return names
+
+
 def registry_binding(tenant: str) -> dict[str, object]:
     """The published binding of one tenant: database, filestore and whether it is retired."""
-    registry = _registry_path()
+    registry = registry_path()
     try:
         result = subprocess.run(
             ['node', str(REGISTRY_RESOLVER), str(registry), tenant],

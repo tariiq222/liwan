@@ -39,12 +39,14 @@ from typing import Callable
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from deploy import alerts  # noqa: E402 - path set just above
+from deploy.backup import cli  # noqa: E402 - path set above
+from deploy.backup.errors import BackupError  # noqa: E402 - path set above
 from deploy.release import common, pools, proof  # noqa: E402
 from deploy.release.release import (  # noqa: E402
     CONFIG_KEYS, CONTROL_DB_PORT, PROOF_DIR_KEY, PROOF_KEY_FILE_KEY, PROOF_PUBLIC_KEY_KEY, PROOF_URL_KEY, RELEASE_FOLDER,
     SHARED_WORKER_UNIT, TENANT_DB_PORT, Paths)
 from deploy.release.tenant_postgres import (  # noqa: E402
-    ODOO_RUNTIME_ROLE, POSTGRES_ADMIN_ROLE, runtime_role_assertion_sql)
+    ODOO_RUNTIME_ROLE, POSTGRES_ADMIN_ROLE, RUNTIME_ROLE_RULES, runtime_role_assertion_sql)
 from deploy.release.source import (  # noqa: E402
     COMMIT as COMMIT_ID, CREDENTIAL_HELPER, ENVIRONMENT_NAME, GITHUB_TOKEN_VAR, REGISTRY as IMAGE_REGISTRY, REGISTRY_HOST,
     RELEASE_IMAGE, REPOSITORY_URL, TAG_POLICY_KEY, TOKEN_VAR, USER_VAR, highest_release_tag, parse_listing)
@@ -382,7 +384,6 @@ class Host:
         """The fingerprints of the recovery keys this host holds now. ``recovery_bundle`` imports this module, so it is
         imported here; its refusals name an item, never a value."""
         from deploy import recovery_bundle
-        from deploy.backup.errors import BackupError
         try:
             return recovery_bundle.fingerprints(recovery_bundle.collect(config, environment), salt)
         except BackupError as error:
@@ -1606,15 +1607,32 @@ def check_ai_role(ctx: Context) -> Status:
     return OK if healthy else missing('the ai container is not up and healthy')
 
 
+RUNTIME_ROLE_REASONS = tuple(reason for reason, _ in RUNTIME_ROLE_RULES)
+PSQL_REFUSAL = re.compile(r'^(?:psql:.*)?ERROR:\s+(\S.*)$', re.MULTILINE)
+
+
 def check_runtime_role(ctx: Context) -> Status:
-    """A4.4a: ``odoo`` is a plain login role (the release refuses the volume otherwise); runs as the admin in database ``postgres``."""
+    """A4.4a: ``odoo`` is a plain login role owning no database, with CONNECT on no database the tenant registry does not
+    bind (the registry's list, retired tenants included, is read first); runs as the admin in database ``postgres``."""
     config = ctx.config()
     if config is None:
         return NEEDS_CONFIG
-    sql = runtime_role_assertion_sql(ODOO_RUNTIME_ROLE, []) + ';'
-    code, _ = ctx.host.run(['docker', 'exec', f'{config["LIWAN_RELEASE_PROJECT"]}-db-1', 'psql', '-U', POSTGRES_ADMIN_ROLE,
-                            '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c', sql])
-    return OK if code == 0 else missing(f'the role {ODOO_RUNTIME_ROLE} is missing or privileged, or {POSTGRES_ADMIN_ROLE} cannot be reached: see A4.4a')
+    shared = ctx.shared_env()
+    registry = Path(shared.get('LIWAN_TENANT_REGISTRY_DIR', '')) / 'registry.json' if shared else None
+    if registry is None or not shared.get('LIWAN_TENANT_REGISTRY_DIR'):
+        return missing('the shared env file has no LIWAN_TENANT_REGISTRY_DIR, so the bound databases cannot be listed')
+    try:
+        names = cli.registry_databases(registry, run=ctx.host.run)
+    except BackupError:
+        return missing(f'cannot read the bound databases of {registry}: the registry is unreadable or names an invalid database')
+    sql = runtime_role_assertion_sql(ODOO_RUNTIME_ROLE, names) + ';'
+    code, output = ctx.host.run(['docker', 'exec', f'{config["LIWAN_RELEASE_PROJECT"]}-db-1', 'psql', '-U', POSTGRES_ADMIN_ROLE,
+                                 '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c', sql])
+    if code == 0:
+        return OK
+    refusal = PSQL_REFUSAL.search(output)
+    reason = f' ({refusal[1].strip()})' if refusal and refusal[1].startswith(RUNTIME_ROLE_REASONS) else ''
+    return missing(f'the role {ODOO_RUNTIME_ROLE} is missing, privileged or granted an unbound database, or {POSTGRES_ADMIN_ROLE} cannot be reached{reason}: see A4.4a')
 
 
 def version_at_least(output: str, floor: tuple[int, int]) -> bool:
