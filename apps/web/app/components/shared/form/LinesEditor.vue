@@ -62,7 +62,7 @@ const patch = (index: number, change: Partial<T>) => set(props.modelValue.map((l
 const add = (kind: string) => set([...props.modelValue, props.createLine(kind)])
 const remove = (index: number) => set(props.modelValue.filter((_, at) => at !== index))
 const move = (index: number, delta: number) => set(moveLine(props.modelValue, index, delta))
-const edit = (index: number, key: 'name' | 'quantity' | 'discount' | 'priceUnit') => (value: unknown) => patch(index, { [key]: String(value) } as Partial<T>)
+const edit = (index: number, key: 'name' | 'quantity' | 'discount' | 'priceUnit', value: unknown) => patch(index, { [key]: String(value) } as Partial<T>)
 // Optional product: a line shows its product (or none) with buttons; the picker opens on demand and closes on a pick or cancel.
 const picking = ref<number[]>([])
 const isPicking = (line: T) => picking.value.includes(line.key)
@@ -91,8 +91,8 @@ const aria = (index: number, label: string) => t('sharedLines.aria', { number: i
         </div>
       </div>
       <UFormField v-if="textLine?.(line)" :data-field="field(index, 'name')" :label="textLine(line)!.label" :error="errors[index]?.name" required>
-        <UTextarea v-if="textLine(line)!.multiline" :model-value="line.name" class="w-full" :rows="2" autoresize :maxlength="nameMaxLength" :disabled="off" :data-testid="field(index, 'name')" @update:model-value="edit(index, 'name')" />
-        <UInput v-else :model-value="line.name" class="w-full" :maxlength="nameMaxLength" :disabled="off" :data-testid="field(index, 'name')" @update:model-value="edit(index, 'name')" />
+        <UTextarea v-if="textLine(line)!.multiline" :model-value="line.name" class="w-full" :rows="2" autoresize :maxlength="nameMaxLength" :disabled="off" :data-testid="field(index, 'name')" @update:model-value="value => edit(index, 'name', value)" />
+        <UInput v-else :model-value="line.name" class="w-full" :maxlength="nameMaxLength" :disabled="off" :data-testid="field(index, 'name')" @update:model-value="value => edit(index, 'name', value)" />
       </UFormField>
       <div v-else class="liwan-auto-grid liwan-field-grid">
         <UFormField v-if="productMode !== 'none'" class="liwan-span-full" :data-field="field(index, 'product')" :label="t('sharedLines.product')" :description="productHint" :error="errors[index]?.product" :required="productMode === 'required'">
@@ -123,18 +123,18 @@ const aria = (index: number, label: string) => t('sharedLines.aria', { number: i
           </template>
         </UFormField>
         <UFormField v-if="productMode !== 'required'" class="liwan-span-full" :data-field="field(index, 'name')" :label="t('sharedLines.description')" :error="errors[index]?.name" required>
-          <UInput :model-value="line.name" class="w-full" :maxlength="nameMaxLength" :disabled="off" :aria-label="aria(index, t('sharedLines.description'))" :data-testid="field(index, 'name')" @update:model-value="edit(index, 'name')" />
+          <UInput :model-value="line.name" class="w-full" :maxlength="nameMaxLength" :disabled="off" :aria-label="aria(index, t('sharedLines.description'))" :data-testid="field(index, 'name')" @update:model-value="value => edit(index, 'name', value)" />
         </UFormField>
         <div class="liwan-auto-grid [--liwan-auto-grid-min:10rem]">
           <UFormField :data-field="field(index, 'quantity')" :label="t('sharedLines.quantity')" :error="errors[index]?.quantity" :required="requireQuantity">
-            <UInput :model-value="line.quantity" dir="ltr" inputmode="decimal" class="w-full tabular-nums" :disabled="off" :aria-label="aria(index, t('sharedLines.quantity'))" :data-testid="field(index, 'quantity')" @update:model-value="edit(index, 'quantity')" />
+            <UInput :model-value="line.quantity" dir="ltr" inputmode="decimal" class="w-full tabular-nums" :disabled="off" :aria-label="aria(index, t('sharedLines.quantity'))" :data-testid="field(index, 'quantity')" @update:model-value="value => edit(index, 'quantity', value)" />
           </UFormField>
           <UFormField v-if="!hidePrice" :data-field="field(index, 'price')" :label="t('sharedLines.unitPrice')" :help="priceHint" :error="errors[index]?.priceUnit">
             <p v-if="priceText" class="py-1.5 text-sm text-highlighted tabular-nums"><bdi dir="ltr">{{ priceText(line) }}</bdi></p>
-            <UInput v-else :model-value="line.priceUnit ?? ''" dir="ltr" inputmode="decimal" class="w-full tabular-nums" :placeholder="line.productId ? pricePlaceholder : undefined" :disabled="off" :aria-label="aria(index, t('sharedLines.unitPrice'))" :data-testid="field(index, 'price')" @update:model-value="edit(index, 'priceUnit')" />
+            <UInput v-else :model-value="line.priceUnit ?? ''" dir="ltr" inputmode="decimal" class="w-full tabular-nums" :placeholder="line.productId ? pricePlaceholder : undefined" :disabled="off" :aria-label="aria(index, t('sharedLines.unitPrice'))" :data-testid="field(index, 'price')" @update:model-value="value => edit(index, 'priceUnit', value)" />
           </UFormField>
           <UFormField v-if="!hidePrice" :data-field="field(index, 'discount')" :label="t('sharedLines.discount')" :error="errors[index]?.discount">
-            <UInput :model-value="line.discount" dir="ltr" inputmode="decimal" class="w-full tabular-nums" :disabled="off" :aria-label="aria(index, t('sharedLines.discount'))" :data-testid="field(index, 'discount')" @update:model-value="edit(index, 'discount')" />
+            <UInput :model-value="line.discount" dir="ltr" inputmode="decimal" class="w-full tabular-nums" :disabled="off" :aria-label="aria(index, t('sharedLines.discount'))" :data-testid="field(index, 'discount')" @update:model-value="value => edit(index, 'discount', value)" />
           </UFormField>
           <UFormField v-if="!hidePrice" :label="t('sharedLines.amount')">
             <p class="py-1.5 text-sm font-semibold text-highlighted tabular-nums" :data-testid="field(index, 'amount')"><bdi dir="ltr">{{ format(amount(line), line) }}</bdi></p>

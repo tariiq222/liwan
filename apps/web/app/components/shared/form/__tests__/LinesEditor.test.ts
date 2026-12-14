@@ -43,3 +43,13 @@ describe('LinesEditor optional product picker', () => {
     expect(state.isPicking(first)).toBe(false)
   })
 })
+
+describe('LinesEditor typing', () => {
+  it('writes a typed value into its own line as text and leaves the others alone', () => {
+    const { state, emit } = editor([line(1), line(2)])
+    state.edit(1, 'name', 'Services')
+    state.edit(1, 'quantity', 3)
+    expect(emit).toHaveBeenNthCalledWith(1, 'update:modelValue', [line(1), line(2, { name: 'Services' })])
+    expect(emit).toHaveBeenNthCalledWith(2, 'update:modelValue', [line(1), line(2, { quantity: '3' })])
+  })
+})
