@@ -183,13 +183,19 @@ class FinanceAssetController(http.Controller):
 
         This is the OCA wizard's job, done with its ``_compute_entries`` (recompute triggers included) in the
         caller's rights: the wizard itself needs the full Accountant group. A line that cannot be posted
-        refuses the whole request (422 ``invalid``): nothing is posted.
+        refuses the whole request (422 ``invalid``): nothing is posted. A line due in a locked period is 422
+        ``period_locked`` on ``date``, ``details.lines`` naming it.
         """
         require_capability('finance.assets.manage')
         day = parse_compute_depreciation(payload)['date']
         if day > fields.Date.context_today(request.env['account.asset']):
             raise ApiError(422, 'invalid', 'date must not be in the future', field='date')
         assets = request.env['account.asset'].search([('company_id', 'in', request.env.companies.ids), ('state', '=', 'open')])
+        locked = assets._liwan_locked_due_lines(day)
+        if locked:
+            raise period_locked(field='date', details={'lines': [
+                {'asset_id': line.asset_id.id, 'line_id': line.id, 'date': dump_day(line.line_date)} for line in locked
+            ]})
         move_ids, error_log = attempt(lambda: assets._compute_entries(day, check_triggers=True), day=day, company=assets.company_id)
         if error_log:
             raise ApiError(422, 'invalid', error_log.strip())

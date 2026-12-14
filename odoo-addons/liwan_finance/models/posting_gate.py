@@ -7,6 +7,7 @@ OCA flow can post into a locked period. A route asks the same questions up front
 with the field the caller wrote; ``refusal`` turns what the gate or Odoo refused into the stable 422.
 """
 from dataclasses import dataclass
+from datetime import date
 
 from odoo.exceptions import AccessError, MissingError, UserError
 
@@ -34,6 +35,12 @@ class PostingRefused(UserError):
 def is_period_locked(day, journal=None, has_tax=False, *, company):
     """True when ``company`` (one or several, each owning its own lock dates) locks ``day`` for ``journal``."""
     return bool(day) and any(owner._get_violated_lock_dates(day, has_tax, journal) for owner in company)
+
+
+def locked_through(company, journal):
+    """The last day a lock date of ``company`` covers for ``journal`` whatever the user's exceptions, else ``None``."""
+    day = company._get_user_fiscal_lock_date(journal, ignore_exceptions=True)
+    return day if day != date.min else None
 
 
 def period_locked(field=None, details=None):

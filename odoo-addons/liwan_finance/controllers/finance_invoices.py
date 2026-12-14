@@ -384,8 +384,9 @@ class FinanceInvoiceController(http.Controller):
             'day': values.get('invoice_date'),
             'journal': request.env['account.journal'].browse(values['journal_id']),
             'has_tax': _lines_have_tax(parsed['lines'], parsed['move_type'], request.env.company),
+            'company': request.env.company,
         }
-        require_open_period(**lock, company=request.env.company, field='invoice_date')
+        require_open_period(**lock, field='invoice_date')
         invoice = attempt(lambda: request.env['account.move'].create(values), **lock)
         request.env['liwan.finance.audit.event']._liwan_log(
             'invoice_created', invoice, fields_written=written, outcome=invoice.state,
