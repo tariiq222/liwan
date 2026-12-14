@@ -116,7 +116,7 @@ function joinStyle(existing: MetaValue, added: Record<string, string>): MetaValu
 
 interface ColumnLike { id?: string; accessorKey?: string; header?: unknown; meta?: Record<string, unknown> }
 /** The title column's cell: it takes the width the other columns leave and truncates instead of pushing the table past its card. */
-const TITLE_CELL_CLASS = 'max-w-0 overflow-hidden text-ellipsis whitespace-nowrap'
+const TITLE_CELL_CLASS = 'w-full max-w-0 overflow-hidden text-ellipsis whitespace-nowrap'
 const idOf = (column: ColumnLike) => column.id ?? column.accessorKey
 
 /** A quoted CSS string for `content: var(--liwan-label)`. */

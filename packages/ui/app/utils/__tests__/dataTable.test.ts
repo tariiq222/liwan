@@ -100,7 +100,7 @@ describe('decorateColumns', () => {
     const [num, name, other] = decorateColumns([{ accessorKey: 'id', header: () => '#' }, { accessorKey: 'name', header: 'Name', meta: { title: true } }, { accessorKey: 'x', header: 'X' }] as never, false)
     expect(meta(num).class?.td).toBe('liwan-sticky-start')
     expect(meta(name).class?.th).toBe('liwan-cell-title')
-    expect(meta(name).class?.td).toBe('liwan-cell-title max-w-0 overflow-hidden text-ellipsis whitespace-nowrap')
+    expect(meta(name).class?.td).toBe('liwan-cell-title w-full max-w-0 overflow-hidden text-ellipsis whitespace-nowrap')
     expect(meta(other).class?.td).toBeUndefined()
   })
 

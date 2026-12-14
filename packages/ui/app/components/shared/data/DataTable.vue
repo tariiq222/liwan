@@ -183,7 +183,17 @@ function measure() {
   const title = table?.querySelector<HTMLElement>('thead th.liwan-cell-title')
   if (table && title && !stacked) {
     const floor = TITLE_FLOOR_REM * parseFloat(getComputedStyle(document.documentElement).fontSize)
-    settleTableMin(frame, () => ({ tableWidth: table.offsetWidth, titleWidth: title.offsetWidth, declaredMin: parseFloat(getComputedStyle(title).minWidth) }), floor)
+    settleTableMin(frame, () => {
+      // Sampled at the columns' own width: a table stretched to its card spreads the spare room over the other columns, and the minimum
+      // built from that would keep the stretch as if it were content, so a table that fits would still scroll.
+      const { width, minWidth } = table.style
+      table.style.width = 'max-content'
+      table.style.minWidth = '0'
+      const sample = { tableWidth: table.offsetWidth, titleWidth: title.offsetWidth, declaredMin: parseFloat(getComputedStyle(title).minWidth) }
+      table.style.width = width
+      table.style.minWidth = minWidth
+      return sample
+    }, floor)
   }
   measureEdges()
   markTableRoles(frame, stacked)
