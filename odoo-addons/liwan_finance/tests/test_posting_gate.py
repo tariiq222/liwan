@@ -1,7 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from datetime import timedelta
 from unittest.mock import patch
 
-from odoo import Command
+from odoo import Command, fields
 from odoo.exceptions import UserError
 from odoo.tests import tagged
 
@@ -14,6 +15,8 @@ LOCKED_DAY = '2026-10-10'
 OPEN_DAY = '2026-11-02'
 LOCK = '2026-10-31'
 IMPORT = '/api/v1/finance/bank-statements/import'
+SETUP = '/api/v1/finance/setup'
+YEARS = '/api/v1/finance/fiscal-years'
 CSV = 'Date,Description,Amount\n{rows}\n'
 MAPPING = {'date': 'Date', 'payment_ref': 'Description', 'amount': 'Amount'}
 
@@ -342,7 +345,7 @@ class TestPostingGate(LiwanFinanceOcaCase):
         self.assertEqual(payment.move_id._liwan_posting_kind().name, 'gateway_payment')
         self.assertEqual(payment.move_id.state, 'posted')
 
-    def test_an_online_payment_posts_the_draft_invoice_it_pays_as_a_customer_invoice(self):
+    def test_an_online_payment_posts_the_draft_invoice_it_pays_as_the_gateway_payment_kind(self):
         invoice = self.draft_invoice(day=OPEN_DAY)
         transaction = self.gateway_transaction(invoice_ids=[Command.set(invoice.ids)], state='done')
         transaction.payment_id = self.draft_payment(OPEN_DAY)  # the payment the provider's journal would create
@@ -350,15 +353,81 @@ class TestPostingGate(LiwanFinanceOcaCase):
         with self.kinds_seen() as seen:
             transaction._post_process()
         self.assertEqual(invoice.state, 'posted')
-        self.assertEqual(seen, ['customer_invoice'])
+        self.assertEqual(seen, ['gateway_payment'])
 
-    def test_an_online_payment_cannot_post_a_draft_invoice_of_a_locked_period(self):
+    def test_an_online_payment_posts_the_draft_invoice_of_a_locked_period_as_odoo_does(self):
+        """The customer paid already: the provider's callback is exempt by its origin, Odoo moves the date."""
         invoice = self.draft_invoice()
         transaction = self.gateway_transaction(invoice_ids=[Command.set(invoice.ids)], state='done')
         transaction.payment_id = self.draft_payment(OPEN_DAY)
         self.lock()
-        self.assertGateRefuses(transaction._post_process)
-        self.assertEqual(invoice.state, 'draft')
+        transaction._post_process()
+        self.assertEqual(invoice.state, 'posted')
+        self.assertGreater(invoice.date.isoformat(), LOCK)
+
+    def test_a_soft_post_leaves_a_future_move_to_the_cron_and_a_hard_post_does_not(self):
+        entry = self.draft_entry((fields.Date.context_today(self.env.user) + timedelta(days=30)).isoformat())
+        self.force_lock('2099-12-31')
+        entry._post(soft=True)
+        self.assertEqual((entry.state, entry.auto_post), ('draft', 'at_date'))
+        self.assertGateRefuses(lambda: entry._post(soft=False))
+
+    # --- depreciation due under a lock ------------------------------------------------------------------------
+
+    def due_asset(self):
+        """A running asset whose 2024 and 2025 lines are due and not posted."""
+        asset = self.asset('2024-01-01')
+        asset.validate()
+        return asset
+
+    def refused_lock(self, result, field):
+        self.assertRefused(result, 422, 'unposted_depreciation', field)
+        self.assertEqual(result.json()['details'], {'count': 2})
+
+    def post_depreciation(self):
+        self.assertEqual(self.api('POST', f'{ASSETS}/compute-depreciation', json={'date': '2025-12-31'}).status_code, 200)
+
+    def test_a_hard_lock_over_unposted_depreciation_is_refused_until_it_is_posted(self):
+        self.due_asset()
+        lock = {'hard_lock_date': '2025-12-31', 'confirm': True}
+        route = f'{SETUP}/fiscal/lock'
+        self.refused_lock(self.setup_api('POST', route, user=self.manager, company=self.company, json=lock), 'hard_lock_date')
+        self.post_depreciation()
+        self.assertEqual(self.setup_api('POST', route, user=self.manager, company=self.company, json=lock).status_code, 200)
+
+    def test_a_fiscal_year_lock_over_unposted_depreciation_is_refused_until_it_is_posted(self):
+        self.due_asset()
+        body = {'fiscalyear_lock_date': '2025-12-31'}
+        route = f'{SETUP}/fiscal'
+        self.refused_lock(self.setup_api('PATCH', route, user=self.manager, company=self.company, json=body), 'fiscalyear_lock_date')
+        self.post_depreciation()
+        self.assertEqual(self.setup_api('PATCH', route, user=self.manager, company=self.company, json=body).status_code, 200)
+
+    def test_closing_a_year_with_unposted_depreciation_is_refused_until_it_is_posted(self):
+        self.due_asset()
+
+        def codes():
+            return [item['code'] for item in self.api('GET', f'{YEARS}/2025/closing-preview').json()['blockers']]
+
+        self.assertIn('unposted_depreciation', codes())
+        self.assertIn(self.api('POST', f'{YEARS}/2025/close', json={}).json()['code'], codes())
+        self.post_depreciation()
+        self.assertNotIn('unposted_depreciation', codes())
+
+    def test_disposing_of_an_asset_with_a_locked_depreciation_line_names_the_lines(self):
+        asset = self.due_asset()
+        self.force_lock('2024-12-31', 'hard_lock_date')
+        result = self.api('POST', f'{ASSETS}/{asset.id}/dispose', json={
+            'date_remove': '2026-01-01', 'min_account_id': self.account('500001').id,
+        })
+        self.assertRefused(result, 422, 'period_locked', 'date_remove')
+        self.assertEqual([line['date'] for line in result.json()['details']['lines']], ['2024-12-31'])
+
+    def test_an_asset_cannot_start_in_a_locked_period(self):
+        body = {'profile_id': self.asset_profile(self.company).id, 'name': 'Table', 'purchase_value': 12000, 'date_start': '2024-01-01'}
+        self.lock()
+        self.assertRefused(self.api('POST', ASSETS, json=body), 422, 'period_locked', 'date_start')
+        self.assertEqual(self.api('POST', ASSETS, json={**body, 'date_start': OPEN_DAY}).status_code, 201)
 
     # --- the registry -----------------------------------------------------------------------------------------
 
