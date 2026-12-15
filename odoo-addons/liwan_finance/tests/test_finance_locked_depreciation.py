@@ -399,6 +399,88 @@ class TestFinanceLockedDepreciation(LiwanFinanceOcaCase):
         with self.assertRaises(PostingRefused):
             opening_init.write({'asset_id': ordinary.id})
 
+    def test_asset_line_policy_enforces_init_entry_with_move_id_unlinking_and_two_way_opening_flag(self):
+        profile = self.asset_profile(self.company)
+        # Two-way check: clearing init_entry on a line covered by opening_date in an OPEN period is refused.
+        opening = self.make_asset(profile, '2024-01-01', 12000, liwan_opening_date='2024-12-31')
+        opening.validate()
+        opening_line = opening.depreciation_line_ids.filtered(
+            lambda line: line.type == 'depreciate' and line.line_date.isoformat() == '2024-12-31',
+        )
+        self.assertTrue(opening_line.init_entry)
+        with self.assertRaises(PostingRefused):
+            opening_line.write({'init_entry': False})
+
+        # Ordinary asset with a real posted depreciation move: forging init_entry=True with move_id set is refused
+        # both on create and on write, and clearing move_id after locking the period is refused.
+        ordinary = self.make_asset(profile, '2024-01-01', 12000)
+        ordinary.validate()
+        moves, error_log = ordinary._compute_entries('2024-12-31', check_triggers=True)
+        self.assertFalse(error_log)
+        posted_line = ordinary.depreciation_line_ids.filtered(
+            lambda line: line.type == 'depreciate' and line.line_date.isoformat() == '2024-12-31',
+        )
+        posted_move = self.env['account.move'].browse(moves)
+        self.assertEqual((posted_line.move_id, posted_move.state), (posted_move, 'posted'))
+
+        with self.assertRaises(PostingRefused):
+            self.env['account.asset.line'].create({
+                'asset_id': ordinary.id, 'type': 'depreciate', 'name': 'Forged With Move',
+                'line_date': '2025-12-31', 'amount': 2400.0, 'move_id': posted_move.id, 'init_entry': True,
+            })
+
+        # Draft move linked on create or write (where OCA's move_check guard does not fire) still enforces init_entry.
+        draft_move = self.env['account.move'].with_company(self.company).create({
+            'move_type': 'entry', 'date': '2025-12-31', 'journal_id': profile.journal_id.id,
+            'line_ids': [
+                Command.create({'account_id': self.account('101001').id, 'debit': 10, 'credit': 0, 'name': 'x'}),
+                Command.create({'account_id': self.account('500001').id, 'debit': 0, 'credit': 10, 'name': 'x'}),
+            ],
+        })
+        with self.assertRaises(PostingRefused):
+            self.env['account.asset.line'].create({
+                'asset_id': ordinary.id, 'type': 'depreciate', 'name': 'Draft Move Init',
+                'line_date': '2025-12-31', 'amount': 2400.0, 'move_id': draft_move.id, 'init_entry': True,
+            })
+        draft_linked_asset = self.make_asset(profile, '2025-01-01', 12000)
+        draft_linked_asset.validate()
+        draft_linked_line = draft_linked_asset.depreciation_line_ids.filtered(
+            lambda line: line.type == 'depreciate' and line.line_date.isoformat() == '2025-12-31',
+        )
+        # Setting move_id and init_entry=True in one write bypasses OCA's move_check guard; our policy must still refuse
+        # it for both a draft move and a posted move.
+        with self.assertRaises(PostingRefused):
+            draft_linked_line.write({'move_id': draft_move.id, 'init_entry': True})
+        with self.assertRaises(PostingRefused):
+            draft_linked_line.write({'move_id': posted_move.id, 'init_entry': True})
+
+        # Locking 2024-12-31 then clearing move_id on the posted 2024 line would leave an unposted locked line -> refused.
+        self.force_lock('2024-12-31')
+        with self.assertRaises(PostingRefused):
+            posted_line.with_context(unlink_from_asset=True).write({'move_id': False})
+
+    def test_precomputed_draft_board_recomputes_when_opening_date_is_set_without_any_lock(self):
+        profile = self.asset_profile(self.company)
+        draft = self.make_asset(profile, '2024-01-01', 12000)
+        draft.compute_depreciation_board()
+        self.assertEqual(self.board(draft)[:2], [('2024-12-31', 2400.0, False), ('2025-12-31', 2400.0, False)])
+        # Setting opening_date to cover year 1 with NO lock date set, then validating, must rebuild year 1 as init_entry.
+        draft.write({'liwan_opening_date': '2024-12-31'})
+        draft.validate()
+        self.assertEqual(draft.state, 'open')
+        self.assertEqual(self.board(draft), [
+            ('2024-12-31', 2400.0, True),
+            ('2025-12-31', 2400.0, False),
+            ('2026-12-31', 2400.0, False),
+            ('2027-12-31', 2400.0, False),
+            ('2028-12-31', 2400.0, False),
+        ])
+        # Year 1 is never posted; year 2 posts normally.
+        moves, error_log = draft._compute_entries('2025-12-31', check_triggers=True)
+        self.assertFalse(error_log)
+        self.assertEqual(len(moves), 1)
+        self.assertEqual(self.env['account.move'].browse(moves).date.isoformat(), '2025-12-31')
+
     def test_clearing_or_tightening_opening_date_past_existing_init_lines_is_refused(self):
         profile = self.asset_profile(self.company)
         opening = self.make_asset(profile, '2024-01-01', 12000, liwan_opening_date='2025-12-31')

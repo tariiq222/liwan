@@ -101,21 +101,19 @@ class AccountAsset(models.Model):
                     details={'lines': [{'asset_id': asset.id, 'date': dump_day(asset.date_start)}]},
                 )
 
-    def _liwan_has_stale_locked_board(self):
-        """True when a board already holds unposted non-opening depreciation lines covered by a current company lock."""
+    def _liwan_has_stale_board(self):
+        """True when a board holds any unposted depreciation line that disagrees with the current opening date or
+        company lock (including a precomputed draft whose lock advanced or whose ``liwan_opening_date`` changed)."""
         self.ensure_one()
         if not self.profile_id:
             return False
-        locked = locked_through(self.company_id, self.profile_id.journal_id)
-        if not locked:
-            return False
-        return any(
-            line.type == 'depreciate'
-            and not line.move_check
-            and not line.init_entry
-            and line.line_date <= locked
-            for line in self.depreciation_line_ids
-        )
+        for line in self.depreciation_line_ids:
+            if line.type != 'depreciate' or line.move_check:
+                continue
+            in_locked, is_opening, is_zero, expected_init = line._liwan_expected_init_entry()
+            if (in_locked and not is_opening and not is_zero) or bool(line.init_entry) != expected_init:
+                return True
+        return False
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -148,7 +146,7 @@ class AccountAsset(models.Model):
     def validate(self):
         self._liwan_require_open_for_refuse()
         for asset in self:
-            if asset._liwan_has_stale_locked_board():
+            if asset._liwan_has_stale_board():
                 asset.compute_depreciation_board()
         return super().validate()
 
@@ -221,11 +219,26 @@ class AccountAssetLine(models.Model):
         return in_locked, is_opening, is_zero, (is_opening or (is_zero and in_locked))
 
     def _liwan_enforce_depreciate_policy(self, *, normalize=False):
-        """Enforce the locked-period and ``init_entry`` invariant on effective values of unposted depreciation lines."""
+        """Enforce the locked-period and ``init_entry`` invariants on effective values of depreciation lines.
+
+        An unjustified ``init_entry=True`` is refused even when ``move_id`` is set (no ordinary asset may ever hold
+        a non-zero opening entry). Locked-period checks and two-way ``init_entry`` parity apply whenever the line has
+        no posted move.
+        """
         for line in self:
-            if line.type != 'depreciate' or line.move_id:
+            if line.type != 'depreciate':
                 continue
             in_locked, is_opening, is_zero, expected_init = line._liwan_expected_init_entry()
+            posted = bool(line.move_id and line.move_id.state == 'posted')
+            if posted:
+                if line.init_entry and not expected_init:
+                    raise PostingRefused(
+                        self.env._('Only lines covered by an asset opening date or zeroed locked lines may be opening entries.'),
+                        'period_locked',
+                        'date_start',
+                        details={'lines': [{'asset_id': line.asset_id.id, 'date': dump_day(line.line_date)}]},
+                    )
+                continue
             if in_locked and not is_opening and not is_zero:
                 raise PostingRefused(
                     self.env._('The accounting period is locked for %(date)s.', date=line.line_date),
@@ -233,12 +246,12 @@ class AccountAssetLine(models.Model):
                     'date_start',
                     details={'lines': [{'asset_id': line.asset_id.id, 'date': dump_day(line.line_date)}]},
                 )
-            if normalize:
+            if normalize and not line.move_id:
                 if line.init_entry != expected_init:
                     super(AccountAssetLine, line).write({'init_entry': expected_init})
-            elif line.init_entry and not expected_init:
+            elif bool(line.init_entry) != expected_init:
                 raise PostingRefused(
-                    self.env._('Only lines covered by an asset opening date or zeroed locked lines may be opening entries.'),
+                    self.env._('Depreciation line opening-entry flag does not match the asset opening date and lock state.'),
                     'period_locked',
                     'date_start',
                     details={'lines': [{'asset_id': line.asset_id.id, 'date': dump_day(line.line_date)}]},
@@ -272,6 +285,6 @@ class AccountAssetLine(models.Model):
 
     def write(self, vals):
         res = super().write(vals)
-        if {'init_entry', 'amount', 'line_date', 'asset_id', 'type'} & set(vals):
+        if {'init_entry', 'amount', 'line_date', 'asset_id', 'type', 'move_id'} & set(vals):
             self._liwan_enforce_depreciate_policy(normalize=False)
         return res
