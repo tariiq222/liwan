@@ -63,6 +63,53 @@ test.describe('top bar (desktop)', () => {
     await expect(trigger).toBeFocused()
   })
 
+  for (const direction of ['rtl', 'ltr'] as const) {
+    test(`app switcher preserves document geometry in ${direction}`, async ({ page }) => {
+      if (direction === 'ltr') {
+        await page.getByTestId('account-menu').click()
+        await page.getByTestId('user-menu-language').getByRole('button', { name: 'English', exact: true }).click()
+        await expect(page.locator('html')).toHaveAttribute('dir', 'ltr')
+        await page.keyboard.press('Escape')
+        await expect(page.getByRole('menu')).toBeHidden()
+        await expect.poll(() => page.locator('body').evaluate(body => getComputedStyle(body).overflow)).not.toBe('hidden')
+      }
+      await page.addStyleTag({ content: 'body { min-height: 200vh; }' })
+      expect(await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight)).toBe(true)
+      // Overlay-scrollbar environments may have no scrollbar width; still assert
+      // the gutter policy so they cannot silently accept its removal.
+      if (await page.evaluate(() => CSS.supports('scrollbar-gutter', 'stable'))) {
+        await expect(page.locator('html')).toHaveCSS('scrollbar-gutter', 'stable')
+      }
+      const header = page.getByTestId('shell-header')
+      const trigger = page.getByTestId('navigation-app-block')
+      await expect(trigger).toBeEnabled()
+      await expect(trigger).toHaveAttribute('aria-haspopup', 'menu')
+      // Let the long-page style and any direction change finish layout before
+      // taking the baseline; only opening the modal menu should change next.
+      await page.evaluate(() => new Promise<void>(resolve => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      }))
+      const before = (await header.boundingBox())!
+      const expectStableGeometry = async () => {
+        await expect(page.locator('html')).toHaveAttribute('dir', direction)
+        await expect.poll(async () => {
+          const current = (await header.boundingBox())!
+          return Math.max(Math.abs(current.x - before.x), Math.abs(current.width - before.width))
+        }).toBeLessThanOrEqual(0.5)
+        expect(await fitsWidth(page)).toBe(true)
+      }
+      await expectStableGeometry()
+      await trigger.click()
+      await expect(page.getByRole('menu')).toBeVisible()
+      await expect(page.locator('body')).toHaveCSS('overflow', 'hidden')
+      await expectStableGeometry()
+      await page.keyboard.press('Escape')
+      await expect(page.getByRole('menu')).toBeHidden()
+      await expect.poll(() => page.locator('body').evaluate(body => getComputedStyle(body).overflow)).not.toBe('hidden')
+      await expectStableGeometry()
+    })
+  }
+
   test('my account and password opens the account settings page', async ({ page }) => {
     await page.getByTestId('account-menu').click()
     await page.getByRole('menuitem', { name: 'حسابي وكلمة المرور' }).click()
