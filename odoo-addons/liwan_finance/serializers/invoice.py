@@ -145,7 +145,7 @@ def _parse_lines(raw):
     return [_parse_line(line, index) for index, line in enumerate(raw)]
 
 
-def _parse_editable(payload):
+def _parse_editable(payload, company):
     """Validate the editable keys present in ``payload`` (shape only; records are resolved by the route)."""
     parsed = {}
     if 'partner_id' in payload:
@@ -158,7 +158,7 @@ def _parse_editable(payload):
     if 'currency' in payload:
         parsed['currency'] = parse_text(payload['currency'], 'currency', required=True).upper()
         # A currency other than the company's is the multi-currency section's.
-        request.env['liwan.finance.settings']._liwan_require_currency(parsed['currency'])
+        request.env['liwan.finance.settings']._liwan_require_currency(parsed['currency'], company)
     if 'ref' in payload:
         parsed['ref'] = parse_text(payload['ref'], 'ref')
     if 'lines' in payload:
@@ -172,12 +172,12 @@ def parse_invoice_create(payload):
     move_type = payload['move_type']
     if move_type not in WRITABLE_MOVE_TYPES:
         raise ApiError(422, 'invalid', f'move_type must be one of {", ".join(WRITABLE_MOVE_TYPES)}', field='move_type')
-    parsed = {'move_type': move_type, **_parse_editable(payload)}
+    parsed = {'move_type': move_type, **_parse_editable(payload, request.env.company)}
     if 'journal_id' in payload:
         parsed['journal_id'] = parse_id(payload['journal_id'], 'journal_id')
     return parsed
 
 
-def parse_invoice_patch(payload):
+def parse_invoice_patch(payload, company):
     reject_unknown(payload, EDITABLE_FIELDS)
-    return _parse_editable(payload)
+    return _parse_editable(payload, company)

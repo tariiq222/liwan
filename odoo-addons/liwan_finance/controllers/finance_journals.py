@@ -120,6 +120,8 @@ class FinanceJournalController(http.Controller):
     def unarchive_journal(self, journal_id, **_):
         require_capability('finance.journals.manage')
         journal = _find_journal(journal_id)
+        # Unarchiving puts the journal's currency back in use: a foreign one needs the multi-currency section.
+        request.env['liwan.finance.settings']._liwan_require_currency(journal.currency_id.name or None, journal.company_id)
         attempt(journal.action_unarchive)
         request.env['liwan.finance.audit.event']._liwan_log('journal_unarchived', journal)
         return dump_journal(journal)

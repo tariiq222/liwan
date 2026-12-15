@@ -29,23 +29,24 @@ class LiwanProjectActualSource(models.AbstractModel):
     _inherit = 'liwan.project.actual.source'
 
     @api.model
-    def _liwan_cost_centers_open(self):
-        """Whether the cost centers of projects are in use: finance is readable and its analytic section is switched on."""
+    def _liwan_cost_centers_open(self, project):
+        """Whether the cost centers of ``project`` are in use: finance is readable and the analytic section of the project's
+        company is switched on."""
         return (
             self.env['liwan.entitlement.service']._liwan_feature_read(FINANCE_FEATURE)
-            and self.env['liwan.finance.settings']._liwan_module_enabled('analytic')
+            and self.env['liwan.finance.settings']._liwan_module_enabled('analytic', project.company_id)
         )
 
     @api.model
     def _liwan_cost_center(self, project):
         """The cost center of ``project`` while the cost centers are in use, else an empty recordset."""
-        if not self._liwan_cost_centers_open():
+        if not self._liwan_cost_centers_open(project):
             return self.env['account.analytic.account']
         return project.liwan_cost_center_ids
 
     @api.model
     def _liwan_is_external(self, project):
-        return self._liwan_cost_centers_open()
+        return self._liwan_cost_centers_open(project)
 
     @api.model
     def _liwan_has_capability(self, key, project):
@@ -61,8 +62,7 @@ class LiwanProjectActualSource(models.AbstractModel):
 
     @api.model
     def _liwan_actual_totals(self, projects):
-        if not self._liwan_cost_centers_open():
-            return {}
+        projects = projects.filtered(self._liwan_cost_centers_open)
         totals = {project.id: (Decimal(0), 0) for project in projects}
         accounts_by_column = defaultdict(list)
         project_of = {}
@@ -108,7 +108,7 @@ class LiwanProjectActualSource(models.AbstractModel):
     def _liwan_can_choose_actual_account(self, project):
         return (
             self.env['liwan.entitlement.service']._liwan_feature_write(FINANCE_FEATURE)
-            and self.env['liwan.finance.settings']._liwan_module_enabled('analytic')
+            and self.env['liwan.finance.settings']._liwan_module_enabled('analytic', project.company_id)
             and self._liwan_has_capability(MANAGE_CAPABILITY, project)
         )
 
@@ -116,7 +116,7 @@ class LiwanProjectActualSource(models.AbstractModel):
     def _liwan_set_actual_account(self, project, account_id):
         if not self.env['liwan.entitlement.service']._liwan_feature_write(FINANCE_FEATURE):
             raise MissingError(self.env._("This project has no external actual cost."))
-        self.env['liwan.finance.settings']._liwan_require_module('analytic')
+        self.env['liwan.finance.settings']._liwan_require_module('analytic', project.company_id)
         if not self._liwan_has_capability(MANAGE_CAPABILITY, project):
             raise AccessError(self.env._("Choosing the cost center of a project needs the finance.analytic.manage permission."))
         current = project.liwan_cost_center_ids

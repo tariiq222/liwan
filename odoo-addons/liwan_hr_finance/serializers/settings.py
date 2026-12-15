@@ -12,7 +12,7 @@ ENTRY_DETAILS = ('aggregated', 'per_employee')
 
 
 def dump_settings(settings):
-    analytic = settings.env['liwan.finance.settings']._liwan_module_enabled('analytic')
+    analytic = settings.env['liwan.finance.settings']._liwan_module_enabled('analytic', settings.company_id)
     return {
         'journal': ref(settings.journal_id),
         'accounts': {key: ref(settings[account_field(key)]) for key in ACCOUNT_KEYS},

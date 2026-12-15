@@ -50,7 +50,7 @@ def distribution_values(distribution, field, company=None, stored=()):
     if not distribution:
         return False
     if not _is_stored(distribution, stored):
-        request.env['liwan.finance.settings']._liwan_require_module('analytic')
+        request.env['liwan.finance.settings']._liwan_require_module('analytic', company)
     domain = (request.env['account.analytic.account']._check_company_domain(company)
               if company is not None else company_analytic_domain())
     if company is not None:

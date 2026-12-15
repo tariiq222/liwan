@@ -90,7 +90,7 @@ class HrPayrollFinanceSettingsController(http.Controller):
     @requires_capability('hr.payroll.read', 'finance.analytic.read', match='any')
     def list_cost_centers(self, **_):
         departments = request.env['hr.department'].search([('company_id', '=', current_company().id)])
-        accounts = request.env['liwan.hr.payroll.posting']._liwan_department_centers(departments)
+        accounts = request.env['liwan.hr.payroll.posting']._liwan_department_centers(current_company(), departments)
         items = [dump_cost_center(department, accounts.get(department.id)) for department in departments]
         return {'items': items, 'total': len(items)}
 

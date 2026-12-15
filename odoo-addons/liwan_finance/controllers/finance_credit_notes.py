@@ -51,6 +51,11 @@ def require_note_of_current_environment(invoice):
         )
 
 
+def require_note_currency(invoice):
+    """A note repeats its invoice's currency: a foreign one needs the multi-currency section of the invoice's company."""
+    request.env['liwan.finance.settings']._liwan_require_currency(invoice.currency_id.name, invoice.company_id)
+
+
 class FinanceCreditNoteController(http.Controller):
 
     @http.route(
@@ -71,6 +76,7 @@ class FinanceCreditNoteController(http.Controller):
         parsed = parse_credit_note(payload)
         _require_creditable(invoice)
         require_note_of_current_environment(invoice)
+        require_note_currency(invoice)
 
         def create():
             wizard = request.env['account.move.reversal'].create({

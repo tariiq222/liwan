@@ -50,7 +50,7 @@ class LiwanSalesService(models.AbstractModel):
                 details={'reason': 'not_the_salesperson'},
             )
         # An order in another currency is invoiced in it: that is the multi-currency section of Finance.
-        self.env['liwan.finance.settings']._liwan_require_currency(order.currency_id.name)
+        self.env['liwan.finance.settings']._liwan_require_currency(order.currency_id.name, order.company_id)
         billing = self.env['liwan.sales.billing']
         order = billing._liwan_lock(order)
         if order.state != 'sale':

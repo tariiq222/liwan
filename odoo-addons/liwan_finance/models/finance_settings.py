@@ -101,8 +101,9 @@ class LiwanFinanceSettings(models.Model):
     @api.model
     def _liwan_provision(self, companies):
         """Give every new company its record, a branch with a copy of its parent's values (the parent's own record is
-        provisioned first when it is missing). ``res.company.create`` calls it for every company, whoever creates it,
-        so a branch never reads through an ancestor's record while it is new."""
+        provisioned first when it is missing). ``res.company.create`` calls it for every company it creates; the
+        companies of the product are created as the superuser (tenant provisioning and branch creation), so each one
+        starts with its record and a branch never reads through an ancestor's record."""
         for company in companies:
             if company.parent_id:
                 self._liwan_ensure(company.parent_id)
@@ -141,21 +142,24 @@ class LiwanFinanceSettings(models.Model):
         return self._liwan_modules(company)[key]
 
     @api.model
-    def _liwan_require_module(self, key):
-        """403 ``module_disabled`` unless the section ``key`` is switched on for the working company.
+    def _liwan_require_module(self, key, company=None):
+        """403 ``module_disabled`` unless the section ``key`` is switched on for ``company`` (the working one by default).
 
-        The entitlement is checked by ``requires_feature``, which runs first, so a tenant without Finance still gets
-        ``feature_not_included``."""
-        if not self._liwan_module_enabled(key):
+        A route that acts on a record passes the record's company: the working company can be a parent of a branch whose
+        switch differs. The entitlement is checked by ``requires_feature``, which runs first, so a tenant without
+        Finance still gets ``feature_not_included``."""
+        if not self._liwan_module_enabled(key, company):
             raise LiwanAccessRule(MODULE_DISABLED, f'the {key} section is switched off', status=403, details={'module': key})
 
     @api.model
-    def _liwan_require_currency(self, code):
-        """A currency typed into an account, journal or document: a foreign one needs the multi-currency section.
+    def _liwan_require_currency(self, code, company=None):
+        """A currency typed into an account, journal or document of ``company`` (the working one by default): a foreign
+        one needs the multi-currency section of that company.
 
         ``None`` clears the currency and the company's own currency is not foreign, so both pass."""
-        if code is not None and code != self.env.company.currency_id.name:
-            self._liwan_require_module('multi_currency')
+        company = company or self.env.company
+        if code is not None and code != company.currency_id.name:
+            self._liwan_require_module('multi_currency', company)
 
     @api.model
     def _liwan_holds(self, capability):

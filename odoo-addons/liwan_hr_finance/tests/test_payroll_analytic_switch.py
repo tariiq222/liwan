@@ -89,6 +89,18 @@ class TestPayrollAnalyticSwitch(PayrollFinanceCase):
         self.assertEqual(saved.status_code, 200, saved.text)
         self.assertEqual(self.settings.entry_detail, 'per_employee')
 
+    def test_the_switch_of_the_runs_company_decides_not_the_working_company(self):
+        branch = self.env['res.company'].create({'name': 'Switch Branch', 'parent_id': self.company.id})
+        self.env['liwan.finance.settings']._liwan_ensure(branch).module_analytic = False
+        self.switch_analytic(True)
+        posting = self.env['liwan.hr.payroll.posting'].with_company(self.company)
+        centers = {self.dept.id: self.riyadh}
+        # The working company has the section on and the run's company has it off: nothing is booked to a cost center.
+        self.assertFalse(posting._liwan_department_analytic(branch, self.dept, self.employee, centers, self.jeddah, []))
+        self.assertEqual(posting._liwan_department_centers(branch, self.dept), {})
+        self.assertEqual(posting._liwan_department_analytic(self.company, self.dept, self.employee, centers, self.jeddah, []), self.riyadh)
+        self.assertEqual(posting._liwan_department_centers(self.company, self.dept), {self.dept.id: self.riyadh})
+
     # --- side effects -----------------------------------------------------------------------------------
 
     def test_a_run_posts_without_any_analytic_distribution_while_the_switch_is_off(self):

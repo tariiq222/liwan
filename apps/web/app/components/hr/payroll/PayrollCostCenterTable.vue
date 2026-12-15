@@ -19,12 +19,14 @@ const emit = defineEmits<{ change: [payload: { departmentId: number; analyticAcc
 
 const { t } = useI18n()
 const hydrated = useHydrated()
+// With the analytic section of Finance switched off the server refuses a mapping (403 `module_disabled`), so the table is read-only.
+const sections = useTenantSections()
 
 const columns = computed<TableColumn<HrPayrollCostCenter>[]>(() => [
   { id: 'department', header: t('hrPayroll.costCenters.department') },
   { id: 'analytic', header: t('hrPayroll.costCenters.analytic') },
 ])
-const editable = computed(() => props.canEdit && props.analyticAccounts !== null)
+const editable = computed(() => props.canEdit && props.analyticAccounts !== null && sections.value['finance.analytic'] !== false)
 // A row always offers the account it holds, even when it is archived or beyond the loaded page.
 const itemsFor = (center: HrPayrollCostCenter) => [
   { value: NO_RECORD, label: t('hrPayroll.costCenters.none') },

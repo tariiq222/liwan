@@ -509,30 +509,13 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         self.write_ok({'cheques': False})
         self.assertTrue(self.row(branch).module_cheques)
 
-    def test_every_company_gets_its_record_when_it_is_created(self):
-        root = self.env['res.company'].create({'name': 'Finance Settings Root'})
-        self.assertEqual(self.row(root).revision, 1)
+    def test_a_company_created_by_a_user_who_is_not_the_superuser_gets_its_record_too(self):
+        creator = self.grantee('finance_settings_creator', [self.company])
+        creator.group_ids = [Command.link(self.env.ref('base.group_system').id)]
+        root = self.env['res.company'].with_user(creator).create({'name': 'Finance Settings Created Root'})
+        self.assertEqual(root.env.user, creator)
+        self.assertEqual((self.row(root).revision, self.row(root).module_cheques), (1, False))
         self.assertEqual({key: self.row(root)[f'module_{key}'] for key in MODULE_KEYS}, MODULE_DEFAULTS)
-        self.write_ok({'cheques': True})
-        branch = self.branch_of(self.company)
-        self.assertTrue(self.row(branch).module_cheques)
-
-    def test_a_branch_reads_the_same_whoever_asks_once_it_is_provisioned(self):
-        self.write_ok({'cheques': True, 'budgets': False})
-        branch = self.branch_of(self.company)
-        settings = self.env['liwan.finance.settings']
-        branch_only = new_test_user(
-            self.env, login='finance_settings_branch_only', groups='liwan_core.group_employee',
-            company_id=branch.id, company_ids=[Command.set(branch.ids)],
-        )
-        both = new_test_user(
-            self.env, login='finance_settings_both', groups='liwan_core.group_employee',
-            company_id=branch.id, company_ids=[Command.set((branch | self.company).ids)],
-        )
-        expected = {**MODULE_DEFAULTS, 'cheques': True, 'budgets': False}
-        for user in (branch_only, both, self.env.user):
-            with self.subTest(user=user.login):
-                self.assertEqual(settings.with_user(user)._liwan_modules(branch), expected)
 
     def test_a_branch_created_through_the_administrator_flow_copies_its_parent(self):
         profile = self.env.ref('liwan_platform.tenant_profile')

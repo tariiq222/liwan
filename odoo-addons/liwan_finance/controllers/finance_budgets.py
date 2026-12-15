@@ -108,6 +108,7 @@ def _line_values(parsed, budget, line=None):
         amount = parsed['amount'] if 'amount' in parsed else _service()._liwan_line_amount(line)
         values.update(_service()._liwan_amount_values(account, amount))
     if parsed.get('analytic_account_id'):
+        request.env['liwan.finance.settings']._liwan_require_module('analytic', budget.company_id)
         analytic = company_records(
             'account.analytic.account', [parsed['analytic_account_id']], 'analytic_account_id',
             [('company_id', 'in', [False, budget.company_id.id])],

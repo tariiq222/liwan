@@ -1,9 +1,11 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo import Command
 from odoo.exceptions import UserError
 from odoo.tests import tagged
 
 from .oca_common import LiwanFinanceOcaCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_finance.models.finance_settings import MODULE_KEYS
 
 FINANCE = '/api/v1/finance'
@@ -160,6 +162,74 @@ class TestFinanceModulesGate(LiwanFinanceOcaCase):
             'code': 'FX0003', 'name': 'Dollar cash', 'account_type': 'asset_current', 'currency': 'USD',
         })
         self.assertEqual(account.status_code, 201, account.text)
+
+    def test_unarchiving_a_foreign_currency_journal_or_account_needs_the_multi_currency_section(self):
+        usd = self.env.ref('base.USD')
+        journal = self.env['account.journal'].create({
+            'name': 'Dollar memo', 'code': 'USDM', 'type': 'general', 'company_id': self.company.id, 'currency_id': usd.id,
+        })
+        account = self.env['account.account'].create({
+            'code': '199903', 'name': 'Dollar cash', 'account_type': 'asset_current',
+            'company_ids': [Command.link(self.company.id)], 'currency_id': usd.id,
+        })
+        journal.active = account.active = False
+        self.switch(multi_currency=False)
+        for kind, record in (('journals', journal), ('accounts', account)):
+            with self.subTest(kind=kind):
+                self.assertModuleDisabled(self.api('POST', f'{FINANCE}/{kind}/{record.id}/unarchive', json={}))
+                self.assertFalse(record.active)
+        self.switch(multi_currency=True)
+        for kind, record in (('journals', journal), ('accounts', account)):
+            with self.subTest(kind=kind, switch='on'):
+                self.assertEqual(self.api('POST', f'{FINANCE}/{kind}/{record.id}/unarchive', json={}).status_code, 200)
+                self.assertTrue(record.active)
+
+    def test_a_company_currency_journal_or_account_unarchives_with_the_multi_currency_section_off(self):
+        journal = self.env['account.journal'].create({
+            'name': 'Riyal memo', 'code': 'SARM', 'type': 'general', 'company_id': self.company.id,
+        })
+        account = self.env['account.account'].create({
+            'code': '199904', 'name': 'Riyal cash', 'account_type': 'asset_current',
+            'company_ids': [Command.link(self.company.id)],
+        })
+        journal.active = account.active = False
+        self.switch(multi_currency=False)
+        for kind, record in (('journals', journal), ('accounts', account)):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.api('POST', f'{FINANCE}/{kind}/{record.id}/unarchive', json={}).status_code, 200)
+                self.assertTrue(record.active)
+
+    def test_a_credit_or_debit_note_of_a_foreign_currency_invoice_needs_the_multi_currency_section(self):
+        usd_invoice = self.posted_invoice(self.invoice_body(currency='USD', invoice_date='2026-10-01'))
+        riyal_invoice = self.posted_invoice()
+        self.switch(multi_currency=False)
+        for action in ('credit-note', 'debit-note'):
+            with self.subTest(action=action):
+                self.assertModuleDisabled(self.api('POST', f'{FINANCE}/invoices/{usd_invoice["id"]}/{action}', json={}))
+                self.assertEqual(self.api('POST', f'{FINANCE}/invoices/{riyal_invoice["id"]}/{action}', json={}).status_code, 201)
+        self.switch(multi_currency=True)
+        for action in ('credit-note', 'debit-note'):
+            with self.subTest(action=action, switch='on'):
+                self.assertEqual(self.api('POST', f'{FINANCE}/invoices/{usd_invoice["id"]}/{action}', json={}).status_code, 201)
+
+    def test_the_switch_is_read_for_the_company_of_the_record_not_the_working_company(self):
+        settings = self.env['liwan.finance.settings']
+        branch = self.env['res.company'].create({'name': 'Gate Branch', 'parent_id': self.company.id})
+        self.switch(analytic=True, multi_currency=True)
+        settings._liwan_ensure(branch).write({'module_analytic': False, 'module_multi_currency': False})
+        working = settings.with_company(self.company)
+        self.assertTrue(working._liwan_module_enabled('analytic'))
+        with self.assertRaises(LiwanAccessRule) as refused:
+            working._liwan_require_module('analytic', branch)
+        self.assertEqual(refused.exception.code, 'module_disabled')
+        with self.assertRaises(LiwanAccessRule):
+            working._liwan_require_currency('USD', branch)
+        working._liwan_require_currency(branch.currency_id.name, branch)
+        # The other way round: a branch with the section on is not closed by its parent's switch.
+        self.switch(analytic=False, multi_currency=False)
+        settings._liwan_ensure(branch).write({'module_analytic': True, 'module_multi_currency': True})
+        working._liwan_require_module('analytic', branch)
+        working._liwan_require_currency('USD', branch)
 
     # --- asset profile and analytic inputs of a document line -------------------------------------------
 

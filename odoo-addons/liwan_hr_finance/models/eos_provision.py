@@ -35,7 +35,7 @@ class LiwanHrPayrollEosProvision(models.Model):
         departments = run.slip_ids.liwan_department_id | self.env['hr.payslip'].concat(
             *last_slips.values(),
         ).liwan_department_id
-        centers = posting._liwan_department_centers(departments)
+        centers = posting._liwan_department_centers(run.company_id, departments)
         balances = defaultdict(Decimal)
         for employee, slip, delta, _target in rows:
             if not delta:
@@ -43,7 +43,7 @@ class LiwanHrPayrollEosProvision(models.Model):
             source = slip or last_slips.get(employee, self.env['hr.payslip'])
             department = source.liwan_department_id
             analytic = posting._liwan_department_analytic(
-                department, employee, centers, settings.default_analytic_account_id, [],
+                run.company_id, department, employee, centers, settings.default_analytic_account_id, [],
             )
             booked = employee if per_employee else self.env['hr.employee']
             balances['eos_expense', analytic.id, booked] += delta

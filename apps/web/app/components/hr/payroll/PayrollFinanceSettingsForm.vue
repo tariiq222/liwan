@@ -25,6 +25,10 @@ const props = defineProps<{
 
 const { t } = useI18n()
 const hydrated = useHydrated()
+// The tenant switches the finance sections publish (`useTenantSections`): with analytic accounting off the server refuses a
+// default cost center (403 `module_disabled`) and reads none, so the field is not offered. A section nobody published is open.
+const sections = useTenantSections()
+const analyticOn = computed(() => sections.value['finance.analytic'] !== false)
 const { mutateAsync: saveSettings } = usePatchHrPayrollFinanceSettings()
 
 // What the server refused about one of these fields on the last save.
@@ -69,7 +73,7 @@ const submit = () => {
     <UFormField :label="t('hrPayroll.financeSettings.entryDetail')" name="hr-payroll-finance-detail" :error="fieldError('entry_detail')">
       <USelect id="hr-payroll-finance-detail" v-model="draft.entryDetail" class="w-full" :items="detailItems" :disabled="disabled" data-testid="hr-payroll-finance-detail" />
     </UFormField>
-    <UFormField :label="t('hrPayroll.financeSettings.defaultAnalytic')" name="hr-payroll-finance-analytic" :help="t('hrPayroll.financeSettings.defaultAnalyticHint')" :error="fieldError('default_analytic_account_id')">
+    <UFormField v-if="analyticOn" :label="t('hrPayroll.financeSettings.defaultAnalytic')" name="hr-payroll-finance-analytic" :help="t('hrPayroll.financeSettings.defaultAnalyticHint')" :error="fieldError('default_analytic_account_id')">
       <USelect v-if="analyticAccounts" id="hr-payroll-finance-analytic" v-model="draft.defaultAnalytic" class="w-full" :items="items(analyticAccounts, settings.default_analytic_account)" :disabled="disabled" data-testid="hr-payroll-finance-analytic" />
       <UInput v-else id="hr-payroll-finance-analytic" class="w-full" :model-value="readOnly(settings.default_analytic_account)" readonly disabled />
     </UFormField>
