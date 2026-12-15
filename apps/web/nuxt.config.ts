@@ -25,7 +25,7 @@ export default defineNuxtConfig({
       client.vue = (client.vue ?? []).filter(name => name !== 'onServerPrefetch')
     },
   },
-  devtools: { enabled: process.env.NODE_ENV !== 'production' },
+  devtools: { enabled: process.env.NODE_ENV === 'development' && process.env.NUXT_DEVTOOLS_ENABLED === 'true' },
   modules: ['@nuxt/ui', '@vueuse/nuxt', '@nuxtjs/i18n'],
   icon: {
     provider: 'none',
