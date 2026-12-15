@@ -109,7 +109,7 @@ const label = (invoice: FinanceInvoice) => invoiceTitle(invoice, t('financeDocum
           <UButton :to="createTo" icon="i-lucide-plus" :disabled="!hydrated" :label="t(`financeDocuments.kinds.${moveType}.new`)" />
         </template>
       </SharedEmptyState>
-      <div v-else class="min-w-0 [&_table]:w-full [&_table]:min-w-[max(100%,880px)]">
+      <div v-else class="min-w-0">
         <SharedDataTable bare fill-title :rows="items" :columns="columns" row-key="id" :row-to="recordTo" :loading="query.isPending.value" :caption="t(`financeDocuments.kinds.${moveType}.title`)">
           <template #record_number-cell="{ row }"><SharedRecordNumber :value="row.original.id" /></template>
           <template #name-cell="{ row }">
@@ -118,7 +118,7 @@ const label = (invoice: FinanceInvoice) => invoiceTitle(invoice, t('financeDocum
               <SharedStatusBadge v-if="isTestDocument(row.original.zatca_environment)" size="sm" tone="info" variant="outline" :label="t('financeDocuments.zatca.testDocument')" :data-testid="`finance-invoice-test-${row.original.id}`" />
             </span>
           </template>
-          <template #partner-cell="{ row }">{{ row.original.partner?.name ?? dash }}</template>
+          <template #partner-cell="{ row }"><span class="block truncate" :title="row.original.partner?.name">{{ row.original.partner?.name ?? dash }}</span></template>
           <template #invoice_date-cell="{ row }">
             <span class="flex flex-col items-start gap-0.5">
               <bdi class="tabular-nums">{{ row.original.invoice_date ?? dash }}</bdi>

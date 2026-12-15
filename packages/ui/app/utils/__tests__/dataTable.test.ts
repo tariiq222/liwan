@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyScrollEdges, clickedRowIndex, dataRowKey, decorateColumns, markTableRoles, markTableRows, rowSelectionState, scrollEdges, selectedFromRowSelection, settleTableMin, tableMinWidth, TABLE_BODY_ROWS, TABLE_MIN_PROPERTY, type TableMinSample } from '../dataTable'
+import { applyScrollEdges, clickedRowIndex, dataRowKey, decorateColumns, markTableRoles, markTableRows, rowSelectionState, sampleTable, scrollEdges, selectedFromRowSelection, settleTableMin, tableMinWidth, TABLE_BODY_ROWS, TABLE_MIN_PROPERTY, type TableMinSample } from '../dataTable'
 
 interface Row { id: number; code: string; name: string }
 const rows: Row[] = [{ id: 1, code: 'a', name: 'One' }, { id: 2, code: 'b', name: 'Two' }, { id: 3, code: 'c', name: 'Three' }]
@@ -102,6 +102,25 @@ describe('decorateColumns', () => {
     expect(meta(name).class?.th).toBe('liwan-cell-title')
     expect(meta(name).class?.td).toBe('liwan-cell-title max-w-0 overflow-hidden text-ellipsis whitespace-nowrap')
     expect(meta(other).class?.td).toBeUndefined()
+  })
+
+  it('samples a fillTitle table at max-content and puts its width back; a fixed layout is read as it stands', () => {
+    const make = () => {
+      const seen: string[] = []
+      const style = { width: '100%', minWidth: '880px' }
+      const table = { style, get offsetWidth() { seen.push(`${style.width}/${style.minWidth}`); return 600 } }
+      return { table, seen, style }
+    }
+    const fill = make()
+    expect(sampleTable(fill.table, { offsetWidth: 200 }, 'auto', 176, true)).toEqual({ tableWidth: 600, titleWidth: 200, declaredMin: 176 })
+    expect(fill.seen).toEqual(['max-content/0'])
+    expect(fill.style).toEqual({ width: '100%', minWidth: '880px' })
+    const fixed = make()
+    sampleTable(fixed.table, { offsetWidth: 200 }, 'fixed', 0, true)
+    const plain = make()
+    sampleTable(plain.table, { offsetWidth: 200 }, 'auto', 0, false)
+    expect(fixed.seen).toEqual(['100%/880px'])
+    expect(plain.seen).toEqual(['100%/880px'])
   })
 
   it('makes the flagged title cell ask for the whole row only with fillTitle', () => {

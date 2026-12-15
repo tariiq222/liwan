@@ -3,7 +3,7 @@ import type { TableColumn } from '@nuxt/ui'
 import { useMediaQuery } from '@vueuse/core'
 import type { RouteLocationRaw } from 'vue-router'
 import { useRowNavigation } from '../../../composables/useRowNavigation'
-import { applyScrollEdges, clickedRowIndex, dataRowKey, decorateColumns, headerContent, markSortHeaders, markTableRoles, markTableRows, TABLE_BODY_ROWS, nextSortDirection, rowSelectionState, scrollEdges, selectedFromRowSelection, settleTableMin, STACK_BELOW_PX, TITLE_FLOOR_REM, type SortDirection, type TableSort } from '../../../utils/dataTable'
+import { applyScrollEdges, clickedRowIndex, dataRowKey, decorateColumns, headerContent, markSortHeaders, markTableRoles, markTableRows, TABLE_BODY_ROWS, nextSortDirection, rowSelectionState, sampleTable, scrollEdges, selectedFromRowSelection, settleTableMin, STACK_BELOW_PX, TITLE_FLOOR_REM, type SortDirection, type TableSort } from '../../../utils/dataTable'
 import PageState from '../feedback/PageState.vue'
 import Pagination from './Pagination.vue'
 
@@ -185,20 +185,7 @@ function measure() {
   const title = table?.querySelector<HTMLElement>('thead th.liwan-cell-title')
   if (table && title && !stacked) {
     const floor = TITLE_FLOOR_REM * parseFloat(getComputedStyle(document.documentElement).fontSize)
-    settleTableMin(frame, () => {
-      const { width, minWidth } = table.style
-      // fillTitle: sampled at the columns' own width. A table stretched to its card spreads the spare room over the other columns, and the
-      // minimum built from that would keep the stretch as if it were content, so a table that fits would still scroll.
-      // A fixed-layout table reads its declared widths, and max-content would switch it to auto layout, so it is sampled as it stands.
-      if (props.fillTitle && getComputedStyle(table).tableLayout !== 'fixed') {
-        table.style.width = 'max-content'
-        table.style.minWidth = '0'
-      }
-      const sample = { tableWidth: table.offsetWidth, titleWidth: title.offsetWidth, declaredMin: parseFloat(getComputedStyle(title).minWidth) }
-      table.style.width = width
-      table.style.minWidth = minWidth
-      return sample
-    }, floor)
+    settleTableMin(frame, () => sampleTable(table, title, getComputedStyle(table).tableLayout, parseFloat(getComputedStyle(title).minWidth), props.fillTitle), floor)
   }
   measureEdges()
   markTableRoles(frame, stacked)
