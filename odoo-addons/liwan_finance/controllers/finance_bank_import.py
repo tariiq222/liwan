@@ -80,7 +80,7 @@ def _apply_locked_policy(kept, journal, start):
     nothing = {'rows': [], 'total': 0}
     company = request.env.company
     locked = [line for line in kept if is_period_locked(line['date'], journal, company=company)]
-    if not locked or request.env['liwan.finance.settings']._liwan_statement_locked_lines() == 'refuse_file':
+    if not locked or request.env['liwan.finance.settings']._liwan_choice('statement_locked_lines', company) == 'refuse_file':
         return kept, start, nothing
     rows = [line['row'] for line in locked]
     if len(locked) == len(kept):

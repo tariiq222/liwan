@@ -5,8 +5,9 @@ from odoo.addons.liwan_finance.models.finance_presets import (
     preset_matches,
 )
 from odoo.addons.liwan_finance.models.finance_settings import (
+    CHOICE_KEYS,
+    CHOICE_VALUES,
     MODULE_KEYS,
-    STATEMENT_LOCKED_LINES_KEYS,
 )
 
 
@@ -15,11 +16,11 @@ def dump_sections(modules):
     return {'modules': {key: modules[key] for key in MODULE_KEYS}}
 
 
-def dump_settings(modules, statement_locked_lines, revision, can_manage):
+def dump_settings(modules, choices, revision, can_manage):
     """The settings wire shape; ``can_manage`` is whether the caller passes the authorization of a settings write."""
     return {
         **dump_sections(modules),
-        'statement_locked_lines': statement_locked_lines,
+        **{key: choices[key] for key in CHOICE_KEYS},
         'can_manage': can_manage,
         'revision': revision,
     }
@@ -45,26 +46,28 @@ def _parse_modules(raw):
     return raw
 
 
-def _parse_statement_locked_lines(raw):
-    if raw not in STATEMENT_LOCKED_LINES_KEYS:
+def _parse_choice(key, raw):
+    allowed = CHOICE_VALUES[key]
+    if raw not in allowed:
         raise ApiError(
-            422, 'invalid', f'statement_locked_lines must be one of {", ".join(STATEMENT_LOCKED_LINES_KEYS)}',
-            field='statement_locked_lines',
+            422, 'invalid', f'{key} must be one of {", ".join(allowed)}',
+            field=key,
         )
     return raw
 
 
 def parse_settings_patch(payload):
-    """``(revision, modules, statement_locked_lines)`` of a settings write (each of the last two ``None`` when absent;
-    at least one is present), or a 422."""
-    unknown = sorted(set(payload) - {'modules', 'statement_locked_lines', 'revision'})
+    """``(revision, modules, choices)`` of a settings write (``modules`` is ``None`` when absent, ``choices`` is a
+    dict of the choice keys present; at least one switch or choice is present), or a 422."""
+    unknown = sorted(set(payload) - {'modules', 'revision', *CHOICE_KEYS})
     if unknown:
         raise ApiError(422, 'invalid', f'field {unknown[0]!r} is not accepted', field=unknown[0])
     revision = payload.get('revision')
     if not isinstance(revision, int) or isinstance(revision, bool) or revision < 1:
         raise ApiError(422, 'invalid', 'revision must be a positive integer', field='revision')
-    if 'modules' not in payload and 'statement_locked_lines' not in payload:
+    present_choices = [key for key in CHOICE_KEYS if key in payload]
+    if 'modules' not in payload and not present_choices:
         raise ApiError(422, 'invalid', 'nothing to change')
     modules = _parse_modules(payload['modules']) if 'modules' in payload else None
-    choice = _parse_statement_locked_lines(payload['statement_locked_lines']) if 'statement_locked_lines' in payload else None
-    return revision, modules, choice
+    choices = {key: _parse_choice(key, payload[key]) for key in present_choices}
+    return revision, modules, choices

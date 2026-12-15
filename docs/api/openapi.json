@@ -25365,6 +25365,17 @@
             "maxLength": 255,
             "type": "string"
           },
+          "opening_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "partner_id": {
             "anyOf": [
               {
@@ -25590,6 +25601,17 @@
           "note": {
             "type": "string"
           },
+          "opening_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "partner": {
             "anyOf": [
               {
@@ -25674,6 +25696,7 @@
           "value_residual",
           "note",
           "date_remove",
+          "opening_date",
           "method",
           "method_time",
           "method_number",
@@ -26595,6 +26618,17 @@
           "note": {
             "maxLength": 255,
             "type": "string"
+          },
+          "opening_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "partner_id": {
             "anyOf": [
@@ -30077,6 +30111,7 @@
           "year_not_ended",
           "has_drafts",
           "unposted_depreciation",
+          "draft_assets_in_period",
           "previous_year_open",
           "account_not_closable",
           "no_retained_earnings_account",
@@ -30093,6 +30128,7 @@
               "year_not_ended",
               "has_drafts",
               "unposted_depreciation",
+              "draft_assets_in_period",
               "previous_year_open",
               "account_not_closable",
               "no_retained_earnings_account",
@@ -30126,6 +30162,7 @@
           "year_not_ended",
           "has_drafts",
           "unposted_depreciation",
+          "draft_assets_in_period",
           "previous_year_open",
           "account_not_closable",
           "no_retained_earnings_account",
@@ -30188,6 +30225,7 @@
                     "year_not_ended",
                     "has_drafts",
                     "unposted_depreciation",
+                    "draft_assets_in_period",
                     "previous_year_open",
                     "account_not_closable",
                     "no_retained_earnings_account",
@@ -31596,6 +31634,10 @@
             "minLength": 1,
             "type": "string"
           },
+          "date": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
           "debit_origin": {
             "anyOf": [
               {
@@ -32187,6 +32229,7 @@
           "payment_state",
           "partner",
           "journal",
+          "date",
           "invoice_date",
           "invoice_date_due",
           "payment_term",
@@ -32496,6 +32539,10 @@
                   "minLength": 1,
                   "type": "string"
                 },
+                "date": {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "type": "string"
+                },
                 "id": {
                   "exclusiveMinimum": 0,
                   "maximum": 9007199254740991,
@@ -32652,6 +32699,7 @@
                 "payment_state",
                 "partner",
                 "journal",
+                "date",
                 "invoice_date",
                 "invoice_date_due",
                 "payment_term",
@@ -32817,6 +32865,10 @@
             "minLength": 1,
             "type": "string"
           },
+          "date": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
           "id": {
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
@@ -32973,6 +33025,7 @@
           "payment_state",
           "partner",
           "journal",
+          "date",
           "invoice_date",
           "invoice_date_due",
           "payment_term",
@@ -33642,6 +33695,22 @@
           "balance"
         ],
         "type": "object"
+      },
+      "FinanceLockedBillDateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "first_open_period",
+          "refuse"
+        ],
+        "type": "string"
+      },
+      "FinanceLockedDepreciationSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "carry_forward",
+          "refuse"
+        ],
+        "type": "string"
       },
       "FinanceModuleKeySchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -36062,6 +36131,20 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "locked_bill_date": {
+            "enum": [
+              "first_open_period",
+              "refuse"
+            ],
+            "type": "string"
+          },
+          "locked_depreciation": {
+            "enum": [
+              "carry_forward",
+              "refuse"
+            ],
+            "type": "string"
+          },
           "modules": {
             "additionalProperties": false,
             "properties": {
@@ -36262,6 +36345,20 @@
           "can_manage": {
             "type": "boolean"
           },
+          "locked_bill_date": {
+            "enum": [
+              "first_open_period",
+              "refuse"
+            ],
+            "type": "string"
+          },
+          "locked_depreciation": {
+            "enum": [
+              "carry_forward",
+              "refuse"
+            ],
+            "type": "string"
+          },
           "modules": {
             "additionalProperties": false,
             "properties": {
@@ -36314,6 +36411,8 @@
         "required": [
           "modules",
           "statement_locked_lines",
+          "locked_depreciation",
+          "locked_bill_date",
           "can_manage",
           "revision"
         ],

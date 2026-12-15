@@ -58,6 +58,8 @@ export const FinanceAssetDetailSchema = FinanceAssetSchema.extend({
   note: z.string(),
   /** The day it was sold or scrapped; `null` while it is kept. */
   date_remove: day.nullable(),
+  /** Opening-balance cutoff day: lines on or before it are recorded as opening entries (`init_entry`) and never posted; `null` for an ordinary asset. */
+  opening_date: day.nullable(),
   method: MethodSchema,
   method_time: MethodTimeSchema,
   method_number: z.number().int(),
@@ -99,13 +101,15 @@ export const FinanceAssetCreateSchema = z.object({
   purchase_value: money.gt(0),
   salvage_value: money.min(0).optional(),
   date_start: day,
+  opening_date: day.nullable().optional(),
   partner_id: id.nullable().optional(),
   note: text.optional(),
 }).strict()
 
 /**
  * PATCH /assets/{id}: corrects a draft (422 `not_draft` once it runs). Any key of a creation body, at least one; a `null`
- * partner clears it, and a new `profile_id` also changes the method. A `date_start` in a locked period is 422 `period_locked`.
+ * partner or `opening_date` clears it, and a new `profile_id` also changes the method. Setting `opening_date` requires
+ * `finance.setup.manage`. In `refuse` mode, a `date_start` in a locked period on an ordinary asset is 422 `period_locked`.
  */
 export const FinanceAssetUpdateSchema = FinanceAssetCreateSchema.partial().strict().refine(requirePatchField, PATCH_MESSAGE)
 

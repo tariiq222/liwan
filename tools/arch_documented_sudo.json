@@ -151,9 +151,9 @@
       "reason": "liwan_pmo timeline tracking exposure: `message.sudo().tracking_value_ids._filter_has_field_access(message.env)`; blocked by the field-level group on `mail.message.tracking_value_ids` (/Users/tariq/code/odoo/addons/mail/models/mail_message.py:180-184) — an ACL cannot scope a field; the elevation only selects the candidate rows, which are then filtered by the caller's real field access."
     },
     "odoo-addons/liwan_finance/models/account_asset.py": {
-      "count": 1,
+      "count": 2,
       "kind": "required",
-      "reason": "liwan_finance depreciation lock check: `self.sudo().search_count(...)` in `AccountAssetLine._liwan_unposted_depreciation_count`, which returns only the number of unposted depreciation lines of the company and its branches; blocked by the per-company capability fence `liwan.access.service._liwan_model_company_ids` (liwan_core/models/access_branch.py) and `account_asset_multi_company_rule` (`[('company_id', 'in', company_ids)]`), which hide a branch's assets from a parent-company manager who holds no capability in that branch, while a lock date set on the parent binds every branch; loosening the fence would expose branch assets across companies, which is the larger exposure."
+      "reason": "liwan_finance depreciation lock checks: (1) `self.sudo().search_count(...)` in `AccountAssetLine._liwan_unposted_depreciation_count`, returning only the number of unposted depreciation lines of the company and its branches, and (2) `self.sudo().search(...)` in `AccountAsset._liwan_locked_draft_count`, returning only the count of draft ordinary assets up to the lock date in companies whose `locked_depreciation` setting is `refuse`; both are blocked by the per-company capability fence `liwan.access.service._liwan_model_company_ids` (liwan_core/models/access_branch.py) and `account_asset_multi_company_rule` (`[('company_id', 'in', company_ids)]`), which hide a branch's assets from a parent-company manager who holds no capability in that branch, while a lock date set on the parent binds every branch; loosening the fence would expose branch assets across companies, which is the larger exposure."
     },
     "odoo-addons/liwan_finance/models/res_company.py": {
       "count": 1,

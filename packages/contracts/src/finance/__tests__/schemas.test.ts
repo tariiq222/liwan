@@ -26,6 +26,7 @@ const INVOICE = {
   payment_state: 'not_paid',
   partner: { id: 7, name: 'شركة النور' },
   journal: { id: 1, name: 'Customer Invoices' },
+  date: '2026-10-18',
   invoice_date: '2026-10-18',
   invoice_date_due: null,
   payment_term: null,

@@ -12,9 +12,12 @@ from odoo.addons.liwan_finance.controllers.finance_settings import (
 from odoo.addons.liwan_finance.models.access_service import FINANCE_PERMISSIONS
 from odoo.addons.liwan_finance.models.finance_presets import SECTOR_PRESETS
 from odoo.addons.liwan_finance.models.finance_settings import (
+    CHOICE_DEFAULTS,
+    CHOICE_KEYS,
     MODULE_DEFAULTS,
     MODULE_KEYS,
 )
+from odoo.addons.liwan_finance.models.tenant_export import SETTINGS_FIELDS
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 SETTINGS = '/api/v1/finance/settings'
@@ -116,11 +119,11 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
                 self.assertIs(self.row()[f'module_{key}'], default)
 
     def test_the_read_carries_the_revision_and_whether_the_caller_may_manage(self):
-        self.assertEqual(self.read(), {'modules': MODULE_DEFAULTS, 'statement_locked_lines': 'refuse_file', 'can_manage': True, 'revision': 1})
+        self.assertEqual(self.read(), {'modules': MODULE_DEFAULTS, **CHOICE_DEFAULTS, 'can_manage': True, 'revision': 1})
 
     def test_a_company_without_a_record_reads_the_defaults_and_its_first_write_creates_the_record(self):
         self.row().unlink()
-        self.assertEqual(self.read(), {'modules': MODULE_DEFAULTS, 'statement_locked_lines': 'refuse_file', 'can_manage': True, 'revision': 1})
+        self.assertEqual(self.read(), {'modules': MODULE_DEFAULTS, **CHOICE_DEFAULTS, 'can_manage': True, 'revision': 1})
         self.assertFalse(self.row())
         self.assertEqual(self.write_ok({'cheques': True})['revision'], 2)
         self.assertTrue(self.row().module_cheques)
@@ -178,10 +181,14 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
             ({'statement_locked_lines': 'skip', 'revision': revision}, 'statement_locked_lines'),
             ({'statement_locked_lines': None, 'revision': revision}, 'statement_locked_lines'),
             ({'statement_locked_lines': True, 'revision': revision}, 'statement_locked_lines'),
+            ({'locked_depreciation': 'skip', 'revision': revision}, 'locked_depreciation'),
+            ({'locked_depreciation': None, 'revision': revision}, 'locked_depreciation'),
+            ({'locked_bill_date': 'skip', 'revision': revision}, 'locked_bill_date'),
+            ({'locked_bill_date': None, 'revision': revision}, 'locked_bill_date'),
         ):
             with self.subTest(payload=payload):
                 self.assertRefused(self.api('PATCH', SETTINGS, json=payload), 422, 'invalid', field)
-        self.assertEqual(self.read(), {'modules': MODULE_DEFAULTS, 'statement_locked_lines': 'refuse_file', 'can_manage': True, 'revision': revision})
+        self.assertEqual(self.read(), {'modules': MODULE_DEFAULTS, **CHOICE_DEFAULTS, 'can_manage': True, 'revision': revision})
 
     # --- the locked-lines choice ------------------------------------------------------------------------
 
@@ -265,6 +272,68 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         self.authenticate(BOTH_MANAGER_LOGIN, PASSWORD)
         self.switch_to(branch)
         self.assertEqual(self.write_ok({'approvals': True})['statement_locked_lines'], 'import_open_lines')
+
+    # --- locked_depreciation and locked_bill_date choices -----------------------------------------------
+
+    def test_locked_depreciation_and_bill_date_start_at_defaults_and_patch_independently(self):
+        body = self.read()
+        self.assertEqual((body['locked_depreciation'], body['locked_bill_date']), ('carry_forward', 'first_open_period'))
+        first = self.api('PATCH', SETTINGS, json={'locked_depreciation': 'refuse', 'revision': 1})
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual((first.json()['locked_depreciation'], first.json()['locked_bill_date'], first.json()['revision']), ('refuse', 'first_open_period', 2))
+        second = self.api('PATCH', SETTINGS, json={'locked_bill_date': 'refuse', 'revision': 2})
+        self.assertEqual(second.status_code, 200, second.text)
+        self.assertEqual((second.json()['locked_depreciation'], second.json()['locked_bill_date'], second.json()['revision']), ('refuse', 'refuse', 3))
+        self.assertRefused(self.api('PATCH', SETTINGS, json={'locked_depreciation': 'carry_forward', 'revision': 2}), 409, 'conflict')
+        self.assertRefused(self.api('PATCH', SETTINGS, json={'locked_bill_date': 'first_open_period', 'revision': 2}), 409, 'conflict')
+        self.assertEqual(
+            [(event.fields_written, event.outcome) for event in self.events()],
+            [
+                ('locked_depreciation', 'locked_depreciation: carry_forward>refuse'),
+                ('locked_bill_date', 'locked_bill_date: first_open_period>refuse'),
+            ],
+        )
+
+    def test_branch_only_manager_cannot_change_locked_depreciation_or_bill_date(self):
+        branch = self.branch_of(self.company)
+        self.grantee(BRANCH_MANAGER_LOGIN, [branch], member=[self.company, branch])
+        self.authenticate(BRANCH_MANAGER_LOGIN, PASSWORD)
+        self.switch_to(branch)
+        self.assertRefused(self.api('PATCH', SETTINGS, json={'locked_depreciation': 'refuse', 'revision': 1}), 403, 'forbidden')
+        self.assertRefused(self.api('PATCH', SETTINGS, json={'locked_bill_date': 'refuse', 'revision': 1}), 403, 'forbidden')
+        self.assertEqual((self.row(branch).locked_depreciation, self.row(branch).locked_bill_date), ('carry_forward', 'first_open_period'))
+
+    def test_new_branch_copies_locked_depreciation_and_bill_date_from_parent(self):
+        self.api('PATCH', SETTINGS, json={'locked_depreciation': 'refuse', 'locked_bill_date': 'refuse', 'revision': 1})
+        branch = self.branch_of(self.company)
+        self.assertEqual((self.row(branch).locked_depreciation, self.row(branch).locked_bill_date), ('refuse', 'refuse'))
+        self.api('PATCH', SETTINGS, json={'locked_depreciation': 'carry_forward', 'locked_bill_date': 'first_open_period', 'revision': 2})
+        self.assertEqual((self.row(branch).locked_depreciation, self.row(branch).locked_bill_date), ('refuse', 'refuse'))
+
+    def test_switching_locked_depreciation_to_refuse_is_refused_while_a_draft_ordinary_asset_starts_in_a_locked_period(self):
+        self.company.fiscalyear_lock_date = '2026-10-31'
+        draft = self.env['account.asset'].with_company(self.company).create({
+            'profile_id': self.profile.id, 'name': 'Late draft', 'purchase_value': 12000, 'date_start': '2026-10-15',
+        })
+        # Even a setup-only manager (without finance.assets.read) hits the 422 refusal, never an AccessError.
+        self.grantee(MANAGER_ONLY_LOGIN, [self.company], member=[self.company])
+        self.authenticate(MANAGER_ONLY_LOGIN, PASSWORD)
+        refused = self.api('PATCH', SETTINGS, json={'locked_depreciation': 'refuse', 'revision': 1})
+        self.assertRefused(refused, 422, 'assets_draft_in_locked_period', 'locked_depreciation')
+        self.assertEqual(self.row().locked_depreciation, 'carry_forward')
+        self.assertFalse(self.events())
+        # Giving the draft an opening date exempts it, so switching to refuse succeeds; switching back always succeeds.
+        draft.write({'liwan_opening_date': '2026-10-31'})
+        switched = self.api('PATCH', SETTINGS, json={'locked_depreciation': 'refuse', 'revision': 1})
+        self.assertEqual((switched.status_code, switched.json()['locked_depreciation']), (200, 'refuse'), switched.text)
+        back = self.api('PATCH', SETTINGS, json={'locked_depreciation': 'carry_forward', 'revision': 2})
+        self.assertEqual((back.status_code, back.json()['locked_depreciation']), (200, 'carry_forward'), back.text)
+
+    def test_tenant_export_settings_dataset_includes_all_choice_fields(self):
+        datasets = {item['key']: item for item in self.env['liwan.tenant.export.hooks']._liwan_export_datasets()}
+        self.assertIn('finance_settings', datasets)
+        for key in CHOICE_KEYS:
+            self.assertIn(key, SETTINGS_FIELDS)
 
     # --- who may read and write ------------------------------------------------------------------------
 
@@ -625,4 +694,4 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         tool = self.env['liwan.ai.tool.registry']._liwan_ai_tool_map()['finance.get_settings']
         self.assertEqual((tool['kind'], tool['capability']), ('read', 'finance.setup.read'))
         self.assertEqual(tool['route'], {'method': 'GET', 'path': SETTINGS})
-        self.assertEqual(tool['result_summary'], [*(f'modules.{key}' for key in MODULE_KEYS), 'statement_locked_lines'])
+        self.assertEqual(tool['result_summary'], [*(f'modules.{key}' for key in MODULE_KEYS), *CHOICE_KEYS])

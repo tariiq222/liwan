@@ -97,6 +97,7 @@ class TestFinanceAssetDraftEdit(LiwanFinanceOcaCase):
 
     def test_a_start_date_in_a_locked_period_is_refused(self):
         asset = self.create()
+        self.env['liwan.finance.settings']._liwan_ensure(self.company).write({'locked_depreciation': 'refuse'})
         self.company.fiscalyear_lock_date = '2024-12-31'
         self.assertRefused(self.patch(asset, date_start='2024-06-01'), 422, 'period_locked', 'date_start')
         self.assertEqual(self.patch(asset, name='Renamed').status_code, 200)

@@ -633,11 +633,26 @@ from its parent, on its first write.
   them). `import_open_lines` leaves the locked lines out and moves the opening balance by their amounts, so the
   statement still closes where the file does; the answer carries `skipped_locked: {rows, total}` (empty and zero
   otherwise), and a file whose every line is locked is refused. A manual `POST /bank-statements` always refuses.
+- `locked_depreciation` (company scope, default `carry_forward`; a branch copies its parent's value) is what fixed-asset
+  depreciation does when an ordinary asset (no `opening_date`) starts in a locked period, for future validations only.
+  `carry_forward` zeroes locked-period lines and carries their sum into the first open depreciation line (whole-life
+  locked ordinary assets are refused). `refuse` refuses creating, editing or validating ordinary assets whose start date
+  or depreciation falls in a locked period (422 `period_locked` on `date_start` with `details.lines`), blocks closing or
+  locking over draft ordinary assets (`draft_assets_in_period`), and refuses switching to `refuse` while a draft ordinary
+  asset starts in a locked period (`assets_draft_in_locked_period`). Explicit `opening_date` (`liwan_opening_date`,
+  requiring `finance.setup.manage` in addition to `finance.assets.manage`) is the sole path to non-zero `init_entry`
+  depreciation lines.
+- `locked_bill_date` (company scope, default `first_open_period`; a branch copies its parent's value) governs purchase
+  documents (`in_invoice`, `in_refund`, `in_receipt`) whose `invoice_date` lies in a locked period: `first_open_period`
+  keeps `invoice_date` and posts on Odoo's first open accounting `date` (exposed on invoice shapes; assets created from
+  the bill start on that moved date); `refuse` refuses them (422 `period_locked`). Sale documents (`out_*`), manual
+  entries and payments in a locked period are always refused (ZATCA).
 - `GET /sections` (any finance read capability): `{modules}`, the on/off map of the sections alone, which the navigation
   of every finance reader follows (the settings below need `finance.setup.read`).
-- `GET /settings` (`finance.setup.read`, held in the working company): `{modules, statement_locked_lines, can_manage,
-  revision}`. `PATCH /settings` `{modules?: {<key>: bool}, statement_locked_lines?, revision}` with at least one of the
-  two (`finance.setup.manage` in the working company and in its parent, else 403
+- `GET /settings` (`finance.setup.read`, held in the working company): `{modules, statement_locked_lines,
+  locked_depreciation, locked_bill_date, can_manage, revision}`. `PATCH /settings` `{modules?: {<key>: bool},
+  statement_locked_lines?, locked_depreciation?, locked_bill_date?, revision}` with at least one field
+  (`finance.setup.manage` in the working company and in its parent, else 403
   `forbidden`; a stale `revision` is 409 `conflict`; a write that changes no switch keeps the revision and writes nothing).
   `GET /settings/presets` (`finance.setup.manage`): the sectors `services`, `trading`, `contracting`, `import_distribution`
   with the switches each writes (`cheques` off for services, on for the others; `multi_currency` on) and whether the
@@ -650,7 +665,7 @@ from its parent, on its first write.
   non-empty `asset_profile_id` on an invoice line is the `assets` section's and a non-empty `analytic_distribution` on an
   invoice or entry line is the `analytic` section's (empty values always pass, and so does a distribution identical to one
   the document's existing lines already hold, so a draft saved before the section was switched off can still be saved; reads are never gated).
-- Each write that changes a switch or the locked-lines choice is one `finance_settings_changed` audit event naming the keys and `old>new`; a refused
+- Each write that changes a switch or a policy choice is one `finance_settings_changed` audit event naming the keys and `old>new`; a refused
   write leaves none. The export carries the `finance_settings` dataset and the AI agent reads the settings with
   `finance.get_settings`.
 
