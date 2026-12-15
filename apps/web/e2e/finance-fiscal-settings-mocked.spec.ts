@@ -72,7 +72,7 @@ function jsonFor(pathname: string): unknown {
   if (pathname === '/api/v1/me') return me()
   if (pathname === '/api/v1/finance/setup') return { ...SETUP, fiscal: { ...SETUP.fiscal, hard_lock_date: hardLockDate } }
   if (pathname === '/api/v1/finance/sections') return { modules: SECTION_MODULES }
-  if (pathname === '/api/v1/finance/settings') return { modules: SECTION_MODULES, can_manage: mode === 'manager', revision: 1 }
+  if (pathname === '/api/v1/finance/settings') return { modules: SECTION_MODULES, statement_locked_lines: 'refuse_file', can_manage: mode === 'manager', revision: 1 }
   if (pathname === '/api/v1/branding') return { name: 'ليوان', logo_url: null, primary_color: '#14102a', font: 'IBM_Plex_Sans_Arabic' }
   // The other cards of the page are not this spec's subject; they answer an empty list.
   if (pathname.startsWith('/api/v1/')) return { items: [], total: 0 }
@@ -269,6 +269,10 @@ test('a reader sees the same fields disabled, a view-only badge and no save bar'
   await expect(page.locator('#finance-fiscal-fiscalyear_last_day')).toBeDisabled()
   await expect(page.locator('#finance-fiscal-fiscalyear_lock_date')).toBeDisabled()
   await expect(saveBar(page)).toBeHidden()
+  // `finance.setup.read` alone opens the section switches too, but only to read them.
+  await expect(page.getByTestId('settings-tab-sections')).toBeVisible()
+  await page.getByTestId('settings-tab-sections').click()
+  await expect(page.getByTestId('finance-sections-readonly')).toBeVisible()
   expect(fiscalPatches).toHaveLength(0)
 })
 
@@ -352,8 +356,10 @@ test('reverting sends nothing and drops the draft', async ({ page }) => {
   await page.getByTestId('settings-save-bar-revert').click()
   await expect(day).toHaveValue('31')
   await expect(saveBar(page)).toBeHidden()
-  // This reader may open the setup part only, so the page shows no tab strip.
-  await expect(page.locator('[data-testid^="settings-tab-"]')).toHaveCount(0)
+  // The manager holds `finance.setup.manage` besides the setup and section reads, and the strip offers exactly those two tabs.
+  await expect(page.locator('[data-testid^="settings-tab-"]')).toHaveCount(2)
+  await expect(page.getByTestId('settings-tab-setup')).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByTestId('settings-tab-sections')).toBeVisible()
   expect(fiscalPatches).toHaveLength(0)
 })
 
