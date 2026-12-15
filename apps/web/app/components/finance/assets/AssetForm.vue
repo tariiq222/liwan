@@ -19,6 +19,8 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ saved: [id: number]; cancel: [] }>()
 const { t } = useI18n()
+const { can } = useAccess()
+const canSetOpeningDate = computed(() => can('finance.setup.manage'))
 const hydrated = useHydrated()
 const create = useCreateFinanceAsset()
 const update = useUpdateFinanceAsset()
@@ -42,7 +44,7 @@ async function submit() {
   error.value = ''
   if (hasAssetErrors(errors.value)) return
   // A change that only differs in formatting (12000.00, a typed 0 salvage, trailing spaces) builds an empty body: unchanged.
-  const body = props.recordId ? buildAssetUpdate(draft, baseline) : null
+  const body = props.recordId ? buildAssetUpdate(draft, baseline, canSetOpeningDate.value) : null
   if (props.recordId && body && Object.keys(body).length === 0) {
     emit('saved', props.recordId)
     return
@@ -50,7 +52,7 @@ async function submit() {
   try {
     const record = props.recordId
       ? await update.mutateAsync({ id: props.recordId, body: body! })
-      : await create.mutateAsync(buildAssetCreate(draft))
+      : await create.mutateAsync(buildAssetCreate(draft, canSetOpeningDate.value))
     saved.value = true
     await nextTick()
     emit('saved', record.id)
@@ -79,6 +81,9 @@ async function submit() {
         </div>
         <UFormField :label="t('financeAssets.form.dateStart')" name="finance-asset-date-start" required :error="shown.dateStart ? t('financeAssets.form.dateRequired') : undefined">
           <SharedDateField id="finance-asset-date-start" v-model="draft.dateStart" :disabled="!hydrated || pending" />
+        </UFormField>
+        <UFormField v-if="canSetOpeningDate" :label="t('financeAssets.form.openingDate')" :help="t('financeAssets.form.openingDateHint')" name="finance-asset-opening-date">
+          <SharedDateField id="finance-asset-opening-date" v-model="draft.openingDate" :disabled="!hydrated || pending" />
         </UFormField>
         <UFormField :label="t('financeAssets.form.partner')" name="finance-asset-partner">
           <PartnerPicker id="finance-asset-partner" v-model="draft.partnerId" kind="vendor" :disabled="pending" :placeholder="t('financeAssets.form.partnerPlaceholder')" />

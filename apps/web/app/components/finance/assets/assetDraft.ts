@@ -10,6 +10,7 @@ export interface AssetFormDraft {
   purchaseValue: string
   salvageValue: string
   dateStart: string | null
+  openingDate: string | null
   partnerId: number | null
   note: string
 }
@@ -18,7 +19,7 @@ export type AssetFormField = 'profile' | 'name' | 'code' | 'purchaseValue' | 'sa
 export type AssetFormErrors = Partial<Record<AssetFormField, true>>
 
 export function emptyAssetDraft(today: string): AssetFormDraft {
-  return { profileId: null, name: '', code: '', purchaseValue: '', salvageValue: '', dateStart: today, partnerId: null, note: '' }
+  return { profileId: null, name: '', code: '', purchaseValue: '', salvageValue: '', dateStart: today, openingDate: null, partnerId: null, note: '' }
 }
 
 /** A typed amount: a blank is zero only where `blankIsZero`, otherwise NaN, as is anything that is not a number. */
@@ -42,7 +43,7 @@ export function validateAssetDraft(draft: AssetFormDraft): AssetFormErrors {
 
 export const hasAssetErrors = (errors: AssetFormErrors) => Object.keys(errors).length > 0
 
-export function buildAssetCreate(draft: AssetFormDraft): FinanceAssetCreate {
+export function buildAssetCreate(draft: AssetFormDraft, canSetOpeningDate = false): FinanceAssetCreate {
   const code = draft.code.trim()
   const note = draft.note.trim()
   return {
@@ -52,6 +53,7 @@ export function buildAssetCreate(draft: AssetFormDraft): FinanceAssetCreate {
     purchase_value: Number(draft.purchaseValue),
     ...(draft.salvageValue.trim() ? { salvage_value: Number(draft.salvageValue) } : {}),
     date_start: draft.dateStart!,
+    ...(canSetOpeningDate && draft.openingDate ? { opening_date: draft.openingDate } : {}),
     ...(draft.partnerId ? { partner_id: draft.partnerId } : {}),
     ...(note ? { note } : {}),
   }
@@ -66,14 +68,16 @@ export function assetDraftFromRecord(asset: FinanceAssetDetail): AssetFormDraft 
     purchaseValue: String(asset.purchase_value),
     salvageValue: asset.salvage_value ? String(asset.salvage_value) : '',
     dateStart: asset.date_start,
+    openingDate: asset.opening_date,
     partnerId: asset.partner?.id ?? null,
     note: asset.note,
   }
 }
 
-/** The edit body: only what differs from the asset as loaded, so an untouched field (and the method) stays as it is. An emptied code, note or partner clears it. */
-export function buildAssetUpdate(draft: AssetFormDraft, initial: AssetFormDraft): FinanceAssetUpdate {
+/** The edit body sends only changed fields; clearing a nullable field sends null. */
+export function buildAssetUpdate(draft: AssetFormDraft, initial: AssetFormDraft, canSetOpeningDate = false): FinanceAssetUpdate {
   const salvage = (value: string) => value.trim() === '' ? 0 : Number(value)
+  const openingDate = draft.openingDate || null
   return {
     ...(draft.profileId !== initial.profileId ? { profile_id: draft.profileId! } : {}),
     ...(draft.name.trim() !== initial.name.trim() ? { name: draft.name.trim() } : {}),
@@ -81,6 +85,7 @@ export function buildAssetUpdate(draft: AssetFormDraft, initial: AssetFormDraft)
     ...(Number(draft.purchaseValue) !== Number(initial.purchaseValue) ? { purchase_value: Number(draft.purchaseValue) } : {}),
     ...(salvage(draft.salvageValue) !== salvage(initial.salvageValue) ? { salvage_value: salvage(draft.salvageValue) } : {}),
     ...(draft.dateStart !== initial.dateStart ? { date_start: draft.dateStart! } : {}),
+    ...(canSetOpeningDate && openingDate !== (initial.openingDate || null) ? { opening_date: openingDate } : {}),
     ...(draft.partnerId !== initial.partnerId ? { partner_id: draft.partnerId } : {}),
     ...(draft.note.trim() !== initial.note.trim() ? { note: draft.note.trim() } : {}),
   }

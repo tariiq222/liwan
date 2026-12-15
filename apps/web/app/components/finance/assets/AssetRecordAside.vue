@@ -14,6 +14,7 @@ const { t } = useI18n()
     <SharedPropertyRow :label="t('financeAssets.columns.profile')" :value="record.asset.profile.name" />
     <SharedPropertyRow :label="t('financeAssets.record.partner')" :value="record.asset.partner?.name ?? null" />
     <SharedPropertyRow :label="t('financeAssets.columns.dateStart')"><bdi class="tabular-nums">{{ record.asset.date_start }}</bdi></SharedPropertyRow>
+    <SharedPropertyRow v-if="record.asset.opening_date" :label="t('financeAssets.form.openingDate')"><bdi dir="ltr" class="tabular-nums">{{ record.asset.opening_date }}</bdi></SharedPropertyRow>
     <SharedPropertyRow :label="t('financeAssets.record.method')" :value="t(`financeAssets.methods.${record.asset.method}`)" />
     <SharedPropertyRow :label="t('financeAssets.record.duration')" :value="assetDuration(record.asset, t)" />
     <SharedPropertyRow :label="t('financeAssets.record.period')" :value="t(`financeAssets.periods.${record.asset.method_period}`)" />

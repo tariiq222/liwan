@@ -75,6 +75,8 @@
       "codeTooLong": "The code is longer than 32 characters",
       "dateStart": "Start date",
       "dateRequired": "Choose the date",
+      "openingDate": "Opening date",
+      "openingDateHint": "For an existing asset only. Depreciation through this date counts as already recorded and is not posted again. Leave blank for an ordinary asset.",
       "partner": "Vendor",
       "partnerPlaceholder": "No vendor",
       "note": "Note",

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { FinanceInvoiceDetailSchema, FinanceInvoiceListSchema, FinanceJournalListSchema, FinancePartnerListSchema, FinancePaymentListSchema } from '@liwan/contracts'
+import { FinanceInvoiceDetailSchema, FinanceInvoiceListSchema, FinanceJournalListSchema, FinancePartnerListSchema, FinancePaymentListSchema, FinanceSettingsSchema } from '@liwan/contracts'
 import { moduleUiCapabilities, moduleUiPreviewData } from '../../../e2e/module-ui-preview-data.mjs'
 
 const at = (path, query = '') => new URL(`http://localhost${path}${query}`)
@@ -11,6 +11,7 @@ describe('the finance documents preview fixtures', () => {
       ['/api/v1/finance/invoices', FinanceInvoiceListSchema], ['/api/v1/finance/invoices/2', FinanceInvoiceDetailSchema],
       ['/api/v1/finance/payments', FinancePaymentListSchema], ['/api/v1/finance/journals', FinanceJournalListSchema],
       ['/api/v1/finance/partners', FinancePartnerListSchema],
+      ['/api/v1/finance/settings', FinanceSettingsSchema],
     ]) expect(() => schema.parse(get(path)), path).not.toThrow()
     expect(get('/api/v1/finance/invoices/999')).toBeUndefined()
   })
@@ -21,6 +22,10 @@ describe('the finance documents preview fixtures', () => {
       expect(new Set(rows.map(row => row.state)), type).toEqual(new Set(['draft', 'posted', 'cancel']))
       expect(rows.every(row => row.move_type === type)).toBe(true)
     }
+  })
+
+  it('keeps the invoice and accounting dates separate on a late vendor bill', () => {
+    expect(FinanceInvoiceDetailSchema.parse(get('/api/v1/finance/invoices/11'))).toMatchObject({ invoice_date: '2026-09-10', date: '2026-10-01' })
   })
 
   it('report the filtered total even for a one-row page, like the KPI strip asks', () => {

@@ -37,6 +37,13 @@ describe('asset form payload', () => {
     expect(payload).toEqual({ profile_id: 2, name: 'Laptops', purchase_value: 12000.5, date_start: '2026-10-20' })
   })
 
+  it('includes an opening date on create only for a setup manager', () => {
+    const draft = { ...valid(), openingDate: '2026-10-31' }
+    expect(FinanceAssetCreateSchema.parse(buildAssetCreate(draft, true)).opening_date).toBe('2026-10-31')
+    expect(buildAssetCreate(draft, false)).not.toHaveProperty('opening_date')
+    expect(buildAssetCreate({ ...draft, openingDate: '' }, true)).not.toHaveProperty('opening_date')
+  })
+
   it('tells a changed draft from the baseline', () => {
     const baseline = emptyAssetDraft('2026-10-20')
     expect(assetDraftDirty({ ...baseline }, baseline)).toBe(false)
@@ -47,14 +54,14 @@ describe('asset form payload', () => {
 const stored: FinanceAssetDetail = {
   id: 7, name: 'Table', code: 'FUR-1', state: 'draft', profile: { id: 2, name: 'Furniture' }, partner: { id: 3, name: 'Vendor' },
   date_start: '2026-01-01', currency: 'SAR', purchase_value: 12000, salvage_value: 0, depreciation_base: 12000, value_depreciated: 0,
-  value_residual: 12000, note: 'Boardroom', date_remove: null, method: 'linear', method_time: 'year', method_number: 5, method_period: 'year',
+  value_residual: 12000, note: 'Boardroom', opening_date: null, date_remove: null, method: 'linear', method_time: 'year', method_number: 5, method_period: 'year',
   prorata: false, lines: [], allowed_actions: ['edit'], blocked_actions: [],
 }
 
 describe('editing a draft asset', () => {
   it('fills the form from the record, a salvage value of zero blank', () => {
     expect(assetDraftFromRecord(stored)).toEqual({
-      profileId: 2, name: 'Table', code: 'FUR-1', purchaseValue: '12000', salvageValue: '', dateStart: '2026-01-01', partnerId: 3, note: 'Boardroom',
+      profileId: 2, name: 'Table', code: 'FUR-1', purchaseValue: '12000', salvageValue: '', dateStart: '2026-01-01', openingDate: null, partnerId: 3, note: 'Boardroom',
     })
     expect(assetDraftFromRecord({ ...stored, salvage_value: 500.5 }).salvageValue).toBe('500.5')
     expect(hasAssetErrors(validateAssetDraft(assetDraftFromRecord(stored)))).toBe(false)
@@ -78,6 +85,15 @@ describe('editing a draft asset', () => {
   it('moves to another profile only when it was chosen', () => {
     const initial = assetDraftFromRecord(stored)
     expect(buildAssetUpdate({ ...initial, profileId: 4 }, initial)).toEqual({ profile_id: 4 })
+  })
+
+  it('loads an opening date and lets a setup manager change or clear it', () => {
+    const initial = assetDraftFromRecord({ ...stored, opening_date: '2026-02-01' })
+    expect(initial.openingDate).toBe('2026-02-01')
+    expect(buildAssetUpdate(initial, initial, true)).toEqual({})
+    expect(buildAssetUpdate({ ...initial, openingDate: '2026-03-01' }, initial, true)).toEqual({ opening_date: '2026-03-01' })
+    expect(FinanceAssetUpdateSchema.parse(buildAssetUpdate({ ...initial, openingDate: '' }, initial, true))).toEqual({ opening_date: null })
+    expect(buildAssetUpdate({ ...initial, openingDate: null, name: 'Desk' }, initial, false)).toEqual({ name: 'Desk' })
   })
 })
 

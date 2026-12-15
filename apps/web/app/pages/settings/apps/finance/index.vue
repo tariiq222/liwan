@@ -12,6 +12,7 @@ import FiscalSetupCard from '@/components/finance/FiscalSetupCard.vue'
 import FinanceModulesCard from '@/components/finance/settings/FinanceModulesCard.vue'
 import FinancePresetsCard from '@/components/finance/settings/FinancePresetsCard.vue'
 import FinanceBankImportCard from '@/components/finance/settings/FinanceBankImportCard.vue'
+import FinanceLockedPeriodCard from '@/components/finance/settings/FinanceLockedPeriodCard.vue'
 import { financeSetupProgress } from '@/composables/finance/financeSetupSteps'
 import { financeSetupScopeToken } from '@/composables/finance/financeFiscalSetup'
 import { useFinanceSetup } from '@/composables/finance/useFinanceSetup'
@@ -135,6 +136,7 @@ const ZATCA_TONE = { not_started: 'neutral', compliance_checked: 'info', onboard
           <FinancePresetsCard v-if="shows('presets') && presets.data.value" :settings="settings.data.value" :presets="presets.data.value.items" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" :reload-presets="reloadPresets" />
           <FinanceModulesCard :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
           <FinanceBankImportCard :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
+          <FinanceLockedPeriodCard :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
         </template>
       </SharedPageState>
     </section>

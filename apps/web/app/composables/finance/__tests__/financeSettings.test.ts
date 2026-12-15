@@ -1,18 +1,21 @@
-import { ref } from 'vue'
+import { createSSRApp, ref } from 'vue'
+import { renderToString } from 'vue/server-renderer'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { FinanceSettings, FinanceSettingsPreset } from '@liwan/contracts'
-import { FinanceSettingsPresetListSchema, FinanceSettingsSchema } from '@liwan/contracts'
-import { financePresetChanges, financePresetPatch, financeSectionsOf, financeSettingsKey, usePublishFinanceSections, useLoadFinanceSections } from '../useFinanceSettings'
+import { FinanceSettingsPatchSchema, FinanceSettingsPresetListSchema, FinanceSettingsSchema } from '@liwan/contracts'
+import { financePresetChanges, financePresetPatch, financeSectionsOf, financeSettingsKey, usePublishFinanceSections, useLoadFinanceSections, useSaveFinanceSettings } from '../useFinanceSettings'
+import { financeClosingKeys } from '../useFinanceClosing'
 import { useTenantSections } from '../../useTenantSections'
 
 const modules = { assets: true, budgets: false, analytic: false, multi_currency: false, recurring: false, cheques: false, approvals: false }
-const settings: FinanceSettings = { modules, statement_locked_lines: 'refuse_file', can_manage: true, revision: 4 }
+const settings: FinanceSettings = { modules, statement_locked_lines: 'refuse_file', locked_depreciation: 'carry_forward', locked_bill_date: 'first_open_period', can_manage: true, revision: 4 }
 const services: FinanceSettingsPreset = { key: 'services', values: { modules: { assets: false, budgets: true } }, matches: false }
 
 describe('finance settings', () => {
+  afterEach(() => vi.unstubAllGlobals())
   it('reads the contract shapes the server sends', () => {
-    expect(FinanceSettingsSchema.parse(settings).revision).toBe(4)
-    expect(FinanceSettingsSchema.parse(settings).statement_locked_lines).toBe('refuse_file')
+    expect(FinanceSettingsSchema.parse(settings)).toEqual(settings)
     expect(FinanceSettingsPresetListSchema.parse({ items: [services], total: 1 }).items[0]!.key).toBe('services')
   })
 
@@ -37,6 +40,39 @@ describe('finance settings', () => {
 
   it('keeps the settings cache under the finance prefix the write invalidations reach', () => {
     expect(financeSettingsKey.slice(0, 1)).toEqual(['finance'])
+  })
+
+  it.each([{ locked_depreciation: 'refuse' }, { locked_bill_date: 'refuse' }] as const)('accepts a revisioned patch of a single policy: %j', (change) => {
+    const patch = { ...change, revision: settings.revision }
+    expect(FinanceSettingsPatchSchema.parse(patch)).toEqual(patch)
+  })
+
+  it('publishes the saved policy and refreshes previews that may have new closing blockers', async () => {
+    const patch = { locked_depreciation: 'refuse', revision: 4 } as const
+    const saved = { ...settings, ...patch, revision: 5 }
+    const api = vi.fn().mockResolvedValue(saved)
+    const me = ref({ id: 7, company: { id: 3 } })
+    vi.stubGlobal('useApi', () => ({ $api: api }))
+    vi.stubGlobal('useMe', () => ({ me }))
+    vi.stubGlobal('useNuxtApp', () => ({ $financeIdentityGeneration: ref(0) }))
+    vi.stubGlobal('useState', (_key: string, init: () => unknown) => ref(init()))
+    const client = new QueryClient()
+    const previewKey = financeClosingKeys.preview(2026)
+    client.setQueryData(previewKey, { blockers: [] })
+    const app = createSSRApp({
+      async setup() {
+        await useSaveFinanceSettings().mutateAsync(patch)
+        return () => null
+      },
+    }).use(VueQueryPlugin, { queryClient: client })
+    try {
+      await renderToString(app)
+      expect(api).toHaveBeenCalledExactlyOnceWith('/api/v1/finance/settings', { method: 'PATCH', body: patch, schema: FinanceSettingsSchema })
+      expect(client.getQueryData([...financeSettingsKey, 'scope', '7:3:0'])).toEqual(saved)
+      expect(client.getQueryState(previewKey)?.isInvalidated).toBe(true)
+    } finally {
+      client.clear()
+    }
   })
 })
 
