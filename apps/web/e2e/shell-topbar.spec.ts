@@ -111,6 +111,17 @@ test.describe('top bar (desktop)', () => {
       await expect.poll(() => page.locator('body').evaluate(body => getComputedStyle(body).overflow)).not.toBe('hidden')
       await expectStableGeometry()
       await expect(page.locator('html')).toHaveCSS('scrollbar-gutter', 'auto')
+      // A modal uses the full viewport even after a dropdown reserved a gutter.
+      await page.getByTestId('global-search-trigger').click()
+      const dialog = page.locator('.liwan-search-dialog')
+      await expect(dialog).toBeVisible()
+      await expect(page.locator('html')).toHaveCSS('scrollbar-gutter', 'auto')
+      await expect.poll(async () => {
+        const box = (await dialog.boundingBox())!
+        return Math.abs(box.x + box.width / 2 - 720)
+      }).toBeLessThanOrEqual(0.5)
+      await page.keyboard.press('Escape')
+      await expect(dialog).toBeHidden()
     })
 
     test(`short documents have no phantom gutter in ${direction}`, async ({ page }) => {
