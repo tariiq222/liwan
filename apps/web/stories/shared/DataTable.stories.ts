@@ -111,3 +111,33 @@ const framed = (width: string) => ({
 })
 export const Narrow: Story = { name: 'ضيق: يمرّر داخل البطاقة، عمود أول وعمود إجراءات ثابتان', render: () => framed('760px') }
 export const Mobile: Story = { name: 'جوال: كل صف بطاقة، العنوان ثم أزواج تسمية وقيمة ثم الإجراءات', render: () => framed('390px') }
+
+interface PartnerRow { id: number; partner: string; date: string; total: number; residual: number; state: string }
+const partnerRows: PartnerRow[] = [
+  { id: 1, partner: 'شركة الخليج الدولية للتجارة والمقاولات والخدمات اللوجستية المحدودة، فرع المنطقة الشرقية والمستودعات المركزية', date: '2026-11-02', total: 18400, residual: 0, state: 'posted' },
+  { id: 2, partner: 'مؤسسة النور', date: '2026-11-05', total: 920, residual: 920, state: 'posted' },
+  { id: 3, partner: 'Al-Rajhi Industrial Equipment and Maintenance Services Trading Company Limited', date: '2026-11-09', total: 64250, residual: 12000, state: 'draft' },
+]
+// `fill-title`: the flagged title column takes every width the fixed columns leave and truncates (the full text is the cell's title);
+// the other columns keep their natural width instead of sharing the spare room, so a table that fits does not scroll.
+const fillTitle = (dir: 'rtl' | 'ltr') => ({
+  components: { DataTable, ListCard, PageContainer },
+  setup() {
+    const columns = computed<TableColumn<PartnerRow>[]>(() => [
+      { accessorKey: 'id', header: '#' },
+      { accessorKey: 'partner', header: dir === 'rtl' ? 'العميل' : 'Customer', meta: { title: true } },
+      { accessorKey: 'date', header: dir === 'rtl' ? 'التاريخ' : 'Date' },
+      { accessorKey: 'total', header: dir === 'rtl' ? 'الإجمالي' : 'Total', meta: { numeric: true } },
+      { accessorKey: 'residual', header: dir === 'rtl' ? 'المتبقي' : 'Due', meta: { numeric: true } },
+      { accessorKey: 'state', header: dir === 'rtl' ? 'الحالة' : 'Status' },
+    ])
+    return { columns, rows: partnerRows, dir }
+  },
+  template: `<main class="liwan-shell-main" :dir="dir" :lang="dir === 'rtl' ? 'ar' : 'en'"><PageContainer><ListCard>
+    <DataTable bare fill-title :rows="rows" :columns="columns" row-key="id" caption="Invoices">
+      <template #partner-cell="{ row }"><span class="block truncate" :title="row.original.partner">{{ row.original.partner }}</span></template>
+    </DataTable>
+  </ListCard></PageContainer></main>`,
+})
+export const FillTitleRtl: Story = { name: 'عنوان يملأ العرض (fill-title): اسم طويل وأعمدة ثابتة، عربي', render: () => fillTitle('rtl') }
+export const FillTitleLtr: Story = { name: 'عنوان يملأ العرض (fill-title): اسم طويل وأعمدة ثابتة، إنجليزي', render: () => fillTitle('ltr') }

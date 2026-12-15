@@ -8,17 +8,21 @@ from psycopg2 import IntegrityError
 from odoo import Command
 from odoo.tests import tagged
 
+from .oca_common import ASSETS, LiwanFinanceOcaCase
 from .write_common import INVOICES, PASSWORD, PAYMENTS, LiwanFinanceWriteCase
 
 ENTRIES = '/api/v1/finance/entries'
 
 
-@tagged('post_install', '-at_install', 'liwan')
-class TestFinanceIdempotency(LiwanFinanceWriteCase):
+class KeyedPost:
 
     def send(self, path, body, key=None):
         headers = {'Content-Type': 'application/json', **({'Idempotency-Key': key} if key else {})}
         return self.url_open(path, json=body, headers=headers, method='POST')
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestFinanceIdempotency(KeyedPost, LiwanFinanceWriteCase):
 
     def receipt(self, **overrides):
         return {
@@ -346,3 +350,81 @@ class TestFinanceIdempotency(LiwanFinanceWriteCase):
                 group = self.env.ref(permission.group_xmlid)
                 grants = self.env['ir.model.access'].search([('model_id', '=', store.id), ('group_id', '=', group.id)])
                 self.assertTrue(any(grant.perm_read and grant.perm_create and grant.perm_unlink for grant in grants))
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestFinanceAssetIdempotency(KeyedPost, LiwanFinanceOcaCase):
+    """Creating an asset and selling it repeat nothing when the same ``Idempotency-Key`` comes again."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.profile = cls.asset_profile(cls.company)
+        cls.loss = cls.env['account.account'].with_company(cls.company).create({
+            'code': '580900', 'name': 'Loss on asset sale', 'account_type': 'expense_other', 'company_ids': [Command.set(cls.company.ids)],
+        })
+
+    def asset_body(self, **overrides):
+        return {'profile_id': self.profile.id, 'name': 'Meeting table', 'purchase_value': 12000, 'date_start': '2024-01-01', **overrides}
+
+    def asset_count(self):
+        return self.env['account.asset'].search_count([('company_id', '=', self.company.id)])
+
+    def running_asset(self):
+        asset = self.api('POST', ASSETS, json=self.asset_body()).json()
+        self.api('POST', f'{ASSETS}/{asset["id"]}/validate', json={})
+        self.api('POST', f'{ASSETS}/compute-depreciation', json={'date': '2025-12-31'})
+        return asset['id']
+
+    def removals(self, asset_id):
+        return self.env['account.asset'].browse(asset_id).depreciation_line_ids.filtered(lambda line: line.type == 'remove')
+
+    def test_a_repeated_asset_create_makes_one_asset(self):
+        before = self.asset_count()
+        first = self.send(ASSETS, self.asset_body(), 'asset-create-1')
+        second = self.send(ASSETS, self.asset_body(), 'asset-create-1')
+        self.assertEqual((first.status_code, second.status_code), (201, 201), first.text)
+        self.assertEqual(first.json(), second.json())
+        self.assertEqual(self.asset_count() - before, 1)
+
+    def test_a_repeated_asset_sale_books_one_removal(self):
+        asset_id = self.running_asset()
+        route = f'{ASSETS}/{asset_id}/dispose'
+        body = {'date_remove': '2026-01-01', 'min_account_id': self.loss.id}
+        first = self.send(route, body, 'asset-dispose-1')
+        second = self.send(route, body, 'asset-dispose-1')
+        self.assertEqual((first.status_code, second.status_code), (200, 200), first.text)
+        self.assertEqual((first.json()['state'], second.json()), ('removed', first.json()))
+        self.assertEqual(len(self.removals(asset_id)), 1)
+        self.assertEqual(len(self.removals(asset_id).move_id), 1)
+
+    def test_the_same_key_for_another_asset_body_is_refused(self):
+        self.send(ASSETS, self.asset_body(), 'asset-reuse-1')
+        before = self.asset_count()
+        self.assertRefused(self.send(ASSETS, self.asset_body(name='Another table'), 'asset-reuse-1'), 422, 'idempotency_key_reused')
+        self.assertEqual(self.asset_count(), before)
+        asset_id = self.running_asset()
+        route = f'{ASSETS}/{asset_id}/dispose'
+        self.assertEqual(self.send(route, {'date_remove': '2026-01-01', 'min_account_id': self.loss.id}, 'asset-reuse-2').status_code, 200)
+        changed = self.send(route, {'date_remove': '2026-01-02', 'min_account_id': self.loss.id}, 'asset-reuse-2')
+        self.assertRefused(changed, 422, 'idempotency_key_reused')
+        self.assertEqual(len(self.removals(asset_id)), 1)
+
+    def test_an_asset_replay_needs_the_capability_of_the_route(self):
+        """A caller who lost the capability cannot read back, through its old key, the asset an earlier request created."""
+        clerk = self.user_with('finance_idem_asset_clerk', ['finance.assets.manage', 'finance.assets.read'])
+        self.authenticate(clerk.login, PASSWORD)
+        first = self.send(ASSETS, self.asset_body(), 'asset-revoked-1')
+        self.assertEqual(first.status_code, 201, first.text)
+        self.user_with('finance_idem_asset_reader', ['finance.assets.read'])
+        self.env['liwan.access.service']._liwan_replace_assignments(clerk, [{
+            'role_id': self.env['liwan.access.role'].search([('key', '=', 'finance_idem_asset_reader')]).id,
+            'company_id': self.company.id,
+        }])
+        # A role change ends the user's sessions; the replay comes from a new one.
+        self.authenticate(clerk.login, PASSWORD)
+        before = self.asset_count()
+        replay = self.send(ASSETS, self.asset_body(), 'asset-revoked-1')
+        self.assertEqual(replay.status_code, 403, replay.text)
+        self.assertNotIn('"id"', replay.text)
+        self.assertEqual(self.asset_count(), before)

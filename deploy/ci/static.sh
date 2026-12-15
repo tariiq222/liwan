@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# CI stage: static checks (lint, policies, Python and Node unit tests), in three independent parts.
+# CI stage: static checks (lint, policies, Python and Node unit tests), in two independent parts.
 #   deploy/ci/static.sh            run every part in order (the local full check)
-#   deploy/ci/static.sh <part>     run one part: policies | tests | types
+#   deploy/ci/static.sh <part>     run one part: policies | tests
 # The workflow runs the parts as the matrix of one `static` job, so the stage passes only when every part passes.
 # CI_BASE_REF is the commit the change is compared with; the workflow supplies it.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 BASE_REF="${CI_BASE_REF:-origin/main}"
-PARTS=(policies tests types)
+PARTS=(policies tests)
 
 DEPENDENCIES_INSTALLED=false
 install_dependencies() {
@@ -19,7 +19,7 @@ install_dependencies() {
   fi
 }
 
-# Python lint, repository policies, the Python and Node unit tests of the deploy and release code.
+# Python lint, repository policies, the Python and Node unit tests of the deploy and release code, and the web type check.
 policies() {
   ruff check odoo-addons
   # Release packages require their canonical name and installed jiti; run below.
@@ -88,6 +88,10 @@ policies() {
   python3 -B -m unittest discover -s deploy/telephony/tests -p 'test_*.py'
   # The shared edge snippet; its Caddy probe builds the pinned proxy image and skips when docker cannot.
   python3 -B -m unittest discover -s deploy/telephony/edge -p 'test_*.py'
+  # The web app type check (vue-tsc --build) over the Nuxt types that `nuxt prepare` generates.
+  npm -w apps/web run postinstall
+  # vue-tsc --build over the whole web app exceeds the default Node heap on the 16 GB runner (exit 250).
+  NODE_OPTIONS=--max-old-space-size=8192 npm -w apps/web run lint
 }
 
 # `npm test`: the tools tests and every workspace's unit tests. Two web tests drive Chromium, so only this part installs it.
@@ -103,17 +107,9 @@ tests() {
   npm test
 }
 
-# The web app type check (vue-tsc --build) over the Nuxt types that `nuxt prepare` generates.
-types() {
-  install_dependencies
-  npm -w apps/web run postinstall
-  # vue-tsc --build over the whole web app exceeds the default Node heap on the 16 GB runner (exit 250).
-  NODE_OPTIONS=--max-old-space-size=8192 npm -w apps/web run lint
-}
-
 part="${1:-all}"
 case "$part" in
   all) for each in "${PARTS[@]}"; do "$each"; done ;;
-  policies | tests | types) "$part" ;;
-  *) echo "usage: static.sh [policies|tests|types]" >&2; exit 2 ;;
+  policies | tests) "$part" ;;
+  *) echo "usage: static.sh [policies|tests]" >&2; exit 2 ;;
 esac

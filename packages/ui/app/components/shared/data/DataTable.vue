@@ -3,7 +3,7 @@ import type { TableColumn } from '@nuxt/ui'
 import { useMediaQuery } from '@vueuse/core'
 import type { RouteLocationRaw } from 'vue-router'
 import { useRowNavigation } from '../../../composables/useRowNavigation'
-import { applyScrollEdges, clickedRowIndex, dataRowKey, decorateColumns, headerContent, markSortHeaders, markTableRoles, markTableRows, TABLE_BODY_ROWS, nextSortDirection, rowSelectionState, scrollEdges, selectedFromRowSelection, settleTableMin, STACK_BELOW_PX, TITLE_FLOOR_REM, type SortDirection, type TableSort } from '../../../utils/dataTable'
+import { applyScrollEdges, clickedRowIndex, dataRowKey, decorateColumns, headerContent, markSortHeaders, markTableRoles, markTableRows, TABLE_BODY_ROWS, nextSortDirection, rowSelectionState, sampleTable, scrollEdges, selectedFromRowSelection, settleTableMin, STACK_BELOW_PX, TITLE_FLOOR_REM, type SortDirection, type TableSort } from '../../../utils/dataTable'
 import PageState from '../feedback/PageState.vue'
 import Pagination from './Pagination.vue'
 
@@ -52,6 +52,8 @@ const props = withDefaults(defineProps<{
   sortKeys?: Record<string, string>
   /** Draw each row as a card in a narrow container (default). Off for a table that must stay a table. */
   stack?: boolean
+  /** The flagged title column takes all the width the other columns leave and they keep their natural width. Off: the columns share the spare room. */
+  fillTitle?: boolean
 }>(), {
   stack: true,
   sort: null,
@@ -75,7 +77,7 @@ useRowNavigation(body)
 
 const tableColumns = computed<TableColumn<T>[]>(() => decorateColumns(props.selectable
   ? [{ id: 'select', enableSorting: false, enableHiding: false, meta: { class: { td: 'liwan-select-cell' } } }, ...props.columns]
-  : props.columns, props.selectable))
+  : props.columns, props.selectable, props.fillTitle))
 const hasActions = computed(() => {
   const last = props.columns.at(-1)
   return !!last && (columnId(last) === 'actions' || !!(last.meta as { actions?: boolean } | undefined)?.actions)
@@ -183,7 +185,7 @@ function measure() {
   const title = table?.querySelector<HTMLElement>('thead th.liwan-cell-title')
   if (table && title && !stacked) {
     const floor = TITLE_FLOOR_REM * parseFloat(getComputedStyle(document.documentElement).fontSize)
-    settleTableMin(frame, () => ({ tableWidth: table.offsetWidth, titleWidth: title.offsetWidth, declaredMin: parseFloat(getComputedStyle(title).minWidth) }), floor)
+    settleTableMin(frame, () => sampleTable(table, title, getComputedStyle(table).tableLayout, parseFloat(getComputedStyle(title).minWidth), props.fillTitle), floor)
   }
   measureEdges()
   markTableRoles(frame, stacked)

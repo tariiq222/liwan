@@ -57,6 +57,10 @@ COMMAND_TIMEOUT_SECONDS = 90
 # the container of a failed run. Whoever waits for a build (deploy/release/release.py) waits longer than this.
 BUILD_WORST_CASE_SECONDS = INSTALL_TIMEOUT_SECONDS + SHELL_TIMEOUT_SECONDS + 11 * COMMAND_TIMEOUT_SECONDS
 CLONE_TIMEOUT_SECONDS = 300
+# The HTTP password check that verifies a provisioned tenant (tools/shared_saas_lifecycle/odoo_effect.py ``verify``).
+PASSWORD_CHECK_TIMEOUT_SECONDS = 45
+# The AI service setup that provisioning runs (odoo_effect.py ``run_ai_initialization``).
+AI_SETUP_TIMEOUT_SECONDS = 300
 TERMINATE_WAIT_MS = 10000  # pg_terminate_backend waits this long for each backend to be gone before the rename
 BUILD_MARKER = 'LIWAN_TEMPLATE_BUILD:'
 IDENTITY_MARKER = 'LIWAN_TENANT_IDENTITY:'
@@ -348,12 +352,28 @@ class TenantTemplates:
     def build(self, name: str, modules: list[str], container: str, classification_dir: Path) -> None:
         """Install ``modules`` into the build database, read them back, then seal it under ``name``.
 
-        ``classification_dir`` is the host directory the Odoo containers mount at ``CLASSIFICATION_MOUNT``. Whatever an interrupted build left under the build name is dropped first; the final name is untouched until
-        the rename, so a failed build never leaves a template that looks usable.
+        ``classification_dir`` is the host directory the Odoo containers mount at ``CLASSIFICATION_MOUNT``. Whatever an
+        interrupted build left under the build name is dropped first; the final name is untouched until the rename, so a
+        failed build never leaves a template that looks usable. The build database is open to the runtime role while it is
+        installed, so a build that fails for any reason drops it again before the error is raised.
         """
         build = name + BUILD_SUFFIX
+        try:
+            self._drop_build(build)
+            self._install_and_seal(build, name, modules, container, classification_dir)
+        except Exception as error:
+            try:
+                self._drop_build(build)  # drops are idempotent: nothing to drop is not an error
+            except Exception as cleanup:
+                raise TemplateError('template_build_cleanup_failed',
+                                    f'{build} was left behind after {error}; drop it as the admin role') from cleanup
+            raise
+
+    def _drop_build(self, build: str) -> None:
         self._psql('postgres', drop_sql(build))
         self._filestore(remove_filestore_script(build))
+
+    def _install_and_seal(self, build: str, name: str, modules: list[str], container: str, classification_dir: Path) -> None:
         self._psql('postgres', tenant_create_database_sql(build) + ';\n' + tenant_isolation_sql(build, ODOO_RUNTIME_ROLE))
         self._psql(build, tenant_bootstrap_sql(ODOO_RUNTIME_ROLE))
         classification_file = Path(classification_dir) / (build + '.json')

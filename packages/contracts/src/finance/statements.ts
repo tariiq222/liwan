@@ -83,7 +83,10 @@ export const FinanceAgedAccountSchema = z.object({
   partners: z.array(FinanceAgedPartnerSchema),
 }).strict()
 
-/** Open balances as of `date_to`, aged from their due date. */
+/**
+ * Open balances as of `date_to`, aged from their due date. Amounts are what is owed: a payable report (`kind`
+ * payable) shows the amount owed to suppliers as positive, and an advance paid to a supplier as negative.
+ */
 export const FinanceAgedPartnerBalanceSchema = z.object({
   date_to: day,
   kind: KindSchema,
@@ -114,6 +117,10 @@ export const FinanceStatementCurrencySchema = z.object({
   buckets: z.object(agedBuckets).strict().nullable(),
 }).strict()
 
+/**
+ * A partner statement. A supplier statement (`kind` payable) shows amounts owed to the supplier as positive and
+ * advances paid to the supplier as negative; the line `debit` and `credit` stay as in the ledger.
+ */
 export const FinancePartnerStatementSchema = z.object({
   type: z.enum(['activity', 'outstanding']),
   kind: KindSchema,

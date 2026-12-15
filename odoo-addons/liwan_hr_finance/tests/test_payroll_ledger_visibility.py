@@ -210,9 +210,10 @@ class TestPayrollLedgerVisibility(PayrollFinanceCase):
         owed = self.env['account.move'].browse(self._entry_id).line_ids.filtered(
             lambda line: line.account_id == self.accounts['salaries_payable'],
         )
+        # the report shows what is owed to employees as positive; a payable line's residual is a credit (negative)
         expected = {}
         for line in owed:
-            expected[line.partner_id.id] = expected.get(line.partner_id.id, 0.0) + line.amount_residual
+            expected[line.partner_id.id] = expected.get(line.partner_id.id, 0.0) - line.amount_residual
         found = {row['partner']['id']: row['total'] for row in account['partners'] if row['partner']}
         self.assertEqual(set(found), {self.e1.work_contact_id.id, self.e2.work_contact_id.id})
         for partner_id, total in expected.items():

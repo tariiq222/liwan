@@ -65,14 +65,12 @@ function setDate(key: 'date_from' | 'date_to', value: string | null) {
 
 const columns = computed<TableColumn<FinanceInvoice>[]>(() => [
   { id: 'record_number', header: () => recordNumberHeader(t), meta: { class: { th: 'w-[48px] min-w-[48px] px-2', td: 'w-[48px] min-w-[48px] px-2' } } },
-  { id: 'name', header: t('financeDocuments.columns.number'), meta: { title: true } },
-  { id: 'partner', header: t(`financeDocuments.kinds.${props.moveType}.partner`) },
+  { id: 'name', header: t('financeDocuments.columns.number') },
+  { id: 'partner', header: t(`financeDocuments.kinds.${props.moveType}.partner`), meta: { title: true } },
   { id: 'invoice_date', header: t('financeDocuments.columns.date') },
-  { id: 'invoice_date_due', header: t('financeDocuments.columns.dueDate') },
   { id: 'amount_total', header: t('financeDocuments.columns.total'), meta: { class: { th: 'text-end', td: 'text-end' } } },
   { id: 'amount_residual', header: t('financeDocuments.columns.residual'), meta: { class: { th: 'text-end', td: 'text-end' } } },
   { id: 'state', header: t('financeDocuments.columns.state') },
-  { id: 'payment_state', header: t('financeDocuments.columns.paymentState') },
 ])
 const dash = computed(() => t('app.notAvailable'))
 const label = (invoice: FinanceInvoice) => invoiceTitle(invoice, t('financeDocuments.draftNumber'))
@@ -111,26 +109,29 @@ const label = (invoice: FinanceInvoice) => invoiceTitle(invoice, t('financeDocum
           <UButton :to="createTo" icon="i-lucide-plus" :disabled="!hydrated" :label="t(`financeDocuments.kinds.${moveType}.new`)" />
         </template>
       </SharedEmptyState>
-      <div v-else class="min-w-0 [&_table]:w-full [&_table]:min-w-[max(100%,880px)]">
-        <SharedDataTable bare :rows="items" :columns="columns" row-key="id" :row-to="recordTo" :loading="query.isPending.value" :caption="t(`financeDocuments.kinds.${moveType}.title`)">
+      <div v-else class="min-w-0">
+        <SharedDataTable bare fill-title :rows="items" :columns="columns" row-key="id" :row-to="recordTo" :loading="query.isPending.value" :caption="t(`financeDocuments.kinds.${moveType}.title`)">
           <template #record_number-cell="{ row }"><SharedRecordNumber :value="row.original.id" /></template>
           <template #name-cell="{ row }">
-            <NuxtLink :to="recordTo(row.original)" class="block min-w-0 truncate font-semibold text-highlighted hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" :title="label(row.original)" :data-testid="`finance-invoice-row-${row.original.id}`" @click="!hydrated && $event.preventDefault()"><bdi>{{ label(row.original) }}</bdi></NuxtLink>
-          </template>
-          <template #partner-cell="{ row }">{{ row.original.partner?.name ?? dash }}</template>
-          <template #invoice_date-cell="{ row }"><bdi class="tabular-nums">{{ row.original.invoice_date ?? dash }}</bdi></template>
-          <template #invoice_date_due-cell="{ row }"><bdi class="tabular-nums">{{ row.original.invoice_date_due ?? dash }}</bdi></template>
-          <template #amount_total-cell="{ row }"><Money :amount="row.original.amount_total" :currency="row.original.currency" /></template>
-          <template #amount_residual-cell="{ row }"><Money v-if="row.original.state === 'posted'" :amount="row.original.amount_residual" :currency="row.original.currency" /><span v-else class="text-muted">{{ dash }}</span></template>
-          <template #state-cell="{ row }">
-            <span class="flex flex-wrap items-center gap-1">
-              <SharedStatusBadge size="sm" :tone="INVOICE_STATE_TONE[row.original.state]" :label="t(`financeDocuments.states.${row.original.state}`)" />
+            <span class="flex flex-col items-start gap-1">
+              <NuxtLink :to="recordTo(row.original)" class="font-semibold text-highlighted hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" :data-testid="`finance-invoice-row-${row.original.id}`" @click="!hydrated && $event.preventDefault()"><bdi>{{ label(row.original) }}</bdi></NuxtLink>
               <SharedStatusBadge v-if="isTestDocument(row.original.zatca_environment)" size="sm" tone="info" variant="outline" :label="t('financeDocuments.zatca.testDocument')" :data-testid="`finance-invoice-test-${row.original.id}`" />
             </span>
           </template>
-          <template #payment_state-cell="{ row }">
-            <SharedStatusBadge v-if="row.original.state === 'posted'" size="sm" :tone="PAYMENT_STATE_TONE[row.original.payment_state]" :label="t(`financeDocuments.paymentStates.${row.original.payment_state}`)" />
-            <span v-else class="text-muted">{{ dash }}</span>
+          <template #partner-cell="{ row }"><span class="block truncate" :title="row.original.partner?.name">{{ row.original.partner?.name ?? dash }}</span></template>
+          <template #invoice_date-cell="{ row }">
+            <span class="flex flex-col items-start gap-0.5">
+              <bdi class="tabular-nums">{{ row.original.invoice_date ?? dash }}</bdi>
+              <span v-if="row.original.invoice_date_due" class="text-xs text-muted">{{ t('financeDocuments.columns.dueDate') }} <bdi class="tabular-nums">{{ row.original.invoice_date_due }}</bdi></span>
+            </span>
+          </template>
+          <template #amount_total-cell="{ row }"><Money :amount="row.original.amount_total" :currency="row.original.currency" /></template>
+          <template #amount_residual-cell="{ row }"><Money v-if="row.original.state === 'posted'" :amount="row.original.amount_residual" :currency="row.original.currency" /><span v-else class="text-muted">{{ dash }}</span></template>
+          <template #state-cell="{ row }">
+            <span class="flex flex-col items-start gap-1">
+              <SharedStatusBadge size="sm" :tone="INVOICE_STATE_TONE[row.original.state]" :label="t(`financeDocuments.states.${row.original.state}`)" />
+              <SharedStatusBadge v-if="row.original.state === 'posted'" size="sm" :tone="PAYMENT_STATE_TONE[row.original.payment_state]" :label="t(`financeDocuments.paymentStates.${row.original.payment_state}`)" />
+            </span>
           </template>
           <template #mobile-row="{ row }">
             <NuxtLink :to="recordTo(row)" class="flex min-w-0 flex-col gap-2">

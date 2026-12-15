@@ -65,12 +65,39 @@ class CiResultTest(unittest.TestCase):
         self.assertIn('scope did not succeed (failure)', result.stdout)
         self.assertNotIn('mark the PR ready', result.stdout)
 
-    def test_skipped_scope_fails_with_a_clear_error(self):
+    def test_a_draft_passes_with_a_notice_and_a_summary(self):
         # A draft PR skips scope, which leaves its outputs empty; jq must not crash on the missing stages.
-        result = self.gate(None, scope='skipped', draft=True)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn('scope did not run', result.stdout)
-        self.assertNotIn('jq: error', result.stderr)
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            summary = Path(folder) / 'summary.md'
+            result = self.gate(None, scope='skipped', draft=True, extra_env={'GITHUB_STEP_SUMMARY': str(summary)})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('::notice::This PR is a draft: no stage ran and ci-result is not reported', result.stdout)
+            self.assertIn('No stage ran and `ci-result` is not reported', summary.read_text())
+            self.assertNotIn('jq: error', result.stderr)
+
+    def test_a_draft_never_carries_the_ci_result_name(self):
+        workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+        job = workflow.split('\n  ci-result:\n', 1)[1].split('\n    if: always()', 1)[0]
+        name = next(line for line in job.splitlines() if line.strip().startswith('name:'))
+        self.assertIn("github.event.pull_request.draft && 'ci-draft' || 'ci-result'", name)
+        self.assertNotIn("'ci-result' &&", name)
+
+    def test_a_non_draft_skipped_scope_still_fails(self):
+        self.assertEqual(self.gate(None, scope='skipped').returncode, 1)
+
+    def test_a_full_run_needs_both_contract_fixture_jobs_green(self):
+        full = {'extra_env': {'FULL': 'true'}}
+        green = {'contract-fixtures-record': 'success', 'contract-fixtures': 'success'}
+        self.assertEqual(self.gate(['static'], green, **full).returncode, 0)
+        for results in ({'contract-fixtures-record': 'failure', 'contract-fixtures': 'skipped'},
+                        {'contract-fixtures-record': 'success', 'contract-fixtures': 'skipped'},
+                        {'contract-fixtures-record': 'skipped', 'contract-fixtures': 'skipped'}):
+            with self.subTest(results=results):
+                self.assertNotEqual(self.gate(['static'], results, **full).returncode, 0)
+
+    def test_both_contract_fixture_jobs_may_be_skipped_outside_a_full_run(self):
+        self.assertEqual(self.gate(['static'], {'contract-fixtures-record': 'skipped', 'contract-fixtures': 'skipped'}).returncode, 0)
 
     def test_static_failure_fails(self):
         self.assertNotEqual(self.gate(['static'], {'static': 'failure'}).returncode, 0)

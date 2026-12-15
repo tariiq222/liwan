@@ -275,11 +275,25 @@ runtime role `odoo` must own none (`deploy/release/tenant_postgres.py`, `databas
 to the cluster admin role) and holds an explicit `CONNECT` grant instead, so stock Odoo would list nothing: no host selects
 a database and no cron thread starts. The one allowed module-level replacement is therefore `list_dbs`, in
 `odoo.service.db` and `odoo.service.server`, done by the `post_load` hook of the server-wide module
-`odoo-addons/liwan_shared_dbselect`, and only when `LIWAN_TENANCY_MODE` is `shared`. It lists databases by an explicit
-`CONNECT` grant of the current role (PUBLIC grants do not count; templates, the `postgres` database and databases that do
-not allow connections stay out); host selection still goes through `dbfilter = ^%h$`. The module is not installable, is
+`odoo-addons/liwan_shared_dbselect`, and only when `LIWAN_TENANCY_MODE` is `shared`. It binds two lists. The HTTP list
+(`odoo.service.db.list_dbs`) holds the databases on which the current role has an explicit `CONNECT` entry in
+`pg_database.datacl`: a NULL ACL is not listed (no default right counts), PUBLIC grants do not count, a database the runtime
+role itself owns is never listed (with or without an explicit entry), and templates, the `postgres` database and databases
+that do not allow connections stay out. The cron list (`odoo.service.server.list_dbs`, read only by `cron_database_list`) is
+the HTTP list minus every database that fails the schema gate, because one database whose tables lag the code kills Odoo's
+cron worker (`IrCron._process_jobs` re-raises `ProgrammingError`) and stops the cron of every tenant behind it. The gate runs
+one read-only `SELECT` on `ir_module_module` per database and passes it only when no module is in a `to ...` state and every
+installed module's `latest_version` equals the manifest version of the running code (`get_manifest` and `adapt_version`; a
+module without a manifest fails). Any error on a database excludes it for that cycle, never escapes, and is logged at WARNING
+(database name and reason category only, no data) when the excluded set changes. That read-only `SELECT` is an
+owner-approved R9 exception (2026-12-14); the module runs no other SQL on Odoo tables and no write. `deploy/odoo/upgrade_smoke.py`
+runs the same gate (`schema_problem`) on the tenant database after an upgrade, so a release refuses a database the cron list
+would skip. The release and `deploy/ci/upgrade.sh` therefore upgrade every installed module of a tenant (`-u base`, Odoo's own
+"all"; `-i` keeps the release modules so new ones install), because stock and OCA modules are never dependents of a LiwanOS
+module and a list-only `-u` would leave them behind. The cost is a longer maintenance window: every installed module is
+reloaded per tenant. Host selection still goes through `dbfilter = ^%h$`. The module is not installable and is
 named in `server_wide_modules = base,web,liwan_shared_dbselect` of the shared and restore configs (required by
-`deploy/shared/validate_odoo_config.py`) and runs no SQL on Odoo tables. No other monkey patch of Odoo is allowed.
+`deploy/shared/validate_odoo_config.py`). No other monkey patch of Odoo is allowed.
 That list carries no `rpc`: Odoo builds its database-free router from it alone, so stock `rpc` would serve `/xmlrpc`
 and `/jsonrpc` to a request whose Host selects no database, before the `ir.http` guard exists. Nothing in LiwanOS calls
 them (the app and the tools use `/web/session/authenticate` and `/api/v1`), and a database that has `rpc` installed still

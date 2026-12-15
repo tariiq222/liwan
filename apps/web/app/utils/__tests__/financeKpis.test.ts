@@ -41,11 +41,11 @@ describe('what is owed', () => {
   const report = (kind: 'receivable' | 'payable', partners: ReturnType<typeof row>[]) =>
     ({ kind, currency: 'SAR', accounts: [{ partners }] }) as unknown as Parameters<typeof agedOwed>[0]
 
-  it('shows vendor balances as a positive amount and leaves out rows without a partner', () => {
-    expect(agedOwed(report('payable', [row('Gulf Supplies', -460), row(null, 30223.33)]))).toEqual({ total: 460, currency: 'SAR' })
+  it('sums what is owed to vendors as the server gives it and leaves out rows without a partner', () => {
+    expect(agedOwed(report('payable', [row('Gulf Supplies', 460), row('Advance', -60), row(null, 30223.33)]))).toEqual({ total: 400, currency: 'SAR' })
   })
 
-  it('keeps the sign of what customers owe', () => {
+  it('sums what customers owe the same way', () => {
     expect(agedOwed(report('receivable', [row('Al Noor', 750), row('Riyadh', 345)]))).toEqual({ total: 1095, currency: 'SAR' })
   })
 

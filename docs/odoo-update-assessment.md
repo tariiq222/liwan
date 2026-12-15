@@ -87,7 +87,8 @@
 ## 5. البوابات الإلزامية قبل أي دمج
 
 1. **بوابة الترقية** ([deploy/ci/upgrade.sh](../deploy/ci/upgrade.sh)): تثبيت الإصدار السابق،
-   ثم `-u` لكل وحدات الإصدار، ثم فحص ما بعد الترقية
+   ثم `-u base` (كل الوحدات المثبتة، ومنها وحدات Odoo وOCA) مع `-i` لوحدات الإصدار،
+   ثم فحص ما بعد الترقية
    ([deploy/odoo/upgrade_smoke.py](../deploy/odoo/upgrade_smoke.py)) مع مصافي
    `tools/upgrade_baseline.py` و`tools/upgrade_log_guard.py`.
 2. **قاعدة scratch**: كل ترقية تُجرَّب على قاعدة معزولة. لا اختبار على `odoo19`

@@ -120,7 +120,7 @@ thirteen stages, checks the merged result and supplies the evidence of those sta
 | `npm run check:audit` | `npm audit` gate (`tools/npm_audit_gate.py`): fails on a high or critical advisory in production dependencies, or a critical one in any dependency. Advisories listed in `tools/npm-audit-ignore.txt` (`<GHSA id> <reason and review date>`) are tolerated, a package only when every source advisory at the failing level behind it is listed. A malformed or duplicate id, a missing reason, or a listed id no report mentions any more fails, so the list only shrinks. Needs registry access. The CI `static` stage runs it when a change touches `package.json` or `package-lock.json`; the daily `audit` workflow runs it on `main`. |
 | `npm run check:semgrep` | Semgrep (`p/python`, `p/typescript`, `p/secrets`) on the source files changed against `main`, tests and generated files excluded (`tools/semgrep_gate.py`). ERROR and secrets findings fail; WARNING is listed only. The rulesets are pinned by sha256 in `tools/semgrep_rules.lock.json` and read from a verified cache (`~/.cache/liwan-semgrep-rules`, the Actions cache in CI) or the registry; a ruleset that changed upstream fails the gate until `python3 -B tools/semgrep_gate.py --update-lock` is reviewed and committed. Needs network when the cache lacks a ruleset, sends no usage data, exits 3 when semgrep or the registry is unavailable or a ruleset changed upstream. Also runs in the CI `static` stage. |
 | `npm run review:jev -- --base <ref> --task "<what the change does>"` | Advisory Jev quality scores (score and confidence per dimension, plus priorities) for the diff against the base (`tools/jev_review.mjs`; `--diff <file>`, `--json`, `--previous <file>` for a before/after delta). Needs the local `~/code/jev-review` server and a key in `JEV_API_KEY` or `~/.config/jev-review/api-key`; refuses diffs that touch secret-bearing paths; always exits 0. Suspended by owner decision 2026-11-10 (see `REVIEW.md`): do not run it in reviews. |
-| `npm run test:rtl` | Builds Storybook and opens every story in Arabic at 1280 px and 390 px: no page error, `dir=rtl`, no sideways page scroll (`apps/web/e2e-rtl`, config `apps/web/playwright.rtl.config.ts`). Stories that cannot render are listed with a reason in `KNOWN_BROKEN` and only that list may shrink. Runs in CI as the `rtl-stories` stage, a matrix of four shards (`deploy/ci/rtl-stories.sh --shard k/N`, Playwright `--shard=k/N` over the story tests, each job building Storybook itself); `fullyParallel` in the config splits the one spec file per test. The last shard (or an unsharded run) then runs the Storybook behaviour specs in `apps/web/e2e` on the same build: `storybook-density`, `storybook-shell`, `storybook-templates`, `storybook-display-templates` and `my-tasks-visual`. |
+| `npm run test:rtl` | Builds Storybook and opens every story in Arabic at 1280 px and 390 px: no page error, `dir=rtl`, no sideways page scroll (`apps/web/e2e-rtl`, config `apps/web/playwright.rtl.config.ts`). Stories that cannot render are listed with a reason in `KNOWN_BROKEN` and only that list may shrink. Runs in CI as the `rtl-stories` stage, a matrix of two shards (`RTL_STORIES_SHARDS` in `tools/ci_stage_cache.py`; `deploy/ci/rtl-stories.sh --shard k/N`, Playwright `--shard=k/N` over the story tests, each job building Storybook itself); `fullyParallel` in the config splits the one spec file per test. The last shard (or an unsharded run) then runs the Storybook behaviour specs in `apps/web/e2e` on the same build: `storybook-density`, `storybook-shell`, `storybook-templates`, `storybook-display-templates` and `my-tasks-visual`. |
 
 Optional local git hooks: `npm run hooks:install` writes `pre-commit` (the lane guard of
 `docs/parallel-work.md` first, then secret guard, docs and
@@ -145,7 +145,7 @@ isolated resources. `ci-result` aggregates selected stages; its success is neede
 before merge, but does not prove a full run or owner authorization.
 
 `ci` remains read-only and deterministic. Keep a PR draft during local
-preparation. A draft runs no stage and reports its blocked state as `ci-draft`. Draft events use a separate
+preparation. A draft runs no stage; its aggregate is named `ci-draft`, ends green with a notice that no stage ran and never reports `ci-result`. Draft events use a separate
 concurrency group so a delayed draft event cannot cancel a ready run or replace its required `ci-result`. Marking it
 ready starts the run on the actual candidate and requests review. A newer push to the same PR cancels its older
 run. On `main` a running run always finishes; GitHub keeps only the newest pending `main` run, whose
@@ -161,10 +161,16 @@ repair code, merge PRs, create tags or deploy.
 The thirteen stages are `static`, `ai-service`, `control-plane`, `vendor-admin`, `odoo`,
 `odoo-app-standalone`, `odoo-bridge`, `upgrade`, `restore-drill`, `image`, `e2e-mock`, `e2e-odoo` and
 `rtl-stories`. They are the list `STAGES` in `tools/ci_scope.py`, what the `scope` job selects from. The workflow
-has one more stage job, `contract-fixtures` (`deploy/ci/contract-fixtures.sh`), so a full dispatch runs fourteen
-stage jobs. It is not a scope stage: it runs only in a manual `workflow_dispatch` with `full: true`
-(`if: inputs.full`) and is skipped in every other event. `ci-result` lists it under `needs`, so a red one fails a
-full dispatch and a skipped one passes.
+has two more jobs, `contract-fixtures-record` (a matrix of four shards, `deploy/ci/contract-fixtures.sh --shard k/4`)
+and `contract-fixtures` (downloads the four recordings, merges and compares them). Neither is a scope stage: they run
+only in a manual `workflow_dispatch` with `full: true` (`if: inputs.full`) and are skipped in every other event.
+`ci-result` lists both under `needs`, so a red one fails a full dispatch, a skipped compare after a red shard still
+fails it, and a skipped job in any other event passes.
+
+The `static` stage is one job with two matrix parts, `policies` and `tests` (the web type check runs in `policies`).
+Two serial lanes keep a lone run under the account's cap of 20 concurrent jobs: `ai-service`, then `vendor-admin`,
+then `control-plane`; and `upgrade`, then `restore-drill`, then `image`. A chained job runs when its predecessor
+failed or was skipped (`!cancelled()`), but not when `scope` itself did not succeed.
 
 The `ai-service` stage first runs `deploy/ci/lib/ai-service-audit.sh`, then installs `apps/ai-service` from its hashed lock
 (`requirements-dev.txt`, `requirements-build.txt`; the image installs `requirements.txt`) and runs ruff and pytest. The audit
@@ -264,10 +270,10 @@ run of the static policies part, pull requests included, also runs
 
 #### What each event runs
 
-Read from `.github/workflows/ci.yml` on 2026-12-06. "Stages" is the thirteen of the list above; `contract-fixtures` is
-counted on its own.
+Read from `.github/workflows/ci.yml` on 2026-12-06. "Stages" is the thirteen of the list above; the two contract-fixtures jobs are
+counted on their own.
 
-| Event | Stages that run | Modules, shards, groups | `contract-fixtures` | `main-alert` |
+| Event | Stages that run | Modules, shards, groups | `contract-fixtures-record` and `contract-fixtures` | `main-alert` |
 | --- | --- | --- | --- | --- |
 | Pull request (not a draft; a draft runs no stage) | `static` plus what the changed paths select with `--pull-request`: `upgrade` and `image` only when the change feeds them, `restore-drill` never, the Odoo stages only when they have work | the affected release modules; a job that already passed on the same inputs is omitted | skipped | skipped |
 | Merge-queue entry (`merge_group`) | the same selection, from the queue base | the affected release modules; passed jobs omitted | skipped | skipped |
@@ -276,7 +282,7 @@ counted on its own.
 | `workflow_dispatch`, `full: true` | all thirteen (`ci_scope.py --full`) | every module, every shard and group; nothing omitted | runs | skipped |
 
 A documentation-only pull request runs only the `policies` part of `static`. In every row `ci-result` runs last of
-the stage jobs and fails when a selected stage is missing, skipped or red; a skipped `contract-fixtures` passes it and
+the stage jobs and fails when a selected stage is missing, skipped or red; a skipped `contract-fixtures-record` or `contract-fixtures` passes it and
 a red one fails it. `main-alert` runs after `ci-result` and never feeds it.
 
 #### The release-tag rule and the run it reads
@@ -323,8 +329,8 @@ manual runs and merge groups always use the full static profile.
 ### CI job pass cache
 
 In a pull request or merge-queue entry, an individual job that already passed on exactly the same inputs
-is omitted from the next run. `static` always runs with three parallel parts
-(`deploy/ci/static.sh policies|tests|types`; without an argument the script runs all three in order).
+is omitted from the next run. `static` always runs with two parallel parts
+(`deploy/ci/static.sh policies|tests`; without an argument the script runs both in order).
 Every other stage job ends with `.github/actions/stage-pass`, which saves a key from
 `python3 -B tools/ci_stage_cache.py key`: a hash of the tracked files the stage reads (the `RULES` of
 `tools/ci_scope.py`) and its matrix entry. The `scope` job trusts keys from the same ref only.
@@ -444,7 +450,7 @@ These numbers are a dated snapshot; the module, test and story counts have grown
 | `createdb -T` clone of the installed template | about 1.2 s |
 | `npm run test:odoo -- --addons liwan_hr`, warm / cold template | 30 s / 43 s |
 | CI `e2e-mock` locally on a busy machine (production build, then the spec files in 14 min, then the long-list tests in 25 s) | about 16 min |
-| `npm run test:rtl` (Storybook build 7.6 s, every story x 2 viewports, 4 workers) | about 2.4 min |
+| `npm run test:rtl` (Storybook build 7.6 s, every story x 2 viewports, 4 workers, unsharded) | about 2.4 min |
 | Semgrep gate on a few changed files | about 7 s |
 
 Not measured: the agentic e2e runner (needs model credentials) and the Odoo-backed e2e stack.
@@ -479,13 +485,19 @@ parsed with their strict schema by `src/fixtures.test.ts`, which runs in `npm te
 - Refresh: `python3 -B tools/contract_fixtures.py` (runs the Odoo tests of the manifest addons on a
   scratch database, slow). Drift check: `python3 -B tools/contract_fixtures.py --check`. Neither is part
   of `npm test`.
-- CI runs the drift check in a manual dispatch with `full` only, never on a pull
-  request or the push to `main`: the `contract-fixtures` job (`deploy/ci/contract-fixtures.sh`). It installs every release
-  module and runs the tests of the manifest addons alone, with `LIWAN_CONTRACT_FIXTURES` set, then
-  `tools/contract_fixtures.py --compare` judges the structure (key paths, JSON types, nullness) against the committed files.
-  It must stay a separate run: the recorded response is the largest one any running test produced, so mixing other addons'
-  tests in changes the result (measured 2026-11-11: a mixed run of eight addons differed on eight routes), which is why the
-  `odoo` shards do not check it. A red full dispatch means a serializer changed without its zod contract and fixture following:
+- CI runs the drift check in a manual dispatch with `full` only, never on a pull request or the push to `main`, as
+  two jobs. `contract-fixtures-record` is a matrix of four shards: each installs every release module, runs the tests
+  of its share of the manifest addons alone (`deploy/ci/contract-fixtures.sh --shard k/4`) with
+  `LIWAN_CONTRACT_FIXTURES` set, marks the finished shard and uploads the recording. `contract-fixtures` downloads the
+  four recordings and runs `tools/contract_fixtures.py --compare DIR [DIR ...]`, which merges them and judges the
+  structure (key paths, JSON types, nullness) against the committed files. The compare fails closed: it needs exactly
+  the N directories whose `shard.txt` markers name finished shards 1..N.
+- `tools/contract_fixtures.py` owns the split: `--addons --shard k/N` prints the addons of a shard, `--mark k/N DIR` writes the marker. Sharding changes no result because the recorder keeps the largest
+  response per route under a total order, `fixture_rank` in `odoo-addons/liwan_api/tests/common.py` (size, then the
+  serialised text), the single source that the merge reuses; the maxima of the shards merged equal the single-run
+  maximum. The recording must still stay apart from other addons' tests: mixing them changes the largest response
+  (measured 2026-11-11: a mixed run of eight addons differed on eight routes), which is why the `odoo` shards do not
+  check it. A red full dispatch means a serializer changed without its zod contract and fixture following:
   update the schema in `packages/contracts/src`, then refresh the fixtures locally as above and run
   `npm -w packages/contracts run test`.
 

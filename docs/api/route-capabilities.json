@@ -11135,7 +11135,7 @@
         "finance.assets.manage"
       ],
       "capability_match": "all",
-      "capability_source": "body",
+      "capability_source": "decorator",
       "feature_keys": [
         "finance.enabled"
       ],
@@ -11163,7 +11163,7 @@
         "finance.assets.manage"
       ],
       "capability_match": "all",
-      "capability_source": "body",
+      "capability_source": "decorator",
       "feature_keys": [
         "finance.enabled"
       ],

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { FinanceInvoiceZatca } from '@liwan/contracts'
 import { useNow } from '@vueuse/core'
+import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import { isTestDocument, ZATCA_STATE_TONE } from './invoiceTones'
 import { zatcaRetryWaitSeconds } from './zatcaRetryWait'
 
@@ -26,7 +27,7 @@ const nextTime = computed(() => props.zatca.submission.next_retry_at
       </span>
     </SharedPropertyRow>
     <SharedPropertyRow v-if="zatca.submission.mode" :label="t('financeDocuments.zatca.mode')" :value="t(`financeDocuments.zatca.modes.${zatca.submission.mode}`)" />
-    <SharedPropertyRow v-if="zatca.confirmation_datetime" :label="t('financeDocuments.zatca.confirmedAt')"><bdi class="tabular-nums">{{ zatca.confirmation_datetime }}</bdi></SharedPropertyRow>
+    <SharedPropertyRow v-if="zatca.confirmation_datetime" :label="t('financeDocuments.zatca.confirmedAt')"><bdi class="tabular-nums">{{ formatDateTime(zatca.confirmation_datetime) }}</bdi></SharedPropertyRow>
     <SharedPropertyRow v-if="resendable" :label="t('financeDocuments.zatca.retries')" data-testid="finance-zatca-retries">
       <bdi class="tabular-nums">{{ zatca.submission.retry_count }}</bdi>
       <span v-if="zatca.submission.next_retry_at" class="block text-xs text-muted" data-testid="finance-zatca-retry-hint">{{ waiting ? t('financeDocuments.zatca.retryAt', { time: nextTime }) : t('financeDocuments.zatca.retryNow') }}</span>

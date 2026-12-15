@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Owner alerts for the sixteen operational events, by email and Telegram, nothing else.
+"""Owner alerts for the seventeen operational events, by email and Telegram, nothing else.
 
-One fact lives here: which sixteen things are worth telling the owner about, what the
+One fact lives here: which seventeen things are worth telling the owner about, what the
 owner is told about each, and over which two channels the message travels. The
 events are fixed, so no module can send an arbitrary text through this file: it
 names one of :class:`AlertEvent` or it does not send. The channels are fixed for
@@ -191,7 +191,7 @@ class Severity(Enum):
 
 @dataclass(frozen=True)
 class EventSpec:
-    """One of the sixteen events: its stable machine name and its owner-facing text."""
+    """One of the seventeen events: its stable machine name and its owner-facing text."""
 
     name: str
     title: str
@@ -200,7 +200,7 @@ class EventSpec:
 
 
 class AlertEvent(Enum):
-    """The sixteen events an alert may name. Nothing else can be sent (owner decision)."""
+    """The seventeen events an alert may name. Nothing else can be sent (owner decision)."""
 
     BACKUP_FAILED = EventSpec(
         name='backup_failed',
@@ -290,6 +290,13 @@ class AlertEvent(Enum):
         title='مهام مجدولة متعثرة',
         severity=Severity.CRITICAL,
         first_action='تأكد أن عامل cron في Odoo يعمل، واقرأ في سجله المهمة المتأخرة أو الفاشلة.',
+    )
+    DATABASE_UNBOUND = EventSpec(
+        name='database_unbound',
+        title='قاعدة بيانات ممنوحة لدور Odoo ولا يربطها السجل بعميل',
+        severity=Severity.CRITICAL,
+        first_action='تأكد أنها ليست قاعدة عميل ثم احذفها أو أزل منحها؛ لا تربطها بالسجل لتمرير الإصدار. '
+                     'الخطوات في قسم قاعدة بيانات غير مربوطة في deploy/OPERATIONS.md.',
     )
     CHECKOUT_UNRESOLVED = EventSpec(
         name='checkout_unresolved',
@@ -953,6 +960,13 @@ MEASURING_COMMANDS = TENANT_CHECK_COMMANDS | {AlertEvent.TLS_EXPIRING.value.name
                                               AlertEvent.DB_CONNECTIONS_HIGH.value.name}
 
 
+def database_unbound_message(*, host: str, databases: list[str], timestamp: datetime) -> AlertMessage:
+    """Databases the runtime role can be served that the tenant registry does not bind, named so the owner can drop them."""
+    _require(bool(databases), 'no unbound database was named')
+    _require(all(DATABASE_PATTERN.fullmatch(database) for database in databases), 'a database is not a short identifier')
+    return AlertMessage(event=AlertEvent.DATABASE_UNBOUND, target=host, observed='، '.join(databases), timestamp=timestamp)
+
+
 def check_failed_message(*, check: str, target: str, reason: str, timestamp: datetime) -> AlertMessage:
     """A check could not measure its target, which is therefore not known to be healthy."""
     return AlertMessage(event=AlertEvent.CHECK_FAILED, target=target, observed=f'{check}: {reason}',
@@ -974,6 +988,8 @@ def _check_key(args: argparse.Namespace) -> tuple[str, str] | None:
         return args.command, _check_target(args)
     if args.command in (AlertEvent.BACKUP_FAILED.value.name, AlertEvent.BACKUP_STALE.value.name):
         return args.command, args.database
+    if args.command == AlertEvent.DATABASE_UNBOUND.value.name:
+        return args.command, args.host
     if args.command == AlertEvent.CHECK_FAILED.value.name:
         return f'{args.command}.{args.check}', args.target
     return None
@@ -1023,6 +1039,8 @@ def _message_for(args: argparse.Namespace, probes: Probes, timestamp: datetime) 
         return service_message(event, component=args.component, state=args.state, timestamp=timestamp)
     if event is AlertEvent.SERVICE_RECOVERED:
         return service_message(event, component=args.component, timestamp=timestamp)
+    if event is AlertEvent.DATABASE_UNBOUND:
+        return database_unbound_message(host=args.host, databases=args.databases, timestamp=timestamp)
     if event is AlertEvent.CHECK_FAILED:
         return check_failed_message(check=args.check, target=args.target, reason=args.reason,
                                     timestamp=timestamp)
@@ -1059,7 +1077,7 @@ def _write_json(payload: dict[str, object]) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog='alerts.py',
-        description='Send one owner alert for one of the sixteen operational events.',
+        description='Send one owner alert for one of the seventeen operational events.',
     )
     commands = parser.add_subparsers(dest='command', required=True)
     failed = commands.add_parser(AlertEvent.BACKUP_FAILED.value.name,
@@ -1139,6 +1157,11 @@ def build_parser() -> argparse.ArgumentParser:
         tenant_parsers.append(tenant_check)
     for database_check in (connections, *tenant_parsers):
         database_check.add_argument('--psql', default=DEFAULT_PSQL, help='psql executable; PG* variables connect it')
+    unbound = commands.add_parser(AlertEvent.DATABASE_UNBOUND.value.name,
+                                  help=AlertEvent.DATABASE_UNBOUND.value.title)
+    unbound.add_argument('--host', required=True, help='name of the database server in the alert')
+    unbound.add_argument('--databases', required=True, type=lambda value: [name for name in value.split(',') if name],
+                         help='comma-separated databases found granted and unbound')
     broken = commands.add_parser(AlertEvent.CHECK_FAILED.value.name, help=AlertEvent.CHECK_FAILED.value.title)
     broken.add_argument('--check', required=True, help='code of the check that could not run')
     broken.add_argument('--target', required=True, help='what it was checking')

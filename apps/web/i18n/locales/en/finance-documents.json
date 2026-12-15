@@ -70,8 +70,7 @@
       "dueDate": "Due",
       "total": "Total",
       "residual": "Balance",
-      "state": "Status",
-      "paymentState": "Payment"
+      "state": "Status"
     },
     "filters": {
       "search": "Search by number, reference or name",

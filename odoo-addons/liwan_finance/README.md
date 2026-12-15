@@ -958,7 +958,7 @@ excepted), the current company only. Dates are `YYYY-MM-DD`; `target_move` is `p
   centralization or grouping.
 - `GET /reports/aged-partner-balance?date_to[&kind=receivable|payable][&partner_id]`: open balances at `date_to`, aged
   from the due date into `current`, `days_1_30`, `days_31_60`, `days_61_90`, `days_91_120`, `days_over_120` and `total`,
-  per account and partner (a credit balance is negative; items without a partner form the row with `partner` null).
+  per account and partner (supplier reports, `kind=payable`, show amounts owed positive and advances paid negative; items without a partner form the row with `partner` null).
   One grouped read of `amount_residual` per bucket; a reconciliation dated after `date_to` still counts its amount as
   open at that date (the OCA engine does so only when `date_to` is in the past). The items it touched are found by a
   subquery on their partial reconciles within the report's accounts and partner, and aged one by one; the other items
