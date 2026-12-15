@@ -103,8 +103,8 @@ type SessionIdentity = { id: number; company: { id: number }; capabilities: read
 
 /**
  * Reads the switches once per user and company, before the first page renders (the route middleware), so a direct link
- * to a switched-off section is judged on the server render too. Every finance reader may read them (`/finance/sections`,
- * not the settings). The server enforces every switch itself: a read that fails leaves the
+ * to a switched-off section is judged on the server render too. Finance and payroll readers need these switches,
+ * even when they cannot open Finance settings. The server enforces every switch itself: a read that fails leaves the
  * sections open, is logged once, and is not tried again until the user or the company changes.
  *
  * The route guard runs outside a component, where `useApi` (it needs the i18n instance of a component) cannot be
@@ -116,7 +116,11 @@ export function useLoadFinanceSections() {
   const publish = usePublishFinanceSections()
   const { isRecorded, record } = useTenantSectionsRecord()
   return async (me: SessionIdentity) => {
-    if (!hasFeature(me, 'finance.enabled') || !me.capabilities.some(capability => capability.startsWith('finance.'))) return
+    if (!hasFeature(me, 'finance.enabled')) return
+    const readsFinance = me.capabilities.some(capability => capability.startsWith('finance.'))
+    const usesPayroll = me.capabilities.some(capability => capability.startsWith('hr.payroll.'))
+      && hasFeature(me, 'hr.enabled') && hasFeature(me, 'hr.payroll')
+    if (!readsFinance && !usesPayroll) return
     const owner = sectionsOwner(me.id, me.company.id)
     if (isRecorded(owner)) return
     try {
