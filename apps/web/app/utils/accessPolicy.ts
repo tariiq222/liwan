@@ -1,6 +1,7 @@
-import { canUse, capabilityAllowed, featureForPath, hasFeature, pathIsWrite, settingsPageOpensReadOnly } from '../modules/registry'
+import { canUse, capabilityAllowed, featureForPath, hasFeature, pathIsWrite, sectionOpen, settingsPageOpensReadOnly } from '../modules/registry'
 import { activeManifests, bellSources, manifestForPath, settingsPartForPath } from '../modules/manifests'
 import { appSettingsPages, settingsPageForPath, settingsPages, type SettingsPage } from '../composables/nav/settingsSections'
+import type { AppSection } from '../modules/types'
 import { normalizedPath } from './routePath'
 import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
 
@@ -14,6 +15,8 @@ export type AccessIdentity = {
   /** False in a branch company; owner-level pages and actions are refused there. Absent means a branch: only an explicit `true` is the root. */
   is_root_company?: boolean
   entitlements?: Record<string, boolean | number | null>
+  /** The tenant's own switches for optional sections (`<app>.<section>`); see `sectionOpen`. */
+  sections?: Readonly<Record<string, boolean>>
   platform?: {
     readable_features: readonly string[]
     writable_features: readonly string[]
@@ -87,6 +90,7 @@ export function canReach(identity: AccessIdentity, capability: string, path?: st
   if (!hasCapability(identity, capability)) return false
   const write = path ? pathIsWrite(path) : false
   const rule = path ? ownedRouteRule(path) : undefined
+  if (!sectionOpen(identity, rule?.section)) return false
   const capabilityFeature = rule?.capability === capability ? rule.capabilityFeature : undefined
   const pathFeature = path ? featureForPath(path) : null
   if (capabilityFeature) return hasFeature(identity, capabilityFeature, write) && hasFeature(identity, feature ?? null, write)
@@ -97,14 +101,16 @@ export function canReach(identity: AccessIdentity, capability: string, path?: st
  * Why a path the identity cannot open is closed: the plan, not the user's permissions. The tenant's
  * feature gate (the application, an area sub-feature, or the route's capability feature) is closed
  * at the level the path needs. Null means the closure is about permissions.
- * `tenant_read_only` marks a write-only closure on a read-only tenant, `feature_not_included` any other.
+ * `tenant_read_only` marks a write-only closure on a read-only tenant, `feature_not_included` any other, and
+ * `section_disabled` an optional section the tenant switched off in its own settings (not a plan matter).
  */
-export function planDenialCode(identity: AccessIdentity, path: string): 'feature_not_included' | 'tenant_read_only' | null {
+export function planDenialCode(identity: AccessIdentity, path: string): 'feature_not_included' | 'tenant_read_only' | 'section_disabled' | null {
   if (isPersonalPath(path)) identity = personalIdentity(identity)
   const capability = requiredCapabilityForPath(path)
   const capabilityFeature = ownedRouteRule(path)?.capabilityFeature
   const featuresClosed = (write: boolean) => [capabilityFeature ?? featureForPath(path), requiredFeatureForPath(path)].some(key => !hasFeature(identity, key ?? null, write))
   if (featuresClosed(false)) return 'feature_not_included'
+  if (!sectionOpen(identity, ownedRouteRule(path)?.section)) return 'section_disabled'
   // A write capability or a write page is open only while the tenant allows writes of its features.
   const writeClosed = (pathIsWrite(path) && featuresClosed(true)) || Boolean(capability && !capabilityFeature && !capabilityOpenOn(identity, capability, path, pathIsWrite(path)))
   if (writeClosed) return identity?.platform?.read_only ? 'tenant_read_only' : 'feature_not_included'
@@ -151,6 +157,13 @@ export function isNavPathActive(path: string, target: string): boolean {
 function ownedRouteRule(path: string) {
   const normalized = normalizedPath(path)
   return (manifestForPath(normalized) ?? settingsPartForPath(normalized)?.manifest)?.routeCapabilities?.find(rule => rule.pattern.test(normalized))
+}
+/** The optional section the tenant switched off that owns `path`, with where its switch lives; null when the path's section is open or it has none. */
+export function disabledSectionForPath(identity: AccessIdentity, path: string): AppSection | null {
+  const normalized = normalizedPath(path)
+  const key = ownedRouteRule(normalized)?.section
+  if (!key || sectionOpen(identity, key)) return null
+  return (manifestForPath(normalized) ?? settingsPartForPath(normalized)?.manifest)?.sections?.find(section => section.key === key) ?? null
 }
 /** The explicit sub-feature of the manifest rule that owns `path`, if it declares one. */
 export function requiredFeatureForPath(path: string): string | undefined {

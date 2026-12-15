@@ -16,7 +16,11 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
-from odoo.addons.liwan_finance.models.posting_gate import attempt
+from odoo.addons.liwan_finance.models.posting_gate import (
+    attempt,
+    is_period_locked,
+    period_locked,
+)
 from odoo.addons.liwan_finance.serializers.bank import dump_bank_statement_detail
 from odoo.addons.liwan_finance.serializers.common import dump_day
 from odoo.addons.liwan_finance.serializers.parsing import (
@@ -62,6 +66,28 @@ def _journal(parsed_id):
 def _currency(journal):
     """The currency a journal's statements and lines are kept in: its own, else the company's."""
     return journal.currency_id or journal.company_id.currency_id
+
+
+def _apply_locked_policy(kept, journal, start):
+    """``(lines to import, opening balance, skipped)`` once the lines inside a locked period are dealt with.
+
+    The company's ``statement_locked_lines`` decides. ``refuse_file`` leaves the lines as they are: building the statement
+    refuses the whole file (``_statement_values``: 422 ``period_locked`` on the first locked line, ``details.rows`` naming
+    every locked row of the file). ``import_open_lines`` leaves the locked lines out and moves the opening balance by their
+    amounts, so it plus the imported lines still gives the closing balance; a file whose every line is locked is refused.
+    ``skipped`` is ``{'rows': [file rows], 'total': amount}``, empty when nothing was left out.
+    """
+    nothing = {'rows': [], 'total': 0}
+    company = request.env.company
+    locked = [line for line in kept if is_period_locked(line['date'], journal, company=company)]
+    if not locked or request.env['liwan.finance.settings']._liwan_statement_locked_lines() == 'refuse_file':
+        return kept, start, nothing
+    rows = [line['row'] for line in locked]
+    if len(locked) == len(kept):
+        raise period_locked(field='lines[0].date', details={'rows': rows})
+    currency = _currency(journal)
+    total = currency.round(sum(line['amount'] for line in locked))
+    return [line for line in kept if line not in locked], currency.round(start + total), {'rows': rows, 'total': total}
 
 
 def _open(payload, allowed):
@@ -262,8 +288,10 @@ class FinanceBankImportController(http.Controller):
         """Create one statement from a CSV, OFX or CAMT file, whole or not at all.
 
         Refused (422) when a row is unreadable (``invalid_rows``), when the journal already holds some of the lines and
-        ``skip_duplicates`` is not set (``duplicate_lines``), or when the opening balance plus the lines is not the closing
-        balance (``balance_mismatch``). The balances are the caller's; an OFX or CAMT file supplies those the caller omits.
+        ``skip_duplicates`` is not set (``duplicate_lines``), when the opening balance plus the lines is not the closing
+        balance (``balance_mismatch``), or when a line falls in a locked period and the company refuses such a file
+        (``period_locked``, see ``_apply_locked_policy``). The balances are the caller's; an OFX or CAMT file supplies
+        those the caller omits.
         """
         journal, fmt = _open(payload, IMPORT_FIELDS)
         read = _read_lines(journal, fmt, payload)
@@ -287,18 +315,20 @@ class FinanceBankImportController(http.Controller):
                 422, 'balance_mismatch', 'the opening balance plus the lines is not the closing balance',
                 field='balance_end_real', details={'expected': expected, 'given': end},
             )
+        kept, start, skipped = _apply_locked_policy(kept, journal, start)
         parsed = {
             'journal_id': journal.id,
             'date': max(line['date'] for line in kept),
             'balance_start': start,
             'balance_end_real': end,
-            'lines': [{key: line[key] for key in LINE_KEYS if key in line} for line in kept],
+            'lines': [{key: line[key] for key in (*LINE_KEYS, 'row') if key in line} for line in kept],
         }
         if 'name' in payload:
             parsed['name'] = parse_text(payload['name'], 'name', required=True)
         values = _statement_values(parsed)
         statement = attempt(lambda: request.env['account.bank.statement'].create(values))
-        request.env['liwan.finance.audit.event']._liwan_log(
-            'bank_statement_imported', statement, outcome=f'{fmt.upper()} file, {_creation_outcome(statement)}',
-        )
-        return request.make_json_response(dump_bank_statement_detail(statement), status=201)
+        outcome = f'{fmt.upper()} file, {_creation_outcome(statement)}'
+        if skipped['rows']:
+            outcome += f', {len(skipped["rows"])} locked lines skipped'
+        request.env['liwan.finance.audit.event']._liwan_log('bank_statement_imported', statement, outcome=outcome)
+        return request.make_json_response({**dump_bank_statement_detail(statement), 'skipped_locked': skipped}, status=201)

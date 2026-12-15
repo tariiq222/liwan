@@ -10,6 +10,7 @@ from odoo.addons.liwan_api.models.ai_tool_registry import (
     QUERY_SCHEMA,
     read_tool,
 )
+from odoo.addons.liwan_finance.models.finance_settings import MODULE_KEYS
 
 OWNER = 'liwan_finance'
 FEATURE = 'finance.enabled'
@@ -45,6 +46,12 @@ FINANCE_AI_TOOLS = (
         {'payment_type': {'type': 'string', 'enum': ['inbound', 'outbound']}, 'date_from': DATE_SCHEMA, 'date_to': DATE_SCHEMA, 'q': QUERY_SCHEMA, 'limit': PAGE_SCHEMA},
         {'payment_type': '$payment_type', 'date_from': '$date_from', 'date_to': '$date_to', 'q': '$q', 'limit': '$limit'},
         ['items[].id', 'items[].name', 'items[].payment_type', 'items[].state', 'items[].partner.name', 'items[].date', 'items[].currency', 'items[].amount', 'total'],
+    ),
+    read_tool(
+        OWNER, FEATURE, 'finance.get_settings', 'finance.setup.read',
+        ('يعرض أقسام المالية المفعّلة لهذه الشركة وغير المفعّلة وكيف يعامل استيراد كشف الحساب السطور داخل فترة مقفلة', 'Show which optional sections of Finance are switched on for this company and how a bank statement import treats lines in a locked period'),
+        '/api/v1/finance/settings', {}, {},
+        [*(f'modules.{key}' for key in MODULE_KEYS), 'statement_locked_lines'],
     ),
 )
 

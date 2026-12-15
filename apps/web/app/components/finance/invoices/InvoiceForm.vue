@@ -61,7 +61,8 @@ function pickTerm(value: unknown) {
 }
 
 // A vendor-bill line may capitalise into an asset: the select is for fixed-asset managers, who may also read the profiles.
-const showAssetProfile = computed(() => offersAssetProfile(props.moveType, can('finance.assets.manage')))
+const sections = useTenantSections()
+const showAssetProfile = computed(() => offersAssetProfile(props.moveType, can('finance.assets.manage'), sections.value['finance.assets'] !== false))
 const profiles = useFinanceAssetProfiles(showAssetProfile)
 const NO_PROFILE = 'none'
 const profileItems = computed(() => [

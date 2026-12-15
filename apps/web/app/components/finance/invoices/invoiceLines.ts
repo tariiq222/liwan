@@ -2,9 +2,9 @@ import type { FinanceInvoiceCreate, FinanceInvoiceDetail, FinanceInvoiceLine, Fi
 import type { FinanceMoveType } from './invoiceKinds'
 import { lineAmount, parseDecimal } from '../../shared/form/lineEditor'
 
-/** Only a vendor bill line can capitalise into an asset, and only for a caller who manages fixed assets. */
-export function offersAssetProfile(moveType: FinanceMoveType, canManageAssets: boolean): boolean {
-  return moveType === 'in_invoice' && canManageAssets
+/** Only a vendor bill line can capitalise into an asset, and only for a caller who manages fixed assets while the assets section is on. */
+export function offersAssetProfile(moveType: FinanceMoveType, canManageAssets: boolean, assetsSectionOn: boolean): boolean {
+  return moveType === 'in_invoice' && canManageAssets && assetsSectionOn
 }
 
 /** Only a customer invoice or credit note line may name a product: a service product is a thing the company sells. */

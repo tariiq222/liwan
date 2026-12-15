@@ -47,6 +47,7 @@ def _find_own_account(account_id):
 def _values(parsed):
     values = {key: parsed[key] for key in ('code', 'name', 'account_type', 'reconcile') if key in parsed}
     if 'currency' in parsed:
+        request.env['liwan.finance.settings']._liwan_require_currency(parsed['currency'])
         values['currency_id'] = currency_id_of(parsed['currency'])
     return values
 
@@ -145,6 +146,8 @@ class FinanceAccountController(http.Controller):
     def unarchive_account(self, account_id, **_):
         require_capability('finance.accounts.manage')
         account = _find_own_account(account_id)
+        # Unarchiving puts the account's currency back in use: a foreign one needs the multi-currency section.
+        request.env['liwan.finance.settings']._liwan_require_currency(account.currency_id.name or None)
         attempt(account.action_unarchive)
         request.env['liwan.finance.audit.event']._liwan_log('account_unarchived', account)
         return dump_account(account)

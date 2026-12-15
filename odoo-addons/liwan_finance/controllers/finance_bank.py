@@ -19,7 +19,11 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
-from odoo.addons.liwan_finance.models.posting_gate import attempt, require_open_period
+from odoo.addons.liwan_finance.models.posting_gate import (
+    attempt,
+    is_period_locked,
+    require_open_period,
+)
 from odoo.addons.liwan_finance.serializers.bank import (
     dump_bank_line,
     dump_bank_statement_detail,
@@ -84,9 +88,18 @@ def _statement_values(parsed):
         'account.journal', [parsed['journal_id']], 'journal_id',
         [('company_id', '=', request.env.company.id), ('type', 'in', STATEMENT_JOURNAL_TYPES)],
     )
+    # A line in a locked period refuses the whole statement; ``details.rows`` names every such line: its ``row`` when the
+    # caller carries one (an imported file), else its 1-based position.
+    locked_rows = [
+        item.get('row', index + 1) for index, item in enumerate(parsed['lines'])
+        if is_period_locked(item['date'], journal, company=request.env.company)
+    ]
     lines = []
     for index, item in enumerate(parsed['lines']):
-        require_open_period(item['date'], journal, company=request.env.company, field=f'lines[{index}].date')
+        require_open_period(
+            item['date'], journal, company=request.env.company, field=f'lines[{index}].date',
+            details={'rows': locked_rows} if locked_rows else None,
+        )
         values = {'journal_id': journal.id, 'date': item['date'], 'payment_ref': item['payment_ref'], 'amount': item['amount']}
         if 'unique_import_id' in item:
             values['unique_import_id'] = item['unique_import_id']

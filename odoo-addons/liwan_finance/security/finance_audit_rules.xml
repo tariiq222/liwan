@@ -10,6 +10,11 @@
         <field name="model_id" ref="model_liwan_finance_idempotency"/>
         <field name="domain_force">[('company_id', 'in', company_ids), ('user_id', '=', user.id)]</field>
     </record>
+    <record id="rule_finance_settings_company" model="ir.rule">
+        <field name="name">Finance settings in the allowed companies</field>
+        <field name="model_id" ref="model_liwan_finance_settings"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
     <record id="rule_finance_zakat_adjustment_company" model="ir.rule">
         <field name="name">Finance Zakat adjustments in the allowed companies</field>
         <field name="model_id" ref="model_liwan_finance_zakat_adjustment"/>

@@ -16,6 +16,7 @@ KEYS = (
     'finance_move_lines',
     'finance_payments',
     'finance_partners',
+    'finance_settings',
     'finance_zakat_adjustments',
     'finance_zakat_reviews',
 )
@@ -102,6 +103,7 @@ class TestFinanceTenantExport(TransactionCase):
             'finance_move_lines': ('id', 'move_id', 'account_id', 'debit', 'credit', 'balance'),
             'finance_payments': ('id', 'name', 'amount', 'payment_type', 'company_id'),
             'finance_partners': ('id', 'name', 'vat', 'customer_rank', 'supplier_rank'),
+            'finance_settings': ('id', 'company_id', 'revision', 'module_assets', 'module_multi_currency'),
             'finance_zakat_adjustments': ('id', 'company_id', 'date_to', 'kind', 'label', 'amount'),
             'finance_zakat_reviews': ('id', 'company_id', 'date_to', 'base', 'zakat_due', 'fingerprint'),
         })

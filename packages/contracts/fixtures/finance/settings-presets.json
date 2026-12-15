@@ -1,0 +1,45 @@
+{
+  "items": [
+    {
+      "key": "services",
+      "matches": true,
+      "values": {
+        "modules": {
+          "cheques": false,
+          "multi_currency": true
+        }
+      }
+    },
+    {
+      "key": "trading",
+      "matches": false,
+      "values": {
+        "modules": {
+          "cheques": true,
+          "multi_currency": true
+        }
+      }
+    },
+    {
+      "key": "contracting",
+      "matches": false,
+      "values": {
+        "modules": {
+          "cheques": true,
+          "multi_currency": true
+        }
+      }
+    },
+    {
+      "key": "import_distribution",
+      "matches": false,
+      "values": {
+        "modules": {
+          "cheques": true,
+          "multi_currency": true
+        }
+      }
+    }
+  ],
+  "total": 4
+}

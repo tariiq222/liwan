@@ -3,6 +3,7 @@ from odoo import fields
 from odoo.tests import tagged
 
 from .common import PROJECT_READ, PmoFinanceCase
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 LINE_KEYS = {'id', 'date', 'label', 'reference', 'partner', 'amount', 'record'}
 EXTERNAL_KEYS = ('actual_source', 'actual_account', 'can_read_actual_lines', 'can_choose_actual_account')
@@ -173,6 +174,46 @@ class TestActualCost(PmoFinanceCase):
             'kind': 'expense', 'title': 'Taxi', 'amount': 10, 'expense_date': '2026-10-20',
         })
         self.assertEqual(created.status_code, 201, created.text)
+
+    def test_manual_returns_while_the_analytic_section_is_switched_off(self):
+        self.switch_analytic(False)
+        self.login_as(self.owner)
+        summary = self.get_ok(self.summary_url())
+        self.assertEqual(
+            {key: summary[key] for key in EXTERNAL_KEYS},
+            {'actual_source': 'manual', 'actual_account': None,
+             'can_read_actual_lines': False, 'can_choose_actual_account': False},
+        )
+        self.assertEqual(summary['actual'], 0)
+        self.assertEqual(self.api('GET', self.lines_url()).status_code, 404)
+        rows = self.get_ok('/api/v1/reports/projects/analytics')['projects']
+        self.assertEqual({row['finance']['actual_source'] for row in rows if row['finance']}, {'manual'})
+        created = self.api('POST', f'/api/v1/projects/{self.project.id}/finance', {
+            'kind': 'expense', 'title': 'Taxi', 'amount': 10, 'expense_date': '2026-10-20',
+        })
+        self.assertEqual(created.status_code, 201, created.text)
+
+    def test_the_switch_of_the_projects_company_decides_not_the_working_company(self):
+        branch = self.env['res.company'].create({'name': 'Switch Branch', 'parent_id': self.company.id})
+        self.env['liwan.finance.settings']._liwan_ensure(branch).module_analytic = False
+        branch_project = self.env['project.project'].create({'name': 'Branch project', 'company_id': branch.id})
+        self.switch_analytic(True)
+        source = self.env['liwan.project.actual.source'].with_company(self.company)
+        self.assertTrue(source._liwan_is_external(self.project))
+        self.assertFalse(source._liwan_is_external(branch_project))
+        self.assertFalse(source._liwan_can_choose_actual_account(branch_project))
+        self.assertEqual(set(source._liwan_actual_totals(self.project | branch_project)), {self.project.id})
+        with self.assertRaises(LiwanAccessRule) as refused:
+            source._liwan_set_actual_account(branch_project, self.alpha.id)
+        self.assertEqual(refused.exception.code, 'module_disabled')
+
+    def test_the_cost_centers_come_back_with_the_analytic_section(self):
+        self.switch_analytic(False)
+        self.switch_analytic(True)
+        self.login_as(self.owner)
+        summary = self.get_ok(self.summary_url())
+        self.assertEqual((summary['actual_source'], summary['actual'], summary['actual_account']['id']), ('external', 2050, self.alpha.id))
+        self.assertEqual(self.get_ok(self.lines_url())['total'], 4)
 
     def test_disabled_project_finance_tool_refuses_external_cost_access(self):
         self.assertTrue(self.env['liwan.entitlement.service']._liwan_feature_read('finance.enabled'))

@@ -61,10 +61,10 @@ def period_locked(field=None, details=None):
     return ApiError(422, 'period_locked', 'the accounting period is locked for this date', field=field, details=details)
 
 
-def require_open_period(day, journal=None, *, has_tax=False, company, field='date'):
-    """422 ``period_locked`` on ``field`` when a lock date covers ``day``, before Odoo moves the date instead."""
+def require_open_period(day, journal=None, *, has_tax=False, company, field='date', details=None):
+    """422 ``period_locked`` on ``field`` (with ``details``) when a lock date covers ``day``, before Odoo moves the date instead."""
     if is_period_locked(day, journal, has_tax, company=company):
-        raise period_locked(field=field)
+        raise period_locked(field=field, details=details)
 
 
 def require_balanced(lines, company):

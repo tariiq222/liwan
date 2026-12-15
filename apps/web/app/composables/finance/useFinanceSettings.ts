@@ -1,0 +1,130 @@
+import type { MaybeRefOrGetter } from 'vue'
+import { computed, toValue, watch } from 'vue'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import {
+  FINANCE_MODULE_KEYS,
+  FinanceSectionsSchema,
+  FinanceSettingsPresetListSchema,
+  FinanceSettingsSchema,
+  type FinanceModules,
+  type FinanceSections,
+  type FinanceSettings,
+  type FinanceSettingsPatch,
+  type FinanceSettingsPreset,
+} from '@liwan/contracts'
+import { financeSetupScopeToken, type FinanceSetupScope } from './financeFiscalSetup'
+import { hasFeature } from '../../modules/registry'
+import { useFinanceSetupScope } from './useFinanceSetup'
+import { EXPECTED_COMPANY_HEADER } from '../useApi'
+import { sectionsOwner, useTenantSectionsRecord } from '../useTenantSections'
+
+export const financeSettingsKey = ['finance', 'settings'] as const
+export const financePresetsKey = ['finance', 'settings-presets'] as const
+
+const scopeLeaf = (prefix: readonly string[], scope: FinanceSetupScope | null) =>
+  [...prefix, 'scope', scope ? financeSetupScopeToken(scope) : 'none']
+
+/** The tenant's switches as the identity reads them: `finance.<module>` to on/off (see `useTenantSections`). */
+export function financeSectionsOf(modules: FinanceModules): Record<string, boolean> {
+  return Object.fromEntries(FINANCE_MODULE_KEYS.map(key => [`finance.${key}`, modules[key]]))
+}
+
+/** Hands the switches read for `owner` (see `sectionsOwner`) to the identity, so the navigation, the palette and the create buttons follow them at once. */
+export function usePublishFinanceSections() {
+  const { record } = useTenantSectionsRecord()
+  return (owner: string, read: FinanceSections) => record(owner, financeSectionsOf(read.modules))
+}
+
+const scopeOwner = (scope: FinanceSetupScope | null) => scope && sectionsOwner(scope.userId, scope.companyId)
+
+/** The finance settings, read by the holders of `finance.setup.read` (`can_manage` says who may write); other finance readers get the switches from `useLoadFinanceSections`. */
+export function useFinanceSettings(enabled: MaybeRefOrGetter<boolean> = true) {
+  const { $api } = useApi()
+  const { scope } = useFinanceSetupScope()
+  const publish = usePublishFinanceSections()
+  const query = useQuery({
+    queryKey: computed(() => scopeLeaf(financeSettingsKey, scope.value)),
+    enabled: computed(() => toValue(enabled) && scope.value !== null),
+    queryFn: () => $api('/api/v1/finance/settings', { schema: FinanceSettingsSchema }),
+  })
+  watch(query.data, (settings) => {
+    const owner = scopeOwner(scope.value)
+    if (settings && owner) publish(owner, settings)
+  }, { immediate: true })
+  return query
+}
+
+/** The sector presets; read by the settings manager only. */
+export function useFinancePresets(enabled: MaybeRefOrGetter<boolean> = true) {
+  const { $api } = useApi()
+  const { scope } = useFinanceSetupScope()
+  return useQuery({
+    queryKey: computed(() => scopeLeaf(financePresetsKey, scope.value)),
+    enabled: computed(() => toValue(enabled) && scope.value !== null),
+    queryFn: () => $api('/api/v1/finance/settings/presets', { schema: FinanceSettingsPresetListSchema }),
+  })
+}
+
+/**
+ * One PATCH with the revision the screen read. The saved settings replace the cache and the identity's switches at once
+ * (no reload), and the presets are read again because their `matches` follow the settings.
+ */
+export function useSaveFinanceSettings() {
+  const { $api } = useApi()
+  const qc = useQueryClient()
+  const { scope } = useFinanceSetupScope()
+  const publish = usePublishFinanceSections()
+  return useMutation({
+    mutationFn: (body: FinanceSettingsPatch) => $api('/api/v1/finance/settings', { method: 'PATCH', body, schema: FinanceSettingsSchema }),
+    // The switches belong to the identity that saved, which may have moved on when the answer arrives.
+    onMutate: () => scopeOwner(scope.value),
+    onSuccess: async (saved, _body, owner) => {
+      qc.setQueryData(scopeLeaf(financeSettingsKey, scope.value), saved)
+      if (owner) publish(owner, saved)
+      await qc.invalidateQueries({ queryKey: financePresetsKey })
+    },
+  })
+}
+
+/** What applying a preset writes: its values, at the revision the screen holds. */
+export function financePresetPatch(preset: FinanceSettingsPreset, settings: FinanceSettings): FinanceSettingsPatch {
+  return { modules: preset.values.modules, revision: settings.revision }
+}
+
+/** The modules a preset would change, with the value it would write. */
+export function financePresetChanges(preset: FinanceSettingsPreset, settings: FinanceSettings) {
+  return FINANCE_MODULE_KEYS.flatMap((key) => {
+    const to = preset.values.modules[key]
+    return to === undefined || to === settings.modules[key] ? [] : [{ key, from: settings.modules[key], to }]
+  })
+}
+
+type SessionIdentity = { id: number; company: { id: number }; capabilities: readonly string[]; entitlements?: Record<string, boolean | number | null> }
+
+/**
+ * Reads the switches once per user and company, before the first page renders (the route middleware), so a direct link
+ * to a switched-off section is judged on the server render too. Every finance reader may read them (`/finance/sections`,
+ * not the settings). The server enforces every switch itself: a read that fails leaves the
+ * sections open, is logged once, and is not tried again until the user or the company changes.
+ *
+ * The route guard runs outside a component, where `useApi` (it needs the i18n instance of a component) cannot be
+ * called, so this is a plain request that carries the visitor's session (`useRequestFetch`) and the company the
+ * identity names. It is not retried: a guard that waits for a timeout twice would hold every navigation.
+ */
+export function useLoadFinanceSections() {
+  const requestFetch = useRequestFetch()
+  const publish = usePublishFinanceSections()
+  const { isRecorded, record } = useTenantSectionsRecord()
+  return async (me: SessionIdentity) => {
+    if (!hasFeature(me, 'finance.enabled') || !me.capabilities.some(capability => capability.startsWith('finance.'))) return
+    const owner = sectionsOwner(me.id, me.company.id)
+    if (isRecorded(owner)) return
+    try {
+      const sections = await requestFetch('/api/v1/finance/sections', { retry: 0, headers: { [EXPECTED_COMPANY_HEADER]: String(me.company.id) } })
+      publish(owner, FinanceSectionsSchema.parse(sections))
+    } catch (error) {
+      console.warn('[liwan] finance sections unavailable; sections stay open', error)
+      record(owner, {})
+    }
+  }
+}

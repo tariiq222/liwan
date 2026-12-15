@@ -25,6 +25,7 @@ from . import (
     finance_payment_terms,
     finance_payments,
     finance_reports,
+    finance_settings,
     finance_setup,
     finance_statements,
     finance_taxes,

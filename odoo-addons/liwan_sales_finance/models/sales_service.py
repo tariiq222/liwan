@@ -18,7 +18,8 @@ class LiwanSalesService(models.AbstractModel):
         or of that total, taxes included). The invoice is made by stock's ``sale.advance.payment.inv`` through the Sales
         billing plan, which a gateway settlement uses too; the bridge posts nothing: finance staff post it with finance's
         own rules. 404 for an order the caller does not read; 403 ``forbidden``
-        for an online order and for an order that is not the caller's while ``invoice_actor`` is ``owner``; 409 ``conflict``
+        for an online order and for an order that is not the caller's while ``invoice_actor`` is ``owner``; 403
+        ``module_disabled`` for an order in a currency other than the company's while multi-currency is switched off; 409 ``conflict``
         while another request holds the order; 422 ``order_not_confirmed``, ``nothing_to_invoice``, ``down_payment_refused``, ``no_journal``,
         and ``invalid`` on ``percent`` or ``amount`` beyond what is left to invoice, or on a deduction of a down payment the
         order no longer holds.
@@ -48,6 +49,8 @@ class LiwanSalesService(models.AbstractModel):
                 'forbidden', 'this company lets only the salesperson of an order invoice it', status=403,
                 details={'reason': 'not_the_salesperson'},
             )
+        # An order in another currency is invoiced in it: that is the multi-currency section of Finance.
+        self.env['liwan.finance.settings']._liwan_require_currency(order.currency_id.name, order.company_id)
         billing = self.env['liwan.sales.billing']
         order = billing._liwan_lock(order)
         if order.state != 'sale':

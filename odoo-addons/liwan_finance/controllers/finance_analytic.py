@@ -4,7 +4,7 @@ from odoo.exceptions import MissingError, RedirectWarning
 from odoo.http import request
 
 from .analytic_support import company_analytic_domain
-from .common import list_page, parse_choice, require_capability
+from .common import list_page, parse_choice, require_capability, requires_finance_module
 from .write_support import company_records
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
@@ -73,6 +73,7 @@ class FinanceAnalyticController(http.Controller):
     @http.route('/api/v1/finance/analytic-plans', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('finance.enabled', operation='read')
+    @requires_finance_module('analytic')
     def list_analytic_plans(self, **_):
         require_capability('finance.analytic.read')
         query = (request.httprequest.args.get('q') or '').strip()
@@ -81,6 +82,7 @@ class FinanceAnalyticController(http.Controller):
     @http.route('/api/v1/finance/analytic-plans/<int:plan_id>', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('finance.enabled', operation='read')
+    @requires_finance_module('analytic')
     def get_analytic_plan(self, plan_id):
         require_capability('finance.analytic.read')
         return dump_analytic_plan(_find_plan(plan_id))
@@ -88,6 +90,7 @@ class FinanceAnalyticController(http.Controller):
     @http.route('/api/v1/finance/analytic-plans', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
+    @requires_finance_module('analytic')
     def create_analytic_plan(self, **payload):
         """Plans are shared by every company of the database: stock ``account.analytic.plan`` has no company.
 
@@ -108,6 +111,7 @@ class FinanceAnalyticController(http.Controller):
     @http.route('/api/v1/finance/analytic-plans/<int:plan_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
+    @requires_finance_module('analytic')
     def patch_analytic_plan(self, plan_id, **payload):
         """Only the name changes: moving a plan under another one rebuilds the plan columns of the analytic items."""
         require_capability('finance.analytic.manage')
@@ -123,6 +127,7 @@ class FinanceAnalyticController(http.Controller):
     @http.route('/api/v1/finance/analytic-accounts', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('finance.enabled', operation='read')
+    @requires_finance_module('analytic')
     def list_analytic_accounts(self, **_):
         require_capability('finance.analytic.read')
         args = request.httprequest.args
@@ -138,6 +143,7 @@ class FinanceAnalyticController(http.Controller):
     @http.route('/api/v1/finance/analytic-accounts/<int:account_id>', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('finance.enabled', operation='read')
+    @requires_finance_module('analytic')
     def get_analytic_account(self, account_id):
         require_capability('finance.analytic.read')
         return dump_analytic_account(find_analytic_account(account_id))
@@ -145,6 +151,7 @@ class FinanceAnalyticController(http.Controller):
     @http.route('/api/v1/finance/analytic-accounts', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
+    @requires_finance_module('analytic')
     def create_analytic_account(self, **payload):
         require_capability('finance.analytic.manage')
         values = _account_values(parse_account_create(payload))
@@ -156,6 +163,7 @@ class FinanceAnalyticController(http.Controller):
     @http.route('/api/v1/finance/analytic-accounts/<int:account_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
+    @requires_finance_module('analytic')
     def patch_analytic_account(self, account_id, **payload):
         """Archive or unarchive with ``active``; there is no delete."""
         require_capability('finance.analytic.manage')

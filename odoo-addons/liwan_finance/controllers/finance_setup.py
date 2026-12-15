@@ -10,10 +10,9 @@ from odoo.addons.liwan_api.controllers.common import (
     require_expected_context,
     requires_feature,
 )
+from odoo.addons.liwan_finance.models.finance_settings import SETUP_MANAGE, SETUP_READ
 from odoo.addons.liwan_finance.serializers.setup import dump_setup
 
-SETUP_READ = 'finance.setup.read'
-SETUP_MANAGE = 'finance.setup.manage'
 # The soft locks move both ways. The hard lock date is irreversible in stock Odoo, so only its own route writes it.
 LOCK_DATE_FIELDS = ('fiscalyear_lock_date', 'tax_lock_date', 'sale_lock_date', 'purchase_lock_date')
 FISCAL_DAYS = range(1, 32)

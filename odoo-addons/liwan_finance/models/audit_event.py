@@ -7,10 +7,12 @@ class LiwanFinanceAuditEvent(models.Model):
     """The immutable audit trail of the elevated and irreversible finance actions.
 
     One row per action: who (``create_uid``), when (``create_date``), which company and record, the names
-    of the fields written (never values, amounts or secrets) and the outcome. The one exception is the
+    of the fields written (never values, amounts or secrets) and the outcome. The exceptions are the
     accounting lock dates (``lock_date_changed``, ``hard_lock_set``): they are not sensitive, and what a lock
     was moved from and to is the point of the record, so their outcome is ``<old>><new>`` (a day, or empty
-    for no lock), one row per changed field. Rows are created by
+    for no lock), one row per changed field. The second exception is the finance settings
+    (``finance_settings_changed``): a switch is not sensitive and the change is the record, so ``fields_written`` names the
+    switches changed (``modules.<key>``) and the outcome is ``<key>: <old>><new>`` for each, one row per write. Rows are created by
     ``_liwan_log`` in the caller's own environment (the ACL grants create to the capability groups that
     perform the actions, no ``sudo()``) and can never be changed or deleted.
     """
@@ -108,6 +110,7 @@ class LiwanFinanceAuditEvent(models.Model):
         ('zatca_submitted', 'ZATCA submission'),
         ('zatca_production_enabled', 'ZATCA production enabled'),
         ('zatca_test_documents_acknowledged', 'ZATCA test documents acknowledged'),
+        ('finance_settings_changed', 'Finance settings changed'),
     ], required=True, index=True)
     res_model = fields.Char(required=True)
     res_id = fields.Integer(required=True)

@@ -1,4 +1,5 @@
 import {
+  FinanceBankImportResultSchema,
   FinanceBankReconcileSchema,
   FinanceBankStatementCreateSchema,
   FinanceBankStatementDetailSchema,
@@ -29,6 +30,14 @@ describe('finance bank schemas', () => {
     }
     expect(FinanceReconcileProposalListSchema.parse({ items: [proposal], total: 1 })).toEqual({ items: [proposal], total: 1 })
     expect(() => FinanceReconcileProposalListSchema.parse({ items: [{ ...proposal, exact: 1 }], total: 1 })).toThrow()
+  })
+
+  it('parse the import result with the locked lines it skipped, and refuse one without that count', () => {
+    const result = { ...STATEMENT, lines: [LINE], skipped_locked: { rows: [2, 3], total: -120.5 } }
+    expect(FinanceBankImportResultSchema.parse(result)).toEqual(result)
+    expect(FinanceBankImportResultSchema.parse({ ...result, skipped_locked: { rows: [], total: 0 } }).skipped_locked.rows).toEqual([])
+    expect(() => FinanceBankImportResultSchema.parse({ ...STATEMENT, lines: [LINE] })).toThrow()
+    expect(() => FinanceBankImportResultSchema.parse({ ...result, skipped_locked: { rows: [0], total: 0 } })).toThrow()
   })
 
   it('accept a statement body and reject an empty or zero line, an unknown key and a string amount', () => {

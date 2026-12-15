@@ -4,11 +4,11 @@ import logging
 from odoo import api, models
 from odoo.exceptions import AccessError, RedirectWarning, UserError
 
+from .finance_settings import SETUP_MANAGE
 from .res_company import GLOBAL_TAX_ROUNDING, SAUDI_COUNTRY_CODE
 
 _logger = logging.getLogger(__name__)
 
-SETUP_MANAGE = 'finance.setup.manage'
 # The hard lock date is irreversible in stock Odoo, which refuses to lower or remove it; only the confirmed
 # ``/setup/fiscal/lock`` route passes it here.
 COMPANY_FISCAL_FIELDS = frozenset({

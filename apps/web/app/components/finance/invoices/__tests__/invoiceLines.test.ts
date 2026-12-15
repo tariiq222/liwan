@@ -129,10 +129,11 @@ describe('payment term in the editor', () => {
 })
 
 describe('the asset profile of a line', () => {
-  it('is offered on vendor bills to fixed-asset managers only', () => {
-    expect(offersAssetProfile('in_invoice', true)).toBe(true)
-    expect(offersAssetProfile('in_invoice', false)).toBe(false)
-    for (const moveType of ['out_invoice', 'out_refund', 'in_refund'] as const) expect(offersAssetProfile(moveType, true)).toBe(false)
+  it('is offered on vendor bills to fixed-asset managers while the assets section is on', () => {
+    expect(offersAssetProfile('in_invoice', true, true)).toBe(true)
+    expect(offersAssetProfile('in_invoice', false, true)).toBe(false)
+    expect(offersAssetProfile('in_invoice', true, false)).toBe(false)
+    for (const moveType of ['out_invoice', 'out_refund', 'in_refund'] as const) expect(offersAssetProfile(moveType, true, true)).toBe(false)
   })
 
   it('is sent only when chosen, and a line loaded without one sends none', () => {

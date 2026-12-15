@@ -52,8 +52,10 @@ class LiwanHrPayrollPosting(models.AbstractModel):
         amounts += [('gosi_expense', employer), ('gosi_payable', -employer)]
         return [(role, amount) for role, amount in amounts if amount]
 
-    def _liwan_department_analytic(self, department, employee, centers, default, warnings):
-        """The cost center of ``department``, else the default with a warning naming ``employee``."""
+    def _liwan_department_analytic(self, company, department, employee, centers, default, warnings):
+        """The cost center of ``department``, else the default with a warning naming ``employee``; none while ``company`` has analytic off."""
+        if not self.env['liwan.finance.settings']._liwan_module_enabled('analytic', company):
+            return self.env['account.analytic.account']
         mapped = centers.get(department.id)
         if mapped:
             return mapped
@@ -65,8 +67,10 @@ class LiwanHrPayrollPosting(models.AbstractModel):
         warnings.append({'code': UNMAPPED_DEPARTMENT, 'employee': employee})
         return default
 
-    def _liwan_department_centers(self, departments):
-        """``{department id: analytic account}`` of ``departments``."""
+    def _liwan_department_centers(self, company, departments):
+        """``{department id: analytic account}`` of ``departments``, empty while ``company`` has the analytic section switched off."""
+        if not self.env['liwan.finance.settings']._liwan_module_enabled('analytic', company):
+            return {}
         centers = self.env['liwan.hr.payroll.cost.center'].search([('department_id', 'in', departments.ids)])
         return {center.department_id.id: center.analytic_account_id for center in centers if center.analytic_account_id}
 
@@ -78,7 +82,7 @@ class LiwanHrPayrollPosting(models.AbstractModel):
         """
         run.ensure_one()
         per_employee = settings.entry_detail == 'per_employee'
-        centers = self._liwan_department_centers(run.slip_ids.liwan_department_id)
+        centers = self._liwan_department_centers(run.company_id, run.slip_ids.liwan_department_id)
         balances = defaultdict(Decimal)
         warnings = []
         for slip in run.slip_ids.sorted(lambda slip: (slip.employee_id.name or '', slip.id)):
@@ -87,7 +91,7 @@ class LiwanHrPayrollPosting(models.AbstractModel):
                 cost_center = self.env['account.analytic.account']
                 if role.endswith('_expense'):
                     analytic = analytic or self._liwan_department_analytic(
-                        slip.liwan_department_id, slip.employee_id, centers, settings.default_analytic_account_id, warnings,
+                        run.company_id, slip.liwan_department_id, slip.employee_id, centers, settings.default_analytic_account_id, warnings,
                     )
                     cost_center = analytic
                 employee = slip.employee_id if per_employee or role in EMPLOYEE_ROLES else self.env['hr.employee']

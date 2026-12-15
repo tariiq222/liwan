@@ -1,0 +1,14 @@
+{
+  "can_manage": true,
+  "modules": {
+    "analytic": false,
+    "approvals": false,
+    "assets": true,
+    "budgets": false,
+    "cheques": false,
+    "multi_currency": true,
+    "recurring": false
+  },
+  "revision": 2,
+  "statement_locked_lines": "refuse_file"
+}

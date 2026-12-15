@@ -7,6 +7,7 @@ import {
   useFinanceBankJournals,
   useImportFinanceBankStatement,
 } from '@/composables/finance/useFinanceBank'
+import { ApiError } from '@/composables/useApi'
 import { financeErrorMessage } from '../financeErrors'
 import { formatAmount } from '../invoices/formatAmount'
 import Money from '../invoices/Money.vue'
@@ -51,6 +52,8 @@ const balancesFromFile = ref(false)
 const preview = ref<FinanceBankImportPreview | null>(null)
 const error = ref('')
 const saved = ref(false)
+// Set when the company imports the open lines of a file that held locked ones: the person reads what was left out first.
+const skipped = ref<{ id: number; count: number; total: number } | null>(null)
 const journalItems = computed(() => (journals.data.value?.items ?? []).map(journal => ({ value: journal.id, label: `${journal.name} (${journal.currency})` })))
 watch(journalItems, rows => { if (draft.journalId === null && rows.length) draft.journalId = rows[0]!.value }, { immediate: true })
 const currency = computed(() => journals.data.value?.items.find(journal => journal.id === draft.journalId)?.currency)
@@ -116,16 +119,25 @@ async function runPreview() {
     error.value = financeErrorMessage(cause, bankErrorKey, t)
   }
 }
+// A refusal for a locked period names the rows of the file, so they can be corrected or the lock date lifted.
+function importErrorMessage(cause: unknown): string {
+  const rows = cause instanceof ApiError && cause.code === 'period_locked' ? cause.details?.rows : null
+  return Array.isArray(rows) ? t('financeBank.import.lockedRows', { rows: rows.join(', ') }) : financeErrorMessage(cause, bankErrorKey, t)
+}
 async function submit() {
   if (!hydrated.value || pending.value || !body.value || !preview.value || !matches.value) return
   error.value = ''
   try {
     const record = await importCall.mutateAsync(body.value)
     saved.value = true
+    if (record.skipped_locked.rows.length) {
+      skipped.value = { id: record.id, count: record.skipped_locked.rows.length, total: record.skipped_locked.total }
+      return
+    }
     await nextTick()
     emit('saved', record.id)
   } catch (cause) {
-    error.value = financeErrorMessage(cause, bankErrorKey, t)
+    error.value = importErrorMessage(cause)
   }
 }
 </script>
@@ -134,6 +146,11 @@ async function submit() {
   <SharedUnsavedChanges :dirty="dirty" />
   <UForm novalidate :state="draft" class="liwan-form" method="post" data-testid="finance-bank-import-form" @submit="submit">
     <UAlert v-if="error" role="alert" color="error" variant="subtle" :title="error" data-testid="finance-bank-import-error" />
+    <UAlert v-if="skipped" role="status" color="warning" variant="subtle" :title="t('financeBank.import.skippedLocked', { count: skipped.count, total: formatAmount(skipped.total) }, skipped.count)" data-testid="finance-bank-import-skipped">
+      <template #actions>
+        <UButton color="neutral" variant="outline" :label="t('financeBank.import.openStatement')" data-testid="finance-bank-import-open" @click="emit('saved', skipped.id)" />
+      </template>
+    </UAlert>
 
     <SharedFormSection panel :title="t('financeBank.import.fileSection')">
       <div class="liwan-auto-grid gap-4">
@@ -226,7 +243,7 @@ async function submit() {
       <span class="text-xs text-muted">{{ t('financeDocuments.form.requiredHint') }}</span>
       <div class="ms-auto flex flex-wrap items-center gap-2">
         <UButton type="button" color="neutral" variant="outline" :to="backTo" :label="t('app.cancel')" />
-        <UButton type="submit" color="primary" :disabled="!hydrated || !preview || !body || !matches || pending" :loading="importCall.isPending.value" :label="t('financeBank.import.submit')" data-testid="finance-bank-import-submit" />
+        <UButton type="submit" color="primary" :disabled="!hydrated || !preview || !body || !matches || pending || saved" :loading="importCall.isPending.value" :label="t('financeBank.import.submit')" data-testid="finance-bank-import-submit" />
       </div>
     </SharedFormActions>
   </UForm>

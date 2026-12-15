@@ -160,6 +160,9 @@
       "rowError": "Row {row} ({field}): {message}",
       "duplicate": "Already recorded",
       "skipDuplicates": "Skip lines the journal already holds",
+      "lockedRows": "These rows are dated in a locked period, so the file was not imported: {rows}.",
+      "skippedLocked": "{count} line in a locked period was left out (total {total}). The opening balance was moved by that total. | {count} lines in a locked period were left out (total {total}). The opening balance was moved by that total.",
+      "openStatement": "Open the statement",
       "mismatch": "The opening balance plus the lines gives {expected}, not the closing balance entered.",
       "submit": "Import statement"
     },

@@ -44,6 +44,7 @@ def _require_free_code(code, company, journal=None):
 def _values(parsed, company):
     values = {key: parsed[key] for key in ('name', 'code', 'type') if key in parsed}
     if 'currency' in parsed:
+        request.env['liwan.finance.settings']._liwan_require_currency(parsed['currency'], company)
         values['currency_id'] = currency_id_of(parsed['currency'])
     if 'default_account_id' in parsed:
         values['default_account_id'] = company_records(
@@ -119,6 +120,8 @@ class FinanceJournalController(http.Controller):
     def unarchive_journal(self, journal_id, **_):
         require_capability('finance.journals.manage')
         journal = _find_journal(journal_id)
+        # Unarchiving puts the journal's currency back in use: a foreign one needs the multi-currency section.
+        request.env['liwan.finance.settings']._liwan_require_currency(journal.currency_id.name or None, journal.company_id)
         attempt(journal.action_unarchive)
         request.env['liwan.finance.audit.event']._liwan_log('journal_unarchived', journal)
         return dump_journal(journal)

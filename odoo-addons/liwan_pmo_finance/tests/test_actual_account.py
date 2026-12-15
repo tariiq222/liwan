@@ -69,6 +69,25 @@ class TestActualAccount(PmoFinanceCase):
         self.assertEqual((gone['actual_source'], gone['actual_account'], gone['actual']), ('external', None, 0))
         self.assertFalse(self.alpha.liwan_project_id)
 
+    def test_choosing_is_refused_while_the_analytic_section_is_switched_off(self):
+        self.switch_analytic(False)
+        self.login_as(self.owner)
+        for account_id in (self.riyadh.id, None):
+            self.assertRefusedWith(self._patch(account_id), 403, 'module_disabled')
+        self.assertEqual(self.alpha.liwan_project_id, self.project)
+        self.assertFalse(self.riyadh.liwan_project_id)
+
+    def test_auto_mode_creates_no_cost_center_while_the_analytic_section_is_switched_off(self):
+        self._set_mode('auto')
+        self.switch_analytic(False)
+        accounts = self.env['account.analytic.account'].search_count([])
+        project = self._create_project(self.pmo_manager)
+        self.assertTrue(project)
+        self.assertFalse(self._centers_of(project))
+        self.assertEqual(self.env['account.analytic.account'].search_count([]), accounts)
+        self.switch_analytic(True)
+        self.assertEqual(self._centers_of(self._create_project(self.pmo_manager)).name, 'Created by policy')
+
     def test_the_link_is_unique_and_stays_in_the_company(self):
         with self.assertRaises(IntegrityError), mute_logger('odoo.sql_db'), self.cr.savepoint():
             self.riyadh.liwan_project_id = self.project

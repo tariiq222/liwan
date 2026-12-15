@@ -18,6 +18,7 @@ from . import (
     customers_service,
     edi_document,
     feature_registry,
+    finance_settings,
     idempotency,
     integration_registry,
     line_payload,

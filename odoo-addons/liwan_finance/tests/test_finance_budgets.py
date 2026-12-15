@@ -60,6 +60,20 @@ class TestFinanceBudgets(LiwanFinanceOcaCase):
         self.assertEqual(result.status_code, 201, result.text)
         return result.json()
 
+    def test_a_line_names_a_cost_center_only_while_the_analytic_section_is_on(self):
+        budget = self.create_budget()
+        self.env['liwan.finance.settings']._liwan_ensure(self.company).module_analytic = False
+        lines = f'{BUDGETS}/{budget["id"]}/lines'
+        refused = self.api('POST', lines, json={'account_id': self.expense.id, 'amount': 100, 'analytic_account_id': self.analytic.id})
+        self.assertEqual((refused.status_code, refused.json()['code']), (403, 'module_disabled'), refused.text)
+        plain = self.add_line(budget, self.expense, 100, analytic_account_id=None)
+        refused = self.api('PATCH', f'{lines}/{plain["id"]}', json={'analytic_account_id': self.analytic.id})
+        self.assertEqual((refused.status_code, refused.json()['code']), (403, 'module_disabled'), refused.text)
+        cleared = self.api('PATCH', f'{lines}/{plain["id"]}', json={'analytic_account_id': None})
+        self.assertEqual(cleared.status_code, 200, cleared.text)
+        self.env['liwan.finance.settings']._liwan_ensure(self.company).module_analytic = True
+        self.assertEqual(self.add_line(budget, self.income, 50, analytic_account_id=self.analytic.id)['analytic_account']['id'], self.analytic.id)
+
     def report(self, budget, **query):
         result = self.api('GET', with_query(REPORT, budget_id=budget['id'], **query))
         self.assertEqual(result.status_code, 200, result.text)

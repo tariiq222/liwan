@@ -2,7 +2,7 @@ import type { RouteLocationRaw } from 'vue-router'
 // Relative imports: the `@/` alias does not resolve for value imports under a
 // plain `vitest run`, and this module is unit-tested directly.
 import { canReach, canReachPath, SETTINGS_ENTRY_PATH, type AccessIdentity } from '../../utils/accessPolicy'
-import { hasFeature } from '../../modules/registry'
+import { hasFeature, sectionOpen } from '../../modules/registry'
 import { activeManifests } from '../../modules/manifests'
 import { normalizedPath } from '../../utils/routePath'
 import { LAUNCHER_MODULE_ID } from './activeRoute'
@@ -174,6 +174,8 @@ export function visibleSettingsPages(identity?: AccessIdentity): { page: Setting
       parts: page.parts
         // A root-only part (the data export) needs the root company; without an identity the breadcrumb lists every part.
         .filter(part => !part.rootOnly || !identity || isRootCompanySession(identity))
+        // A card the tenant switched off (analytic accounting) is not listed; a part with its own page is gated by its route rule.
+        .filter(part => !identity || sectionOpen(identity, part.section))
         .filter(part => {
           if (identity === undefined) return true
           const path = partNavPath(page, part)

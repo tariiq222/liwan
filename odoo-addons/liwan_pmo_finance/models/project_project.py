@@ -13,7 +13,10 @@ class ProjectProject(models.Model):
     def create(self, vals_list):
         projects = super().create(vals_list)
         if self.env['liwan.entitlement.service']._liwan_feature_write(FINANCE_FEATURE):
-            for project in projects.filtered(lambda p: p.company_id.liwan_pmo_finance_cost_center_mode == 'auto'):
+            analytic = self.env['liwan.finance.settings']._liwan_module_enabled
+            for project in projects.filtered(
+                lambda p: p.company_id.liwan_pmo_finance_cost_center_mode == 'auto' and analytic('analytic', p.company_id),
+            ):
                 project._liwan_create_cost_center()
         return projects
 
