@@ -99,7 +99,7 @@ export function financePresetChanges(preset: FinanceSettingsPreset, settings: Fi
   })
 }
 
-type SessionIdentity = { id: number; company: { id: number }; capabilities: readonly string[]; entitlements?: Record<string, boolean | number | null> } | null
+type SessionIdentity = { id: number; company: { id: number }; capabilities: readonly string[]; entitlements?: Record<string, boolean | number | null> }
 
 /**
  * Reads the switches once per user and company, before the first page renders (the route middleware), so a direct link
@@ -116,7 +116,7 @@ export function useLoadFinanceSections() {
   const publish = usePublishFinanceSections()
   const { isRecorded, record } = useTenantSectionsRecord()
   return async (me: SessionIdentity) => {
-    if (!me || !hasFeature(me, 'finance.enabled') || !me.capabilities.some(capability => capability.startsWith('finance.'))) return
+    if (!hasFeature(me, 'finance.enabled') || !me.capabilities.some(capability => capability.startsWith('finance.'))) return
     const owner = sectionsOwner(me.id, me.company.id)
     if (isRecorded(owner)) return
     try {
