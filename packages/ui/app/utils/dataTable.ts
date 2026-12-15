@@ -117,6 +117,9 @@ function joinStyle(existing: MetaValue, added: Record<string, string>): MetaValu
 interface ColumnLike { id?: string; accessorKey?: string; header?: unknown; meta?: Record<string, unknown> }
 /** The title column's cell: it takes the width the other columns leave and truncates instead of pushing the table past its card. */
 const TITLE_CELL_CLASS = 'max-w-0 overflow-hidden text-ellipsis whitespace-nowrap'
+/** `fillTitle`: the title cell also asks for the whole row, so the other columns keep their natural width. The frame then also
+ *  samples the table at max-content (`sampleTable`), so the minimum is built from those natural widths and not from a stretched table. */
+const TITLE_FILL_CLASS = 'w-full'
 const idOf = (column: ColumnLike) => column.id ?? column.accessorKey
 
 /** A quoted CSS string for `content: var(--liwan-label)`. */
@@ -128,7 +131,7 @@ const cssString = (text: string) => JSON.stringify(text.replace(/\s+/g, ' ').tri
  * end, and a column whose header is a string carries it as `--liwan-label`, the label of its cell in the stacked row card.
  * The caller's own `meta` classes and styles are kept. `columns` already holds the select column first when `selectable`.
  */
-export function decorateColumns<T>(columns: TableColumn<T>[], selectable: boolean): TableColumn<T>[] {
+export function decorateColumns<T>(columns: TableColumn<T>[], selectable: boolean, fillTitle = false): TableColumn<T>[] {
   const first = selectable ? 1 : 0
   // The title column is the first data column unless a column flags `meta.title` (a table whose first column is a narrow record number).
   const flagged = columns.findIndex(column => (column as ColumnLike).meta?.title === true)
@@ -149,7 +152,7 @@ export function decorateColumns<T>(columns: TableColumn<T>[], selectable: boolea
     } else if (index === first || index === titleAt) {
       const classes = [index === first && 'liwan-sticky-start', index === titleAt && 'liwan-cell-title', index === first && selectable && 'liwan-sticky-second'].filter(Boolean).join(' ')
       th = classes
-      td = flagged >= 0 && index === titleAt ? `${classes} ${TITLE_CELL_CLASS}` : classes
+      td = flagged >= 0 && index === titleAt ? `${classes} ${fillTitle ? `${TITLE_FILL_CLASS} ` : ''}${TITLE_CELL_CLASS}` : classes
     } else if (typeof source.header === 'string' && source.header) {
       label = source.header
     }
@@ -211,6 +214,27 @@ export function markTableRoles(root: ParentNode, stacked: boolean): void {
  */
 export function tableMinWidth(tableWidth: number, titleWidth: number, declaredMin: number, floor: number): number {
   return Math.ceil(tableWidth - titleWidth + Math.max(Number.isFinite(declaredMin) ? declaredMin : 0, floor))
+}
+
+/** The parts of the table `sampleTable` touches (an `HTMLTableElement` and its title header cell). */
+export interface SampledTable { style: { width: string; minWidth: string }; offsetWidth: number }
+
+/**
+ * Reads the widths `tableMinWidth` needs. With `fillTitle` an auto-layout table is read at `max-content`: stretched to its card,
+ * the spare room is spread over the other columns and a minimum built from that would keep the stretch as if it were content,
+ * so a table that fits would still scroll. A fixed-layout table reads its declared widths and max-content would switch it to
+ * auto layout, so it is read as it stands. The table's own width and min-width are put back before this returns.
+ */
+export function sampleTable(table: SampledTable, title: Pick<SampledTable, 'offsetWidth'>, layout: string, declaredMin: number, fillTitle: boolean): TableMinSample {
+  const { width, minWidth } = table.style
+  if (fillTitle && layout !== 'fixed') {
+    table.style.width = 'max-content'
+    table.style.minWidth = '0'
+  }
+  const sample = { tableWidth: table.offsetWidth, titleWidth: title.offsetWidth, declaredMin }
+  table.style.width = width
+  table.style.minWidth = minWidth
+  return sample
 }
 
 /** The frame custom property the table's `min-width` reads (components.css, "Data tables"). */

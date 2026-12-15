@@ -555,7 +555,9 @@ ul.list-disc > li::marker { content: "◆  "; color: var(--primary); font-size: 
 .liwan-table-frame :is(th, td).liwan-cell-actions-named { width: 6rem; min-width: 6rem; }
 /* The title column absorbs the free width (`max-w-0` + truncate in the callers) and table layout ignores `min-width` on cells, so once the
    fixed columns fill the card it collapses to nothing. SharedDataTable measures the other columns after mount and sets `--liwan-table-min`
-   (the others plus an 11rem title); the table never goes under it, so it scrolls inside the card instead. */
+   (the others plus an 11rem title); the table never goes under it, so it scrolls inside the card instead. With `fillTitle` the others
+   are measured at max-content (their natural widths), not stretched to the card. It is unlayered, so it beats a caller's `min-w-*`
+   utility on the table: a floor is set through this property, never a utility. */
 .liwan-table-frame table { min-width: max(100%, var(--liwan-table-min, 0px)); }
 .liwan-table-frame :is(th, td):is(.liwan-sticky-start, .liwan-sticky-end) { position: sticky; z-index: 2; }
 .liwan-table-frame :is(th, td).liwan-sticky-start { inset-inline-start: 0; }
