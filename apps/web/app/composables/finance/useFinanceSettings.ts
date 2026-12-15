@@ -14,6 +14,7 @@ import {
 } from '@liwan/contracts'
 import { financeSetupScopeToken, type FinanceSetupScope } from './financeFiscalSetup'
 import { financeClosingKeys } from './useFinanceClosing'
+import { financeInvoiceKeys } from './useFinanceInvoices'
 import { hasFeature } from '../../modules/registry'
 import { useFinanceSetupScope } from './useFinanceSetup'
 import { EXPECTED_COMPANY_HEADER } from '../useApi'
@@ -87,6 +88,8 @@ export function useSaveFinanceSettings() {
         qc.invalidateQueries({ queryKey: financePresetsKey }),
         // The depreciation policy changes year-end blockers even before any assets are posted.
         ...(body.locked_depreciation !== undefined ? [qc.invalidateQueries({ queryKey: financeClosingKeys.all })] : []),
+        // The bill date policy can change which posting actions a cached draft offers.
+        ...(body.locked_bill_date !== undefined ? [qc.invalidateQueries({ queryKey: financeInvoiceKeys.all })] : []),
       ])
     },
   })

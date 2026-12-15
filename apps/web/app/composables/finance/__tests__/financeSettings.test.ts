@@ -6,6 +6,7 @@ import type { FinanceSettings, FinanceSettingsPreset } from '@liwan/contracts'
 import { FinanceSettingsPatchSchema, FinanceSettingsPresetListSchema, FinanceSettingsSchema } from '@liwan/contracts'
 import { financePresetChanges, financePresetPatch, financeSectionsOf, financeSettingsKey, usePublishFinanceSections, useLoadFinanceSections, useSaveFinanceSettings } from '../useFinanceSettings'
 import { financeClosingKeys } from '../useFinanceClosing'
+import { financeInvoiceKeys } from '../useFinanceInvoices'
 import { useTenantSections } from '../../useTenantSections'
 
 const modules = { assets: true, budgets: false, analytic: false, multi_currency: false, recurring: false, cheques: false, approvals: false }
@@ -47,8 +48,12 @@ describe('finance settings', () => {
     expect(FinanceSettingsPatchSchema.parse(patch)).toEqual(patch)
   })
 
-  it('publishes the saved policy and refreshes previews that may have new closing blockers', async () => {
-    const patch = { locked_depreciation: 'refuse', revision: 4 } as const
+  it.each([
+    { change: { locked_depreciation: 'refuse' }, closingInvalidated: true, invoiceInvalidated: false },
+    { change: { locked_bill_date: 'refuse' }, closingInvalidated: false, invoiceInvalidated: true },
+    { change: { statement_locked_lines: 'import_open_lines' }, closingInvalidated: false, invoiceInvalidated: false },
+  ] as const)('caches $change and invalidates only the affected finance data', async ({ change, closingInvalidated, invoiceInvalidated }) => {
+    const patch = { ...change, revision: settings.revision }
     const saved = { ...settings, ...patch, revision: 5 }
     const api = vi.fn().mockResolvedValue(saved)
     const me = ref({ id: 7, company: { id: 3 } })
@@ -59,6 +64,8 @@ describe('finance settings', () => {
     const client = new QueryClient()
     const previewKey = financeClosingKeys.preview(2026)
     client.setQueryData(previewKey, { blockers: [] })
+    const invoiceKey = financeInvoiceKeys.record(7)
+    client.setQueryData(invoiceKey, { allowed_actions: ['post'] })
     const app = createSSRApp({
       async setup() {
         await useSaveFinanceSettings().mutateAsync(patch)
@@ -69,7 +76,8 @@ describe('finance settings', () => {
       await renderToString(app)
       expect(api).toHaveBeenCalledExactlyOnceWith('/api/v1/finance/settings', { method: 'PATCH', body: patch, schema: FinanceSettingsSchema })
       expect(client.getQueryData([...financeSettingsKey, 'scope', '7:3:0'])).toEqual(saved)
-      expect(client.getQueryState(previewKey)?.isInvalidated).toBe(true)
+      expect(client.getQueryState(previewKey)?.isInvalidated).toBe(closingInvalidated)
+      expect(client.getQueryState(invoiceKey)?.isInvalidated).toBe(invoiceInvalidated)
     } finally {
       client.clear()
     }
