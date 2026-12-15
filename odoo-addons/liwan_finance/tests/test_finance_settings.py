@@ -325,6 +325,21 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         back = self.api('PATCH', SETTINGS, json={'locked_depreciation': 'carry_forward', 'revision': 2})
         self.assertEqual((back.status_code, back.json()['locked_depreciation']), (200, 'carry_forward'), back.text)
 
+    def test_switching_locked_depreciation_to_refuse_ignores_personal_lock_exception(self):
+        self.company.fiscalyear_lock_date = '2026-10-31'
+        self.env['account.asset'].with_company(self.company).create({
+            'profile_id': self.profile.id, 'name': 'Locked Draft', 'purchase_value': 12000, 'date_start': '2026-10-15',
+        })
+        self.env['account.lock_exception'].create({
+            'company_id': self.company.id,
+            'user_id': self.manager.id,
+            'lock_date_field': 'fiscalyear_lock_date',
+            'lock_date': False,
+        })
+        refused = self.api('PATCH', SETTINGS, json={'locked_depreciation': 'refuse', 'revision': 1})
+        self.assertRefused(refused, 422, 'assets_draft_in_locked_period', 'locked_depreciation')
+        self.assertEqual(self.row().locked_depreciation, 'carry_forward')
+
     def test_tenant_export_settings_dataset_includes_all_choice_fields(self):
         datasets = {item['key']: item for item in self.env['liwan.tenant.export.hooks']._liwan_export_datasets()}
         self.assertIn('finance_settings', datasets)

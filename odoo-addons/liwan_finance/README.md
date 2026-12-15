@@ -406,9 +406,12 @@ loss accounts stay editable. Changing a profile never touches the entries alread
 ## Draft assets: edit and delete
 
 `PATCH /assets/<id>` takes any key of a creation body (`profile_id`, `name`, `code`, `purchase_value`, `salvage_value`,
-`date_start`, `partner_id` (`null` clears it), `note`), at least one, and returns the asset with its board. A new
-`profile_id` also changes the method. Only a draft is edited (422 `not_draft`); a `date_start` in a locked period is 422
-`period_locked`; a salvage value above the purchase value is 422 `invalid`. A plain `write` does not refresh the acquisition
+`date_start`, `opening_date` (`null` clears it), `partner_id` (`null` clears it), `note`), at least one, and returns the
+asset with its board. A new `profile_id` also changes the method. Only a draft is edited (422 `not_draft`); setting,
+changing or clearing `opening_date` requires `finance.setup.manage` in addition to `finance.assets.manage` (403
+`forbidden`); on an ordinary asset (no `opening_date`), a `date_start` in a locked period is accepted when
+`locked_depreciation` is `carry_forward` and refused (422 `period_locked` on `date_start` with `details.lines`) when it
+is `refuse`; a salvage value above the purchase value is 422 `invalid`. A plain `write` does not refresh the acquisition
 line of the board (OCA does that only in an onchange), so the route sets that line to the asset's depreciation base and start
 date itself, and the board computed when the asset is validated follows. `DELETE /assets/<id>` removes a draft through
 `unlink` (OCA's own refusals, such as posted depreciation lines, are 422 `invalid`). Both write one audit event
@@ -1017,8 +1020,10 @@ included) and long-term investments (`asset_non_current`). Account codes are tho
 ### Fixed assets (`finance.assets.*`)
 
 `GET /asset-profiles`, `GET /assets` (`state`, `profile_id`, `q`), `GET /assets/<id>` (with the depreciation board),
-`POST /assets` (`{profile_id, name, purchase_value, date_start, code?, salvage_value?, partner_id?, note?}`; a draft that
-takes the profile's method), `POST /assets/<id>/validate` (draft to running, computes the board; 422 `not_draft`) and
+`POST /assets` (`{profile_id, name, purchase_value, date_start, opening_date?, code?, salvage_value?, partner_id?, note?}`;
+a draft that takes the profile's method; `opening_date` needs `finance.setup.manage` and locked `date_start` follows
+`locked_depreciation`), `POST /assets/<id>/validate` (draft to running, computes the board; 422 `not_draft`, or 422
+`period_locked` on `date_start` with `details.lines` in `refuse` mode / whole-life locked) and
 `POST /assets/compute-depreciation {date}` (`date` not in the future, else 422 on `date`; posts the entry of every due
 line of the running assets up to `date`, and applies the pending recompute triggers, through OCA's
 `account.asset._compute_entries(date, check_triggers=True)` in the caller's rights; the OCA wizard is not used because it

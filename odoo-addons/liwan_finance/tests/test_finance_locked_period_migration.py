@@ -24,13 +24,15 @@ class TestFinanceLockedPeriodMigration(LiwanFinanceOcaCase):
 
     def test_sets_opening_date_on_nonzero_init_entry_assets_and_leaves_zero_and_ordinary_empty(self):
         profile = self.asset_profile(self.company)
-        # Simulate a pre-1.15.0 asset that had non-zero init_entry lines for 2024 and 2025.
+        # Create an opening-balance asset, then clear the column in SQL to simulate a pre-1.15.0 row whose
+        # non-zero init_entry lines predate liwan_opening_date (the model invariant refuses clearing it via ORM).
         legacy = self.env['account.asset'].with_company(self.company).create({
             'profile_id': profile.id, 'name': 'Legacy Opening', 'purchase_value': 12000,
             'date_start': '2024-01-01', 'liwan_opening_date': '2025-12-31',
         })
         legacy.validate()
-        legacy.write({'liwan_opening_date': False})
+        self.env.cr.execute('UPDATE account_asset SET liwan_opening_date = NULL WHERE id = %s', (legacy.id,))
+        self.env['account.asset'].invalidate_model()
 
         # Carry-forward asset has only zero-amount init_entry lines: must stay ordinary (no opening_date).
         self.company.fiscalyear_lock_date = '2025-12-31'

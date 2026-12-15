@@ -20,7 +20,7 @@ const modules = z.object({
   approvals: z.boolean(),
 }).strict()
 
-/** `GET /finance/sections`: the on/off map alone, for every finance reader (the settings need `finance.setup.read`). */
+/** `GET /finance/sections`: the on/off map alone, for any signed-in tenant member (the settings need `finance.setup.read`). */
 export const FinanceSectionsSchema = z.object({ modules }).strict()
 
 /**

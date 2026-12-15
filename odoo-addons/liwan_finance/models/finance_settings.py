@@ -2,7 +2,7 @@
 from odoo import api, fields, models
 
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
-from odoo.addons.liwan_finance.models.posting_gate import is_period_locked
+from odoo.addons.liwan_finance.models.posting_gate import locked_through
 
 SETUP_READ = 'finance.setup.read'
 SETUP_MANAGE = 'finance.setup.manage'
@@ -276,7 +276,12 @@ class LiwanFinanceSettings(models.Model):
             drafts = self.env['account.asset'].search([
                 ('company_id', '=', company.id), ('state', '=', 'draft'), ('liwan_opening_date', '=', False),
             ])
-            if any(is_period_locked(asset.date_start, asset.profile_id.journal_id, company=company) for asset in drafts):
+
+            def _locked(asset):
+                day = locked_through(company, asset.profile_id.journal_id)
+                return bool(day and asset.date_start and asset.date_start <= day)
+
+            if any(_locked(asset) for asset in drafts):
                 refusals['locked_depreciation'] = (
                     'assets_draft_in_locked_period',
                     'draft assets starting in a locked period must be validated, moved or deleted before switching to refuse',

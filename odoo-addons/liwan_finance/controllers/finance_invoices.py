@@ -321,7 +321,7 @@ def _lock_context(invoice):
     }
 
 
-def _moves_late_bill(move_type, company):
+def moves_late_bill(move_type, company):
     """True when ``move_type`` is a purchase document whose company posts late bills on the first open period."""
     return (
         move_type in ('in_invoice', 'in_refund', 'in_receipt')
@@ -400,7 +400,7 @@ class FinanceInvoiceController(http.Controller):
             'has_tax': _lines_have_tax(parsed['lines'], parsed['move_type'], request.env.company),
             'company': request.env.company,
         }
-        moves_late = _moves_late_bill(parsed['move_type'], request.env.company)
+        moves_late = moves_late_bill(parsed['move_type'], request.env.company)
         if not moves_late:
             require_open_period(**lock, field='invoice_date')
         invoice = attempt(lambda: request.env['account.move'].create(values), **({} if moves_late else lock))
@@ -434,7 +434,7 @@ class FinanceInvoiceController(http.Controller):
             'has_tax': _lines_have_tax(parsed.get('lines', ()), invoice.move_type, invoice.company_id)
             or bool(invoice.invoice_line_ids.tax_ids),
         }
-        moves_late = _moves_late_bill(invoice.move_type, invoice.company_id)
+        moves_late = moves_late_bill(invoice.move_type, invoice.company_id)
         if not moves_late:
             require_open_period(**lock, field='invoice_date')
         attempt(lambda: invoice.write(values), **({} if moves_late else lock))
@@ -467,7 +467,7 @@ class FinanceInvoiceController(http.Controller):
         # 422 zatca_not_onboarded means the sales journal is not ZATCA-onboarded; Odoo may list further
         # configuration errors in the same refusal, all of them in details.detail.
         lock = _lock_context(invoice)
-        if not _moves_late_bill(invoice.move_type, invoice.company_id):
+        if not moves_late_bill(invoice.move_type, invoice.company_id):
             require_open_period(**lock, field='invoice_date')
         if invoice.invoice_line_ids.filtered(lambda line: line.asset_profile_id and not line.asset_id):
             # Posting creates the assets of the capitalised lines.

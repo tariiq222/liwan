@@ -19,11 +19,6 @@ class TestFinanceLockedDepreciation(LiwanFinanceOcaCase):
         company = company or self.company
         self.env['liwan.finance.settings']._liwan_ensure(company).write({'locked_depreciation': mode})
 
-    def force_lock(self, day, field='fiscalyear_lock_date', company=None):
-        company = company or self.company
-        self.env.cr.execute(f'UPDATE res_company SET {field} = %s WHERE id = %s', (day, company.id))
-        self.env['res.company'].invalidate_model()
-
     def make_profile(self, company=None, **overrides):
         company = company or self.company
         base = {
@@ -340,31 +335,188 @@ class TestFinanceLockedDepreciation(LiwanFinanceOcaCase):
         })
         self.assertFalse(open_line.init_entry)
 
+    def test_opening_date_context_defaults_and_company_change_enforce_setup_manage(self):
+        profile = self.asset_profile(self.company)
+        assets_only = self.user_with('assets_ctx_mgr', ['finance.assets.manage', 'finance.assets.read'])
+        # Context default_liwan_opening_date cannot bypass finance.setup.manage.
+        with self.assertRaises(AccessError):
+            self.env['account.asset'].with_user(assets_only).with_company(self.company).with_context(
+                default_liwan_opening_date='2025-12-31',
+            ).create({
+                'profile_id': profile.id, 'name': 'Default Opening', 'purchase_value': 12000, 'date_start': '2024-01-01',
+            })
+
+        # Moving an opening-date asset into a branch where the caller lacks finance.setup.manage is refused.
+        branch = self.make_branch('Opening Move Branch')
+        mover = self.user_with(
+            'opening_mover', ['finance.assets.manage', 'finance.assets.read', 'finance.setup.read', 'finance.setup.manage'],
+        )
+        branch_assets_role = self.env['liwan.access.role'].with_company(branch)._liwan_access_create({
+            'key': 'branch_assets_only', 'name_ar': 'أصول الفرع',
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([
+                ('key', 'in', ('finance.assets.manage', 'finance.assets.read')),
+            ]).ids)],
+        })
+        mover.company_ids = [Command.set((self.company | branch).ids)]
+        self.env['liwan.access.assignment']._liwan_access_create({
+            'user_id': mover.id, 'role_id': branch_assets_role.id, 'company_id': branch.id,
+        })
+        opening_asset = self.env['account.asset'].with_user(mover).with_company(self.company).create({
+            'profile_id': profile.id, 'name': 'Root Opening', 'purchase_value': 12000,
+            'date_start': '2024-01-01', 'liwan_opening_date': '2025-12-31',
+        })
+        with self.assertRaises(AccessError):
+            opening_asset.with_user(mover).write({'company_id': branch.id})
+
+    def test_asset_line_write_and_default_amount_cannot_forge_init_entry_or_mutate_locked_lines(self):
+        profile = self.asset_profile(self.company)
+        self.force_lock('2024-12-31')
+        ordinary = self.make_asset(profile, '2024-01-01', 12000)
+        ordinary.validate()
+        zero_locked = ordinary.depreciation_line_ids.filtered(
+            lambda line: line.type == 'depreciate' and line.line_date.isoformat() == '2024-12-31',
+        )
+        open_line = ordinary.depreciation_line_ids.filtered(
+            lambda line: line.type == 'depreciate' and line.line_date.isoformat() == '2025-12-31',
+        )
+        # Context default_amount on create cannot sneak a non-zero locked line past the check.
+        with self.assertRaises(PostingRefused):
+            self.env['account.asset.line'].with_context(default_amount=2400.0).create({
+                'asset_id': ordinary.id, 'type': 'depreciate', 'name': 'Default Amt', 'line_date': '2024-12-31',
+            })
+        # Setting init_entry=True on an open non-zero line is refused.
+        with self.assertRaises(PostingRefused):
+            open_line.write({'init_entry': True})
+        # Raising amount on a zeroed carried-forward locked line is refused.
+        with self.assertRaises(PostingRefused):
+            zero_locked.write({'amount': 100.0})
+        # Moving a non-zero init_entry line from an opening-date asset to an ordinary asset is refused.
+        opening = self.make_asset(profile, '2024-01-01', 12000, liwan_opening_date='2024-12-31')
+        opening.validate()
+        opening_init = opening.depreciation_line_ids.filtered(
+            lambda line: line.type == 'depreciate' and line.init_entry,
+        )
+        with self.assertRaises(PostingRefused):
+            opening_init.write({'asset_id': ordinary.id})
+
+    def test_clearing_or_tightening_opening_date_past_existing_init_lines_is_refused(self):
+        profile = self.asset_profile(self.company)
+        opening = self.make_asset(profile, '2024-01-01', 12000, liwan_opening_date='2025-12-31')
+        opening.validate()
+        with self.assertRaises(PostingRefused) as clear_err:
+            opening.write({'liwan_opening_date': False})
+        self.assertEqual((clear_err.exception.code, clear_err.exception.field), ('period_locked', 'opening_date'))
+        with self.assertRaises(PostingRefused) as tighten_err:
+            opening.write({'liwan_opening_date': '2024-12-31'})
+        self.assertEqual(
+            [row['date'] for row in tighten_err.exception.details['lines']],
+            ['2025-12-31'],
+        )
+
+    def test_refuse_mode_agrees_on_create_patch_and_validate_when_only_date_start_is_locked(self):
+        """Yearly asset starting 2026-01-01 (first depreciation line 2026-12-31, open) with lock 2026-06-30:
+        create, PATCH and validate all refuse with period_locked on date_start and details.lines."""
+        profile = self.asset_profile(self.company)
+        preexisting = self.make_asset(profile, '2026-01-01', 12000)
+        open_draft = self.make_asset(profile, '2026-07-01', 12000)
+        self.set_mode('refuse')
+        self.force_lock('2026-06-30')
+        # Even with an active personal lock exception for the manager, company policy still refuses.
+        self.env['account.lock_exception'].create({
+            'company_id': self.company.id,
+            'user_id': self.manager.id,
+            'lock_date_field': 'fiscalyear_lock_date',
+            'lock_date': False,
+        })
+
+        created = self.api('POST', ASSETS, json={
+            'profile_id': profile.id, 'name': 'Mid-Year Refused', 'purchase_value': 12000, 'date_start': '2026-01-01',
+        })
+        self.assertRefused(created, 422, 'period_locked', 'date_start')
+        self.assertEqual([row['date'] for row in created.json()['details']['lines']], ['2026-01-01'])
+
+        patched = self.api('PATCH', f'{ASSETS}/{open_draft.id}', json={'date_start': '2026-01-01'})
+        self.assertRefused(patched, 422, 'period_locked', 'date_start')
+        self.assertEqual(patched.json()['details']['lines'], [{'asset_id': open_draft.id, 'date': '2026-01-01'}])
+
+        validated = self.api('POST', f'{ASSETS}/{preexisting.id}/validate', json={})
+        self.assertRefused(validated, 422, 'period_locked', 'date_start')
+        self.assertEqual(validated.json()['details']['lines'], [{'asset_id': preexisting.id, 'date': '2026-01-01'}])
+        self.assertEqual(preexisting.state, 'draft')
+
+    def test_precomputed_draft_board_recomputes_when_lock_advances_before_validate(self):
+        profile = self.asset_profile(self.company)
+        draft = self.make_asset(profile, '2022-01-01', 12000)
+        draft.compute_depreciation_board()
+        self.assertEqual(self.board(draft)[:3], [
+            ('2022-12-31', 2400.0, False), ('2023-12-31', 2400.0, False), ('2024-12-31', 2400.0, False),
+        ])
+        self.force_lock('2024-12-31')
+        draft.validate()
+        self.assertEqual(draft.state, 'open')
+        self.assertEqual(self.board(draft), [
+            ('2022-12-31', 0.0, True),
+            ('2023-12-31', 0.0, True),
+            ('2024-12-31', 0.0, True),
+            ('2025-12-31', 9600.0, False),
+            ('2026-12-31', 2400.0, False),
+        ])
+
+        # Whole-life precomputed draft locked before validate must be refused, never opened with stale lines.
+        short_profile = self.make_profile(method='linear', method_time='year', method_number=1, method_period='year')
+        self.company.fiscalyear_lock_date = False
+        short_draft = self.make_asset(short_profile, '2024-01-01', 5000)
+        short_draft.compute_depreciation_board()
+        self.force_lock('2025-12-31')
+        with self.assertRaises(PostingRefused):
+            short_draft.validate()
+        self.assertEqual(short_draft.state, 'draft')
+
     # --- per-company branch isolation & draft_assets_in_period blocker ----------------------------------
 
     def test_setting_is_read_for_the_records_company_not_the_working_company(self):
         branch = self.make_branch('Isolation Branch')
         profile = self.asset_profile(self.company)
+        self.manager.company_ids = [Command.set((self.company | branch).ids)]
+        role = self.env['liwan.access.role'].with_company(branch)._liwan_access_create({
+            'key': 'branch_assets_iso', 'name_ar': 'مدير أصول الفرع',
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([
+                ('key', 'in', ('finance.assets.manage', 'finance.assets.read')),
+            ]).ids)],
+        })
+        self.env['liwan.access.assignment']._liwan_access_create({
+            'user_id': self.manager.id, 'role_id': role.id, 'company_id': branch.id,
+        })
+        branch_draft_refuse = self.make_asset(profile, '2024-01-01', company=branch)
+        branch_draft_cf = self.make_asset(profile, '2024-01-01', company=branch)
         self.force_lock('2024-12-31')
 
-        # Parent carry_forward, branch refuse: working in parent, parent draft passes, branch draft refuses.
+        # Parent carry_forward, branch refuse: acting in PARENT session (env.company != record.company_id).
         self.set_mode('carry_forward', self.company)
         self.set_mode('refuse', branch)
-        parent_asset = self.make_asset(profile, '2024-01-01', company=self.company)
-        parent_asset.validate()
-        self.assertEqual(parent_asset.state, 'open')
+        bound_refuse = branch_draft_refuse.with_company(self.company)
+        self.assertNotEqual(bound_refuse.env.company, bound_refuse.company_id)
         with self.assertRaises(PostingRefused):
-            self.make_asset(profile, '2024-01-01', company=branch)
+            bound_refuse.validate()
+        self.assertRefused(
+            self.api('POST', f'{ASSETS}/{branch_draft_refuse.id}/validate', json={}),
+            422, 'period_locked', 'date_start',
+        )
+        self.assertRefused(
+            self.api('PATCH', f'{ASSETS}/{branch_draft_refuse.id}', json={'date_start': '2024-02-01'}),
+            422, 'period_locked', 'date_start',
+        )
 
-        # Inverse: parent refuse, branch carry_forward.
+        # Inverse: parent refuse, branch carry_forward; still acting from PARENT session.
         self.set_mode('refuse', self.company)
         self.set_mode('carry_forward', branch)
+        bound_cf = branch_draft_cf.with_company(self.company)
+        self.assertNotEqual(bound_cf.env.company, bound_cf.company_id)
+        validated = self.api('POST', f'{ASSETS}/{branch_draft_cf.id}/validate', json={})
+        self.assertEqual(validated.status_code, 200, validated.text)
+        self.assertEqual(self.board(branch_draft_cf)[:2], [('2024-12-31', 0.0, True), ('2025-12-31', 4800.0, False)])
         with self.assertRaises(PostingRefused):
             self.make_asset(profile, '2024-01-01', company=self.company)
-        branch_asset = self.make_asset(profile, '2024-01-01', company=branch)
-        branch_asset.validate()
-        self.assertEqual(branch_asset.state, 'open')
-        self.assertEqual(self.board(branch_asset)[:2], [('2024-12-31', 0.0, True), ('2025-12-31', 4800.0, False)])
 
     def test_draft_assets_in_period_blocker_applies_only_in_refuse_mode_and_spans_branches(self):
         profile = self.asset_profile(self.company)

@@ -12,7 +12,7 @@ from odoo.addons.liwan_finance.models.finance_settings import (
 
 
 def dump_sections(modules):
-    """The on/off map of the optional sections, as every finance reader may see it."""
+    """The on/off map of the optional sections, readable by any signed-in tenant member."""
     return {'modules': {key: modules[key] for key in MODULE_KEYS}}
 
 

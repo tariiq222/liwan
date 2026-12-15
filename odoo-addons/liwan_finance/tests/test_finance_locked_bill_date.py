@@ -18,11 +18,6 @@ class TestFinanceLockedBillDate(LiwanFinanceOcaCase):
         company = company or self.company
         self.env['liwan.finance.settings']._liwan_ensure(company).write({'locked_bill_date': mode})
 
-    def force_lock(self, day, field='fiscalyear_lock_date', company=None):
-        company = company or self.company
-        self.env.cr.execute(f'UPDATE res_company SET {field} = %s WHERE id = %s', (day, company.id))
-        self.env['res.company'].invalidate_model()
-
     # --- refuse mode ------------------------------------------------------------------------------------
 
     def test_refuse_mode_blocks_purchase_documents_on_invoice_date(self):
@@ -121,6 +116,49 @@ class TestFinanceLockedBillDate(LiwanFinanceOcaCase):
         asset_detail = self.api('GET', f'{ASSETS}/{asset_ref["id"]}').json()
         self.assertEqual(asset_detail['date_start'], moved_date)
 
+    def test_vendor_credit_and_debit_notes_follow_locked_bill_date_while_customer_notes_always_refuse(self):
+        posted_bill = self.posted_invoice(self.bill_body(invoice_date='2026-10-15'))
+        posted_sale = self.posted_invoice(self.invoice_body(invoice_date='2026-10-15'))
+        self.force_lock(LOCK)
+
+        # first_open_period (default): vendor credit & debit notes with locked date succeed and move date past lock.
+        v_credit = self.api('POST', f'{INVOICES}/{posted_bill["id"]}/credit-note', json={'date': LOCKED_DAY})
+        self.assertEqual(v_credit.status_code, 201, v_credit.text)
+        self.assertEqual(v_credit.json()['invoice_date'], LOCKED_DAY)
+        self.assertGreater(v_credit.json()['date'], LOCK)
+        v_credit_posted = self.api('POST', f'{INVOICES}/{v_credit.json()["id"]}/post', json={})
+        self.assertEqual(v_credit_posted.status_code, 200, v_credit_posted.text)
+        self.assertGreater(v_credit_posted.json()['date'], LOCK)
+
+        v_debit = self.api('POST', f'{INVOICES}/{posted_bill["id"]}/debit-note', json={'date': LOCKED_DAY, 'copy_lines': True})
+        self.assertEqual(v_debit.status_code, 201, v_debit.text)
+        self.assertEqual(v_debit.json()['invoice_date'], LOCKED_DAY)
+        self.assertGreater(v_debit.json()['date'], LOCK)
+        v_debit_posted = self.api('POST', f'{INVOICES}/{v_debit.json()["id"]}/post', json={})
+        self.assertEqual(v_debit_posted.status_code, 200, v_debit_posted.text)
+        self.assertGreater(v_debit_posted.json()['date'], LOCK)
+
+        # Customer notes remain refused even in first_open_period mode.
+        self.assertRefused(
+            self.api('POST', f'{INVOICES}/{posted_sale["id"]}/credit-note', json={'date': LOCKED_DAY}),
+            422, 'period_locked', 'date',
+        )
+        self.assertRefused(
+            self.api('POST', f'{INVOICES}/{posted_sale["id"]}/debit-note', json={'date': LOCKED_DAY, 'copy_lines': True}),
+            422, 'period_locked', 'date',
+        )
+
+        # refuse mode: vendor credit & debit notes are refused with 422 period_locked on date.
+        self.set_mode('refuse')
+        self.assertRefused(
+            self.api('POST', f'{INVOICES}/{posted_bill["id"]}/credit-note', json={'date': LOCKED_DAY}),
+            422, 'period_locked', 'date',
+        )
+        self.assertRefused(
+            self.api('POST', f'{INVOICES}/{posted_bill["id"]}/debit-note', json={'date': LOCKED_DAY, 'copy_lines': True}),
+            422, 'period_locked', 'date',
+        )
+
     # --- sale documents, manual entries and payments are ALWAYS refused ---------------------------------
 
     def test_sale_documents_manual_entries_and_payments_are_always_refused_in_both_modes(self):
@@ -164,6 +202,16 @@ class TestFinanceLockedBillDate(LiwanFinanceOcaCase):
         expense = accounts.filtered(lambda account: account.account_type == 'expense')[:1]
         self.vendor.with_company(branch).write({'property_account_payable_id': payable.id})
         branch_journal = self._journal(branch, 'purchase')
+        self.manager.company_ids = [Command.set((self.company | branch).ids)]
+        role = self.env['liwan.access.role'].with_company(branch)._liwan_access_create({
+            'key': 'branch_bills_iso', 'name_ar': 'مدير فواتير الفرع',
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([
+                ('key', 'in', ('finance.invoices.read', 'finance.invoices.manage', 'finance.invoices.post')),
+            ]).ids)],
+        })
+        self.env['liwan.access.assignment']._liwan_access_create({
+            'user_id': self.manager.id, 'role_id': role.id, 'company_id': branch.id,
+        })
         self.force_lock(LOCK, company=self.company)
 
         def make_bill(company, journal):
@@ -182,23 +230,28 @@ class TestFinanceLockedBillDate(LiwanFinanceOcaCase):
 
         parent_journal = self._journal(self.company, 'purchase')
 
-        # Parent first_open_period, branch refuse.
+        # Parent first_open_period, branch refuse: acting from PARENT session (env.company != record.company_id).
         self.set_mode('first_open_period', self.company)
         self.set_mode('refuse', branch)
-        parent_bill = make_bill(self.company, parent_journal)
-        parent_bill.action_post()
-        self.assertEqual((parent_bill.state, parent_bill.invoice_date.isoformat()), ('posted', LOCKED_DAY))
-        self.assertGreater(parent_bill.date.isoformat(), LOCK)
         branch_bill = make_bill(branch, branch_journal)
+        bound_branch_bill = branch_bill.with_company(self.company)
+        self.assertNotEqual(bound_branch_bill.env.company, bound_branch_bill.company_id)
         with self.assertRaises(PostingRefused):
-            branch_bill.action_post()
+            bound_branch_bill.action_post()
+        self.assertRefused(
+            self.api('POST', f'{INVOICES}/{branch_bill.id}/post', json={}),
+            422, 'period_locked', 'invoice_date',
+        )
 
-        # Inverse: parent refuse, branch first_open_period.
+        # Inverse: parent refuse, branch first_open_period; still acting from PARENT session.
         self.set_mode('refuse', self.company)
         self.set_mode('first_open_period', branch)
         parent_refused = make_bill(self.company, parent_journal)
         with self.assertRaises(PostingRefused):
             parent_refused.action_post()
-        branch_bill.action_post()
+        self.assertNotEqual(bound_branch_bill.env.company, bound_branch_bill.company_id)
+        posted = self.api('POST', f'{INVOICES}/{branch_bill.id}/post', json={})
+        self.assertEqual(posted.status_code, 200, posted.text)
+        branch_bill.invalidate_recordset()
         self.assertEqual((branch_bill.state, branch_bill.invoice_date.isoformat()), ('posted', LOCKED_DAY))
         self.assertGreater(branch_bill.date.isoformat(), LOCK)

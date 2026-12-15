@@ -2,7 +2,7 @@
 from odoo import Command, http
 from odoo.http import request
 
-from .finance_invoices import _find_invoice, _lock_context
+from .finance_invoices import _find_invoice, _lock_context, moves_late_bill
 from .idempotency import (
     created_response,
     delivery_id,
@@ -16,7 +16,11 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
-from odoo.addons.liwan_finance.models.posting_gate import attempt, require_open_period
+from odoo.addons.liwan_finance.models.posting_gate import (
+    accounting_date,
+    attempt,
+    require_open_period,
+)
 from odoo.addons.liwan_finance.serializers.credit_note import parse_credit_note
 from odoo.addons.liwan_finance.serializers.invoice import dump_invoice_detail
 from odoo.addons.liwan_finance.serializers.zatca import is_other_environment_invoice
@@ -87,12 +91,15 @@ class FinanceCreditNoteController(http.Controller):
             # The wizard schedules a future-dated reversal to post itself; posting needs its own capability.
             if credit_note.auto_post != 'no':
                 credit_note.auto_post = 'no'
+            if moves_late:
+                credit_note.date = accounting_date(credit_note)
             return credit_note
 
         lock = {**_lock_context(invoice), 'day': parsed.get('date') or invoice.date}
-        if 'date' in parsed:
+        moves_late = moves_late_bill(invoice.move_type, invoice.company_id)
+        if 'date' in parsed and not moves_late:
             require_open_period(**lock, field='date')
-        credit_note = attempt(create, **lock)
+        credit_note = attempt(create, **({} if moves_late else lock))
         # The wizard sets the type, origin, date and ref, and reverses the lines.
         request.env['liwan.finance.audit.event']._liwan_log(
             'invoice_credit_note_created', credit_note,

@@ -29,11 +29,6 @@ class TestPostingGate(LiwanFinanceOcaCase):
     def lock(self):
         self.company.fiscalyear_lock_date = LOCK
 
-    def force_lock(self, day, field='fiscalyear_lock_date'):
-        """Lock ``day`` without the check that refuses a lock above unreconciled statement lines."""
-        self.env.cr.execute(f'UPDATE res_company SET {field} = %s WHERE id = %s', (day, self.company.id))
-        self.env['res.company'].invalidate_model()
-
     def draft_entry(self, day=LOCKED_DAY, **values):
         return self.env['account.move'].with_company(self.company).create({
             'move_type': 'entry', 'date': day, 'journal_id': self._journal(self.company, 'general').id,
