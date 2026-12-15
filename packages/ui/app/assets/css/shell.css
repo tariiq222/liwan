@@ -127,7 +127,7 @@ button.liwan-core-app:disabled { cursor: default; opacity: .6; }
 .liwan-foot-toggle[aria-expanded="true"] .iconify { rotate: 180deg; }
 .liwan-sidebar[data-surface="drawer"] .liwan-side-core { margin-block-end: 10px; }
 .liwan-sidebar[data-surface="drawer"] .liwan-core-app { --core-size: 44px; }
-.liwan-side-group { display: grid; gap: 2px; }
+.liwan-side-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .liwan-side-heading { display: flex; align-items: center; justify-content: space-between; padding: 18px 10px 6px; color: var(--ui-text-muted); font-size: var(--text-xs); font-weight: 600; letter-spacing: .02em; }
 .liwan-side-heading h3 { margin: 0; font: inherit; }
 .liwan-side-action { display: inline-grid; place-items: center; width: 28px; height: 28px; margin-block: -6px; border-radius: var(--radius-control); color: var(--ui-text-muted); transition: color var(--liwan-motion-feedback), background-color var(--liwan-motion-feedback); }
@@ -181,7 +181,9 @@ button.liwan-side-row { border: 0; background: transparent; cursor: pointer; }
   .liwan-side-row[data-active="true"] { outline: 2px solid Highlight; }
 }
 /* A nested branch is indented under its parent with a hairline guide on the parent icon centre. */
-.liwan-side-branch { position: relative; display: grid; gap: 2px; margin-inline-start: 22px; padding-inline-start: 6px; border-inline-start: 1px solid var(--liwan-rail-border); }
+.liwan-side-branch { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin-inline-start: 22px; padding-inline-start: 6px; border-inline-start: 1px solid var(--liwan-rail-border); }
+/* A leaf-only branch without counts has no end column to align: keep that space for its labels. */
+.liwan-side-branch:not(:has([data-slot="chevron"], [data-slot="count"])) { --liwan-side-end-reserve: 0px; }
 .liwan-side-branch .liwan-side-row { height: calc(36px * var(--liwan-ui-scale)); }
 .liwan-side-branch-menu { display: grid; gap: 2px; }
 .liwan-side-branch-title { margin: 0; padding: 6px 10px 4px; color: var(--ui-text-muted); font-size: var(--text-xs); font-weight: 600; }
