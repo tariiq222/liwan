@@ -15,6 +15,7 @@ import {
 import { financeSetupScopeToken, type FinanceSetupScope } from './financeFiscalSetup'
 import { hasFeature } from '../../modules/registry'
 import { useFinanceSetupScope } from './useFinanceSetup'
+import { EXPECTED_COMPANY_HEADER } from '../useApi'
 
 export const financeSettingsKey = ['finance', 'settings'] as const
 export const financePresetsKey = ['finance', 'settings-presets'] as const
@@ -97,9 +98,13 @@ type SessionIdentity = { id: number; company: { id: number }; capabilities: read
  * to a switched-off section is judged on the server render too. Every finance reader may read them (`/finance/sections`,
  * not the settings). The server enforces every switch itself: a read that fails leaves the sections open and is not
  * tried again until the user or the company changes.
+ *
+ * The route guard runs outside a component, where `useApi` (it needs the i18n instance of a component) cannot be
+ * called, so this is a plain request that carries the visitor's session (`useRequestFetch`) and the company the
+ * identity names.
  */
 export function useLoadFinanceSections() {
-  const { $api } = useApi()
+  const requestFetch = useRequestFetch()
   const publish = usePublishFinanceSections()
   const loadedFor = useState<string | null>('finance-sections-owner', () => null)
   return async (me: SessionIdentity) => {
@@ -107,7 +112,8 @@ export function useLoadFinanceSections() {
     const owner = `${me.id}:${me.company.id}`
     if (loadedFor.value === owner) return
     try {
-      publish(await $api('/api/v1/finance/sections', { schema: FinanceSectionsSchema }))
+      const sections = await requestFetch('/api/v1/finance/sections', { headers: { [EXPECTED_COMPANY_HEADER]: String(me.company.id) } })
+      publish(FinanceSectionsSchema.parse(sections))
     } catch (error) {
       console.warn('[liwan] finance sections unavailable; sections stay open', error)
     } finally {

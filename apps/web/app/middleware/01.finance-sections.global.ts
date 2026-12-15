@@ -5,6 +5,7 @@ import { useLoadFinanceSections } from '@/composables/finance/useFinanceSettings
 export default defineNuxtRouteMiddleware(async (to) => {
   if (to.meta?.access) return
   const { me, ready } = useMe()
+  const load = useLoadFinanceSections()
   await ready
-  if (me.value) await useLoadFinanceSections()(me.value)
+  if (me.value) await load(me.value)
 })

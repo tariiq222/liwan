@@ -44,10 +44,12 @@ describe('useLoadFinanceSections', () => {
     id: 9, company: { id: company }, capabilities, entitlements: { 'finance.enabled': true as boolean },
   })
 
+  // The route guard has no component, so `useApi` (which needs the i18n instance of one) is deliberately not provided:
+  // calling it here throws, as it did on the server render.
   function setup(api: ReturnType<typeof vi.fn>) {
     const sections = ref<Record<string, boolean>>({})
     const states = new Map<string, ReturnType<typeof ref>>()
-    vi.stubGlobal('useApi', () => ({ $api: api }))
+    vi.stubGlobal('useRequestFetch', () => api)
     vi.stubGlobal('useTenantSections', () => sections)
     vi.stubGlobal('useState', (key: string, init: () => unknown) => {
       if (!states.has(key)) states.set(key, ref(init()))
@@ -67,6 +69,7 @@ describe('useLoadFinanceSections', () => {
     await load(identity(['finance.invoices.read']))
     expect(api).toHaveBeenCalledTimes(1)
     expect(api.mock.calls[0]![0]).toBe('/api/v1/finance/sections')
+    expect(api.mock.calls[0]![1]).toEqual({ headers: { 'X-Liwan-Expected-Company-Id': '3' } })
     expect(sections.value['finance.budgets']).toBe(false)
     expect(sections.value['finance.assets']).toBe(true)
   })
