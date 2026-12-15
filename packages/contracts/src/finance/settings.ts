@@ -20,8 +20,6 @@ const modules = z.object({
   approvals: z.boolean(),
 }).strict()
 
-export const FinanceModulesSchema = modules
-
 /** `GET /finance/sections`: the on/off map alone, for every finance reader (the settings need `finance.setup.read`). */
 export const FinanceSectionsSchema = z.object({ modules }).strict()
 
@@ -31,7 +29,7 @@ export const FinanceSectionsSchema = z.object({ modules }).strict()
  */
 export const FinanceStatementLockedLinesSchema = z.enum(['refuse_file', 'import_open_lines'])
 
-/** `can_manage`: the caller holds `finance.setup.manage` in the working company and in the root company. */
+/** `can_manage`: the caller holds `finance.setup.manage` in the working company and in its parent company (the working company itself for a root). */
 export const FinanceSettingsSchema = z.object({
   modules,
   statement_locked_lines: FinanceStatementLockedLinesSchema,
@@ -71,7 +69,7 @@ export const FinanceSettingsPresetListSchema = z.object({
 }).strict()
 
 export type FinanceModuleKey = z.infer<typeof FinanceModuleKeySchema>
-export type FinanceModules = z.infer<typeof FinanceModulesSchema>
+export type FinanceModules = z.infer<typeof modules>
 export type FinanceSections = z.infer<typeof FinanceSectionsSchema>
 export type FinanceStatementLockedLines = z.infer<typeof FinanceStatementLockedLinesSchema>
 export type FinanceSettings = z.infer<typeof FinanceSettingsSchema>

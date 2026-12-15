@@ -17,6 +17,15 @@ def company_analytic_domain():
     return [('company_id', 'in', request.env.companies.ids)]
 
 
+def optional_analytic_account(account_id, field):
+    """The analytic account ``account_id`` names among the current company's (none for ``None``), else 422 ``invalid`` on
+    ``field``; 403 ``module_disabled`` while the analytic section of Finance is switched off, even for ``None``."""
+    request.env['liwan.finance.settings']._liwan_require_module('analytic')
+    if account_id is None:
+        return request.env['account.analytic.account']
+    return company_records('account.analytic.account', [account_id], field, company_analytic_domain())
+
+
 def _is_stored(distribution, stored):
     """Whether ``distribution`` is exactly one of the ``stored`` distributions of the document's existing lines."""
     wanted = {str(account_id): float(percent) for account_id, percent in distribution.items()}

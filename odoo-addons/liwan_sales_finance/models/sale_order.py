@@ -34,13 +34,15 @@ class SaleOrder(models.Model):
     def _liwan_can_invoice(self, user):
         """Whether ``user`` may make an invoice of this order now: both applications can be written, they hold
         ``sales.orders.confirm`` and ``finance.invoices.manage`` in the order's company, the ``invoice_actor`` setting
-        lets them act on this order, and it is a confirmed staff document (an online order is invoiced by the payments
-        service when it is paid)."""
+        lets them act on this order, it is a confirmed staff document (an online order is invoiced by the payments
+        service when it is paid), and an order in a foreign currency finds multi-currency switched on."""
         self.ensure_one()
         entitlement = self.env['liwan.entitlement.service']
         access = self.env['liwan.access.service']
+        foreign = self.currency_id != self.company_id.currency_id
         return bool(
             self.liwan_staff_document and self.state == CONFIRMED and self._liwan_invoices_for(user)
+            and (not foreign or self.env['liwan.finance.settings']._liwan_module_enabled('multi_currency', self.company_id))
             and entitlement._liwan_feature_write(SALES_FEATURE) and entitlement._liwan_feature_write(FINANCE_FEATURE)
             and access._liwan_has_capability(user, ORDERS_CONFIRM, company=self.company_id)
             and access._liwan_has_capability(user, INVOICES_MANAGE, company=self.company_id),

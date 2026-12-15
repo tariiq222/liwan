@@ -431,6 +431,41 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         self.assertEqual(deleted.status_code, 204, deleted.text)
         self.assertFalse(self.write_ok({'multi_currency': False})['modules']['multi_currency'])
 
+    def test_multi_currency_cannot_be_switched_off_while_an_active_journal_is_in_a_foreign_currency(self):
+        journal = self.env['account.journal'].create({
+            'name': 'Dollar memo', 'code': 'USDM', 'type': 'general', 'company_id': self.company.id,
+            'currency_id': self.env.ref('base.USD').id,
+        })
+        self.assertRefused(self.write({'multi_currency': False}), 422, 'foreign_currency_journals', 'modules.multi_currency')
+        self.assertTrue(self.read()['modules']['multi_currency'])
+        self.assertFalse(self.events())
+        journal.active = False
+        self.assertFalse(self.write_ok({'multi_currency': False})['modules']['multi_currency'])
+        self.assertTrue(journal.exists())
+
+    def test_multi_currency_cannot_be_switched_off_while_an_active_account_is_in_a_foreign_currency(self):
+        account = self.env['account.account'].create({
+            'code': '199901', 'name': 'Dollar cash', 'account_type': 'asset_current',
+            'company_ids': [Command.link(self.company.id)], 'currency_id': self.env.ref('base.USD').id,
+        })
+        self.assertRefused(self.write({'multi_currency': False}), 422, 'foreign_currency_accounts', 'modules.multi_currency')
+        self.assertTrue(self.read()['modules']['multi_currency'])
+        self.assertFalse(self.events())
+        account.active = False
+        self.assertFalse(self.write_ok({'multi_currency': False})['modules']['multi_currency'])
+        self.assertTrue(account.exists())
+
+    def test_a_journal_or_account_in_the_company_currency_does_not_hold_multi_currency_on(self):
+        currency = self.company.currency_id
+        self.env['account.journal'].create({
+            'name': 'Riyal bank', 'code': 'SARB', 'type': 'bank', 'company_id': self.company.id, 'currency_id': currency.id,
+        })
+        self.env['account.account'].create({
+            'code': '199902', 'name': 'Riyal cash', 'account_type': 'asset_current',
+            'company_ids': [Command.link(self.company.id)], 'currency_id': currency.id,
+        })
+        self.assertFalse(self.write_ok({'multi_currency': False})['modules']['multi_currency'])
+
     def test_a_draft_in_the_company_currency_does_not_hold_multi_currency_on(self):
         draft = self.api('POST', INVOICES, json=self.invoice_body())
         self.assertEqual(draft.status_code, 201, draft.text)
@@ -473,6 +508,31 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         self.assertEqual(copied.revision, 1)
         self.write_ok({'cheques': False})
         self.assertTrue(self.row(branch).module_cheques)
+
+    def test_every_company_gets_its_record_when_it_is_created(self):
+        root = self.env['res.company'].create({'name': 'Finance Settings Root'})
+        self.assertEqual(self.row(root).revision, 1)
+        self.assertEqual({key: self.row(root)[f'module_{key}'] for key in MODULE_KEYS}, MODULE_DEFAULTS)
+        self.write_ok({'cheques': True})
+        branch = self.branch_of(self.company)
+        self.assertTrue(self.row(branch).module_cheques)
+
+    def test_a_branch_reads_the_same_whoever_asks_once_it_is_provisioned(self):
+        self.write_ok({'cheques': True, 'budgets': False})
+        branch = self.branch_of(self.company)
+        settings = self.env['liwan.finance.settings']
+        branch_only = new_test_user(
+            self.env, login='finance_settings_branch_only', groups='liwan_core.group_employee',
+            company_id=branch.id, company_ids=[Command.set(branch.ids)],
+        )
+        both = new_test_user(
+            self.env, login='finance_settings_both', groups='liwan_core.group_employee',
+            company_id=branch.id, company_ids=[Command.set((branch | self.company).ids)],
+        )
+        expected = {**MODULE_DEFAULTS, 'cheques': True, 'budgets': False}
+        for user in (branch_only, both, self.env.user):
+            with self.subTest(user=user.login):
+                self.assertEqual(settings.with_user(user)._liwan_modules(branch), expected)
 
     def test_a_branch_created_through_the_administrator_flow_copies_its_parent(self):
         profile = self.env.ref('liwan_platform.tenant_profile')

@@ -174,6 +174,32 @@ class TestActualCost(PmoFinanceCase):
         })
         self.assertEqual(created.status_code, 201, created.text)
 
+    def test_manual_returns_while_the_analytic_section_is_switched_off(self):
+        self.switch_analytic(False)
+        self.login_as(self.owner)
+        summary = self.get_ok(self.summary_url())
+        self.assertEqual(
+            {key: summary[key] for key in EXTERNAL_KEYS},
+            {'actual_source': 'manual', 'actual_account': None,
+             'can_read_actual_lines': False, 'can_choose_actual_account': False},
+        )
+        self.assertEqual(summary['actual'], 0)
+        self.assertEqual(self.api('GET', self.lines_url()).status_code, 404)
+        rows = self.get_ok('/api/v1/reports/projects/analytics')['projects']
+        self.assertEqual({row['finance']['actual_source'] for row in rows if row['finance']}, {'manual'})
+        created = self.api('POST', f'/api/v1/projects/{self.project.id}/finance', {
+            'kind': 'expense', 'title': 'Taxi', 'amount': 10, 'expense_date': '2026-10-20',
+        })
+        self.assertEqual(created.status_code, 201, created.text)
+
+    def test_the_cost_centers_come_back_with_the_analytic_section(self):
+        self.switch_analytic(False)
+        self.switch_analytic(True)
+        self.login_as(self.owner)
+        summary = self.get_ok(self.summary_url())
+        self.assertEqual((summary['actual_source'], summary['actual'], summary['actual_account']['id']), ('external', 2050, self.alpha.id))
+        self.assertEqual(self.get_ok(self.lines_url())['total'], 4)
+
     def test_disabled_project_finance_tool_refuses_external_cost_access(self):
         self.assertTrue(self.env['liwan.entitlement.service']._liwan_feature_read('finance.enabled'))
         self._set_project_finance_tool_policy(self.company, 'disabled')

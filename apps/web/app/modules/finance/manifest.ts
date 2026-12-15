@@ -67,8 +67,10 @@ const SUB_LISTS: Partial<Record<FinanceSection, AppContextLink[]>> = {
   ],
 }
 
-// The optional sections a tenant switches in the finance settings (`finance_modules`). Budgets, assets and analytic accounting
-// have screens; the other switches (multi-currency, recurring, cheques, approvals) have none yet. Each key matches a module of the contract.
+// The optional sections a tenant switches in the finance settings. `01.finance-sections.global.ts` loads the switches from
+// `GET /finance/sections` into the tenant sections map (`finance.<module>`), and the access checks read them from there.
+// Budgets, assets and analytic accounting have screens; the other switches (multi-currency, recurring, cheques, approvals)
+// have none yet. Each key matches a module of the contract.
 const SETTINGS_TO = '/settings/apps/finance#modules'
 const MANAGE_SETTINGS = 'finance.setup.manage'
 const FINANCE_SECTIONS: AppSection[] = [

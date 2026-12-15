@@ -53,7 +53,9 @@ class LiwanHrPayrollPosting(models.AbstractModel):
         return [(role, amount) for role, amount in amounts if amount]
 
     def _liwan_department_analytic(self, department, employee, centers, default, warnings):
-        """The cost center of ``department``, else the default with a warning naming ``employee``."""
+        """The cost center of ``department``, else the default with a warning naming ``employee``; none while analytic is off."""
+        if not self.env['liwan.finance.settings']._liwan_module_enabled('analytic'):
+            return self.env['account.analytic.account']
         mapped = centers.get(department.id)
         if mapped:
             return mapped
@@ -66,7 +68,9 @@ class LiwanHrPayrollPosting(models.AbstractModel):
         return default
 
     def _liwan_department_centers(self, departments):
-        """``{department id: analytic account}`` of ``departments``."""
+        """``{department id: analytic account}`` of ``departments``, empty while the analytic section of Finance is switched off."""
+        if not self.env['liwan.finance.settings']._liwan_module_enabled('analytic'):
+            return {}
         centers = self.env['liwan.hr.payroll.cost.center'].search([('department_id', 'in', departments.ids)])
         return {center.department_id.id: center.analytic_account_id for center in centers if center.analytic_account_id}
 

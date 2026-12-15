@@ -68,6 +68,52 @@ class TestInvoicePrices(SalesFinanceCase):
         # The draft is now 200 SAR, which is 50 USD at this rate; the order is in USD.
         self.assertEqual((after['invoices'][0]['currency'], after['amount_drafted'], after['amount_to_invoice']), ('SAR', 50.0, 150.0))
 
+    def foreign_order(self):
+        usd = self.env.ref('base.USD')
+        usd.active = True
+        self.env['res.currency.rate'].create({'currency_id': usd.id, 'name': '2026-01-01', 'rate': 0.25, 'company_id': self.fin.id})
+        pricelist = self.env['product.pricelist'].create({'name': 'USD list', 'currency_id': usd.id})
+        return self.confirmed(lines=[self.line(self.item, 2)], pricelist_id=pricelist.id)
+
+    def test_a_foreign_currency_order_is_refused_an_invoice_and_a_down_payment_while_multi_currency_is_off(self):
+        order = self.foreign_order()
+        self.env['liwan.finance.settings']._liwan_ensure(self.fin).module_multi_currency = False
+        for body in (None, {'method': 'percent', 'percent': 50}, {'method': 'amount', 'amount': 20}):
+            with self.subTest(body=body):
+                refused = self.invoice_order(self.biller, order, body, expect=403)
+                self.assertEqual(refused['code'], 'module_disabled')
+        self.assertFalse(order.invoice_ids)
+
+    def test_the_invoicing_hints_follow_the_multi_currency_switch_for_a_foreign_currency_order(self):
+        foreign = self.foreign_order()
+        local = self.confirmed()
+        settings = self.env['liwan.finance.settings']._liwan_ensure(self.fin)
+        for order in (foreign, local):
+            block = self.shape(self.biller, order)['invoicing']
+            self.assertEqual((block['can_invoice'], block['can_down_payment']), (True, True))
+        settings.module_multi_currency = False
+        block = self.shape(self.biller, foreign)['invoicing']
+        self.assertEqual((block['can_invoice'], block['can_down_payment']), (False, False))
+        block = self.shape(self.biller, local)['invoicing']
+        self.assertEqual((block['can_invoice'], block['can_down_payment']), (True, True))
+        settings.module_multi_currency = True
+        block = self.shape(self.biller, foreign)['invoicing']
+        self.assertEqual((block['can_invoice'], block['can_down_payment']), (True, True))
+
+    def test_a_company_currency_order_is_invoiced_while_multi_currency_is_off(self):
+        self.env['liwan.finance.settings']._liwan_ensure(self.fin).module_multi_currency = False
+        order = self.confirmed()
+        self.assertEqual(order.currency_id, self.fin.currency_id)
+        self.assertEqual(self.invoice_of(order).currency_id, self.fin.currency_id)
+
+    def test_a_foreign_currency_order_is_invoiced_again_once_multi_currency_is_back_on(self):
+        order = self.foreign_order()
+        settings = self.env['liwan.finance.settings']._liwan_ensure(self.fin)
+        settings.module_multi_currency = False
+        self.invoice_order(self.biller, order, expect=403)
+        settings.module_multi_currency = True
+        self.assertEqual(self.invoice_of(order).currency_id, order.currency_id)
+
     def test_the_customer_of_the_invoice_is_the_invoice_address_of_the_order(self):
         order = self.confirmed()
         address = self.env['res.partner'].create({'name': 'Head office', 'parent_id': order.partner_id.id, 'type': 'invoice'})

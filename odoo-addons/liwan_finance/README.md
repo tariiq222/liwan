@@ -611,16 +611,17 @@ Odoo's translated names, in the language of the request user; nothing is hardcod
 ## Finance settings: the optional sections (`liwan.finance.settings`)
 
 One record per company (`_liwan_scope = 'company'`) holds the tenant's switches for the optional sections of Finance. A new
-branch starts with a copy of its parent's values (a `res.company` creation by the superuser provisions the record, so the
-administrator flow `_liwan_create_branch` and the operator's branch fulfilment both reach it); a company without a record
-reads its parent's values (the defaults for a root) and gets its record, copied from its parent, on its first write.
+branch starts with a copy of its parent's values (every `res.company` creation provisions the record, so the
+administrator flow `_liwan_create_branch` and the operator's branch fulfilment both reach it); a company whose record was
+removed or predates the application reads its parent's values (the defaults for a root) and gets its record, copied from
+its parent, on its first write.
 
 | Switch (`modules.<key>`) | Default | Switch-off rule |
 | --- | --- | --- |
 | `assets` | on | refused (422 `assets_running`) while an asset is running (`open`), and (422 `assets_in_draft_bills`) while a draft vendor bill carries an asset profile on a line; the data stays |
 | `budgets` | on | allowed; the data stays and `models/budget_guard.py` keeps guarding it |
 | `analytic` | on | allowed; the data stays, and a draft keeps saving the distribution its lines already hold |
-| `multi_currency` | on | refused (422 `foreign_currency_items_open`) while a posted, unreconciled item of a reconcilable account is in a foreign currency, and (422 `foreign_currency_drafts`) while a draft document is in a foreign currency |
+| `multi_currency` | on | refused (422 `foreign_currency_items_open`) while a posted, unreconciled item of a reconcilable account is in a foreign currency, (422 `foreign_currency_drafts`) while a draft document is in a foreign currency, (422 `foreign_currency_journals`) while an active journal carries a foreign currency, and (422 `foreign_currency_accounts`) while an active account does; a foreign-currency sales order cannot be invoiced while it is off (403 `module_disabled`, and its invoicing hints say false) |
 | `recurring`, `cheques`, `approvals` | off | stored, editable and returned; their features do not exist yet, so no route is gated by them |
 
 - `statement_locked_lines` (company scope, default `refuse_file`; a branch copies its parent's value) is what a bank

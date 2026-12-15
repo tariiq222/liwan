@@ -10,7 +10,7 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_feature,
 )
 from odoo.addons.liwan_finance.controllers.analytic_support import (
-    company_analytic_domain,
+    optional_analytic_account,
 )
 from odoo.addons.liwan_finance.controllers.write_support import company_records
 from odoo.addons.liwan_finance.serializers.parsing import (
@@ -46,9 +46,8 @@ def _settings_values(parsed, company):
             [('company_id', '=', company.id), ('type', '=', 'general')],
         ).id
     if 'default_analytic_account_id' in parsed:
-        values['default_analytic_account_id'] = _optional_record(
-            'account.analytic.account', parsed['default_analytic_account_id'], 'default_analytic_account_id',
-            company_analytic_domain(),
+        values['default_analytic_account_id'] = optional_analytic_account(
+            parsed['default_analytic_account_id'], 'default_analytic_account_id',
         ).id
     for key, account_id in parsed.get('accounts', {}).items():
         field = f'accounts.{key}'
@@ -91,8 +90,7 @@ class HrPayrollFinanceSettingsController(http.Controller):
     @requires_capability('hr.payroll.read', 'finance.analytic.read', match='any')
     def list_cost_centers(self, **_):
         departments = request.env['hr.department'].search([('company_id', '=', current_company().id)])
-        centers = request.env['liwan.hr.payroll.cost.center'].search([('department_id', 'in', departments.ids)])
-        accounts = {center.department_id.id: center.analytic_account_id for center in centers}
+        accounts = request.env['liwan.hr.payroll.posting']._liwan_department_centers(departments)
         items = [dump_cost_center(department, accounts.get(department.id)) for department in departments]
         return {'items': items, 'total': len(items)}
 
@@ -111,10 +109,7 @@ class HrPayrollFinanceSettingsController(http.Controller):
         department = request.env['hr.department'].search([('id', '=', department_id), ('company_id', '=', company.id)])
         if not department:
             raise MissingError(request.env._('hr.department %(id)s does not exist', id=department_id))
-        analytic = _optional_record(
-            'account.analytic.account', parse_optional_id(payload['analytic_account_id'], 'analytic_account_id'),
-            'analytic_account_id', company_analytic_domain(),
-        )
+        analytic = optional_analytic_account(parse_optional_id(payload['analytic_account_id'], 'analytic_account_id'), 'analytic_account_id')
         center = request.env['liwan.hr.payroll.cost.center'].search([('department_id', '=', department.id)])
         if center:
             center.analytic_account_id = analytic

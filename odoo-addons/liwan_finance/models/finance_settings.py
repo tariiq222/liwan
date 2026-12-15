@@ -69,9 +69,10 @@ class LiwanFinanceSettings(models.Model):
     def _liwan_source_row(self, company):
         """The record that answers for ``company``: its own, else the closest ancestor's.
 
-        A branch created outside the superuser has no record until its first write, and until then it reads what that
-        record would start with. A company the caller is not a member of is not read from its own session: it answers
-        nothing, so the caller reads the defaults."""
+        ``res.company.create`` provisions every company (``_liwan_provision``), so the fallback answers only for a company
+        whose record was removed or predates the application, and then it reads what that record would start with. A
+        company the caller is not a member of is not read from its own session: it answers nothing, so the caller reads
+        the defaults."""
         if not (self.env.su or company in self.env.user.company_ids):
             return self.browse()
         row = self.with_company(company)._liwan_row(company)
@@ -83,9 +84,9 @@ class LiwanFinanceSettings(models.Model):
     def _liwan_ensure(self, company):
         """The settings record of ``company``, created when missing with a copy of its parent's values (the defaults for a root).
 
-        A missing record is the state of a company created before this application, or of a branch created in a path that
-        did not provision it; the creation is the caller's own, so only a manager (or the superuser provisioning a company)
-        reaches it. The parent is read from its own session; a caller who is not a member of it copies nothing.
+        A missing record is the state of a company created before this application or whose record was removed; the creation
+        is the caller's own, so only a manager (or the provisioning of a new company) reaches it. The parent is read from its
+        own session; a caller who is not a member of it copies nothing.
         """
         row = self._liwan_row(company)
         if row:
@@ -96,6 +97,16 @@ class LiwanFinanceSettings(models.Model):
         }
         values['statement_locked_lines'] = source.statement_locked_lines if source else STATEMENT_LOCKED_LINES_DEFAULT
         return self.create({'company_id': company.id, **values})
+
+    @api.model
+    def _liwan_provision(self, companies):
+        """Give every new company its record, a branch with a copy of its parent's values (the parent's own record is
+        provisioned first when it is missing). ``res.company.create`` calls it for every company, whoever creates it,
+        so a branch never reads through an ancestor's record while it is new."""
+        for company in companies:
+            if company.parent_id:
+                self._liwan_ensure(company.parent_id)
+            self._liwan_ensure(company)
 
     @api.model
     def _liwan_current(self):
@@ -173,7 +184,8 @@ class LiwanFinanceSettings(models.Model):
 
         Switching off keeps the data, so most sections never refuse. A running asset keeps depreciating and a foreign
         currency item keeps its currency, and a draft that already carries an asset profile or a foreign currency could
-        not be saved or posted by the routes once the section is closed, so those four cases do."""
+        not be saved or posted by the routes once the section is closed. An active journal or account in a foreign
+        currency would stay open to new entries, so those cases refuse too."""
         self.ensure_one()
         company = self.company_id
         refusals = {}
@@ -200,7 +212,23 @@ class LiwanFinanceSettings(models.Model):
             refusals['multi_currency'] = (
                 'foreign_currency_drafts', 'draft documents in a foreign currency must be posted or removed before switching it off',
             )
+        elif self.env['account.journal'].search_count(self._liwan_foreign_currency_domain(company, 'company_id'), limit=1):
+            refusals['multi_currency'] = (
+                'foreign_currency_journals', 'active journals in a foreign currency must be archived or changed before switching it off',
+            )
+        elif self.env['account.account'].search_count(self._liwan_foreign_currency_domain(company, 'company_ids'), limit=1):
+            refusals['multi_currency'] = (
+                'foreign_currency_accounts', 'active accounts in a foreign currency must be archived or changed before switching it off',
+            )
         return refusals
+
+    @api.model
+    def _liwan_foreign_currency_domain(self, company, company_field):
+        """The active records of ``company`` (through ``company_field``) that carry a currency other than the company's."""
+        return [
+            (company_field, 'in', [company.id]),
+            ('active', '=', True), ('currency_id', '!=', False), ('currency_id', '!=', company.currency_id.id),
+        ]
 
     def _liwan_apply(self, revision, modules=None, statement_locked_lines=None):
         """Write the switches ``modules`` (``{key: bool}``) and/or the ``statement_locked_lines`` choice read at
@@ -239,20 +267,3 @@ class LiwanFinanceSettings(models.Model):
             AUDIT_ACTION, self, fields_written=tuple(fields_written), outcome='; '.join(outcome),
         )
         return self
-
-
-class ResCompany(models.Model):
-    _inherit = 'res.company'
-
-    @api.model_create_multi
-    def create(self, vals_list):
-        """Provision the settings of a company created by the superuser (tenant provisioning and branch creation), so a
-        new branch starts with a copy of its parent's; any other creation reaches its record when it is first written."""
-        companies = super().create(vals_list)
-        if self.env.su:
-            settings = self.env['liwan.finance.settings']
-            for company in companies:
-                if company.parent_id:
-                    settings._liwan_ensure(company.parent_id)
-                settings._liwan_ensure(company)
-        return companies

@@ -138,6 +138,10 @@ class PmoFinanceCase(AnalyticCase):
             'retained_read_features': [*kept, FINANCE_FEATURE] if retained else kept,
         })
 
+    def switch_analytic(self, enabled):
+        """Switch the analytic section of Finance for the working company (its entitlement stays as it is)."""
+        self.env['liwan.finance.settings']._liwan_ensure(self.company).module_analytic = enabled
+
     def cost_centers_of(self, lines):
         """The accounts the items of a plain ``search`` belong to (the plan columns are the stored truth)."""
         return lines[self.alpha.plan_id._column_name()] | lines[self.riyadh.plan_id._column_name()]

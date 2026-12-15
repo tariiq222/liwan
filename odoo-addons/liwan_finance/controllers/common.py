@@ -25,7 +25,6 @@ def requires_finance_module(key):
         def wrapper(*args, **kwargs):
             request.env['liwan.finance.settings']._liwan_require_module(key)
             return func(*args, **kwargs)
-        wrapper._liwan_finance_module = key
         return wrapper
     return decorator
 

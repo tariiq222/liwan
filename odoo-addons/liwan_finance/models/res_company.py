@@ -37,6 +37,7 @@ class ResCompany(models.Model):
                 vals['tax_calculation_rounding_method'] = GLOBAL_TAX_ROUNDING
         companies = super().create(vals_list)
         companies._liwan_provision_branch_journals()
+        self.env['liwan.finance.settings']._liwan_provision(companies)
         return companies
 
     def _liwan_provision_branch_journals(self):

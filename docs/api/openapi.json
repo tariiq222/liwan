@@ -33656,43 +33656,6 @@
         ],
         "type": "string"
       },
-      "FinanceModulesSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "additionalProperties": false,
-        "properties": {
-          "analytic": {
-            "type": "boolean"
-          },
-          "approvals": {
-            "type": "boolean"
-          },
-          "assets": {
-            "type": "boolean"
-          },
-          "budgets": {
-            "type": "boolean"
-          },
-          "cheques": {
-            "type": "boolean"
-          },
-          "multi_currency": {
-            "type": "boolean"
-          },
-          "recurring": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "assets",
-          "budgets",
-          "analytic",
-          "multi_currency",
-          "recurring",
-          "cheques",
-          "approvals"
-        ],
-        "type": "object"
-      },
       "FinanceMoveStateSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
