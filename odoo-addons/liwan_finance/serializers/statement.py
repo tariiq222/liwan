@@ -124,8 +124,8 @@ def _dump_buckets(source, keys, currency, sign=1):
 
 def _sum_buckets(rows, currency):
     return {
-        **{name: currency.round(sum(row[name] for row in rows)) for name in AGED_BUCKET_NAMES},
-        'total': currency.round(sum(row['total'] for row in rows)),
+        **{name: currency.round(sum(row[name] for row in rows)) + 0.0 for name in AGED_BUCKET_NAMES},
+        'total': currency.round(sum(row['total'] for row in rows)) + 0.0,
     }
 
 
@@ -142,7 +142,7 @@ def dump_aged_partner_balance(company, date_at, only_posted, account_type, value
         by_account.setdefault(account, []).append({
             'partner': _partner(partner.id, partner.display_name),
             **amounts,
-            'total': currency.round(sum(amounts.values())),
+            'total': currency.round(sum(amounts.values())) + 0.0,
         })
     accounts = []
     for account in sorted(by_account, key=lambda found: found.code):
