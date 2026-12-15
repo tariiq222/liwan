@@ -7,7 +7,7 @@ from .common import (
     list_page,
     parse_choice,
     require_capability,
-    requires_finance_module,
+    require_finance_module,
     state_summary,
 )
 from .finance_partners import company_partners_domain
@@ -43,6 +43,7 @@ def _find_asset(asset_id):
     )
     if not asset:
         raise MissingError(request.env._('account.asset %(id)s does not exist', id=asset_id))
+    require_finance_module('assets', asset.company_id)
     return asset
 
 
@@ -51,9 +52,11 @@ def _locked_lines_details(lines):
     return {'lines': [{'asset_id': line.asset_id.id, 'line_id': line.id, 'date': dump_day(line.line_date)} for line in lines]}
 
 
-def _guard_asset_delivery(body, **_):
-    """The caller can still read the asset a repeated key answers with, and still holds the capability."""
-    asset = _find_asset(delivery_id(body))
+def _guard_asset_delivery(body, asset=None, /, **_):
+    """The caller still has access to the asset returned by the stored answer."""
+    result_id = delivery_id(body)
+    if asset is None or asset.id != result_id:
+        asset = _find_asset(result_id)
     require_delivery_capability(asset.company_id, 'finance.assets.manage')
 
 
@@ -111,26 +114,25 @@ class FinanceAssetController(http.Controller):
     @http.route('/api/v1/finance/assets', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('finance.enabled', operation='read')
-    @requires_finance_module('assets')
     def list_assets(self, **_):
         """Fixed assets, filtered by ``state``, ``profile_id`` and ``q``."""
         require_capability('finance.assets.read')
+        require_finance_module('assets')
         return list_page('account.asset', _assets_domain(request.httprequest.args), dump_assets)
 
     @http.route('/api/v1/finance/assets/summary', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('finance.enabled', operation='read')
-    @requires_finance_module('assets')
     def summary_assets(self, **_):
         """All tile counts for the list filters, independently of its selected state and page."""
         require_capability('finance.assets.read')
+        require_finance_module('assets')
         args = request.httprequest.args
         return state_summary('account.asset', _assets_domain(args, include_state=False), ('draft', 'open', 'close'))
 
     @http.route('/api/v1/finance/assets/<int:asset_id>', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('finance.enabled', operation='read')
-    @requires_finance_module('assets')
     def get_asset(self, asset_id, **_):
         """An asset with its depreciation board."""
         require_capability('finance.assets.read')
@@ -139,14 +141,14 @@ class FinanceAssetController(http.Controller):
     @http.route('/api/v1/finance/assets', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
-    @requires_finance_module('assets')
     @requires_capability('finance.assets.manage')
-    @idempotent(guard=_guard_asset_delivery)
     def create_asset(self, **payload):
-        """A draft asset on a profile: the depreciation method comes from the profile, the board when it is validated.
+        """Create a draft asset on a profile, or return the first result for a repeated idempotency key."""
+        require_finance_module('assets')
+        return self._create_asset(**payload)
 
-        A repeated ``Idempotency-Key`` answers with the first asset instead of creating a second one.
-        """
+    @idempotent(guard=_guard_asset_delivery)
+    def _create_asset(self, **payload):
         parsed = parse_asset_create(payload)
         if parsed.get('opening_date') is not None:
             _require_opening_date_manage(request.env.company)
@@ -158,7 +160,6 @@ class FinanceAssetController(http.Controller):
     @http.route('/api/v1/finance/assets/<int:asset_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
-    @requires_finance_module('assets')
     def patch_asset(self, asset_id, **payload):
         """Corrects a draft asset: the keys of a creation body, any of them. The profile (so the method) can change too.
 
@@ -190,7 +191,6 @@ class FinanceAssetController(http.Controller):
     @http.route('/api/v1/finance/assets/<int:asset_id>', type='json2', auth='user', methods=['DELETE'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
-    @requires_finance_module('assets')
     def delete_asset(self, asset_id, **_):
         """Removes a draft asset; OCA refuses any other (422 ``invalid``)."""
         require_capability('finance.assets.manage')
@@ -206,7 +206,6 @@ class FinanceAssetController(http.Controller):
     @http.route('/api/v1/finance/assets/<int:asset_id>/validate', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
-    @requires_finance_module('assets')
     def validate_asset(self, asset_id, **_):
         """Runs the asset (draft to running) and computes its depreciation board."""
         require_capability('finance.assets.manage')
@@ -220,7 +219,6 @@ class FinanceAssetController(http.Controller):
     @http.route('/api/v1/finance/assets/compute-depreciation', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
-    @requires_finance_module('assets')
     def compute_depreciation(self, **payload):
         """Posts the entry of every running asset's due depreciation line up to ``date`` (not in the future).
 
@@ -230,6 +228,7 @@ class FinanceAssetController(http.Controller):
         ``period_locked`` on ``date``, ``details.lines`` naming it.
         """
         require_capability('finance.assets.manage')
+        require_finance_module('assets')
         day = parse_compute_depreciation(payload)['date']
         if day > fields.Date.context_today(request.env['account.asset']):
             raise ApiError(422, 'invalid', 'date must not be in the future', field='date')
@@ -250,9 +249,7 @@ class FinanceAssetController(http.Controller):
     @http.route('/api/v1/finance/assets/<int:asset_id>/dispose', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
-    @requires_finance_module('assets')
     @requires_capability('finance.assets.manage')
-    @idempotent(guard=_guard_asset_delivery)
     def dispose_asset(self, asset_id, **payload):
         """Sells or scraps a running asset: the OCA removal wizard books the last depreciation up to the date, clears the
         asset and its accumulated depreciation, and books the proceeds and the gain or loss. The entry is posted.
@@ -263,6 +260,10 @@ class FinanceAssetController(http.Controller):
         instead of booking a second removal.
         """
         asset = _find_asset(asset_id)
+        return self._dispose_asset(asset, **payload)
+
+    @idempotent(guard=_guard_asset_delivery)
+    def _dispose_asset(self, asset, /, **payload):
         if asset.state not in ('open', 'close'):
             raise ApiError(422, 'invalid_state', f'only a running or fully depreciated asset can be disposed of, it is {asset.state}')
         parsed = parse_asset_dispose(payload)

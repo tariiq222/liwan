@@ -119,7 +119,17 @@ html[dir="rtl"] .schedule-gantt-name { box-shadow: 8px 0 16px -12px color-mix(in
   .liwan-setting-rows > [data-orientation="horizontal"] { flex-direction: column; align-items: stretch; gap: 10px; }
 }
 
-html[dir="rtl"] body { padding-right: 0 !important; }
+/* Reka exposes a positive measured scrollbar only while locking the body.
+   Dropdowns keep the document width; dialogs/drawers use the full viewport,
+   including when a dropdown is nested inside them. */
+html[dir="rtl"][style*="--scrollbar-width"] body { padding-right: 0 !important; }
+@supports (scrollbar-gutter: stable) {
+  html[style*="--scrollbar-width"]:has(:is([role="menu"], [role="listbox"])[data-state="open"]):not(:has([role="dialog"][data-state="open"])) {
+    scrollbar-gutter: stable;
+    /* The gutter replaces Reka's physical padding in either direction. */
+    body { padding-right: 0 !important; }
+  }
+}
 
 /* Chat thread: the message scroller, bubbles, day separators and composer. */
 .liwan-chat-scroller { background: var(--liwan-canvas); }

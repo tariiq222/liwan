@@ -2,7 +2,7 @@
 from odoo import http
 from odoo.http import request
 
-from .common import require_any_capability, require_capability
+from .common import require_capability
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
@@ -14,16 +14,6 @@ from odoo.addons.liwan_finance.serializers.settings import (
     dump_sections,
     dump_settings,
     parse_settings_patch,
-)
-
-# Every manage right of Finance implies its read right, so the readers are the holders of any finance read capability
-# (``tests/test_finance_settings.py`` keeps this list equal to the read keys of ``FINANCE_PERMISSIONS``).
-FINANCE_READ_CAPABILITIES = (
-    'finance.accounts.read', 'finance.analytic.read', 'finance.assets.read', 'finance.audit.read', 'finance.bank.read',
-    'finance.budgets.read', 'finance.closing.read', 'finance.entries.read', 'finance.invoices.read',
-    'finance.journals.read', 'finance.partners.read', 'finance.payment_terms.read', 'finance.payments.read',
-    'finance.reports.read', 'finance.setup.read', 'finance.statements.read', 'finance.taxes.read',
-    'finance.zakat.read', 'finance.zatca.read',
 )
 
 
@@ -45,9 +35,7 @@ class FinanceSettingsController(http.Controller):
     @api_handler
     @requires_feature('finance.enabled', operation='read')
     def read_sections(self, **_):
-        """Which optional sections are open: the navigation of every finance reader follows it, while the settings
-        (``GET /settings``) are for the holders of ``finance.setup.read``."""
-        require_any_capability(FINANCE_READ_CAPABILITIES)
+        """The working company's on/off switches only, for signed-in members on a tenant with Finance."""
         return dump_sections(request.env['liwan.finance.settings']._liwan_modules())
 
     @http.route('/api/v1/finance/settings', type='json2', auth='user', methods=['GET'], readonly=True)

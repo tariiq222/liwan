@@ -7,6 +7,17 @@ test.setTimeout(90_000)
 // user menu. One 40px icon-button style; the user menu holds the employee card and services, the account, the appearance and language switches and sign out.
 const restoreAppearance = (page: Page) => page.request.patch('/api/v1/me/appearance', { data: { mode: 'light', font_size: 'small' } })
 
+const setDirection = async (page: Page, direction: 'rtl' | 'ltr') => {
+  if (direction === 'ltr') {
+    await page.getByTestId('account-menu').click()
+    await page.getByTestId('user-menu-language').getByRole('button', { name: 'English', exact: true }).click()
+    await expect(page.locator('html')).toHaveAttribute('dir', 'ltr')
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('menu')).toBeHidden()
+  }
+  await expect.poll(() => page.locator('body').evaluate(body => getComputedStyle(body).overflow)).not.toBe('hidden')
+}
+
 test.describe('top bar (desktop)', () => {
   test.use({ viewport: { width: 1440, height: 900 } })
   test.beforeEach(async ({ page }) => {
@@ -62,6 +73,78 @@ test.describe('top bar (desktop)', () => {
     await expect(menu).toBeHidden()
     await expect(trigger).toBeFocused()
   })
+
+  for (const direction of ['rtl', 'ltr'] as const) {
+    test(`app switcher preserves document geometry in ${direction}`, async ({ page }) => {
+      await setDirection(page, direction)
+      await page.addStyleTag({ content: 'body { min-height: 200vh; }' })
+      expect(await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight)).toBe(true)
+      const header = page.getByTestId('shell-header')
+      const trigger = page.getByTestId('navigation-app-block')
+      await expect(trigger).toBeEnabled()
+      await expect(trigger).toHaveAttribute('aria-haspopup', 'menu')
+      // Let the long-page style and any direction change finish layout before
+      // taking the baseline; only opening the modal menu should change next.
+      await page.evaluate(() => new Promise<void>(resolve => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      }))
+      const before = (await header.boundingBox())!
+      const expectStableGeometry = async () => {
+        await expect(page.locator('html')).toHaveAttribute('dir', direction)
+        await expect.poll(async () => {
+          const current = (await header.boundingBox())!
+          return Math.max(Math.abs(current.x - before.x), Math.abs(current.width - before.width))
+        }).toBeLessThanOrEqual(0.5)
+        expect(await fitsWidth(page)).toBe(true)
+      }
+      await expectStableGeometry()
+      await trigger.click()
+      await expect(page.getByRole('menu')).toBeVisible()
+      await expect(page.locator('body')).toHaveCSS('overflow', 'hidden')
+      await expectStableGeometry()
+      if (await page.evaluate(() => CSS.supports('scrollbar-gutter', 'stable') && document.documentElement.style.getPropertyValue('--scrollbar-width') !== '')) {
+        await expect(page.locator('html')).toHaveCSS('scrollbar-gutter', 'stable')
+        await expect(page.locator('body')).toHaveCSS('padding-right', '0px')
+      }
+      await page.keyboard.press('Escape')
+      await expect(page.getByRole('menu')).toBeHidden()
+      await expect.poll(() => page.locator('body').evaluate(body => getComputedStyle(body).overflow)).not.toBe('hidden')
+      await expectStableGeometry()
+      await expect(page.locator('html')).toHaveCSS('scrollbar-gutter', 'auto')
+      // A modal uses the full viewport even after a dropdown reserved a gutter.
+      await page.getByTestId('global-search-trigger').click()
+      const dialog = page.locator('.liwan-search-dialog')
+      await expect(dialog).toBeVisible()
+      await expect(page.locator('html')).toHaveCSS('scrollbar-gutter', 'auto')
+      await expect.poll(async () => {
+        const box = (await dialog.boundingBox())!
+        return Math.abs(box.x + box.width / 2 - 720)
+      }).toBeLessThanOrEqual(0.5)
+      await page.keyboard.press('Escape')
+      await expect(dialog).toBeHidden()
+    })
+
+    test(`short documents have no phantom gutter in ${direction}`, async ({ page }) => {
+      await setDirection(page, direction)
+      // Keep the shell interactive while bounding page content below the viewport.
+      await page.addStyleTag({ content: 'main { height: 100px; max-height: 100px; overflow: hidden; }' })
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight)).toBe(true)
+      const expectNoGutter = async () => {
+        await expect(page.locator('html')).toHaveCSS('scrollbar-gutter', 'auto')
+        expect(await page.evaluate(() => document.documentElement.clientWidth)).toBe(1440)
+        expect(await fitsWidth(page)).toBe(true)
+      }
+      await expectNoGutter()
+      await page.getByTestId('navigation-app-block').click()
+      await expect(page.getByRole('menu')).toBeVisible()
+      await expect(page.locator('body')).toHaveCSS('overflow', 'hidden')
+      await expectNoGutter()
+      await page.keyboard.press('Escape')
+      await expect(page.getByRole('menu')).toBeHidden()
+      await expect.poll(() => page.locator('body').evaluate(body => getComputedStyle(body).overflow)).not.toBe('hidden')
+      await expectNoGutter()
+    })
+  }
 
   test('my account and password opens the account settings page', async ({ page }) => {
     await page.getByTestId('account-menu').click()

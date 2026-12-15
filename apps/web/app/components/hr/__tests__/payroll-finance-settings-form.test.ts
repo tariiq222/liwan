@@ -4,10 +4,12 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 import { renderToString } from '@vue/server-renderer'
 import ts from 'typescript'
 import * as Vue from 'vue'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HR_PAYROLL_ACCOUNT_ROLES, HR_PAYROLL_ENTRY_DETAILS } from '@liwan/contracts'
 import { DEFAULT_STUBS, fakeT } from '@liwan/ui/test/helpers/renderShared'
 import { useSettingsForm } from '../../../composables/settings/useSettingsForm'
+import { useLoadFinanceSections } from '../../../composables/finance/useFinanceSettings'
+import { useTenantSections } from '../../../composables/useTenantSections'
 import { NO_RECORD, accountChoicesFor, payrollFinanceDraft, payrollFinancePatch, withCurrent } from '../../../utils/payrollFinanceSettings'
 import { payrollFieldError } from '../../../utils/payrollErrors'
 
@@ -31,7 +33,7 @@ const MODULES: Record<string, unknown> = {
   '@/utils/payrollErrors': { payrollFieldError },
 }
 
-function load(sections: Record<string, boolean>) {
+function load(sections: () => { readonly value: Readonly<Record<string, boolean>> }) {
   const require = (specifier: string) => {
     if (specifier in MODULES) return MODULES[specifier]
     throw new Error(`PayrollFinanceSettingsForm.vue imports ${specifier}; declare it in MODULES`)
@@ -39,7 +41,7 @@ function load(sections: Record<string, boolean>) {
   const globals = {
     ref: Vue.ref, computed: Vue.computed, watch: Vue.watch,
     useI18n: () => ({ t: fakeT() }), useHydrated: () => Vue.ref(true),
-    useTenantSections: () => Vue.ref(sections),
+    useTenantSections: sections,
     usePatchHrPayrollFinanceSettings: () => ({ mutateAsync: vi.fn(), isPending: Vue.ref(false) }),
   }
   const exports: { default?: Vue.Component } = {}
@@ -54,7 +56,7 @@ const control = (tag: string) => Vue.defineComponent({
 const card = Vue.defineComponent({ inheritAttrs: false, setup(_, { slots }) { return () => Vue.h('section', slots.default?.()) } })
 const passthrough = Vue.defineComponent({ inheritAttrs: false, setup(_, { attrs, slots }) { return () => Vue.h('div', attrs, slots.default?.()) } })
 
-async function render(sections: Record<string, boolean>) {
+async function render(sections: () => { readonly value: Readonly<Record<string, boolean>> }) {
   const props = { settings: SETTINGS, canEdit: true, journals: [], accounts: [], analyticAccounts: [], truncated: false, reloadSettings: vi.fn() }
   const app = Vue.createSSRApp({ render: () => Vue.h(load(sections), props) })
   app.config.globalProperties.$t = fakeT() as never
@@ -66,16 +68,28 @@ async function render(sections: Record<string, boolean>) {
 }
 
 beforeEach(() => { vi.stubGlobal('useI18n', () => ({ t: fakeT() })) })
+afterEach(() => { vi.unstubAllGlobals() })
 
 describe('PayrollFinanceSettingsForm follows the analytic section', () => {
   it('offers the default cost center while the section is on or nobody published it', async () => {
     for (const sections of [{} as Record<string, boolean>, { 'finance.analytic': true }]) {
-      expect(await render(sections)).toContain('data-testid="hr-payroll-finance-analytic"')
+      expect(await render(() => Vue.ref(sections))).toContain('data-testid="hr-payroll-finance-analytic"')
     }
   })
 
-  it('hides the default cost center while the section is off, and keeps the rest of the mapping', async () => {
-    const html = await render({ 'finance.analytic': false })
+  it('hides the default cost center for a payroll manager without Finance access when analytic is off', async () => {
+    const me = {
+      id: 9, company: { id: 3 }, capabilities: ['hr.payroll.read', 'hr.payroll.finance.manage'],
+      entitlements: { 'finance.enabled': true, 'hr.enabled': true, 'hr.payroll': true },
+    }
+    const state = Vue.ref(null)
+    vi.stubGlobal('useNuxtData', () => ({ data: Vue.ref(me) }))
+    vi.stubGlobal('useState', () => state)
+    vi.stubGlobal('useRequestFetch', () => vi.fn().mockResolvedValue({
+      modules: { assets: true, budgets: true, analytic: false, multi_currency: true, recurring: false, cheques: false, approvals: false },
+    }))
+    await useLoadFinanceSections()(me)
+    const html = await render(useTenantSections)
     expect(html).not.toContain('data-testid="hr-payroll-finance-analytic"')
     expect(html).toContain('data-testid="hr-payroll-finance-journal"')
     expect(html).toContain('data-testid="hr-payroll-finance-detail"')

@@ -7,23 +7,24 @@ object is an explicit "none" and is stored as such.
 from odoo.http import request
 from odoo.tools.float_utils import float_compare
 
+from .common import require_finance_module
 from .write_support import company_records
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_finance.serializers.analytic import has_combined_keys
 
 
-def company_analytic_domain():
-    """The analytic accounts of the current company: shared (company-less) accounts are not offered."""
-    return [('company_id', 'in', request.env.companies.ids)]
+def company_analytic_domain(company=None):
+    """Company-owned accounts, scoped to ``company`` when supplied, otherwise to the request's companies."""
+    return [('company_id', '=', company.id)] if company is not None else [('company_id', 'in', request.env.companies.ids)]
 
 
-def optional_analytic_account(account_id, field):
-    """The analytic account ``account_id`` names among the current company's (none for ``None``), else 422 ``invalid`` on
+def optional_analytic_account(account_id, field, company):
+    """The analytic account ``account_id`` names in the document's company (none for ``None``), else 422 ``invalid`` on
     ``field``; 403 ``module_disabled`` while the analytic section of Finance is switched off, even for ``None``."""
-    request.env['liwan.finance.settings']._liwan_require_module('analytic')
+    require_finance_module('analytic', company)
     if account_id is None:
         return request.env['account.analytic.account']
-    return company_records('account.analytic.account', [account_id], field, company_analytic_domain())
+    return company_records('account.analytic.account', [account_id], field, company_analytic_domain(company))
 
 
 def _is_stored(distribution, stored):
@@ -50,7 +51,7 @@ def distribution_values(distribution, field, company=None, stored=()):
     if not distribution:
         return False
     if not _is_stored(distribution, stored):
-        request.env['liwan.finance.settings']._liwan_require_module('analytic', company)
+        require_finance_module('analytic', company)
     domain = (request.env['account.analytic.account']._check_company_domain(company)
               if company is not None else company_analytic_domain())
     if company is not None:

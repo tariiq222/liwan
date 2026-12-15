@@ -1,5 +1,4 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-import functools
 import re
 from datetime import date
 
@@ -15,18 +14,13 @@ from odoo.addons.liwan_api.controllers.common import (
 ISO_DAY = re.compile(r'\d{4}-\d{2}-\d{2}', re.ASCII)
 
 
-def requires_finance_module(key):
-    """Declare the optional section of Finance a route belongs to: 403 ``module_disabled`` while its switch is off.
+def require_finance_module(key, company=None):
+    """Refuse an optional section switched off in its operating company (the session's by default).
 
-    Applied after ``requires_feature``, which runs first, so a tenant without Finance still gets ``feature_not_included``.
+    Call after the route's entitlement and capability checks, and after resolving any target records in the caller's
+    normal scope. Hidden records must answer 404 without revealing their company's switch.
     """
-    def decorator(func):
-        @functools.wraps(func)
-        def wrapper(*args, **kwargs):
-            request.env['liwan.finance.settings']._liwan_require_module(key)
-            return func(*args, **kwargs)
-        return wrapper
-    return decorator
+    request.env['liwan.finance.settings']._liwan_require_module(key, company)
 
 
 def require_capability(capability):

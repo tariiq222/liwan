@@ -647,8 +647,8 @@ from its parent, on its first write.
   keeps `invoice_date` and posts on Odoo's first open accounting `date` (exposed on invoice shapes; assets created from
   the bill start on that moved date); `refuse` refuses them (422 `period_locked`). Sale documents (`out_*`), manual
   entries and payments in a locked period are always refused (ZATCA).
-- `GET /sections` (any finance read capability): `{modules}`, the on/off map of the sections alone, which the navigation
-  of every finance reader follows (the settings below need `finance.setup.read`).
+- `GET /sections` (signed-in working-company member, `finance.enabled`): `{modules}`, the on/off map alone. Finance
+  navigation and connected app screens use it without gaining access to the settings or Finance records.
 - `GET /settings` (`finance.setup.read`, held in the working company): `{modules, statement_locked_lines,
   locked_depreciation, locked_bill_date, can_manage, revision}`. `PATCH /settings` `{modules?: {<key>: bool},
   statement_locked_lines?, locked_depreciation?, locked_bill_date?, revision}` with at least one field
@@ -658,8 +658,10 @@ from its parent, on its first write.
   with the switches each writes (`cheques` off for services, on for the others; `multi_currency` on) and whether the
   settings already hold them; applying one is an ordinary `PATCH`.
 - A section is open when its entitlement (`finance.enabled`, `requires_feature`, 403 `feature_not_included`) and its switch
-  (`requires_finance_module(key)` in `controllers/common.py`, 403 `module_disabled`) both hold, in that order. ZATCA has no
-  switch and works with every one off. The routes of `assets` and `asset-profiles`, `budgets` and the budget report,
+  (`require_finance_module(key, company)` in `controllers/common.py`, 403 `module_disabled`) both hold, in that order.
+  Record routes use the record's company after resolving it in the caller's scope (an unseen record stays 404).
+  Collections and shared analytic plans use the working company; budget versus actual uses the selected budget's company.
+  ZATCA has no switch and works with every one off. The routes of `assets` and `asset-profiles`, `budgets` and the budget report,
   `analytic-plans`, `analytic-accounts` and the analytic reports are gated; a currency other than the company's on an
   invoice, account or journal is the `multi_currency` section's (`liwan.finance.settings._liwan_require_currency`); a
   non-empty `asset_profile_id` on an invoice line is the `assets` section's and a non-empty `analytic_distribution` on an

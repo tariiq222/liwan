@@ -78,6 +78,38 @@ test.describe('settings page of cards', () => {
     await expect(subListLink(page, 'branding')).toHaveAttribute('aria-current', 'page')
   })
 
+  for (const width of [1440, 390]) {
+    for (const locale of ['ar', 'en']) {
+      test(`nested settings highlights fit at ${width}px in ${locale}`, async ({ page, baseURL }) => {
+        await page.setViewportSize({ width, height: 844 })
+        await page.context().addCookies([{ name: 'liwan-locale', value: locale, url: baseURL! }])
+        await open(page, '/settings/company#profile')
+        await expect(page.locator('html')).toHaveAttribute('dir', locale === 'ar' ? 'rtl' : 'ltr')
+        if (width === 390) await page.getByTestId('mobile-navigation-trigger').click()
+        const navigation = width === 390 ? page.locator('#mobile-navigation') : page.getByTestId('application-navigation')
+        const active = navigation.locator('a[href="/settings/company#profile"]')
+        await expect(active).toHaveAttribute('aria-current', 'page')
+        // This mock identity cannot open meeting settings. Reproduce its long leaf label on the supported company branch.
+        await active.locator('[data-slot="label"]').evaluate(label => { label.textContent = 'من يجدول الاجتماعات' })
+        for (const row of [active, navigation.locator('a[href="/settings/company#address"]')]) {
+          await row.scrollIntoViewIfNeeded()
+          await row.hover()
+          const bounds = await row.evaluate(element => {
+            const scroller = element.closest('.liwan-side-body')!
+            const clip = scroller.getBoundingClientRect()
+            const rect = element.getBoundingClientRect()
+            return { start: rect.left - clip.left, end: clip.right - rect.right, overflow: scroller.scrollWidth - scroller.clientWidth }
+          })
+          // Four pixels protect both the active ring and its soft shadow from the scroll clip.
+          expect(bounds.start).toBeGreaterThanOrEqual(3.5)
+          expect(bounds.end).toBeGreaterThanOrEqual(3.5)
+          expect(bounds.overflow).toBeLessThanOrEqual(1)
+        }
+        expect(await active.locator('[data-slot="label"]').evaluate(label => label.scrollWidth - label.clientWidth)).toBeLessThanOrEqual(1)
+      })
+    }
+  }
+
   for (const width of [1440, 375]) {
     test(`the team previews are compact rows that never scroll sideways at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 })
