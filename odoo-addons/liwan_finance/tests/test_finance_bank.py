@@ -540,6 +540,8 @@ class TestFinanceBank(LiwanFinanceOcaCase):
         (in_parent | in_sibling).invalidate_recordset()
         self.assertEqual((in_parent.amount_residual, in_sibling.amount_residual), (333, 333))
 
+        # Standalone (l10n_sa_edi present), the branch journals carry the ZATCA format again here; take it off as above.
+        self._unlink_zatca(branch)
         in_branch = open_item(branch)
         # The branch item is a candidate in principle: reconcilable, open and readable by the branch user.
         item = self.receivable(in_branch)
