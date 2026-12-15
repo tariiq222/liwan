@@ -41,9 +41,9 @@ describe('finance settings', () => {
 })
 
 describe('useLoadFinanceSections', () => {
-  type Capabilities = string[]
-  const identity = (capabilities: Capabilities, company = 3, id = 9) => ({
-    id, company: { id: company }, capabilities, entitlements: { 'finance.enabled': true as boolean },
+  type SessionIdentity = Parameters<ReturnType<typeof useLoadFinanceSections>>[0]
+  const identity = (capabilities: string[], company = 3, id = 9): SessionIdentity => ({
+    id, company: { id: company }, capabilities, entitlements: { 'finance.enabled': true },
   })
   const financeKeys = (visible: Record<string, boolean>) => Object.keys(visible).filter(key => key.startsWith('finance.'))
 
@@ -93,6 +93,19 @@ describe('useLoadFinanceSections', () => {
     expect(api).toHaveBeenCalledTimes(2)
   })
 
+  it('reads the switch once for an HR payroll reader with no finance capability', async () => {
+    const api = vi.fn().mockResolvedValue({ modules })
+    const { sections, load } = setup(api)
+    const payroll = {
+      ...identity(['hr.payroll.read', 'hr.payroll.finance.manage']),
+      entitlements: { 'finance.enabled': true, 'hr.enabled': true, 'hr.payroll': true },
+    }
+    await load(payroll)
+    await load(payroll)
+    expect(api).toHaveBeenCalledTimes(1)
+    expect(sections.value['finance.analytic']).toBe(false)
+  })
+
   it('does not show the switches of the previous company when the next read fails', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const api = vi.fn().mockResolvedValueOnce({ modules }).mockRejectedValueOnce(new Error('502'))
@@ -132,11 +145,13 @@ describe('useLoadFinanceSections', () => {
     expect(sections.value).toEqual({})
   })
 
-  it('asks nothing of a user without a finance capability or the finance entitlement', async () => {
+  it('asks nothing when the user cannot open Finance or its payroll surfaces', async () => {
     const api = vi.fn()
     const { load } = setup(api)
     await load(identity(['tasks.read']))
     await load({ ...identity(['finance.invoices.read']), entitlements: { 'finance.enabled': false } })
+    await load({ ...identity(['hr.payroll.read']), entitlements: { 'finance.enabled': true, 'hr.enabled': false, 'hr.payroll': true } })
+    await load({ ...identity(['hr.payroll.read']), entitlements: { 'finance.enabled': true, 'hr.enabled': true, 'hr.payroll': false } })
     expect(api).not.toHaveBeenCalled()
   })
 

@@ -47,7 +47,7 @@ def _settings_values(parsed, company):
         ).id
     if 'default_analytic_account_id' in parsed:
         values['default_analytic_account_id'] = optional_analytic_account(
-            parsed['default_analytic_account_id'], 'default_analytic_account_id',
+            parsed['default_analytic_account_id'], 'default_analytic_account_id', company,
         ).id
     for key, account_id in parsed.get('accounts', {}).items():
         field = f'accounts.{key}'
@@ -109,7 +109,7 @@ class HrPayrollFinanceSettingsController(http.Controller):
         department = request.env['hr.department'].search([('id', '=', department_id), ('company_id', '=', company.id)])
         if not department:
             raise MissingError(request.env._('hr.department %(id)s does not exist', id=department_id))
-        analytic = optional_analytic_account(parse_optional_id(payload['analytic_account_id'], 'analytic_account_id'), 'analytic_account_id')
+        analytic = optional_analytic_account(parse_optional_id(payload['analytic_account_id'], 'analytic_account_id'), 'analytic_account_id', company)
         center = request.env['liwan.hr.payroll.cost.center'].search([('department_id', '=', department.id)])
         if center:
             center.analytic_account_id = analytic

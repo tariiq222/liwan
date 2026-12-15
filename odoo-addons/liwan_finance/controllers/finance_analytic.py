@@ -4,7 +4,7 @@ from odoo.exceptions import MissingError, RedirectWarning
 from odoo.http import request
 
 from .analytic_support import company_analytic_domain
-from .common import list_page, parse_choice, require_capability, requires_finance_module
+from .common import list_page, parse_choice, require_capability, require_finance_module
 from .write_support import company_records
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
@@ -29,15 +29,18 @@ def _find_plan(plan_id):
     plan = request.env['account.analytic.plan'].search([('id', '=', plan_id)], limit=1)
     if not plan:
         raise MissingError(request.env._('account.analytic.plan %(id)s does not exist', id=plan_id))
+    # Plans are shared across the database; the working company's switch applies.
+    require_finance_module('analytic')
     return plan
 
 
-def find_analytic_account(account_id):
+def find_analytic_account(account_id, *, company=None):
     account = request.env['account.analytic.account'].with_context(active_test=False).search(
-        [('id', '=', account_id), *company_analytic_domain()], limit=1,
+        [('id', '=', account_id), *company_analytic_domain(company)], limit=1,
     )
     if not account:
         raise MissingError(request.env._('account.analytic.account %(id)s does not exist', id=account_id))
+    require_finance_module('analytic', account.company_id)
     return account
 
 
@@ -73,16 +76,15 @@ class FinanceAnalyticController(http.Controller):
     @http.route('/api/v1/finance/analytic-plans', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('finance.enabled', operation='read')
-    @requires_finance_module('analytic')
     def list_analytic_plans(self, **_):
         require_capability('finance.analytic.read')
+        require_finance_module('analytic')
         query = (request.httprequest.args.get('q') or '').strip()
         return list_page('account.analytic.plan', [('name', 'ilike', query)] if query else [], dump_analytic_plans)
 
     @http.route('/api/v1/finance/analytic-plans/<int:plan_id>', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('finance.enabled', operation='read')
-    @requires_finance_module('analytic')
     def get_analytic_plan(self, plan_id):
         require_capability('finance.analytic.read')
         return dump_analytic_plan(_find_plan(plan_id))
@@ -90,7 +92,6 @@ class FinanceAnalyticController(http.Controller):
     @http.route('/api/v1/finance/analytic-plans', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
-    @requires_finance_module('analytic')
     def create_analytic_plan(self, **payload):
         """Plans are shared by every company of the database: stock ``account.analytic.plan`` has no company.
 
@@ -98,6 +99,7 @@ class FinanceAnalyticController(http.Controller):
         ``finance.setup.manage``; a sub-plan only adds a grouping field.
         """
         require_capability('finance.analytic.manage')
+        require_finance_module('analytic')
         parsed = parse_plan_create(payload)
         if 'parent_id' not in parsed:
             require_capability('finance.setup.manage')
@@ -111,7 +113,6 @@ class FinanceAnalyticController(http.Controller):
     @http.route('/api/v1/finance/analytic-plans/<int:plan_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
-    @requires_finance_module('analytic')
     def patch_analytic_plan(self, plan_id, **payload):
         """Only the name changes: moving a plan under another one rebuilds the plan columns of the analytic items."""
         require_capability('finance.analytic.manage')
@@ -127,9 +128,9 @@ class FinanceAnalyticController(http.Controller):
     @http.route('/api/v1/finance/analytic-accounts', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('finance.enabled', operation='read')
-    @requires_finance_module('analytic')
     def list_analytic_accounts(self, **_):
         require_capability('finance.analytic.read')
+        require_finance_module('analytic')
         args = request.httprequest.args
         archived = parse_choice(args.get('archived'), {'true', 'false'}, 'archived') == 'true'
         domain = [*company_analytic_domain(), ('active', '=', not archived)]
@@ -143,7 +144,6 @@ class FinanceAnalyticController(http.Controller):
     @http.route('/api/v1/finance/analytic-accounts/<int:account_id>', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('finance.enabled', operation='read')
-    @requires_finance_module('analytic')
     def get_analytic_account(self, account_id):
         require_capability('finance.analytic.read')
         return dump_analytic_account(find_analytic_account(account_id))
@@ -151,9 +151,9 @@ class FinanceAnalyticController(http.Controller):
     @http.route('/api/v1/finance/analytic-accounts', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
-    @requires_finance_module('analytic')
     def create_analytic_account(self, **payload):
         require_capability('finance.analytic.manage')
+        require_finance_module('analytic')
         values = _account_values(parse_account_create(payload))
         values['company_id'] = request.env.company.id
         account = request.env['account.analytic.account'].create(values)
@@ -163,7 +163,6 @@ class FinanceAnalyticController(http.Controller):
     @http.route('/api/v1/finance/analytic-accounts/<int:account_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
-    @requires_finance_module('analytic')
     def patch_analytic_account(self, account_id, **payload):
         """Archive or unarchive with ``active``; there is no delete."""
         require_capability('finance.analytic.manage')

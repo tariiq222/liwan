@@ -6,10 +6,6 @@ from .common import OUTSIDER_LOGIN, OUTSIDER_PASSWORD
 from .oca_common import ASSETS, LiwanFinanceOcaCase
 from .write_common import PASSWORD
 from odoo.addons.liwan_api.tests.common import set_probe_feature
-from odoo.addons.liwan_finance.controllers.finance_settings import (
-    FINANCE_READ_CAPABILITIES,
-)
-from odoo.addons.liwan_finance.models.access_service import FINANCE_PERMISSIONS
 from odoo.addons.liwan_finance.models.finance_presets import SECTOR_PRESETS
 from odoo.addons.liwan_finance.models.finance_settings import (
     MODULE_DEFAULTS,
@@ -331,15 +327,23 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         self.switch_to(self.company)
         self.assertFalse(self.api('GET', SECTIONS).json()['modules']['cheques'])
 
-    def test_the_readers_of_the_switches_are_every_finance_read_capability(self):
-        self.assertEqual(set(FINANCE_READ_CAPABILITIES), {key for key in FINANCE_PERMISSIONS if key.endswith('.read')})
-
-    def test_a_user_without_a_finance_capability_cannot_read_the_switches(self):
+    def test_a_user_without_a_finance_capability_can_read_only_the_switches(self):
+        self.write_ok({'analytic': False})
         self.authenticate(OUTSIDER_LOGIN, OUTSIDER_PASSWORD)
-        self.assertRefused(self.api('GET', SECTIONS), 403, 'forbidden')
+        result = self.api('GET', SECTIONS)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json(), {'modules': {**MODULE_DEFAULTS, 'analytic': False}})
+        self.assertRefused(self.api('GET', SETTINGS), 403, 'forbidden')
+
+    def test_anonymous_cannot_read_the_switches(self):
+        self.authenticate(None, None)
+        result = self.api('GET', SECTIONS)
+        self.assertEqual(result.status_code, 401, result.text)
+        self.assertNotIn('modules', result.json())
 
     def test_a_missing_entitlement_closes_the_switches_route_too(self):
         set_probe_feature(self, key='finance.enabled', enabled=False)
+        self.authenticate(OUTSIDER_LOGIN, OUTSIDER_PASSWORD)
         self.assertRefused(self.api('GET', SECTIONS), 403, 'feature_not_included')
 
     # --- audit -----------------------------------------------------------------------------------------

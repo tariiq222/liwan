@@ -142178,7 +142178,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "A draft asset on a profile: the depreciation method comes from the profile, the board when it is validated.",
+        "summary": "Create a draft asset on a profile, or return the first result for a repeated idempotency key.",
         "tags": [
           "liwan_finance"
         ],
@@ -147456,7 +147456,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "Which optional sections are open: the navigation of every finance reader follows it, while the settings",
+        "summary": "The working company's on/off switches only, for signed-in members on a tenant with Finance.",
         "tags": [
           "liwan_finance"
         ],

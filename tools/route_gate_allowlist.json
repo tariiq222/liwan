@@ -28,6 +28,12 @@
   ],
   "no_capability": [
     {
+      "reason": "Returns only the working company's optional Finance section booleans to signed-in members of a tenant with Finance. Other app screens can hide unavailable fields without a Finance grant; data access and writes keep their own gates.",
+      "routes": [
+        "liwan_finance/controllers/finance_settings.py:read_sections"
+      ]
+    },
+    {
       "reason": "Finishes the login of the caller's own pre-authenticated session or acts only on the caller's own account or profile (/me, language and time zone, remembered devices, password, mobile number and its verification code, appearance, working company); no capability applies.",
       "routes": [
         "liwan_api/controllers/me.py:change_password",

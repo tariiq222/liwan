@@ -8,7 +8,7 @@ from .common import (
     parse_choice,
     parse_day,
     require_capability,
-    requires_finance_module,
+    require_finance_module,
     state_summary,
 )
 from .write_support import company_records
@@ -38,20 +38,18 @@ ITEM_MODEL = 'mis.budget.by.account.item'
 FULL_SHARE = 100
 
 
-def _find_budget(budget_id):
+def _find_budget(budget_id, *, line_id=None):
     budget = request.env[BUDGET_MODEL].search(
         [('id', '=', budget_id), ('company_id', 'in', request.env.companies.ids)], limit=1,
     )
     if not budget:
         raise MissingError(request.env._('%(model)s %(id)s does not exist', model=BUDGET_MODEL, id=budget_id))
-    return budget
-
-
-def _find_line(budget, line_id):
-    line = budget.item_ids.filtered(lambda item: item.id == line_id)
-    if not line:
-        raise MissingError(request.env._('%(model)s %(id)s does not exist', model=ITEM_MODEL, id=line_id))
-    return line
+    if line_id is not None:
+        line = budget.item_ids.filtered(lambda item: item.id == line_id)
+        if not line:
+            raise MissingError(request.env._('%(model)s %(id)s does not exist', model=ITEM_MODEL, id=line_id))
+    require_finance_module('budgets', budget.company_id)
+    return budget if line_id is None else (budget, line)
 
 
 def _require_draft(budget):
@@ -108,7 +106,7 @@ def _line_values(parsed, budget, line=None):
         amount = parsed['amount'] if 'amount' in parsed else _service()._liwan_line_amount(line)
         values.update(_service()._liwan_amount_values(account, amount))
     if parsed.get('analytic_account_id'):
-        request.env['liwan.finance.settings']._liwan_require_module('analytic', budget.company_id)
+        require_finance_module('analytic', budget.company_id)
         analytic = company_records(
             'account.analytic.account', [parsed['analytic_account_id']], 'analytic_account_id',
             [('company_id', 'in', [False, budget.company_id.id])],
@@ -186,26 +184,25 @@ class FinanceBudgetController(http.Controller):
     @http.route('/api/v1/finance/budgets', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('finance.enabled', operation='read')
-    @requires_finance_module('budgets')
     def list_budgets(self, **_):
         """Budgets of the current company, filtered by ``state`` and ``q`` (the name)."""
         require_capability('finance.budgets.read')
+        require_finance_module('budgets')
         return list_page(BUDGET_MODEL, _budgets_domain(request.httprequest.args), dump_budgets)
 
     @http.route('/api/v1/finance/budgets/summary', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('finance.enabled', operation='read')
-    @requires_finance_module('budgets')
     def summary_budgets(self, **_):
         """All tile counts for the list filters, independently of its selected state and page."""
         require_capability('finance.budgets.read')
+        require_finance_module('budgets')
         args = request.httprequest.args
         return state_summary(BUDGET_MODEL, _budgets_domain(args, include_state=False), ('draft', 'confirmed', 'cancelled'))
 
     @http.route('/api/v1/finance/budgets/<int:budget_id>', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('finance.enabled', operation='read')
-    @requires_finance_module('budgets')
     def get_budget(self, budget_id, **_):
         """A budget with its lines."""
         require_capability('finance.budgets.read')
@@ -214,10 +211,10 @@ class FinanceBudgetController(http.Controller):
     @http.route('/api/v1/finance/budgets', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
-    @requires_finance_module('budgets')
     def create_budget(self, **payload):
         """A draft budget for a period of the current company."""
         require_capability('finance.budgets.manage')
+        require_finance_module('budgets')
         values = {**parse_budget_create(payload), 'company_id': request.env.company.id}
         budget = attempt(lambda: request.env[BUDGET_MODEL].create(values))
         request.env['liwan.finance.audit.event']._liwan_log('budget_created', budget, fields_written=values, outcome=budget.state)
@@ -226,7 +223,6 @@ class FinanceBudgetController(http.Controller):
     @http.route('/api/v1/finance/budgets/<int:budget_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
-    @requires_finance_module('budgets')
     def patch_budget(self, budget_id, **payload):
         """The name, description or period of a draft budget; its lines must stay inside the period."""
         require_capability('finance.budgets.manage')
@@ -255,7 +251,6 @@ class FinanceBudgetController(http.Controller):
     @http.route('/api/v1/finance/budgets/<int:budget_id>/confirm', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
-    @requires_finance_module('budgets')
     def confirm_budget(self, budget_id, **_):
         """Draft to confirmed: the budget and its lines are frozen."""
         return self._transition(budget_id, ('draft',), 'action_confirm', 'not_draft', 'budget_confirmed')
@@ -263,7 +258,6 @@ class FinanceBudgetController(http.Controller):
     @http.route('/api/v1/finance/budgets/<int:budget_id>/cancel', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
-    @requires_finance_module('budgets')
     def cancel_budget(self, budget_id, **_):
         """Draft or confirmed to cancelled (closed)."""
         return self._transition(budget_id, ('draft', 'confirmed'), 'action_cancel', 'invalid_state', 'budget_cancelled')
@@ -271,7 +265,6 @@ class FinanceBudgetController(http.Controller):
     @http.route('/api/v1/finance/budgets/<int:budget_id>/reset-to-draft', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
-    @requires_finance_module('budgets')
     def reset_budget(self, budget_id, **_):
         """Confirmed or cancelled back to draft, to change the lines."""
         return self._transition(budget_id, ('confirmed', 'cancelled'), 'action_draft', 'invalid_state', 'budget_reset_to_draft')
@@ -279,7 +272,6 @@ class FinanceBudgetController(http.Controller):
     @http.route('/api/v1/finance/budgets/<int:budget_id>/lines', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
-    @requires_finance_module('budgets')
     def create_line(self, budget_id, **payload):
         """A line on a draft budget: an account (and optionally one analytic account) and its amount for a period."""
         require_capability('finance.budgets.manage')
@@ -299,12 +291,10 @@ class FinanceBudgetController(http.Controller):
     )
     @api_handler
     @requires_feature('finance.enabled', operation='write')
-    @requires_finance_module('budgets')
     def patch_line(self, budget_id, line_id, **payload):
         require_capability('finance.budgets.manage')
         _reject_path_keys('budget_id', 'line_id')
-        budget = _find_budget(budget_id)
-        line = _find_line(budget, line_id)
+        budget, line = _find_budget(budget_id, line_id=line_id)
         parsed = parse_line_patch(payload)
         require_nonempty(parsed)
         _require_draft(budget)
@@ -318,7 +308,6 @@ class FinanceBudgetController(http.Controller):
     @http.route('/api/v1/finance/budgets/<int:budget_id>/lines/distribute', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
-    @requires_finance_module('budgets')
     def distribute_line(self, budget_id, **payload):
         """Splits the budget of one account for a period between cost centers: one line per cost center, ``amount`` times its percent.
 
@@ -355,11 +344,9 @@ class FinanceBudgetController(http.Controller):
     )
     @api_handler
     @requires_feature('finance.enabled', operation='write')
-    @requires_finance_module('budgets')
     def delete_line(self, budget_id, line_id, **_):
         require_capability('finance.budgets.manage')
-        budget = _find_budget(budget_id)
-        line = _find_line(budget, line_id)
+        budget, line = _find_budget(budget_id, line_id=line_id)
         _require_draft(budget)
         line.unlink()
         request.env['liwan.finance.audit.event']._liwan_log('budget_line_deleted', budget, fields_written=('unlink',), outcome='deleted')
@@ -368,7 +355,6 @@ class FinanceBudgetController(http.Controller):
     @http.route('/api/v1/finance/reports/budget-vs-actual', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('finance.enabled', operation='read')
-    @requires_finance_module('budgets')
     def budget_vs_actual(self, **_):
         """Per line the budget, the posted actual, the variance (budget minus actual) and that in percent of the budget.
 
@@ -377,11 +363,13 @@ class FinanceBudgetController(http.Controller):
         require_capability('finance.budgets.read')
         args = request.httprequest.args
         if not args.get('budget_id'):
+            require_finance_module('budgets')
             raise ApiError(422, 'invalid', 'budget_id is required', field='budget_id')
         budget = _find_budget(parse_positive_int(args['budget_id'], 'budget_id'))
         date_to = parse_day(args['date_to'], 'date_to') if args.get('date_to') else budget.date_to
-        figures = _service()._liwan_line_figures(budget.item_ids, date_to)
-        analytics = _service()._liwan_analytic_accounts(budget.item_ids)
+        service = _service().with_company(budget.company_id)
+        figures = service._liwan_line_figures(budget.item_ids, date_to)
+        analytics = service._liwan_analytic_accounts(budget.item_ids)
         rows = [
             (line, analytics[line.id], _service()._liwan_nature(line.account_id), *figures[line])
             for line in budget.item_ids

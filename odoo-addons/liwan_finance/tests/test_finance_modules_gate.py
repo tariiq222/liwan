@@ -1,38 +1,38 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from types import SimpleNamespace
+from unittest.mock import patch
+
 from odoo import Command
 from odoo.exceptions import UserError
 from odoo.tests import tagged
 
+from .common import MANAGER_PASSWORD
 from .oca_common import LiwanFinanceOcaCase
+from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.liwan_finance.controllers import (
+    analytic_support,
+    common,
+    write_support,
+)
 from odoo.addons.liwan_finance.models.finance_settings import MODULE_KEYS
 
 FINANCE = '/api/v1/finance'
-# The routes each optional section closes; the bodies are empty because the gate answers before anything is read.
+# Collection routes use the working company. Record routes below use actual visible records.
 SECTION_ROUTES = {
     'assets': (
-        ('GET', f'{FINANCE}/assets'), ('GET', f'{FINANCE}/assets/summary'), ('GET', f'{FINANCE}/assets/1'),
-        ('POST', f'{FINANCE}/assets'), ('PATCH', f'{FINANCE}/assets/1'), ('DELETE', f'{FINANCE}/assets/1'),
-        ('POST', f'{FINANCE}/assets/1/validate'), ('POST', f'{FINANCE}/assets/compute-depreciation'),
-        ('POST', f'{FINANCE}/assets/1/dispose'),
-        ('GET', f'{FINANCE}/asset-profiles'), ('GET', f'{FINANCE}/asset-profiles/1'), ('POST', f'{FINANCE}/asset-profiles'),
-        ('PATCH', f'{FINANCE}/asset-profiles/1'), ('POST', f'{FINANCE}/asset-profiles/1/archive'),
-        ('POST', f'{FINANCE}/asset-profiles/1/unarchive'),
+        ('GET', f'{FINANCE}/assets'), ('GET', f'{FINANCE}/assets/summary'),
+        ('POST', f'{FINANCE}/assets'), ('POST', f'{FINANCE}/assets/compute-depreciation'),
+        ('GET', f'{FINANCE}/asset-profiles'), ('POST', f'{FINANCE}/asset-profiles'),
     ),
     'budgets': (
-        ('GET', f'{FINANCE}/budgets'), ('GET', f'{FINANCE}/budgets/summary'), ('GET', f'{FINANCE}/budgets/1'),
-        ('POST', f'{FINANCE}/budgets'), ('PATCH', f'{FINANCE}/budgets/1'), ('POST', f'{FINANCE}/budgets/1/confirm'),
-        ('POST', f'{FINANCE}/budgets/1/cancel'), ('POST', f'{FINANCE}/budgets/1/reset-to-draft'),
-        ('POST', f'{FINANCE}/budgets/1/lines'), ('PATCH', f'{FINANCE}/budgets/1/lines/1'),
-        ('POST', f'{FINANCE}/budgets/1/lines/distribute'), ('DELETE', f'{FINANCE}/budgets/1/lines/1'),
+        ('GET', f'{FINANCE}/budgets'), ('GET', f'{FINANCE}/budgets/summary'), ('POST', f'{FINANCE}/budgets'),
         ('GET', f'{FINANCE}/reports/budget-vs-actual'),
     ),
     'analytic': (
-        ('GET', f'{FINANCE}/analytic-plans'), ('GET', f'{FINANCE}/analytic-plans/1'), ('POST', f'{FINANCE}/analytic-plans'),
-        ('PATCH', f'{FINANCE}/analytic-plans/1'), ('GET', f'{FINANCE}/analytic-accounts'),
-        ('GET', f'{FINANCE}/analytic-accounts/1'), ('POST', f'{FINANCE}/analytic-accounts'),
-        ('PATCH', f'{FINANCE}/analytic-accounts/1'),
+        ('GET', f'{FINANCE}/analytic-plans'), ('POST', f'{FINANCE}/analytic-plans'),
+        ('GET', f'{FINANCE}/analytic-accounts'), ('POST', f'{FINANCE}/analytic-accounts'),
         ('GET', f'{FINANCE}/reports/analytic'), ('GET', f'{FINANCE}/reports/analytic/lines'),
     ),
 }
@@ -61,8 +61,10 @@ class TestFinanceModulesGate(LiwanFinanceOcaCase):
             'name': 'Riyadh', 'plan_id': plan.id, 'company_id': cls.company.id,
         })
 
-    def switch(self, **modules):
-        self.env['liwan.finance.settings']._liwan_ensure(self.company).write({f'module_{key}': value for key, value in modules.items()})
+    def switch(self, company=None, **modules):
+        self.env['liwan.finance.settings']._liwan_ensure(company or self.company).write({
+            f'module_{key}': value for key, value in modules.items()
+        })
 
     def quiet_get(self, path):
         """A read that the contract-fixture recorder does not keep: these lists must not outgrow the recorded ones."""
@@ -78,7 +80,7 @@ class TestFinanceModulesGate(LiwanFinanceOcaCase):
 
     # --- sections ---------------------------------------------------------------------------------------
 
-    def test_every_route_of_a_switched_off_section_answers_module_disabled(self):
+    def test_collection_routes_of_a_switched_off_section_answer_module_disabled(self):
         for key, routes in SECTION_ROUTES.items():
             self.switch(**{key: False})
             for method, path in routes:
@@ -91,6 +93,120 @@ class TestFinanceModulesGate(LiwanFinanceOcaCase):
             for method, path in routes:
                 with self.subTest(section=key, method=method, path=path):
                     self.assertNotEqual(self.code_of(method, path), 'module_disabled')
+
+    def create_branch(self):
+        branch = self.env['res.company'].create({'name': 'Section gate branch', 'parent_id': self.company.id})
+        self.manager.company_ids = [Command.link(branch.id)]
+        return branch
+
+    def grant_branch(self, branch):
+        self.env['liwan.access.assignment']._liwan_access_create({
+            'user_id': self.manager.id, 'role_id': self.env.ref('liwan_finance.role_finance_manager').id, 'company_id': branch.id,
+        })
+        self.authenticate(self.manager.login, MANAGER_PASSWORD)
+
+    def branch_records(self, branch):
+        def account(code, kind):
+            return self.env['account.account'].with_company(branch).create({
+                'name': f'Branch {kind} {code}', 'code': code, 'account_type': kind, 'company_ids': [Command.set(branch.ids)],
+            })
+
+        journal = self.env['account.journal'].with_company(branch).create({'name': 'Branch asset journal', 'code': 'GATE', 'type': 'general'})
+        expense = account('989903', 'expense_depreciation')
+        profile = self.env['account.asset.profile'].with_company(branch).create({
+            'name': 'Branch furniture profile', 'company_id': branch.id, 'journal_id': journal.id,
+            'account_asset_id': account('989901', 'asset_fixed').id, 'account_depreciation_id': account('989902', 'asset_fixed').id,
+            'account_expense_depreciation_id': expense.id, 'method': 'linear', 'method_time': 'year',
+            'method_number': 5, 'method_period': 'year',
+        })
+        asset = self.env['account.asset'].with_company(branch).create({
+            'name': 'Branch furniture', 'profile_id': profile.id, 'purchase_value': 500, 'date_start': '2026-01-01',
+        })
+        budget = self.orm_budget(branch)
+        line = self.env['mis.budget.by.account.item'].with_company(branch).create({
+            'budget_id': budget.id, 'account_id': expense.id, 'debit': 5, 'company_id': branch.id,
+            'date_from': budget.date_from, 'date_to': budget.date_to,
+        })
+        analytic = self.cost_center.copy({'company_id': branch.id})
+        return asset, profile, budget, line, analytic
+
+    def test_record_routes_follow_the_branch_switch_for_parent_and_branch_sessions(self):
+        branch = self.create_branch()
+        asset, profile, budget, line, analytic = self.branch_records(branch)
+        asset_path = f'{FINANCE}/assets/{asset.id}'
+        profile_path = f'{FINANCE}/asset-profiles/{profile.id}'
+        budget_path = f'{FINANCE}/budgets/{budget.id}'
+        analytic_path = f'{FINANCE}/analytic-accounts/{analytic.id}'
+        line_path = f'{budget_path}/lines/{line.id}'
+        report_path = f'{FINANCE}/reports/budget-vs-actual?budget_id={budget.id}'
+        off = dict(assets=False, budgets=False, analytic=False)
+        on = dict.fromkeys(off, True)
+        self.switch(branch, **off)
+        for parent_switches in (on, off):
+            self.switch(**parent_switches)
+            for path in (asset_path, profile_path, budget_path, analytic_path, report_path):
+                with self.subTest(parent_switches=parent_switches, hidden=path):
+                    self.assertRefused(self.api('GET', path), 404, 'not_found')
+
+        self.switch(**on)
+        self.grant_branch(branch)
+        record_requests = (
+            ('GET', asset_path), ('PATCH', asset_path), ('DELETE', asset_path),
+            ('POST', f'{asset_path}/validate'), ('POST', f'{asset_path}/dispose'),
+            ('GET', profile_path), ('PATCH', profile_path), ('POST', f'{profile_path}/archive'), ('POST', f'{profile_path}/unarchive'),
+            ('GET', budget_path), ('PATCH', budget_path), ('GET', report_path),
+            ('POST', f'{budget_path}/confirm'), ('POST', f'{budget_path}/cancel'), ('POST', f'{budget_path}/reset-to-draft'),
+            ('POST', f'{budget_path}/lines'), ('POST', f'{budget_path}/lines/distribute'), ('PATCH', line_path), ('DELETE', line_path),
+            ('GET', analytic_path), ('PATCH', analytic_path),
+        )
+        for company in (self.company, branch):
+            self.switch_company(company)
+            for method, path in record_requests:
+                with self.subTest(company=company.id, disabled=path, method=method):
+                    self.assertModuleDisabled(self.api(method, path, json={}))
+            absent = f'{budget_path}/lines/{line.id + 1}'
+            self.assertRefused(self.api('PATCH', absent, json={}), 404, 'not_found')
+
+        self.switch(**off)
+        self.switch(branch, **on)
+        for company in (self.company, branch):
+            self.switch_company(company)
+            for path in (asset_path, profile_path, budget_path, analytic_path):
+                with self.subTest(company=company.id, enabled=path):
+                    result = self.api('PATCH', path, json={'name': f'Edited from {company.id}'})
+                    self.assertEqual(result.status_code, 200, result.text)
+                    self.assertEqual(result.json()['name'], f'Edited from {company.id}')
+            result = self.api('GET', report_path)
+            self.assertEqual(result.status_code, 200, result.text)
+        self.switch_company(self.company)
+        for path in (asset_path, profile_path, budget_path, analytic_path):
+            with self.subTest(enabled=path):
+                self.assertEqual(self.api('GET', path).status_code, 200)
+        self.assertModuleDisabled(self.api('GET', f'{FINANCE}/assets'))
+
+    def test_analytic_plan_visibility_precedes_the_working_company_switch(self):
+        self.switch(analytic=False)
+        plan_id = self.cost_center.plan_id.id
+        for method, payload in (('GET', None), ('PATCH', {'name': 'Must stay unchanged'})):
+            with self.subTest(method=method):
+                self.assertModuleDisabled(self.api(method, f'{FINANCE}/analytic-plans/{plan_id}', json=payload))
+                self.assertRefused(self.api(method, f'{FINANCE}/analytic-plans/{2**31 - 1}', json=payload), 404, 'not_found')
+
+    def test_analytic_report_lines_check_account_visibility_before_the_switch(self):
+        branch = self.create_branch()
+        branch_analytic = self.cost_center.copy({'company_id': branch.id})
+        self.grant_branch(branch)
+        self.switch(analytic=False)
+        self.switch(branch, analytic=False)
+        path = f'{FINANCE}/reports/analytic/lines?date_from=2026-01-01&date_to=2026-12-31&account_id='
+        self.assertModuleDisabled(self.api('GET', f'{path}{self.cost_center.id}'))
+        for hidden in (branch_analytic.id, 2**31 - 1):
+            with self.subTest(account_id=hidden):
+                self.assertRefused(self.api('GET', f'{path}{hidden}'), 404, 'not_found')
+
+    def switch_company(self, company):
+        result = self.api('POST', '/api/v1/me/company', {'company_id': company.id})
+        self.assertEqual(result.status_code, 200, result.text)
 
     def test_switching_one_section_off_closes_it_alone(self):
         self.switch(budgets=False)
@@ -119,7 +235,7 @@ class TestFinanceModulesGate(LiwanFinanceOcaCase):
         set_probe_feature(self, key='finance.enabled', enabled=False)
         for switched in (True, False):
             self.switch(assets=switched, budgets=switched, analytic=switched)
-            for path in (f'{FINANCE}/assets', f'{FINANCE}/budgets', f'{FINANCE}/analytic-plans'):
+            for path in (f'{FINANCE}/assets', f'{FINANCE}/budgets', f'{FINANCE}/analytic-plans', f'{FINANCE}/assets/{2**31 - 1}'):
                 with self.subTest(switched=switched, path=path):
                     self.assertRefused(self.api('GET', path), 403, 'feature_not_included')
 
@@ -255,6 +371,28 @@ class TestFinanceModulesGate(LiwanFinanceOcaCase):
 
     # --- asset profile and analytic inputs of a document line -------------------------------------------
 
+    def test_optional_analytic_account_uses_the_document_company_for_gate_and_lookup(self):
+        branch = self.create_branch()
+        branch_analytic = self.cost_center.copy({'company_id': branch.id})
+        parent_request = SimpleNamespace(env=self.env(context={**self.env.context, 'allowed_company_ids': [self.company.id, branch.id]}))
+        with (
+            patch.object(analytic_support, 'request', parent_request),
+            patch.object(common, 'request', parent_request),
+            patch.object(write_support, 'request', parent_request),
+        ):
+            self.switch(branch, analytic=False)
+            for value in (branch_analytic.id, None):
+                with self.assertRaises(LiwanAccessRule) as refused:
+                    analytic_support.optional_analytic_account(value, 'analytic_account_id', branch)
+                self.assertEqual(refused.exception.code, 'module_disabled')
+            self.switch(analytic=False)
+            self.switch(branch, analytic=True)
+            chosen = analytic_support.optional_analytic_account(branch_analytic.id, 'analytic_account_id', branch)
+            self.assertEqual(chosen, branch_analytic)
+            with self.assertRaises(ApiError) as refused:
+                analytic_support.optional_analytic_account(self.cost_center.id, 'analytic_account_id', branch)
+            self.assertEqual(refused.exception.field, 'analytic_account_id')
+
     def capital_bill(self, **line):
         return self.bill_body(lines=[{
             'name': 'Meeting table', 'quantity': 1, 'price_unit': 12000, 'account_id': self.account('106002').id, **line,
@@ -373,9 +511,10 @@ class TestFinanceModulesGate(LiwanFinanceOcaCase):
 
     # --- the budget guard -------------------------------------------------------------------------------
 
-    def orm_budget(self):
-        return self.env['mis.budget.by.account'].with_company(self.company).create({
-            'name': 'ORM', 'date_from': '2026-01-01', 'date_to': '2026-12-31', 'company_id': self.company.id,
+    def orm_budget(self, company=None):
+        company = company or self.company
+        return self.env['mis.budget.by.account'].with_company(company).create({
+            'name': 'ORM', 'date_from': '2026-01-01', 'date_to': '2026-12-31', 'company_id': company.id,
         })
 
     def orm_item(self, budget):
