@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-import re
+import ast
 from pathlib import Path
 from unittest.mock import patch
 
@@ -8,6 +8,7 @@ from psycopg2 import IntegrityError
 from odoo import Command
 from odoo.tests import tagged
 
+from .common import MANAGER_PASSWORD
 from .oca_common import ASSETS, LiwanFinanceOcaCase
 from .write_common import INVOICES, PASSWORD, PAYMENTS, LiwanFinanceWriteCase
 
@@ -19,6 +20,45 @@ class KeyedPost:
     def send(self, path, body, key=None):
         headers = {'Content-Type': 'application/json', **({'Idempotency-Key': key} if key else {})}
         return self.url_open(path, json=body, headers=headers, method='POST')
+
+
+def _decorators(method):
+    """Decorator names and nodes, for both bare and called decorators."""
+    result = {}
+    for decorator in method.decorator_list:
+        symbol = decorator.func if isinstance(decorator, ast.Call) else decorator
+        if isinstance(symbol, ast.Name):
+            result[symbol.id] = decorator
+        elif isinstance(symbol, ast.Attribute):
+            result[symbol.attr] = decorator
+    return result
+
+
+def _uses_idempotency(method, methods, visited):
+    """Follow local controller calls, including routes that gate before calling a decorated helper."""
+    if method.name in visited:
+        return False
+    visited.add(method.name)
+    if 'idempotent' in _decorators(method):
+        return True
+    return any(
+        _uses_idempotency(methods[node.func.attr], methods, visited)
+        for node in ast.walk(method)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name) and node.func.value.id == 'self'
+        and node.func.attr in methods
+    )
+
+
+def _idempotent_route_capabilities(source):
+    for controller in ast.parse(source).body:
+        if not isinstance(controller, ast.ClassDef):
+            continue
+        methods = {node.name: node for node in controller.body if isinstance(node, ast.FunctionDef)}
+        for method in methods.values():
+            decorators = _decorators(method)
+            if 'route' in decorators and 'requires_capability' in decorators and _uses_idempotency(method, methods, set()):
+                yield from map(ast.literal_eval, decorators['requires_capability'].args)
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -341,7 +381,8 @@ class TestFinanceIdempotency(KeyedPost, LiwanFinanceWriteCase):
         controllers = Path(__file__).resolve().parents[1] / 'controllers'
         capabilities = set()
         for source in controllers.glob('*.py'):
-            capabilities.update(re.findall(r"@requires_capability\('([\w.]+)'\)\s+@idempotent", source.read_text()))
+            capabilities.update(_idempotent_route_capabilities(source.read_text()))
+        self.assertIn('finance.assets.manage', capabilities)
         self.assertIn('finance.zatca.submit', capabilities)
         store = self.env['ir.model']._get('liwan.finance.idempotency')
         for key in sorted(capabilities):
@@ -381,10 +422,13 @@ class TestFinanceAssetIdempotency(KeyedPost, LiwanFinanceOcaCase):
 
     def test_a_repeated_asset_create_makes_one_asset(self):
         before = self.asset_count()
-        first = self.send(ASSETS, self.asset_body(), 'asset-create-1')
-        second = self.send(ASSETS, self.asset_body(), 'asset-create-1')
+        body = self.asset_body()
+        first = self.send(ASSETS, body, 'asset-create-1')
+        second = self.send(ASSETS, body, 'asset-create-1')
         self.assertEqual((first.status_code, second.status_code), (201, 201), first.text)
         self.assertEqual(first.json(), second.json())
+        self.env['liwan.finance.settings']._liwan_ensure(self.company).module_assets = False
+        self.assertRefused(self.send(ASSETS, body, 'asset-create-1'), 403, 'module_disabled')
         self.assertEqual(self.asset_count() - before, 1)
 
     def test_a_repeated_asset_sale_books_one_removal(self):
@@ -397,6 +441,38 @@ class TestFinanceAssetIdempotency(KeyedPost, LiwanFinanceOcaCase):
         self.assertEqual((first.json()['state'], second.json()), ('removed', first.json()))
         self.assertEqual(len(self.removals(asset_id)), 1)
         self.assertEqual(len(self.removals(asset_id).move_id), 1)
+
+    def test_parent_cannot_replay_a_branch_disposal_after_switch_off_or_grant_revocation(self):
+        branch = self.env['res.company'].create({'name': 'Disposal replay branch', 'parent_id': self.company.id})
+        self.manager.company_ids = [Command.link(branch.id)]
+        assignment = self.env['liwan.access.assignment']._liwan_access_create({
+            'user_id': self.manager.id, 'role_id': self.env.ref('liwan_finance.role_finance_manager').id, 'company_id': branch.id,
+        })
+        journal = self.env['account.journal'].with_company(branch).create({'name': 'Branch asset journal', 'code': 'RPLY', 'type': 'general'})
+        asset_account = self.env['account.account'].with_company(branch).create({
+            'code': '989901', 'name': 'Branch fixed asset', 'account_type': 'asset_fixed',
+        })
+        profile = self.profile.with_company(branch).copy({
+            'name': 'Branch disposal profile', 'company_id': branch.id, 'journal_id': journal.id, 'account_asset_id': asset_account.id,
+        })
+        asset = self.env['account.asset'].with_company(branch).create(self.asset_body(profile_id=profile.id, company_id=branch.id))
+        asset.validate()
+        self.authenticate(self.manager.login, MANAGER_PASSWORD)
+        depreciation = self.api('POST', f'{ASSETS}/compute-depreciation', json={'date': '2025-12-31'})
+        self.assertEqual(depreciation.status_code, 200, depreciation.text)
+        route = f'{ASSETS}/{asset.id}/dispose'
+        body = {'date_remove': '2026-01-01', 'min_account_id': self.loss.id}
+        key = 'branch-dispose-1'
+        first = self.send(route, body, key)
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(self.send(route, body, key).json(), first.json())
+
+        self.env['liwan.finance.settings']._liwan_ensure(branch).module_assets = False
+        self.assertRefused(self.send(route, body, key), 403, 'module_disabled')
+        assignment._liwan_access_unlink()
+        self.authenticate(self.manager.login, MANAGER_PASSWORD)
+        self.assertRefused(self.send(route, body, key), 404, 'not_found')
+        self.assertEqual(len(self.removals(asset.id)), 1)
 
     def test_the_same_key_for_another_asset_body_is_refused(self):
         self.send(ASSETS, self.asset_body(), 'asset-reuse-1')

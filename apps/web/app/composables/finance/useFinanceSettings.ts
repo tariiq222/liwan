@@ -37,7 +37,7 @@ export function usePublishFinanceSections() {
 
 const scopeOwner = (scope: FinanceSetupScope | null) => scope && sectionsOwner(scope.userId, scope.companyId)
 
-/** The finance settings, read by the holders of `finance.setup.read` (`can_manage` says who may write); other finance readers get the switches from `useLoadFinanceSections`. */
+/** Finance settings require `finance.setup.read` (`can_manage` says who may write). Finance and payroll readers get the switches from `useLoadFinanceSections`. */
 export function useFinanceSettings(enabled: MaybeRefOrGetter<boolean> = true) {
   const { $api } = useApi()
   const { scope } = useFinanceSetupScope()

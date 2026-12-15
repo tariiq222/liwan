@@ -28,6 +28,7 @@ SECTION_ROUTES = {
     ),
     'budgets': (
         ('GET', f'{FINANCE}/budgets'), ('GET', f'{FINANCE}/budgets/summary'), ('POST', f'{FINANCE}/budgets'),
+        ('GET', f'{FINANCE}/reports/budget-vs-actual'),
     ),
     'analytic': (
         ('GET', f'{FINANCE}/analytic-plans'), ('POST', f'{FINANCE}/analytic-plans'),
@@ -138,13 +139,17 @@ class TestFinanceModulesGate(LiwanFinanceOcaCase):
         analytic_path = f'{FINANCE}/analytic-accounts/{analytic.id}'
         line_path = f'{budget_path}/lines/{line.id}'
         report_path = f'{FINANCE}/reports/budget-vs-actual?budget_id={budget.id}'
-        for path in (asset_path, profile_path, budget_path, analytic_path, report_path):
-            with self.subTest(hidden=path):
-                self.assertRefused(self.api('GET', path), 404, 'not_found')
-
-        self.grant_branch(branch)
         off = dict(assets=False, budgets=False, analytic=False)
         on = dict.fromkeys(off, True)
+        self.switch(branch, **off)
+        for parent_switches in (on, off):
+            self.switch(**parent_switches)
+            for path in (asset_path, profile_path, budget_path, analytic_path, report_path):
+                with self.subTest(parent_switches=parent_switches, hidden=path):
+                    self.assertRefused(self.api('GET', path), 404, 'not_found')
+
+        self.switch(**on)
+        self.grant_branch(branch)
         record_requests = (
             ('GET', asset_path), ('PATCH', asset_path), ('DELETE', asset_path),
             ('POST', f'{asset_path}/validate'), ('POST', f'{asset_path}/dispose'),
@@ -154,7 +159,6 @@ class TestFinanceModulesGate(LiwanFinanceOcaCase):
             ('POST', f'{budget_path}/lines'), ('POST', f'{budget_path}/lines/distribute'), ('PATCH', line_path), ('DELETE', line_path),
             ('GET', analytic_path), ('PATCH', analytic_path),
         )
-        self.switch(branch, **off)
         for company in (self.company, branch):
             self.switch_company(company)
             for method, path in record_requests:
@@ -179,6 +183,26 @@ class TestFinanceModulesGate(LiwanFinanceOcaCase):
             with self.subTest(enabled=path):
                 self.assertEqual(self.api('GET', path).status_code, 200)
         self.assertModuleDisabled(self.api('GET', f'{FINANCE}/assets'))
+
+    def test_analytic_plan_visibility_precedes_the_working_company_switch(self):
+        self.switch(analytic=False)
+        plan_id = self.cost_center.plan_id.id
+        for method, payload in (('GET', None), ('PATCH', {'name': 'Must stay unchanged'})):
+            with self.subTest(method=method):
+                self.assertModuleDisabled(self.api(method, f'{FINANCE}/analytic-plans/{plan_id}', json=payload))
+                self.assertRefused(self.api(method, f'{FINANCE}/analytic-plans/{2**31 - 1}', json=payload), 404, 'not_found')
+
+    def test_analytic_report_lines_check_account_visibility_before_the_switch(self):
+        branch = self.create_branch()
+        branch_analytic = self.cost_center.copy({'company_id': branch.id})
+        self.grant_branch(branch)
+        self.switch(analytic=False)
+        self.switch(branch, analytic=False)
+        path = f'{FINANCE}/reports/analytic/lines?date_from=2026-01-01&date_to=2026-12-31&account_id='
+        self.assertModuleDisabled(self.api('GET', f'{path}{self.cost_center.id}'))
+        for hidden in (branch_analytic.id, 2**31 - 1):
+            with self.subTest(account_id=hidden):
+                self.assertRefused(self.api('GET', f'{path}{hidden}'), 404, 'not_found')
 
     def switch_company(self, company):
         result = self.api('POST', '/api/v1/me/company', {'company_id': company.id})

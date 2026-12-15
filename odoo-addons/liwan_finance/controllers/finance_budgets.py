@@ -363,6 +363,7 @@ class FinanceBudgetController(http.Controller):
         require_capability('finance.budgets.read')
         args = request.httprequest.args
         if not args.get('budget_id'):
+            require_finance_module('budgets')
             raise ApiError(422, 'invalid', 'budget_id is required', field='budget_id')
         budget = _find_budget(parse_positive_int(args['budget_id'], 'budget_id'))
         date_to = parse_day(args['date_to'], 'date_to') if args.get('date_to') else budget.date_to
