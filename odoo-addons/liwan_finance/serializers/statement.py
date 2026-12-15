@@ -31,6 +31,11 @@ def _kind(account_type):
     return 'receivable' if account_type == 'asset_receivable' else 'payable'
 
 
+def _owed_sign(account_type):
+    """Payable balances are credits (negative in the engines); the API shows what is owed to suppliers as positive."""
+    return -1 if account_type == 'liability_payable' else 1
+
+
 def _period(date_from, date_to, only_posted, currency):
     return {
         'date_from': dump_day(date_from),
@@ -113,14 +118,14 @@ def dump_general_ledger(company, date_from, date_to, only_posted, rows):
     }
 
 
-def _dump_buckets(source, keys, currency):
-    return {name: currency.round(source[key]) for name, key in keys}
+def _dump_buckets(source, keys, currency, sign=1):
+    return {name: currency.round(sign * source[key]) + 0.0 for name, key in keys}
 
 
 def _sum_buckets(rows, currency):
     return {
-        **{name: currency.round(sum(row[name] for row in rows)) for name in AGED_BUCKET_NAMES},
-        'total': currency.round(sum(row['total'] for row in rows)),
+        **{name: currency.round(sum(row[name] for row in rows)) + 0.0 for name in AGED_BUCKET_NAMES},
+        'total': currency.round(sum(row['total'] for row in rows)) + 0.0,
     }
 
 
@@ -132,11 +137,12 @@ def dump_aged_partner_balance(company, date_at, only_posted, account_type, value
     currency = company.currency_id
     by_account = {}
     for account, partner, buckets in values:
-        amounts = {name: currency.round(buckets[name]) for name in AGED_BUCKET_NAMES}
+        sign = _owed_sign(account_type)
+        amounts = {name: currency.round(sign * buckets[name]) + 0.0 for name in AGED_BUCKET_NAMES}
         by_account.setdefault(account, []).append({
             'partner': _partner(partner.id, partner.display_name),
             **amounts,
-            'total': currency.round(sum(amounts.values())),
+            'total': currency.round(sum(amounts.values())) + 0.0,
         })
     accounts = []
     for account in sorted(by_account, key=lambda found: found.code):
@@ -156,7 +162,7 @@ def dump_aged_partner_balance(company, date_at, only_posted, account_type, value
     }
 
 
-def _dump_statement_line(line, move_line, activity):
+def _dump_statement_line(line, move_line, activity, sign):
     return {
         'date': dump_day(move_line.date),
         'date_due': dump_day(move_line.date_maturity or move_line.date),
@@ -165,8 +171,8 @@ def _dump_statement_line(line, move_line, activity):
         'label': line['name'],
         'debit': line['debit'],
         'credit': line['credit'],
-        'open_amount': line['open_amount'],
-        'balance': line['balance'] if activity else None,
+        'open_amount': sign * line['open_amount'] + 0.0,
+        'balance': sign * line['balance'] + 0.0 if activity else None,
     }
 
 
@@ -179,7 +185,7 @@ def statement_line_ids(values):
     return ids
 
 
-def _dump_statement_lines(block_lines, move_lines, activity):
+def _dump_statement_lines(block_lines, move_lines, activity, sign):
     """One currency block's lines, the guarded ones summed per accounting fact."""
     if not block_lines:
         return []
@@ -189,7 +195,7 @@ def _dump_statement_lines(block_lines, move_lines, activity):
     lines = next(iter(items)).env['account.move.line'].concat(*items)
     return collapse_guarded_lines(
         lines,
-        lambda line: _dump_statement_line(items[line], line, activity),
+        lambda line: _dump_statement_line(items[line], line, activity, sign),
         ('debit', 'credit', 'open_amount'),
         'label',
     )
@@ -202,21 +208,22 @@ def dump_partner_statement(company, partner, account_type, date_from, date_to, v
     ``date_from`` is None for an outstanding statement.
     """
     activity = date_from is not None
+    sign = _owed_sign(account_type)
     currencies = values['Currencies']
     blocks = []
     for currency_id, block in values['data'][partner.id]['currencies'].items():
         currency = currencies[currency_id]
-        lines = _dump_statement_lines(block['lines'], move_lines, activity)
+        lines = _dump_statement_lines(block['lines'], move_lines, activity, sign)
         buckets = block.get('buckets') or {}
         blocks.append({
             'currency': currency.name,
-            'balance_forward': currency.round(block['balance_forward']),
-            'amount_due': currency.round(block['amount_due']),
-            'ending_balance': currency.round(block['ending_balance']),
+            'balance_forward': currency.round(sign * block['balance_forward']) + 0.0,
+            'amount_due': currency.round(sign * block['amount_due']) + 0.0,
+            'ending_balance': currency.round(sign * block['ending_balance']) + 0.0,
             'lines': lines,
             'buckets': {
-                **_dump_buckets(buckets, STATEMENT_BUCKETS, currency),
-                'total': currency.round(buckets['balance']),
+                **_dump_buckets(buckets, STATEMENT_BUCKETS, currency, sign),
+                'total': currency.round(sign * buckets['balance']) + 0.0,
             } if buckets else None,
         })
     return {

@@ -150,7 +150,7 @@ export function assetProfileDraft(profile?: FinanceAssetProfile): AssetProfileDr
     methodTime: profile?.method_time ?? 'year',
     methodNumber: profile?.method_number ?? 5,
     methodPeriod: profile?.method_period ?? 'year',
-    prorata: profile?.prorata ?? false,
+    prorata: profile?.prorata ?? true,
     assetAccountId: profile?.asset_account.id ?? null,
     depreciationAccountId: profile?.depreciation_account.id ?? null,
     expenseAccountId: profile?.expense_account.id ?? null,
