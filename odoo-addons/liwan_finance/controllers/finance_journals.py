@@ -44,7 +44,7 @@ def _require_free_code(code, company, journal=None):
 def _values(parsed, company):
     values = {key: parsed[key] for key in ('name', 'code', 'type') if key in parsed}
     if 'currency' in parsed:
-        request.env['liwan.finance.settings']._liwan_require_currency(parsed['currency'])
+        request.env['liwan.finance.settings']._liwan_require_currency(parsed['currency'], company)
         values['currency_id'] = currency_id_of(parsed['currency'])
     if 'default_account_id' in parsed:
         values['default_account_id'] = company_records(

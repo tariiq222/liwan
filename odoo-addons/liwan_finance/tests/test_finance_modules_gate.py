@@ -231,6 +231,28 @@ class TestFinanceModulesGate(LiwanFinanceOcaCase):
         working._liwan_require_module('analytic', branch)
         working._liwan_require_currency('USD', branch)
 
+    def test_a_granted_branch_journal_currency_follows_the_branch_switch_not_the_working_company(self):
+        branch = self.env['res.company'].create({'name': 'Journal Branch', 'parent_id': self.company.id})
+        self.manager.company_ids = [Command.set((self.company | branch).ids)]
+        role = self.env['liwan.access.role'].with_company(branch)._liwan_access_create({
+            'key': 'finance_branch_journal_manager', 'name_ar': 'Branch journal manager',
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([
+                ('key', 'in', ['finance.journals.read', 'finance.journals.manage']),
+            ]).ids)],
+        })
+        self.env['liwan.access.assignment']._liwan_access_create({
+            'user_id': self.manager.id, 'role_id': role.id, 'company_id': branch.id,
+        })
+        journal = self.env['account.journal'].create({
+            'name': 'Branch memo', 'code': 'BRM', 'type': 'general', 'company_id': branch.id,
+        })
+        self.switch(multi_currency=True)
+        self.env['liwan.finance.settings']._liwan_ensure(branch).write({'module_multi_currency': False})
+        self.assertModuleDisabled(self.api('PATCH', f'{FINANCE}/journals/{journal.id}', json={'currency': 'USD'}))
+        self.assertFalse(journal.currency_id)
+        self.env['liwan.finance.settings']._liwan_ensure(branch).write({'module_multi_currency': True})
+        self.assertEqual(self.api('PATCH', f'{FINANCE}/journals/{journal.id}', json={'currency': 'USD'}).status_code, 200)
+
     # --- asset profile and analytic inputs of a document line -------------------------------------------
 
     def capital_bill(self, **line):
