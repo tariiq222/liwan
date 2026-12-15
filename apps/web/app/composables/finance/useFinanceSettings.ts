@@ -16,6 +16,7 @@ import { financeSetupScopeToken, type FinanceSetupScope } from './financeFiscalS
 import { hasFeature } from '../../modules/registry'
 import { useFinanceSetupScope } from './useFinanceSetup'
 import { EXPECTED_COMPANY_HEADER } from '../useApi'
+import { sectionsOwner, useTenantSectionsRecord } from '../useTenantSections'
 
 export const financeSettingsKey = ['finance', 'settings'] as const
 export const financePresetsKey = ['finance', 'settings-presets'] as const
@@ -28,11 +29,13 @@ export function financeSectionsOf(modules: FinanceModules): Record<string, boole
   return Object.fromEntries(FINANCE_MODULE_KEYS.map(key => [`finance.${key}`, modules[key]]))
 }
 
-/** Hands the switches to the identity, so the navigation, the palette and the create buttons follow them at once. */
+/** Hands the switches read for `owner` (see `sectionsOwner`) to the identity, so the navigation, the palette and the create buttons follow them at once. */
 export function usePublishFinanceSections() {
-  const sections = useTenantSections()
-  return (read: FinanceSections) => { sections.value = { ...sections.value, ...financeSectionsOf(read.modules) } }
+  const { record } = useTenantSectionsRecord()
+  return (owner: string, read: FinanceSections) => record(owner, financeSectionsOf(read.modules))
 }
+
+const scopeOwner = (scope: FinanceSetupScope | null) => scope && sectionsOwner(scope.userId, scope.companyId)
 
 /** The finance settings, read by the holders of `finance.setup.read` (`can_manage` says who may write); other finance readers get the switches from `useLoadFinanceSections`. */
 export function useFinanceSettings(enabled: MaybeRefOrGetter<boolean> = true) {
@@ -44,7 +47,10 @@ export function useFinanceSettings(enabled: MaybeRefOrGetter<boolean> = true) {
     enabled: computed(() => toValue(enabled) && scope.value !== null),
     queryFn: () => $api('/api/v1/finance/settings', { schema: FinanceSettingsSchema }),
   })
-  watch(query.data, (settings) => { if (settings) publish(settings) }, { immediate: true })
+  watch(query.data, (settings) => {
+    const owner = scopeOwner(scope.value)
+    if (settings && owner) publish(owner, settings)
+  }, { immediate: true })
   return query
 }
 
@@ -70,9 +76,11 @@ export function useSaveFinanceSettings() {
   const publish = usePublishFinanceSections()
   return useMutation({
     mutationFn: (body: FinanceSettingsPatch) => $api('/api/v1/finance/settings', { method: 'PATCH', body, schema: FinanceSettingsSchema }),
-    onSuccess: async (saved) => {
+    // The switches belong to the identity that saved, which may have moved on when the answer arrives.
+    onMutate: () => scopeOwner(scope.value),
+    onSuccess: async (saved, _body, owner) => {
       qc.setQueryData(scopeLeaf(financeSettingsKey, scope.value), saved)
-      publish(saved)
+      if (owner) publish(owner, saved)
       await qc.invalidateQueries({ queryKey: financePresetsKey })
     },
   })
@@ -96,28 +104,27 @@ type SessionIdentity = { id: number; company: { id: number }; capabilities: read
 /**
  * Reads the switches once per user and company, before the first page renders (the route middleware), so a direct link
  * to a switched-off section is judged on the server render too. Every finance reader may read them (`/finance/sections`,
- * not the settings). The server enforces every switch itself: a read that fails leaves the sections open and is not
- * tried again until the user or the company changes.
+ * not the settings). The server enforces every switch itself: a read that fails leaves the
+ * sections open, is logged once, and is not tried again until the user or the company changes.
  *
  * The route guard runs outside a component, where `useApi` (it needs the i18n instance of a component) cannot be
  * called, so this is a plain request that carries the visitor's session (`useRequestFetch`) and the company the
- * identity names.
+ * identity names. It is not retried: a guard that waits for a timeout twice would hold every navigation.
  */
 export function useLoadFinanceSections() {
   const requestFetch = useRequestFetch()
   const publish = usePublishFinanceSections()
-  const loadedFor = useState<string | null>('finance-sections-owner', () => null)
+  const { isRecorded, record } = useTenantSectionsRecord()
   return async (me: SessionIdentity) => {
     if (!me || !hasFeature(me, 'finance.enabled') || !me.capabilities.some(capability => capability.startsWith('finance.'))) return
-    const owner = `${me.id}:${me.company.id}`
-    if (loadedFor.value === owner) return
+    const owner = sectionsOwner(me.id, me.company.id)
+    if (isRecorded(owner)) return
     try {
-      const sections = await requestFetch('/api/v1/finance/sections', { headers: { [EXPECTED_COMPANY_HEADER]: String(me.company.id) } })
-      publish(FinanceSectionsSchema.parse(sections))
+      const sections = await requestFetch('/api/v1/finance/sections', { retry: 0, headers: { [EXPECTED_COMPANY_HEADER]: String(me.company.id) } })
+      publish(owner, FinanceSectionsSchema.parse(sections))
     } catch (error) {
       console.warn('[liwan] finance sections unavailable; sections stay open', error)
-    } finally {
-      loadedFor.value = owner
+      record(owner, {})
     }
   }
 }
