@@ -509,13 +509,22 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         self.write_ok({'cheques': False})
         self.assertTrue(self.row(branch).module_cheques)
 
-    def test_a_company_created_by_a_user_who_is_not_the_superuser_gets_its_record_too(self):
-        creator = self.grantee('finance_settings_creator', [self.company])
-        creator.group_ids = [Command.link(self.env.ref('base.group_system').id)]
+    def test_a_company_created_by_a_user_without_a_finance_capability_gets_its_record_too(self):
+        creator = new_test_user(
+            self.env, login='finance_settings_creator', groups='liwan_core.group_vendor_support',
+        )
+        self.assertFalse(self.env['liwan.finance.settings'].with_user(creator).has_access('create'))
         root = self.env['res.company'].with_user(creator).create({'name': 'Finance Settings Created Root'})
         self.assertEqual(root.env.user, creator)
         self.assertEqual((self.row(root).revision, self.row(root).module_cheques), (1, False))
         self.assertEqual({key: self.row(root)[f'module_{key}'] for key in MODULE_KEYS}, MODULE_DEFAULTS)
+
+    def test_a_branch_created_with_a_parent_of_non_default_values_copies_them(self):
+        self.write_ok({'cheques': True, 'budgets': False})
+        branch = self.branch_of(self.company, 'Finance Settings Copy Branch')
+        self.assertEqual(
+            {key: self.row(branch)[f'module_{key}'] for key in MODULE_KEYS}, {**MODULE_DEFAULTS, 'cheques': True, 'budgets': False},
+        )
 
     def test_a_branch_created_through_the_administrator_flow_copies_its_parent(self):
         profile = self.env.ref('liwan_platform.tenant_profile')

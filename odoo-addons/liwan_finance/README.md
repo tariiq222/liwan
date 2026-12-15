@@ -611,7 +611,8 @@ Odoo's translated names, in the language of the request user; nothing is hardcod
 ## Finance settings: the optional sections (`liwan.finance.settings`)
 
 One record per company (`_liwan_scope = 'company'`) holds the tenant's switches for the optional sections of Finance. A new
-branch starts with a copy of its parent's values. `res.company.create` provisions the record, and the product creates
+branch starts with a copy of its parent's values. `res.company.create` provisions the record for every company it creates, whoever the creator is and whether or not the
+creator holds a finance capability (the provisioning runs elevated). The product creates
 its companies as the superuser (the administrator flow `_liwan_create_branch` in `liwan_platform/models/entitlement_service.py`
 and the operator's branch fulfilment in `tools/shared_saas_lifecycle/subscription_effect.py`); the migration provisions the
 companies that already exist. A company whose record was removed or that was created another way reads its parent's values
