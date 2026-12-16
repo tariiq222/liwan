@@ -1274,3 +1274,9 @@ msgstr "لا يمكن أن يقل أساس الإهلاك عن المبلغ ال
 #: code:addons/liwan_finance/models/account_asset.py:0
 msgid "Depreciation schedule must end after the last posted depreciation line (%(date)s)."
 msgstr "يجب أن ينتهي جدول الإهلاك بعد آخر سطر إهلاك مرحّل (%(date)s)."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_asset.py:0
+msgid "Cannot delete an asset that has posted depreciation or disposal entries in the ledger."
+msgstr "لا يمكن حذف أصل ثابت له قيود إهلاك أو استبعاد مرحّلة في دفتر الأستاذ."

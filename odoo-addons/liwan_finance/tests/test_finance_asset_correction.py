@@ -602,10 +602,28 @@ class TestFinanceAssetCorrection(LiwanFinanceOcaCase):
         self.assertIn('reset_to_draft', rev1.json()['allowed_actions'])
         self.assertEqual(self.reset_to_draft(asset).status_code, 200)
         # Even after reset-to-draft unlinks all draft lines, both historical sides stay guarded!
+        draft_after_rev = self.api('GET', f'{ASSETS}/{asset["id"]}').json()
+        self.assertNotIn('delete', draft_after_rev['allowed_actions'])
+        self.assertIn({'action': 'delete', 'reason': 'has_posted_depreciation'}, draft_after_rev['blocked_actions'])
+        # Deleting the draft asset is refused so historical asset_id links and entry guards stay intact forever!
+        self.assertRefused(self.api('DELETE', f'{ASSETS}/{asset["id"]}'), 422, 'has_posted_depreciation')
         for entry_id in (move2_id, rev_move2_id):
             detail = self.api('GET', f'{ENTRIES}/{entry_id}').json()
             self.assertNotIn('reset_to_draft', detail['allowed_actions'])
             self.assertRefused(self.api('POST', f'{ENTRIES}/{entry_id}/reset-to-draft', json={}), 422, 'asset_linked_entry')
+        # Same for a bill-linked asset with reversed depreciation history: bill reset-to-draft is also refused!
+        bill_id, bill_asset = self.create_bill_asset(validate=True, amount=6000, day='2024-01-01')
+        self.assertEqual(self.api('POST', f'{ASSETS}/compute-depreciation', json={'date': '2024-12-31'}).status_code, 200)
+        b_posted = [line for line in self.deprec_lines(self.api('GET', f'{ASSETS}/{bill_asset["id"]}').json()) if line['posted']]
+        b_orig_move_id = b_posted[-1]['entry']['id']
+        self.assertEqual(self.reverse_line(bill_asset, b_posted[-1]['id']).status_code, 200)
+        b_rev_move_id = self.env['account.move'].browse(b_orig_move_id).reversal_move_ids.id
+        self.assertEqual(self.reset_to_draft(bill_asset).status_code, 200)
+        self.assertRefused(self.api('DELETE', f'{ASSETS}/{bill_asset["id"]}'), 422, 'has_posted_depreciation')
+        self.assertRefused(self.api('POST', f'{INVOICES}/{bill_id}/reset-to-draft', json={}), 422, 'has_posted_depreciation')
+        for entry_id in (b_orig_move_id, b_rev_move_id):
+            self.assertRefused(self.api('POST', f'{ENTRIES}/{entry_id}/reset-to-draft', json={}), 422, 'asset_linked_entry')
+
         # Re-validate and re-post -> both historical moves remain guarded.
         self.assertEqual(self.api('POST', f'{ASSETS}/{asset["id"]}/validate', json={}).status_code, 200)
         self.assertEqual(self.api('POST', f'{ASSETS}/compute-depreciation', json={'date': '2023-12-31'}).status_code, 200)
@@ -750,6 +768,82 @@ class TestFinanceAssetCorrection(LiwanFinanceOcaCase):
         self.assertEqual(even_balances, {'106007': 5000.0, '101001': 1000.0, '106002': -6000.0})
         self.assertAlmostEqual(self.gl_balance('106002') - base_106002, 0.0, places=2)
         self.assertAlmostEqual(self.gl_balance('106007') - base_106007, 0.0, places=2)
+
+        # 5. Profile sharing the SAME account for both account_asset_id and account_depreciation_id with non-zero salvage:
+        #    disposal adjusts ONLY the gross-cost credit line (never the accumulated-depreciation debit line), stays balanced,
+        #    clears net balance to 0, and books exact gain/loss.
+        shared_acc = self.env['account.account'].with_company(self.company).create({
+            'code': '106999', 'name': 'Shared Asset & Depr Account', 'account_type': 'asset_fixed',
+            'company_ids': [Command.set(self.company.ids)],
+        })
+        shared_profile = self.env['account.asset.profile'].with_company(self.company).create({
+            'name': 'Shared account 2y', 'company_id': self.company.id,
+            'account_asset_id': shared_acc.id, 'account_depreciation_id': shared_acc.id,
+            'account_expense_depreciation_id': self.account('400064').id,
+            'journal_id': self._journal(self.company, 'general').id,
+            'method': 'linear', 'method_time': 'year', 'method_number': 2, 'method_period': 'year',
+        })
+        shared_bill = self.api('POST', INVOICES, json={
+            'move_type': 'in_invoice', 'partner_id': self.vendor.id,
+            'invoice_date': '2022-01-01', 'invoice_date_due': '2022-01-01',
+            'lines': [{
+                'name': 'Shared-account machine', 'account_id': shared_acc.id,
+                'quantity': 1, 'price_unit': 10000, 'asset_profile_id': shared_profile.id,
+            }],
+        })
+        self.assertEqual(shared_bill.status_code, 201, shared_bill.text)
+        posted_shared = self.api('POST', f'{INVOICES}/{shared_bill.json()["id"]}/post', json={})
+        self.assertEqual(posted_shared.status_code, 200, posted_shared.text)
+        shared_asset_id = posted_shared.json()['lines'][0]['asset']['id']
+        self.assertEqual(self.api('POST', f'{ASSETS}/{shared_asset_id}/validate', json={}).status_code, 200)
+        self.assertEqual(
+            self.correct({'id': shared_asset_id}, salvage_value=1000, reason='Shared account salvage').status_code, 200,
+        )
+        # Depreciate 2022 & 2023 (4,500 + 4,500 = 9,000; carrying = 1,000, state = close).
+        self.assertEqual(self.api('POST', f'{ASSETS}/compute-depreciation', json={'date': '2023-12-31'}).status_code, 200)
+        self.assertAlmostEqual(self.gl_balance('106999'), 1000.0, places=2)
+        # Sell for 1,400 -> gain = 400; net on 106999 clears to 0.00!
+        disp_shared = self.api('POST', f'{ASSETS}/{shared_asset_id}/dispose', json={
+            'date_remove': '2024-02-01', 'sale_value': 1400, 'sale_account_id': self.account('101001').id,
+            'plus_account_id': self.gain_account.id, 'min_account_id': self.loss_account.id,
+        })
+        self.assertEqual(disp_shared.status_code, 200, disp_shared.text)
+        shared_move = self.env['account.asset'].browse(shared_asset_id).depreciation_line_ids.filtered(
+            lambda row: row.type == 'remove',
+        ).move_id
+        self.assertEqual(shared_move.state, 'posted')
+        self.assertAlmostEqual(sum(shared_move.line_ids.mapped('balance')), 0.0, places=2)
+        shared_acc_lines = shared_move.line_ids.filtered(lambda row: row.account_id == shared_acc)
+        self.assertEqual(sorted((round(row.debit, 2), round(row.credit, 2)) for row in shared_acc_lines), [(0.0, 10000.0), (9000.0, 0.0)])
+        gain_line = shared_move.line_ids.filtered(lambda row: row.account_id == self.gain_account)
+        self.assertEqual((round(gain_line.debit, 2), round(gain_line.credit, 2)), (0.0, 400.0))
+        self.assertAlmostEqual(self.gl_balance('106999'), 0.0, places=2)
+
+    def test_batch_compute_values_isolates_multiple_assets(self):
+        # Two assets with different values, salvage values, and dates computed together in one _compute_values batch.
+        a1 = self.create_asset(purchase_value=12000, date_start='2023-01-01')
+        a2 = self.create_asset(purchase_value=10000, date_start='2024-01-01')
+        # Post through 2024-12-31: a1 posts 2023+2024 (4,800), a2 posts 2024 (2,000).
+        self.assertEqual(self.api('POST', f'{ASSETS}/compute-depreciation', json={'date': '2024-12-31'}).status_code, 200)
+        # a1: base 10,800, posted 4,800 -> remaining 6,000 = 2,000/yr x 3; a2: base 8,800, posted 2,000 -> remaining 6,800 = 1,700/yr x 4.
+        self.assertEqual(self.correct(a1, salvage_value=1200, reason='A1 salvage').status_code, 200)
+        self.assertEqual(self.correct(a2, salvage_value=1200, reason='A2 salvage').status_code, 200)
+        rec1 = self.env['account.asset'].browse(a1['id'])
+        rec2 = self.env['account.asset'].browse(a2['id'])
+        batch = (rec1.depreciation_line_ids | rec2.depreciation_line_ids).filtered(
+            lambda row: row.type == 'depreciate' and not row.move_check,
+        )
+        batch._compute_values()
+        l1 = rec1.depreciation_line_ids.filtered(lambda row: row.type == 'depreciate' and not row.move_check).sorted('line_date')
+        l2 = rec2.depreciation_line_ids.filtered(lambda row: row.type == 'depreciate' and not row.move_check).sorted('line_date')
+        self.assertEqual(
+            [(round(row.depreciated_value, 2), round(row.remaining_value, 2)) for row in l1],
+            [(4800.0, 4000.0), (6800.0, 2000.0), (8800.0, 0.0)],
+        )
+        self.assertEqual(
+            [(round(row.depreciated_value, 2), round(row.remaining_value, 2)) for row in l2],
+            [(2000.0, 5100.0), (3700.0, 3400.0), (5400.0, 1700.0), (7100.0, 0.0)],
+        )
 
     def test_small_remaining_balance_never_produces_negative_lines(self):
         settings = self.env['liwan.finance.settings']._liwan_ensure(self.company)

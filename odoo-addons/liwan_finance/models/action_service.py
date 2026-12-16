@@ -180,7 +180,8 @@ class LiwanFinanceActions(models.AbstractModel):
         write_block = self._liwan_write_block() if write_block is UNSET else write_block
         manage = 'finance.assets.manage'
         if asset.state == 'draft':
-            offers = [('validate', manage, None), ('edit', manage, None), ('delete', manage, None)]
+            delete_block = 'has_posted_depreciation' if asset._liwan_has_posted_entry_history() else None
+            offers = [('validate', manage, None), ('edit', manage, None), ('delete', manage, delete_block)]
         elif asset.state in ('open', 'close'):
             offers = [('dispose', manage, None)]
             posted = asset._liwan_posted_depreciate_lines()

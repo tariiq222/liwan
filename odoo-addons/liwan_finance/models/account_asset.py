@@ -27,6 +27,19 @@ class AccountAsset(models.Model):
         self.ensure_one()
         return bool(self.depreciation_line_ids.filtered(lambda line: line.type == 'create' and line.move_id))
 
+    def _liwan_has_posted_entry_history(self):
+        """True when ``self`` has any posted journal entry line (depreciation, reversal, disposal) in GL.
+
+        Vendor bill acquisition lines (``move_type != 'entry'``) are excluded so a bill-linked draft asset with zero
+        depreciation history can still be deleted or unlinked on bill reset-to-draft.
+        """
+        self.ensure_one()
+        return bool(self.env['account.move.line'].search([
+            ('asset_id', '=', self.id),
+            ('parent_state', '=', 'posted'),
+            ('move_id.move_type', '=', 'entry'),
+        ], limit=1))
+
     def _liwan_posted_depreciate_lines(self):
         """Posted depreciation lines of ``self``, ordered oldest first (by date, then id)."""
         self.ensure_one()
@@ -332,6 +345,16 @@ class AccountAsset(models.Model):
             self._liwan_require_open_for_refuse()
         return res
 
+    def unlink(self):
+        """Refuse deleting an asset with posted depreciation/disposal entry history so ``asset_id`` links survive."""
+        for asset in self:
+            if asset._liwan_has_posted_entry_history():
+                raise PostingRefused(
+                    self.env._('Cannot delete an asset that has posted depreciation or disposal entries in the ledger.'),
+                    'has_posted_depreciation',
+                )
+        return super().unlink()
+
     def validate(self):
         self._liwan_require_open_for_refuse()
         for asset in self:
@@ -452,14 +475,15 @@ class AccountAssetLine(models.Model):
         if not dlines:
             return
         for asset in dlines.asset_id:
+            asset_dlines = dlines.filtered(lambda line, asset=asset: line.asset_id == asset)
             currency = asset.company_id.currency_id
             base = asset.depreciation_base
-            all_lines = (asset.depreciation_line_ids | dlines).filtered(
+            all_lines = (asset.depreciation_line_ids | asset_dlines).filtered(
                 lambda line: line.type == 'depreciate' and line.id not in exclude_ids,
             ).sorted(lambda line: (line.line_date, line._origin.id or 0))
             running = 0.0
             for line in all_lines:
-                if line in dlines:
+                if line in asset_dlines:
                     line.depreciated_value = currency.round(running) + 0.0
                     line.remaining_value = currency.round(base - running - line.amount) + 0.0
                 running = currency.round(running + line.amount) + 0.0
@@ -586,9 +610,16 @@ class AccountAssetRemove(models.TransientModel):
         last_index = len(move_lines) - 1
         adjusted = []
         has_residual_line = False
+        asset_cost_adjusted = False
         for index, command in enumerate(move_lines):
             vals = dict(command[2])
-            if vals.get('account_id') == profile.account_asset_id.id:
+            signed_credit = currency.round(vals.get('credit', 0.0) - vals.get('debit', 0.0)) + 0.0
+            if (
+                not asset_cost_adjusted
+                and vals.get('account_id') == profile.account_asset_id.id
+                and currency.compare_amounts(signed_credit, asset.depreciation_base) == 0
+            ):
+                asset_cost_adjusted = True
                 gross = currency.round(asset.purchase_value) + 0.0
                 comp = currency.compare_amounts(gross, 0)
                 vals['debit'] = -gross if comp < 0 else 0.0
