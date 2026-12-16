@@ -188,6 +188,11 @@ class LiwanFinanceSettings(models.Model):
         }
         for key, default in CHOICE_DEFAULTS.items():
             values[key] = source[key] if source and key not in ('branch_policy', 'payment_posting_mode') else default
+        # A new branch has no reviewer assignments yet. Validate its publication on opt-in.
+        if company.parent_id:
+            values['module_approvals'] = False
+            if source and company.currency_id != source.company_id.currency_id:
+                values['branch_policy'] = 'own'
         return super().create([{'company_id': company.id, **values}])
 
     @api.model
@@ -377,9 +382,13 @@ class LiwanFinanceSettings(models.Model):
         local = chain[0]
         descendants = local.search([('company_id', 'child_of', self.company_id.id)])
         affected = descendants.filtered(lambda row: local in row._liwan_policy_chain(row.company_id))
-        lock(chain | affected)
-        lock((chain | affected).policy_ids)
-        lock((chain | affected).policy_ids.process_id)
+        # Lock the incoming policy too, but compare the client's revision to the source it read.
+        locked = chain | affected
+        if choices.get('branch_policy') == 'inherit_parent' and self.company_id.parent_id:
+            locked |= self._liwan_policy_chain(self.company_id.parent_id)
+        lock(locked)
+        lock(locked.policy_ids)
+        lock(locked.policy_ids.process_id)
         if self.revision != revision or (effective_source_revision is not None and effective_source_revision != chain[-1]._liwan_source_revision()):
             code = 'conflict'
             raise LiwanAccessRule(code, 'the finance settings changed since they were read', status=409)

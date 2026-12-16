@@ -205,9 +205,13 @@ def _stamp(doc, **vals):
         doc.write({'liwan_control_revision': doc.liwan_control_revision + 1, **vals})
 
 
-def bind(doc, request):
+def _stamp_binding(doc, request):
     """No financial content can travel through a reviewer's metadata-only transition."""
     _stamp(doc.sudo(), liwan_approval_request_id=request.id if request else False)
+
+
+def bind(doc, request):
+    _stamp_binding(doc, request)
     doc.env['liwan.finance.settings']._liwan_policy_chain(doc.company_id)[0]._liwan_touch_approval_fence()
 
 
@@ -231,6 +235,7 @@ def guard_edit(docs, vals=None):
         if set(vals) <= _FIELDS and all(_mark(doc) in docs.env.cr.precommit.data.get(_CONTROL, ()) for doc in docs):
             return
         raise AccessError(docs.env._('Approval bindings cannot be edited.'))
+    drafts = docs.browse()
     for doc in docs:
         if _mark(doc) in docs.env.cr.precommit.data.get(_CONTROL, ()):
             continue
@@ -238,14 +243,24 @@ def guard_edit(docs, vals=None):
             continue
         posting_source.guard_source_edit(doc, vals)
         if doc.state == 'draft':
-            # Fence even a child-only edit against an old snapshot submitting a stale invoice.
-            lock(doc)
-            target = doc.origin_payment_id if doc._name == 'account.move' and doc.origin_payment_id else canonical(doc)
-            if target.liwan_approval_request_id:
-                raise PostingRefused(doc.env._('Withdraw the approval before changing this draft.'), 'approval_frozen')
-            _stamp(doc)
+            drafts |= doc
         elif vals and vals.get('state') == 'draft' and doc.liwan_approval_request_id:
-            bind(doc, False)
+            # Posted evidence is historical. Reset must not acquire the settings fence after the document.
+            _stamp_binding(doc, False)
+    if not drafts:
+        return
+    # Both payment legs precede all backing moves, including during a batch of line edits.
+    if drafts._name == 'account.move':
+        lock(legs(drafts.origin_payment_id))
+    lock(legs(drafts))
+    for doc in drafts:
+        target = canonical(doc)
+        if target.liwan_approval_request_id:
+            raise PostingRefused(doc.env._('Withdraw the approval before changing this draft.'), 'approval_frozen')
+        # Fence even a child-only edit against a stale submission on the canonical document.
+        if target != doc:
+            _stamp(target)
+        _stamp(doc)
 
 
 def posting_day(doc):
@@ -303,6 +318,20 @@ def check_post_right(doc, family):
     if family == 'invoices' and any(line.asset_profile_id and not line.asset_id for line in doc.invoice_line_ids):
         if not access._liwan_has_capability(env.user, 'finance.assets.manage', company=doc.company_id):
             raise AccessError(env._('Creating an asset requires asset management rights.'))
+
+
+def check_schedule(move):
+    """CE's cron is not a substitute for an independent poster or an approval."""
+    kind = move._liwan_posting_kind()
+    if not kind.policy:
+        return
+    if move.liwan_approval_request_id:
+        raise PostingRefused(move.env._('Withdraw the approval before changing this draft.'), 'approval_frozen')
+    check_post_right(move, kind.family)
+    if enabled(move):
+        row = policy(move)
+        if row.segregation != 'off' or row.approval != 'off':
+            raise AccessError(move.env._('Use the posting action.'))
 
 
 def check_post(doc):

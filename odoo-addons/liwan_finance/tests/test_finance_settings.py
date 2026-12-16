@@ -1,4 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from unittest.mock import patch
+
 from odoo import Command
 from odoo.tests import new_test_user, tagged
 
@@ -6,6 +8,7 @@ from .common import OUTSIDER_LOGIN, OUTSIDER_PASSWORD
 from .oca_common import ASSETS, LiwanFinanceOcaCase
 from .write_common import PASSWORD
 from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_finance.models import finance_settings
 from odoo.addons.liwan_finance.models.finance_presets import SECTOR_PRESETS
 from odoo.addons.liwan_finance.models.finance_settings import (
     CHOICE_DEFAULTS,
@@ -410,7 +413,10 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         own = apply(200, branch_policy='own', confirm_own=True, approved_invoice_max_age_days=2)
         self.assertFalse(own['policy_read_only'])
         self.assertEqual(own['policy_source']['id'], branch.id)
-        again = apply(200, branch_policy='inherit_parent')
+        with patch.object(finance_settings, 'lock', wraps=finance_settings.lock) as locked:
+            again = apply(200, branch_policy='inherit_parent')
+        rows = locked.call_args_list[0].args[0].with_env(self.env)
+        self.assertEqual(set(rows.company_id.ids), {self.company.id, branch.id})
         self.assertEqual(again['own_policy']['approved_invoice_max_age_days'], 2)
         self.assertIsNone(again['approved_invoice_max_age_days'])
         restored = apply(200, branch_policy='own', confirm_own=True)

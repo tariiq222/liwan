@@ -129,7 +129,8 @@ class FinanceApprovalProcess(models.Model):
         """Only update branches still inheriting this exact active binding; never return descendant data."""
         self.ensure_one()
         branches_sudo = settings_sudo.search([
-            ('company_id', 'child_of', self.company_id.id), ('company_id', '!=', self.company_id.id), ('module_approvals', '=', True),
+            ('company_id', 'child_of', self.company_id.id), ('company_id', '!=', self.company_id.id),
+            ('company_id.active', '=', True), ('module_approvals', '=', True),
         ], order='company_id')
         for row_sudo in branches_sudo:
             effective_sudo = settings_sudo._liwan_effective(row_sudo.company_id)

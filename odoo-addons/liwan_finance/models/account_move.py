@@ -77,11 +77,16 @@ class AccountMove(models.Model):
                 raise AccessError(self.env._('Create a closing entry through the fiscal close.'))
             if vals.get('state', self.env.context.get('default_state')) == 'posted':
                 raise AccessError(self.env._('Use the posting action.'))
+            if vals.get('reversed_entry_id') in self.env.cr.precommit.data.get(_REVERSAL, ()):
+                # The reversal wizard defaults future credits to auto-post. They need their own poster.
+                vals['auto_post'] = 'no'
         with marked(self.env, {'liwan.finance.creating': [True]}):
             # CE copy() runs dynamic line sync on its source. Exclude frozen drafts only;
             # posted source invoices must still participate in credit-note tax recomputation.
             source = self.filtered(lambda move: not (move.state == 'draft' and move.liwan_approval_request_id))
             moves = super(AccountMove, source).create(vals_list)
+        for move in moves.filtered(lambda item: item.auto_post != 'no'):
+            control.check_schedule(move)
         remember_invoices(moves)
         return moves
 
@@ -96,6 +101,9 @@ class AccountMove(models.Model):
             raise AccessError(self.env._('A closing year cannot be edited.'))
         if vals.get('state') == 'posted' and any(not control.is_posting(move) for move in self):
             raise AccessError(self.env._('Use the posting action.'))
+        if vals.get('auto_post', 'no') != 'no':
+            for move in self:
+                control.check_schedule(move)
         control.guard_edit(self, vals)
         return super().write(vals)
 
@@ -232,9 +240,14 @@ class AccountMove(models.Model):
                 raise PostingRefused(self.env._('Post the originating payment instead.'), 'invalid_state')
         today = fields.Date.context_today(self)
         ready = controlled.filtered(lambda move: not soft or move.date <= today)
+        for move in controlled - ready:
+            control.check_schedule(move)
         for move in ready:
+            if soft and move.auto_post != 'no':
+                # Recheck pre-existing schedules against the policy in force on the due date.
+                control.check_schedule(move)
             control.check_post(move)
-        with self.env.cr.savepoint(), control.posting(self):
+        with self.env.cr.savepoint(), control.posting(ready | (self - controlled)):
             for move in ready.filtered(control.rewrite_date):
                 day = control.posting_day(move)
                 move.write({'invoice_date': day, 'date': day})

@@ -6,6 +6,7 @@ from odoo.models import Model
 from odoo.tests import tagged
 
 from .write_common import PASSWORD, PAYMENTS, LiwanFinanceWriteCase
+from odoo.addons.liwan_finance.models.posting_gate import PostingRefused
 
 TRANSFERS = f'{PAYMENTS}/transfer'
 
@@ -126,6 +127,45 @@ class TestFinanceTransfers(LiwanFinanceWriteCase):
     def transfer_account_lines(self, legs):
         account = self.company.transfer_account_id
         return legs.move_id.line_ids.filtered(lambda line: line.account_id == account)
+
+    def test_inbound_backing_move_edits_fence_the_outbound_payment_and_freeze_with_it(self):
+        outbound, inbound = self.draft_transfer()
+        move = inbound.move_id
+        line = move.line_ids[0]
+        revision = outbound.liwan_control_revision
+        move.write({'ref': 'Transfer edit'})
+        self.assertGreater(outbound.liwan_control_revision, revision)
+        revision = outbound.liwan_control_revision
+        line.write({'name': 'Transfer line'})
+        self.assertGreater(outbound.liwan_control_revision, revision)
+        reviewer = self.user_with('transfer_approver', ['finance.payments.read', 'finance.approvals.review'])
+        settings = '/api/v1/finance/settings'
+        current = self.api('GET', settings).json()
+        enabled = self.api('PATCH', settings, json={
+            'revision': current['revision'], 'modules': {'approvals': True}, 'payment_posting_mode': 'draft_then_post',
+        })
+        self.assertEqual(enabled.status_code, 200, enabled.text)
+        created = self.api('POST', '/api/v1/finance/approval-processes/payment/default', json={'revision': enabled.json()['revision']})
+        self.assertEqual(created.status_code, 201, created.text)
+        configured = self.api('PATCH', settings, json={
+            'revision': self.api('GET', settings).json()['revision'], 'policy': {'payment': {'approval': 'always'}},
+        })
+        self.assertEqual(configured.status_code, 200, configured.text)
+        path = f'{PAYMENTS}/{outbound.id}/approval'
+        result = self.api('POST', f'{path}/submit', json={'document_revision': outbound.liwan_control_revision})
+        self.assertEqual(result.status_code, 201, result.text)
+        for status in ('pending', 'approved'):
+            with self.subTest(status=status):
+                approval = result.json()['approval']
+                self.assertEqual(approval['status'], status)
+                for doc, vals in ((move, {'ref': 'Changed'}), (line, {'name': 'Changed'})):
+                    with self.assertRaises(PostingRefused) as caught, self.env.cr.savepoint():
+                        doc.write(vals)
+                    self.assertEqual(caught.exception.code, 'approval_frozen')
+                if status == 'pending':
+                    self.authenticate(reviewer.login, PASSWORD)
+                    result = self.api('POST', f'{path}/approve', json={k: approval[k] for k in ('request_id', 'revision')})
+                    self.assertEqual(result.status_code, 200, result.text)
 
     def assert_refusal(self, result, status, code, field=None):
         """``assertRefused`` that reports an unexpected success by its status, not as a missing ``code`` key."""

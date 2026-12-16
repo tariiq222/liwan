@@ -109,17 +109,19 @@ class LiwanOSFinancePostingPolicy(models.Model):
         kinds = self.env['account.move']._liwan_policy_kinds()
         if not kinds.keys() <= set(self.mapped('kind')):
             invalid('policy')
+        active = local.module_approvals and local.company_id.active
         for row in self:
-            if row.currency_id != local.company_id.currency_id:
+            if active and row.currency_id != local.company_id.currency_id:
                 invalid('branch_policy')
             if row.process_id:
                 row._liwan_validate_process(row.process_id)
-                row.process_id._liwan_local_process(local.company_id, publish=True)
+                if active:
+                    row.process_id._liwan_local_process(local.company_id, publish=True)
             if row.approval != 'off' and not row.process_id:
                 invalid(f'policy.{row.kind}.process_id')
             if row.segregation == 'create_approve_post' and row.approval == 'off':
                 invalid(f'policy.{row.kind}.approval')
-            if (local.module_approvals and kinds[row.kind].family == 'payments'
+            if (active and kinds[row.kind].family == 'payments'
                     and row.settings_id.payment_posting_mode == 'immediate'
                     and (row.segregation != 'off' or row.approval != 'off')):
                 invalid('payment_posting_mode')

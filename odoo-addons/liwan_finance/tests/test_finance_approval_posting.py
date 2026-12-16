@@ -37,15 +37,15 @@ class TestFinanceApprovalPosting(LiwanFinanceWriteCase):
         bill = self.bill_body(invoice_date='2025-02-01')
         self.assertEqual(self.posted_invoice(bill)['invoice_date'], '2025-02-01')
 
-    def enable_review(self, **policy):
+    def enable_review(self, kind='customer_invoice', **policy):
         self.user_with('date_checker', ['finance.approvals.review', 'finance.invoices.read'])
         revision = self.configure(modules={'approvals': True})['revision']
-        response = self.api('POST', '/api/v1/finance/approval-processes/customer_invoice/default', json={'revision': revision})
+        response = self.api('POST', f'/api/v1/finance/approval-processes/{kind}/default', json={'revision': revision})
         self.assertEqual(response.status_code, 201, response.text)
-        self.configure(policy={'customer_invoice': {'approval': 'always', **policy}})
+        self.configure(policy={kind: {'approval': 'always', **policy}})
 
-    def approved(self, day):
-        draft = self.create_invoice(self.invoice_body(invoice_date=str(day)))
+    def approved(self, day, *, bill=False):
+        draft = self.create_invoice((self.bill_body if bill else self.invoice_body)(invoice_date=str(day)))
         path = f"{INVOICES}/{draft['id']}/approval"
         response = self.api('POST', f'{path}/submit', json={'document_revision': draft['approval']['document_revision']})
         self.assertEqual(response.status_code, 201, response.text)
@@ -66,8 +66,11 @@ class TestFinanceApprovalPosting(LiwanFinanceWriteCase):
         self.assertEqual(move.invoice_date, yesterday)
         self.configure(approved_invoice_max_age_days=1)
         self.assertEqual(self.post_invoice(move.id)['invoice_date'], str(today))
+        settings = self.env['liwan.finance.settings']._liwan_row(self.company)
+        before = settings.approval_fence
         self.assertEqual(self.api('POST', f'{INVOICES}/{move.id}/reset-to-draft', json={}).status_code, 200)
         self.assertFalse(move.liwan_approval_request_id)
+        self.assertEqual(settings.approval_fence, before)
         self.assertRefused(self.api('POST', f'{INVOICES}/{move.id}/post', json={}), 422, 'approval_required')
 
     def test_original_date_lock_takes_precedence_over_rewrite_with_no_age_cap(self):
@@ -76,6 +79,42 @@ class TestFinanceApprovalPosting(LiwanFinanceWriteCase):
         self.force_lock('2025-02-28')
         self.assertRefused(self.api('POST', f'{INVOICES}/{move.id}/post', json={}), 422, 'period_locked')
         self.assertEqual(str(move.invoice_date), '2025-02-01')
+
+    def test_soft_post_cannot_schedule_a_future_approved_draft(self):
+        self.enable_review('vendor_bill')
+        move = self.approved(fields.Date.today() + timedelta(days=30), bill=True)
+        self.assertGreater(move.date, fields.Date.today())
+        with self.assertRaises(PostingRefused) as raised, self.env.cr.savepoint():
+            move._post(soft=True)
+        self.assertEqual(raised.exception.code, 'approval_frozen')
+        self.assertEqual((move.state, move.auto_post), ('draft', 'no'))
+
+    def test_future_scheduling_requires_post_right_and_cannot_delegate_segregation_to_cron(self):
+        day = fields.Date.today() + timedelta(days=30)
+        draft = self.create_invoice(self.bill_body(invoice_date=str(day)))
+        move = self.env['account.move'].browse(draft['id'])
+        self.assertGreater(move.date, fields.Date.today())
+        clerk = self.user_with('schedule_clerk', ['finance.invoices.read', 'finance.invoices.manage'])
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            move.with_user(clerk)._post(soft=True)
+        self.configure(modules={'approvals': True}, policy={'vendor_bill': {'segregation': 'creator_cannot_post'}})
+        self.assertEqual(move.create_uid, self.manager)
+        for actor in (self.manager, clerk):
+            with self.subTest(user=actor.login):
+                with self.assertRaises(AccessError), self.env.cr.savepoint():
+                    move.with_user(actor)._post(soft=True)
+                with self.assertRaises(AccessError), self.env.cr.savepoint():
+                    move.with_user(actor).write({'auto_post': 'at_date'})
+                self.assertEqual((move.state, move.auto_post), ('draft', 'no'))
+
+    def test_cron_cannot_post_a_schedule_that_predates_segregation(self):
+        draft = self.create_invoice(self.bill_body(invoice_date=str(fields.Date.today())))
+        move = self.env['account.move'].browse(draft['id'])
+        move.with_user(self.manager).auto_post = 'at_date'
+        self.configure(modules={'approvals': True}, policy={'vendor_bill': {'segregation': 'creator_cannot_post'}})
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            move._post(soft=True)
+        self.assertEqual(move.state, 'draft')
 
     def test_approved_draft_is_frozen_at_line_and_document_level_even_during_reparent(self):
         self.enable_review()

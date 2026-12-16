@@ -401,6 +401,11 @@ class TestPostingGate(LiwanFinanceOcaCase):
         self.assertEqual((entry.state, entry.auto_post), ('draft', 'at_date'))
         self.assertGateRefuses(lambda: entry._post(soft=False))
 
+    def test_closing_entry_is_not_an_approval_target_even_with_approvals_disabled(self):
+        entry = self.draft_entry(liwan_closing_year=2026)
+        self.assertFalse(self.env['liwan.finance.settings']._liwan_module_enabled('approvals', self.company))
+        self.assertRefused(self.api('GET', f'/api/v1/finance/entries/{entry.id}/approval'), 404, 'not_found')
+
     def draft_undated_sale(self, day):
         """A draft sale invoice dated ``day`` that carries no invoice date: Odoo dates it on the day it posts."""
         invoice = self.draft_invoice(day=OPEN_DAY)

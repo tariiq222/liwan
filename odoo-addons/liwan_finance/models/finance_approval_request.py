@@ -36,7 +36,9 @@ def can_manage(doc):
 
 
 def can_release(doc, record):
-    return can_manage(doc) and (record.requester_id == doc.env.user or doc.env['liwan.finance.settings']._liwan_can_manage())
+    return can_manage(doc) and (
+        record.requester_id == doc.env.user or doc.env['liwan.finance.settings'].with_company(doc.company_id)._liwan_can_manage()
+    )
 
 
 def creator_blocked(doc):

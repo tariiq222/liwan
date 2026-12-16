@@ -37,10 +37,10 @@ def _validate(payload, required, optional=()):
 
 
 def _approval(doc, dump, action=None, payload=None):
-    require_finance_module('approvals', doc.company_id)
     kind = doc._liwan_posting_kind()
     if not kind.policy or not can_read_kind(doc.env, doc.env.user, doc.company_id, kind):
         raise ApiError(404, 'not_found', 'Approval target is unavailable.')
+    require_finance_module('approvals', doc.company_id)
     if not action:
         return dump_approval(doc, detail=True)
     requests = doc.env['liwan.operation.request']

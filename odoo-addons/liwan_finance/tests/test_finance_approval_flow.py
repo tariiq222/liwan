@@ -1,6 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from unittest.mock import patch
+
 from odoo import Command
-from odoo.exceptions import AccessError, UserError
+from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tests import tagged
 
 from .common import MANAGER_LOGIN, MANAGER_PASSWORD
@@ -203,7 +205,51 @@ class TestFinanceApprovalFlow(LiwanFinanceWriteCase):
         }), 422, 'invalid')
         self.assertFalse(self.env['account.move'].browse(draft['id']).liwan_approval_request_id)
 
-    def test_parent_publishes_each_version_locally_and_reviewer_decides_the_submitted_version(self):
+    def publish_named_review(self):
+        self.process = self.call('PATCH', f'{PROCESS}/editor', {
+            'process_id': self.process['id'], 'revision': self.process['revision'], 'name': 'Named review',
+            'steps': [{'name': 'Review', 'reviewer_ids': [self.reviewer.id]}],
+        })
+
+    def test_new_branch_does_not_require_parent_reviewers(self):
+        self.configure()
+        self.publish_named_review()
+        branch = self.env['res.company'].create({'name': 'New branch', 'parent_id': self.company.id})
+        row = self.env['liwan.finance.settings']._liwan_row(branch)
+        self.assertFalse(row.module_approvals)
+        self.assertEqual(row.branch_policy, 'inherit_parent')
+
+    def test_different_currency_defaults_to_own_when_the_installation_allows_it(self):
+        companies = self.env['res.company']
+        values = {'name': 'New USD', 'parent_id': self.company.id, 'currency_id': self.env.ref('base.USD').id}
+        # CE requires shared currency. Exercise the Finance fallback for a non-delegated currency separately.
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            companies.create(dict(values))
+        delegated = [key for key in companies._get_company_root_delegated_field_names() if key != 'currency_id']
+        with patch.object(type(companies), '_get_company_root_delegated_field_names', return_value=delegated):
+            branch = companies.create(values)
+            self.assertEqual(branch.currency_id, self.env.ref('base.USD'))
+            row = self.env['liwan.finance.settings']._liwan_row(branch)
+            self.assertFalse(row.module_approvals)
+            self.assertEqual(row.branch_policy, 'own')
+
+    def test_parent_edit_skips_disabled_and_archived_branches_even_with_named_review(self):
+        disabled, archived = self.env['res.company'].create([
+            {'name': name, 'parent_id': self.company.id} for name in ('Disabled', 'Archived')
+        ])
+        self.env['liwan.finance.settings']._liwan_row(archived).module_approvals = True
+        self.env.flush_all()
+        archived.active = False
+        self.configure()
+        self.publish_named_review()
+        self.call('PATCH', SETTINGS, {
+            'revision': self.settings['revision'], 'policy': {'customer_invoice': {'threshold': 20}},
+        })
+        self.assertFalse(self.env['liwan.operation.process'].search([
+            ('company_id', 'in', (disabled | archived).ids), ('finance_source_id', '=', self.process['id']),
+        ]))
+
+    def submit_in_branch(self):
         self.configure()
         branch = self.env['res.company'].create({'name': 'Approval branch', 'parent_id': self.company.id})
         accounts = self.env['account.account'].search([('company_ids', 'in', self.company.ids)])
@@ -227,8 +273,36 @@ class TestFinanceApprovalFlow(LiwanFinanceWriteCase):
                 'user_id': user.id, 'role_id': self.env.ref('liwan_finance.role_finance_manager').id,
                 'company_id': branch.id,
             })
+        local = self.env['liwan.finance.settings'].with_company(branch).with_user(self.manager)._liwan_current()
+        local._liwan_apply(local.revision, modules={'approvals': True})
         draft = self.call('GET', path)
         submitted = self.call('POST', f'{path}/submit', {'document_revision': draft['document_revision']}, 201)['approval']
+        return branch, path, submitted
+
+    def test_parent_setup_authority_cannot_withdraw_another_users_branch_approval(self):
+        branch, path, submitted = self.submit_in_branch()
+        user = self.user_with('parent_setup', ['finance.setup.read', 'finance.setup.manage'])
+        user.company_ids = [Command.link(branch.id)]
+        role = self.env['liwan.access.role'].with_company(branch)._liwan_access_create({
+            'key': 'branch_biller', 'name_ar': 'مسؤول فواتير الفرع',
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([
+                ('key', 'in', ['finance.invoices.read', 'finance.invoices.manage']),
+            ]).ids)],
+        })
+        self.env['liwan.access.assignment']._liwan_access_create({
+            'user_id': user.id, 'role_id': role.id, 'company_id': branch.id,
+        })
+        self.authenticate(user.login, PASSWORD)
+        result = self.call('GET', path)
+        self.assertEqual(result['status'], 'pending')
+        self.assertNotIn('withdraw', result['allowed_actions'])
+        self.assertIsNone(result['request_id'])
+        self.assertRefused(self.api('POST', f'{path}/withdraw', json={
+            **self.decision(submitted), 'reason': 'Not my branch',
+        }), 403, 'forbidden')
+
+    def test_parent_publishes_each_version_locally_and_reviewer_decides_the_submitted_version(self):
+        branch, path, submitted = self.submit_in_branch()
         saved = self.env['liwan.operation.request'].browse(submitted['request_id'])
         self.assertEqual(saved.process_id.company_id, branch)
         self.assertEqual(saved.process_id.finance_source_id.id, self.process['id'])
