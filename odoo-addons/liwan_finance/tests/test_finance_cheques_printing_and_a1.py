@@ -1,0 +1,86 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+from unittest.mock import patch
+
+from odoo.tests import tagged
+
+from .cheque_common import CHEQUES, SETTINGS, ChequeCase
+from .common import MANAGER_LOGIN, MANAGER_PASSWORD
+from .write_common import PASSWORD, PAYMENTS
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestFinanceChequePrintingAndApproval(ChequeCase):
+
+    def test_printed_number_cannot_be_replaced_and_pdf_never_marks_printing(self):
+        cheque = self.cheque('outbound')
+        path = f'{CHEQUES}/{cheque["id"]}'
+        self.assertRefused(self.api('GET', f'{path}/pdf'), 422, 'cheque_number_missing')
+        self.assertEqual(self.answer('POST', f'{path}/mark-printed', {'check_number': '000170'})['cheque_number'], '000170')
+        self.assertRefused(self.api('POST', f'{path}/mark-printed', json={'check_number': '000171'}), 422, 'invalid', 'check_number')
+        another = self.cheque('outbound', cheque_number='000171')
+        report_path = f'{CHEQUES}/{another["id"]}/pdf'
+        report_class = type(self.env['ir.actions.report'])
+        with patch.object(report_class, '_render_qweb_pdf', return_value=(b'%PDF-cheque-test', 'pdf')):
+            for lang in ('ar', 'en'):
+                result = self.api('GET', f'{report_path}?lang={lang}')
+                self.assertEqual(result.status_code, 200, result.text)
+                self.assertEqual(result.content, b'%PDF-cheque-test')
+        self.assertFalse(self.env['account.payment'].browse(another['id']).is_sent)
+        with patch.object(report_class, '_render_qweb_pdf', side_effect=OSError('test renderer failure')):
+            self.assertRefused(self.api('GET', f'{report_path}?lang=ar'), 503, 'pdf_unavailable')
+        html = self.env['ir.actions.report'].with_context(liwan_report_lang='ar')._render_qweb_html(
+            'liwan_finance.action_report_cheque_voucher', [another['id']],
+        )[0]
+        self.assertIn('سند دفع بشيك'.encode(), html)
+        self.assertIn(b'dir="rtl"', html)
+
+    def test_draft_invoice_intent_and_sequence_post_once(self):
+        self.settings.payment_posting_mode = 'draft_then_post'
+        self.bank.check_manual_sequencing = True
+        invoice = self.invoice_without_vat(move_type='in_invoice')
+        sequence = self.bank.check_sequence_id
+        before = sequence.number_next_actual
+        result = self.invoice_cheque(invoice, self.bank)
+        self.assertEqual(result['cheque_status'], 'draft')
+        self.assertEqual(len(result['intended_allocations']), 1)
+        self.assertEqual(sequence.number_next_actual, before)
+        self.assertEqual(invoice.amount_residual, 100)
+        result = self.post_cheque(result)
+        sequence.invalidate_recordset(['number_next_actual'])
+        self.assertEqual(sequence.number_next_actual, before + 1)
+        self.assertEqual(result['cheque_status'], 'issued')
+        self.assertEqual(result['intended_allocations'], [])
+        self.assertEqual(invoice.amount_residual, 0)
+
+    def test_three_actor_payment_policy_freezes_both_kinds_before_numbering(self):
+        process = '/api/v1/finance/approval-processes/payment'
+        self.bank.check_manual_sequencing = True
+        sequence = self.bank.check_sequence_id
+        start = sequence.number_next_actual
+        manage = ('finance.invoices.read', 'finance.payments.read', 'finance.payments.manage')
+        reviewer = self.user_with('cheque_reviewer', ('finance.payments.read', 'finance.approvals.review'))
+        poster = self.user_with('cheque_poster', (*manage, 'finance.payments.post'))
+        settings = self.answer('PATCH', SETTINGS, {'revision': self.settings.revision, 'modules': {'approvals': True},
+                                                   'payment_posting_mode': 'draft_then_post'})
+        self.answer('POST', f'{process}/default', {'revision': settings['revision']}, status=201)
+        self.answer('PATCH', SETTINGS, {'revision': self.answer('GET', SETTINGS)['revision'], 'policy': {
+            'payment': {'approval': 'always', 'segregation': 'create_approve_post'},
+        }})
+        invoice = self.invoice_without_vat(move_type='in_invoice')
+        for index, draft in enumerate((self.invoice_cheque(invoice, self.bank), self.cheque('outbound'))):
+            with self.subTest(invoice_linked=index == 0):
+                approval = f'{PAYMENTS}/{draft["id"]}/approval'
+                path = f'{CHEQUES}/{draft["id"]}'
+                self.authenticate(poster.login, PASSWORD)
+                self.assertRefused(self.api('POST', f'{path}/post', json={}), 422, 'approval_required')
+                self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
+                pending = self.answer('POST', f'{approval}/submit', {'document_revision': draft['approval']['document_revision']}, status=201)
+                self.assertRefused(self.api('PATCH', path, json={'cheque_bank_name': 'Frozen bank'}), 422, 'approval_frozen')
+                self.authenticate(reviewer.login, PASSWORD)
+                decision = {key: pending['approval'][key] for key in ('request_id', 'revision')}
+                self.answer('POST', f'{approval}/approve', decision)
+                sequence.invalidate_recordset(['number_next_actual'])
+                self.assertEqual(sequence.number_next_actual, start + index)
+                self.authenticate(poster.login, PASSWORD)
+                self.assertEqual(self.post_cheque(draft)['cheque_status'], 'issued')
+                self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)

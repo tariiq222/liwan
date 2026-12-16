@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo import api, models
+from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 
 PRODUCTION_API_MODE = 'prod'
@@ -20,6 +20,11 @@ OUTSTANDING_PAYMENTS = 'account_journal_payment_credit_account_id'
 
 class ResCompany(models.Model):
     _inherit = 'res.company'
+
+    account_check_printing_layout = fields.Selection(
+        selection_add=[('liwan_finance.action_report_cheque_voucher', 'LiwanOS Cheque Voucher')],
+        ondelete={'liwan_finance.action_report_cheque_voucher': 'set default'},
+    )
 
     @api.model_create_multi
     def create(self, vals_list):

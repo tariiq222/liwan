@@ -102,6 +102,13 @@ export const FinanceAccountSchema = z.object({
   active: z.boolean(),
 }).strict()
 
+export const FinanceJournalPaymentMethodSchema = z.object({
+  id,
+  code: z.string().min(1),
+  name: z.string(),
+  payment_account: FinanceRefSchema.nullable(),
+}).strict()
+
 export const FinanceJournalSchema = z.object({
   id,
   name: z.string(),
@@ -109,6 +116,12 @@ export const FinanceJournalSchema = z.object({
   type: z.enum(['sale', 'purchase', 'cash', 'bank', 'credit', 'general']),
   currency,
   default_account: FinanceRefSchema.nullable(),
+  bank_acc_number: z.string().nullable(),
+  bank_name: z.string().nullable(),
+  check_manual_sequencing: z.boolean().nullable(),
+  check_next_number: z.string().nullable(),
+  inbound_payment_methods: z.array(FinanceJournalPaymentMethodSchema),
+  outbound_payment_methods: z.array(FinanceJournalPaymentMethodSchema),
   active: z.boolean(),
 }).strict()
 
@@ -187,6 +200,19 @@ export const FinanceAccountPatchSchema = FinanceAccountCreateSchema.partial().st
   .refine(requirePatchField, PATCH_MESSAGE)
 
 const JournalTypeSchema = z.enum(['sale', 'purchase', 'cash', 'bank', 'credit', 'general'])
+const journalMethodAccounts = z.array(z.object({
+  code: z.string().min(1),
+  payment_account_id: id.nullable(),
+}).strict()).refine(methods => new Set(methods.map(method => method.code)).size === methods.length, 'Payment methods must be unique')
+
+const journalBankFields = {
+  bank_acc_number: text.trim().min(1).nullable().optional(),
+  bank_name: z.string().trim().min(1).max(120).nullable().optional(),
+  check_manual_sequencing: z.boolean().optional(),
+  check_next_number: z.string().regex(/^[0-9]{1,18}$/).refine(number => Number(number) >= 1 && Number(number) <= 2147483647).optional(),
+  inbound_payment_methods: journalMethodAccounts.optional(),
+  outbound_payment_methods: journalMethodAccounts.optional(),
+}
 
 /** POST /finance/journals (`finance.journals.manage`). A bank or cash journal names its default account. */
 export const FinanceJournalCreateSchema = z.object({
@@ -195,6 +221,7 @@ export const FinanceJournalCreateSchema = z.object({
   type: JournalTypeSchema,
   currency: currencyCode.optional(),
   default_account_id: id.optional(),
+  ...journalBankFields,
 }).strict().refine(
   body => !['bank', 'cash'].includes(body.type) || body.default_account_id !== undefined,
   'a bank or cash journal needs default_account_id',
@@ -206,6 +233,7 @@ export const FinanceJournalPatchSchema = z.object({
   code: text.min(1).optional(),
   currency: currencyCode.optional(),
   default_account_id: id.optional(),
+  ...journalBankFields,
 }).strict().refine(requirePatchField, PATCH_MESSAGE)
 
 /**
@@ -281,6 +309,7 @@ export * from './audit'
 export * from './bell'
 export * from './bank'
 export * from './budgets'
+export * from './cheques'
 export * from './closing'
 export * from './journal-entries'
 export * from './lookups'

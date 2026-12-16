@@ -7,7 +7,7 @@ import { visibleCommands } from '../../../composables/nav/paletteModel'
 import { sectionOpen } from '../../registry'
 
 const CAPABILITIES = [
-  'finance.invoices.read', 'finance.budgets.read', 'finance.budgets.manage', 'finance.assets.read', 'finance.assets.manage',
+  'finance.invoices.read', 'finance.payments.read', 'finance.payments.manage', 'finance.budgets.read', 'finance.budgets.manage', 'finance.assets.read', 'finance.assets.manage',
   'finance.analytic.read', 'finance.analytic.manage', 'finance.setup.read', 'finance.setup.manage', 'finance.statements.read',
 ]
 const identity = (opts: { entitled: boolean; sections?: Record<string, boolean> }) => ({
@@ -28,11 +28,14 @@ const GATED: Array<[string, string, string]> = [
   ['assets', '/settings/apps/finance/asset-profiles/new', 'finance.assets.manage'],
   ['analytic', '/finance/reports/analytic', 'finance.analytic.read'],
   ['analytic', '/settings/apps/finance/analytic-plans/new', 'finance.analytic.manage'],
+  ['cheques', '/finance/cheques', 'finance.payments.read'],
+  ['cheques', '/finance/cheques/new', 'finance.payments.manage'],
+  ['cheques', '/finance/cheques/deposits/new', 'finance.payments.manage'],
 ]
 
 describe('finance optional sections: entitlement and switch together', () => {
   it('declares one section per switch it has screens for, each pointing at the settings card', () => {
-    expect(manifest.sections?.map(section => section.key)).toEqual(['finance.budgets', 'finance.assets', 'finance.analytic'])
+    expect(manifest.sections?.map(section => section.key)).toEqual(['finance.budgets', 'finance.assets', 'finance.analytic', 'finance.cheques'])
     for (const section of manifest.sections ?? []) {
       expect(FINANCE_MODULE_KEYS).toContain(section.key.replace('finance.', ''))
       expect(section.settingsTo).toBe('/settings/apps/finance#modules')
@@ -50,7 +53,7 @@ describe('finance optional sections: entitlement and switch together', () => {
   })
 
   describe.each([[true, true], [true, false], [false, true], [false, false]])('entitled=%s switched on=%s', (entitled, on) => {
-    const me = identity({ entitled, sections: sectionsWith(on ? [] : ['budgets', 'assets', 'analytic']) })
+    const me = identity({ entitled, sections: sectionsWith(on ? [] : ['budgets', 'assets', 'analytic', 'cheques']) })
     const open = entitled && on
 
     it.each(GATED)('%s: %s', (_section, path, capability) => {

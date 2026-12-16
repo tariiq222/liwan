@@ -2,7 +2,9 @@
   "items": [
     {
       "allowed_actions": [
-        "unallocate"
+        "cancel",
+        "post",
+        "edit"
       ],
       "amount": 1150.0,
       "approval": {
@@ -15,83 +17,28 @@
         "revision": null,
         "status": "not_required"
       },
-      "blocked_actions": [
-        {
-          "action": "cancel",
-          "reason": "period_locked"
-        }
-      ],
+      "blocked_actions": [],
       "currency": "SAR",
-      "date": "2026-10-19",
-      "exchange_difference": 0.0,
+      "date": "2026-10-18",
+      "exchange_difference": 0,
       "id": 1,
-      "invoices": [
-        {
-          "id": 4,
-          "name": "INV/2026/00004"
-        }
-      ],
+      "invoices": [],
+      "is_cheque": false,
       "journal": {
         "id": 3,
         "name": "Bank"
       },
-      "memo": "INV/2026/00004",
-      "name": "PBNK1/2026/00002",
+      "memo": "INV settlement",
+      "name": null,
       "partner": {
         "id": 2,
         "name": "Al Noor Trading"
       },
       "partner_type": "customer",
       "payment_type": "inbound",
-      "state": "paid",
-      "unallocated": 0.0
-    },
-    {
-      "allowed_actions": [
-        "unallocate"
-      ],
-      "amount": 400.0,
-      "approval": {
-        "allowed_actions": [],
-        "blocked_actions": [],
-        "document_revision": 2,
-        "frozen": false,
-        "request_id": null,
-        "required": false,
-        "revision": null,
-        "status": "not_required"
-      },
-      "blocked_actions": [
-        {
-          "action": "cancel",
-          "reason": "period_locked"
-        }
-      ],
-      "currency": "SAR",
-      "date": "2026-10-19",
-      "exchange_difference": 0.0,
-      "id": 5,
-      "invoices": [
-        {
-          "id": 6,
-          "name": "INV/2026/00001"
-        }
-      ],
-      "journal": {
-        "id": 3,
-        "name": "Bank"
-      },
-      "memo": "INV/2026/00001",
-      "name": "PBNK1/2026/00001",
-      "partner": {
-        "id": 2,
-        "name": "Al Noor Trading"
-      },
-      "partner_type": "customer",
-      "payment_type": "inbound",
-      "state": "in_process",
-      "unallocated": 0.0
+      "state": "draft",
+      "unallocated": 0
     }
   ],
-  "total": 2
+  "total": 1
 }

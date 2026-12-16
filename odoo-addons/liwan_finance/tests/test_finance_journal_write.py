@@ -4,7 +4,8 @@ from odoo.tests import tagged
 from .write_common import PASSWORD, LiwanFinanceWriteCase
 
 JOURNALS = '/api/v1/finance/journals'
-JOURNAL_KEYS = {'id', 'name', 'code', 'type', 'currency', 'default_account', 'active'}
+JOURNAL_KEYS = {'id', 'name', 'code', 'type', 'currency', 'default_account', 'active', 'bank_acc_number', 'bank_name',
+                'check_manual_sequencing', 'check_next_number', 'inbound_payment_methods', 'outbound_payment_methods'}
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -35,6 +36,23 @@ class TestFinanceJournalWrite(LiwanFinanceWriteCase):
         account = self.liquidity_account()
         journal = self.create_journal(**body, default_account_id=account.id)
         self.assertEqual(journal['default_account']['id'], account.id)
+
+    def test_journal_manager_configures_bank_and_cheque_method_without_accounting_manager(self):
+        path = f'{JOURNALS}/{self.bank.id}'
+        sequence = {'check_manual_sequencing': True, 'check_next_number': '00678'}
+        self.assertRefused(self.api('PATCH', path, json=sequence), 403, 'module_disabled')
+        self.env['liwan.finance.settings']._liwan_ensure(self.company).module_cheques = True
+        account = self.env.ref(f'account.{self.company.id}_account_journal_payment_credit_account_id')
+        user = self.user_with('cheque_journal_manager', ['finance.journals.manage', 'finance.journals.read'])
+        self.authenticate(user.login, PASSWORD)
+        result = self.api('PATCH', path, json={
+            'bank_acc_number': '2087411111', 'bank_name': 'Company bank', **sequence,
+            'outbound_payment_methods': [{'code': 'check_printing', 'payment_account_id': account.id}],
+        })
+        self.assertEqual(result.status_code, 200, result.text)
+        body = result.json()
+        self.assertEqual((body['bank_acc_number'], body['bank_name'], body['check_next_number']), ('2087411111', 'Company bank', '00678'))
+        self.assertEqual(next(line for line in body['outbound_payment_methods'] if line['code'] == 'check_printing')['payment_account']['id'], account.id)
 
     def test_the_default_account_must_be_of_this_company(self):
         foreign = self.env['account.account'].search([('company_ids', 'in', self.other_company.ids)], limit=1)

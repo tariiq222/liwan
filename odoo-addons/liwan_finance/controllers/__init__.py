@@ -12,6 +12,7 @@ from . import (
     finance_bank_import,
     finance_budgets,
     finance_cash_flow,
+    finance_cheques,
     finance_closing,
     finance_credit_notes,
     finance_debit_notes,

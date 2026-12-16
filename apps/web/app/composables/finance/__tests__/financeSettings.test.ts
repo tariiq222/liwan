@@ -13,6 +13,7 @@ const modules = { assets: true, budgets: false, analytic: false, multi_currency:
 const defaultRow = { segregation: 'off' as const, approval: 'off' as const, threshold: 0, process_id: null }
 const settings: FinanceSettings = {
   modules,
+  cheques_postdated: 'off',
   statement_locked_lines: 'refuse_file',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',

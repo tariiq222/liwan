@@ -73,7 +73,7 @@ def dump_presets(settings):
     """The sector presets: each as the values it would write and whether the settings already hold all of them."""
     items = []
     for key, preset in SECTOR_PRESETS.items():
-        values = {'modules': preset['modules']} if settings['policy_read_only'] else preset
+        values = {name: value for name, value in preset.items() if name != 'policy'} if settings['policy_read_only'] else preset
         items.append({'key': key, 'values': values, 'matches': preset_matches(values, settings)})
     return {'items': items, 'total': len(items)}
 

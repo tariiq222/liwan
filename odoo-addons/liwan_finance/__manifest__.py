@@ -30,6 +30,7 @@
         'liwan_api', 'liwan_notify', 'liwan_customers', 'liwan_products', 'liwan_integrations_sa', 'analytic', 'account', 'account_payment', 'account_debit_note', 'base_vat', 'l10n_sa', 'l10n_sa_edi',
         'account_financial_report', 'partner_statement', 'account_asset_management',
         'account_reconcile_oca', 'mis_builder', 'mis_builder_budget',
+        'account_check_printing', 'account_check_deposit',
         'account_statement_import_base', 'account_statement_import_file', 'account_statement_import_camt',
     ],
     'data': [
@@ -42,6 +43,7 @@
         'data/zatca_edi_schedule.xml',
         'data/zatca_expiry_cron.xml',
         'views/report_invoice.xml',
+        'views/report_cheque.xml',
     ],
     'post_init_hook': 'post_init_hook',
     'installable': True,

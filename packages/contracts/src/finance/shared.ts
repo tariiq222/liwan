@@ -31,6 +31,8 @@ export const financeApprovalBlockReasons = [
 export const FinanceActionBlockReasonSchema = z.enum([
   'tenant_read_only', 'tenant_suspended', 'feature_not_included', 'period_locked',
   'has_payments', 'has_reconciliations', 'zatca_not_onboarded', 'has_posted_depreciation',
+  'cheque_bounced', 'cheque_in_deposit', 'cheque_already_cleared', 'cheque_number_missing',
+  'cheque_not_mature', 'deposit_has_bounced_cheques', 'deposit_already_cleared', 'empty_deposit',
   ...financeApprovalBlockReasons,
 ])
 

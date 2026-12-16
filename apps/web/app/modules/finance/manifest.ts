@@ -15,6 +15,7 @@ const CREATE: Partial<Record<FinanceSection, AppContextLink>> = {
   accounting: { id: 'new-entry', labelKey: 'finance.nav.newEntry', icon: 'i-lucide-plus', to: '/finance/accounting/entries/new', capability: 'finance.entries.manage', pinned: true },
   budgets: { id: 'new-budget', labelKey: 'finance.nav.newBudget', icon: 'i-lucide-plus', to: '/finance/budgets/new', capability: 'finance.budgets.manage', pinned: true },
   assets: { id: 'new-asset', labelKey: 'finance.nav.newAsset', icon: 'i-lucide-plus', to: '/finance/assets/new', capability: 'finance.assets.manage', pinned: true },
+  cheques: { id: 'new-cheque', labelKey: 'finance.nav.newCheque', icon: 'i-lucide-plus', to: '/finance/cheques/new', capability: 'finance.payments.manage', pinned: true },
   bank: { id: 'new-statement', labelKey: 'finance.nav.newStatement', icon: 'i-lucide-plus', to: '/finance/bank/statements/new', capability: 'finance.bank.manage', pinned: true },
 }
 
@@ -29,6 +30,7 @@ const TOP: AppContextLink[] = [
   { id: 'finance-bank', labelKey: 'finance.nav.bank', icon: 'i-lucide-building-2', to: '/finance/bank/statements', capability: 'finance.bank.read', within: '/finance/bank' },
   { id: 'finance-budgets', labelKey: 'finance.nav.budgets', icon: 'i-lucide-target', to: '/finance/budgets', capability: 'finance.budgets.read', within: '/finance/budgets' },
   { id: 'finance-assets', labelKey: 'finance.nav.assets', icon: 'i-lucide-package', to: '/finance/assets', capability: 'finance.assets.read', within: '/finance/assets' },
+  { id: 'finance-cheques', labelKey: 'finance.nav.cheques', icon: 'i-lucide-banknote', to: '/finance/cheques', capability: 'finance.payments.read', within: '/finance/cheques' },
   { id: 'finance-reports', labelKey: 'finance.nav.reports', icon: 'i-lucide-file-chart-column', to: '/finance/reports/trial-balance', capability: 'finance.statements.read', within: '/finance/reports' },
 ]
 
@@ -50,6 +52,10 @@ const SUB_LISTS: Partial<Record<FinanceSection, AppContextLink[]>> = {
     { id: 'accounting-entries', labelKey: 'finance.nav.entries', icon: 'i-lucide-notebook-pen', to: '/finance/accounting/entries', capability: 'finance.entries.read', section: 'finance.nav.accounting' },
     { id: 'accounting-accounts', labelKey: 'finance.nav.accounts', icon: 'i-lucide-list-tree', to: '/finance/accounting/accounts', capability: 'finance.accounts.read', section: 'finance.nav.accounting' },
   ],
+  cheques: [
+    { id: 'cheques-list', labelKey: 'finance.nav.cheques', icon: 'i-lucide-banknote', to: '/finance/cheques', capability: 'finance.payments.read', section: 'finance.nav.cheques' },
+    { id: 'cheque-deposits', labelKey: 'finance.nav.chequeDeposits', icon: 'i-lucide-layers', to: '/finance/cheques/deposits', capability: 'finance.payments.read', section: 'finance.nav.cheques' },
+  ],
   reports: [
     report('profit-loss', 'profit-loss', 'finance.nav.profitLoss', 'i-lucide-trending-up-down', 'finance.statements.read'),
     report('balance-sheet', 'balance-sheet', 'finance.nav.balanceSheet', 'i-lucide-columns-2', 'finance.statements.read'),
@@ -69,7 +75,7 @@ const SUB_LISTS: Partial<Record<FinanceSection, AppContextLink[]>> = {
 
 // The optional sections a tenant switches in the finance settings. `01.finance-sections.global.ts` loads the switches from
 // `GET /finance/sections` into the tenant sections map (`finance.<module>`), and the access checks read them from there.
-// Budgets, assets and analytic accounting have screens; the other switches (multi-currency, recurring, cheques, approvals)
+// Budgets, assets, analytic accounting and cheques have screens; the other switches (multi-currency, recurring, approvals)
 // have none yet. Each key matches a module of the contract.
 const SETTINGS_TO = '/settings/apps/finance#modules'
 const MANAGE_SETTINGS = 'finance.setup.manage'
@@ -77,6 +83,7 @@ const FINANCE_SECTIONS: AppSection[] = [
   { key: 'finance.budgets', labelKey: 'finance.nav.budgets', settingsTo: SETTINGS_TO, capability: MANAGE_SETTINGS },
   { key: 'finance.assets', labelKey: 'finance.nav.assets', settingsTo: SETTINGS_TO, capability: MANAGE_SETTINGS },
   { key: 'finance.analytic', labelKey: 'finance.nav.analyticSettings', settingsTo: SETTINGS_TO, capability: MANAGE_SETTINGS },
+  { key: 'finance.cheques', labelKey: 'finance.nav.cheques', settingsTo: SETTINGS_TO, capability: MANAGE_SETTINGS },
 ]
 
 const manifest: AppManifest = {
@@ -97,6 +104,7 @@ const manifest: AppManifest = {
     { to: '/finance/bank/statements', labelKey: 'finance.nav.bank', icon: 'i-lucide-building-2', shortcut: '', capability: 'finance.bank.read' },
     { to: '/finance/budgets', labelKey: 'finance.nav.budgets', icon: 'i-lucide-target', shortcut: '', capability: 'finance.budgets.read' },
     { to: '/finance/assets', labelKey: 'finance.nav.assets', icon: 'i-lucide-package', shortcut: '', capability: 'finance.assets.read' },
+    { to: '/finance/cheques', labelKey: 'finance.nav.cheques', icon: 'i-lucide-banknote', shortcut: '', capability: 'finance.payments.read' },
     { to: '/finance/reports/trial-balance', labelKey: 'finance.nav.reports', icon: 'i-lucide-file-chart-column', shortcut: '', capability: 'finance.statements.read' },
     // The tax reports have their own capability, so a role holding only it still finds Finance.
     { to: '/finance/reports/vat', labelKey: 'finance.nav.vat', icon: 'i-lucide-percent', shortcut: '', capability: 'finance.reports.read' },
@@ -146,6 +154,7 @@ const manifest: AppManifest = {
     { path: '/finance/bank/statements', capability: 'finance.bank.read' },
     { path: '/finance/budgets', capability: 'finance.budgets.read' },
     { path: '/finance/assets', capability: 'finance.assets.read' },
+    { path: '/finance/cheques', capability: 'finance.payments.read' },
     { path: '/finance/reports/trial-balance', capability: 'finance.statements.read' },
     { path: '/finance/reports/vat', capability: 'finance.reports.read' },
   ],
@@ -165,6 +174,8 @@ const manifest: AppManifest = {
     { pattern: /^\/finance\/bank\/statements(?:\/|$)/, capability: 'finance.bank.read' },
     { pattern: /^\/finance\/budgets\/new$/, capability: 'finance.budgets.manage', section: 'finance.budgets' },
     { pattern: /^\/finance\/budgets(?:\/|$)/, capability: 'finance.budgets.read', section: 'finance.budgets' },
+    { pattern: /^\/finance\/cheques\/(?:new|deposits\/new)$/, capability: 'finance.payments.manage', section: 'finance.cheques' },
+    { pattern: /^\/finance\/cheques(?:\/|$)/, capability: 'finance.payments.read', section: 'finance.cheques' },
     { pattern: /^\/finance\/assets\/(?:new|[^/]+\/correct)$/, capability: 'finance.assets.manage', section: 'finance.assets' },
     { pattern: /^\/finance\/assets(?:\/|$)/, capability: 'finance.assets.read', section: 'finance.assets' },
     { pattern: /^\/finance\/reports\/analytic$/, capability: 'finance.analytic.read', section: 'finance.analytic' },
@@ -200,6 +211,7 @@ const manifest: AppManifest = {
     { id: 'finance.new-entry', labelKey: 'finance.nav.newEntry', icon: 'i-lucide-notebook-pen', to: '/finance/accounting/entries/new', capability: 'finance.entries.manage' },
     { id: 'finance.new-budget', labelKey: 'finance.nav.newBudget', icon: 'i-lucide-target', to: '/finance/budgets/new', capability: 'finance.budgets.manage' },
     { id: 'finance.new-asset', labelKey: 'finance.nav.newAsset', icon: 'i-lucide-package', to: '/finance/assets/new', capability: 'finance.assets.manage' },
+    { id: 'finance.new-cheque', labelKey: 'finance.nav.newCheque', icon: 'i-lucide-banknote', to: '/finance/cheques/new', capability: 'finance.payments.manage' },
     { id: 'finance.new-statement', labelKey: 'finance.nav.newStatement', icon: 'i-lucide-building-2', to: '/finance/bank/statements/new', capability: 'finance.bank.manage' },
   ],
   isNavActive: financeNavActive,

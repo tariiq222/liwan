@@ -1,0 +1,92 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo import Command
+from odoo.tests import tagged
+
+from .cheque_common import CHEQUES, DAY, DEPOSITS, ChequeCase
+from .common import MANAGER_PASSWORD
+from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_finance.models.account_payment_cheque import cheque_method
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestFinanceCheques(ChequeCase):
+
+    def test_incoming_numbers_are_not_the_stock_outgoing_sequence(self):
+        first = self.cheque()
+        partner = self.env['res.partner'].create({'name': 'Second drawer', 'liwan_party': True})
+        second = self.cheque(partner_id=partner.id)
+        for cheque in (first, second):
+            self.assertEqual(cheque['cheque_status'], 'in_hand')
+            self.assertEqual(cheque['cheque_number'], 'ABC-01')
+            self.assertFalse(self.env['account.payment'].browse(cheque['id']).check_number)
+        self.answer('GET', f'{CHEQUES}/{first["id"]}')
+        listing = self.answer('GET', f'{CHEQUES}?cheque_status=in_hand')
+        self.assertEqual((listing['total'], {row['id'] for row in listing['items']}), (2, {first['id'], second['id']}))
+        summary = self.answer('GET', f'{CHEQUES}/summary')
+        self.assertEqual(summary['statuses']['in_hand'], {'count': 2, 'totals': [{'currency': 'SAR', 'amount': 200}]})
+        self.assertTrue(summary['setup']['deposit_ready'])
+
+    def test_direction_requires_transit_and_ascii_outgoing_number(self):
+        for number in ('١٢٣', '1' * 19, 'A-1'):
+            self.assertRefused(self.api('POST', CHEQUES, json=self.cheque_body('outbound', cheque_number=number)), 422, 'invalid', 'cheque_number')
+        method = cheque_method(self.bank, 'outbound')
+        method.payment_account_id = False
+        result = self.api('POST', CHEQUES, json=self.cheque_body('outbound'))
+        self.assertRefused(result, 422, 'cheque_account_not_reconcilable', 'journal_id')
+
+    def test_posting_two_prenumbered_drafts_cannot_duplicate_the_same_number(self):
+        self.settings.payment_posting_mode = 'draft_then_post'
+        first = self.cheque('outbound', cheque_number='016')
+        second = self.cheque('outbound', cheque_number='00016')
+        self.post_cheque(first)
+        self.assertRefused(self.api('POST', f'{CHEQUES}/{second["id"]}/post', json={}), 422, 'invalid')
+        self.assertEqual(self.answer('GET', f'{CHEQUES}/{second["id"]}')['cheque_status'], 'draft')
+
+    def test_branch_record_gate_uses_owning_company_after_visibility(self):
+        branch = self.env['res.company'].create({'name': 'Cheque branch', 'parent_id': self.company.id})
+        self.manager.company_ids = [Command.link(branch.id)]
+        settings = self.env['liwan.finance.settings']._liwan_ensure(branch)
+        journal = self.env['account.journal'].with_company(branch)._liwan_setup_cheque_journal()
+        cheque = self.env['account.payment'].with_company(branch).create({
+            'liwan_is_cheque': True, 'liwan_cheque_number': '22', 'liwan_cheque_bank_name': 'Drawer Bank', 'amount': 100,
+            'date': DAY, 'journal_id': journal.id, 'partner_id': self.partner.id,
+            'payment_method_line_id': cheque_method(journal, 'inbound').id,
+        })
+        path = f'{CHEQUES}/{cheque.id}'
+        self.assertRefused(self.api('GET', path), 404, 'not_found')
+        self.env['liwan.access.assignment']._liwan_access_create({
+            'user_id': self.manager.id, 'company_id': branch.id, 'role_id': self.env.ref('liwan_finance.role_finance_manager').id,
+        })
+        self.authenticate(self.manager.login, MANAGER_PASSWORD)
+        settings.module_cheques = False
+        self.assertRefused(self.api('GET', path), 403, 'module_disabled')
+        self.settings.module_cheques = False
+        settings.module_cheques = True
+        self.assertEqual(self.answer('GET', path)['id'], cheque.id)
+        self.assertRefused(self.api('GET', CHEQUES), 403, 'module_disabled')
+
+    def test_entitlement_is_checked_before_module_switch(self):
+        self.settings.module_cheques = False
+        set_probe_feature(self, 'finance.enabled', False)
+        self.assertRefused(self.api('GET', CHEQUES), 403, 'feature_not_included')
+
+    def test_foreign_cheque_and_deposit_detail_and_pdf_are_not_found(self):
+        company = self.other_company
+        self.env['liwan.finance.settings']._liwan_ensure(company).module_cheques = True
+        receiving = self.env['account.journal'].with_company(company)._liwan_setup_cheque_journal()
+        self.other_bank.set_bank_account('2931611900')
+        cheque = self.env['account.payment'].with_company(company).create({
+            'payment_type': 'outbound', 'partner_type': 'supplier', 'amount': 100, 'date': DAY,
+            'journal_id': self.other_bank.id, 'partner_id': self.vendor.id,
+            'payment_method_line_id': cheque_method(self.other_bank, 'outbound').id, 'check_number': '00089',
+        })
+        # Create through an authorized user in the owning company to exercise the real model guard.
+        role = self.env.ref('liwan_finance.role_finance_manager')
+        self.manager.company_ids = [Command.link(company.id)]
+        self.env['liwan.access.assignment']._liwan_access_create({'user_id': self.manager.id, 'company_id': company.id, 'role_id': role.id})
+        deposit = self.env['account.check.deposit'].with_user(self.manager).with_company(company).create({
+            'company_id': company.id, 'deposit_date': DAY, 'journal_id': receiving.id, 'bank_journal_id': self.other_bank.id,
+        })
+        for path in (f'{CHEQUES}/{cheque.id}', f'{DEPOSITS}/{deposit.id}'):
+            self.assertRefused(self.api('GET', path), 404, 'not_found')
+            self.assertRefused(self.api('GET', f'{path}/pdf'), 404, 'not_found')

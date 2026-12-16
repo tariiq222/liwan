@@ -16,7 +16,11 @@ import {
 } from '../recordForms'
 
 const ACCOUNT: FinanceAccount = { id: 1, code: '600100', name: 'Rent', account_type: 'expense', reconcile: false, currency: null, active: true }
-const JOURNAL: FinanceJournal = { id: 2, name: 'Sales', code: 'SLS', type: 'sale', currency: 'SAR', default_account: null, active: true }
+const JOURNAL: FinanceJournal = {
+  id: 2, name: 'Sales', code: 'SLS', type: 'sale', currency: 'SAR', default_account: null, active: true,
+  bank_acc_number: null, bank_name: null, check_manual_sequencing: null, check_next_number: null,
+  inbound_payment_methods: [], outbound_payment_methods: [],
+}
 const TAX: FinanceTax = { id: 3, name: 'VAT 15%', type_tax_use: 'sale', amount_type: 'percent', amount: 15, price_include: true, price_include_editable: false, tax_account: { id: 7, name: 'VAT payable' }, active: true, used: false }
 const PURCHASE_TAX: FinanceTax = { ...TAX, id: 8, name: 'VAT purchase 15%', type_tax_use: 'purchase', price_include: false, price_include_editable: true }
 const TERM: FinancePaymentTerm = { id: 4, name: 'Net 30', shared: false, active: true, lines: [{ value: 'percent', value_amount: 100, nb_days: 30, delay_type: 'days_after' }] }

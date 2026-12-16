@@ -209,7 +209,21 @@
       "retryTooSoon": "Sent to ZATCA too recently. Wait until the time shown, then retry.",
       "amountExceedsResidual": "The amount is greater than the open balance.",
       "journalCurrencyMismatch": "The journal currency differs from the documents currency.",
-      "noJournal": "This company has no journal for this kind of document. Create one in the finance settings first."
+      "noJournal": "This company has no journal for this kind of document. Create one in the finance settings first.",
+      "moduleDisabled": "Turn on the Cheques section first.",
+      "postdatedChequesDisabled": "Post-dated cheques are turned off.",
+      "chequeAccountNotReconcilable": "The cheque account is not reconcilable.",
+      "chequesUnsettled": "Open cheques must be settled before this section can be turned off.",
+      "postdatedChequesOpen": "Post-dated cheques are still open. Settle them before turning this off.",
+      "chequeNotMature": "This cheque is not yet mature.",
+      "chequeBounced": "This cheque has bounced.",
+      "chequeInDeposit": "This cheque is already in a deposit batch.",
+      "chequeAlreadyCleared": "This cheque is already cleared.",
+      "chequeNumberMissing": "Enter the cheque number first.",
+      "emptyDeposit": "Add at least one cheque before validating.",
+      "invalidDepositAccounts": "The deposit journals are not set up for cheques.",
+      "depositHasBouncedCheques": "A bounced cheque cannot stay in this deposit.",
+      "depositAlreadyCleared": "This deposit is already cleared."
     },
     "payments": {
       "title": "Payments",

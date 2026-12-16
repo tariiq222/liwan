@@ -9,6 +9,7 @@ import { storyContext } from '../support/context'
 const defaultRow = { segregation: 'off' as const, approval: 'off' as const, threshold: 0, process_id: null }
 const settings = FinanceSettingsSchema.parse({
   modules: { assets: true, budgets: true, analytic: true, multi_currency: false, recurring: false, cheques: false, approvals: false },
+  cheques_postdated: 'off',
   statement_locked_lines: 'refuse_file',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
@@ -33,7 +34,7 @@ const settings = FinanceSettingsSchema.parse({
 
 const meta = {
   title: 'Finance/FinanceLockedPeriodCard', component: FinanceLockedPeriodCard,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:141', 'سياستا ترحيل الإهلاك ومستندات المشتريات عند قفل الفترة، في تبويب الأقسام بإعدادات المالية.') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:142', 'سياستا ترحيل الإهلاك ومستندات المشتريات عند قفل الفترة، في تبويب الأقسام بإعدادات المالية.') },
   render: args => ({
     components: { FinanceLockedPeriodCard },
     setup() {

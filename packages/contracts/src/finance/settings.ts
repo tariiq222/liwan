@@ -44,6 +44,9 @@ export const FinanceLockedDepreciationSchema = z.enum(['carry_forward', 'refuse'
  */
 export const FinanceLockedBillDateSchema = z.enum(['first_open_period', 'refuse'])
 
+/** Whether the company accepts cheque dates later than the payment date. */
+export const FinanceChequesPostdatedSchema = z.enum(['off', 'on'])
+
 export const FinancePostingKindSchema = z.enum(['customer_invoice', 'vendor_bill', 'payment', 'entry', 'payroll_entry', 'salary_payment'])
 export const FinanceSegregationModeSchema = z.enum(['off', 'creator_cannot_post', 'create_approve_post'])
 export const FinanceApprovalModeSchema = z.enum(['off', 'always', 'above_threshold'])
@@ -112,6 +115,7 @@ export const FinanceSettingsSchema = FinanceApprovalSettingsSchema.extend({
   statement_locked_lines: FinanceStatementLockedLinesSchema,
   locked_depreciation: FinanceLockedDepreciationSchema,
   locked_bill_date: FinanceLockedBillDateSchema,
+  cheques_postdated: FinanceChequesPostdatedSchema,
   can_manage: z.boolean(),
   revision: z.number().int().positive(),
 }).strict()
@@ -123,6 +127,7 @@ const settingsChanges = z.object({
   statement_locked_lines: FinanceStatementLockedLinesSchema.optional(),
   locked_depreciation: FinanceLockedDepreciationSchema.optional(),
   locked_bill_date: FinanceLockedBillDateSchema.optional(),
+  cheques_postdated: FinanceChequesPostdatedSchema.optional(),
   branch_policy: FinanceBranchPolicySchema.optional(),
   payment_posting_mode: FinancePaymentPostingModeSchema.optional(),
   approved_invoice_max_age_days: inheritableSettings.shape.approved_invoice_max_age_days.optional(),
@@ -148,6 +153,9 @@ export const FinanceSettingsPatchSchema = settingsChanges.extend({
     issue(['confirm_own'], 'Confirming a switch requires branch_policy to be own')
   }
   // Only refuse contradictions visible in this partial body. The server validates the merged company and branch policies.
+  if (patch.modules?.cheques === false && patch.cheques_postdated === 'on') {
+    issue(['cheques_postdated'], 'Enable the cheques module to accept postdated cheques')
+  }
   for (const kind of FinancePostingKindSchema.options) {
     const policy = patch.policy?.[kind]
     if (!policy) continue
@@ -179,6 +187,7 @@ export const FinanceSettingsPresetSchema = z.object({
   key: FinanceSettingsPresetKeySchema,
   values: z.object({
     modules: modules.pick({ cheques: true, multi_currency: true }).partial().strict().optional(),
+    cheques_postdated: FinanceChequesPostdatedSchema.optional(),
     policy: z.object({
       vendor_bill: z.object({ segregation: z.enum(['off', 'creator_cannot_post']) }).strict(),
     }).strict().optional(),
@@ -197,6 +206,7 @@ export type FinanceSections = z.infer<typeof FinanceSectionsSchema>
 export type FinanceStatementLockedLines = z.infer<typeof FinanceStatementLockedLinesSchema>
 export type FinanceLockedDepreciation = z.infer<typeof FinanceLockedDepreciationSchema>
 export type FinanceLockedBillDate = z.infer<typeof FinanceLockedBillDateSchema>
+export type FinanceChequesPostdated = z.infer<typeof FinanceChequesPostdatedSchema>
 export type FinancePostingKind = z.infer<typeof FinancePostingKindSchema>
 export type FinanceSegregationMode = z.infer<typeof FinanceSegregationModeSchema>
 export type FinanceApprovalMode = z.infer<typeof FinanceApprovalModeSchema>

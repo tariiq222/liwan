@@ -276,3 +276,17 @@ Run with `MODULE_UI_PREVIEW=1 node apps/web/e2e/internal-ui-audit-mock.mjs` and 
 | FIN-555 | Draft payment detail (`/finance/payments/[id]`) with intended allocations and paired transfer link | accountant → cfo | Shows `intended_allocations` separately from settled `invoices`, `paired_payment` link, approval panel and Post gated by `finance.payments.post` | `page /finance/payments/[id]` `GET /api/v1/finance/payments/[id]` `POST /api/v1/finance/payments/[id]/post` | automated | `apps/web/e2e/finance-approvals-mocked.spec.ts` |
 | FIN-556 | Payroll run and EOS provision staged drafts under Finance approvals | hr_payroll → cfo | Payroll run displays staged draft entry/payment links to Finance without cross-app component imports; EOS staged draft displays link to draft entry | `page /hr/payroll/[runId]` `POST /api/v1/hr/payroll/eos-provisions` | planned | Covered in `useHrPayrollEos.test.ts` |
 
+## Cheques (C1)
+
+Pages: `/finance/cheques`, `/finance/cheques/new`, `/finance/cheques/[id]`, `/finance/cheques/deposits`,
+`/finance/cheques/deposits/new`, `/finance/cheques/deposits/[id]`. The section `finance.cheques` hides them when off.
+Actions reuse `finance.payments.read|manage|post` and the payments approval panel. Settings card
+`FinanceChequesSettingsCard` sits on `/settings/apps/finance` modules tab.
+
+| ID | Scenario | Persona | Expected | Covers | Status | Test / notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| FIN-C1-01 | Create an incoming post-dated cheque | cfo | Draft opens with number, bank and maturity after the payment date | `page /finance/cheques/new` `POST /api/v1/finance/cheques` | automated | `apps/web/e2e/finance-cheques-mocked.spec.ts` |
+| FIN-C1-02 | Deposit batch refuses a cheque that is not yet payable | cfo | The immature cheque stays out of the batch and the form explains the refusal | `GET /api/v1/finance/cheques/deposits/eligible` `POST /api/v1/finance/cheques/deposits` | automated | `apps/web/e2e/finance-cheques-mocked.spec.ts` |
+| FIN-C1-03 | Bounce a posted cheque | cfo | Inline date and reason; the record shows bounced | `POST /api/v1/finance/cheques/<id>/bounce` | automated | `apps/web/e2e/finance-cheques-mocked.spec.ts` |
+| FIN-C1-04 | Turn post-dated cheques off while some are still open | cfo | The switch stays on and shows `postdated_cheques_open` | `PATCH /api/v1/finance/settings` | automated | `apps/web/e2e/finance-cheques-mocked.spec.ts` |
+

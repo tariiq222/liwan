@@ -2,7 +2,8 @@
   "approved_invoice_max_age_days": null,
   "branch_policy": "inherit_parent",
   "can_manage": true,
-  "effective_source_revision": 405874409473,
+  "cheques_postdated": "off",
+  "effective_source_revision": 103079215105,
   "locked_bill_date": "first_open_period",
   "locked_depreciation": "carry_forward",
   "modules": {

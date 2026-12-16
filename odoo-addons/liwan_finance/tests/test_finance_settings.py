@@ -732,7 +732,8 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         for key, item in items.items():
             with self.subTest(key=key):
                 self.assertTrue(item['values']['modules']['multi_currency'])
-                self.assertEqual(set(item['values']), {'modules'} if key == 'services' else {'modules', 'policy'})
+                keys = {'modules', 'cheques_postdated'}
+                self.assertEqual(set(item['values']), keys if key == 'services' else keys | {'policy'})
                 self.assertEqual(item['values'], SECTOR_PRESETS[key])
         # Services leave the defaults as they are; the others also switch cheques on.
         self.assertEqual({key: item['matches'] for key, item in items.items()}, {
@@ -743,6 +744,7 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         trading = next(item for item in self.api('GET', PRESETS).json()['items'] if item['key'] == 'trading')
         body = self.api('PATCH', SETTINGS, json={'revision': 1, **trading['values']}).json()
         self.assertTrue(body['modules']['cheques'])
+        self.assertEqual(body['cheques_postdated'], 'on')
         after = {item['key']: item['matches'] for item in self.api('GET', PRESETS).json()['items']}
         self.assertEqual(after, {'services': False, 'trading': True, 'contracting': True, 'import_distribution': True})
 

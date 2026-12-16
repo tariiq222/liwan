@@ -3,6 +3,14 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError
 
 from . import approval_control as control
+from .account_payment_cheque import (
+    BOUNCE_FIELDS,
+    CHECK_METHOD,
+    CHEQUE_BOUNCE,
+    CHEQUE_PRINT,
+    fence_cheque_settings,
+    validate_check_number,
+)
 from .payment_intent import PAYMENT_FIELDS
 from .payment_transaction import gateway_ids
 from .posting_gate import PostingRefused, is_period_locked
@@ -41,7 +49,7 @@ class AccountPayment(models.Model):
         self.ensure_one()
         inbound.ensure_one()
         if ((self.payment_type, inbound.payment_type) != ('outbound', 'inbound') or self.company_id != inbound.company_id
-                or any(p.state != 'draft' or p[PAIR] or p.liwan_approval_request_id or p.liwan_intent_ids for p in self | inbound)):
+                or any(p.state != 'draft' or p[PAIR] or p.liwan_approval_request_id or p.liwan_intent_ids or p.liwan_is_cheque for p in self | inbound)):
             raise AccessError(self.env._('The transfer legs are incompatible.'))
         super().write({PAIR: inbound.id})
         super(AccountPayment, inbound).write({PAIR: self.id})
@@ -56,6 +64,8 @@ class AccountPayment(models.Model):
                 )
             if payment.state != 'draft':
                 raise PostingRefused(self.env._('Only draft payments can be posted.'), 'not_draft')
+            if payment.liwan_is_cheque:
+                payment._liwan_validate_cheque(require_current_account=True)
             control.check_post(payment)
 
     @api.model_create_multi
@@ -64,6 +74,21 @@ class AccountPayment(models.Model):
         clean, extras = [], []
         for values in vals_list:
             values = dict(values)
+            if BOUNCE_FIELDS.intersection(values) or any(self.env.context.get(f'default_{key}') for key in BOUNCE_FIELDS):
+                raise AccessError(self.env._('Record a cheque return through its bounce action.'))
+            method_id = values.get('payment_method_line_id', self.env.context.get('default_payment_method_line_id'))
+            if self.env['account.payment.method.line'].browse(method_id).code == CHECK_METHOD:
+                if 'liwan_is_cheque' in values and not values['liwan_is_cheque']:
+                    raise PostingRefused(self.env._('The cheque payment method requires a cheque.'), 'invalid', 'payment_method_line_id')
+                values['liwan_is_cheque'] = True
+            if values.get('liwan_is_cheque', self.env.context.get('default_liwan_is_cheque')):
+                journal = self.env['account.journal'].browse(values.get('journal_id', self.env.context.get('default_journal_id')))
+                company = self.env['res.company'].browse(values.get('company_id', self.env.context.get('default_company_id')))
+                control.lock_policies(company or journal.company_id or self.env.company)
+                self.env['liwan.finance.settings']._liwan_require_module('cheques', company or journal.company_id or self.env.company)
+            number = values.get('check_number', self.env.context.get('default_check_number'))
+            if number:
+                validate_check_number(self.env, number)
             transaction = values.get('payment_transaction_id') or self.env.context.get('default_payment_transaction_id')
             if ((transaction and transaction not in gateway_ids(self.env))
                     or any(values.get(key) or self.env.context.get('default_' + key) for key in PROTECTED - {'payment_transaction_id'})
@@ -77,6 +102,16 @@ class AccountPayment(models.Model):
             extras.append(special)
             clean.append(values)
         payments = super().create(clean)
+        inferred = payments.filtered(lambda payment: payment.payment_method_code == CHECK_METHOD and not payment.liwan_is_cheque)
+        for payment in inferred:
+            control.lock_policies(payment.company_id)
+        if inferred:
+            super(AccountPayment, inferred).write({'liwan_is_cheque': True})
+        payments._liwan_validate_cheque(require_current_account=True)
+        cheques = payments.filtered('liwan_is_cheque')
+        for company in cheques.company_id.sorted('id'):
+            control.lock_policies(company)
+        fence_cheque_settings(cheques.company_id)
         for payment, special in zip(payments, extras):
             if any(special.values()):
                 control.lock_documents(payment)
@@ -88,7 +123,32 @@ class AccountPayment(models.Model):
         return payments
 
     def write(self, vals):
+        if BOUNCE_FIELDS.intersection(vals) and any(self.env.context.get('liwan_cheque_origin') != (CHEQUE_BOUNCE, payment.id) for payment in self):
+            raise AccessError(self.env._('Record a cheque return through its bounce action.'))
+        if 'liwan_is_cheque' in vals and any(payment.liwan_is_cheque != vals['liwan_is_cheque'] for payment in self):
+            raise PostingRefused(self.env._('The cheque flag cannot be changed.'), 'invalid', 'is_cheque')
+        if vals.get('check_number'):
+            validate_check_number(self.env, vals['check_number'])
         ordinary = self.filtered(lambda payment: not control.is_posting(payment))
+        changed_cheques = ordinary.filtered('liwan_is_cheque')
+        print_transition = changed_cheques.filtered(lambda payment: self.env.context.get('liwan_cheque_origin') == (CHEQUE_PRINT, payment.id))
+        cheque_inputs = PAYMENT_FIELDS | {'outstanding_account_id'}
+        if cheque_inputs.intersection(vals) or 'is_sent' in vals or vals.get('state') in ('draft', 'canceled', 'rejected'):
+            for payment in changed_cheques:
+                control.lock_policies(payment.company_id)
+            control.lock(changed_cheques)
+            changed_cheques._liwan_require_cheques()
+        if cheque_inputs.intersection(vals) or 'is_sent' in vals:
+            if any(payment.state != 'draft' for payment in changed_cheques - print_transition):
+                raise PostingRefused(self.env._('Only a draft cheque can be edited.'), 'not_draft')
+        if 'company_id' in vals and any(payment.company_id.id != vals['company_id'] for payment in changed_cheques):
+            raise PostingRefused(self.env._('A cheque cannot change its company.'), 'invalid', 'company_id')
+        if vals.get('state') in ('draft', 'canceled', 'rejected'):
+            changed_cheques._liwan_guard_cheque_action('reset_to_draft' if vals['state'] == 'draft' else 'cancel')
+            for payment in changed_cheques.filtered(lambda item: item.state in ('in_process', 'paid')):
+                deposit = payment._liwan_cheque_deposit()
+                if deposit.state == 'draft':
+                    deposit._liwan_without_cheque(payment)
         if ordinary and (PROTECTED.intersection(vals) or vals.get('state') in ('in_process', 'paid')):
             raise AccessError(self.env._('Payment posting and links must use their own actions.'))
         if ordinary:
@@ -108,9 +168,16 @@ class AccountPayment(models.Model):
             if 'state' in vals and any(payment.id not in self.env.cr.precommit.data.get(PAIR_UPDATE, ())
                                        for payment in ordinary if payment.paired_internal_transfer_payment_id):
                 raise PostingRefused(self.env._('Update both transfer legs together.'), 'transfer_leg')
-        return super().write(vals)
+        result = super().write(vals)
+        if cheque_inputs.intersection(vals):
+            (ordinary - print_transition)._liwan_validate_cheque(require_current_account=True)
+        if 'liwan_cheque_maturity_date' in vals or vals.get('state') == 'draft':
+            fence_cheque_settings(changed_cheques.company_id)
+        return result
 
     def unlink(self):
+        if any(payment.liwan_is_cheque and payment._liwan_cheque_status() != 'draft' for payment in self):
+            raise AccessError(self.env._('A cheque with accounting history cannot be deleted.'))
         control.guard_edit(self)
         if self.paired_internal_transfer_payment_id or self.liwan_intent_ids:
             raise AccessError(self.env._('Cancel the payment instead.'))
@@ -158,6 +225,8 @@ class AccountPayment(models.Model):
             for payment, _wizard, values in settlements:
                 payment._generate_journal_entry(**{key: values[key] for key in ENTRY_INPUTS if key in values})
             result = super().action_post()
+            # Pre-numbered drafts do not have a posted move when CE first checks uniqueness.
+            self.filtered(lambda payment: payment.liwan_is_cheque and payment.check_number and not payment.check_manual_sequencing)._constrains_check_number_unique()
             for payment, wizard, _values in settlements:
                 payment.liwan_intent_ids._liwan_settle(payment, wizard)
             if self.paired_internal_transfer_payment_id:

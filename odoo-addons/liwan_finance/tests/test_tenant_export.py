@@ -15,6 +15,7 @@ KEYS = (
     'finance_moves',
     'finance_move_lines',
     'finance_payments',
+    'finance_check_deposits',
     'finance_partners',
     'finance_settings',
     'finance_zakat_adjustments',
@@ -96,14 +97,15 @@ class TestFinanceTenantExport(TransactionCase):
         })
 
         datasets = assert_contribution(self, KEYS, required={
-            'finance_journals': ('id', 'name', 'code', 'type', 'company_id'),
+            'finance_journals': ('id', 'name', 'code', 'type', 'company_id', 'check_manual_sequencing'),
             'finance_accounts': ('id', 'code', 'name', 'account_type'),
             'finance_taxes': ('id', 'name', 'amount', 'type_tax_use', 'company_id'),
             'finance_moves': ('id', 'name', 'move_type', 'state', 'journal_id', 'company_id', 'amount_total'),
-            'finance_move_lines': ('id', 'move_id', 'account_id', 'debit', 'credit', 'balance'),
-            'finance_payments': ('id', 'name', 'amount', 'payment_type', 'company_id'),
+            'finance_move_lines': ('id', 'move_id', 'account_id', 'debit', 'credit', 'balance', 'check_deposit_id'),
+            'finance_payments': ('id', 'name', 'amount', 'payment_type', 'company_id', 'liwan_is_cheque', 'liwan_cheque_maturity_date'),
+            'finance_check_deposits': ('id', 'company_id', 'deposit_date', 'check_payment_ids'),
             'finance_partners': ('id', 'name', 'vat', 'customer_rank', 'supplier_rank'),
-            'finance_settings': ('id', 'company_id', 'revision', 'module_assets', 'module_multi_currency'),
+            'finance_settings': ('id', 'company_id', 'revision', 'module_assets', 'module_multi_currency', 'cheques_postdated'),
             'finance_zakat_adjustments': ('id', 'company_id', 'date_to', 'kind', 'label', 'amount'),
             'finance_zakat_reviews': ('id', 'company_id', 'date_to', 'base', 'zakat_due', 'fingerprint'),
         })

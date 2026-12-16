@@ -56,7 +56,7 @@ RECORD_ROUTES = {
 }
 
 
-EXPECTED_GET_RECORD_ROUTES = 26
+EXPECTED_GET_RECORD_ROUTES = 30
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -370,6 +370,10 @@ cover_isolation_routes((
     '/api/v1/finance/partners/<int:partner_id>/bank-accounts',
     '/api/v1/finance/bank-statement-lines/<int:line_id>/reconcile-proposals',
     '/api/v1/finance/invoices/<int:invoice_id>/pdf',
+    '/api/v1/finance/cheques/<int:cheque_id>',
+    '/api/v1/finance/cheques/<int:cheque_id>/pdf',
+    '/api/v1/finance/cheques/deposits/<int:deposit_id>',
+    '/api/v1/finance/cheques/deposits/<int:deposit_id>/pdf',
 ), source='liwan_finance/tests/test_company_isolation.py')
 for suffix in ('', '/editor', '/editor/resolvers'):
     exempt_isolation_route(

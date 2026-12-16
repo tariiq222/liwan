@@ -31,6 +31,7 @@ LOCKED_DEPRECIATION = (
 LOCKED_BILL_DATE = (
     ('first_open_period', 'Post on first open period'), ('refuse', 'Refuse locked bill date'),
 )
+CHEQUES_POSTDATED = (('off', 'Current-dated cheques only'), ('on', 'Accept postdated cheques'))
 PAYMENT_MODE = [('immediate', 'Immediate'), ('draft_then_post', 'Draft then post')]
 BRANCH_POLICY = [('inherit_parent', 'Inherit parent'), ('own', 'Own policy')]
 NO_AGE_LIMIT = -1
@@ -41,6 +42,7 @@ CHOICES = {
     'statement_locked_lines': (STATEMENT_LOCKED_LINES, 'refuse_file'),
     'locked_depreciation': (LOCKED_DEPRECIATION, 'carry_forward'),
     'locked_bill_date': (LOCKED_BILL_DATE, 'first_open_period'),
+    'cheques_postdated': (CHEQUES_POSTDATED, 'off'),
 }
 CHOICE_KEYS = tuple(CHOICES)
 CHOICE_DEFAULTS = {key: default for key, (_selection, default) in CHOICES.items()}
@@ -53,7 +55,7 @@ class LiwanFinanceSettings(models.Model):
     """The company's switches for the optional sections of Finance.
 
     One record per company, and a new branch starts with a copy of its parent's. The section is open for a company when its
-    entitlement (``finance.enabled``) and its switch both hold. Switching a section off keeps its data and hides it; two
+    entitlement (``finance.enabled``) and its switch both hold. Switching a section off keeps its data and hides it; some
     sections refuse it while the data is still in use (``_liwan_switch_off_refusals``). The choice settings in
     ``CHOICES`` (``statement_locked_lines``, ``locked_depreciation``, ``locked_bill_date``) govern future operations in
     locked periods; ``_liwan_choice_refusals`` guards disallowed transitions. ``revision`` refuses a write based on a
@@ -76,7 +78,6 @@ class LiwanFinanceSettings(models.Model):
     module_multi_currency = fields.Boolean(default=MODULE_DEFAULTS['multi_currency'])
     # Recurring documents. Stored now; the section arrives with its own part.
     module_recurring = fields.Boolean(default=MODULE_DEFAULTS['recurring'])
-    # Cheques. Stored now; the section arrives with its own part.
     module_cheques = fields.Boolean(default=MODULE_DEFAULTS['cheques'])
     # Local switch, independent of the inherited policy and accounting options.
     module_approvals = fields.Boolean(default=MODULE_DEFAULTS['approvals'])
@@ -98,6 +99,7 @@ class LiwanFinanceSettings(models.Model):
         LOCKED_BILL_DATE, required=True, default=CHOICE_DEFAULTS['locked_bill_date'],
         help='What posting a purchase document does when its invoice date lies in a locked period.',
     )
+    cheques_postdated = fields.Selection(CHEQUES_POSTDATED, required=True, default=CHOICE_DEFAULTS['cheques_postdated'])
 
     _company_unique = models.Constraint('UNIQUE(company_id)', 'one finance settings record per company')
     _revision_positive = models.Constraint('CHECK(revision > 0)', 'the revision is a positive number')
@@ -331,6 +333,9 @@ class LiwanFinanceSettings(models.Model):
             refusals['multi_currency'] = (
                 'foreign_currency_accounts', 'active accounts in a foreign currency must be archived or changed before switching it off',
             )
+        deposits = self.env['account.check.deposit'].search([('company_id', '=', company.id)])
+        if self.env['account.payment']._liwan_has_open_cheques(company) or any(not deposit._liwan_cleared() for deposit in deposits):
+            refusals['cheques'] = ('cheques_unsettled', 'settle open cheques and deposit batches before switching cheques off')
         return refusals
 
     @api.model
@@ -360,6 +365,8 @@ class LiwanFinanceSettings(models.Model):
                     'assets_draft_in_locked_period',
                     'draft assets starting in a locked period must be validated, moved or deleted before switching to refuse',
                 )
+        if choices.get('cheques_postdated') == 'off' and self.env['account.payment']._liwan_has_open_cheques(company, postdated=True):
+            refusals['cheques_postdated'] = ('postdated_cheques_open', 'settle open postdated cheques before switching postdating off')
         return refusals
 
     def _liwan_apply(self, revision, modules=None, choices=None, policy=None, effective_source_revision=None, confirm_own=False):
@@ -400,6 +407,11 @@ class LiwanFinanceSettings(models.Model):
         if policy is not None:
             validate_patch(self.env, policy, modules.get('approvals', self.module_approvals))
         changed = {key: value for key, value in modules.items() if self[f'module_{key}'] != value}
+        if choices.get('cheques_postdated') == 'on' and not modules.get('cheques', self.module_cheques):
+            code = 'module_disabled'
+            raise LiwanAccessRule(code, 'enable cheques before accepting postdated cheques', field='cheques_postdated', status=422)
+        if changed.get('cheques') is False:
+            choices = {**choices, 'cheques_postdated': 'off'}
         choices_changed = {key: value for key, value in choices.items() if self[key] != value}
         refusals = self._liwan_switch_off_refusals() if any(not value for value in changed.values()) else {}
         for key, value in changed.items():

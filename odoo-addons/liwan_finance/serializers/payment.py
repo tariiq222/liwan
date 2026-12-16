@@ -66,6 +66,7 @@ def dump_payment(payment, write_block=UNSET, *, detail=True):
         'id': payment.id,
         'name': dump_number(payment.name),
         'payment_type': payment.payment_type,
+        'is_cheque': payment.liwan_is_cheque,
         'partner_type': payment.partner_type,
         'state': payment.state,
         'partner': dump_ref(payment.partner_id),

@@ -3,7 +3,7 @@ from odoo import http
 from odoo.exceptions import MissingError
 from odoo.http import request
 
-from .common import list_page, parse_choice, require_capability
+from .common import list_page, parse_choice, require_capability, require_finance_module
 from .write_support import company_records, currency_id_of
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
@@ -12,6 +12,9 @@ from odoo.addons.liwan_api.controllers.common import (
 )
 from odoo.addons.liwan_finance.models.posting_gate import attempt
 from odoo.addons.liwan_finance.serializers.journal import (
+    BANK_FIELDS,
+    METHOD_FIELDS,
+    SEQUENCE_FIELDS,
     dump_journal,
     dump_journals,
     parse_journal_create,
@@ -54,6 +57,41 @@ def _values(parsed, company):
     return values
 
 
+def _apply_bank_fields(journal, parsed):
+    if not BANK_FIELDS.intersection(parsed):
+        return
+    if journal.type != 'bank':
+        raise ApiError(422, 'invalid', 'cheque and bank configuration requires a bank journal', field='type')
+    if SEQUENCE_FIELDS.intersection(parsed) or 'check_printing' in parsed.get('outbound_payment_methods', {}):
+        require_finance_module('cheques', journal.company_id)
+    sequence = {key: parsed[key] for key in SEQUENCE_FIELDS if key in parsed}
+    if sequence:
+        journal.write(sequence)
+    if {'bank_acc_number', 'bank_name'}.intersection(parsed):
+        number = parsed.get('bank_acc_number', journal.bank_acc_number)
+        name = parsed.get('bank_name', journal.bank_id.name)
+        if not number:
+            if name and 'bank_name' in parsed:
+                raise ApiError(422, 'invalid', 'enter a bank account number before assigning a bank', field='bank_acc_number')
+            journal.bank_account_id = False
+        else:
+            bank = request.env['res.bank'].search([('name', '=ilike', name)], limit=1) if name else request.env['res.bank']
+            if name and not bank:
+                bank = request.env['res.bank'].create({'name': name})
+            if number != journal.bank_acc_number:
+                journal.set_bank_account(number, bank.id)
+            if 'bank_name' in parsed:
+                journal.bank_account_id.bank_id = bank
+    for direction, field in zip(('inbound', 'outbound'), METHOD_FIELDS):
+        for code, account_id in parsed.get(field, {}).items():
+            lines = journal[f'{direction}_payment_method_line_ids'].filtered(lambda line: line.code == code)
+            if len(lines) != 1:
+                raise ApiError(422, 'invalid', 'payment method is not unique on this journal', field=field)
+            if account_id:
+                company_records('account.account', [account_id], field, request.env['account.account']._check_company_domain(journal.company_id))
+            lines.payment_account_id = account_id
+
+
 class FinanceJournalController(http.Controller):
 
     @http.route('/api/v1/finance/journals', type='json2', auth='user', methods=['GET'], readonly=True)
@@ -81,10 +119,12 @@ class FinanceJournalController(http.Controller):
     @requires_feature('finance.enabled', operation='write')
     def create_journal(self, **payload):
         require_capability('finance.journals.manage')
-        values = _values(parse_journal_create(payload, _journal_types()), request.env.company)
+        parsed = parse_journal_create(payload, _journal_types())
+        values = _values(parsed, request.env.company)
         _require_free_code(values['code'], request.env.company)
         journal = attempt(lambda: request.env['account.journal'].create({**values, 'company_id': request.env.company.id}))
-        request.env['liwan.finance.audit.event']._liwan_log('journal_created', journal, fields_written=values)
+        attempt(lambda: _apply_bank_fields(journal, parsed))
+        request.env['liwan.finance.audit.event']._liwan_log('journal_created', journal, fields_written=parsed)
         return request.make_json_response(dump_journal(journal), status=201)
 
     @http.route('/api/v1/finance/journals/<int:journal_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
@@ -93,11 +133,14 @@ class FinanceJournalController(http.Controller):
     def patch_journal(self, journal_id, **payload):
         require_capability('finance.journals.manage')
         journal = _find_journal(journal_id)
-        values = _values(parse_journal_patch(payload, _journal_types()), journal.company_id)
+        parsed = parse_journal_patch(payload, _journal_types())
+        values = _values(parsed, journal.company_id)
         if 'code' in values:
             _require_free_code(values['code'], journal.company_id, journal)
-        attempt(lambda: journal.write(values))
-        request.env['liwan.finance.audit.event']._liwan_log('journal_changed', journal, fields_written=values)
+        if values:
+            attempt(lambda: journal.write(values))
+        attempt(lambda: _apply_bank_fields(journal, parsed))
+        request.env['liwan.finance.audit.event']._liwan_log('journal_changed', journal, fields_written=parsed)
         return dump_journal(journal)
 
     @http.route('/api/v1/finance/journals/<int:journal_id>/archive', type='json2', auth='user', methods=['POST'], readonly=False)

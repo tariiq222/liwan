@@ -1,0 +1,66 @@
+{
+  "allowed_actions": [
+    "allocate"
+  ],
+  "amount": 100.0,
+  "amount_in_words": "One Hundred Riyal",
+  "approval": {
+    "allowed_actions": [],
+    "blocked_actions": [],
+    "cycle": null,
+    "document_revision": 1,
+    "events": null,
+    "frozen": false,
+    "process_revision": null,
+    "request_id": null,
+    "required": false,
+    "revision": null,
+    "status": "not_required",
+    "steps": null
+  },
+  "blocked_actions": [
+    {
+      "action": "cancel",
+      "reason": "cheque_already_cleared"
+    },
+    {
+      "action": "bounce",
+      "reason": "cheque_already_cleared"
+    }
+  ],
+  "bounce_date": null,
+  "bounce_reason": null,
+  "bounced_move": null,
+  "cheque_bank_name": "Drawer Bank",
+  "cheque_number": "ABC-01",
+  "cheque_status": "cleared",
+  "currency": "SAR",
+  "date": "2026-10-19",
+  "deposit": {
+    "deposit_date": "2026-10-19",
+    "id": 4,
+    "name": "DEP014",
+    "state": "done"
+  },
+  "exchange_difference": 0.0,
+  "id": 1,
+  "intended_allocations": [],
+  "invoices": [],
+  "is_cheque": true,
+  "is_sent": false,
+  "journal": {
+    "id": 3,
+    "name": "Checks Received"
+  },
+  "maturity_date": null,
+  "memo": "",
+  "name": "PBNK2/2026/00001",
+  "partner": {
+    "id": 2,
+    "name": "Al Noor Trading"
+  },
+  "partner_type": "customer",
+  "payment_type": "inbound",
+  "state": "paid",
+  "unallocated": 100.0
+}
