@@ -130,3 +130,12 @@ describe('command palette list', () => {
     expect(shell).toContain('.liwan-search-dialog [data-slot="viewport"][data-more="true"] { mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent); }')
   })
 })
+
+describe('slide-over «open all» link', () => {
+  it('is a link-styled text button with at least a 28px hit area', () => {
+    const all = rule('.liwan-slideover-all')
+    expect(all).toMatch(/min-height: 28px;/)
+    expect(all).toMatch(/text-decoration: underline;/)
+    expect(all).toMatch(/padding-inline: 8px;/)
+  })
+})

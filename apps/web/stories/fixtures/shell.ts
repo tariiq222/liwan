@@ -50,9 +50,9 @@ export const baseRows: ShellNavigationLink[] = [
 ]
 /** The sidebar footer: the three general destinations; the help button has no page yet. */
 export const footerTools: ShellFooterTool[] = [
-  { id: 'apps', label: 'كل التطبيقات', icon: 'i-lucide-layout-grid', to: '/apps', active: false },
+  { id: 'apps', label: 'التطبيقات', tip: 'كل التطبيقات', icon: 'i-lucide-layout-grid', to: '/apps', active: false },
   { id: 'settings', label: 'الإعدادات', icon: 'i-lucide-settings', to: '/settings', active: false },
-  { id: 'help', label: 'مساعدة ليوان', tip: 'مساعدة ليوان (قريبًا)', icon: 'i-lucide-circle-help', disabled: true },
+  { id: 'help', label: 'المساعدة', tip: 'مركز المساعدة (قريبًا)', icon: 'i-lucide-circle-help', disabled: true },
 ]
 /** The links of one application (the projects settings of a long list): a create action, then a branch with children. */
 export const appActionRows: ShellNavigationLink[] = [{ id: 'new-project', label: 'مشروع جديد', icon: 'i-lucide-plus', to: '/projects/new', active: false, primary: true, testId: 'quick-action-new-project' }]

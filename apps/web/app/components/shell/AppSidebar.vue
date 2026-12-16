@@ -43,9 +43,9 @@ const baseRows = computed<ShellNavigationLink[]>(() =>
 // The footer: «كل التطبيقات», the settings (opening it enters the settings application's own menu) and the help
 // button (no page yet).
 const footerTools = computed<ShellFooterTool[]>(() => [
-  { id: 'apps', label: t('nav.allApps'), icon: 'i-lucide-layout-grid', to: '/apps', active: onAppsPage.value },
+  { id: 'apps', label: t('nav.allAppsCaption'), tip: t('nav.allApps'), icon: 'i-lucide-layout-grid', to: '/apps', active: onAppsPage.value },
   ...(settings.value ? [{ id: settings.value.id, label: t(settings.value.labelKey), icon: settings.value.icon, to: settings.value.to, active: navigation.activeId.value === settings.value.id }] : []),
-  { id: 'help', label: t('nav.help'), tip: t('nav.helpSoon'), icon: 'i-lucide-circle-help', disabled: true },
+  { id: 'help', label: t('nav.helpCaption'), tip: t('nav.helpSoon'), icon: 'i-lucide-circle-help', disabled: true },
 ])
 // Every switchable application except the open one: Meetings first, then Documents and Operations, then the remaining pinned applications (owner decision 2026-11-25).
 const switchItems = computed(() => {

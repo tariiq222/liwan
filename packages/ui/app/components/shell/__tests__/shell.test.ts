@@ -209,6 +209,11 @@ describe('ShellCoreApps', () => {
     expect(html).toContain('>99+</span>')
   })
 
+  it('puts the badge on the icon (inside its glyph wrapper), before the caption', async () => {
+    const html = await render({ items: [row('chat', { label: 'المحادثات', count: 1 })] })
+    expect(html).toMatch(/data-slot="glyph"[^>]*>.*?data-slot="badge"[^>]*>1<.*?data-slot="caption"/)
+  })
+
   it('draws no badge and no (0) in the name for a zero count, and still draws a positive one', async () => {
     const zero = await render({ items: [row('tasks', { label: 'مهامي', count: 0 })] })
     expect(zero).not.toContain('data-slot="badge"')
@@ -236,9 +241,9 @@ describe('ShellCoreApps', () => {
 
 describe('ShellFooterBar', () => {
   const tools = [
-    { id: 'apps', label: 'كل التطبيقات', icon: 'i-lucide-layout-grid', to: '/apps', active: false },
+    { id: 'apps', label: 'التطبيقات', tip: 'كل التطبيقات', icon: 'i-lucide-layout-grid', to: '/apps', active: false },
     { id: 'settings', label: 'الإعدادات', icon: 'i-lucide-settings', to: '/settings', active: true },
-    { id: 'help', label: 'مساعدة ليوان', tip: 'مساعدة ليوان (قريبًا)', icon: 'i-lucide-circle-help', disabled: true },
+    { id: 'help', label: 'المساعدة', tip: 'مركز المساعدة (قريبًا)', icon: 'i-lucide-circle-help', disabled: true },
   ]
   const render = (props: Record<string, unknown> = {}) =>
     renderShared(file('ShellFooterBar'), { label: 'اختصارات عامة', tools, ...props }, {}, { stubs: { ...stubs, NuxtLink: passthrough('a') } })
@@ -248,24 +253,24 @@ describe('ShellFooterBar', () => {
     expect(html).toContain('aria-label="اختصارات عامة"')
     expect([...html.matchAll(/data-testid="footer-(tool-\w+)"/g)].map(match => match[1])).toEqual(['tool-apps', 'tool-settings', 'tool-help'])
     expect(html).toContain('aria-label="كل التطبيقات"')
-    expect([...html.matchAll(/data-slot="caption"[^>]*>([^<]+)</g)].map(match => match[1])).toEqual(['كل التطبيقات', 'الإعدادات', 'مساعدة ليوان'])
+    expect([...html.matchAll(/data-slot="caption"[^>]*>([^<]+)</g)].map(match => match[1])).toEqual(['التطبيقات', 'الإعدادات', 'المساعدة'])
   })
 
   it('makes a tool with a page a link and one without a page a plain button, the open page marked', async () => {
     const html = await render()
     expect(html).toContain('to="/settings"')
     expect(html.match(/aria-current="page"/g)).toHaveLength(1)
-    expect(html).toMatch(/<button[^>]*aria-label="مساعدة ليوان \(قريبًا\)"[^>]*aria-disabled="true"/)
-    expect(html).not.toMatch(/<button[^>]*aria-label="مساعدة ليوان \(قريبًا\)"[^>]*\sdisabled/)
-    expect(html).not.toMatch(/<a[^>]*aria-label="مساعدة ليوان/)
+    expect(html).toMatch(/<button[^>]*aria-label="مركز المساعدة \(قريبًا\)"[^>]*aria-disabled="true"/)
+    expect(html).not.toMatch(/<button[^>]*aria-label="مركز المساعدة \(قريبًا\)"[^>]*\sdisabled/)
+    expect(html).not.toMatch(/<a[^>]*aria-label="مركز المساعدة/)
   })
 
-  it('names the coming-soon button by its tip and keeps that tooltip on at every width, while the other buttons show theirs only in the strip', async () => {
+  it('names a button by its tip, and keeps the tooltip of the disabled one on at every width, while the others show theirs only in the strip', async () => {
     const withTips = (collapsed: boolean) => ({ stubs: { ...stubs, NuxtLink: passthrough('a'), UTooltip: tooltipStub, ShellTip: loadShared(resolve(import.meta.dirname, '../ShellTip.vue'), tipOptions(collapsed)) } }) as never
     const renderTips = (collapsed: boolean) => renderShared(file('ShellFooterBar'), { label: 'اختصارات عامة', tools }, {}, withTips(collapsed))
     const expanded = await renderTips(false)
     expect(expanded.match(/role="tooltip"/g)).toHaveLength(1)
-    expect(expanded).toContain('>مساعدة ليوان (قريبًا)</span>')
+    expect(expanded).toContain('>مركز المساعدة (قريبًا)</span>')
     expect((await renderTips(true)).match(/role="tooltip"/g)).toHaveLength(3)
   })
 

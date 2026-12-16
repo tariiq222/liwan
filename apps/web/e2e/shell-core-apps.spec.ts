@@ -98,6 +98,17 @@ test.describe('core apps icon row', () => {
     const iconBox = (await tile.locator('.iconify').boundingBox())!
     expect((await caption.boundingBox())!.y).toBeGreaterThanOrEqual(iconBox.y + iconBox.height)
     expect((await tile.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    // The caption is at least 12px with 6px of padding on each side, and the badge stays inside the tile.
+    expect(await caption.evaluate(node => parseFloat(getComputedStyle(node).fontSize))).toBeGreaterThanOrEqual(12)
+    expect(await tile.evaluate(node => parseFloat(getComputedStyle(node).paddingInlineStart))).toBeGreaterThanOrEqual(6)
+    const badge = page.getByTestId('application-navigation').locator('[data-testid^="core-app-"] [data-slot="badge"]').first()
+    if (await badge.count()) {
+      const around = (await badge.locator('xpath=ancestor::a').boundingBox())!
+      const dot = (await badge.boundingBox())!
+      expect(dot.x).toBeGreaterThanOrEqual(around.x)
+      expect(dot.x + dot.width).toBeLessThanOrEqual(around.x + around.width)
+      expect(dot.y).toBeGreaterThanOrEqual(around.y)
+    }
     await tile.hover()
     await page.waitForTimeout(500)
     await expect(page.locator('[role="tooltip"]')).toHaveCount(0)
@@ -211,8 +222,8 @@ test.describe('sidebar footer', () => {
     await open(page, '/apps')
     const menu = page.getByTestId('application-navigation')
     const support = menu.getByTestId('footer-tool-help')
-    await expect(support).toHaveAccessibleName('مساعدة ليوان (قريبًا)')
-    await expect(support.locator('[data-slot="caption"]')).toHaveText('مساعدة ليوان')
+    await expect(support).toHaveAccessibleName('مركز المساعدة (قريبًا)')
+    await expect(support.locator('[data-slot="caption"]')).toHaveText('المساعدة')
     await expect(support).toHaveAttribute('aria-disabled', 'true')
     await expect(support).not.toHaveAttribute('disabled', /.*/)
     await expect(support).not.toHaveAttribute('href', /.+/)

@@ -3,7 +3,7 @@ import type { ShellQuickItem } from '../../types/shell'
 import { countLabel, hasCount } from '../../utils/shellCount'
 
 // The row under the organisation: one tile per core application, each a link to that application's own page, with
-// its name as a short caption under the icon. Between 768px and 1099px the strip is icon-only: the row stands upright
+// its name as a short caption under the icon and its count as a badge on the icon's top inline-end corner, inside the tile. Between 768px and 1099px the strip is icon-only: the row stands upright
 // at the top of it, the caption drops out and `ShellTip` shows the name. The accessible name is always the label (with
 // the count). Presentational: the items, their open flag and their counts come in as props.
 const props = defineProps<{
@@ -29,9 +29,11 @@ const nameOf = (item: ShellQuickItem) => (hasCount(item.count) ? `${item.label} 
         :data-testid="`${props.testIdPrefix ?? ''}core-app-${item.id}`"
         @click="emit('navigate', item)"
       >
-        <UIcon :name="item.icon" aria-hidden="true" />
+        <span data-slot="glyph" aria-hidden="true">
+          <UIcon :name="item.icon" />
+          <span v-if="hasCount(item.count)" data-slot="badge" dir="ltr">{{ countLabel(item.count) }}</span>
+        </span>
         <span data-slot="caption" aria-hidden="true">{{ item.label }}</span>
-        <span v-if="hasCount(item.count)" data-slot="badge" dir="ltr" aria-hidden="true">{{ countLabel(item.count) }}</span>
       </NuxtLink>
     </ShellTip>
   </div>

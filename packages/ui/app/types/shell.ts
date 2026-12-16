@@ -17,8 +17,9 @@ export interface ShellRailGroups { top: ShellRailItem[]; applications: ShellRail
 export interface ShellQuickItem { id: string; label: string; icon: string; to: RouteLocationRaw; active?: boolean; count?: number; primary?: boolean; app?: string }
 
 /**
- * One button of the sidebar's bottom row: a link when `to` is set, a plain button otherwise. `label` is its caption; `tip`,
- * when it says more than the caption (a button that is coming soon), is its accessible name and its always-on tooltip.
+ * One button of the sidebar's bottom row: a link when `to` is set, a plain button otherwise. `label` is its caption, short
+ * enough for one line in a third of the column; `tip`, when it says more than the caption (the full name, or «قريبًا»), is
+ * its accessible name and its tooltip, which a `disabled` button shows at every width.
  */
 export interface ShellFooterTool { id: string; label: string; tip?: string; icon: string; to?: RouteLocationRaw; active?: boolean; /** A button that is announced as disabled yet stays focusable, so its tooltip shows. */ disabled?: boolean }
 
