@@ -25,14 +25,24 @@ from odoo.addons.liwan_finance.models.posting_gate import (
     attempt,
     require_open_period,
 )
+from odoo.addons.liwan_finance.models.purchase_tax import (
+    TaxResolutionError,
+    expected_fiscal_position,
+    is_genuine_source_credit,
+    preview_invoice_taxes,
+    resolve_line_taxes,
+    validate_move_taxes,
+)
+from odoo.addons.liwan_finance.serializers.common import dump_ref
 from odoo.addons.liwan_finance.serializers.invoice import (
     WRITABLE_MOVE_TYPES,
     dump_invoice_detail,
     dump_invoices,
     parse_invoice_create,
     parse_invoice_patch,
+    parse_invoice_tax_preview,
 )
-from odoo.addons.liwan_finance.serializers.parsing import require_nonempty
+from odoo.addons.liwan_finance.serializers.parsing import parse_id, require_nonempty
 from odoo.addons.liwan_finance.serializers.zatca import (
     zatca_content_final,
     zatca_document,
@@ -178,12 +188,96 @@ def _lines_have_tax(lines, move_type, company):
     the product's default ones (an establishment not registered for VAT takes none)."""
     taxed_by_default = company._liwan_vat_registered()
     return any(
-        line.get('tax_ids') or (
+        bool(line.get('_resolved_taxes')) or line.get('tax_ids') or (
             'tax_ids' not in line and taxed_by_default and 'product' in line
             and _tax_use(move_type) == 'sale' and bool(line['product'].taxes_id._filter_taxes_by_company(company))
         )
         for line in lines
     )
+
+
+def _resolve_invoice_taxes(parsed, move_type, company, partner, *, draft=None, default_account=None):
+    """Resolve effective line taxes and purchase nature via the single purchase_tax resolver."""
+    fpos = expected_fiscal_position(request.env, company, partner, move_type=move_type)
+    tax_use = _tax_use(move_type)
+    tax_domain = [*request.env['account.tax']._check_company_domain(company), ('type_tax_use', '=', tax_use)]
+    account_domain = request.env['account.account']._check_company_domain(company)
+    genuine_credit = bool(draft and is_genuine_source_credit(draft))
+    for index, line in enumerate(parsed['lines']):
+        account = (
+            company_records('account.account', [line['account_id']], f'lines[{index}].account_id', account_domain)
+            if 'account_id' in line else default_account
+        )
+        explicit_taxes = (
+            company_records('account.tax', line['tax_ids'], f'lines[{index}].tax_ids', tax_domain)
+            if 'tax_ids' in line else None
+        )
+        if genuine_credit:
+            line['_resolved_taxes'] = explicit_taxes if explicit_taxes is not None else request.env['account.tax']
+            line['_resolved_nature'] = line.get('purchase_nature')
+            line['_has_explicit_tax'] = explicit_taxes is not None
+            continue
+        try:
+            resolved_taxes, effective_nature = resolve_line_taxes(
+                request.env,
+                company,
+                move_type,
+                partner,
+                fpos,
+                index=index,
+                product=line.get('product'),
+                account=account,
+                explicit_taxes=explicit_taxes,
+                purchase_nature=line.get('purchase_nature'),
+            )
+        except TaxResolutionError as error:
+            raise error.to_api_error() from None
+        line['_resolved_taxes'] = resolved_taxes
+        line['_resolved_nature'] = effective_nature
+        line['_has_explicit_tax'] = explicit_taxes is not None
+    return fpos
+
+
+def _validate_partner_only_patch(invoice, new_partner):
+    """Recompute expected tax treatment for all retained lines when PATCH changes partner without resubmitting lines."""
+    if is_genuine_source_credit(invoice):
+        return
+    company = invoice.company_id
+    new_fpos = expected_fiscal_position(request.env, company, new_partner, move_type=invoice.move_type)
+    for index, line in enumerate(invoice.invoice_line_ids):
+        if line.display_type != 'product':
+            continue
+        try:
+            resolved_taxes, _nature = resolve_line_taxes(
+                request.env,
+                company,
+                invoice.move_type,
+                new_partner,
+                new_fpos,
+                index=index,
+                product=line.product_id.product_tmpl_id if line.product_id else None,
+                account=line.account_id,
+                explicit_taxes=line.tax_ids,
+                purchase_nature=line.liwan_purchase_nature or None,
+            )
+        except TaxResolutionError as error:
+            raise error.to_api_error() from None
+        if resolved_taxes != line.tax_ids:
+            raise ApiError(
+                422, 'invalid',
+                'Changing the partner changes the expected tax treatment. Review and resubmit the lines.',
+                field='lines',
+                details={'reason': 'fiscal_position_changed'},
+            )
+
+
+def _check_persisted_draft_taxes(invoice):
+    """Verify the final persisted draft matches live fiscal position & Saudi import VAT rules after CE sync."""
+    invoice.flush_recordset()
+    issue = validate_move_taxes(invoice)
+    if issue:
+        reason, message, field = issue
+        raise ApiError(422, 'invalid', message, field=field, details={'reason': reason})
 
 
 def _line_command(line, index, tax_use, company, stored):
@@ -193,12 +287,20 @@ def _line_command(line, index, tax_use, company, stored):
         values['name'] = line['name']
     if 'product' in line:
         values['product_id'] = line['product'].with_context(active_test=False).product_variant_ids[:1].id
-    if 'tax_ids' in line:
+    if '_resolved_taxes' in line:
+        if line['_resolved_taxes'] or line.get('_has_explicit_tax'):
+            values['tax_ids'] = [Command.set(line['_resolved_taxes'].ids)]
+    elif 'tax_ids' in line:
         taxes = company_records(
             'account.tax', line['tax_ids'], f'lines[{index}].tax_ids',
             [*request.env['account.tax']._check_company_domain(company), ('type_tax_use', '=', tax_use)],
         )
         values['tax_ids'] = [Command.set(taxes.ids)]
+    if '_resolved_nature' in line:
+        if line['_resolved_nature'] is not None or 'purchase_nature' in line:
+            values['liwan_purchase_nature'] = line['_resolved_nature'] or False
+    elif 'purchase_nature' in line:
+        values['liwan_purchase_nature'] = line['purchase_nature'] or False
     if 'account_id' in line:
         account = company_records(
             'account.account', [line['account_id']], f'lines[{index}].account_id',
@@ -362,6 +464,62 @@ class FinanceInvoiceController(http.Controller):
         args = request.httprequest.args
         return state_summary('account.move', _invoices_domain(args, include_state=False), ('draft', 'posted', 'cancel'))
 
+    @http.route('/api/v1/finance/invoices/tax-preview', type='json2', auth='user', methods=['POST'], readonly=True)
+    @api_handler
+    @requires_feature('finance.enabled', operation='read')
+    def preview_invoice_taxes_route(self, **payload):
+        require_capability('finance.invoices.manage')
+        draft = None
+        company = request.env.company
+        if 'invoice_id' in payload:
+            draft = _find_invoice(parse_id(payload['invoice_id'], 'invoice_id'), writable=True)
+            require_state(draft, 'draft', 'not_draft')
+            company = draft.company_id
+            request.env['liwan.access.service'].with_company(company)._liwan_require_capability('finance.invoices.manage')
+        parsed = parse_invoice_tax_preview(payload, company)
+        if draft and draft.move_type != parsed['move_type']:
+            raise ApiError(422, 'invalid', 'move_type must match the referenced draft invoice', field='move_type')
+        partner = company_records(
+            'res.partner', [parsed['partner_id']], 'partner_id', company_partners_domain(company),
+        )
+        journal = None
+        if 'journal_id' in parsed:
+            journal = company_records(
+                'account.journal', [parsed['journal_id']], 'journal_id',
+                [*request.env['account.journal']._check_company_domain(company), ('type', '=', _tax_use(parsed['move_type']))],
+            )
+        elif draft:
+            journal = draft.journal_id
+        else:
+            journal = request.env['account.journal'].search([
+                ('company_id', '=', company.id), ('type', '=', _tax_use(parsed['move_type'])),
+            ], limit=1)
+        resolve_line_products(parsed, parsed['move_type'], company, draft)
+        currency, invoice_date = _effective_currency_and_day(draft, parsed)
+        _require_invoice_conversion(currency, company, invoice_date, parsed['lines'])
+        fpos = _resolve_invoice_taxes(
+            parsed, parsed['move_type'], company, partner, draft=draft,
+            default_account=journal.default_account_id if journal else None,
+        )
+        lines_data = [
+            {
+                'quantity': line['quantity'],
+                'price_unit': line['price_unit'],
+                'discount': line['discount'],
+                'taxes': line['_resolved_taxes'],
+                'product': line.get('product'),
+            }
+            for line in parsed['lines']
+        ]
+        preview_lines = preview_invoice_taxes(
+            request.env, company, parsed['move_type'], partner, lines_data, currency,
+        )
+        return {
+            'fiscal_position': dump_ref(fpos),
+            'lines': preview_lines,
+            'currency': currency.name,
+        }
+
     @http.route('/api/v1/finance/invoices/<int:invoice_id>', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('finance.enabled', operation='read')
@@ -376,7 +534,11 @@ class FinanceInvoiceController(http.Controller):
     @idempotent
     def create_invoice(self, **payload):
         parsed = parse_invoice_create(payload)
+        partner = company_records(
+            'res.partner', [parsed['partner_id']], 'partner_id', company_partners_domain(request.env.company),
+        )
         resolve_line_products(parsed, parsed['move_type'], request.env.company)
+        _resolve_invoice_taxes(parsed, parsed['move_type'], request.env.company, partner)
         values = _move_values(parsed, parsed['move_type'], request.env.company)
         effective_currency = request.env['res.currency'].browse(
             values.get('currency_id', request.env.company.currency_id.id),
@@ -404,6 +566,7 @@ class FinanceInvoiceController(http.Controller):
         if not moves_late:
             require_open_period(**lock, field='invoice_date')
         invoice = attempt(lambda: request.env['account.move'].create(values), **({} if moves_late else lock))
+        _check_persisted_draft_taxes(invoice)
         request.env['liwan.finance.audit.event']._liwan_log(
             'invoice_created', invoice, fields_written=written, outcome=invoice.state,
         )
@@ -425,6 +588,16 @@ class FinanceInvoiceController(http.Controller):
                 require_capability('finance.assets.manage')
         resolve_line_products(parsed, invoice.move_type, invoice.company_id, invoice)
         _effective_invoice_conversion(invoice, parsed, invoice.company_id)
+        target_partner = (
+            company_records(
+                'res.partner', [parsed['partner_id']], 'partner_id', company_partners_domain(invoice.company_id),
+            )
+            if 'partner_id' in parsed else invoice.partner_id
+        )
+        if 'lines' in parsed:
+            _resolve_invoice_taxes(parsed, invoice.move_type, invoice.company_id, target_partner, draft=invoice)
+        elif 'partner_id' in parsed:
+            _validate_partner_only_patch(invoice, target_partner)
         values = _move_values(parsed, invoice.move_type, invoice.company_id, invoice.invoice_line_ids.mapped('analytic_distribution'))
         written = tuple(values)  # account.move.write adds is_manually_modified in place
         lock = {
@@ -438,6 +611,7 @@ class FinanceInvoiceController(http.Controller):
         if not moves_late:
             require_open_period(**lock, field='invoice_date')
         attempt(lambda: invoice.write(values), **({} if moves_late else lock))
+        _check_persisted_draft_taxes(invoice)
         request.env['liwan.finance.audit.event']._liwan_log(
             'invoice_changed', invoice, fields_written=written, outcome=invoice.state,
         )

@@ -10,6 +10,11 @@ from odoo.addons.liwan_api.controllers.common import (
     api_handler,
     requires_feature,
 )
+from odoo.addons.liwan_finance.models.approval_control import lock
+from odoo.addons.liwan_finance.models.fiscal_position import (
+    tax_archive_guard_reason,
+    tax_edit_guard_reason,
+)
 from odoo.addons.liwan_finance.models.posting_gate import attempt
 from odoo.addons.liwan_finance.serializers.tax import (
     TAX_LOCKED_WHEN_USED,
@@ -87,6 +92,10 @@ def _require_unused_for(tax, parsed):
     """A tax used by journal items keeps what it computes: a changed rate would disagree with the posted history."""
     current = {**dump_tax(tax), 'tax_account_id': tax_account_of(tax).id}
     changed = [field for field in TAX_LOCKED_WHEN_USED if field in parsed and parsed[field] != current[field]]
+    guard = tax_edit_guard_reason(tax, changed)
+    if guard:
+        reason, message, field = guard
+        raise ApiError(422, 'invalid', message, field=field, details={'reason': reason})
     if changed and tax.is_used:
         raise ApiError(422, 'tax_in_use', 'the tax is used by journal items: it can only be renamed or archived', field=changed[0])
 
@@ -143,6 +152,8 @@ class FinanceTaxController(http.Controller):
     def patch_tax(self, tax_id, **payload):
         require_capability('finance.taxes.manage')
         tax = _find_tax(tax_id)
+        lock(tax.fiscal_position_ids.with_context(active_test=False).sorted('id'))
+        lock(tax)
         parsed = parse_tax_patch(payload)
         _require_price_include_allowed(tax, parsed)
         _require_unused_for(tax, parsed)
@@ -165,6 +176,12 @@ class FinanceTaxController(http.Controller):
     def archive_tax(self, tax_id, **_):
         require_capability('finance.taxes.manage')
         tax = _find_tax(tax_id)
+        lock(tax.fiscal_position_ids.with_context(active_test=False).sorted('id'))
+        lock(tax)
+        guard = tax_archive_guard_reason(tax)
+        if guard:
+            reason, message = guard
+            raise ApiError(422, 'invalid', message, details={'reason': reason})
         attempt(tax.action_archive)
         request.env['liwan.finance.audit.event']._liwan_log('tax_archived', tax)
         return dump_tax(tax)

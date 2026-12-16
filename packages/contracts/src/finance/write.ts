@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { FinanceAnalyticDistributionInputSchema } from './analytic'
-import { day, id, money, PATCH_MESSAGE, requirePatchField, text } from './shared'
+import { FinancePurchaseNatureSchema } from './fiscal-positions'
+import { currency, day, FinanceRefSchema, id, money, PATCH_MESSAGE, requirePatchField, text } from './shared'
 
 export const FinanceWritableMoveTypeSchema = z.enum(['out_invoice', 'in_invoice', 'out_refund', 'in_refund'])
 
@@ -18,6 +19,8 @@ export const FinanceInvoiceLineInputSchema = z.object({
   analytic_distribution: FinanceAnalyticDistributionInputSchema.optional(),
   // Vendor bills only: posting the bill creates a draft asset on this profile.
   asset_profile_id: id.optional(),
+  // Vendor bills and refunds only: explicit supply nature (`goods`, `service`, `customs_vat`); null clears on draft edit.
+  purchase_nature: FinancePurchaseNatureSchema.nullable().optional(),
 }).strict().superRefine((line, ctx) => {
   if (line.product_id !== undefined) return
   if (line.name === undefined) ctx.addIssue({ code: 'custom', path: ['name'], message: 'a line without a product needs a name' })
@@ -43,6 +46,44 @@ export const FinanceInvoiceCreateSchema = z.object({
 
 export const FinanceInvoicePatchSchema = FinanceInvoiceCreateSchema.omit({ move_type: true, journal_id: true }).partial().strict()
   .refine(requirePatchField, PATCH_MESSAGE)
+
+export const FinanceInvoiceTaxPreviewLineInputSchema = z.object({
+  name: text.optional(),
+  price_unit: money.optional(),
+  product_id: id.optional(),
+  quantity: money.nonnegative().optional(),
+  discount: z.number().min(0).max(100).optional(),
+  tax_ids: z.array(id).optional(),
+  account_id: id.optional(),
+  purchase_nature: FinancePurchaseNatureSchema.nullable().optional(),
+}).strict().superRefine((line, ctx) => {
+  if (line.product_id !== undefined) return
+  if (line.price_unit === undefined) ctx.addIssue({ code: 'custom', path: ['price_unit'], message: 'a line without a product needs a unit price' })
+})
+
+/** POST /finance/invoices/tax-preview (`finance.invoices.manage`): non-persisting tax calculation via the live resolver. */
+export const FinanceInvoiceTaxPreviewRequestSchema = z.object({
+  invoice_id: id.optional(),
+  move_type: FinanceWritableMoveTypeSchema,
+  partner_id: id,
+  journal_id: id.optional(),
+  invoice_date: day.nullable().optional(),
+  currency: z.string().min(1).optional(),
+  lines: z.array(FinanceInvoiceTaxPreviewLineInputSchema).min(1),
+}).strict()
+
+export const FinanceInvoiceTaxPreviewLineSchema = z.object({
+  taxes: z.array(FinanceRefSchema),
+  untaxed: z.number(),
+  tax: z.number(),
+  total: z.number(),
+}).strict()
+
+export const FinanceInvoiceTaxPreviewSchema = z.object({
+  fiscal_position: FinanceRefSchema.nullable(),
+  lines: z.array(FinanceInvoiceTaxPreviewLineSchema),
+  currency,
+}).strict()
 
 export const FinancePaymentRegisterSchema = z.object({
   invoice_ids: z.array(id).min(1),
@@ -88,6 +129,10 @@ export const FinancePaymentAllocateSchema = z.object({
 export type FinanceInvoiceLineInput = z.infer<typeof FinanceInvoiceLineInputSchema>
 export type FinanceInvoiceCreate = z.infer<typeof FinanceInvoiceCreateSchema>
 export type FinanceInvoicePatch = z.infer<typeof FinanceInvoicePatchSchema>
+export type FinanceInvoiceTaxPreviewLineInput = z.infer<typeof FinanceInvoiceTaxPreviewLineInputSchema>
+export type FinanceInvoiceTaxPreviewRequest = z.infer<typeof FinanceInvoiceTaxPreviewRequestSchema>
+export type FinanceInvoiceTaxPreviewLine = z.infer<typeof FinanceInvoiceTaxPreviewLineSchema>
+export type FinanceInvoiceTaxPreview = z.infer<typeof FinanceInvoiceTaxPreviewSchema>
 export type FinancePaymentRegister = z.infer<typeof FinancePaymentRegisterSchema>
 export type FinancePaymentTransfer = z.infer<typeof FinancePaymentTransferSchema>
 export type FinancePaymentStandalone = z.infer<typeof FinancePaymentStandaloneSchema>

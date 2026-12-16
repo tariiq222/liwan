@@ -90,15 +90,20 @@ class LiwanFinanceAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_model_company_ids(self, model_name, operation):
-        """A branch shares the chart of accounts of its ancestors: their accounts are inside the fence of its users.
+        """A branch shares the chart, taxes and fiscal positions of its ancestors: reading them stays inside the fence.
 
         The core fence admits a record whose ``company_ids`` meets the companies the user holds a capability in, so
         the chart the branch shares (owned by its root company) was hidden from the branch's own finance staff, with
-        native ``parent_of`` rules and domains all agreeing it should be visible. Only reading the accounts is widened:
-        a branch uses its parent's chart and never changes it, and entries, journals and taxes belong to one company.
+        native ``parent_of`` rules and domains all agreeing it should be visible. Only reading the shared chart models
+        (accounts, taxes, tax repartition lines and fiscal positions) is widened: a branch uses its parent's chart and
+        localization setup and never changes them, while entries and journals stay per company.
         """
         companies = super()._liwan_model_company_ids(model_name, operation)
-        if model_name != 'account.account' or operation != 'read' or not companies:
+        if (
+            model_name not in ('account.account', 'account.fiscal.position', 'account.tax', 'account.tax.repartition.line')
+            or operation != 'read'
+            or not companies
+        ):
             return companies
         ancestors = {int(part) for company in self.env['res.company'].browse(companies) for part in company.parent_path.split('/') if part}
         return sorted(ancestors | set(companies))

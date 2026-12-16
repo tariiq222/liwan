@@ -11,6 +11,7 @@ from .finance_approval_process import (
     posting_kind,
 )
 from .ir_rule_finance_approval import PREFIX, in_scope, scoped
+from .purchase_tax import require_valid_move_taxes
 from odoo.addons.liwan_approval_service.models.common import (
     EXTERNAL_CLOSE,
     check_revision,
@@ -159,6 +160,8 @@ class FinanceApprovalRequest(models.Model):
             if doc.liwan_approval_request_id:
                 msg = 'approval_frozen'
                 raise LiwanAccessRule(msg, self.env._('This document already has an approval request.'))
+            if doc._name == 'account.move':
+                require_valid_move_taxes(doc)
             control.check_conversion(doc)
             if not control.required(doc):
                 raise ValidationError(self.env._('This document does not require approval.'))

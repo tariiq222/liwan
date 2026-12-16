@@ -24,6 +24,10 @@ export const financeApprovalBlockReasons = [
   'approved_invoice_too_old', 'payment_intent_stale',
 ] as const
 
+export const financeTaxBlockReasons = [
+  'purchase_nature_required', 'import_tax_mismatch', 'tax_setup_missing', 'fiscal_position_changed',
+] as const
+
 /**
  * Why an action a record's state and the caller's role offer is refused right now. Each is the `code` of the refusal the
  * action's route answers with, so the explanation next to a disabled button and the error after a forced call agree.
@@ -32,6 +36,7 @@ export const FinanceActionBlockReasonSchema = z.enum([
   'tenant_read_only', 'tenant_suspended', 'feature_not_included', 'period_locked',
   'has_payments', 'has_reconciliations', 'zatca_not_onboarded', 'has_posted_depreciation',
   ...financeApprovalBlockReasons,
+  ...financeTaxBlockReasons,
 ])
 
 /**

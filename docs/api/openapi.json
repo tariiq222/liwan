@@ -24076,7 +24076,11 @@
           "approval_stale",
           "segregation_violation",
           "approved_invoice_too_old",
-          "payment_intent_stale"
+          "payment_intent_stale",
+          "purchase_nature_required",
+          "import_tax_mismatch",
+          "tax_setup_missing",
+          "fiscal_position_changed"
         ],
         "type": "string"
       },
@@ -25385,7 +25389,11 @@
                     "approval_stale",
                     "segregation_violation",
                     "approved_invoice_too_old",
-                    "payment_intent_stale"
+                    "payment_intent_stale",
+                    "purchase_nature_required",
+                    "import_tax_mismatch",
+                    "tax_setup_missing",
+                    "fiscal_position_changed"
                   ],
                   "type": "string"
                 }
@@ -26931,7 +26939,11 @@
                     "approval_stale",
                     "segregation_violation",
                     "approved_invoice_too_old",
-                    "payment_intent_stale"
+                    "payment_intent_stale",
+                    "purchase_nature_required",
+                    "import_tax_mismatch",
+                    "tax_setup_missing",
+                    "fiscal_position_changed"
                   ],
                   "type": "string"
                 }
@@ -27333,7 +27345,11 @@
                     "approval_stale",
                     "segregation_violation",
                     "approved_invoice_too_old",
-                    "payment_intent_stale"
+                    "payment_intent_stale",
+                    "purchase_nature_required",
+                    "import_tax_mismatch",
+                    "tax_setup_missing",
+                    "fiscal_position_changed"
                   ],
                   "type": "string"
                 }
@@ -28658,6 +28674,10 @@
           "tax_changed",
           "tax_archived",
           "tax_unarchived",
+          "fiscal_position_created",
+          "fiscal_position_changed",
+          "fiscal_position_archived",
+          "fiscal_position_unarchived",
           "payment_term_created",
           "payment_term_changed",
           "payment_term_archived",
@@ -28761,6 +28781,10 @@
                     "tax_changed",
                     "tax_archived",
                     "tax_unarchived",
+                    "fiscal_position_created",
+                    "fiscal_position_changed",
+                    "fiscal_position_archived",
+                    "fiscal_position_unarchived",
                     "payment_term_created",
                     "payment_term_changed",
                     "payment_term_archived",
@@ -28935,6 +28959,10 @@
               "tax_changed",
               "tax_archived",
               "tax_unarchived",
+              "fiscal_position_created",
+              "fiscal_position_changed",
+              "fiscal_position_archived",
+              "fiscal_position_unarchived",
               "payment_term_created",
               "payment_term_changed",
               "payment_term_archived",
@@ -30754,7 +30782,11 @@
                     "approval_stale",
                     "segregation_violation",
                     "approved_invoice_too_old",
-                    "payment_intent_stale"
+                    "payment_intent_stale",
+                    "purchase_nature_required",
+                    "import_tax_mismatch",
+                    "tax_setup_missing",
+                    "fiscal_position_changed"
                   ],
                   "type": "string"
                 }
@@ -33023,6 +33055,451 @@
         ],
         "type": "object"
       },
+      "FinanceFiscalPositionCreateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "mappings": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "destination_tax_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "source_tax_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "source_tax_id",
+                "destination_tax_id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "mappings"
+        ],
+        "type": "object"
+      },
+      "FinanceFiscalPositionDetailSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "auto_apply": {
+            "type": "boolean"
+          },
+          "company": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "mappings": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "destination": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "protected": {
+                  "type": "boolean"
+                },
+                "source": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "source",
+                "destination",
+                "protected"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "member_taxes": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "protected": {
+            "type": "boolean"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "active",
+          "company",
+          "auto_apply",
+          "protected",
+          "revision",
+          "mappings",
+          "member_taxes"
+        ],
+        "type": "object"
+      },
+      "FinanceFiscalPositionErrorReasonSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "protected_position",
+          "shared_tax_mapping",
+          "position_in_use",
+          "invalid_tax_mapping",
+          "purchase_nature_required",
+          "import_tax_mismatch",
+          "tax_setup_missing",
+          "fiscal_position_changed"
+        ],
+        "type": "string"
+      },
+      "FinanceFiscalPositionListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "active": {
+                  "type": "boolean"
+                },
+                "auto_apply": {
+                  "type": "boolean"
+                },
+                "company": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "protected": {
+                  "type": "boolean"
+                },
+                "revision": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "active",
+                "company",
+                "auto_apply",
+                "protected",
+                "revision"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "FinanceFiscalPositionMappingInputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "destination_tax_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "source_tax_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source_tax_id",
+          "destination_tax_id"
+        ],
+        "type": "object"
+      },
+      "FinanceFiscalPositionMappingSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "destination": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "protected": {
+            "type": "boolean"
+          },
+          "source": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "source",
+          "destination",
+          "protected"
+        ],
+        "type": "object"
+      },
+      "FinanceFiscalPositionPatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "mappings": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "destination_tax_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "source_tax_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "source_tax_id",
+                "destination_tax_id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "type": "object"
+      },
+      "FinanceFiscalPositionSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "auto_apply": {
+            "type": "boolean"
+          },
+          "company": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "protected": {
+            "type": "boolean"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "active",
+          "company",
+          "auto_apply",
+          "protected",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "FinanceFiscalPositionTransitionSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "type": "object"
+      },
       "FinanceFiscalYearListSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -33466,6 +33943,21 @@
                   "maximum": 9007199254740991,
                   "type": "integer"
                 },
+                "purchase_nature": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "goods",
+                        "service",
+                        "customs_vat"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "quantity": {
                   "exclusiveMaximum": 1000000000000,
                   "minimum": 0,
@@ -33609,7 +34101,11 @@
                         "approval_stale",
                         "segregation_violation",
                         "approved_invoice_too_old",
-                        "payment_intent_stale"
+                        "payment_intent_stale",
+                        "purchase_nature_required",
+                        "import_tax_mismatch",
+                        "tax_setup_missing",
+                        "fiscal_position_changed"
                       ],
                       "type": "string"
                     }
@@ -33898,7 +34394,11 @@
                     "approval_stale",
                     "segregation_violation",
                     "approved_invoice_too_old",
-                    "payment_intent_stale"
+                    "payment_intent_stale",
+                    "purchase_nature_required",
+                    "import_tax_mismatch",
+                    "tax_setup_missing",
+                    "fiscal_position_changed"
                   ],
                   "type": "string"
                 }
@@ -33945,6 +34445,31 @@
             "type": "string"
           },
           "debit_origin": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fiscal_position": {
             "anyOf": [
               {
                 "additionalProperties": false,
@@ -34176,6 +34701,21 @@
                     }
                   ]
                 },
+                "purchase_nature": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "goods",
+                        "service",
+                        "customs_vat"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "quantity": {
                   "type": "number"
                 },
@@ -34214,7 +34754,8 @@
                 "price_total",
                 "analytic_distribution",
                 "asset_profile",
-                "asset"
+                "asset",
+                "purchase_nature"
               ],
               "type": "object"
             },
@@ -34547,6 +35088,7 @@
           "zatca_environment",
           "approval",
           "ref",
+          "fiscal_position",
           "debit_origin",
           "credit_origin",
           "zatca",
@@ -34601,6 +35143,21 @@
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
             "type": "integer"
+          },
+          "purchase_nature": {
+            "anyOf": [
+              {
+                "enum": [
+                  "goods",
+                  "service",
+                  "customs_vat"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "quantity": {
             "exclusiveMaximum": 1000000000000,
@@ -34780,6 +35337,21 @@
               }
             ]
           },
+          "purchase_nature": {
+            "anyOf": [
+              {
+                "enum": [
+                  "goods",
+                  "service",
+                  "customs_vat"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "quantity": {
             "type": "number"
           },
@@ -34818,7 +35390,8 @@
           "price_total",
           "analytic_distribution",
           "asset_profile",
-          "asset"
+          "asset",
+          "purchase_nature"
         ],
         "type": "object"
       },
@@ -34885,7 +35458,11 @@
                               "approval_stale",
                               "segregation_violation",
                               "approved_invoice_too_old",
-                              "payment_intent_stale"
+                              "payment_intent_stale",
+                              "purchase_nature_required",
+                              "import_tax_mismatch",
+                              "tax_setup_missing",
+                              "fiscal_position_changed"
                             ],
                             "type": "string"
                           }
@@ -35225,6 +35802,21 @@
                   "maximum": 9007199254740991,
                   "type": "integer"
                 },
+                "purchase_nature": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "goods",
+                        "service",
+                        "customs_vat"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "quantity": {
                   "exclusiveMaximum": 1000000000000,
                   "minimum": 0,
@@ -35327,7 +35919,11 @@
                         "approval_stale",
                         "segregation_violation",
                         "approved_invoice_too_old",
-                        "payment_intent_stale"
+                        "payment_intent_stale",
+                        "purchase_nature_required",
+                        "import_tax_mismatch",
+                        "tax_setup_missing",
+                        "fiscal_position_changed"
                       ],
                       "type": "string"
                     }
@@ -35607,6 +36203,307 @@
           "draft",
           "posted",
           "cancel"
+        ],
+        "type": "object"
+      },
+      "FinanceInvoiceTaxPreviewLineInputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "discount": {
+            "maximum": 100,
+            "minimum": 0,
+            "type": "number"
+          },
+          "name": {
+            "maxLength": 255,
+            "type": "string"
+          },
+          "price_unit": {
+            "exclusiveMaximum": 1000000000000,
+            "exclusiveMinimum": -1000000000000,
+            "type": "number"
+          },
+          "product_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "purchase_nature": {
+            "anyOf": [
+              {
+                "enum": [
+                  "goods",
+                  "service",
+                  "customs_vat"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quantity": {
+            "exclusiveMaximum": 1000000000000,
+            "minimum": 0,
+            "type": "number"
+          },
+          "tax_ids": {
+            "items": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "FinanceInvoiceTaxPreviewLineSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "tax": {
+            "type": "number"
+          },
+          "taxes": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "type": "number"
+          },
+          "untaxed": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "taxes",
+          "untaxed",
+          "tax",
+          "total"
+        ],
+        "type": "object"
+      },
+      "FinanceInvoiceTaxPreviewRequestSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "invoice_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "invoice_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "journal_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "account_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "discount": {
+                  "maximum": 100,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "name": {
+                  "maxLength": 255,
+                  "type": "string"
+                },
+                "price_unit": {
+                  "exclusiveMaximum": 1000000000000,
+                  "exclusiveMinimum": -1000000000000,
+                  "type": "number"
+                },
+                "product_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "purchase_nature": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "goods",
+                        "service",
+                        "customs_vat"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "quantity": {
+                  "exclusiveMaximum": 1000000000000,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "tax_ids": {
+                  "items": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "move_type": {
+            "enum": [
+              "out_invoice",
+              "in_invoice",
+              "out_refund",
+              "in_refund"
+            ],
+            "type": "string"
+          },
+          "partner_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "move_type",
+          "partner_id",
+          "lines"
+        ],
+        "type": "object"
+      },
+      "FinanceInvoiceTaxPreviewSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "fiscal_position": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "tax": {
+                  "type": "number"
+                },
+                "taxes": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "total": {
+                  "type": "number"
+                },
+                "untaxed": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "taxes",
+                "untaxed",
+                "tax",
+                "total"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "fiscal_position",
+          "lines",
+          "currency"
         ],
         "type": "object"
       },
@@ -36451,6 +37348,18 @@
           "customer": {
             "type": "boolean"
           },
+          "fiscal_position_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "is_company": {
             "type": "boolean"
           },
@@ -36485,6 +37394,161 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "FinancePartnerDetailSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "city": {
+            "type": "string"
+          },
+          "company_registry": {
+            "type": "string"
+          },
+          "country": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "customer": {
+            "type": "boolean"
+          },
+          "effective_fiscal_position": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fiscal_position_override": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "is_company": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "street": {
+            "type": "string"
+          },
+          "vat": {
+            "type": "string"
+          },
+          "vendor": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "vat",
+          "company_registry",
+          "street",
+          "city",
+          "state",
+          "country",
+          "is_company",
+          "customer",
+          "vendor",
+          "active",
+          "fiscal_position_override",
+          "effective_fiscal_position"
         ],
         "type": "object"
       },
@@ -36635,6 +37699,18 @@
           },
           "customer": {
             "type": "boolean"
+          },
+          "fiscal_position_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "is_company": {
             "type": "boolean"
@@ -37061,7 +38137,11 @@
                         "approval_stale",
                         "segregation_violation",
                         "approved_invoice_too_old",
-                        "payment_intent_stale"
+                        "payment_intent_stale",
+                        "purchase_nature_required",
+                        "import_tax_mismatch",
+                        "tax_setup_missing",
+                        "fiscal_position_changed"
                       ],
                       "type": "string"
                     }
@@ -37345,7 +38425,11 @@
                     "approval_stale",
                     "segregation_violation",
                     "approved_invoice_too_old",
-                    "payment_intent_stale"
+                    "payment_intent_stale",
+                    "purchase_nature_required",
+                    "import_tax_mismatch",
+                    "tax_setup_missing",
+                    "fiscal_position_changed"
                   ],
                   "type": "string"
                 }
@@ -37634,7 +38718,11 @@
                               "approval_stale",
                               "segregation_violation",
                               "approved_invoice_too_old",
-                              "payment_intent_stale"
+                              "payment_intent_stale",
+                              "purchase_nature_required",
+                              "import_tax_mismatch",
+                              "tax_setup_missing",
+                              "fiscal_position_changed"
                             ],
                             "type": "string"
                           }
@@ -37736,7 +38824,11 @@
                           "approval_stale",
                           "segregation_violation",
                           "approved_invoice_too_old",
-                          "payment_intent_stale"
+                          "payment_intent_stale",
+                          "purchase_nature_required",
+                          "import_tax_mismatch",
+                          "tax_setup_missing",
+                          "fiscal_position_changed"
                         ],
                         "type": "string"
                       }
@@ -38054,7 +39146,11 @@
                         "approval_stale",
                         "segregation_violation",
                         "approved_invoice_too_old",
-                        "payment_intent_stale"
+                        "payment_intent_stale",
+                        "purchase_nature_required",
+                        "import_tax_mismatch",
+                        "tax_setup_missing",
+                        "fiscal_position_changed"
                       ],
                       "type": "string"
                     }
@@ -38156,7 +39252,11 @@
                     "approval_stale",
                     "segregation_violation",
                     "approved_invoice_too_old",
-                    "payment_intent_stale"
+                    "payment_intent_stale",
+                    "purchase_nature_required",
+                    "import_tax_mismatch",
+                    "tax_setup_missing",
+                    "fiscal_position_changed"
                   ],
                   "type": "string"
                 }
@@ -38781,7 +39881,11 @@
                             "approval_stale",
                             "segregation_violation",
                             "approved_invoice_too_old",
-                            "payment_intent_stale"
+                            "payment_intent_stale",
+                            "purchase_nature_required",
+                            "import_tax_mismatch",
+                            "tax_setup_missing",
+                            "fiscal_position_changed"
                           ],
                           "type": "string"
                         }
@@ -39065,7 +40169,11 @@
                         "approval_stale",
                         "segregation_violation",
                         "approved_invoice_too_old",
-                        "payment_intent_stale"
+                        "payment_intent_stale",
+                        "purchase_nature_required",
+                        "import_tax_mismatch",
+                        "tax_setup_missing",
+                        "fiscal_position_changed"
                       ],
                       "type": "string"
                     }
@@ -39349,7 +40457,11 @@
                             "approval_stale",
                             "segregation_violation",
                             "approved_invoice_too_old",
-                            "payment_intent_stale"
+                            "payment_intent_stale",
+                            "purchase_nature_required",
+                            "import_tax_mismatch",
+                            "tax_setup_missing",
+                            "fiscal_position_changed"
                           ],
                           "type": "string"
                         }
@@ -39633,7 +40745,11 @@
                         "approval_stale",
                         "segregation_violation",
                         "approved_invoice_too_old",
-                        "payment_intent_stale"
+                        "payment_intent_stale",
+                        "purchase_nature_required",
+                        "import_tax_mismatch",
+                        "tax_setup_missing",
+                        "fiscal_position_changed"
                       ],
                       "type": "string"
                     }
@@ -40059,6 +41175,15 @@
           "lines"
         ],
         "type": "object"
+      },
+      "FinancePurchaseNatureSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "goods",
+          "service",
+          "customs_vat"
+        ],
+        "type": "string"
       },
       "FinanceReadersSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -42531,7 +43656,8 @@
                 "amount_type": {
                   "enum": [
                     "percent",
-                    "fixed"
+                    "fixed",
+                    "division"
                   ],
                   "type": "string"
                 },
@@ -42665,7 +43791,8 @@
           "amount_type": {
             "enum": [
               "percent",
-              "fixed"
+              "fixed",
+              "division"
             ],
             "type": "string"
           },
@@ -95312,7 +96439,11 @@
                         "approval_stale",
                         "segregation_violation",
                         "approved_invoice_too_old",
-                        "payment_intent_stale"
+                        "payment_intent_stale",
+                        "purchase_nature_required",
+                        "import_tax_mismatch",
+                        "tax_setup_missing",
+                        "fiscal_position_changed"
                       ],
                       "type": "string"
                     }
@@ -95595,7 +96726,11 @@
                     "approval_stale",
                     "segregation_violation",
                     "approved_invoice_too_old",
-                    "payment_intent_stale"
+                    "payment_intent_stale",
+                    "purchase_nature_required",
+                    "import_tax_mismatch",
+                    "tax_setup_missing",
+                    "fiscal_position_changed"
                   ],
                   "type": "string"
                 }
@@ -96006,7 +97141,11 @@
                               "approval_stale",
                               "segregation_violation",
                               "approved_invoice_too_old",
-                              "payment_intent_stale"
+                              "payment_intent_stale",
+                              "purchase_nature_required",
+                              "import_tax_mismatch",
+                              "tax_setup_missing",
+                              "fiscal_position_changed"
                             ],
                             "type": "string"
                           }
@@ -96282,7 +97421,11 @@
                         "approval_stale",
                         "segregation_violation",
                         "approved_invoice_too_old",
-                        "payment_intent_stale"
+                        "payment_intent_stale",
+                        "purchase_nature_required",
+                        "import_tax_mismatch",
+                        "tax_setup_missing",
+                        "fiscal_position_changed"
                       ],
                       "type": "string"
                     }
@@ -151009,6 +152152,294 @@
         }
       }
     },
+    "/api/v1/finance/fiscal-positions": {
+      "get": {
+        "operationId": "liwan_finance.FinanceFiscalPositionController.list_fiscal_positions.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_fiscal_positions",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceFiscalPositionController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_fiscal_positions",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_finance.FinanceFiscalPositionController.create_fiscal_position.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "create_fiscal_position",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceFiscalPositionController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "create_fiscal_position",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/fiscal-positions/{position_id}": {
+      "get": {
+        "operationId": "liwan_finance.FinanceFiscalPositionController.get_fiscal_position.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "position_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_fiscal_position",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceFiscalPositionController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_fiscal_position",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_finance.FinanceFiscalPositionController.patch_fiscal_position.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "position_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_fiscal_position",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceFiscalPositionController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_fiscal_position",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/fiscal-positions/{position_id}/archive": {
+      "post": {
+        "operationId": "liwan_finance.FinanceFiscalPositionController.archive_fiscal_position.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "position_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "archive_fiscal_position",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceFiscalPositionController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "archive_fiscal_position",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/fiscal-positions/{position_id}/unarchive": {
+      "post": {
+        "operationId": "liwan_finance.FinanceFiscalPositionController.unarchive_fiscal_position.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "position_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "unarchive_fiscal_position",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceFiscalPositionController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "unarchive_fiscal_position",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/finance/fiscal-years": {
       "get": {
         "operationId": "liwan_finance.FinanceClosingController.list_fiscal_years.get",
@@ -151268,6 +152699,46 @@
           ],
           "feature_operation": "read",
           "handler": "summary_invoices",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/invoices/tax-preview": {
+      "post": {
+        "operationId": "liwan_finance.FinanceInvoiceController.preview_invoice_taxes_route.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "preview_invoice_taxes_route",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceInvoiceController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "preview_invoice_taxes_route",
           "readonly": true,
           "route_type": "json2"
         }

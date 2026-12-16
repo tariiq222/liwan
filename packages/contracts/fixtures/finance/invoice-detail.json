@@ -29,6 +29,7 @@
   "currency": "SAR",
   "date": "2026-10-18",
   "debit_origin": null,
+  "fiscal_position": null,
   "id": 1,
   "invoice_date": "2026-10-18",
   "invoice_date_due": "2026-12-16",
@@ -69,6 +70,7 @@
       "price_total": 1150.0,
       "price_unit": 1000.0,
       "product": null,
+      "purchase_nature": null,
       "quantity": 1.0,
       "taxes": [
         {
@@ -91,7 +93,7 @@
   "state": "posted",
   "zatca": {
     "confirmation_datetime": "2026-01-01T00:00:00Z",
-    "qr_code": "ARFGaW5hbmNlIENvbXBhbnkgQQIPMzAwMDAwMDAwMDAwMDAzAxMyMDI2LTEwLTE4VDEwOjU0OjQ2BAcxMTUwLjAwBQYxNTAuMDA=",
+    "qr_code": "ARFGaW5hbmNlIENvbXBhbnkgQQIPMzAwMDAwMDAwMDAwMDAzAxMyMDI2LTEwLTE4VDIxOjMzOjEwBAcxMTUwLjAwBQYxNTAuMDA=",
     "submission": {
       "environment": null,
       "errors": [],

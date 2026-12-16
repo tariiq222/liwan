@@ -17,6 +17,7 @@ from . import (
     finance_debit_notes,
     finance_documents,
     finance_entries,
+    finance_fiscal_positions,
     finance_invoices,
     finance_journals,
     finance_lookups,

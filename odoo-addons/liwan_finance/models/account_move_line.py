@@ -1,14 +1,26 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from collections import defaultdict
 
-from odoo import api, models
-from odoo.exceptions import ValidationError
+from odoo import api, fields, models
+from odoo.exceptions import UserError, ValidationError
 
 from . import approval_control as control
+
+PURCHASE_NATURE_SELECTION = [
+    ('goods', 'Goods'),
+    ('service', 'Service'),
+    ('customs_vat', 'Customs VAT'),
+]
 
 
 class AccountMoveLine(models.Model):
     _inherit = 'account.move.line'
+
+    liwan_purchase_nature = fields.Selection(
+        PURCHASE_NATURE_SELECTION,
+        string='Purchase nature',
+        copy=True,
+    )
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -22,6 +34,10 @@ class AccountMoveLine(models.Model):
         moves = self.move_id
         if vals.get('move_id'):
             moves |= self.env['account.move'].browse(vals['move_id'])
+        if 'liwan_purchase_nature' in vals:
+            new_nature = vals['liwan_purchase_nature'] or False
+            if any(line.move_id.state == 'posted' and (line.liwan_purchase_nature or False) != new_nature for line in self):
+                raise UserError(self.env._('Cannot change purchase nature on a posted journal item.'))
         self._liwan_guard_parent(moves)
         return super().write(vals)
 
@@ -96,3 +112,11 @@ class AccountMoveLine(models.Model):
         """Taxes written on a line (which the compute never sees) are refused for the same establishment, but the
         ones the line keeps (``_liwan_kept_taxes``). ``account.move._post`` asks again when the document posts."""
         self._liwan_require_kept_taxes()
+
+    @api.constrains('liwan_purchase_nature')
+    def _check_liwan_purchase_nature_vendor_only(self):
+        bad = self.filtered(
+            lambda line: line.liwan_purchase_nature and not line.move_id.is_purchase_document(include_receipts=True),
+        )
+        if bad:
+            raise ValidationError(self.env._('Purchase nature is only allowed on vendor bills and vendor refunds.'))

@@ -1153,3 +1153,25 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   The report then compares each cost center's budget with the analytic lines of that cost center, so no data is stored twice.
 - Not covered: budget by KPI, account-group lines, copying a budget, commitments (purchase orders), budget control on
   postings, and several analytic accounts or shares on one line.
+
+## Fiscal positions and Saudi import VAT
+
+- `GET /fiscal-positions[?q=&archived=&limit=&offset=]` and `GET /fiscal-positions/<id>` (`finance.taxes.read`), plus
+  `POST /fiscal-positions`, `PATCH /fiscal-positions/<id>` and `POST /fiscal-positions/<id>/archive|unarchive`
+  (`finance.taxes.manage`, owning company only; never delete). Automatic `l10n_sa` fiscal positions (`ksa`, `gcc`) stay
+  active and immutable in their detection criteria; CE computes `account.move.fiscal_position_id` natively.
+- Partner overrides use stock company-dependent `res.partner.property_account_position_id` through `POST /partners` and
+  `PATCH /partners/<id>` (`fiscal_position_id`, requiring both `finance.partners.manage` and `finance.taxes.manage`,
+  commercial party only). `GET /partners/<id>` exposes `fiscal_position_override` and `effective_fiscal_position` under
+  `finance.taxes.read` (null otherwise).
+- Vendor bills and vendor refunds carry nullable `purchase_nature` (`goods`, `service`, `customs_vat`) on lines and
+  `fiscal_position` on invoice detail, with non-persisting `POST /invoices/tax-preview` (`finance.invoices.manage`)
+  sharing the same resolver as draft save and model posting.
+- Worked Saudi import goods example (SAR 1,000): supplier bill (`purchase_nature='goods'`) uses
+  `sa_import_tax_paid_15_paid_to_customs` (0%): box `sa_8` base +1,000, payable 1,000. Separate actual customs VAT bill
+  (`purchase_nature='customs_vat'`, even for a domestic collector) uses `sa_import_tax_paid_15_paid_to_customs_vat`
+  (100% division, included) on the actual VAT paid (e.g. 150): box `sa_8` tax +150, debit `101060` +150, zero additional
+  taxable base.
+- Worked Saudi import services example (SAR 1,000): supplier bill (`purchase_nature='service'`) uses `sa_rcp_tax_15`:
+  box `sa_9` base +1,000, box `sa_9` tax has both posted legs (`104043` +150 and `201017` -150, net 0), payable 1,000.
+  Refunds reverse signs.
