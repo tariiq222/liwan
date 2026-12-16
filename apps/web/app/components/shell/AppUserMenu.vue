@@ -88,7 +88,7 @@ const items = computed<DropdownMenuItem[][]>(() => [
     :modal="false"
     :disabled="!hydrated"
     :content="{ align: 'end', sideOffset: 8 }"
-    :ui="{ content: 'approved-account-menu min-w-68' }"
+    :ui="{ content: 'approved-account-menu min-w-68', item: 'min-h-(--liwan-control-h) text-sm' }"
     :external-icon="false"
   >
     <button type="button" class="liwan-user" data-testid="account-menu" :disabled="!hydrated" :aria-label="label">

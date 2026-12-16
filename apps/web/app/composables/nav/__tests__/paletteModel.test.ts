@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { appManifests, withManifests } from '../../../modules/manifests'
 import type { AppCommand, AppManifest } from '../../../modules/types'
 import { allNavItems, visibleShellModules, type NavItem, type ShellModuleDefinition } from '../shellModules'
+import { railModel } from '../sidebarModel'
+import { pinnedApplications } from '../railPins'
 import {
-  appItems, commandItems, goKeyProblems, goKeyTargets, goToItems, helpItems, paletteGroups,
+  commandItems, goKeyProblems, goKeyTargets, goToItems, helpItems, paletteGroups, paletteNavigation,
   PALETTE_RESULT_LIMIT, PALETTE_SECTION_LIMIT, SHORTCUT_HELP, visibleCommands, type PaletteSearchSection,
 } from '../paletteModel'
 
@@ -75,27 +77,31 @@ describe('palette items', () => {
     expect(rows[1]!.kbds).toBeUndefined()
   })
 
-  it('Apps rows open an application by its name, carry its first page G letter, and leave foundation pages out', () => {
+  it('orders shell pages, platform apps, pins and remaining pages without duplicate destinations', () => {
     const modules: ShellModuleDefinition[] = [
       { id: 'home', labelKey: 'nav.home', icon: 'i-lucide-house', to: '/' },
+      { id: 'ai', labelKey: 'nav.ai', icon: 'i-lucide-sparkles', to: '/ai', unpinned: true },
+      { id: 'chat', labelKey: 'nav.chat', icon: 'i-lucide-message-circle', to: '/chat', core: 4 },
+      { id: 'tasks', labelKey: 'nav.myTasks', icon: 'i-lucide-check-square', to: '/work', core: 2 },
+      { id: 'operations', labelKey: 'nav.operations', icon: 'i-lucide-folder', to: '/operations', base: 2 },
+      { id: 'documents', labelKey: 'nav.documents', icon: 'i-lucide-file', to: '/documents', base: 1 },
       { id: 'projects', labelKey: 'nav.rail.projects', icon: 'i-lucide-folder-kanban', to: '/projects' },
       { id: 'meetings', labelKey: 'nav.rail.meetings', icon: 'i-lucide-calendar-days', to: '/meetings' },
       { id: 'settings', labelKey: 'nav.settings', icon: 'i-lucide-settings', to: '/settings' },
     ]
-    const rows = appItems(modules, [item('/projects', 'p'), item('/meetings')], key => `t:${key}`)
-    expect(rows.map(row => row.id)).toEqual(['app:projects', 'app:meetings'])
-    expect(rows[0]).toEqual({ id: 'app:projects', label: 't:nav.rail.projects', icon: 'i-lucide-folder-kanban', to: '/projects', kbds: ['G', 'P'], kbdsHidden: true })
-    expect(rows[1]!.kbds).toBeUndefined()
+    const rail = railModel(modules)
+    const visible = [...modules.map(({ to }) => item(to, to === '/projects' ? 'p' : undefined)), item('/projects/reports')]
+    const groups = paletteNavigation(rail, pinnedApplications(rail, ['projects']), visible, key => key, false)
+    expect(groups.map(group => group.label)).toEqual(['nav.goTo', 'nav.baseApps', 'nav.myApps', 'nav.navigation'])
+    expect(groups.map(group => group.items.map(row => row.to))).toEqual([
+      ['/', '/work', '/chat', '/ai'], ['/documents', '/operations'], ['/projects'], ['/settings', '/projects/reports'],
+    ])
+    expect(groups[2]!.items[0]).toMatchObject({ app: 'projects', label: 'nav.rail.projects', kbds: ['G', 'P'], kbdsHidden: true })
   })
 
-  it('Go to leaves out the pages the Apps group already opens', () => {
-    const apps = appItems([{ id: 'projects', labelKey: 'nav.rail.projects', icon: 'i-lucide-folder-kanban', to: '/projects' }], [], key => key)
-    expect(goToItems([item('/projects', 'p'), item('/projects/reports')], navItem => navItem.to, apps).map(row => row.to)).toEqual(['/projects/reports'])
-  })
-
-  it('lists every application the user reaches, whatever the page labels say', () => {
-    const modules = visibleShellModules(writer)
-    const rows = appItems(modules, [], key => key)
+  it('searches every permitted application by name even without pins', () => {
+    const rail = railModel(visibleShellModules(writer))
+    const rows = paletteNavigation(rail, [], [], key => key, true).flatMap(group => group.items)
     expect(rows.map(row => row.id)).toEqual(expect.arrayContaining(['app:projects', 'app:meetings']))
     expect(new Set(rows.map(row => row.id)).size).toBe(rows.length)
   })
@@ -140,7 +146,7 @@ describe('palette items', () => {
   })
 })
 
-const labels = { apps: 'Applications', goTo: 'Go to', actions: 'Actions', shortcuts: 'Shortcuts', loading: 'Searching…', error: 'Search failed', loadMore: 'Load more' }
+const labels = { actions: 'Actions', shortcuts: 'Shortcuts', loading: 'Searching…', error: 'Search failed', loadMore: 'Load more' }
 const section = (patch: Partial<PaletteSearchSection> = {}): PaletteSearchSection => ({
   id: 'pmo-tasks', label: 'Tasks', icon: 'i-lucide-check-square', rows: [], waiting: false, error: false,
   hasNext: false, notice: null, ...patch,
@@ -148,8 +154,7 @@ const section = (patch: Partial<PaletteSearchSection> = {}): PaletteSearchSectio
 const base = {
   view: 'main' as const,
   term: '',
-  apps: [],
-  goTo: goToItems([item('/projects', 'p')], () => 'Projects'),
+  navigation: [{ id: 'goto', label: 'Go to', items: goToItems([item('/', 'h')], () => 'Home') }],
   search: [section({ rows: [{ id: 1, label: 'Fix login', to: '/tasks/1' }] })],
   actions: [{ id: 'command:pmo.new-project', label: 'New project' }],
   help: [],
@@ -162,9 +167,9 @@ describe('paletteGroups', () => {
     expect(paletteGroups(base).map(group => group.id)).toEqual(['goto', 'actions'])
   })
 
-  it('puts the Apps group first when the user reaches applications', () => {
-    const apps = [{ id: 'app:projects', label: 'Projects', to: '/projects' }]
-    expect(paletteGroups({ ...base, apps }).map(group => group.id)).toEqual(['apps', 'goto', 'actions'])
+  it('preserves sidebar order and omits empty app groups', () => {
+    const navigation = [...base.navigation, { id: 'base', label: 'Platform', items: [] }, { id: 'apps', label: 'Mine', items: [{ id: 'app:projects', label: 'Projects' }] }]
+    expect(paletteGroups({ ...base, navigation }).map(group => group.id)).toEqual(['goto', 'apps', 'actions'])
   })
 
   it('puts one unfiltered Search group per provider between Go to and Actions; rows return to the page', () => {
@@ -195,7 +200,7 @@ describe('paletteGroups', () => {
 
   it(`caps a section at ${PALETTE_SECTION_LIMIT} rows and drops empty groups`, () => {
     const rows = Array.from({ length: 80 }, (_, index) => ({ id: index, label: `t${index}`, to: `/tasks/${index}` }))
-    const groups = paletteGroups({ ...base, term: 't', goTo: [], actions: [], search: [section({ rows })] })
+    const groups = paletteGroups({ ...base, term: 't', navigation: [], actions: [], search: [section({ rows })] })
     expect(groups.map(group => group.id)).toEqual(['search-pmo-tasks'])
     expect(groups[0]!.items).toHaveLength(PALETTE_SECTION_LIMIT + 1)
   })

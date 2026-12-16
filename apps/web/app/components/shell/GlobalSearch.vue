@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { refDebounced, useMediaQuery } from '@vueuse/core'
 import type { CommandPaletteGroup, CommandPaletteItem, CommandPaletteProps } from '@nuxt/ui'
-import { useNav, visibleShellModules, type NavItem } from '@/composables/nav/shellModules'
+import { useNav } from '@/composables/nav/shellModules'
+import { useShellModel } from '@/composables/useShellModel'
 import {
-  appItems, commandItems, goToItems, helpItems, paletteGroups, PALETTE_RESULT_LIMIT, visibleCommands, type PaletteItem,
+  commandItems, paletteNavigation, helpItems, paletteGroups, PALETTE_RESULT_LIMIT, visibleCommands, type PaletteItem,
 } from '@/composables/nav/paletteModel'
 import { isApplePlatform } from '@liwan/ui/app/composables/shortcuts/keymap'
 import { useAppSearch } from '@/composables/useAppSearch'
@@ -16,7 +17,8 @@ import { clearNavigationFocus, offerNavigationFocus } from '@liwan/ui/app/compos
 // Search (one group per manifest provider), Actions (manifest commands), and the `?`
 // shortcut help as a second view of the same dialog. Keys are bound in useShellShortcuts.
 const { t, localeProperties } = useI18n()
-const { me } = useMe()
+const appConfig = useAppConfig()
+const { identity: me, rail, pinned } = useShellModel()
 const { can } = useAccess()
 const { $api } = useApi()
 const route = useRoute()
@@ -31,9 +33,6 @@ const metaKey = ref('⌘')
 onMounted(() => { if (!isApplePlatform(navigator)) metaKey.value = 'Ctrl ' })
 watch(() => route.fullPath, () => { if (open.value) close() })
 
-function navLabel(item: NavItem) {
-  return t(item.labelKey)
-}
 const sectionFor = (id: string) => sections.find(section => section.provider.id === id)
 const searching = computed(() => !!trimmed.value && sections.some(section => section.visible.value && section.waiting.value))
 
@@ -46,7 +45,7 @@ const searching = computed(() => !!trimmed.value && sections.some(section => sec
 // is handed to the draft guard for after its dialog, and focus goes back to it (Tasmim Plan 4).
 let leavingFor: string | null = null
 let leavingFrom = ''
-let paletteNavigation = false
+let navigatingFromPalette = false
 let closedWithoutRestore = false
 const router = useRouter()
 const triggerElement = () => document.querySelector<HTMLElement>('[data-testid="global-search-trigger"]')
@@ -60,8 +59,8 @@ function onCloseAutoFocus(event: Event) {
   leavingFor = null
 }
 const stopAfterEach = router.afterEach((_to, _from, failure) => {
-  const fromPalette = paletteNavigation
-  paletteNavigation = false
+  const fromPalette = navigatingFromPalette
+  navigatingFromPalette = false
   clearNavigationFocus()
   if (!fromPalette || !paletteNavigationBlocked(failure)) return
   // Still closing: reka restores the trigger. Already closed: restore it, unless a dialog (the draft guard) holds focus.
@@ -73,7 +72,7 @@ onBeforeUnmount(stopAfterEach)
 // unrelated, later draft guard: each new opening starts clean.
 watch(open, isOpen => {
   if (!isOpen) return
-  paletteNavigation = false
+  navigatingFromPalette = false
   clearNavigationFocus()
 })
 function toItem(item: PaletteItem): CommandPaletteItem {
@@ -90,7 +89,7 @@ function toItem(item: PaletteItem): CommandPaletteItem {
         leavingFrom = route.path
         closedWithoutRestore = false
         if (leavingFor !== null) {
-          paletteNavigation = true
+          navigatingFromPalette = true
           offerNavigationFocus(triggerElement)
         }
         close()
@@ -168,13 +167,11 @@ const paletteUi = {
 const liveGroups = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() => {
   if (!open.value) return []
   const visible = useNav(me.value)
-  const apps = appItems(visibleShellModules(me.value), visible, key => t(key))
   const shortcutsEntry: PaletteItem = { id: 'command:shortcuts', label: t('shortcuts.title'), icon: 'i-lucide-keyboard', kbds: ['?'], kbdsHidden: true, action: { kind: 'shortcuts' } }
   return paletteGroups({
     view: view.value,
     term: trimmed.value,
-    apps,
-    goTo: goToItems(visible, navLabel, apps),
+    navigation: paletteNavigation(rail.value, pinned.value, visible, key => t(key), !!trimmed.value),
     search: sections.filter(section => section.visible.value).map(section => ({
       id: section.provider.id,
       label: t(section.provider.labelKey),
@@ -186,10 +183,10 @@ const liveGroups = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() => {
       notice: section.truncated.value && section.provider.truncatedKey ? t(section.provider.truncatedKey) : null,
     })),
     actions: [...commandItems(visibleCommands(me.value), key => t(key), route.fullPath), shortcutsEntry],
-    help: helpItems(visible, key => t(key), item => t('shortcuts.goTo', { name: navLabel(item) })),
+    help: helpItems(visible, key => t(key), item => t('shortcuts.goTo', { name: t(item.labelKey) })),
     returnTo: route.fullPath,
     labels: {
-      apps: t('nav.apps'), goTo: t('nav.goTo'), actions: t('search.actions'), shortcuts: t('shortcuts.title'),
+      actions: t('search.actions'), shortcuts: t('shortcuts.title'),
       loading: t('search.loading'), error: t('search.error'), loadMore: t('app.loadMore'),
     },
   }).map((group): CommandPaletteGroup<CommandPaletteItem> => ({
@@ -268,6 +265,11 @@ function onAfterLeave() {
             />
             <UButton color="neutral" variant="ghost" square icon="i-lucide-x" :aria-label="t('search.close')" @click="close()" />
           </div>
+        </template>
+        <template #item-leading="{ item, ui }">
+          <ShellAppTile v-if="item.app" :app="item.app" :icon="item.icon" />
+          <UIcon v-else-if="item.loading" :name="appConfig.ui.icons.loading" :class="ui.itemLeadingIcon({ loading: true })" aria-hidden="true" />
+          <UIcon v-else-if="item.icon" :name="item.icon" :class="ui.itemLeadingIcon()" aria-hidden="true" />
         </template>
         <template #item-trailing="{ item }">
           <span v-if="item.current" class="shrink-0 text-xs text-muted" data-testid="palette-current">{{ t('search.current') }}</span>

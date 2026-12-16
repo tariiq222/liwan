@@ -128,7 +128,7 @@ describe('slide-over panel anchoring', () => {
 
 describe('command palette list', () => {
   it('fades at its bottom edge only while more rows follow', () => {
-    expect(shell).toContain('.liwan-search-dialog [data-slot="viewport"][data-more="true"] { mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent); }')
+    expect(shell).toContain('.liwan-search-dialog [data-slot="viewport"][data-more="true"] { mask-image: linear-gradient(to bottom, currentColor calc(100% - var(--liwan-gap-card) / 2), transparent); }')
   })
 })
 

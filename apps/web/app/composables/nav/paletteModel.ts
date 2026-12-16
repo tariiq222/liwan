@@ -4,7 +4,9 @@ import { canReach, canReachPath, type AccessIdentity } from '../../utils/accessP
 import { appCommands } from '../../modules/surfaces'
 import type { AppCommand, AppSearchRow } from '../../modules/types'
 import { CHORD_START_KEY } from '@liwan/ui/app/composables/shortcuts/keymap'
-import type { NavItem, ShellModuleDefinition } from './shellModules'
+import type { NavItem } from './shellModules'
+import type { ShellRailModel } from './sidebarModel'
+import type { ShellRailItem } from '@liwan/ui/app/types/shell'
 
 interface ShortcutHelpEntry { id: string; labelKey: string; kbds: readonly string[] }
 /** The fixed rows of the `?` help view in reading order; a `G` row per visible go key follows (paletteModel.helpItems). */
@@ -43,6 +45,7 @@ export interface PaletteItem {
   /** A second line after the label (the account's tax number, the invoice's party). */
   suffix?: string
   icon?: string
+  app?: string
   to?: RouteLocationRaw
   kbds?: string[]
   /** The key hint is decoration: hidden from assistive tech so the option's name stays its label. */
@@ -104,27 +107,27 @@ export function visibleCommands(identity: AccessIdentity, commands: readonly App
 
 const goKbds = (key: string) => ['G', key.toUpperCase()]
 
-/** Rail modules that are foundation pages, not applications to open by name. */
-const NON_APP_MODULES: ReadonlySet<string> = new Set(['home', 'settings'])
-
-/** Applications the user may open, in rail order: each opens by its name; the `G` letter of its first page shows as the hint. */
-export function appItems(modules: readonly ShellModuleDefinition[], visible: readonly NavItem[], label: (key: string) => string): PaletteItem[] {
-  return modules.filter(module => !NON_APP_MODULES.has(module.id)).map(module => {
-    const goKey = visible.find(item => item.to === module.to)?.goKey
-    return {
-      id: `app:${module.id}`,
-      label: label(module.labelKey),
-      icon: module.icon,
-      to: module.to,
-      ...(goKey ? { kbds: goKbds(goKey), kbdsHidden: true } : {}),
-    }
+/** Follow the sidebar before typing, but keep every permitted app searchable by name. */
+export function paletteNavigation(rail: ShellRailModel, pinned: readonly ShellRailItem[], visible: readonly NavItem[], label: (key: string) => string, searching: boolean): PaletteGroup[] {
+  const pages = new Map(visible.map(item => [item.to, item]))
+  const core = [...rail.core, ...rail.unpinned].flatMap(item => pages.get(item.to) ?? [])
+  const apps = (items: readonly ShellRailItem[]) => items.map(({ id, labelKey, icon, to }) => {
+    const goKey = pages.get(to)?.goKey
+    return { id: `app:${id}`, app: id, label: label(labelKey), icon, to, ...(goKey ? { kbds: goKbds(goKey), kbdsHidden: true } : {}) }
   })
+  const opened = new Set([...core, ...rail.base, ...rail.applications].map(item => item.to))
+  const pageLabel = (item: NavItem) => label(item.labelKey)
+  return [
+    { id: 'goto', label: label('nav.goTo'), items: goToItems(core, pageLabel) },
+    { id: 'base', label: label('nav.baseApps'), items: apps(rail.base) },
+    { id: 'apps', label: label(searching ? 'nav.apps' : 'nav.myApps'), items: apps(searching ? rail.applications : pinned) },
+    { id: 'pages', label: label('nav.navigation'), items: goToItems(visible.filter(item => !opened.has(item.to)), pageLabel) },
+  ]
 }
 
-/** Go to: the nav items the user can see, in rail order, with their `G` letter as a decorative hint. Pages the Apps group already opens are left out. */
-export function goToItems(visible: readonly NavItem[], label: (item: NavItem) => string, apps: readonly PaletteItem[] = []): PaletteItem[] {
-  const opened = new Set(apps.map(app => app.to))
-  return visible.filter(item => !opened.has(item.to)).map(item => ({
+/** Navigation pages carry their `G` letter as a decorative hint. */
+export function goToItems(visible: readonly NavItem[], label: (item: NavItem) => string): PaletteItem[] {
+  return visible.map(item => ({
     id: `goto:${item.to}`,
     label: label(item),
     icon: item.icon,
@@ -155,20 +158,19 @@ export function helpItems(visible: readonly NavItem[], label: (key: string) => s
 }
 
 /**
- * The palette's groups (Tasmim spec §5): Apps, then Go to; while a term is typed, one Search group per
+ * Navigation in sidebar order; while a term is typed, one Search group per
  * provider (not re-filtered by Fuse: the provider already matched); then Actions. The shortcuts
  * view shows only the help. Empty groups are dropped.
  */
 export function paletteGroups(input: {
   view: 'main' | 'shortcuts'
   term: string
-  apps: PaletteItem[]
-  goTo: PaletteItem[]
+  navigation: PaletteGroup[]
   search: readonly PaletteSearchSection[]
   actions: PaletteItem[]
   help: PaletteItem[]
   returnTo: string
-  labels: { apps: string; goTo: string; actions: string; shortcuts: string; loading: string; error: string; loadMore: string }
+  labels: { actions: string; shortcuts: string; loading: string; error: string; loadMore: string }
 }): PaletteGroup[] {
   if (input.view === 'shortcuts') return [{ id: 'shortcuts', label: input.labels.shortcuts, items: input.help }]
   const search = input.term.trim() ? input.search.flatMap((section): PaletteGroup[] => {
@@ -194,8 +196,7 @@ export function paletteGroups(input: {
     return items.length ? [{ id: `search-${section.id}`, label: section.label, items, ignoreFilter: true }] : []
   }) : []
   return [
-    { id: 'apps', label: input.labels.apps, items: input.apps },
-    { id: 'goto', label: input.labels.goTo, items: input.goTo },
+    ...input.navigation,
     ...search,
     { id: 'actions', label: input.labels.actions, items: input.actions },
   ].filter(group => group.items.length > 0)

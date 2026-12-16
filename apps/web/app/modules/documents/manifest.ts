@@ -7,7 +7,7 @@ const manifest: AppManifest = {
   nav: [{ to: '/documents', labelKey: 'documents.title', icon: 'i-lucide-files', shortcut: '6', capability: 'documents.items.read' }],
   contextLinks: () => [
     { id: 'new-document', labelKey: 'documents.new', icon: 'i-lucide-plus', to: '/documents/new', capability: 'documents.items.manage', pinned: true },
-    { id: 'documents', labelKey: 'documents.title', icon: 'i-lucide-files', to: '/documents', capability: 'documents.items.read' },
+    { id: 'documents', labelKey: 'documents.title', icon: 'i-lucide-folder-open', to: '/documents', capability: 'documents.items.read' },
   ],
   landing: [{ path: '/documents', capability: 'documents.items.read' }],
   personal: [{

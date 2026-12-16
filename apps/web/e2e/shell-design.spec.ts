@@ -99,6 +99,16 @@ test.describe('unified mobile navigation', () => {
     await expect(drawer.getByTestId('mobile-navigation-app-block')).toHaveCount(0)
     await expect(drawer.locator('.liwan-app-strip [aria-current]')).toHaveText('المالية')
     await expect(drawer.locator('.liwan-app-strip [aria-current]')).toHaveAttribute('aria-current', 'page')
+    await expect(drawer.locator('.liwan-app-strip-heading')).toHaveText('المالية')
+    await expect.poll(() => drawer.locator('.liwan-app-strip').evaluate(track => {
+      const bounds = track.getBoundingClientRect()
+      const tiles = [...track.querySelectorAll('a')]
+      const visible = tiles.filter(tile => {
+        const box = tile.getBoundingClientRect()
+        return box.left >= bounds.left - 1 && box.right <= bounds.right + 1
+      })
+      return visible.length === Math.min(4, tiles.length) && visible.some(tile => tile.hasAttribute('aria-current'))
+    })).toBe(true)
     expect(await drawer.locator('.liwan-app-strip a').count()).toBeGreaterThan(1)
     for (const link of await drawer.getByRole('link').all()) expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44)
     expect(await drawer.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
