@@ -12,10 +12,11 @@ import { useShellModel } from '@/composables/useShellModel'
 // applications under «تطبيقاتي». App mode (an application, settings or the self-service pages): the application
 // switcher mirrors those groups above the application's links. The footer is the three general destinations («كل التطبيقات»,
 // the settings and the help button) in both; the account is in the top bar. `surface="drawer"` is the same
-// content inside the phone drawer, without the brand and the core row (the tab bar carries them).
+// content inside the phone or tablet drawer, without the brand and the core row.
 const props = withDefaults(defineProps<{ surface?: 'sidebar' | 'drawer' }>(), { surface: 'sidebar' })
 const emit = defineEmits<{ navigate: [] }>()
 const { t } = useI18n()
+const drawerOpen = defineModel<boolean>('drawerOpen', { default: false })
 const route = useRoute()
 const hydrated = useHydrated()
 const { branding } = useBranding()
@@ -83,6 +84,12 @@ const switchItems = computed(() => {
     :test-id-prefix="prefix"
   >
     <template #org>
+      <ShellTip v-if="props.surface === 'sidebar'" :label="t('nav.navigation')">
+        <button type="button" class="liwan-rail-menu" data-testid="rail-navigation-trigger" :disabled="!hydrated" :aria-label="t('nav.navigation')"
+          aria-haspopup="dialog" :aria-expanded="drawerOpen" :aria-controls="drawerOpen ? 'mobile-navigation' : undefined" @click="drawerOpen = true">
+          <UIcon name="i-lucide-panel-right-open" class="size-5 ltr:rotate-180" aria-hidden="true" />
+        </button>
+      </ShellTip>
       <ShellOrgCard
         v-if="tenantName" :name="tenantName" :initial="initial(tenantName)" :logo-url="branding?.logo_url"
         :companies="companies" :current-id="me?.company.id" :menu-label="t('nav.switchCompany')"

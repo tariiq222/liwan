@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { refDebounced, useMediaQuery } from '@vueuse/core'
+import { refDebounced, useEventListener, useMediaQuery, useResizeObserver } from '@vueuse/core'
 import type { CommandPaletteGroup, CommandPaletteItem, CommandPaletteProps } from '@nuxt/ui'
 import { useNav } from '@/composables/nav/shellModules'
 import { useShellModel } from '@/composables/useShellModel'
@@ -120,23 +120,30 @@ function patchResults() {
   const viewport = root?.querySelector<HTMLElement>('[data-slot="viewport"]')
   viewport?.setAttribute('tabindex', '0')
   viewport?.setAttribute('role', 'group')
-  if (viewport) watchMoreBelow(viewport)
+  resultsViewport.value = viewport
+  updateScrollCue()
 }
-// The list fades at its bottom edge while more rows follow (shell.css reads `data-more`), so a list cut by the footer
-// reads as continuing. Set on every update and on scroll, in plain JS so it also holds with reduced motion.
+// Keep native scrolling and its draggable thumb. On systems with auto-hiding overlay scrollbars,
+// also paint the scroll position on the listbox so it remains visible at rest.
 const MORE_BELOW_SLACK = 4
-const boundViewports = new WeakSet<HTMLElement>()
-function markMoreBelow(viewport: HTMLElement) {
-  const more = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > MORE_BELOW_SLACK
-  if (more) viewport.dataset.more = 'true'
+const resultsViewport = shallowRef<HTMLElement | null>()
+function updateScrollCue() {
+  const viewport = resultsViewport.value
+  if (!viewport) return
+  const { clientHeight, scrollHeight, scrollTop, parentElement } = viewport
+  if (scrollHeight - scrollTop - clientHeight > MORE_BELOW_SLACK) viewport.dataset.more = 'true'
   else delete viewport.dataset.more
+  if (!parentElement) return
+  if (scrollHeight > clientHeight && viewport.offsetWidth === viewport.clientWidth) {
+    parentElement.style.setProperty('--thumb-size', `${100 * clientHeight / scrollHeight}%`)
+    parentElement.style.setProperty('--thumb-start', `${100 * scrollTop / scrollHeight}%`)
+  } else {
+    parentElement.style.removeProperty('--thumb-size')
+    parentElement.style.removeProperty('--thumb-start')
+  }
 }
-function watchMoreBelow(viewport: HTMLElement) {
-  markMoreBelow(viewport)
-  if (boundViewports.has(viewport)) return
-  boundViewports.add(viewport)
-  viewport.addEventListener('scroll', () => markMoreBelow(viewport), { passive: true })
-}
+useEventListener(resultsViewport, 'scroll', updateScrollCue, { passive: true })
+useResizeObserver(resultsViewport, updateScrollCue)
 function onBackspace() {
   if (view.value === 'shortcuts' && !term.value) view.value = 'main'
 }
@@ -205,6 +212,7 @@ const groups = shallowRef<CommandPaletteGroup<CommandPaletteItem>[]>([])
 watch(liveGroups, value => { if (open.value) groups.value = value }, { flush: 'sync', immediate: true })
 function onAfterLeave() {
   if (open.value) return
+  resultsViewport.value = null
   groups.value = []
   reset()
 }

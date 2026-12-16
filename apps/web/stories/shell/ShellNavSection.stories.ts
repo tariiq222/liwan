@@ -12,7 +12,7 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-const context = storyContext('apps/web/app/components/shell/AppSidebar.vue:99')
+const context = storyContext('apps/web/app/components/shell/AppSidebar.vue:106')
 
 export const Applications: Story = { name: 'تطبيقات بشارة العدد', parameters: context, args: { action: { label: 'تعديل', to: '/apps' } } }
 export const BaseApplications: Story = { name: 'تطبيقات المنصة', parameters: context, args: { label: 'تطبيقات المنصة', title: 'تطبيقات المنصة', items: baseRows } }

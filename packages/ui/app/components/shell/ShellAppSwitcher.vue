@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ShellNavigationLink } from '../../types/shell'
 
-// The phone drawer previews the current application and its three neighbours in the same order as the menu.
+// The drawer starts in menu order, reserving the last preview slot for the open app when necessary.
 const props = withDefaults(defineProps<{
   app: { id?: string, label: string, icon: string }
   groups: { label: string; items: ShellNavigationLink[] }[]
@@ -30,8 +30,9 @@ const expanded = ref(false)
 const drawerGroups = computed(() => {
   if (expanded.value) return props.groups
   const list = tiles.value
-  const first = Math.max(0, list.findIndex(item => item.id === props.app.id))
-  const items = [...list.slice(first), ...list.slice(0, first)].slice(0, 4)
+  const items = list.slice(0, 3)
+  const current = list.findIndex(item => item.id === props.app.id)
+  if (current >= items.length) items[items.length - 1] = list[current]!
   return [{ label: '', items }]
 })
 </script>
@@ -43,11 +44,11 @@ const drawerGroups = computed(() => {
         <h3 v-if="group.label">{{ group.label }}</h3>
         <NuxtLink v-for="item in group.items" :key="item.id" :to="item.to" :aria-current="item.id === props.app.id ? 'page' : undefined"
           :data-testid="`${props.testIdPrefix}${item.testId}`" @click="emit('navigate')">
-          <ShellAppTile :icon="item.icon" :app="item.id" size="md" />
-          <span class="line-clamp-2 min-h-[2lh] w-full text-center leading-[1.35] text-balance">{{ item.label }}</span>
+          <ShellAppTile :icon="item.icon" :app="item.id" :size="expanded ? 'md' : 'sm'" />
+          <span class="w-full text-center leading-[1.35]" :class="expanded ? 'line-clamp-2 min-h-[2lh] text-balance' : 'truncate'">{{ item.label }}</span>
         </NuxtLink>
       </template>
-      <button v-if="tiles.length > 4" type="button" :aria-expanded="expanded" @click="expanded = !expanded">
+      <button v-if="tiles.length > 3" type="button" :aria-expanded="expanded" @click="expanded = !expanded">
         <UIcon :name="expanded ? 'i-lucide-chevron-up' : 'i-lucide-layout-grid'" aria-hidden="true" />
         <span>{{ expanded ? props.drawer.collapse : props.drawer.all }}</span>
       </button>

@@ -178,10 +178,10 @@
     "chat": "المحادثات",
     "myTasks": "أعمالي",
     "meetings": "الاجتماعات",
-    "ai": "Liwan AI",
+    "ai": "ليوان AI",
     "rail": {
       "hr": "الموظفين",
-      "ai": "Liwan AI"
+      "ai": "ليوان AI"
     },
     "meetingCalendar": "التقويم",
     "meetingSeries": "الاجتماعات الدورية",
@@ -232,6 +232,7 @@
     "tabBar": "التنقل السريع",
     "more": "المزيد",
     "userMenu": {
+      "security": "الأمان وكلمة المرور",
       "label": "قائمة المستخدم",
       "accountServices": "حسابي وخدماتي",
       "appearance": "المظهر",

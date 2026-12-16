@@ -3,13 +3,13 @@ import type { SlideoverProps } from '@nuxt/ui'
 import { useMediaQuery } from '@vueuse/core'
 import AppSidebar from '@/components/shell/AppSidebar.vue'
 
-// The phone drawer behind «المزيد»: the sidebar content of the desktop column without the brand and the core row (the
-// tab bar carries those): the organisation, the applications or the open application's links, and the three general
-// destinations fixed at the bottom. The drawer closes on navigation and when the screen grows past phone width.
+// The tab bar and the tablet rail open the same labelled navigation. Keep it open across the phone/tablet
+// breakpoint; only the full sidebar makes the drawer redundant.
+
 const open = defineModel<boolean>('open', { default: false })
 const { t, localeProperties } = useI18n()
 const route = useRoute()
-const desktop = useMediaQuery('(min-width: 768px)', { ssrWidth: 1024 })
+const desktop = useMediaQuery('(min-width: 1100px)', { ssrWidth: 1024 })
 const dialogContent = computed<NonNullable<SlideoverProps['content']> & { id: string }>(() => ({ id: 'mobile-navigation' }))
 watch(desktop, value => { if (value) open.value = false })
 watch(() => route.fullPath, () => { open.value = false })

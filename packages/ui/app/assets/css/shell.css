@@ -112,7 +112,8 @@ button.liwan-side-org:focus-visible, .liwan-drawer-app-grid :is(a, button):focus
 /* The popover is already elevated in dark mode, almost the same shade as a normal active row. */
 .dark [role="menuitem"][aria-current="page"]:has(.liwan-app-tile) { background: var(--ui-bg-accented); }
 .liwan-drawer-app-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--spacing); }
-.liwan-drawer-app-grid[data-expanded="false"]:has(button) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.liwan-drawer-app-grid[data-expanded="false"]:has(button) { grid-template-columns: repeat(2, minmax(44px, 1fr)) minmax(44px, 1.3fr) minmax(44px, .95fr); }
+.liwan-drawer-app-grid[data-expanded="false"] :is(a, button) { padding-block: var(--spacing); }
 .liwan-drawer-app-grid :is(a, button) {
   display: flex;
   min-inline-size: 44px;
@@ -131,7 +132,7 @@ button.liwan-side-org:focus-visible, .liwan-drawer-app-grid :is(a, button):focus
 .liwan-drawer-app-grid button .iconify { inline-size: 20px; block-size: 20px; }
 .liwan-drawer-app-grid[data-expanded="true"] button { grid-column: 1 / -1; flex-direction: row; }
 .liwan-drawer-app-grid h3, .liwan-drawer-app-grid-heading { grid-column: 1 / -1; padding: var(--spacing) calc(2 * var(--spacing)); color: var(--ui-text-toned); font-size: max(var(--text-xs), 12px); font-weight: 600; }
-.liwan-drawer-app-grid-heading { margin-block-start: calc(3 * var(--spacing)); padding-block-start: calc(3 * var(--spacing)); border-block-start: 1px solid var(--liwan-rail-border); }
+.liwan-drawer-app-grid-heading { margin-block-start: calc(2 * var(--spacing)); padding-block-start: calc(2 * var(--spacing)); border-block-start: 1px solid var(--liwan-rail-border); }
 /* The core-applications row and the bottom group: equal columns of tiles, each the icon with its name as a caption under it (44px
    touch height at the least). A tile is a surface with a hairline and an ink icon; the open one is the only solid ink tile, with the inverse
    text. Between 768px and 1099px both are upright squares of icons only (the captions drop out, ShellTip names them). */
@@ -242,20 +243,27 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
 .liwan-side-tile[data-size="lg"] { width: calc(44px * var(--liwan-ui-scale)); height: calc(44px * var(--liwan-ui-scale)); box-shadow: 0 6px 14px -4px color-mix(in srgb, var(--app-tile, var(--liwan-ink)) 40%, transparent); }
 .liwan-side-tile[data-size="lg"] .iconify { width: calc(21px * var(--liwan-ui-scale)); height: calc(21px * var(--liwan-ui-scale)); }
 
+.liwan-rail-menu { display: none; }
 /* Between 768px and 1099px the sidebar is an 84px icon-only strip: brand mark, the core icons upright, icons, the footer icons upright.
    Everything that has more behind it says so on its icon: a branch row has the flyout arrow, the application block the switcher arrow. */
 @media (min-width: 768px) and (max-width: 1099px) {
   .liwan-sidebar[data-surface="sidebar"] { padding: 16px 10px; }
   .liwan-sidebar[data-surface="sidebar"] :is(.liwan-side-brand-copy, .liwan-side-org [data-slot="name"], .liwan-side-heading, .liwan-side-row [data-slot="label"], .liwan-side-row [data-slot="count"], .liwan-side-row [data-slot="chevron"], .liwan-side-appblock [data-slot="name"], .liwan-side-branch, .liwan-core-app [data-slot="caption"]) { display: none; }
-  .liwan-side-org { --core-size: calc(34px * var(--liwan-ui-scale)); align-self: center; flex: none; justify-content: center; }
-  .liwan-side-org [data-slot="chevron"] { display: none; }
-  .liwan-side-org [data-slot="initial"], .liwan-side-org img { inline-size: 100%; block-size: 100%; }
+  .liwan-rail-menu { display: grid; flex: none; place-items: center; align-self: center; inline-size: 44px; block-size: 44px; margin-block-end: calc(2 * var(--spacing)); border: 1px solid var(--ui-border); border-radius: var(--radius-control); background: var(--ui-bg); color: var(--liwan-ink); cursor: pointer; }
+  .liwan-rail-menu:hover { background: var(--ui-bg-muted); }
+  .liwan-rail-menu:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .liwan-sidebar[data-surface="sidebar"] .liwan-side-org { --core-size: calc(34px * var(--liwan-ui-scale)); align-self: center; flex: none; justify-content: center; }
+  .liwan-sidebar[data-surface="sidebar"] .liwan-side-org [data-slot="chevron"] { display: none; }
+  .liwan-sidebar[data-surface="sidebar"] .liwan-side-org :is([data-slot="initial"], img) { inline-size: 100%; block-size: 100%; }
   .liwan-sidebar[data-surface="sidebar"] .liwan-side-scroll { --side-fade-size: 22px; }
   .liwan-sidebar[data-surface="sidebar"] .liwan-side-brand { justify-content: center; padding: 2px 0 14px; }
   .liwan-sidebar[data-surface="sidebar"] :is(.liwan-side-core, .liwan-side-foot-bar) { display: flex; flex-direction: column; align-items: center; gap: 8px; }
   .liwan-sidebar[data-surface="sidebar"] .liwan-side-core { margin-block-end: 10px; padding-block-end: 10px; }
   .liwan-sidebar[data-surface="sidebar"] :is(.liwan-core-app, .liwan-side-org) { inline-size: var(--core-size); block-size: var(--core-size); min-height: 0; padding: 0; border-radius: var(--radius-tile); }
   .liwan-sidebar[data-surface="sidebar"] .liwan-core-app [data-slot="badge"] { inset-inline-end: -5px; }
+  .liwan-sidebar[data-surface="sidebar"] .liwan-core-app[data-active="true"] { background: var(--liwan-rail-active); color: var(--liwan-rail-active-ink); border-color: var(--ui-border-accented); }
+  .liwan-sidebar[data-surface="sidebar"] .liwan-core-app[data-active="true"]::before { content: ''; position: absolute; inset-block: 5px; inset-inline-start: 0; inline-size: 3px; border-radius: var(--radius-tile); background: currentColor; }
+  .liwan-sidebar[data-surface="sidebar"] .liwan-core-app[data-active="true"] [data-slot="badge"] { background: var(--liwan-ink); color: var(--liwan-on-ink); box-shadow: 0 0 0 2px var(--liwan-rail-active); }
   .liwan-sidebar[data-surface="sidebar"] .liwan-side-row { justify-content: center; padding-inline: 0; }
   .liwan-sidebar[data-surface="sidebar"] .liwan-side-group + .liwan-side-group { margin-block-start: 6px; padding-block-start: 6px; border-block-start: 1px solid var(--liwan-rail-border); }
   .liwan-sidebar[data-surface="sidebar"] .liwan-side-appblock { position: relative; width: fit-content; justify-content: center; margin-inline: auto; padding: 0; border: 0; background: transparent; }
@@ -465,7 +473,7 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
 .liwan-slideover-head { position: relative; display: flex; flex: none; align-items: center; gap: 10px; padding: 14px 16px; border-block-end: 1px solid var(--ui-border); }
 .liwan-slideover-title { margin: 0; font-size: 1rem; font-weight: 700; }
 /* «افتح الكل» stays available even with an empty list. */
-.liwan-slideover-all { display: inline-flex; min-block-size: var(--liwan-control-h); align-items: center; margin-inline-start: auto; padding-inline: calc(var(--liwan-gap-card) / 2); border-radius: var(--radius-inner); color: var(--liwan-rail-active-ink); font-size: var(--text-sm); font-weight: 600; text-decoration: none; }
+.liwan-slideover-all { display: inline-flex; min-block-size: var(--liwan-control-h); align-items: center; margin-inline-start: auto; padding-inline: calc(var(--liwan-gap-card) / 2); border-radius: var(--radius-inner); color: var(--liwan-rail-active-ink); font-size: var(--text-sm); font-weight: 600; text-decoration: underline; text-underline-offset: var(--spacing); }
 .liwan-slideover-all:hover { background: var(--ui-bg-muted); }
 .liwan-slideover-all:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .liwan-slideover-close { display: grid; inline-size: var(--liwan-control-h); block-size: var(--liwan-control-h); flex: none; place-items: center; padding: 0; border: 0; border-radius: var(--radius-control); background: var(--ui-bg-muted); color: var(--liwan-ink); cursor: pointer; }
@@ -556,7 +564,21 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
   }
 }
 
-/* The command palette's list fades at its bottom edge while more rows follow (GlobalSearch sets `data-more` on the viewport). */
+/* Native scrollbar when it has a gutter; a persistent position cue for overlay scrollbars. */
+.liwan-search-dialog [data-slot="content"] { position: relative; }
+.liwan-search-dialog [data-slot="content"]:has(> [data-slot="viewport"])::after {
+  content: '';
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-start: var(--thumb-start, 0);
+  block-size: var(--thumb-size, 0);
+  inline-size: var(--spacing);
+  border-radius: var(--radius-inner);
+  background: var(--ui-text-muted);
+  pointer-events: none;
+}
+.liwan-search-dialog [data-slot="viewport"] { scrollbar-color: var(--ui-text-muted) transparent; }
+/* Fade only the edge while more rows follow. */
 .liwan-search-dialog [data-slot="viewport"][data-more="true"] { mask-image: linear-gradient(to bottom, currentColor calc(100% - var(--liwan-gap-card) / 2), transparent); }
 
 /* The back arrow points toward the start side in either direction. */

@@ -346,7 +346,13 @@ describe('ShellToolButton', () => {
 })
 
 describe('ShellSidebar motion', () => {
-  const render = (props: Record<string, unknown>, slots: Record<string, () => unknown>) => renderShared(file('ShellSidebar'), { label: 'التنقل', homeTo: '/', brandName: 'ليوان', ...props }, { default: () => Vue.h('p', 'صفوف'), ...slots }, { stubs: { NuxtLink: passthrough('a'), ShellTip: slotOnly }, modules: { '../shared/layout/BrandWordmark.vue': { __esModule: true, default: passthrough('span') } } })
+  const render = (props: Record<string, unknown>, slots: Record<string, () => unknown>) => renderShared(file('ShellSidebar'), { label: 'التنقل', homeTo: '/', brandName: 'ليوان', ...props }, { default: () => Vue.h('p', 'صفوف'), ...slots }, {
+    stubs: { NuxtLink: passthrough('a'), ShellTip: slotOnly },
+    modules: {
+      '../shared/layout/BrandWordmark.vue': { __esModule: true, default: passthrough('span') },
+      '../../composables/useSidebarCollapsed': { SIDEBAR_DRAWER: Symbol('drawer') },
+    },
+  })
 
   it('keys the body on the mode so switching it swaps the body and never the sidebar', async () => {
     const global = await render({ mode: 'global' }, {})

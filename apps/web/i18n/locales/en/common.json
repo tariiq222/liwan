@@ -232,6 +232,7 @@
     "tabBar": "Quick navigation",
     "more": "More",
     "userMenu": {
+      "security": "Security & password",
       "label": "User menu",
       "accountServices": "My account & services",
       "appearance": "Appearance",

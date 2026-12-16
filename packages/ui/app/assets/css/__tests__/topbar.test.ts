@@ -137,6 +137,7 @@ describe('slide-over header controls', () => {
     const all = rule('.liwan-slideover-all')
     expect(all).toContain('margin-inline-start: auto;')
     expect(all).toContain('min-block-size: var(--liwan-control-h);')
+    expect(all).toContain('text-decoration: underline;')
     const close = rule('.liwan-slideover-close')
     expect(close).toContain('inline-size: var(--liwan-control-h);')
     expect(close).toContain('block-size: var(--liwan-control-h);')

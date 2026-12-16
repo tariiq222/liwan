@@ -88,6 +88,19 @@ test.describe('unified application navigation', () => {
   })
 })
 
+test('the tablet rail opens labelled inline navigation until the full sidebar appears', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await login(page); await open(page, '/hr')
+  const trigger = page.getByTestId('rail-navigation-trigger')
+  await expect(trigger).toHaveAccessibleName('القائمة')
+  await trigger.click()
+  const drawer = page.locator('#mobile-navigation')
+  await expect(drawer.getByTestId('mobile-context-link-employees')).toBeVisible()
+  await page.setViewportSize({ width: 1100, height: 768 })
+  await expect(drawer).toBeHidden()
+  await expect(trigger).toBeHidden()
+})
+
 test.describe('unified mobile navigation', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
   test('expanding a branch keeps the drawer open, selecting a child closes it', async ({ page }) => {
@@ -100,10 +113,10 @@ test.describe('unified mobile navigation', () => {
     await expect(drawer).toHaveAccessibleName('القائمة')
     await expect(drawer.locator('.liwan-mobile-menu-close')).toHaveCSS('height', '44px')
     const grid = drawer.locator('.liwan-drawer-app-grid')
-    await expect(grid.locator('a').first()).toHaveAttribute('aria-current', 'page')
+    await expect(grid.locator('a')).toHaveText(['المستندات', 'العمليات', 'المالية'])
+    await expect(grid.locator('a').last()).toHaveAttribute('aria-current', 'page')
     await expect(drawer.locator('.liwan-drawer-app-grid-heading')).toHaveText('المالية')
     const toggle = grid.getByRole('button')
-    await expect(grid.locator('a')).toHaveCount(4)
     const count = Number((await toggle.innerText()).match(/\d+/)?.[0])
     await toggle.click()
     await expect(toggle).toHaveAttribute('aria-expanded', 'true')
@@ -111,7 +124,7 @@ test.describe('unified mobile navigation', () => {
     await expect(grid.locator('h3')).toHaveText(['تطبيقات المنصة', 'تطبيقاتي'])
     await expect(grid.locator('[aria-current]')).toHaveText('المالية')
     await toggle.click()
-    await expect(grid.locator('a')).toHaveCount(4)
+    await expect(grid.locator('a')).toHaveCount(3)
     for (const link of await drawer.getByRole('link').all()) expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44)
     expect(await drawer.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
     const customers = drawer.getByTestId('mobile-context-link-sales-customers')

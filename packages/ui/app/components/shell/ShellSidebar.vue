@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { useMutationObserver, useResizeObserver } from '@vueuse/core'
+import { provide } from 'vue'
+import { SIDEBAR_DRAWER } from '../../composables/useSidebarCollapsed'
 import BrandWordmark from '../shared/layout/BrandWordmark.vue'
 
 // The one sidebar: the brand mark, then `org` (the organisation) and `core` (the icon row of the core applications),
 // both kept in either mode, then the default slot (global mode: the base and pinned applications; app mode: the open
 // application and its links), and `footer` (the three general destinations), fixed under the list. `surface="drawer"`
-// is the same content flat inside the phone drawer, without the brand mark and the core row (the tab bar carries them).
+// is the same content flat inside the drawer, without the brand mark and the core row.
 // The list scrolls without a scrollbar, so whichever edge has rows hidden past it dissolves and gets a slim strip of its own
 // beside the list, holding a small chevron that never lies over a row: the cue is measured here in script (the list, its content and the window resize, and every scroll), so it holds in the
 // icon strip and the drawer and under reduced motion alike.
@@ -27,6 +29,7 @@ const props = withDefaults(defineProps<{
   testIdPrefix?: string
 }>(), { surface: 'sidebar', mode: 'global', testIdPrefix: '' })
 defineSlots<{ org?: () => unknown; core?: () => unknown; default?: () => unknown; footer?: () => unknown }>()
+provide(SIDEBAR_DRAWER, props.surface === 'drawer')
 
 const body = useTemplateRef<HTMLElement>('body')
 const hiddenBefore = ref(false)

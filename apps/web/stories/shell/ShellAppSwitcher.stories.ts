@@ -7,7 +7,7 @@ import { switchGroups } from '../fixtures/shell'
 const meta = {
   title: 'Shell/ShellAppSwitcher',
   component: ShellAppSwitcher,
-  parameters: storyContext('apps/web/app/components/shell/AppSidebar.vue:102'),
+  parameters: storyContext('apps/web/app/components/shell/AppSidebar.vue:109'),
   args: { app: { id: 'crm', label: 'إدارة العملاء', icon: 'i-lucide-target' }, groups: switchGroups, menuLabel: 'تبديل التطبيق' },
   render: args => ({ components: { ShellAppSwitcher }, setup: () => ({ args }), template: '<div class="liwan-shell" style="width: 264px; padding: 18px 14px"><ShellAppSwitcher v-bind="args" /></div>' }),
 } satisfies Meta<typeof ShellAppSwitcher>
