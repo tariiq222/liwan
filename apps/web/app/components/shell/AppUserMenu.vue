@@ -9,14 +9,14 @@ import { useSwitchCompany } from '@/composables/useSwitchCompany'
 import { companySwitching } from '@/utils/companySwitch'
 import { personalAction, personalEntries } from '@/composables/nav/personalModel'
 
-// The user at the far end of the top bar: avatar (with the live-connection dot), name, first role and a chevron. The menu
-// holds the employee card, the person's own services (only when the account is linked to an employee record; each
-// entry is declared by its application through `personal` and filtered by the same permission and feature checks as
-// the /account hub), a quick leave request, the account page, the appearance, font size and language switches and sign out.
-// «المزيد» opens the existing /account hub. Not offered because the product has no support for them: a presence status,
-// per-user notification preferences and an automatic (follow the system) appearance. A person who belongs to more than
-// one company of the tenant also gets the list of them under the card: the working one is marked, another one switches
-// the whole session to it.
+// The user at the far end of the top bar: avatar (with the live-connection dot), name, the same caption the menu's card
+// shows (the job title once it has loaded, else the first role) and a chevron. The menu is short on purpose: the employee
+// card, one row to the /account hub that lists the person's services («حسابي وخدماتي»), a quick leave request (only when
+// the account is linked to an employee record and its application offers one), the account settings and password page,
+// the appearance, font size and language switches and sign out. Not offered because the product has no support for them:
+// a presence status, per-user notification preferences and an automatic (follow the system) appearance. A person who
+// belongs to more than one company of the tenant also gets the list of them under the card: the working one is marked,
+// another one switches the whole session to it.
 const { t, locale } = useI18n()
 const { me } = useMe()
 const { $api } = useApi()
@@ -31,7 +31,7 @@ const { languages, choose } = useLocaleChoice()
 const open = ref(false)
 const name = computed(() => me.value?.name ?? '')
 const initial = computed(() => Array.from(name.value.trim())[0]?.toLocaleUpperCase() ?? '?')
-// The person's first role names them under their name; a person without one shows the name alone.
+// The first role is the caption until the employee card's job title loads (and for an account with no employee record).
 const roleName = computed(() => {
   const role = me.value?.roles?.[0]
   return role ? role.name[locale.value === 'ar' ? 'ar' : 'en'] ?? role.name.ar : undefined
@@ -49,12 +49,9 @@ const profile = useQuery({
   staleTime: 5 * 60_000,
 })
 const employeeCaption = computed(() => profile.data.value?.value ? profile.data.value.caption : undefined)
+// One caption for the account button and the menu's card, so the two never name the person differently.
+const caption = computed(() => employeeCaption.value || roleName.value)
 const linked = computed(() => !!profile.data.value?.value)
-// Every service the user can reach, in section order. Taking one per section dropped three of the four entries
-// that share the `profile` section (onboarding, warnings, insurance), so those pages vanished from the menu while
-// the account page still listed them. Only the leave action below stays a single row: it is an action, not a link.
-const SERVICE_SECTIONS = ['profile', 'leave', 'requests', 'pay', 'assets', 'documents', 'schedule'] as const
-const services = computed(() => SERVICE_SECTIONS.flatMap(section => entries.value.filter(entry => entry.section === section)))
 const leaveAction = computed(() => {
   const leave = entries.value.find(entry => entry.section === 'leave')
   return leave ? personalAction(leave, me.value) : null
@@ -94,17 +91,14 @@ const items = computed<DropdownMenuItem[][]>(() => [
       ? { type: 'checkbox' as const, label: company.name, icon: 'i-lucide-building-2', checked: true, onSelect: keepOpen }
       : { label: company.name, icon: 'i-lucide-building-2', disabled: companySwitching.value, onSelect: () => { void switchTo(company.id) } }),
   ]] : []),
-  ...(linked.value && services.value.length ? [[
-    { type: 'label' as const, label: t('nav.userMenu.services') },
-    ...services.value.map(entry => ({ label: t(entry.labelKey), icon: entry.icon, to: entry.to })),
-  ]] : []),
-  ...(linked.value && leaveAction.value ? [[{ label: t(leaveAction.value.labelKey), icon: leaveAction.value.icon, to: leaveAction.value.to }]] : []),
   [
-    { label: t('account.identity'), icon: 'i-lucide-layout-grid', to: '/account' },
+    { label: t('nav.userMenu.accountServices'), icon: 'i-lucide-layout-grid', to: '/account' },
+    ...(linked.value && leaveAction.value ? [{ label: t(leaveAction.value.labelKey), icon: leaveAction.value.icon, to: leaveAction.value.to }] : []),
     { label: t('nav.userMenu.accountPassword'), icon: 'i-lucide-user-round', to: '/account/settings' },
   ],
   [{ slot: 'appearance', onSelect: keepOpen }, { slot: 'fontSize', onSelect: keepOpen }, { slot: 'language', onSelect: keepOpen }],
-  [{ label: t('nav.logout'), icon: 'i-lucide-log-out', color: 'error', onSelect: () => { void leave() } }],
+  // The exit arrow points toward the end side in LTR; the glyph is vertically symmetric, so a half turn mirrors it for RTL.
+  [{ label: t('nav.logout'), icon: 'i-lucide-log-out', color: 'error', ui: { itemLeadingIcon: 'rtl:rotate-180' }, onSelect: () => { void leave() } }],
 ])
 </script>
 
@@ -125,7 +119,7 @@ const items = computed<DropdownMenuItem[][]>(() => [
       </span>
       <span data-slot="copy">
         <span data-slot="name">{{ name }}</span>
-        <span v-if="roleName" data-slot="caption">{{ roleName }}</span>
+        <span v-if="caption" data-slot="caption">{{ caption }}</span>
       </span>
       <UIcon name="i-lucide-chevron-down" data-slot="chevron" aria-hidden="true" />
     </button>
@@ -134,7 +128,7 @@ const items = computed<DropdownMenuItem[][]>(() => [
         <span class="grid size-10 shrink-0 place-items-center rounded-full bg-(--liwan-ink) text-(--liwan-on-ink) font-semibold" aria-hidden="true">{{ initial }}</span>
         <span class="grid min-w-0">
           <span class="truncate text-sm font-semibold text-highlighted">{{ name }}</span>
-          <span v-if="employeeCaption || roleName" class="truncate text-xs text-muted">{{ employeeCaption || roleName }}</span>
+          <span v-if="caption" class="truncate text-xs text-muted">{{ caption }}</span>
         </span>
       </div>
     </template>

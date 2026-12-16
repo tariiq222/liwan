@@ -34,10 +34,8 @@ export const readOnlyShellMe = { ...shellMe, capabilities: shellMe.capabilities.
 /** The icon row under the organisation, as the shell hands it to the presentational sidebar: labels already translated. */
 export const coreAppRows: ShellQuickItem[] = [
   { id: 'home', label: 'يومي', icon: 'i-lucide-house', to: '/', active: true },
-  { id: 'ai', label: 'Liwan AI', icon: 'i-lucide-sparkles', to: '/ai', active: false },
-  { id: 'tasks', label: 'مهامي', icon: 'i-lucide-check-square', to: '/my-tasks', active: false, count: 5 },
-  { id: 'meetings', label: 'الاجتماعات', icon: 'i-lucide-calendar-days', to: '/meetings', active: false, count: 2 },
-  { id: 'chat', label: 'المحادثات', icon: 'i-lucide-message-circle', to: '/chat', active: false },
+  { id: 'tasks', label: 'أعمالي', icon: 'i-lucide-check-square', to: '/work', active: false, count: 5 },
+  { id: 'chat', label: 'المحادثات', icon: 'i-lucide-message-circle', to: '/chat', active: false, count: 2 },
 ]
 /** Sidebar rows as the shell hands them to the presentational sidebar: labels already translated. */
 export const pinnedRows: ShellNavigationLink[] = [
@@ -45,16 +43,15 @@ export const pinnedRows: ShellNavigationLink[] = [
   { id: 'inbox', label: 'رسائل العملاء', icon: 'i-lucide-messages-square', to: '/inbox', active: false, app: 'inbox', count: 4, testId: 'navigation-app-inbox' },
   { id: 'projects', label: 'المشاريع', icon: 'i-lucide-folder-kanban', to: '/projects', active: false, app: 'projects', testId: 'navigation-app-projects' },
 ]
-/** The sidebar footer: documents, operations, all applications and the settings. */
-export const footerRows: ShellNavigationLink[] = [
-  { id: 'documents', label: 'المستندات', icon: 'i-lucide-files', to: '/documents', active: false, testId: 'navigation-app-documents' },
-  { id: 'operations', label: 'العمليات', icon: 'i-lucide-workflow', to: '/operations', active: false, testId: 'navigation-app-operations' },
-  { id: 'apps', label: 'كل التطبيقات', icon: 'i-lucide-layout-grid', to: '/apps', active: false, testId: 'navigation-app-apps' },
-  { id: 'settings', label: 'الإعدادات', icon: 'i-lucide-settings', to: '/settings', active: false, testId: 'navigation-app-settings' },
+/** The base applications, listed above «تطبيقاتي» in the general mode. */
+export const baseRows: ShellNavigationLink[] = [
+  { id: 'documents', label: 'المستندات', icon: 'i-lucide-files', to: '/documents', active: false, app: 'documents', testId: 'navigation-app-documents' },
+  { id: 'operations', label: 'العمليات', icon: 'i-lucide-workflow', to: '/operations', active: false, app: 'operations', testId: 'navigation-app-operations' },
 ]
-/** The sidebar footer as one icon row: the four destinations, then the support button (no page yet). */
+/** The sidebar footer: the three general destinations; the support button has no page yet. */
 export const footerTools: ShellFooterTool[] = [
-  ...footerRows.map(({ id, label, icon, to, active }) => ({ id, label, icon, to, active })),
+  { id: 'apps', label: 'كل التطبيقات', icon: 'i-lucide-layout-grid', to: '/apps', active: false },
+  { id: 'settings', label: 'الإعدادات', icon: 'i-lucide-settings', to: '/settings', active: false },
   { id: 'support', label: 'الدعم الفني (قريبًا)', icon: 'i-lucide-life-buoy', disabled: true },
 ]
 /** The links of one application (the projects settings of a long list): a create action, then a branch with children. */

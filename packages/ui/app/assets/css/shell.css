@@ -62,7 +62,7 @@
   color: var(--ui-text);
   transition: width var(--shell-duration) var(--shell-ease);
 }
-.liwan-sidebar[data-surface="drawer"] { position: static; width: auto; height: 100%; padding: 0; overflow: visible; background: transparent; border: 0; }
+.liwan-sidebar[data-surface="drawer"] { position: static; width: auto; min-height: 0; flex: 1; padding: 0; overflow: visible; background: transparent; border: 0; }
 @media (max-width: 767px) {
   .liwan-sidebar[data-surface="sidebar"] { display: none; }
 }
@@ -83,50 +83,45 @@
 .liwan-side-swap-enter-from { opacity: 0; translate: calc(var(--liwan-motion-inline-distance) * var(--liwan-inline-sign)) 0; }
 .liwan-side-swap[data-mode="global"].liwan-side-swap-enter-from { translate: calc(var(--liwan-motion-inline-distance) * var(--liwan-inline-sign) * -1) 0; }
 .liwan-side-body::-webkit-scrollbar { display: none; }
-/* The application list dissolves at an edge only when rows are hidden past it. A scroll-driven animation on the scroller itself
-   grows --side-fade-start over the first 28px scrolled and shrinks --side-fade-end over the last 28px, so a list that fits
-   (no scroll range, the animations do not run) keeps both at 0 and shows no fade. Browsers without scroll timelines show the plain clip. */
+/* The list dissolves at an edge only when rows are hidden past it: ShellSidebar measures the list (scroll, resize, content
+   change) and sets data-hidden-before / data-hidden-after, which grow --side-fade-start / --side-fade-end from 0 to the fade
+   length, so a list that fits keeps a plain edge. The same attributes show the chevron cue (.liwan-side-more) over the faded edge.
+   The length is longer in the icon strip, where a tile is a small square the fade must visibly cut. */
 @property --side-fade-start { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --side-fade-end { syntax: "<length>"; inherits: false; initial-value: 0px; }
-@keyframes liwan-side-fade-start { to { --side-fade-start: 28px; } }
-@keyframes liwan-side-fade-end { from { --side-fade-end: 28px; } to { --side-fade-end: 0px; } }
-@supports (animation-timeline: scroll()) {
-  .liwan-side-body {
-    mask-image: linear-gradient(to bottom, transparent 0, #000 var(--side-fade-start), #000 calc(100% - var(--side-fade-end)), transparent 100%);
-    animation: liwan-side-fade-start linear both, liwan-side-fade-end linear both;
-    animation-timeline: scroll(self block), scroll(self block);
-    animation-range: 0 28px, calc(100% - 28px) 100%;
-  }
+.liwan-side-scroll { --side-fade-size: 32px; position: relative; display: flex; min-height: 0; flex: 1; flex-direction: column; }
+.liwan-side-body {
+  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--side-fade-start), #000 calc(100% - var(--side-fade-end)), transparent 100%);
+  transition: --side-fade-start var(--liwan-motion-feedback) var(--liwan-motion-ease), --side-fade-end var(--liwan-motion-feedback) var(--liwan-motion-ease);
 }
+.liwan-side-body[data-hidden-before="true"] { --side-fade-start: var(--side-fade-size); }
+.liwan-side-body[data-hidden-after="true"] { --side-fade-end: var(--side-fade-size); }
+.liwan-side-more { position: absolute; inset-inline: 0; z-index: 1; display: grid; height: 20px; place-items: center; color: var(--ui-text-muted); pointer-events: none; }
+.liwan-side-more[data-edge="before"] { inset-block-start: 0; }
+.liwan-side-more[data-edge="after"] { inset-block-end: 0; }
+.liwan-side-more .iconify { width: 16px; height: 16px; }
 .liwan-side-footer { display: grid; flex: none; gap: 2px; margin-block-start: auto; padding-block-start: 12px; border-block-start: 1px solid var(--liwan-rail-border); }
 .liwan-side-org { display: flex; align-items: center; gap: 10px; margin-block-end: 16px; padding: 8px 10px; border: 1px solid var(--liwan-rail-border); border-radius: var(--radius-control); background: var(--ui-bg); font-size: var(--text-sm); font-weight: 600; }
 .liwan-side-org [data-slot="initial"] { display: grid; width: 28px; height: 28px; flex: none; place-items: center; overflow: hidden; border-radius: var(--radius-tile); background: var(--ui-bg-muted); color: var(--liwan-ink); font-size: var(--text-sm); font-weight: 700; }
 .liwan-side-org img { width: 28px; height: 28px; flex: none; border-radius: var(--radius-tile); object-fit: contain; }
 .liwan-side-org [data-slot="name"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The core-applications icon row: six tiles in the 235px content width of the sidebar (6 x 34px, the rest spread as gaps),
-   upright at the top of the 84px strip, 44px in the phone drawer. A tile is a surface with a hairline and an
-   ink icon; the open one is the only solid ink tile, with the inverse icon. */
-.liwan-side-core { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 4px; margin-block-end: 6px; padding-block-end: 12px; border-block-end: 1px solid var(--liwan-rail-border); }
-.liwan-core-app { --core-size: calc(34px * var(--liwan-ui-scale)); position: relative; display: grid; flex: none; place-items: center; width: var(--core-size); height: var(--core-size); border: 1px solid var(--ui-border); border-radius: var(--radius-tile); background: var(--ui-bg); color: var(--liwan-ink); text-decoration: none; transition: background-color var(--liwan-motion-feedback) var(--liwan-motion-color-ease), color var(--liwan-motion-feedback) var(--liwan-motion-color-ease), border-color var(--liwan-motion-feedback) var(--liwan-motion-color-ease); }
+/* The core-applications row and the bottom group: equal columns of tiles, each the icon with its name as a caption under it (44px
+   touch height at the least). A tile is a surface with a hairline and an ink icon; the open one is the only solid ink tile, with the inverse
+   text. Between 768px and 1099px both are upright squares of icons only (the captions drop out, ShellTip names them). */
+.liwan-side-core, .liwan-side-foot-bar { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
+.liwan-side-core { flex: none; margin-block-end: 6px; padding-block-end: 12px; border-block-end: 1px solid var(--liwan-rail-border); }
+.liwan-core-app { --core-size: calc(34px * var(--liwan-ui-scale)); position: relative; display: flex; min-width: 0; min-height: calc(52px * var(--liwan-ui-scale)); flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 6px 4px; border: 1px solid var(--ui-border); border-radius: var(--radius-control); background: var(--ui-bg); color: var(--liwan-ink); text-align: center; text-decoration: none; transition: background-color var(--liwan-motion-feedback) var(--liwan-motion-color-ease), color var(--liwan-motion-feedback) var(--liwan-motion-color-ease), border-color var(--liwan-motion-feedback) var(--liwan-motion-color-ease); }
 .dark .liwan-core-app { background: var(--ui-bg-muted); }
-.liwan-core-app .iconify { width: calc(17px * var(--liwan-ui-scale)); height: calc(17px * var(--liwan-ui-scale)); }
+.liwan-core-app .iconify { flex: none; width: calc(17px * var(--liwan-ui-scale)); height: calc(17px * var(--liwan-ui-scale)); }
+.liwan-core-app [data-slot="caption"] { max-width: 100%; font-size: var(--text-xs); font-weight: 500; line-height: 1.3; text-wrap: balance; }
 .liwan-core-app:hover { background: var(--ui-bg-muted); }
 .dark .liwan-core-app:hover { background: var(--ui-bg-elevated); }
 .liwan-core-app[data-active="true"] { border-color: var(--liwan-ink); background: var(--liwan-ink); color: var(--liwan-on-ink); }
 .liwan-core-app:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .liwan-core-app [data-slot="badge"] { position: absolute; inset-block-start: -6px; inset-inline-end: -6px; min-width: 18px; height: 18px; padding-inline: 4px; border-radius: 999px; background: var(--liwan-ink); box-shadow: 0 0 0 2px var(--ui-bg); color: var(--liwan-on-ink); font-size: var(--text-xs); font-weight: 700; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
-/* The bottom group: six tools (five icons and the chevron) in the one row, the full list above it while open. The tiles are the
-   core tiles; a tool without a page is a button. */
-.liwan-side-foot { display: grid; gap: 8px; }
-.liwan-side-foot-list { display: grid; gap: 2px; }
-.liwan-side-foot-bar { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
-button.liwan-core-app { padding: 0; cursor: pointer; }
+button.liwan-core-app { font-family: inherit; cursor: pointer; }
 button.liwan-core-app:disabled { cursor: default; opacity: .6; }
 .liwan-core-app[aria-disabled="true"] { opacity: .6; cursor: default; }
-.liwan-foot-toggle .iconify { transition: rotate var(--shell-duration) var(--shell-ease); }
-.liwan-foot-toggle[aria-expanded="true"] .iconify { rotate: 180deg; }
-.liwan-sidebar[data-surface="drawer"] .liwan-side-core { margin-block-end: 10px; }
-.liwan-sidebar[data-surface="drawer"] .liwan-core-app { --core-size: 44px; }
 .liwan-side-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .liwan-side-heading { display: flex; align-items: center; justify-content: space-between; padding: 18px 10px 6px; color: var(--ui-text-muted); font-size: var(--text-xs); font-weight: 600; letter-spacing: .02em; }
 .liwan-side-heading h3 { margin: 0; font: inherit; }
@@ -157,7 +152,7 @@ button.liwan-side-row { border: 0; background: transparent; cursor: pointer; }
 .liwan-side-row[data-active="true"] { background: var(--ui-bg); color: var(--ui-text-highlighted); font-weight: 600; box-shadow: 0 1px 3px rgb(20 16 42 / 8%), 0 0 0 1px var(--liwan-rail-border); }
 .dark .liwan-side-row[data-active="true"] { background: var(--liwan-nav-active); box-shadow: 0 0 0 1px #40404b; }
 .liwan-side-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-.liwan-side-row [data-slot="icon"] { display: grid; width: 26px; flex: none; place-items: center; color: var(--liwan-rail-ink); transition: color var(--liwan-motion-feedback) var(--liwan-motion-color-ease); }
+.liwan-side-row [data-slot="icon"] { position: relative; display: grid; width: 26px; flex: none; place-items: center; color: var(--liwan-rail-ink); transition: color var(--liwan-motion-feedback) var(--liwan-motion-color-ease); }
 .liwan-side-row[data-active="true"] [data-slot="icon"] { color: var(--app-accent, var(--liwan-rail-active-ink)); }
 /* A paid application's open row also carries a thin bar of its colour on the start edge. */
 .liwan-side-row[data-active="true"]::before { content: ""; position: absolute; inset-block: 9px; inset-inline-start: 0; width: 3px; border-radius: 3px; background: var(--app-accent, transparent); }
@@ -185,6 +180,8 @@ button.liwan-side-row { border: 0; background: transparent; cursor: pointer; }
 /* A leaf-only branch without counts has no end column to align: keep that space for its labels. */
 .liwan-side-branch:not(:has([data-slot="chevron"], [data-slot="count"])) { --liwan-side-end-reserve: 0px; }
 .liwan-side-branch .liwan-side-row { height: calc(36px * var(--liwan-ui-scale)); }
+.liwan-side-marker { position: absolute; inset-block-end: -5px; inset-inline-end: -7px; display: grid; box-sizing: content-box; width: 12px; height: 12px; padding: 1px; place-items: center; border-radius: var(--radius-inner); background: var(--ui-bg); box-shadow: 0 0 0 1px var(--ui-border-accented); color: var(--liwan-ink); }
+.liwan-side-marker .iconify { width: 12px; height: 12px; }
 .liwan-side-branch-menu { display: grid; gap: 2px; }
 .liwan-side-branch-title { margin: 0; padding: 6px 10px 4px; color: var(--ui-text-muted); font-size: var(--text-xs); font-weight: 600; }
 .liwan-side-branch-menu .liwan-side-row { height: calc(36px * var(--liwan-ui-scale)); }
@@ -204,19 +201,23 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
 .liwan-side-tile[data-size="lg"] { width: calc(44px * var(--liwan-ui-scale)); height: calc(44px * var(--liwan-ui-scale)); box-shadow: 0 6px 14px -4px color-mix(in srgb, var(--app-tile, var(--liwan-ink)) 40%, transparent); }
 .liwan-side-tile[data-size="lg"] .iconify { width: calc(21px * var(--liwan-ui-scale)); height: calc(21px * var(--liwan-ui-scale)); }
 
-/* Between 768px and 1099px the sidebar is an 84px icon-only strip: brand mark, the core icons upright, icons, avatar. */
+/* Between 768px and 1099px the sidebar is an 84px icon-only strip: brand mark, the core icons upright, icons, the footer icons upright.
+   Everything that has more behind it says so on its icon: a branch row has the flyout arrow, the application block the switcher arrow. */
 @media (min-width: 768px) and (max-width: 1099px) {
   .liwan-sidebar[data-surface="sidebar"] { padding: 16px 10px; }
-  .liwan-sidebar[data-surface="sidebar"] :is(.liwan-side-brand-copy, .liwan-side-org, .liwan-side-heading, .liwan-side-row [data-slot="label"], .liwan-side-row [data-slot="count"], .liwan-side-row [data-slot="chevron"], .liwan-side-appblock [data-slot="name"], .liwan-side-appblock [data-slot="chevron"], .liwan-side-branch) { display: none; }
-  .liwan-sidebar[data-surface="sidebar"] .liwan-side-brand { justify-content: center; padding: 2px 0 16px; }
-  .liwan-sidebar[data-surface="sidebar"] .liwan-side-core { flex-direction: column; justify-content: flex-start; gap: 10px; margin-block-end: 12px; padding-block-end: 12px; border-block-end: 1px solid var(--liwan-rail-border); }
+  .liwan-sidebar[data-surface="sidebar"] :is(.liwan-side-brand-copy, .liwan-side-org, .liwan-side-heading, .liwan-side-row [data-slot="label"], .liwan-side-row [data-slot="count"], .liwan-side-row [data-slot="chevron"], .liwan-side-appblock [data-slot="name"], .liwan-side-branch, .liwan-core-app [data-slot="caption"]) { display: none; }
+  .liwan-sidebar[data-surface="sidebar"] .liwan-side-scroll { --side-fade-size: 44px; }
+  .liwan-sidebar[data-surface="sidebar"] .liwan-side-brand { justify-content: center; padding: 2px 0 14px; }
+  .liwan-sidebar[data-surface="sidebar"] :is(.liwan-side-core, .liwan-side-foot-bar) { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .liwan-sidebar[data-surface="sidebar"] .liwan-side-core { margin-block-end: 10px; padding-block-end: 10px; }
+  .liwan-sidebar[data-surface="sidebar"] .liwan-core-app { width: var(--core-size); height: var(--core-size); min-height: 0; padding: 0; border-radius: var(--radius-tile); }
   .liwan-sidebar[data-surface="sidebar"] .liwan-side-row { justify-content: center; padding-inline: 0; }
   .liwan-sidebar[data-surface="sidebar"] .liwan-side-row[data-primary="true"] { border: 0; }
-  .liwan-sidebar[data-surface="sidebar"] .liwan-side-foot-list, .liwan-sidebar[data-surface="sidebar"] .liwan-foot-toggle { display: none; }
-  .liwan-sidebar[data-surface="sidebar"] .liwan-side-foot-bar { flex-direction: column; justify-content: flex-start; gap: 10px; }
-  .liwan-sidebar[data-surface="sidebar"] .liwan-side-appblock { justify-content: center; padding-inline: 0; border: 0; background: transparent; }
+  .liwan-sidebar[data-surface="sidebar"] .liwan-side-group + .liwan-side-group { margin-block-start: 6px; padding-block-start: 6px; border-block-start: 1px solid var(--liwan-rail-border); }
+  .liwan-sidebar[data-surface="sidebar"] .liwan-side-appblock { position: relative; width: fit-content; justify-content: center; margin-inline: auto; padding: 0; border: 0; background: transparent; }
+  .liwan-sidebar[data-surface="sidebar"] .liwan-side-appblock [data-slot="chevron"] { position: absolute; inset-block-end: -5px; inset-inline-end: -7px; place-items: center; padding: 1px; border-radius: var(--radius-inner); background: var(--ui-bg); box-shadow: 0 0 0 1px var(--ui-border-accented); color: var(--liwan-ink); opacity: 1; }
+  .liwan-sidebar[data-surface="sidebar"] .liwan-side-appblock [data-slot="chevron"] .iconify { width: 12px; height: 12px; }
 }
-
 /* One corner for the four top-bar controls: the radius token plus the plain round shape, stated on the rendered elements (the search
    trigger is a UButton that also carries the squircle `rounded-control` class, so the shape must be set on it directly). */
 .liwan-tools, .liwan-ai-button, .liwan-user, .liwan-shell-header .liwan-search-trigger { border-radius: var(--liwan-bar-radius); corner-shape: round; }
@@ -232,6 +233,7 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
   gap: 10px;
   /* The bar sits in the same column as the page: same maximum width and side padding, centred like the page. */
   padding-inline: max(var(--shell-pad-x), calc((100% - var(--shell-content-max)) / 2 + var(--shell-pad-x)));
+  --liwan-bar-icon: calc(17px * var(--liwan-ui-scale));
   background: color-mix(in srgb, var(--liwan-canvas) 88%, transparent);
   backdrop-filter: saturate(1.4) blur(10px);
   border-block-end: 1px solid transparent;
@@ -249,17 +251,20 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
 .liwan-shell-header .liwan-search-trigger kbd { border-radius: var(--radius-inner); }
 @media (hover: none) { .liwan-shell-header .liwan-search-trigger kbd { display: none; } }
 .liwan-shell-mark { display: inline-flex; align-items: center; gap: 8px; color: var(--ui-text-highlighted); font-size: 1rem; font-weight: 700; text-decoration: none; }
+/* Phones: every header control (search, call chip, notifications, account) is one 44px framed tile with one icon size, 8px apart. */
 @media (max-width: 767px) {
+  .liwan-shell { --liwan-bar-tile: 44px; }
   .liwan-mobile-menu-trigger { display: inline-flex; flex: none; }
-  .liwan-shell-header { gap: 6px; }
+  .liwan-shell-header { --liwan-bar-icon: 20px; gap: 8px; }
   .liwan-shell-header-start { display: flex; }
   .liwan-shell-mark [data-slot="label"] { display: none; }
   /* The search field becomes an icon button; the command palette stays reachable on a phone. */
   .liwan-shell-header-search { min-width: 0; flex: none; }
-  .liwan-shell-header .liwan-search-trigger { width: 38px; height: 38px; padding: 0; justify-content: center; background: transparent; box-shadow: none; }
+  .liwan-shell-header .liwan-search-trigger { width: var(--liwan-bar-tile); padding: 0; justify-content: center; background: var(--ui-bg); }
   .liwan-shell-header .liwan-search-trigger :is(kbd, .liwan-search-trigger-label) { display: none; }
-  .liwan-shell-header-end { gap: 6px; }
+  .liwan-shell-header-end { gap: 8px; }
 }
+.liwan-shell-header .liwan-search-trigger .iconify { width: var(--liwan-bar-icon); height: var(--liwan-bar-icon); }
 
 /* The account menu (vendor console): a dropdown from the bar's account button. */
 .approved-account-menu { z-index: 80; }
@@ -291,7 +296,7 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
   cursor: pointer;
   transition: background-color var(--liwan-motion-feedback) var(--liwan-motion-color-ease), transform var(--liwan-motion-feedback) var(--liwan-motion-color-ease), color var(--liwan-motion-feedback) var(--liwan-motion-color-ease), border-color var(--liwan-motion-feedback) var(--liwan-motion-color-ease);
 }
-.liwan-tool .iconify { width: calc(17px * var(--liwan-ui-scale)); height: calc(17px * var(--liwan-ui-scale)); }
+.liwan-tool .iconify { width: var(--liwan-bar-icon); height: var(--liwan-bar-icon); }
 .liwan-tool:hover { background: var(--ui-bg-muted); }
 .liwan-tool[data-open="true"] { background: var(--liwan-ink); color: var(--liwan-on-ink); }
 .liwan-tool:active { transform: scale(.97); }
@@ -317,10 +322,19 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
   pointer-events: none;
 }
 .liwan-tool-badge[data-dot="true"] { min-width: 12px; width: 12px; height: 12px; padding: 0; inset-block-start: -3px; inset-inline-end: -3px; }
+/* The call chip's trigger is the notifications capsule's twin: the same height, hairline, surface and radius. Only an idle chip is
+   framed itself; a live call tints the chip's wrapper instead, which keeps the same height. */
+.liwan-call-chip { height: var(--liwan-bar-tile); }
+.liwan-call-trigger { height: 100%; border-radius: var(--liwan-bar-radius); corner-shape: round; }
+.liwan-call-trigger .iconify { width: var(--liwan-bar-icon); height: var(--liwan-bar-icon); }
+.liwan-call-chip[data-phase="idle"] .liwan-call-trigger { width: var(--liwan-bar-tile); justify-content: center; padding: 0; border: 1px solid var(--ui-border); background: var(--ui-bg); box-shadow: none; color: var(--liwan-ink); }
+.liwan-call-chip[data-phase="idle"] .liwan-call-trigger:hover:not(:disabled) { background: var(--ui-bg-muted); }
 @media (max-width: 767px) {
-  .liwan-tools { padding: 0; border: 0; background: none; }
-  .liwan-tool { width: 38px; height: 38px; }
-  .liwan-tool[data-mobile="hide"] { display: none; }
+  /* The capsule has one tool on a phone: it dissolves, and the tool is the framed tile itself. */
+  .liwan-tools { display: contents; }
+  .liwan-tool { width: var(--liwan-bar-tile); height: var(--liwan-bar-tile); border: 1px solid var(--ui-border); border-radius: var(--liwan-bar-radius); corner-shape: round; background: var(--ui-bg); }
+  .liwan-tool:hover { background: var(--ui-bg-muted); }
+  .liwan-tool[data-open="true"] { border-color: var(--liwan-ink); background: var(--liwan-ink); }
 }
 
 /* The user at the far end of the bar: avatar (with the live-connection dot), name and role, chevron; it opens the user menu.
@@ -331,23 +345,24 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
 .liwan-user:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .liwan-user:disabled { opacity: .5; cursor: default; }
 .liwan-user [data-slot="avatar"] { position: relative; display: grid; width: calc(30px * var(--liwan-ui-scale)); height: calc(30px * var(--liwan-ui-scale)); flex: none; place-items: center; border-radius: 999px; background: var(--liwan-ink); color: var(--liwan-on-ink); font-size: var(--text-sm); font-weight: 600; }
-.liwan-user [data-slot="status"] { position: absolute; inset-inline-end: -1px; inset-block-start: -1px; width: 10px; height: 10px; border-radius: 999px; box-shadow: 0 0 0 2px var(--ui-bg); }
+.liwan-user [data-slot="status"] { position: absolute; inset-inline-end: 0; inset-block-end: 0; width: 9px; height: 9px; border-radius: 999px; box-shadow: 0 0 0 2px var(--ui-bg); }
 .liwan-user [data-slot="status"][data-connected="true"] { background: var(--status-success, #16a34a); }
 .liwan-user [data-slot="status"][data-connected="false"] { background: var(--ui-text-dimmed); }
 .liwan-user [data-slot="copy"] { display: grid; min-width: 0; max-width: 10rem; line-height: 1.25; }
 .liwan-user [data-slot="name"] { overflow: hidden; font-size: var(--text-sm); font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
-.liwan-user [data-slot="caption"] { overflow: hidden; color: var(--ui-text-muted); font-size: var(--text-xs); text-overflow: ellipsis; white-space: nowrap; }
+.liwan-user [data-slot="caption"] { overflow: hidden; color: var(--ui-text-muted); font-size: max(var(--text-xs), 12px); text-overflow: ellipsis; white-space: nowrap; }
 .liwan-user [data-slot="chevron"] { width: 16px; height: 16px; flex: none; color: var(--ui-text-muted); }
 @media (max-width: 1099px) {
   .liwan-user { padding-inline: 4px; }
   .liwan-user :is([data-slot="copy"], [data-slot="chevron"]) { display: none; }
 }
 @media (max-width: 767px) {
-  .liwan-user { height: 38px; }
-  .liwan-user [data-slot="avatar"] { width: 30px; height: 30px; }
+  .liwan-user { width: var(--liwan-bar-tile); padding: 0; justify-content: center; }
+  .liwan-user [data-slot="avatar"] { width: 28px; height: 28px; }
 }
 
-/* The AI button: black identity, sparkles; the label stays visible down to 1380px (DESIGN.md §3). */
+/* The AI button: ink identity, sparkles; the label stays visible down to 1100px and the button is not shown on a phone, where the
+   tab bar carries Liwan AI. */
 .liwan-ai-button {
   display: inline-flex;
   height: var(--liwan-bar-tile);
@@ -370,12 +385,12 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
 .liwan-ai-button:active { transform: scale(.97); }
 .liwan-ai-button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .liwan-ai-button:disabled { opacity: .5; cursor: default; }
-@media (max-width: 1379px) {
+@media (max-width: 1099px) {
   .liwan-ai-button { padding-inline: 10px; }
   .liwan-ai-button [data-slot="label"] { display: none; }
 }
 @media (max-width: 767px) {
-  .liwan-ai-button { height: 38px; }
+  .liwan-ai-button { display: none; }
 }
 
 /* Slide-over panel: opens under the bar on the inline-end side, 380px wide, 18px radius. */
@@ -469,9 +484,7 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
 /* Touch: every shell control keeps a 44px target. */
 @media (pointer: coarse) {
   .liwan-shell :is(.liwan-tool, .liwan-user, .liwan-slideover-close, .liwan-search-trigger, .liwan-ai-button, .liwan-side-row, .liwan-tabbar-item) { min-height: 44px; min-width: 44px; }
-  .liwan-side-foot-bar .liwan-core-app { min-height: 44px; min-width: 44px; }
-  /* Six 44px tiles are wider than the 235px of the 264px column, so there the tiles share the row and keep the 44px height. */
-  @media (min-width: 1100px) { .liwan-sidebar[data-surface="sidebar"] .liwan-side-foot-bar .liwan-core-app { flex: 1 1 0; min-width: 0; max-width: 44px; } }
+  .liwan-sidebar[data-surface] .liwan-core-app { min-height: 44px; min-width: 44px; }
   /* The page's own buttons, links and selects too (a switch keeps its own track). */
   .liwan-shell-main :is(button[data-slot="base"]:not([role="switch"]), a[data-slot="base"], [data-slot="select-trigger"]) { min-height: 44px; min-width: 44px; }
 }

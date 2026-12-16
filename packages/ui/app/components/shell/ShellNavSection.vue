@@ -3,7 +3,8 @@ import { createReusableTemplate } from '@vueuse/core'
 import type { ShellNavigationLink, ShellQuickItem } from '../../types/shell'
 
 // A run of sidebar rows under an optional heading. A row with `children` is a branch: its button opens and closes
-// the nested rows, and the branch that holds the current page opens by itself. Props only: the app supplies the rows.
+// the nested rows, and the branch that holds the current page opens by itself. In the icon strip a branch opens a
+// flyout beside its icon instead, and a small arrow on the icon's corner says so. Props only: the app supplies the rows.
 const props = withDefaults(defineProps<{
   /** Accessible name of the group (the heading when there is one). */
   label: string
@@ -65,9 +66,11 @@ const testId = (row: ShellNavigationLink) => `${props.testIdPrefix ?? ''}${row.t
                 :data-testid="testId(row)"
                 :disabled="!props.hydrated"
               >
-                <span data-slot="icon" aria-hidden="true"><UIcon :name="row.icon" class="liwan-shell-icon" /></span>
+                <span data-slot="icon" aria-hidden="true">
+                  <UIcon :name="row.icon" class="liwan-shell-icon" />
+                  <span class="liwan-side-marker"><UIcon name="i-lucide-chevron-right" class="rtl:rotate-180" /></span>
+                </span>
                 <span data-slot="label">{{ row.label }}</span>
-                <UIcon data-slot="chevron" name="i-lucide-chevron-down" class="size-4 shrink-0" aria-hidden="true" />
               </button>
             </ShellTip>
           </template>

@@ -2,10 +2,10 @@
 import type { ShellQuickItem } from '../../types/shell'
 import { countLabel, hasCount } from '../../utils/shellCount'
 
-// The icon row under the organisation: one tile per core application, each a link to that application's own page.
-// The row has no labels at any width, so every tile carries the name as its accessible name and always shows the name
-// tooltip. Between 768px and 1099px the row stands upright at the top of the icon strip. Presentational: the items,
-// their open flag and their counts come in as props.
+// The row under the organisation: one tile per core application, each a link to that application's own page, with
+// its name as a short caption under the icon. Between 768px and 1099px the strip is icon-only: the row stands upright
+// at the top of it, the caption drops out and `ShellTip` shows the name. The accessible name is always the label (with
+// the count). Presentational: the items, their open flag and their counts come in as props.
 const props = defineProps<{
   /** Accessible name of the group. */
   label: string
@@ -19,7 +19,7 @@ const nameOf = (item: ShellQuickItem) => (hasCount(item.count) ? `${item.label} 
 
 <template>
   <div v-if="props.items.length" class="liwan-side-core" role="group" :aria-label="props.label" :data-testid="`${props.testIdPrefix ?? ''}core-apps`">
-    <ShellTip v-for="item in props.items" :key="item.id" :label="item.label" always>
+    <ShellTip v-for="item in props.items" :key="item.id" :label="item.label">
       <NuxtLink
         :to="item.to"
         class="liwan-core-app"
@@ -30,6 +30,7 @@ const nameOf = (item: ShellQuickItem) => (hasCount(item.count) ? `${item.label} 
         @click="emit('navigate', item)"
       >
         <UIcon :name="item.icon" aria-hidden="true" />
+        <span data-slot="caption" aria-hidden="true">{{ item.label }}</span>
         <span v-if="hasCount(item.count)" data-slot="badge" dir="ltr" aria-hidden="true">{{ countLabel(item.count) }}</span>
       </NuxtLink>
     </ShellTip>

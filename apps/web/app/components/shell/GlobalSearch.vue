@@ -80,6 +80,10 @@ function toItem(item: PaletteItem): CommandPaletteItem {
   const { action, ...rest } = item
   return {
     ...rest,
+    // The only filled row is the keyboard-selected one: a link to the page the person is on must not read as selected
+    // (UCommandPalette fills the router's active link), so it is flagged `current` and shown with a trailing marker.
+    active: false,
+    current: !action && pathOf(item.to) === route.path,
     onSelect(event: Event) {
       if (!action) {
         leavingFor = pathOf(item.to)
@@ -198,7 +202,7 @@ function onAfterLeave() {
       aria-keyshortcuts="Meta+K Control+K"
       color="neutral"
       variant="outline"
-      class="liwan-search-trigger max-md:bg-transparent max-md:ring-0"
+      class="liwan-search-trigger"
       data-testid="global-search-trigger"
       :disabled="!hydrated"
     >
@@ -242,6 +246,7 @@ function onAfterLeave() {
           </div>
         </template>
         <template #item-trailing="{ item }">
+          <span v-if="item.current" class="shrink-0 text-xs text-muted" data-testid="palette-current">{{ t('search.current') }}</span>
           <span v-if="item.kbds?.length" class="flex shrink-0 items-center gap-0.5" dir="ltr" :aria-hidden="item.kbdsHidden ? 'true' : undefined">
             <template v-for="kbd in item.kbds" :key="typeof kbd === 'string' ? kbd : kbd?.value">
               <UKbd v-if="typeof kbd === 'string'" :value="kbd" size="sm" />

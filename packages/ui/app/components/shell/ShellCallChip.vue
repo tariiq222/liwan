@@ -223,7 +223,7 @@ onBeforeUnmount(stopTimer)
         :aria-label="triggerAriaLabel"
         :disabled="!hydrated"
         :data-phase="phase"
-        class="h-10 rounded-control"
+        class="liwan-call-trigger"
         data-testid="telephony-call-chip"
       >
         <template v-if="phase !== 'idle'">

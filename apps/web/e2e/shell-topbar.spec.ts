@@ -64,7 +64,7 @@ test.describe('top bar (desktop)', () => {
     const menu = page.getByRole('menu')
     await expect(menu).toBeVisible()
     await expect(trigger).toHaveAttribute('aria-expanded', 'true')
-    await expect(menu.getByRole('menuitem', { name: 'حسابي وكلمة المرور' })).toHaveAttribute('href', '/account/settings')
+    await expect(menu.getByRole('menuitem', { name: 'إعدادات الحساب وكلمة المرور' })).toHaveAttribute('href', '/account/settings')
     await expect(menu.getByTestId('user-menu-appearance').getByRole('button', { name: 'داكن' })).toBeVisible()
     await expect(menu.getByTestId('user-menu-font-size').getByRole('button', { name: 'وسط' })).toBeVisible()
     await expect(menu.getByTestId('user-menu-language').getByRole('button', { name: 'English' })).toBeVisible()
@@ -146,9 +146,9 @@ test.describe('top bar (desktop)', () => {
     })
   }
 
-  test('my account and password opens the account settings page', async ({ page }) => {
+  test('account settings and password opens the account settings page', async ({ page }) => {
     await page.getByTestId('account-menu').click()
-    await page.getByRole('menuitem', { name: 'حسابي وكلمة المرور' }).click()
+    await page.getByRole('menuitem', { name: 'إعدادات الحساب وكلمة المرور' }).click()
     await expect(page).toHaveURL(/\/account\/settings$/)
   })
 
@@ -266,7 +266,7 @@ test.describe('top bar (phone)', () => {
     expect(await fitsWidth(page)).toBe(true)
     await trigger.click()
     const menu = page.getByRole('menu')
-    await expect(menu.getByRole('menuitem', { name: 'حسابي وكلمة المرور' })).toBeVisible()
+    await expect(menu.getByRole('menuitem', { name: 'إعدادات الحساب وكلمة المرور' })).toBeVisible()
     await expect(menu.getByTestId('user-menu-appearance')).toBeVisible()
     await expect(page.getByTestId('shell-tabbar')).toBeVisible()
   })

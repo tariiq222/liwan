@@ -1,7 +1,7 @@
 import type { AppIcon } from '../../modules/types'
 import { activeManifests } from '../../modules/manifests'
 import type { AccessIdentity } from '../../utils/accessPolicy'
-import { visibleShellModules, type ShellModuleDefinition } from './shellModules'
+import { isPinnable, visibleShellModules, type ShellModuleDefinition } from './shellModules'
 import { visibleCommands } from './paletteModel'
 import { appStartFor, type StartCard } from './appStartModel'
 
@@ -40,6 +40,6 @@ export function launcherEntries(identity: AccessIdentity, query: string, transla
         seen.add(action.to)
         return true
       }).slice(0, 3)
-      return { id: module.id, labelKey: module.labelKey, icon: module.icon, to: module.to, actions, pinnable: module.core === undefined && module.footer === undefined }
+      return { id: module.id, labelKey: module.labelKey, icon: module.icon, to: module.to, actions, pinnable: isPinnable(module) }
     })
 }

@@ -113,10 +113,13 @@ export interface AppSettingsPage {
  * `shortLabelKey` names the entry under its rail icon when the full label (still the tooltip) needs two lines.
  * `core` marks a free base-system application: the icon row under the organisation always lists it (ascending, after
  * «يومي»), whatever the user pins, and it takes no pin of its own.
- * `footer` marks a free base-system application that lives in the sidebar's bottom group beside «كل التطبيقات» and
- * the settings (ascending, top to bottom); it takes no pin either.
+ * `base` marks a free base-system application that the sidebar lists in its own «التطبيقات الأساسية» section above
+ * «تطبيقاتي» (ascending, top to bottom) and the app switcher offers while another application is open; it takes no pin either.
+ * `unpinned` marks an entry that is a destination only (the assistant, whose one entry per breakpoint is the header
+ * button and the phone tab bar): it is no pin, not in «تطبيقاتي» and not in the application switcher, and the
+ * command palette, the tab bar and «كل التطبيقات» still reach it.
  */
-export interface AppRailEntry { id: string; labelKey: string; shortLabelKey?: string; icon: AppIcon; to: string; order: number; core?: number; footer?: number }
+export interface AppRailEntry { id: string; labelKey: string; shortLabelKey?: string; icon: AppIcon; to: string; order: number; core?: number; base?: number; unpinned?: true }
 /** The fetcher a search provider receives: `useApi().$api`, so requests keep its cookies, errors and zod parsing. */
 export type AppSearchApi = <T>(
   url: string,

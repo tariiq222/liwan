@@ -98,7 +98,7 @@ test.describe('sidebar modes and widths', () => {
   test.use({ viewport: { width: 1440, height: 900 } })
   test.beforeEach(async ({ page }) => { await login(page) })
 
-  test('the day page shows the global mode: organisation, the core icons, pinned applications and all applications', async ({ page }) => {
+  test('the day page shows the global mode: organisation, the core icons, the base and pinned applications and all applications', async ({ page }) => {
     await open(page, '/')
     const menu = page.getByTestId('application-navigation')
     await expect(menu).toHaveAttribute('data-mode', 'global')
@@ -110,12 +110,10 @@ test.describe('sidebar modes and widths', () => {
     await expect(menu.getByTestId('side-section-action')).toHaveAttribute('href', '/apps')
     await expect(menu.getByTestId('footer-tool-apps')).toHaveAttribute('href', '/apps')
     await expect(menu.getByTestId('navigation-app-block')).toHaveCount(0)
-    // «كل التطبيقات» and the settings close the sidebar in both modes as icon buttons; the named list opens from the chevron; the account is in the top bar.
+    // «كل التطبيقات», the settings and the support button close the sidebar in both modes as captioned buttons; the base applications lead the list; the account is in the top bar.
     await expect(menu.getByTestId('footer-tool-settings')).toBeVisible()
-    await expect(menu.getByTestId('navigation-app-apps')).toHaveCount(0)
-    await menu.getByTestId('footer-toggle').click()
-    await expect(menu.getByTestId('navigation-app-apps')).toHaveCount(1)
-    await expect(menu.getByTestId('navigation-app-apps')).toHaveAttribute('href', '/apps')
+    await expect(menu.getByTestId('navigation-app-documents')).toHaveAttribute('href', '/documents')
+    await expect(menu.getByTestId('footer-toggle')).toHaveCount(0)
     await expect(menu.getByTestId('account-menu')).toHaveCount(0)
     await menu.getByTestId('navigation-app-projects').click()
     await expect(page).toHaveURL(/\/projects/)

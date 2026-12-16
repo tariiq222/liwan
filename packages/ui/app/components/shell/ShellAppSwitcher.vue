@@ -3,6 +3,7 @@ import type { ShellAppSwitchItem } from '../../types/shell'
 
 // The application block of app mode: the open application's tile and name, and — when the user has other pinned
 // applications — a chevron that opens them as a menu, so switching application is one click without leaving the page.
+// In the icon strip the chevron is a small arrow on the tile's corner, so the tile reads as a switcher.
 // It replaced a static block plus a duplicated «كل التطبيقات» back row above it: that row stayed in the footer, and
 // the block could not do anything. Presentational: the rows arrive from the shell.
 const props = withDefaults(defineProps<{
@@ -39,7 +40,7 @@ const menuItems = computed(() => [
     <button type="button" class="liwan-side-appblock" :disabled="props.disabled" :aria-label="`${props.app.label} — ${props.menuLabel}`" :aria-haspopup="'menu'" :data-testid="`${props.testIdPrefix}navigation-app-block`">
       <ShellAppTile :icon="props.app.icon" :app="props.app.id" size="md" />
       <span data-slot="name">{{ props.app.label }}</span>
-      <UIcon data-slot="chevron" name="i-lucide-chevrons-up-down" class="size-4 shrink-0 opacity-60" aria-hidden="true" />
+      <span data-slot="chevron" class="grid shrink-0 opacity-60" aria-hidden="true"><UIcon name="i-lucide-chevrons-up-down" class="size-4" /></span>
     </button>
     <template #item-leading="{ item }">
       <ShellAppTile :icon="item.appIcon" :app="item.appId" size="sm" />
