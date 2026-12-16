@@ -217,7 +217,7 @@ class TestFinanceActions(LiwanFinanceOcaCase):
 
     def test_an_asset_offers_what_its_state_allows(self):
         self.assertEqual(self.actions(self.make_asset()), ({'validate', 'edit', 'delete'}, {}))
-        self.assertEqual(self.actions(self.make_asset('open')), ({'dispose'}, {}))
+        self.assertEqual(self.actions(self.make_asset('open')), ({'dispose', 'correct', 'reset_to_draft'}, {}))
 
     def test_a_reader_is_offered_no_budget_or_asset_action(self):
         budget, asset = self.make_budget(), self.make_asset()

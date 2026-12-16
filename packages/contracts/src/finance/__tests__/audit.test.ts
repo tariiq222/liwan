@@ -19,8 +19,11 @@ describe('finance audit contracts', () => {
     expect(FinanceAuditEventListSchema.parse(page)).toEqual(page)
   })
 
-  it('names the acknowledgement of the test documents', () => {
+  it('names the acknowledgement of the test documents and asset correction actions', () => {
     expect(FinanceAuditActionSchema.parse('zatca_test_documents_acknowledged')).toBe('zatca_test_documents_acknowledged')
+    expect(FinanceAuditActionSchema.parse('asset_corrected')).toBe('asset_corrected')
+    expect(FinanceAuditActionSchema.parse('asset_reset_to_draft')).toBe('asset_reset_to_draft')
+    expect(FinanceAuditActionSchema.parse('asset_line_reversed')).toBe('asset_line_reversed')
   })
 
   it('refuses an unknown action, a stray key such as a value, and a missing actor', () => {

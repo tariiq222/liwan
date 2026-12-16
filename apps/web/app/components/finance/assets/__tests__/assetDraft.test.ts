@@ -55,13 +55,13 @@ const stored: FinanceAssetDetail = {
   id: 7, name: 'Table', code: 'FUR-1', state: 'draft', profile: { id: 2, name: 'Furniture' }, partner: { id: 3, name: 'Vendor' },
   date_start: '2026-01-01', currency: 'SAR', purchase_value: 12000, salvage_value: 0, depreciation_base: 12000, value_depreciated: 0,
   value_residual: 12000, note: 'Boardroom', opening_date: null, date_remove: null, method: 'linear', method_time: 'year', method_number: 5, method_period: 'year',
-  prorata: false, lines: [], allowed_actions: ['edit'], blocked_actions: [],
+  method_progress_factor: 0.3, prorata: false, analytic_distribution: [], bill_linked: false, lines: [], allowed_actions: ['edit'], blocked_actions: [],
 }
 
 describe('editing a draft asset', () => {
   it('fills the form from the record, a salvage value of zero blank', () => {
     expect(assetDraftFromRecord(stored)).toEqual({
-      profileId: 2, name: 'Table', code: 'FUR-1', purchaseValue: '12000', salvageValue: '', dateStart: '2026-01-01', openingDate: null, partnerId: 3, note: 'Boardroom',
+      profileId: 2, name: 'Table', code: 'FUR-1', purchaseValue: '12000', salvageValue: '', dateStart: '2026-01-01', openingDate: null, partnerId: 3, note: 'Boardroom', analyticShares: [],
     })
     expect(assetDraftFromRecord({ ...stored, salvage_value: 500.5 }).salvageValue).toBe('500.5')
     expect(hasAssetErrors(validateAssetDraft(assetDraftFromRecord(stored)))).toBe(false)
@@ -85,6 +85,20 @@ describe('editing a draft asset', () => {
   it('moves to another profile only when it was chosen', () => {
     const initial = assetDraftFromRecord(stored)
     expect(buildAssetUpdate({ ...initial, profileId: 4 }, initial)).toEqual({ profile_id: 4 })
+  })
+
+  it('never writes bill-owned cost and profile on a draft', () => {
+    const initial = assetDraftFromRecord({ ...stored, bill_linked: true })
+    expect(buildAssetUpdate({ ...initial, profileId: 4, purchaseValue: '1', name: 'Desk' }, initial, false, { billLinked: true })).toEqual({ name: 'Desk' })
+  })
+
+  it('builds analytic shares on create and clears existing shares on edit only while analytics is enabled', () => {
+    const analyticShares = [{ accountId: 3, label: 'Riyadh', percent: '50' }]
+    expect(FinanceAssetCreateSchema.parse(buildAssetCreate({ ...valid(), analyticShares })).analytic_distribution).toEqual({ 3: 50 })
+    expect(buildAssetCreate({ ...valid(), analyticShares }, false, false)).not.toHaveProperty('analytic_distribution')
+    const initial = { ...valid(), analyticShares }
+    expect(buildAssetUpdate({ ...initial, analyticShares: [] }, initial)).toEqual({ analytic_distribution: {} })
+    expect(buildAssetUpdate({ ...initial, analyticShares: [] }, initial, false, { analyticEnabled: false })).toEqual({})
   })
 
   it('loads an opening date and lets a setup manager change or clear it', () => {

@@ -23,6 +23,7 @@ const GATED: Array<[string, string, string]> = [
   ['budgets', '/finance/reports/budget-vs-actual', 'finance.budgets.read'],
   ['assets', '/finance/assets', 'finance.assets.read'],
   ['assets', '/finance/assets/new', 'finance.assets.manage'],
+  ['assets', '/finance/assets/2/correct', 'finance.assets.manage'],
   ['assets', '/settings/apps/finance/asset-profiles', 'finance.assets.read'],
   ['assets', '/settings/apps/finance/asset-profiles/new', 'finance.assets.manage'],
   ['analytic', '/finance/reports/analytic', 'finance.analytic.read'],
@@ -69,6 +70,12 @@ describe('finance optional sections: entitlement and switch together', () => {
     expect(planDenialCode(identity({ entitled: true, sections: off }), '/finance/budgets')).toBeNull()
     expect(disabledSectionForPath(identity({ entitled: true, sections: off }), '/finance/assets/new')?.key).toBe('finance.assets')
     expect(disabledSectionForPath(identity({ entitled: true, sections: off }), '/finance/budgets')).toBeNull()
+  })
+
+  it('allows an asset reader to open the record but not its correction page', () => {
+    const me = { ...identity({ entitled: true }), capabilities: ['finance.assets.read'] }
+    expect(canReachPath(me, '/finance/assets/2')).toBe(true)
+    expect(canReachPath(me, '/finance/assets/2/correct')).toBe(false)
   })
 
   it('removes a switched-off section from the nav, the sidebar, the create button and the palette', () => {

@@ -153,6 +153,8 @@ class TestFinanceModulesGate(LiwanFinanceOcaCase):
         record_requests = (
             ('GET', asset_path), ('PATCH', asset_path), ('DELETE', asset_path),
             ('POST', f'{asset_path}/validate'), ('POST', f'{asset_path}/dispose'),
+            ('POST', f'{asset_path}/correct'), ('POST', f'{asset_path}/reset-to-draft'),
+            ('POST', f'{asset_path}/lines/1/reverse'),
             ('GET', profile_path), ('PATCH', profile_path), ('POST', f'{profile_path}/archive'), ('POST', f'{profile_path}/unarchive'),
             ('GET', budget_path), ('PATCH', budget_path), ('GET', report_path),
             ('POST', f'{budget_path}/confirm'), ('POST', f'{budget_path}/cancel'), ('POST', f'{budget_path}/reset-to-draft'),

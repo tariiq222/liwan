@@ -1,10 +1,12 @@
 import {
   FinanceAssetComputeInputSchema,
   FinanceAssetComputeResultSchema,
+  FinanceAssetCorrectSchema,
   FinanceAssetCreateSchema,
   FinanceAssetDetailSchema,
   FinanceAssetListSchema,
   FinanceAssetProfileListSchema,
+  FinanceAssetReverseLineSchema,
   FinanceAssetUpdateSchema,
 } from '..'
 
@@ -39,9 +41,12 @@ describe('finance asset schemas', () => {
     expect(FinanceAssetListSchema.parse({ items: [ASSET], total: 1 })).toEqual({ items: [ASSET], total: 1 })
     expect(FinanceAssetProfileListSchema.parse({ items: [PROFILE], total: 1 })).toEqual({ items: [PROFILE], total: 1 })
     const detail = {
-      ...ASSET, note: '', date_remove: null, opening_date: null, method: 'linear', method_time: 'year', method_number: 5, method_period: 'year', prorata: false,
+      ...ASSET, note: '', date_remove: null, opening_date: null, method: 'linear', method_time: 'year', method_number: 5, method_period: 'year', method_progress_factor: 0.3, prorata: false,
+      analytic_distribution: [{ account: { id: 12, name: 'HQ', code: 'CC-1' }, percent: 100 }],
+      bill_linked: false,
       lines: [LINE, { ...LINE, id: 9, type: 'create', posted: false, entry: null }],
-      allowed_actions: ['dispose'], blocked_actions: [],
+      allowed_actions: ['dispose', 'correct', 'reverse_last_depreciation'],
+      blocked_actions: [{ action: 'reset_to_draft', reason: 'has_posted_depreciation' }],
     }
     expect(FinanceAssetDetailSchema.parse(detail)).toEqual(detail)
     expect(() => FinanceAssetDetailSchema.parse({ ...detail, state: 'lost' })).toThrow()
@@ -58,6 +63,8 @@ describe('finance asset schemas', () => {
       partner_id: null, salvage_value: 0, date_start: '2026-02-01', opening_date: '2025-12-31', profile_id: 4,
     })
     expect(FinanceAssetUpdateSchema.parse({ opening_date: null })).toEqual({ opening_date: null })
+    expect(FinanceAssetUpdateSchema.parse({ analytic_distribution: { '12': 100 } })).toEqual({ analytic_distribution: { '12': 100 } })
+    expect(FinanceAssetUpdateSchema.parse({ analytic_distribution: {} })).toEqual({ analytic_distribution: {} })
     expect(() => FinanceAssetUpdateSchema.parse({})).toThrow()
     expect(() => FinanceAssetUpdateSchema.parse({ state: 'open' })).toThrow()
     expect(() => FinanceAssetUpdateSchema.parse({ purchase_value: 0 })).toThrow()
@@ -67,8 +74,8 @@ describe('finance asset schemas', () => {
 
   it('accept a create body and reject an unknown key, a zero value and a bad date', () => {
     const body = { profile_id: 4, name: 'Table', purchase_value: 12000, date_start: '2026-01-01' }
-    expect(FinanceAssetCreateSchema.parse({ ...body, code: 'T-1', salvage_value: 0, opening_date: '2025-12-31', partner_id: null, note: 'x' }))
-      .toEqual({ ...body, code: 'T-1', salvage_value: 0, opening_date: '2025-12-31', partner_id: null, note: 'x' })
+    expect(FinanceAssetCreateSchema.parse({ ...body, code: 'T-1', salvage_value: 0, opening_date: '2025-12-31', partner_id: null, note: 'x', analytic_distribution: { '12': 100 } }))
+      .toEqual({ ...body, code: 'T-1', salvage_value: 0, opening_date: '2025-12-31', partner_id: null, note: 'x', analytic_distribution: { '12': 100 } })
     expect(FinanceAssetCreateSchema.parse({ ...body, opening_date: null })).toEqual({ ...body, opening_date: null })
     expect(() => FinanceAssetCreateSchema.parse({ ...body, state: 'open' })).toThrow()
     expect(() => FinanceAssetCreateSchema.parse({ ...body, purchase_value: 0 })).toThrow()
@@ -99,5 +106,53 @@ describe('asset disposal body', () => {
     expect(() => FinanceAssetDisposeSchema.parse({ date_remove: '2026-01-01', sale_value: 10 })).toThrow()
     expect(() => FinanceAssetDisposeSchema.parse({ date_remove: '2026-01-01', sale_value: -1, sale_account_id: 3 })).toThrow()
     expect(() => FinanceAssetDisposeSchema.parse({ date_remove: '2026-01-01', colour: 1 })).toThrow()
+  })
+})
+
+describe('asset correction and line reversal bodies', () => {
+  it('accepts metadata and estimate correction fields and enforces strict bounds', () => {
+    expect(FinanceAssetCorrectSchema.parse({ name: 'Renamed table' })).toEqual({ name: 'Renamed table' })
+    expect(FinanceAssetCorrectSchema.parse({
+      code: 'FUR-2',
+      partner_id: null,
+      note: 'Revised useful life',
+      analytic_distribution: { '12': 60, '13': 40 },
+      salvage_value: 1200,
+      method: 'degressive',
+      method_number: 8,
+      method_progress_factor: 0.35,
+      reason: 'Annual IAS 16.51 useful life review',
+    })).toEqual({
+      code: 'FUR-2',
+      partner_id: null,
+      note: 'Revised useful life',
+      analytic_distribution: { '12': 60, '13': 40 },
+      salvage_value: 1200,
+      method: 'degressive',
+      method_number: 8,
+      method_progress_factor: 0.35,
+      reason: 'Annual IAS 16.51 useful life review',
+    })
+    expect(() => FinanceAssetCorrectSchema.parse({})).toThrow()
+    expect(() => FinanceAssetCorrectSchema.parse({ reason: 'Only a reason' })).toThrow()
+    expect(() => FinanceAssetCorrectSchema.parse({ purchase_value: 15000 })).toThrow()
+    expect(() => FinanceAssetCorrectSchema.parse({ date_start: '2026-01-01' })).toThrow()
+    expect(() => FinanceAssetCorrectSchema.parse({ profile_id: 4 })).toThrow()
+    expect(() => FinanceAssetCorrectSchema.parse({ method: 'linear-limit' })).toThrow()
+    expect(() => FinanceAssetCorrectSchema.parse({ method_number: 0 })).toThrow()
+    expect(() => FinanceAssetCorrectSchema.parse({ method_number: 1201 })).toThrow()
+    expect(() => FinanceAssetCorrectSchema.parse({ method_progress_factor: 0 })).toThrow()
+    expect(() => FinanceAssetCorrectSchema.parse({ method_progress_factor: 1 })).toThrow()
+    expect(() => FinanceAssetCorrectSchema.parse({ salvage_value: -1 })).toThrow()
+    expect(() => FinanceAssetCorrectSchema.parse({ name: '' })).toThrow()
+    expect(() => FinanceAssetCorrectSchema.parse({ code: 'x'.repeat(33) })).toThrow()
+  })
+
+  it('accepts an optional reversal date and reason and rejects unknown keys or bad dates', () => {
+    expect(FinanceAssetReverseLineSchema.parse({})).toEqual({})
+    expect(FinanceAssetReverseLineSchema.parse({ date: '2026-12-31', reason: 'Posted by mistake' }))
+      .toEqual({ date: '2026-12-31', reason: 'Posted by mistake' })
+    expect(() => FinanceAssetReverseLineSchema.parse({ date: '31/12/2026' })).toThrow()
+    expect(() => FinanceAssetReverseLineSchema.parse({ extra: true })).toThrow()
   })
 })

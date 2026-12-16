@@ -79,12 +79,13 @@ function board(asset, profileRow, { postedUntil, removedOn }) {
 const SOURCES = [
   [1, 'AST-001', 'لابتوبات الإدارة', 1, 12000, 0, '2025-11-01', 'open', TECH, 'عشرة أجهزة لفريق الإدارة.', {}],
   [2, 'AST-002', 'خوادم مركز البيانات', 1, 30000, 3000, '2023-06-01', 'close', TECH, '', {}],
-  [3, 'AST-003', 'طاولات الاجتماعات', 2, 8500, 500, '2024-03-01', 'open', VENDOR, '', {}],
-  [4, 'AST-004', 'كراسي مكتبية', 2, 4200, 0, '2026-10-01', 'draft', VENDOR, 'بانتظار استلام الدفعة الثانية.', {}],
+  [3, 'AST-003', 'طاولات الاجتماعات', 2, 8500, 500, '2024-03-01', 'open', VENDOR, '', { reversalLocked: true }],
+  [4, 'AST-004', 'كراسي مكتبية', 2, 4200, 0, '2026-10-01', 'draft', VENDOR, 'بانتظار استلام الدفعة الثانية.', { billLinked: true }],
   [5, 'AST-005', 'سيارة التوصيل', 3, 85000, 10000, '2025-07-01', 'open', null, '', {}],
   [6, 'AST-006', 'سيارة المدير العام', 3, 120000, 20000, '2026-11-01', 'draft', null, '', {}],
   [7, 'AST-007', 'طابعات الطابق الأول', 1, 6000, 0, '2024-02-01', 'removed', null, 'بيعت ضمن تحديث الأجهزة.', { removedOn: '2026-03-01' }],
-  [8, 'AST-008', 'شاشات العرض', 1, 9600, 600, '2026-08-01', 'open', TECH, '', {}],
+  // The first monthly line falls after TODAY, so this running asset can return to draft.
+  [8, 'AST-008', 'شاشات العرض', 1, 9600, 600, '2026-09-25', 'open', TECH, '', {}],
 ]
 
 function buildAsset([id, code, name, profileId, purchase_value, salvage_value, date_start, state, partner, note, options]) {
@@ -109,7 +110,11 @@ function buildAsset([id, code, name, profileId, purchase_value, salvage_value, d
   summary.value_depreciated = depreciated
   summary.value_residual = state === 'removed' ? 0 : cents(summary.depreciation_base - depreciated)
   const { method, method_time, method_number, method_period, prorata } = profileRow
-  return { ...summary, note, opening_date: null, date_remove: state === 'removed' ? TODAY : null, method, method_time, method_number, method_period, prorata, lines }
+  return {
+    ...summary, note, opening_date: null, date_remove: state === 'removed' ? TODAY : null,
+    method, method_time, method_number, method_period, method_progress_factor: 0.3, prorata,
+    analytic_distribution: [], bill_linked: !!options.billLinked, lines,
+  }
 }
 
 export const financeAssets = SOURCES.map(buildAsset)
@@ -132,13 +137,28 @@ function filterAssets(url) {
 }
 
 // The actions the server would allow an administrator who holds every capability, on a tenant that can write.
-const withActions = asset => ({
-  ...asset,
-  allowed_actions: asset.state === 'draft' ? ['validate', 'edit', 'delete'] : asset.state === 'open' || asset.state === 'close' ? ['dispose'] : [],
-  blocked_actions: [],
-})
+function withActions(asset) {
+  const allowed_actions = []
+  const blocked_actions = []
+  const posted = asset.lines.some(line => line.type === 'depreciate' && line.posted)
+  if (asset.state === 'draft') allowed_actions.push('validate', 'edit', ...(asset.bill_linked ? [] : ['delete']))
+  if (asset.state === 'open' || asset.state === 'close') {
+    allowed_actions.push('dispose')
+    if (posted) {
+      const options = SOURCES.find(([id]) => id === asset.id)?.at(-1)
+      if (options?.reversalLocked) blocked_actions.push({ action: 'reverse_last_depreciation', reason: 'period_locked' })
+      else allowed_actions.push('reverse_last_depreciation')
+    }
+  }
+  if (asset.state === 'open') {
+    allowed_actions.push('correct')
+    if (posted) blocked_actions.push({ action: 'reset_to_draft', reason: 'has_posted_depreciation' })
+    else allowed_actions.push('reset_to_draft')
+  }
+  return { ...asset, allowed_actions, blocked_actions }
+}
 
-const summary = ({ lines: _lines, note: _note, opening_date: _opening, date_remove: _removed, method: _method, method_time: _time, method_number: _number, method_period: _period, prorata: _prorata, ...rest }) => rest
+const summary = ({ lines: _lines, note: _note, opening_date: _opening, date_remove: _removed, method: _method, method_time: _time, method_number: _number, method_period: _period, method_progress_factor: _factor, prorata: _prorata, analytic_distribution: _analytic, bill_linked: _linked, ...rest }) => rest
 
 export function financeAssetsPreviewData(path, url) {
   const route = String(path || '/').replace(/\/+$/, '') || '/'

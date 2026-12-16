@@ -5,6 +5,7 @@ describe('entry errors', () => {
   it('maps the known codes to the accounting messages', () => {
     expect(entryErrorKey('unbalanced')).toBe('financeAccounting.errors.unbalanced')
     expect(entryErrorKey('has_reconciliations')).toBe('financeAccounting.errors.hasReconciliations')
+    expect(entryErrorKey('asset_linked_entry')).toBe('financeAccounting.errors.assetLinkedEntry')
     expect(entryErrorKey('nope')).toBeNull()
   })
 })

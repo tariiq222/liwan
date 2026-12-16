@@ -8,6 +8,7 @@
       "period_locked": "The accounting period of this document is locked.",
       "has_payments": "It has registered payments: cancel them or reset them to draft first.",
       "has_reconciliations": "Its lines are reconciled: remove the reconciliation first.",
+      "has_posted_depreciation": "The asset cannot return to draft while it has posted depreciation.",
       "zatca_not_onboarded": "The sales journal is not onboarded to ZATCA."
     },
     "nav": {
