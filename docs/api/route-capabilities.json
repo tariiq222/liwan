@@ -11276,6 +11276,20 @@
       "handler": "compute_depreciation",
       "no_capability_reason": null
     },
+    "POST /api/v1/finance/assets/{asset_id}/correct": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.assets.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "correct_asset",
+      "no_capability_reason": null
+    },
     "POST /api/v1/finance/assets/{asset_id}/dispose": {
       "addon": "liwan_finance",
       "auth": "user",
@@ -11288,6 +11302,34 @@
         "finance.enabled"
       ],
       "handler": "dispose_asset",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/assets/{asset_id}/lines/{line_id}/reverse": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.assets.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "reverse_asset_line",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/assets/{asset_id}/reset-to-draft": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.assets.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "reset_asset_to_draft",
       "no_capability_reason": null
     },
     "POST /api/v1/finance/assets/{asset_id}/validate": {

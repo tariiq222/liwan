@@ -165,7 +165,7 @@ const manifest: AppManifest = {
     { pattern: /^\/finance\/bank\/statements(?:\/|$)/, capability: 'finance.bank.read' },
     { pattern: /^\/finance\/budgets\/new$/, capability: 'finance.budgets.manage', section: 'finance.budgets' },
     { pattern: /^\/finance\/budgets(?:\/|$)/, capability: 'finance.budgets.read', section: 'finance.budgets' },
-    { pattern: /^\/finance\/assets\/new$/, capability: 'finance.assets.manage', section: 'finance.assets' },
+    { pattern: /^\/finance\/assets\/(?:new|[^/]+\/correct)$/, capability: 'finance.assets.manage', section: 'finance.assets' },
     { pattern: /^\/finance\/assets(?:\/|$)/, capability: 'finance.assets.read', section: 'finance.assets' },
     { pattern: /^\/finance\/reports\/analytic$/, capability: 'finance.analytic.read', section: 'finance.analytic' },
     { pattern: /^\/finance\/reports\/budget-vs-actual$/, capability: 'finance.budgets.read', section: 'finance.budgets' },

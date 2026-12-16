@@ -89,6 +89,28 @@
       "create": "Create asset",
       "save": "Save changes"
     },
+    "correct": {
+      "title": "Correct asset",
+      "fixedSection": "Fixed accounting terms",
+      "estimatesSection": "Depreciation estimates",
+      "hint": "Estimate changes apply to future depreciation only. Posted entries and locked periods stay unchanged.",
+      "clearPartner": "Remove vendor",
+      "reason": "Reason",
+      "salvageInvalid": "Enter a value between zero and the purchase value.",
+      "durationInvalid": "Enter a whole number from 1 to 1,200.",
+      "factorInvalid": "Enter a factor greater than 0 and less than 1.",
+      "lockedDates": "Depreciation dates in locked periods:",
+      "submit": "Save correction"
+    },
+    "analytic": {
+      "title": "Analytic distribution",
+      "add": "Add cost center",
+      "pick": "Choose a cost center",
+      "percent": "Share for {name} (%)",
+      "percentInvalid": "Enter a percentage greater than 0 and at most 100.",
+      "remove": "Remove {name}",
+      "loadError": "Unable to load cost centers."
+    },
     "record": {
       "note": "Note",
       "partner": "Vendor",
@@ -101,7 +123,10 @@
       "currency": "Currency",
       "salvageValue": "Salvage value",
       "depreciationBase": "Depreciation base",
-      "valueDepreciated": "Depreciated so far"
+      "valueDepreciated": "Depreciated so far",
+      "progressFactor": "Declining factor",
+      "billLinked": "Linked to a vendor bill",
+      "billLinkedHint": "The purchase value and asset profile are fixed by the linked vendor bill."
     },
     "board": {
       "title": "Depreciation board",
@@ -113,6 +138,8 @@
       "posted": "Posting",
       "postedYes": "Posted",
       "postedNo": "Not posted",
+      "reverseDate": "Reversal date (optional)",
+      "reverseDateHint": "Leave blank to use the original entry date.",
       "types": {
         "create": "Acquisition",
         "depreciate": "Depreciation",
@@ -123,18 +150,32 @@
       "validate": "Run asset",
       "dispose": "Sell or scrap",
       "delete": "Delete",
+      "correct": "Correct",
+      "resetToDraft": "Reset to draft",
+      "reverseLine": "Reverse depreciation",
       "menuFor": "Actions for {name}"
     },
     "confirm": {
       "validate": "Run “{name}”?",
-      "validateHint": "The asset starts running and its depreciation board is computed. It cannot go back to draft.",
+      "validateHint": "The asset starts running and its depreciation board is computed. You can reset it to draft before posting depreciation.",
       "delete": "Delete “{name}”?",
-      "deleteHint": "The draft asset is removed for good. This cannot be undone."
+      "deleteHint": "The draft asset is removed for good. This cannot be undone.",
+      "resetToDraft": "Reset “{name}” to draft?",
+      "resetToDraftHint": "The unposted depreciation schedule is cleared. Running the asset again rebuilds the schedule.",
+      "reverseLine": "Reverse depreciation for {date}?",
+      "reverseLineHint": "A reversing journal entry is posted. The original entry is kept and the depreciation line becomes unposted."
     },
     "errors": {
       "notDraft": "Only a draft asset can be run, changed or deleted.",
       "periodLocked": "The accounting period is locked for this date.",
-      "invalidState": "Only a running or fully depreciated asset can be sold or scrapped."
+      "invalidState": "This action is unavailable in the asset’s current state.",
+      "immutableWithPostedEntries": "Fixed accounting terms cannot be changed on the correction page.",
+      "assetLinkedToBill": "The linked vendor bill controls the purchase value and asset profile.",
+      "reasonRequired": "Enter a reason for changing the depreciation estimate.",
+      "baseBelowDepreciated": "Reduce the salvage value so the depreciation base covers depreciation already recorded.",
+      "durationBeforePosted": "Choose a duration that ends after the last posted or opening depreciation date.",
+      "hasPostedDepreciation": "The asset cannot return to draft while it has posted depreciation.",
+      "notLatestPostedLine": "Only the latest posted depreciation line can be reversed. Refresh the asset to see the current schedule."
     },
     "dispose": {
       "title": "Sell or scrap \"{name}\"",

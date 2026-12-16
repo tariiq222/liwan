@@ -1735,3 +1735,46 @@ msgstr "لا يمكن تهيئة جميع المنشآت إلا أثناء تث�
 #: code:addons/liwan_finance/models/payment_transaction.py:0
 msgid "Post the invoices before settling the transaction."
 msgstr "رحّل الفواتير قبل تسوية المعاملة."
+#: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_audit_event__action__asset_corrected
+msgid "Asset corrected"
+msgstr "تعديل أصل ثابت معتمد"
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_audit_event__action__asset_reset_to_draft
+msgid "Asset reset to draft"
+msgstr "إعادة أصل ثابت إلى مسودة"
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_audit_event__action__asset_line_reversed
+msgid "Asset depreciation line reversed"
+msgstr "عكس قيد إهلاك أصل ثابت"
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/controllers/finance_assets.py:0
+msgid "Asset corrected: %(reason)s"
+msgstr "تم تعديل الأصل: %(reason)s"
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/controllers/finance_assets.py:0
+msgid "account.asset.line %(id)s does not exist"
+msgstr "سطر الإهلاك %(id)s غير موجود"
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_asset.py:0
+msgid "Depreciation base cannot be less than the amount already depreciated."
+msgstr "لا يمكن أن يقل أساس الإهلاك عن المبلغ المُهلَك بالفعل."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_asset.py:0
+msgid "Depreciation schedule must end after the last posted depreciation line (%(date)s)."
+msgstr "يجب أن ينتهي جدول الإهلاك بعد آخر سطر إهلاك مرحّل (%(date)s)."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_asset.py:0
+msgid "Cannot delete an asset that has posted depreciation or disposal entries in the ledger."
+msgstr "لا يمكن حذف أصل ثابت له قيود إهلاك أو استبعاد مرحّلة في دفتر الأستاذ."

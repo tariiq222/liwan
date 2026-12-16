@@ -4,6 +4,7 @@ import { financeApprovalErrorKey } from '../approvalErrors'
 const CODE_KEYS = {
   unbalanced: 'unbalanced',
   has_reconciliations: 'hasReconciliations',
+  asset_linked_entry: 'assetLinkedEntry',
   invalid_state: 'invalidState',
   period_locked: 'periodLocked',
 } as const
