@@ -84,7 +84,8 @@ const SOURCES = [
   [5, 'AST-005', 'سيارة التوصيل', 3, 85000, 10000, '2025-07-01', 'open', null, '', {}],
   [6, 'AST-006', 'سيارة المدير العام', 3, 120000, 20000, '2026-11-01', 'draft', null, '', {}],
   [7, 'AST-007', 'طابعات الطابق الأول', 1, 6000, 0, '2024-02-01', 'removed', null, 'بيعت ضمن تحديث الأجهزة.', { removedOn: '2026-03-01' }],
-  [8, 'AST-008', 'شاشات العرض', 1, 9600, 600, '2026-08-01', 'open', TECH, '', {}],
+  // The first monthly line falls after TODAY, so this running asset can return to draft.
+  [8, 'AST-008', 'شاشات العرض', 1, 9600, 600, '2026-09-25', 'open', TECH, '', {}],
 ]
 
 function buildAsset([id, code, name, profileId, purchase_value, salvage_value, date_start, state, partner, note, options]) {

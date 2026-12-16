@@ -153,16 +153,20 @@ test.describe('fixed assets', () => {
   })
 
   test('resets a running asset without posted depreciation using an inline confirmation', async ({ page }) => {
-    let asset = fixture(1)
-    asset = { ...asset, lines: asset.lines.filter(line => line.type === 'create'), value_depreciated: 0, value_residual: asset.depreciation_base, allowed_actions: ['correct', 'reset_to_draft', 'dispose'], blocked_actions: [] }
-    await page.route('**/api/v1/finance/assets/1', route => route.fulfill({ json: asset }))
-    await page.route('**/api/v1/finance/assets/1/reset-to-draft', async route => {
+    let asset = fixture(8)
+    const path = `/finance/assets/${asset.id}`
+    // The initial SSR fetch reads the preview fixture. Intercept only the browser's mutation and follow-up fetch.
+    await page.route(`**/api/v1${path}`, route => route.fulfill({ json: asset }))
+    await page.route(`**/api/v1${path}/reset-to-draft`, async route => {
       expect(route.request().postDataJSON()).toEqual({})
-      asset = { ...asset, state: 'draft', lines: asset.lines.map(line => ({ ...line, posted: false })), allowed_actions: ['edit', 'validate', 'delete'] }
+      asset = { ...asset, state: 'draft', lines: asset.lines.filter(line => line.type === 'create').map(line => ({ ...line, posted: false })), allowed_actions: ['edit', 'validate', 'delete'] }
       await route.fulfill({ json: asset })
     })
-    await open(page, '/finance/assets/1', asset.name)
-    await page.getByRole('button', { name: `إعادة إلى المسودة: إجراءات ${asset.name}` }).click()
+    await open(page, path, asset.name)
+    const reset = page.getByRole('button', { name: `إعادة إلى المسودة: إجراءات ${asset.name}` })
+    await expect(reset).toBeEnabled()
+    await expect(row(page, /2026-10-25.*إهلاك/)).toBeVisible()
+    await reset.click()
     const confirm = page.getByTestId('finance-asset-reset-confirm')
     await expect(confirm).toBeVisible()
     await expect(dialog(page)).toHaveCount(0)
@@ -170,6 +174,7 @@ test.describe('fixed assets', () => {
     await expect(page.getByTestId('finance-asset-state')).toContainText('مسودة')
     await expect(page.getByTestId('finance-asset-edit')).toBeEnabled()
     await expect(page.getByTestId('finance-asset-correct')).toHaveCount(0)
+    await expect(row(page, /2026-10-25.*إهلاك/)).toHaveCount(0)
   })
 
   test('reverses only the latest posted line, showing a locked-date refusal inline', async ({ page }) => {
