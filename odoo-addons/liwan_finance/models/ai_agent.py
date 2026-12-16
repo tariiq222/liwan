@@ -51,7 +51,7 @@ FINANCE_AI_TOOLS = (
         OWNER, FEATURE, 'finance.get_settings', 'finance.setup.read',
         ('يعرض أقسام المالية المفعّلة لهذه الشركة وغير المفعّلة وسياسات الفترة المقفلة', 'Show which optional sections of Finance are switched on for this company and its locked-period policies'),
         '/api/v1/finance/settings', {}, {},
-        [*(f'modules.{key}' for key in MODULE_KEYS), *CHOICE_KEYS],
+        [*(f'modules.{key}' for key in MODULE_KEYS), *CHOICE_KEYS, 'approved_invoice_max_age_days', 'policy', 'policy_inherited'],
     ),
 )
 

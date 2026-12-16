@@ -4,6 +4,7 @@ from . import (
     finance_accounts,
     finance_analytic,
     finance_analytic_reports,
+    finance_approval,
     finance_asset_profiles,
     finance_assets,
     finance_audit,

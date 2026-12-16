@@ -1,6 +1,20 @@
 {
   "allowed_actions": [],
   "amount_total": 100.0,
+  "approval": {
+    "allowed_actions": [],
+    "blocked_actions": [],
+    "cycle": null,
+    "document_revision": 3,
+    "events": null,
+    "frozen": false,
+    "process_revision": null,
+    "request_id": null,
+    "required": false,
+    "revision": null,
+    "status": "not_required",
+    "steps": null
+  },
   "blocked_actions": [
     {
       "action": "reset_to_draft",

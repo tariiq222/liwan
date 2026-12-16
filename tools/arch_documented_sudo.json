@@ -155,6 +155,16 @@
       "kind": "required",
       "reason": "liwan_finance depreciation lock checks: (1) `self.sudo().search_count(...)` in `AccountAssetLine._liwan_unposted_depreciation_count`, returning only the number of unposted depreciation lines of the company and its branches, and (2) `self.sudo().search(...)` in `AccountAsset._liwan_locked_draft_count`, returning only the count of draft ordinary assets up to the lock date in companies whose `locked_depreciation` setting is `refuse`; both are blocked by the per-company capability fence `liwan.access.service._liwan_model_company_ids` (liwan_core/models/access_branch.py) and `account_asset_multi_company_rule` (`[('company_id', 'in', company_ids)]`), which hide a branch's assets from a parent-company manager who holds no capability in that branch, while a lock date set on the parent binds every branch; loosening the fence would expose branch assets across companies, which is the larger exposure."
     },
+    "odoo-addons/liwan_finance/models/approval_control.py": {
+      "count": 2,
+      "kind": "required",
+      "reason": "bind: _stamp(doc.sudo(), liwan_approval_request_id=...) updates only protected binding and revision after target and decision checks. A read-only reviewer rejecting a request and setup manager disabling approvals lack account.move/account.payment write ACL (account.group_account_invoice); granting them document edit would defeat separation. No document contents pass through the elevation. check_post compares uid with SUPERUSER_ID, never elevates a poster; even CE sudo calls originating from a human must satisfy posting capability. Root installation and system fixtures have no company-specific assignment; all approval and separation checks still apply."
+    },
+    "odoo-addons/liwan_finance/models/finance_settings.py": {
+      "count": 1,
+      "kind": "required",
+      "reason": "_liwan_policy_chain: self.sudo().with_context(active_test=False) resolves only the checked target company's ancestors and validates affected inheriting branches, including mirror publication and withdrawal on disable. rule_finance_settings_company and rule_finance_posting_policy_company exclude a branch-only poster's parent and inactive descendants of setup managers; access_finance_policy_read excludes non-setup actors. The gate consumes policy internally; setup serialization projects typed values only."
+    },
     "odoo-addons/liwan_finance/models/res_company.py": {
       "count": 1,
       "kind": "required",

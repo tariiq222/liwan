@@ -1235,3 +1235,503 @@ msgstr ""
 #: code:addons/liwan_finance/models/zatca_runtime.py:0
 msgid "The document belongs to another ZATCA environment and is never sent to this one."
 msgstr "المستند يتبع بيئة زاتكا أخرى ولن يُرسل إلى هذه البيئة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/controllers/finance_approval.py:0
+msgid "The approval could not be completed. No decision was saved."
+msgstr "تعذّر إتمام الموافقة. لم يُحفظ أي قرار."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/approval_control.py:0
+msgid "The posting policy is unavailable."
+msgstr "سياسة الترحيل غير متاحة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/approval_control.py:0
+msgid "The posting day has changed."
+msgstr "تغيّر يوم الترحيل."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/approval_control.py:0
+msgid "The new amount requires approval."
+msgstr "المبلغ الجديد يتطلّب موافقة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/approval_control.py:0
+msgid "Confirm the new invoice amount."
+msgstr "أكّد مبلغ الفاتورة الجديد."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/approval_control.py:0
+msgid "No exchange rate is available."
+msgstr "لا يتوفر سعر صرف."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/approval_control.py:0
+msgid "The approval binding cannot be supplied."
+msgstr "لا يمكن تحديد ارتباط الموافقة يدويًا."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/approval_control.py:0
+msgid "Approval bindings cannot be edited."
+msgstr "لا يمكن تعديل ارتباطات الموافقة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/approval_control.py:0
+msgid "Another authorized user must post this document."
+msgstr "يجب أن يرحّل هذا المستند مستخدم آخر مخوّل."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/approval_control.py:0
+msgid "Check the document approval before posting."
+msgstr "تحقّق من الموافقة على المستند قبل ترحيله."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/approval_control.py:0
+msgid "This record is busy. Refresh and retry."
+msgstr "يُعدّل مستخدم آخر هذا السجل. حدّث الصفحة وحاول مجددًا."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/approval_control.py:0
+msgid "Posting this document requires its posting permission."
+msgstr "يتطلب ترحيل هذا المستند صلاحية الترحيل الخاصة به."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/approval_control.py:0
+msgid "Withdraw the approval before changing this draft."
+msgstr "اسحب طلب الموافقة قبل تعديل هذه المسودة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/approval_control.py:0
+msgid "Creating an asset requires asset management rights."
+msgstr "يتطلّب إنشاء أصل صلاحية إدارة الأصول الثابتة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_process.py:0
+#: code:addons/liwan_finance/models/finance_approval_request.py:0
+msgid "Finance approval"
+msgstr "موافقة مالية"
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_process.py:0
+msgid "This approval process is unavailable."
+msgstr "مسار الموافقة هذا غير متاح."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_process.py:0
+msgid "Finance process bindings cannot be supplied as defaults."
+msgstr "لا يمكن تحديد ارتباطات مسار الموافقة المالية كقيم افتراضية."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_process.py:0
+msgid "Manage approval processes from Finance settings."
+msgstr "أدر مسارات الموافقة من إعدادات المالية."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_process.py:0
+msgid "Choose a Finance work process."
+msgstr "اختر مسار عمل للمالية."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_process.py:0
+msgid "Choose a published Finance approval process."
+msgstr "اختر مسار موافقة مالية منشورًا."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_process.py:0
+msgid "The process must belong to the governing company."
+msgstr "يجب أن يتبع المسار للمنشأة التي تُحدّد السياسة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_process.py:0
+msgid "The approval process has not been published in this branch."
+msgstr "لم يُنشر مسار الموافقة في هذا الفرع."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_process.py:0
+msgid "An approval process is already selected."
+msgstr "سبق اختيار مسار للموافقة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_process.py:0
+msgid "Remove the process from the posting policy before archiving it."
+msgstr "أزل المسار من سياسة الترحيل قبل أرشفته."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_process.py:0
+msgid "Finance reviewers"
+msgstr "مراجعو المالية"
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_process.py:0
+msgid "Only the governing company can manage this approval process."
+msgstr "لا يمكن إدارة مسار الموافقة إلا من المنشأة التي تُحدّد السياسة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_process.py:0
+msgid "Finance review"
+msgstr "مراجعة مالية"
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_request.py:0
+msgid "This document is unavailable for approval."
+msgstr "هذا المستند غير متاح للموافقة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_request.py:0
+msgid "Only a draft can change approval state."
+msgstr "لا يمكن تغيير حالة الموافقة إلا على مسودة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_request.py:0
+msgid "Use the document approval actions in Finance."
+msgstr "استخدم إجراءات الموافقة على المستند في المالية."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_request.py:0
+msgid "The approval target is unavailable."
+msgstr "المستند المطلوب اعتماده غير متاح."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_request.py:0
+msgid "The document is no longer available for submission."
+msgstr "لم يعُد المستند متاحًا لتقديم طلب الموافقة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_request.py:0
+msgid "The approval request is unavailable."
+msgstr "طلب الموافقة غير متاح."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_request.py:0
+msgid "Only the current reviewer may decide this request."
+msgstr "المراجع الحالي وحده يستطيع البتّ في هذا الطلب."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_request.py:0
+msgid "Finance requests cannot be returned."
+msgstr "لا يمكن إرجاع طلبات المالية."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_request.py:0
+msgid "The document has changed since it was submitted."
+msgstr "تغيّر المستند منذ تقديمه للموافقة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_request.py:0
+msgid "Only the settings transaction can release approvals."
+msgstr "لا يمكن إلغاء ارتباط الموافقات إلا من خلال تحديث الإعدادات."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_request.py:0
+msgid "This document changed. Refresh and try again."
+msgstr "تغيّر المستند. حدّث الصفحة وحاول مجددًا."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_request.py:0
+msgid "This document already has an approval request."
+msgstr "لهذا المستند طلب موافقة بالفعل."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_request.py:0
+msgid "This document does not require approval."
+msgstr "لا يتطلّب هذا المستند موافقة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_request.py:0
+msgid "Only the requester or a Finance setup manager may withdraw this approval."
+msgstr "لا يستطيع سحب طلب الموافقة إلا مقدّم الطلب أو مدير إعدادات المالية."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_request.py:0
+msgid "The creator cannot approve this document."
+msgstr "لا يمكن لمن أنشأ المستند الموافقة عليه."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_request.py:0
+msgid "The document changed after submission. Withdraw and resubmit it."
+msgstr "تغيّر المستند بعد تقديمه. اسحب الطلب وأعد تقديمه."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_request.py:0
+msgid "Invalid approval action."
+msgstr "إجراء الموافقة غير صالح."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_approval_request.py:0
+msgid "This request is not the current approval for the draft."
+msgstr "هذا الطلب ليس طلب الموافقة الحالي للمسودة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/payment_intent.py:0
+msgid "The settlement details changed. Cancel the draft and register the payment again."
+msgstr "تغيّرت تفاصيل التسوية. ألغِ المسودة وسجّل الدفعة من جديد."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/payment_intent.py:0
+msgid "Select invoices payable in a single batch."
+msgstr "اختر فواتير يمكن سدادها في دفعة واحدة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/payment_intent.py:0
+msgid "Validate the recipient bank account before paying."
+msgstr "تحقّق من حساب المستفيد البنكي قبل السداد."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/payment_intent.py:0
+msgid "Check the payment method, account and currency."
+msgstr "تحقّق من طريقة الدفع والحساب والعملة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/payment_intent.py:0
+msgid "Payment allocations are set by payment registration."
+msgstr "يتحدّد توزيع الدفعة عند تسجيلها."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/payment_intent.py:0
+msgid "Payment allocations cannot be edited."
+msgstr "لا يمكن تعديل توزيع الدفعة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/payment_intent.py:0
+msgid "Payment allocations are released by posting or cancelling the payment."
+msgstr "يُرفع الحجز عن توزيع الدفعة عند ترحيلها أو إلغائها."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/payment_intent.py:0
+msgid "Set an outstanding account before paying invoices."
+msgstr "حدّد حسابًا للدفعات المعلّقة قبل سداد الفواتير."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/posting_policy.py:0
+msgid "Change posting policies through Finance settings."
+msgstr "غيّر سياسات الترحيل من إعدادات المالية."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/posting_source.py:0
+msgid "A source document cannot be supplied as a default."
+msgstr "لا يمكن تعيين مستند المصدر كقيمة افتراضية."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/posting_source.py:0
+msgid "Only the originating application can create this document."
+msgstr "لا يمكن إنشاء هذا المستند إلا من تطبيقه الأصلي."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/posting_source.py:0
+msgid "Post this document in the originating application."
+msgstr "رحّل هذا المستند في تطبيقه الأصلي."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/posting_source.py:0
+msgid "The source is not available in this company."
+msgstr "المصدر غير متاح في هذه المنشأة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/posting_source.py:0
+msgid "The source has already been booked."
+msgstr "سُجّل قيد المصدر من قبل."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/posting_source.py:0
+msgid "The document origin cannot be changed."
+msgstr "لا يمكن تغيير مصدر المستند."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/posting_source.py:0
+msgid "Change this document in the originating application."
+msgstr "عدّل هذا المستند في تطبيقه الأصلي."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/posting_source.py:0
+msgid "Release the previous approval before rebuilding."
+msgstr "اسحب الموافقة السابقة قبل إعادة الإنشاء."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_move.py:0
+msgid "The originating payment cannot be changed."
+msgstr "لا يمكن تغيير الدفعة الأصلية."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_move.py:0
+msgid "A closing year cannot be edited."
+msgstr "لا يمكن تعديل سنة الإقفال."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_move.py:0
+msgid "Use the posting action."
+msgstr "استخدم إجراء الترحيل."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_move.py:0
+msgid "Generate the payment move through its payment."
+msgstr "أنشئ قيد الدفعة من خلال الدفعة نفسها."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_move.py:0
+msgid "Create a closing entry through the fiscal close."
+msgstr "أنشئ قيد الإقفال من خلال إقفال السنة المالية."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_move.py:0
+msgid "Unknown posting kind."
+msgstr "نوع الترحيل غير معروف."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_move.py:0
+#: code:addons/liwan_finance/models/account_payment.py:0
+msgid "The accounting period is locked for %(date)s."
+msgstr "الفترة المحاسبية مقفلة في %(date)s."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_move.py:0
+msgid "Post the originating payment instead."
+msgstr "رحّل الدفعة الأصلية بدلًا من هذا القيد."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment.py:0
+msgid "The transfer legs are incompatible."
+msgstr "طرفا التحويل غير متوافقين."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment.py:0
+msgid "Payment posting and links must use their own actions."
+msgstr "استخدم الإجراءات المخصّصة لترحيل الدفعات وربطها."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment.py:0
+msgid "Cancel the payment instead."
+msgstr "ألغِ الدفعة بدلًا من ذلك."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment.py:0
+msgid "Post both matching transfer legs together."
+msgstr "رحّل طرفي التحويل المتطابقين معًا."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment.py:0
+msgid "The transfer items do not balance."
+msgstr "بنود التحويل غير متوازنة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment.py:0
+msgid "The transfer items could not be reconciled."
+msgstr "تعذّرت مطابقة بنود التحويل."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment.py:0
+msgid "Only draft payments can be posted."
+msgstr "لا يمكن ترحيل إلا الدفعات المسوّدة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment.py:0
+msgid "Create payments as drafts without accounting links."
+msgstr "أنشئ الدفعات كمسودات دون روابط محاسبية."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment.py:0
+msgid "Update both transfer legs together."
+msgstr "حدّث طرفي التحويل معًا."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment.py:0
+msgid "Cancel the draft and register the payment again."
+msgstr "ألغِ المسودة وسجّل الدفعة من جديد."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_settings.py:0
+msgid "Use Finance settings to change posting controls."
+msgstr "استخدم إعدادات المالية لتغيير ضوابط الترحيل."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/finance_settings.py:0
+msgid "Only the installer can provision all companies."
+msgstr "لا يمكن تهيئة جميع المنشآت إلا أثناء تثبيت النظام."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/payment_transaction.py:0
+msgid "Post the invoices before settling the transaction."
+msgstr "رحّل الفواتير قبل تسوية المعاملة."

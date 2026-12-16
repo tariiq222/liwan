@@ -100,6 +100,11 @@ class OperationRequest(models.Model):
         """The users a resolver ``key`` names for this request; bridges override it."""
         raise ValidationError(self.env._('This reviewer resolver is not available.'))
 
+    def _operations_eligible_reviewers(self, users, capability):
+        """Only reviewers with the live stage grant and any application-specific access."""
+        service = self.env['liwan.access.service']
+        return users.filtered(lambda user: service._liwan_has_capability(user, capability, company=self.company_id))
+
     def _execute_rejected(self):
         """Effect of a rejection, run inside the decision savepoint; bridges override it."""
         return True
@@ -201,10 +206,10 @@ class OperationRequest(models.Model):
                         raise ValidationError(self.env._('This reviewer resolver is not available.'))
                     capability, candidates = entry['capability'], self._operations_resolve_reviewers(resolver)
                 else:
-                    capability, candidates = 'operations.requests.review', definition.operations_reviewer_ids
+                    capability, candidates = process._operations_named_review_capability(), definition.operations_reviewer_ids
                 service = self.env['liwan.access.service']
                 users = candidates.filtered(lambda u: u.active and not u.share and self.company_id.id in service._liwan_membership_company_ids(u) and u != self.requester_id and u not in subjects)
-                users = users.filtered(lambda u: self.env['liwan.access.service']._liwan_has_capability(u, capability, company=self.company_id))
+                users = self._operations_eligible_reviewers(users, capability)
                 skipped = not users and bool(entry and entry.get('skip_when_empty'))
                 if not users and not skipped:
                     raise process._operations_missing_reviewer(definition)
@@ -223,7 +228,8 @@ class OperationRequest(models.Model):
             for stage in snapshot:
                 if stage['skipped']:
                     self._event('stage_skipped', stage['name'])
-        self._notify_current_reviewers()
+        if self._operations_notify_participants():
+            self._notify_current_reviewers()
         return self
 
     def _prepare_tier_review_vals(self, definition, sequence):
@@ -232,6 +238,10 @@ class OperationRequest(models.Model):
             # A skipped stage is recorded as already approved, by nobody, so it never blocks the next stage.
             vals.update(status='approved', reviewed_date=fields.Datetime.now())
         return vals
+
+    def _operations_notify_participants(self):
+        """Owning applications without an Operations link can opt out of its notifications."""
+        return True
 
     def _notify_current_reviewers(self):
         # Delivery belongs to the installed notification integration.
@@ -310,10 +320,11 @@ class OperationRequest(models.Model):
             # The history row is worded by its kind; a stored sentence would be fixed in one language.
             self._event('execution_failed')
             raise
-        if self.state == 'pending':
-            self._notify_current_reviewers()
-        else:
-            self._notify_requester()
+        if self._operations_notify_participants():
+            if self.state == 'pending':
+                self._notify_current_reviewers()
+            else:
+                self._notify_requester()
         return self
 
     def _negative_decision(self, revision, comment, state):
@@ -335,7 +346,8 @@ class OperationRequest(models.Model):
             self.invalidate_recordset()
             self._event('execution_failed')
             raise
-        self._notify_requester()
+        if self._operations_notify_participants():
+            self._notify_requester()
         return self
 
     def action_reject(self, revision, comment):

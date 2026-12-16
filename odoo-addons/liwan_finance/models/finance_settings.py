@@ -1,6 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, fields, models
+from odoo.exceptions import AccessError
 
+from .approval_control import lock, lock_documents
+from .posting_policy import invalid, validate_patch
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_finance.models.posting_gate import locked_through
 
@@ -28,7 +31,13 @@ LOCKED_DEPRECIATION = (
 LOCKED_BILL_DATE = (
     ('first_open_period', 'Post on first open period'), ('refuse', 'Refuse locked bill date'),
 )
+PAYMENT_MODE = [('immediate', 'Immediate'), ('draft_then_post', 'Draft then post')]
+BRANCH_POLICY = [('inherit_parent', 'Inherit parent'), ('own', 'Own policy')]
+NO_AGE_LIMIT = -1
+AGE_KEY = 'approved_invoice_max_age_days'
 CHOICES = {
+    'payment_posting_mode': (PAYMENT_MODE, 'immediate'),
+    'branch_policy': (BRANCH_POLICY, 'inherit_parent'),
     'statement_locked_lines': (STATEMENT_LOCKED_LINES, 'refuse_file'),
     'locked_depreciation': (LOCKED_DEPRECIATION, 'carry_forward'),
     'locked_bill_date': (LOCKED_BILL_DATE, 'first_open_period'),
@@ -69,8 +78,14 @@ class LiwanFinanceSettings(models.Model):
     module_recurring = fields.Boolean(default=MODULE_DEFAULTS['recurring'])
     # Cheques. Stored now; the section arrives with its own part.
     module_cheques = fields.Boolean(default=MODULE_DEFAULTS['cheques'])
-    # Approval of documents before posting. Stored now; the section arrives with its own part.
+    # Local switch, independent of the inherited policy and accounting options.
     module_approvals = fields.Boolean(default=MODULE_DEFAULTS['approvals'])
+    branch_policy = fields.Selection(BRANCH_POLICY, required=True, default='inherit_parent')
+    payment_posting_mode = fields.Selection(PAYMENT_MODE, required=True, default='immediate')
+    approved_invoice_max_age_days = fields.Integer(required=True, default=NO_AGE_LIMIT)
+    policy_ids = fields.One2many('liwan.finance.posting.policy', 'settings_id', copy=False)
+    approval_fence = fields.Integer(default=0, copy=False, readonly=True)
+    _valid_age = models.Constraint('CHECK(approved_invoice_max_age_days >= -1)', 'Invalid age limit.')
     statement_locked_lines = fields.Selection(
         STATEMENT_LOCKED_LINES, required=True, default=CHOICE_DEFAULTS['statement_locked_lines'],
         help='What a bank statement import does with lines dated inside a locked period.',
@@ -86,6 +101,51 @@ class LiwanFinanceSettings(models.Model):
 
     _company_unique = models.Constraint('UNIQUE(company_id)', 'one finance settings record per company')
     _revision_positive = models.Constraint('CHECK(revision > 0)', 'the revision is a positive number')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        if not self.env.su:
+            raise AccessError(self.env._('Use Finance settings to change posting controls.'))
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if not self.env.su or set(vals) & {'policy_ids', 'company_id', 'approval_fence'}:
+            raise AccessError(self.env._('Use Finance settings to change posting controls.'))
+        return super().write(vals)
+
+    def _liwan_touch_approval_fence(self):
+        super().write({'approval_fence': self.approval_fence + 1})
+
+    @api.model
+    def _liwan_policy_chain(self, company):
+        """Internal projection for a checked document or setup screen. Never return ancestor ORM data on the wire."""
+        company.ensure_one()
+        rows_sudo = self.sudo().with_context(active_test=False)
+        chain = rows_sudo.browse()
+        current = rows_sudo.env['res.company'].browse(company.id)
+        while current:
+            row = rows_sudo._liwan_row(current)
+            if not row:
+                invalid('policy')
+            chain |= row
+            if row.branch_policy == 'own':
+                break
+            current = current.parent_id
+        return chain
+
+    @api.model
+    def _liwan_effective(self, company):
+        return self._liwan_policy_chain(company)[-1]
+
+    def _liwan_source_revision(self):
+        # Include identity: equal revisions on different ancestors are not interchangeable.
+        return (self.company_id.id << 31) + self.revision
+
+    @api.model
+    def _liwan_provision_all(self):
+        if not self.env.su:
+            raise AccessError(self.env._('Only the installer can provision all companies.'))
+        self._liwan_provision(self.env['res.company'].with_context(active_test=False).search([], order='id'))
 
     @api.model
     def _liwan_row(self, company):
@@ -115,15 +175,20 @@ class LiwanFinanceSettings(models.Model):
         own session; a caller who is not a member of it copies nothing.
         """
         row = self._liwan_row(company)
-        if row:
-            return row
+        if not row:
+            row = self._liwan_create_row(company)
+        self.env['liwan.finance.posting.policy']._liwan_ensure_policy_rows(row)
+        return row
+
+    @api.model
+    def _liwan_create_row(self, company):
         source = self._liwan_source_row(company.parent_id) if company.parent_id else self.browse()
         values = {
             f'module_{key}': source[f'module_{key}'] if source else default for key, default in MODULE_DEFAULTS.items()
         }
         for key, default in CHOICE_DEFAULTS.items():
-            values[key] = source[key] if source else default
-        return self.create({'company_id': company.id, **values})
+            values[key] = source[key] if source and key not in ('branch_policy', 'payment_posting_mode') else default
+        return super().create([{'company_id': company.id, **values}])
 
     @api.model
     def _liwan_provision(self, companies):
@@ -134,12 +199,14 @@ class LiwanFinanceSettings(models.Model):
         for company in companies:
             if company.parent_id:
                 self._liwan_ensure(company.parent_id)
-            self._liwan_ensure(company)
+            local = self._liwan_ensure(company)
+            if company.parent_id:
+                self._liwan_effective(company).policy_ids._liwan_validate_effective(local)
 
     @api.model
     def _liwan_current(self):
         """The settings record of the working company, created when missing."""
-        return self._liwan_ensure(self.env.company)
+        return self._liwan_row(self.env.company) or self._liwan_ensure(self.env.company)
 
     @api.model
     def _liwan_modules(self, company=None):
@@ -154,6 +221,8 @@ class LiwanFinanceSettings(models.Model):
     def _liwan_choice(self, key, company=None):
         """The value of choice setting ``key`` for ``company`` (the working one by default):
         its own, else its parent's while it has no record of its own, else the default. Reads only."""
+        if key == 'payment_posting_mode':
+            return self._liwan_effective(company or self.env.company)[key]
         row = self._liwan_source_row(company or self.env.company)
         return row[key] if row else CHOICE_DEFAULTS[key]
 
@@ -288,7 +357,15 @@ class LiwanFinanceSettings(models.Model):
                 )
         return refusals
 
-    def _liwan_apply(self, revision, modules=None, choices=None):
+    def _liwan_apply(self, revision, modules=None, choices=None, policy=None, effective_source_revision=None, confirm_own=False):
+        self.ensure_one()
+        if self.company_id != self.env.company or not self._liwan_can_manage():
+            code = 'forbidden'
+            raise LiwanAccessRule(code, 'Company and parent setup rights are required.', status=403)
+        with self.env.cr.savepoint():
+            return self._liwan_apply_locked(revision, modules or {}, choices or {}, policy, effective_source_revision, confirm_own)
+
+    def _liwan_apply_locked(self, revision, modules, choices, policy, effective_source_revision, confirm_own):
         """Write the switches ``modules`` (``{key: bool}``) and/or the choice values ``choices`` (``{key: str}``) read at
         ``revision``; the record after the write is ``self``.
 
@@ -296,17 +373,25 @@ class LiwanFinanceSettings(models.Model):
         switched off or a choice transition refused by existing data. A refusal changes nothing and leaves no audit
         event; a write that changes nothing leaves the revision as it was.
         """
-        self.ensure_one()
-        if not self._liwan_can_manage():
-            code = 'forbidden'
-            raise LiwanAccessRule(code, 'the finance settings belong to the managers of the company and its parent', status=403)
-        if self.revision != revision:
+        chain = self._liwan_policy_chain(self.company_id)
+        local = chain[0]
+        descendants = local.search([('company_id', 'child_of', self.company_id.id)])
+        affected = descendants.filtered(lambda row: local in row._liwan_policy_chain(row.company_id))
+        lock(chain | affected)
+        lock((chain | affected).policy_ids)
+        lock((chain | affected).policy_ids.process_id)
+        if self.revision != revision or (effective_source_revision is not None and effective_source_revision != chain[-1]._liwan_source_revision()):
             code = 'conflict'
             raise LiwanAccessRule(code, 'the finance settings changed since they were read', status=409)
-        changed = {key: value for key, value in (modules or {}).items() if self[f'module_{key}'] != value}
-        choices_changed = {key: value for key, value in (choices or {}).items() if self[key] != value}
-        if not changed and not choices_changed:
-            return self
+        mode = choices.get('branch_policy', self.branch_policy)
+        if self.company_id.parent_id and mode == 'inherit_parent' and (policy or {'payment_posting_mode', AGE_KEY} & choices.keys()):
+            invalid('branch_policy')
+        if len(chain) > 1 and mode == 'own' and not confirm_own:
+            invalid('confirm_own')
+        if policy is not None:
+            validate_patch(self.env, policy, modules.get('approvals', self.module_approvals))
+        changed = {key: value for key, value in modules.items() if self[f'module_{key}'] != value}
+        choices_changed = {key: value for key, value in choices.items() if self[key] != value}
         refusals = self._liwan_switch_off_refusals() if any(not value for value in changed.values()) else {}
         for key, value in changed.items():
             if not value and key in refusals:
@@ -317,16 +402,41 @@ class LiwanFinanceSettings(models.Model):
             if key in choice_refusals:
                 code, message = choice_refusals[key]
                 raise LiwanAccessRule(code, message, field=key, status=422)
-        before = {key: self[f'module_{key}'] for key in changed}
+        changes = {f'modules.{key}': (self[f'module_{key}'], value) for key, value in changed.items()}
+        changes.update({key: (self[key], value) for key, value in choices_changed.items()})
+        if policy:
+            local.policy_ids._liwan_update_policy(policy, changes)
+        if not changes:
+            return self
         written = {f'module_{key}': value for key, value in changed.items()}
-        outcome = [f'{key}: {str(before[key]).lower()}>{str(value).lower()}' for key, value in changed.items()]
-        fields_written = [f'modules.{key}' for key in changed]
-        for key, value in choices_changed.items():
-            outcome.append(f'{key}: {self[key]}>{value}')
-            fields_written.append(key)
-            written[key] = value
-        self.write({**written, 'revision': revision + 1})
+        super().write({**written, **choices_changed, 'revision': revision + 1})
+        if policy or 'approvals' in changed or {'payment_posting_mode', 'branch_policy'} & choices_changed.keys():
+            affected._liwan_sync_controls()
+
+        def display(key, value):
+            return 'null' if value is None or (key == AGE_KEY and value == NO_AGE_LIMIT) else str(value).lower()
+
+        outcome = [f'{key.removeprefix("modules.")}: {display(key, before)}>{display(key, after)}'
+                   for key, (before, after) in changes.items()]
         self.env['liwan.finance.audit.event']._liwan_log(
-            AUDIT_ACTION, self, fields_written=tuple(fields_written), outcome='; '.join(outcome),
+            AUDIT_ACTION, self, fields_written=tuple(changes), outcome='; '.join(outcome),
         )
         return self
+
+    def _liwan_bound_documents(self):
+        self.ensure_one()
+        domain = [('company_id', '=', self.company_id.id), ('state', '=', 'draft'), ('liwan_approval_request_id', '!=', False)]
+        for model in ('account.payment', 'account.move'):
+            yield self.env[model].search(domain, order='id')
+
+    def _liwan_sync_controls(self):
+        for local in self:
+            policies = self._liwan_effective(local.company_id).policy_ids
+            policies._liwan_validate_effective(local)
+            active = set(policies.filtered(lambda row: row.approval != 'off').mapped('kind')) if local.module_approvals else set()
+            for documents in local._liwan_bound_documents():
+                release = documents.filtered(lambda doc: doc._liwan_posting_kind().policy not in active)
+                if release:
+                    lock_documents(release)
+                    for approval in release.liwan_approval_request_id:
+                        approval._liwan_release_disabled('Approval disabled in Finance settings')

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { FinanceRefSchema, id, PATCH_MESSAGE, revision } from './shared'
 
 /**
  * The tenant's switches for the optional sections of Finance (`GET/PATCH /finance/settings`). Each is stored per company;
@@ -43,8 +44,70 @@ export const FinanceLockedDepreciationSchema = z.enum(['carry_forward', 'refuse'
  */
 export const FinanceLockedBillDateSchema = z.enum(['first_open_period', 'refuse'])
 
+export const FinancePostingKindSchema = z.enum(['customer_invoice', 'vendor_bill', 'payment', 'entry', 'payroll_entry', 'salary_payment'])
+export const FinanceSegregationModeSchema = z.enum(['off', 'creator_cannot_post', 'create_approve_post'])
+export const FinanceApprovalModeSchema = z.enum(['off', 'always', 'above_threshold'])
+export const FinanceInvoiceDateOnPostSchema = z.enum(['keep', 'set_at_post'])
+export const FinancePaymentPostingModeSchema = z.enum(['immediate', 'draft_then_post'])
+export const FinanceBranchPolicySchema = z.enum(['inherit_parent', 'own'])
+
+export const FinancePostingPolicySchema = z.object({
+  segregation: FinanceSegregationModeSchema,
+  approval: FinanceApprovalModeSchema,
+  threshold: z.number().nonnegative(),
+  process_id: id.nullable(),
+}).strict()
+
+export const FinanceCustomerInvoicePolicySchema = FinancePostingPolicySchema.extend({
+  invoice_date_on_post: FinanceInvoiceDateOnPostSchema,
+}).strict()
+
+const hasChanges = (patch: object) => Object.values(patch).some(value => value !== undefined)
+
+export const FinancePostingPolicyPatchSchema = FinancePostingPolicySchema.partial().strict()
+  .refine(hasChanges, PATCH_MESSAGE)
+
+const customerInvoicePolicyPatch = FinanceCustomerInvoicePolicySchema.partial().strict()
+  .refine(hasChanges, PATCH_MESSAGE)
+
+const policyMap = z.object({
+  customer_invoice: FinanceCustomerInvoicePolicySchema,
+  vendor_bill: FinancePostingPolicySchema,
+  payment: FinancePostingPolicySchema,
+  entry: FinancePostingPolicySchema,
+  // Contributed by liwan_hr_finance; absent when not installed or not visible in scope.
+  payroll_entry: FinancePostingPolicySchema.optional(),
+  salary_payment: FinancePostingPolicySchema.optional(),
+}).strict()
+
+const policyPatch = z.object({
+  customer_invoice: customerInvoicePolicyPatch.optional(),
+  vendor_bill: FinancePostingPolicyPatchSchema.optional(),
+  payment: FinancePostingPolicyPatchSchema.optional(),
+  entry: FinancePostingPolicyPatchSchema.optional(),
+  payroll_entry: FinancePostingPolicyPatchSchema.optional(),
+  salary_payment: FinancePostingPolicyPatchSchema.optional(),
+}).strict().refine(hasChanges, PATCH_MESSAGE)
+
+const inheritableSettings = z.object({
+  payment_posting_mode: FinancePaymentPostingModeSchema,
+  approved_invoice_max_age_days: z.number().int().nonnegative().nullable(),
+  policy: policyMap,
+}).strict()
+
+export const FinanceApprovalSettingsSchema = inheritableSettings.extend({
+  branch_policy: FinanceBranchPolicySchema,
+  policy_source: FinanceRefSchema,
+  policy_inherited: z.boolean(),
+  policy_read_only: z.boolean(),
+  effective_source_revision: revision,
+  /** Local dormant values shown before reactivating own policy; never written through the effective source. */
+  own_policy: inheritableSettings.nullable(),
+  pending_approval_count: z.number().int().nonnegative(),
+}).strict()
+
 /** `can_manage`: the caller holds `finance.setup.manage` in the working company and in its parent company (the working company itself for a root). */
-export const FinanceSettingsSchema = z.object({
+export const FinanceSettingsSchema = FinanceApprovalSettingsSchema.extend({
   modules,
   statement_locked_lines: FinanceStatementLockedLinesSchema,
   locked_depreciation: FinanceLockedDepreciationSchema,
@@ -53,25 +116,57 @@ export const FinanceSettingsSchema = z.object({
   revision: z.number().int().positive(),
 }).strict()
 
-const modulesPatch = modules.partial().strict().refine(
-  patch => Object.keys(patch).length > 0, { message: 'nothing to change' },
-)
+const modulesPatch = modules.partial().strict().refine(hasChanges, PATCH_MESSAGE)
 
-/** PATCH /finance/settings: the switches and/or policy choices to change (at least one), read at `revision` (409 `conflict` when it is stale). */
-export const FinanceSettingsPatchSchema = z.object({
+const settingsChanges = z.object({
   modules: modulesPatch.optional(),
   statement_locked_lines: FinanceStatementLockedLinesSchema.optional(),
   locked_depreciation: FinanceLockedDepreciationSchema.optional(),
   locked_bill_date: FinanceLockedBillDateSchema.optional(),
+  branch_policy: FinanceBranchPolicySchema.optional(),
+  payment_posting_mode: FinancePaymentPostingModeSchema.optional(),
+  approved_invoice_max_age_days: inheritableSettings.shape.approved_invoice_max_age_days.optional(),
+  policy: policyPatch.optional(),
+}).strict()
+
+const needsApproval = (mode: FinanceApprovalMode | undefined) => mode === 'always' || mode === 'above_threshold'
+const needsSeparateActor = (policy: FinancePostingPolicyPatch | undefined) => Boolean(policy && (
+  needsApproval(policy.approval) || policy.segregation === 'creator_cannot_post' || policy.segregation === 'create_approve_post'
+))
+
+/** PATCH /finance/settings: the switches and/or policy choices to change (at least one), read at `revision` (409 `conflict` when it is stale). */
+export const FinanceSettingsPatchSchema = settingsChanges.extend({
   revision: z.number().int().positive(),
-}).strict().refine(
-  patch =>
-    patch.modules !== undefined
-    || patch.statement_locked_lines !== undefined
-    || patch.locked_depreciation !== undefined
-    || patch.locked_bill_date !== undefined,
-  { message: 'nothing to change' },
-)
+  effective_source_revision: revision.optional(),
+  confirm_own: z.boolean().optional(),
+}).strict().superRefine((patch, ctx) => {
+  const issue = (path: string[], message: string) => ctx.addIssue({ code: 'custom', path, message })
+  if (!Object.keys(settingsChanges.shape).some(key => patch[key as keyof z.infer<typeof settingsChanges>] !== undefined)) {
+    issue([], PATCH_MESSAGE.message)
+  }
+  if (patch.confirm_own !== undefined && patch.branch_policy !== 'own') {
+    issue(['confirm_own'], 'Confirming a switch requires branch_policy to be own')
+  }
+  // Only refuse contradictions visible in this partial body. The server validates the merged company and branch policies.
+  for (const kind of FinancePostingKindSchema.options) {
+    const policy = patch.policy?.[kind]
+    if (!policy) continue
+    const threeWay = policy.segregation === 'create_approve_post'
+    if (threeWay && policy.approval === 'off') {
+      issue(['policy', kind, 'approval'], 'Three-way segregation requires approval')
+    }
+    if ((threeWay || needsApproval(policy.approval)) && policy.process_id === null) {
+      issue(['policy', kind, 'process_id'], 'An approval process is required')
+    }
+    if (patch.modules?.approvals === false && (threeWay || needsApproval(policy.approval))) {
+      issue(['policy', kind, threeWay ? 'segregation' : 'approval'], 'Enable the approvals module to configure active approval')
+    }
+  }
+  if (patch.modules?.approvals === true && patch.payment_posting_mode === 'immediate'
+    && (needsSeparateActor(patch.policy?.payment) || needsSeparateActor(patch.policy?.salary_payment))) {
+    issue(['payment_posting_mode'], 'Use draft_then_post with a payment policy that requires another actor')
+  }
+})
 
 /** The sector preset keys: named bundles of settings values (`GET /finance/settings/presets`). */
 export const FinanceSettingsPresetKeySchema = z.enum(['services', 'trading', 'contracting', 'import_distribution'])
@@ -82,7 +177,12 @@ export const FinanceSettingsPresetKeySchema = z.enum(['services', 'trading', 'co
  */
 export const FinanceSettingsPresetSchema = z.object({
   key: FinanceSettingsPresetKeySchema,
-  values: z.object({ modules: modules.partial().strict() }).strict(),
+  values: z.object({
+    modules: modules.pick({ cheques: true, multi_currency: true }).partial().strict().optional(),
+    policy: z.object({
+      vendor_bill: z.object({ segregation: z.enum(['off', 'creator_cannot_post']) }).strict(),
+    }).strict().optional(),
+  }).strict(),
   matches: z.boolean(),
 }).strict()
 
@@ -97,6 +197,16 @@ export type FinanceSections = z.infer<typeof FinanceSectionsSchema>
 export type FinanceStatementLockedLines = z.infer<typeof FinanceStatementLockedLinesSchema>
 export type FinanceLockedDepreciation = z.infer<typeof FinanceLockedDepreciationSchema>
 export type FinanceLockedBillDate = z.infer<typeof FinanceLockedBillDateSchema>
+export type FinancePostingKind = z.infer<typeof FinancePostingKindSchema>
+export type FinanceSegregationMode = z.infer<typeof FinanceSegregationModeSchema>
+export type FinanceApprovalMode = z.infer<typeof FinanceApprovalModeSchema>
+export type FinanceInvoiceDateOnPost = z.infer<typeof FinanceInvoiceDateOnPostSchema>
+export type FinancePaymentPostingMode = z.infer<typeof FinancePaymentPostingModeSchema>
+export type FinanceBranchPolicy = z.infer<typeof FinanceBranchPolicySchema>
+export type FinancePostingPolicy = z.infer<typeof FinancePostingPolicySchema>
+export type FinanceCustomerInvoicePolicy = z.infer<typeof FinanceCustomerInvoicePolicySchema>
+export type FinancePostingPolicyPatch = z.infer<typeof FinancePostingPolicyPatchSchema>
+export type FinanceApprovalSettings = z.infer<typeof FinanceApprovalSettingsSchema>
 export type FinanceSettings = z.infer<typeof FinanceSettingsSchema>
 export type FinanceSettingsPatch = z.infer<typeof FinanceSettingsPatchSchema>
 export type FinanceSettingsPresetKey = z.infer<typeof FinanceSettingsPresetKeySchema>

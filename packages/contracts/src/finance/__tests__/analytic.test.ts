@@ -11,6 +11,7 @@ import {
   FinanceInvoiceDetailSchema,
   JournalEntryCreateSchema,
 } from '..'
+import { NO_APPROVAL_DETAIL } from './approval-samples'
 
 const ACCOUNT_REF = { id: 5, name: 'Riyadh', code: 'RYD' }
 const PLAN = { id: 3, name: 'Branches', parent: null }
@@ -70,6 +71,7 @@ describe('finance analytic schemas', () => {
       id: 1, name: 'INV/1', move_type: 'out_invoice', state: 'posted', payment_state: 'paid',
       partner: null, journal: { id: 1, name: 'Sales' }, date: '2026-10-18', invoice_date: '2026-10-18', invoice_date_due: null, payment_term: null, currency: 'SAR',
       amount_untaxed: 1000, amount_tax: 150, amount_total: 1150, amount_residual: 0, zatca_environment: null, ref: '', debit_origin: null, credit_origin: null, zatca: null, allowed_actions: [], blocked_actions: [],
+      approval: NO_APPROVAL_DETAIL,
       lines: [{
         id: 1, name: 'x', product: null, account: null, quantity: 1, price_unit: 1000, discount: 0, taxes: [],
         price_subtotal: 1000, price_total: 1150, analytic_distribution: [share], asset_profile: null, asset: null,

@@ -17,6 +17,7 @@ import {
   FinancePaymentListSchema,
   FinancePaymentSchema,
 } from '..'
+import { NO_APPROVAL, NO_APPROVAL_DETAIL } from './approval-samples'
 
 const INVOICE = {
   id: 3,
@@ -36,6 +37,7 @@ const INVOICE = {
   amount_total: 1150,
   amount_residual: 1150,
   zatca_environment: null,
+  approval: NO_APPROVAL,
 }
 const LINE = {
   id: 11,
@@ -67,6 +69,7 @@ const PAYMENT = {
   unallocated: 0,
   exchange_difference: 0,
   invoices: [],
+  approval: NO_APPROVAL,
   allowed_actions: ['cancel'],
   blocked_actions: [],
 }
@@ -116,7 +119,7 @@ describe('finance schemas', () => {
 })
 
 describe('the action contract of a finance record', () => {
-  const detail = { ...INVOICE, ref: '', debit_origin: null, credit_origin: null, zatca: null, lines: [LINE] }
+  const detail = { ...INVOICE, approval: NO_APPROVAL_DETAIL, ref: '', debit_origin: null, credit_origin: null, zatca: null, lines: [LINE] }
 
   it('carries what the server allows and why it blocks the rest', () => {
     const body = {
@@ -149,7 +152,7 @@ describe('the action contract of a finance record', () => {
 
 describe('FinanceInvoiceDetailSchema', () => {
   it('adds the reference, the debit origin, the ZATCA block and the lines to the list shape', () => {
-    const detail = { ...INVOICE, ref: 'PO-1', debit_origin: null, credit_origin: null, zatca: null, lines: [LINE], allowed_actions: ['pdf'], blocked_actions: [] }
+    const detail = { ...INVOICE, approval: NO_APPROVAL_DETAIL, ref: 'PO-1', debit_origin: null, credit_origin: null, zatca: null, lines: [LINE], allowed_actions: ['pdf'], blocked_actions: [] }
     expect(FinanceInvoiceDetailSchema.parse(detail)).toEqual(detail)
     const note = { ...detail, debit_origin: { id: 3, name: 'INV/2026/0003' } }
     expect(FinanceInvoiceDetailSchema.parse(note)).toEqual(note)
@@ -164,7 +167,7 @@ describe('FinanceInvoiceDetailSchema', () => {
   })
 
   it('carries the ZATCA block of a Saudi sale document and is strict about it', () => {
-    const detail = { ...INVOICE, ref: '', debit_origin: null, credit_origin: null, lines: [LINE], allowed_actions: [], blocked_actions: [] }
+    const detail = { ...INVOICE, approval: NO_APPROVAL_DETAIL, ref: '', debit_origin: null, credit_origin: null, lines: [LINE], allowed_actions: [], blocked_actions: [] }
     const submission = { state: 'accepted', mode: 'clearance', errors: [], warnings: [], qr_present: true, retry_count: 0, last_attempt_at: null, next_retry_at: null, environment: 'preprod' }
     const zatca = { qr_code: 'AQ==', confirmation_datetime: '2026-10-18T09:30:00Z', submission }
     expect(FinanceInvoiceDetailSchema.parse({ ...detail, zatca })).toEqual({ ...detail, zatca })

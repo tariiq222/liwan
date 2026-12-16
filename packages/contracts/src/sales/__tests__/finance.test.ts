@@ -107,6 +107,8 @@ describe('the source order of a finance invoice', () => {
     journal: { id: 1, name: 'Sales' }, date: '2026-10-18', invoice_date: null, invoice_date_due: null, payment_term: null, currency: 'SAR',
     amount_untaxed: 100, amount_tax: 15, amount_total: 115, amount_residual: 115, zatca_environment: null, ref: '', debit_origin: null, credit_origin: null, zatca: null,
     lines: [], allowed_actions: [], blocked_actions: [],
+    approval: { required: false, status: 'not_required', frozen: false, request_id: null, revision: null,
+      document_revision: 0, allowed_actions: [], blocked_actions: [], steps: null, events: null, cycle: null, process_revision: null },
   }
   it('is optional, null for a caller who cannot read it, and an id and a number otherwise', () => {
     const parsed = FinanceInvoiceDetailSchema.safeParse(DETAIL)

@@ -2,6 +2,7 @@
 from odoo import api, fields, models
 from odoo.exceptions import AccessError
 
+from odoo.addons.liwan_core.models.protected_write import marked
 from odoo.addons.liwan_finance.models.posting_gate import (
     PostingRefused,
     is_period_locked,
@@ -211,6 +212,11 @@ class AccountAsset(models.Model):
 
 class AccountAssetLine(models.Model):
     _inherit = 'account.asset.line'
+
+    def create_move(self):
+        # OCA only writes the link to the depreciation line after posting its move.
+        with marked(self.env, {'liwan.finance.depreciating': self.asset_id.ids}):
+            return super().create_move()
 
     def _liwan_expected_init_entry(self):
         """``(in_locked, is_opening, is_zero, expected_init)`` for one unposted depreciation line."""

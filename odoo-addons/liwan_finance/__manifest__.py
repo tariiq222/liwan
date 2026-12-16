@@ -2,7 +2,7 @@
 {
     'name': 'liwan Finance',
     'summary': 'liwan platform: the Finance application — /api/v1/finance over account and l10n_sa',
-    'version': '19.0.1.15.0',
+    'version': '19.0.1.16.0',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',
@@ -26,6 +26,7 @@
     # balance sheet, Zakat base), mis_builder_budget (budgets by account) and account_statement_import_camt (the CAMT
     # parser behind the bank statement import, with account_statement_import_file and _base; no wizard is used).
     'depends': [
+        'liwan_approval_service',
         'liwan_api', 'liwan_notify', 'liwan_customers', 'liwan_products', 'liwan_integrations_sa', 'analytic', 'account', 'account_payment', 'account_debit_note', 'base_vat', 'l10n_sa', 'l10n_sa_edi',
         'account_financial_report', 'partner_statement', 'account_asset_management',
         'account_reconcile_oca', 'mis_builder', 'mis_builder_budget',
@@ -34,6 +35,7 @@
     'data': [
         'security/finance_capability_groups.xml',
         'security/ir.model.access.csv',
+        'security/ir.model.access-approval.csv',
         'security/finance_audit_rules.xml',
         'data/finance_access_permissions.xml',
         'data/finance_mis_reports.xml',

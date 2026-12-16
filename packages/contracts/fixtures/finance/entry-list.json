@@ -2,8 +2,18 @@
   "items": [
     {
       "amount_total": 500.0,
+      "approval": {
+        "allowed_actions": [],
+        "blocked_actions": [],
+        "document_revision": 3,
+        "frozen": false,
+        "request_id": null,
+        "required": false,
+        "revision": null,
+        "status": "not_required"
+      },
       "currency": "SAR",
-      "date": "2026-10-19",
+      "date": "2026-12-16",
       "id": 1,
       "journal": {
         "id": 2,
@@ -15,6 +25,16 @@
     },
     {
       "amount_total": 500.0,
+      "approval": {
+        "allowed_actions": [],
+        "blocked_actions": [],
+        "document_revision": 3,
+        "frozen": false,
+        "request_id": null,
+        "required": false,
+        "revision": null,
+        "status": "not_required"
+      },
       "currency": "SAR",
       "date": "2026-10-18",
       "id": 3,
@@ -28,6 +48,16 @@
     },
     {
       "amount_total": 100.0,
+      "approval": {
+        "allowed_actions": [],
+        "blocked_actions": [],
+        "document_revision": 3,
+        "frozen": false,
+        "request_id": null,
+        "required": false,
+        "revision": null,
+        "status": "not_required"
+      },
       "currency": "SAR",
       "date": "2026-10-18",
       "id": 4,
@@ -41,6 +71,16 @@
     },
     {
       "amount_total": 100.0,
+      "approval": {
+        "allowed_actions": [],
+        "blocked_actions": [],
+        "document_revision": 3,
+        "frozen": false,
+        "request_id": null,
+        "required": false,
+        "revision": null,
+        "status": "not_required"
+      },
       "currency": "SAR",
       "date": "2026-10-18",
       "id": 5,

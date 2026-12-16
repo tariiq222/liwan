@@ -2,11 +2,11 @@
 from collections import defaultdict
 from decimal import Decimal
 
-from odoo import Command, api, fields, models
+from odoo import api, fields, models
 
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_core.models.protected_write import marked
-from odoo.addons.liwan_finance.models.posting_gate import attempt, require_balanced
+from odoo.addons.liwan_finance.models.posting_source import lock_source, stage_or_post
 from odoo.addons.liwan_hr.models.payroll_math import money
 from odoo.addons.liwan_hr_finance.models.account_move import NET_CREATE_MARKER
 from odoo.addons.liwan_hr_finance.models.payroll_finance_settings import account_field
@@ -137,17 +137,11 @@ class LiwanHrPayrollPosting(models.AbstractModel):
         return journal
 
     @api.model
-    def _liwan_create_entry(self, run, journal, ref, origin, lines):
-        """Create the run's entry of ``lines`` in its company on its end date and post it."""
-        move = self.env['account.move'].create({
-            'move_type': 'entry', 'date': run.date_end, 'journal_id': journal.id, 'ref': ref,
-            'liwan_payroll_origin': origin,
-            'line_ids': [
-                Command.create({key: value for key, value in line.items() if key != 'employee_id'}) for line in lines
-            ],
-        })
-        attempt(move._liwan_as_posting_kind(f'payroll_{origin}').action_post, day=run.date_end, journal=journal, company=run.company_id)
-        return move
+    def _liwan_create_entry(self, run, journal, ref, origin, lines, facts=None):
+        """Employee references are preview metadata, not journal fields."""
+        items = [{key: value for key, value in line.items() if key != 'employee_id'} for line in lines]
+        with marked(self.env, {NET_CREATE_MARKER: [self.env.uid]}):
+            return stage_or_post(run, f'payroll_{origin}', journal, run.date_end, {'ref': ref}, lines=items, facts=facts)
 
     def _liwan_preview(self, run):
         """``(settings, lines, warnings)`` of the preview, refusing what posting refuses."""
@@ -158,23 +152,22 @@ class LiwanHrPayrollPosting(models.AbstractModel):
 
     def _liwan_post(self, run):
         """Book the approved ``run`` and post its entry; the run becomes ``posted``."""
-        run.ensure_one()
+        lock_source(run)
         run._liwan_require_state(('approved',), self.env._('Only an approved run can be posted.'))
         if self.env['liwan.hr.payroll.eos.provision'].search_count([('company_id', '=', run.company_id.id), ('month', '>', run.date_start)]):
             raise ApiError(422, 'provision_after_run', 'a later month already has its end-of-service provision', field='state')
         settings = self.env['liwan.hr.payroll.finance.settings']._liwan_for_company(run.company_id)
         journal = self._liwan_journal(settings)
         lines, _warnings = self._liwan_posting_lines(run, settings)
-        require_balanced(lines, company=run.company_id)
-        with marked(self.env, {NET_CREATE_MARKER: [self.env.uid]}):
-            move = self._liwan_create_entry(run, journal, run.name, 'run', lines)
-        run.write({'liwan_move_id': move.id, 'liwan_state': 'posted'})
+        move = self._liwan_create_entry(run, journal, run.name, 'run', lines)
+        if move.state == 'posted':
+            run.write({'liwan_move_id': move.id, 'liwan_state': 'posted'})
         return move
 
     @api.model
     def _liwan_record_payment(self, run, journal, day):
         """Pay the salaries payable of the posted ``run`` from ``journal`` on ``day``; the run becomes ``paid``."""
-        run.ensure_one()
+        lock_source(run)
         run._liwan_require_state(('posted',), self.env._('Only a posted run can be paid.'))
         if journal.company_id != run.company_id or journal.type not in PAYMENT_JOURNAL_TYPES:
             raise ApiError(422, 'invalid', 'the journal must be a bank or cash journal', field='journal_id')
@@ -196,13 +189,12 @@ class LiwanHrPayrollPosting(models.AbstractModel):
         if amount <= 0:
             raise ApiError(422, 'invalid', 'the run owes no salaries payable', field='state')
         owed = owed.filtered(lambda line: not line.reconciled)
-        kinds = self.env['account.move']._liwan_posting_kinds()
-        payment = self.env['account.payment'].create({
+        payment = stage_or_post(run, 'payroll_payment', journal, day, {
             'payment_type': 'outbound', 'partner_type': 'supplier', 'amount': float(amount),
-            'date': day, 'journal_id': journal.id, 'memo': run.name, 'destination_account_id': payable.id,
-        })
-        attempt(payment.with_context(liwan_posting_kind=kinds['payroll_payment']).action_post, day=day, journal=journal, company=run.company_id)
-        payment.move_id.liwan_payroll_origin = 'payment'
+            'memo': run.name, 'destination_account_id': payable.id,
+        }, facts=[(line.id, line.amount_residual) for line in owed])
+        if payment.state == 'draft':
+            return payment
         (owed | payment.move_id.line_ids.filtered(lambda line: line.account_id == payable and line.debit > 0)).reconcile()
         if not all(owed.mapped('reconciled')):
             raise ApiError(422, 'invalid', 'the salaries payable of the run were not fully paid', field='state')

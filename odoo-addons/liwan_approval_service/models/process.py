@@ -161,9 +161,14 @@ class OperationProcess(models.Model):
         process.write({'name': text(self.env, name, 'name', 200, True), 'description': text(self.env, description, 'description', 20000), 'execution_kind': execution_kind, 'purpose': purpose, 'stage_approval_mode': stage_approval_mode, 'step_ids': prepared, 'state': 'draft', 'revision': self.revision + 1})
         return self
 
+    def _operations_named_review_capability(self):
+        """The stage grant for named users, at publication and in the submitted snapshot."""
+        return 'operations.requests.review'
+
     def _ineligible_reviewers(self, users):
         service = self.env['liwan.access.service']
-        return users.filtered(lambda user: not service._liwan_has_capability(user, 'operations.requests.review', company=self.company_id))
+        capability = self._operations_named_review_capability()
+        return users.filtered(lambda user: not service._liwan_has_capability(user, capability, company=self.company_id))
 
     def action_publish(self, revision):
         self.ensure_one()
@@ -187,7 +192,7 @@ class OperationProcess(models.Model):
                 users = reviewer_users(self.env, step.reviewer_ids.ids)
                 if self._ineligible_reviewers(users):
                     code = 'reviewer_not_eligible'
-                    raise LiwanAccessRule(code, self.env._('Every reviewer needs the operations review capability.'), field='steps')
+                    raise LiwanAccessRule(code, self.env._('Every reviewer needs the stage review capability.'), field='steps')
             definitions.append({
                 'name': step.name, 'model_id': self.env['ir.model']._get('liwan.operation.request').id,
                 'company_id': self.company_id.id, 'sequence': 100 - step.sequence,

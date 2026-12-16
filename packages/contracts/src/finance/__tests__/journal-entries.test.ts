@@ -5,6 +5,7 @@ import {
   JournalEntryListSchema,
   JournalEntryPatchSchema,
 } from '..'
+import { NO_APPROVAL, NO_APPROVAL_DETAIL } from './approval-samples'
 
 const DEBIT = { account_id: 4, name: 'Rent', debit: 500 }
 const CREDIT = { account_id: 9, partner_id: 7, name: 'Rent', credit: 500 }
@@ -12,9 +13,11 @@ const ENTRY = { journal_id: 3, date: '2026-10-18', ref: 'ADJ-1', lines: [DEBIT, 
 const SUMMARY = {
   id: 1, name: 'MISC/2026/10/0001', state: 'posted', date: '2026-10-18', ref: 'ADJ-1',
   journal: { id: 3, name: 'Miscellaneous Operations' }, currency: 'SAR', amount_total: 500,
+  approval: NO_APPROVAL,
 }
 const DETAIL = {
   ...SUMMARY,
+  approval: NO_APPROVAL_DETAIL,
   lines: [
     { id: 1, account: { id: 4, name: '600 Rent' }, partner: null, name: 'Rent', debit: 500, credit: 0, analytic_distribution: [] },
     { id: 2, account: { id: 9, name: '200 Payable' }, partner: { id: 7, name: 'Al Noor' }, name: 'Rent', debit: 0, credit: 500, analytic_distribution: [] },

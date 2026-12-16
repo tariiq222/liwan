@@ -4,9 +4,34 @@ from collections import defaultdict
 from odoo import api, models
 from odoo.exceptions import ValidationError
 
+from . import approval_control as control
+
 
 class AccountMoveLine(models.Model):
     _inherit = 'account.move.line'
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        moves = self.env['account.move'].browse({
+            vals.get('move_id', self.env.context.get('default_move_id')) for vals in vals_list
+        } - {False, None})
+        self._liwan_guard_parent(moves)
+        return super().create(vals_list)
+
+    def write(self, vals):
+        moves = self.move_id
+        if vals.get('move_id'):
+            moves |= self.env['account.move'].browse(vals['move_id'])
+        self._liwan_guard_parent(moves)
+        return super().write(vals)
+
+    def unlink(self):
+        self._liwan_guard_parent(self.move_id)
+        return super().unlink()
+
+    def _liwan_guard_parent(self, moves):
+        creating = self.env.cr.precommit.data.get('liwan.finance.creating')
+        control.guard_edit(moves.filtered(lambda move: move.state == 'draft' and (not creating or move.liwan_approval_request_id)))
 
     def _liwan_unregistered_sale_lines(self):
         """The invoice lines of sale documents (receipts included) whose establishment is not registered for VAT.
@@ -46,8 +71,8 @@ class AccountMoveLine(models.Model):
         stored fact tells the gate they are system entries; they are posted as the ``exchange_difference`` kind.
         Only a reconciliation reaches this, and the entry follows the user action that caused it, which the gate
         already judged."""
-        kind = self.env['account.move']._liwan_posting_kinds()['exchange_difference']
-        moves = super(AccountMoveLine, self.with_context(liwan_posting_kind=kind))._create_exchange_difference_moves(
+        origin = self.env['account.move']._liwan_as_posting_kind('exchange_difference')
+        moves = super(AccountMoveLine, self.with_env(origin.env))._create_exchange_difference_moves(
             exchange_diff_values_list,
         )
         return moves.with_env(self.env)

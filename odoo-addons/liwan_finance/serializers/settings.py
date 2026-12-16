@@ -5,10 +5,13 @@ from odoo.addons.liwan_finance.models.finance_presets import (
     preset_matches,
 )
 from odoo.addons.liwan_finance.models.finance_settings import (
+    AGE_KEY,
     CHOICE_KEYS,
     CHOICE_VALUES,
     MODULE_KEYS,
+    NO_AGE_LIMIT,
 )
+from odoo.addons.liwan_finance.models.posting_policy import DEFAULTS
 
 
 def dump_sections(modules):
@@ -16,22 +19,62 @@ def dump_sections(modules):
     return {'modules': {key: modules[key] for key in MODULE_KEYS}}
 
 
-def dump_settings(modules, choices, revision, can_manage):
+def _controls(env, row):
+    policies = {}
+    by_kind = {item.kind: item for item in row.policy_ids}
+    for key, kind in env['account.move']._liwan_policy_kinds().items():
+        if kind.adapter and not kind.adapter(env, env.company):
+            continue
+        item = by_kind.get(key)
+        values = dict(DEFAULTS)
+        if item:
+            process = item.process_id
+            if process and row.company_id != env.company:
+                # A branch can only refer to its own publication. A disabled section
+                # may have no mirror of the latest revision until activation.
+                process = process._liwan_local_process(env.company) if env['liwan.finance.settings']._liwan_module_enabled('approvals') else False
+            values.update(segregation=item.segregation, approval=item.approval,
+                          process_id=process.id if process else None, threshold=item.currency_id.round(item.threshold) + 0.0)
+        if key == 'customer_invoice':
+            values['invoice_date_on_post'] = item.invoice_date_on_post if item else 'keep'
+        policies[key] = values
+    age = row[AGE_KEY] if row else NO_AGE_LIMIT
+    return {'payment_posting_mode': row.payment_posting_mode if row else 'immediate',
+            AGE_KEY: age if age != NO_AGE_LIMIT else None, 'policy': policies}
+
+
+def dump_settings(settings, modules, choices, revision, can_manage):
     """The settings wire shape; ``can_manage`` is whether the caller passes the authorization of a settings write."""
+    env = settings.env
+    local = settings._liwan_row(env.company)
+    chain = settings._liwan_policy_chain(env.company) if local else local
+    current = chain[:1]
+    effective = chain[-1:]
+    source = effective.company_id or env.company
+    inherited = source != env.company
+    pending = sum(len(docs.liwan_approval_request_id.filtered(lambda r: r.state == 'pending'))
+                  for docs in current._liwan_bound_documents()) if current and can_manage else 0
     return {
         **dump_sections(modules),
         **{key: choices[key] for key in CHOICE_KEYS},
+        **_controls(env, effective),
+        'pending_approval_count': pending,
+        'policy_source': {'id': source.id, 'name': source.name},
+        'policy_inherited': inherited,
+        'policy_read_only': inherited or not can_manage,
+        'effective_source_revision': effective._liwan_source_revision() if effective else (source.id << 31) + revision,
+        'own_policy': _controls(env, current) if inherited and can_manage else None,
         'can_manage': can_manage,
         'revision': revision,
     }
 
 
-def dump_presets(modules):
+def dump_presets(settings):
     """The sector presets: each as the values it would write and whether the settings already hold all of them."""
-    items = [
-        {'key': key, 'values': {'modules': dict(values['modules'])}, 'matches': preset_matches(values, modules)}
-        for key, values in SECTOR_PRESETS.items()
-    ]
+    items = []
+    for key, preset in SECTOR_PRESETS.items():
+        values = {'modules': preset['modules']} if settings['policy_read_only'] else preset
+        items.append({'key': key, 'values': values, 'matches': preset_matches(values, settings)})
     return {'items': items, 'total': len(items)}
 
 
@@ -57,17 +100,30 @@ def _parse_choice(key, raw):
 
 
 def parse_settings_patch(payload):
-    """``(revision, modules, choices)`` of a settings write (``modules`` is ``None`` when absent, ``choices`` is a
-    dict of the choice keys present; at least one switch or choice is present), or a 422."""
-    unknown = sorted(set(payload) - {'modules', 'revision', *CHOICE_KEYS})
+    """Preserve null, zero and omitted age as three different inputs."""
+    unknown = sorted(set(payload) - {'modules', 'revision', 'effective_source_revision', 'confirm_own', 'policy', AGE_KEY, *CHOICE_KEYS})
     if unknown:
         raise ApiError(422, 'invalid', f'field {unknown[0]!r} is not accepted', field=unknown[0])
     revision = payload.get('revision')
     if not isinstance(revision, int) or isinstance(revision, bool) or revision < 1:
         raise ApiError(422, 'invalid', 'revision must be a positive integer', field='revision')
     present_choices = [key for key in CHOICE_KEYS if key in payload]
-    if 'modules' not in payload and not present_choices:
+    if not {'modules', AGE_KEY, 'policy'} & payload.keys() and not present_choices:
         raise ApiError(422, 'invalid', 'nothing to change')
     modules = _parse_modules(payload['modules']) if 'modules' in payload else None
     choices = {key: _parse_choice(key, payload[key]) for key in present_choices}
-    return revision, modules, choices
+    if AGE_KEY in payload:
+        age = payload[AGE_KEY]
+        if age is not None and (type(age) is not int or not 0 <= age <= 2147483647):
+            raise ApiError(422, 'invalid', 'expected a nonnegative number of days or null', field=AGE_KEY)
+        choices[AGE_KEY] = age if age is not None else NO_AGE_LIMIT
+    source = payload.get('effective_source_revision')
+    if 'effective_source_revision' in payload and (type(source) is not int or source < 0):
+        raise ApiError(422, 'invalid', 'invalid source revision', field='effective_source_revision')
+    confirm = payload.get('confirm_own', False)
+    if not isinstance(confirm, bool) or ('confirm_own' in payload and choices.get('branch_policy') != 'own'):
+        raise ApiError(422, 'invalid', 'confirm the branch policy change', field='confirm_own')
+    if 'policy' in payload and not payload['policy']:
+        raise ApiError(422, 'invalid', 'expected at least one policy change', field='policy')
+    return {'revision': revision, 'modules': modules, 'choices': choices, 'policy': payload.get('policy'),
+            'effective_source_revision': source, 'confirm_own': confirm}
