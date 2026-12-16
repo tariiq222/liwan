@@ -3,8 +3,8 @@ import type { SlideoverProps } from '@nuxt/ui'
 import { useMediaQuery } from '@vueuse/core'
 import AppSidebar from '@/components/shell/AppSidebar.vue'
 
-// The tab bar and the tablet rail open the same labelled navigation. Keep it open across the phone/tablet
-// breakpoint; only the full sidebar makes the drawer redundant.
+// The tab bar and the tablet rail open the same labelled navigation, with settings and help in the footer.
+// Keep it open across the phone/tablet breakpoint; only the full sidebar makes the drawer redundant.
 
 const open = defineModel<boolean>('open', { default: false })
 const { t, localeProperties } = useI18n()

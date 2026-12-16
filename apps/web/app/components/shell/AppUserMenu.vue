@@ -88,7 +88,7 @@ const items = computed<DropdownMenuItem[][]>(() => [
     :modal="false"
     :disabled="!hydrated"
     :content="{ align: 'end', sideOffset: 8 }"
-    :ui="{ content: 'approved-account-menu min-w-68', item: 'min-h-(--liwan-control-h) text-sm' }"
+    :ui="{ content: 'approved-account-menu min-w-68', item: 'min-h-(--liwan-control-h) text-(length:--account-label-size)' }"
     :external-icon="false"
   >
     <button type="button" class="liwan-user" data-testid="account-menu" :disabled="!hydrated" :aria-label="label">
@@ -106,27 +106,27 @@ const items = computed<DropdownMenuItem[][]>(() => [
       <div class="flex min-w-0 items-center gap-3 py-1" data-testid="user-menu-employee">
         <span class="grid size-10 shrink-0 place-items-center rounded-full bg-(--liwan-ink) text-(--liwan-on-ink) font-semibold" aria-hidden="true">{{ initial }}</span>
         <span class="grid min-w-0">
-          <span class="truncate text-sm font-semibold text-highlighted">{{ name }}</span>
-          <span v-if="caption" class="truncate text-xs text-muted">{{ caption }}</span>
+          <span class="truncate font-semibold text-highlighted">{{ name }}</span>
+          <span v-if="caption" class="truncate text-muted">{{ caption }}</span>
         </span>
       </div>
     </template>
     <template #appearance>
       <div class="grid w-full gap-1 py-0.5" data-testid="user-menu-appearance">
-        <span class="text-start text-xs font-medium text-muted">{{ t('nav.userMenu.appearance') }}</span>
-        <SharedSegmentedControl block size="sm" class="w-full" :model-value="mode" :items="appearanceItems" :label="t('nav.userMenu.appearance')" @update:model-value="setMode($event === 'dark' ? 'dark' : 'light')" />
+        <span class="text-start font-medium text-muted">{{ t('nav.userMenu.appearance') }}</span>
+        <SharedSegmentedControl block :model-value="mode" :items="appearanceItems" :label="t('nav.userMenu.appearance')" @update:model-value="setMode($event === 'dark' ? 'dark' : 'light')" />
       </div>
     </template>
     <template #fontSize>
       <div class="grid w-full gap-1 py-0.5" data-testid="user-menu-font-size">
-        <span class="text-start text-xs font-medium text-muted">{{ t('settings.appearance.fontSize') }}</span>
-        <SharedSegmentedControl block size="sm" class="w-full" :model-value="fontSize" :items="fontSizeItems" :label="t('settings.appearance.fontSize')" @update:model-value="setFontSize($event as FontSize)" />
+        <span class="text-start font-medium text-muted">{{ t('settings.appearance.fontSize') }}</span>
+        <SharedSegmentedControl block :model-value="fontSize" :items="fontSizeItems" :label="t('settings.appearance.fontSize')" @update:model-value="setFontSize($event as FontSize)" />
       </div>
     </template>
     <template #language>
       <div class="grid w-full gap-1 py-0.5" data-testid="user-menu-language">
-        <span class="text-start text-xs font-medium text-muted">{{ t('nav.language') }}</span>
-        <SharedSegmentedControl block size="sm" class="w-full" :model-value="locale" :items="languageItems" :label="t('nav.language')" @update:model-value="choose($event as 'ar' | 'en')" />
+        <span class="text-start font-medium text-muted">{{ t('nav.language') }}</span>
+        <SharedSegmentedControl block :model-value="locale" :items="languageItems" :label="t('nav.language')" @update:model-value="choose($event as 'ar' | 'en')" />
       </div>
     </template>
   </UDropdownMenu>

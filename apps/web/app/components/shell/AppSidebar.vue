@@ -10,8 +10,8 @@ import { useShellModel } from '@/composables/useShellModel'
 // (يومي، أعمالي، المحادثات), each opening its own page. Global mode (the day page, the start pages, search,
 // notifications) then lists the base applications (documents, operations) in their own section and the pinned
 // applications under «تطبيقاتي». App mode (an application, settings or the self-service pages): the application
-// switcher mirrors those groups above the application's links. The footer is the three general destinations («كل التطبيقات»,
-// the settings and the help button) in both; the account is in the top bar. `surface="drawer"` is the same
+// switcher mirrors those groups above the application's links. The footer holds settings and help, plus the
+// applications catalogue in the fixed sidebar; the account is in the top bar. `surface="drawer"` is the same
 // content inside the phone or tablet drawer, without the brand and the core row.
 const props = withDefaults(defineProps<{ surface?: 'sidebar' | 'drawer' }>(), { surface: 'sidebar' })
 const emit = defineEmits<{ navigate: [] }>()
@@ -52,10 +52,10 @@ const settings = computed(() => shell.rail.value.utility[0])
 const baseRows = computed<ShellNavigationLink[]>(() =>
   shell.rail.value.base.map(item => link(item.id, t(item.labelKey), item.icon, item.to, shell.activeModule.value === item.id, item.id)),
 )
-// The footer: «كل التطبيقات», the settings (opening it enters the settings application's own menu) and the help
-// button (no page yet).
+// In the drawer the app grid or the pinned list already provides application navigation.
+
 const footerTools = computed<ShellFooterTool[]>(() => [
-  { id: 'apps', label: t('nav.allAppsCaption'), tip: t('nav.allApps'), icon: 'i-lucide-layout-grid', to: '/apps', active: onAppsPage.value },
+  ...(props.surface === 'sidebar' ? [{ id: 'apps', label: t('nav.allAppsCaption'), tip: t('nav.allApps'), icon: 'i-lucide-layout-grid', to: '/apps', active: onAppsPage.value }] : []),
   ...(settings.value ? [{ id: settings.value.id, label: t(settings.value.labelKey), icon: settings.value.icon, to: settings.value.to, active: navigation.activeId.value === settings.value.id }] : []),
   { id: 'help', label: t('nav.helpCaption'), tip: t('nav.helpSoon'), icon: 'i-lucide-circle-help', disabled: true },
 ])
