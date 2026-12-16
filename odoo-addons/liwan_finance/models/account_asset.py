@@ -63,7 +63,7 @@ class AccountAsset(models.Model):
             return []
         self._group_lines(table)
         posted = self.depreciation_line_ids.filtered(
-            lambda line: line.type == 'depreciate' and (line.move_check or line.init_entry),
+            lambda line: line.type == 'depreciate' and (line.move_id.state == 'posted' or line.init_entry),
         )
         posted_until = max(posted.mapped('line_date')) if posted else None
         return [
@@ -101,19 +101,19 @@ class AccountAsset(models.Model):
                     details={'lines': [{'asset_id': asset.id, 'date': dump_day(asset.date_start)}]},
                 )
 
-    def _liwan_has_stale_board(self):
-        """True when a board holds any unposted depreciation line that disagrees with the current opening date or
-        company lock (including a precomputed draft whose lock advanced or whose ``liwan_opening_date`` changed)."""
+    def _liwan_stale_board_lines(self):
+        """Unposted depreciation lines that disagree with the current opening date or company lock."""
         self.ensure_one()
+        stale = self.env['account.asset.line']
         if not self.profile_id:
-            return False
+            return stale
         for line in self.depreciation_line_ids:
-            if line.type != 'depreciate' or line.move_check:
+            if line.type != 'depreciate' or line.move_id.state == 'posted':
                 continue
             in_locked, is_opening, is_zero, expected_init = line._liwan_expected_init_entry()
             if (in_locked and not is_opening and not is_zero) or bool(line.init_entry) != expected_init:
-                return True
-        return False
+                stale |= line
+        return stale
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -146,8 +146,12 @@ class AccountAsset(models.Model):
     def validate(self):
         self._liwan_require_open_for_refuse()
         for asset in self:
-            if asset._liwan_has_stale_board():
+            stale = asset._liwan_stale_board_lines()
+            if stale:
+                # OCA retains lines with any linked move, even when that move is not posted.
+                stale.filtered('move_id')._liwan_enforce_depreciate_policy()
                 asset.compute_depreciation_board()
+                asset._liwan_stale_board_lines()._liwan_enforce_depreciate_policy()
         return super().validate()
 
     def _compute_depreciation_table(self):
@@ -229,8 +233,7 @@ class AccountAssetLine(models.Model):
             if line.type != 'depreciate':
                 continue
             in_locked, is_opening, is_zero, expected_init = line._liwan_expected_init_entry()
-            posted = bool(line.move_id and line.move_id.state == 'posted')
-            if posted:
+            if line.move_id.state == 'posted':
                 if line.init_entry and not expected_init:
                     raise PostingRefused(
                         self.env._('Only lines covered by an asset opening date or zeroed locked lines may be opening entries.'),
@@ -253,7 +256,7 @@ class AccountAssetLine(models.Model):
                 raise PostingRefused(
                     self.env._('Depreciation line opening-entry flag does not match the asset opening date and lock state.'),
                     'period_locked',
-                    'date_start',
+                    'opening_date' if is_opening else 'date_start',
                     details={'lines': [{'asset_id': line.asset_id.id, 'date': dump_day(line.line_date)}]},
                 )
 

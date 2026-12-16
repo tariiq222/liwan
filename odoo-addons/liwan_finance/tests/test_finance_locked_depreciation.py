@@ -481,6 +481,28 @@ class TestFinanceLockedDepreciation(LiwanFinanceOcaCase):
         self.assertEqual(len(moves), 1)
         self.assertEqual(self.env['account.move'].browse(moves).date.isoformat(), '2025-12-31')
 
+    def test_precomputed_draft_board_refuses_opening_date_conflict_with_draft_move(self):
+        profile = self.asset_profile(self.company)
+        draft = self.make_asset(profile, '2024-01-01', 12000)
+        draft.compute_depreciation_board()
+        line = draft.depreciation_line_ids.filtered(lambda line: line.type == 'depreciate').sorted('line_date')[0]
+        move = self.env['account.move'].with_company(self.company).create({
+            'move_type': 'entry', 'date': line.line_date, 'journal_id': profile.journal_id.id,
+            'line_ids': [
+                Command.create({'account_id': profile.account_depreciation_id.id, 'credit': line.amount, 'name': line.name}),
+                Command.create({'account_id': profile.account_expense_depreciation_id.id, 'debit': line.amount, 'name': line.name}),
+            ],
+        })
+        line.move_id = move
+        self.assertEqual((draft.state, line.move_id.state, line.init_entry), ('draft', 'draft', False))
+        draft.liwan_opening_date = line.line_date
+
+        with self.assertRaises(PostingRefused) as refusal:
+            draft.validate()
+        self.assertEqual((refusal.exception.code, refusal.exception.field), ('period_locked', 'opening_date'))
+        self.assertEqual(refusal.exception.details, {'lines': [{'asset_id': draft.id, 'date': line.line_date.isoformat()}]})
+        self.assertEqual((draft.state, line.move_id, line.init_entry), ('draft', move, False))
+
     def test_clearing_or_tightening_opening_date_past_existing_init_lines_is_refused(self):
         profile = self.asset_profile(self.company)
         opening = self.make_asset(profile, '2024-01-01', 12000, liwan_opening_date='2025-12-31')
