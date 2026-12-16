@@ -6,8 +6,11 @@ import {
   FinanceAssetDetailSchema,
   FinanceAssetListSchema,
   FinanceAssetProfileListSchema,
+  type FinanceAssetCorrect,
   type FinanceAssetCreate,
+  type FinanceAssetDetail,
   type FinanceAssetDispose,
+  type FinanceAssetReverseLine,
   type FinanceAssetUpdate,
 } from '@liwan/contracts'
 import { financeEntryKeys } from './useFinanceEntries'
@@ -81,6 +84,48 @@ export function useDeleteFinanceAsset() {
 export function useValidateFinanceAsset() {
   const { $api } = useApi()
   return useAssetWrite((id: number) => $api(`/api/v1/finance/assets/${id}/validate`, { method: 'POST', body: {}, schema: FinanceAssetDetailSchema }))
+}
+
+function useAssetTransition<T>(request: (input: T) => Promise<FinanceAssetDetail>, changesEntries = false) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: request,
+    onSuccess: (asset) => {
+      qc.setQueryData(financeAssetKeys.record(asset.id), asset)
+      return Promise.all([
+        qc.invalidateQueries({ queryKey: financeAssetKeys.all }),
+        ...(changesEntries ? [qc.invalidateQueries({ queryKey: financeEntryKeys.all })] : []),
+      ])
+    },
+  })
+}
+
+/** A retry of the same request replays the response; a revised payload or target needs a different key. */
+function useIdempotentAssetTransition<T>(request: (input: T) => { path: string; body: object }, changesEntries = false) {
+  const { $api } = useApi()
+  let attempt: { signature: string; key: string } | undefined
+  return useAssetTransition((input: T) => {
+    const { path, body } = request(input)
+    const signature = JSON.stringify([path, body])
+    if (attempt?.signature !== signature) attempt = { signature, key: crypto.randomUUID() }
+    return $api(path, { method: 'POST', body, headers: { 'Idempotency-Key': attempt.key }, schema: FinanceAssetDetailSchema }).then(asset => {
+      attempt = undefined
+      return asset
+    })
+  }, changesEntries)
+}
+
+export function useCorrectFinanceAsset() {
+  return useIdempotentAssetTransition(({ id, body }: { id: number; body: FinanceAssetCorrect }) => ({ path: `/api/v1/finance/assets/${id}/correct`, body }))
+}
+
+export function useResetFinanceAssetToDraft() {
+  const { $api } = useApi()
+  return useAssetTransition((id: number) => $api(`/api/v1/finance/assets/${id}/reset-to-draft`, { method: 'POST', body: {}, schema: FinanceAssetDetailSchema }))
+}
+
+export function useReverseFinanceAssetLine() {
+  return useIdempotentAssetTransition(({ id, lineId, body }: { id: number; lineId: number; body: FinanceAssetReverseLine }) => ({ path: `/api/v1/finance/assets/${id}/lines/${lineId}/reverse`, body }), true)
 }
 
 /** Posts the due depreciation of every running asset up to `date`: the assets' boards and the journal entries change. */

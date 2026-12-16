@@ -3,13 +3,19 @@ import type { TableColumn } from '@nuxt/ui'
 import type { FinanceAssetDetail } from '@liwan/contracts'
 import Money from '../invoices/Money.vue'
 import { entryRecordPath } from '../accounting/entryPaths'
+import { readFinanceActions } from '../financeActions'
+import { latestPostedDepreciation } from './assetCorrect'
 import { LINE_TYPE_TONE } from './assetTones'
 
-// The depreciation board of an asset, read-only. It sits beside the properties aside, so the accumulated value is a
+// The depreciation board of an asset. It sits beside the properties aside, so the accumulated value is a
 // muted second line under the remaining one and the entry link sits under the posted pill.
 type BoardLine = FinanceAssetDetail['lines'][number]
-const props = defineProps<{ asset: FinanceAssetDetail }>()
+const props = defineProps<{ asset: FinanceAssetDetail; disabled?: boolean }>()
+const emit = defineEmits<{ reverse: [line: BoardLine] }>()
 const { t } = useI18n()
+const actions = computed(() => readFinanceActions(props.asset))
+const canReverse = computed(() => actions.value.can('reverse_last_depreciation'))
+const latest = computed(() => actions.value.offers('reverse_last_depreciation') ? latestPostedDepreciation(props.asset.lines)?.id : undefined)
 const numeric = { class: { th: 'text-end', td: 'text-end' } }
 const columns = computed<TableColumn<BoardLine>[]>(() => [
   { id: 'date', header: t('financeAssets.board.date') },
@@ -33,6 +39,7 @@ const columns = computed<TableColumn<BoardLine>[]>(() => [
       <template #posted-cell="{ row }">
         <SharedStatusBadge size="sm" :tone="row.original.posted ? 'success' : 'neutral'" :label="t(row.original.posted ? 'financeAssets.board.postedYes' : 'financeAssets.board.postedNo')" />
         <NuxtLink v-if="row.original.entry" :to="entryRecordPath(row.original.entry.id)" class="mt-1 block text-xs text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><bdi>{{ row.original.entry.name }}</bdi></NuxtLink>
+        <UButton v-if="row.original.id === latest" class="my-1" type="button" color="neutral" variant="outline" size="sm" icon="i-lucide-undo-2" :disabled="disabled || !canReverse" :label="t('financeAssets.actions.reverseLine')" data-testid="finance-asset-reverse" @click="emit('reverse', row.original)" />
       </template>
       <template #mobile-row="{ row }">
         <div class="flex items-start justify-between gap-3">
@@ -47,6 +54,9 @@ const columns = computed<TableColumn<BoardLine>[]>(() => [
           <div class="text-end">
             <Money :amount="row.amount" :currency="props.asset.currency" />
             <SharedStatusBadge size="sm" :tone="row.posted ? 'success' : 'neutral'" :label="t(row.posted ? 'financeAssets.board.postedYes' : 'financeAssets.board.postedNo')" />
+            <div v-if="row.id === latest" class="mt-2">
+              <UButton type="button" color="neutral" variant="outline" size="sm" icon="i-lucide-undo-2" :disabled="disabled || !canReverse" :label="t('financeAssets.actions.reverseLine')" data-testid="finance-asset-reverse" @click="emit('reverse', row)" />
+            </div>
           </div>
         </div>
       </template>
