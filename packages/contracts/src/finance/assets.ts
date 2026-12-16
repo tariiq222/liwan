@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { FinanceAnalyticDistributionInputSchema, FinanceAnalyticShareSchema } from './analytic'
 import { currency, day, FinanceRefSchema, financeActions, id, list, money, PATCH_MESSAGE, requirePatchField, text } from './shared'
 
 export const FinanceAssetStateSchema = z.enum(['draft', 'open', 'close', 'removed'])
@@ -23,7 +24,9 @@ export const FinanceAssetProfileSchema = z.object({
   active: z.boolean(),
 }).strict()
 
-export const FinanceAssetActionSchema = z.enum(['validate', 'edit', 'delete', 'dispose'])
+export const FinanceAssetActionSchema = z.enum([
+  'validate', 'edit', 'delete', 'dispose', 'correct', 'reset_to_draft', 'reverse_last_depreciation',
+])
 
 export const FinanceAssetSchema = z.object({
   id,
@@ -58,11 +61,17 @@ export const FinanceAssetDetailSchema = FinanceAssetSchema.extend({
   note: z.string(),
   /** The day it was sold or scrapped; `null` while it is kept. */
   date_remove: day.nullable(),
+  /** Opening-balance cutoff day: lines on or before it are recorded as opening entries (`init_entry`) and never posted; `null` for an ordinary asset. */
+  opening_date: day.nullable(),
   method: MethodSchema,
   method_time: MethodTimeSchema,
   method_number: z.number().int(),
   method_period: MethodPeriodSchema,
+  method_progress_factor: z.number(),
   prorata: z.boolean(),
+  analytic_distribution: z.array(FinanceAnalyticShareSchema),
+  /** True when the asset was created from a posted vendor bill (`create` line linked to a move): cost and profile stay fixed. */
+  bill_linked: z.boolean(),
   lines: z.array(FinanceDepreciationLineSchema),
   ...financeActions(FinanceAssetActionSchema),
 }).strict()
@@ -99,15 +108,51 @@ export const FinanceAssetCreateSchema = z.object({
   purchase_value: money.gt(0),
   salvage_value: money.min(0).optional(),
   date_start: day,
+  opening_date: day.nullable().optional(),
   partner_id: id.nullable().optional(),
   note: text.optional(),
+  analytic_distribution: FinanceAnalyticDistributionInputSchema.optional(),
 }).strict()
 
 /**
  * PATCH /assets/{id}: corrects a draft (422 `not_draft` once it runs). Any key of a creation body, at least one; a `null`
- * partner clears it, and a new `profile_id` also changes the method. A `date_start` in a locked period is 422 `period_locked`.
+ * partner or `opening_date` clears it, and a new `profile_id` also changes the method. Setting `opening_date` requires
+ * `finance.setup.manage`. In `refuse` mode, a `date_start` in a locked period on an ordinary asset is 422 `period_locked`.
+ * On a bill-linked draft asset, changing `purchase_value` or `profile_id` is 422 `asset_linked_to_bill`.
  */
 export const FinanceAssetUpdateSchema = FinanceAssetCreateSchema.partial().strict().refine(requirePatchField, PATCH_MESSAGE)
+
+const CORRECT_EDITABLE_FIELDS = [
+  'name', 'code', 'partner_id', 'note', 'analytic_distribution',
+  'salvage_value', 'method', 'method_number', 'method_progress_factor',
+] as const
+
+/**
+ * POST /assets/{id}/correct: corrects a running (`open`) asset. Metadata changes apply directly; prospective estimate
+ * changes (`salvage_value`, `method`, `method_number`, `method_progress_factor`) spread remaining depreciable base
+ * prospectively over remaining open periods (IAS 8.36 / IAS 16.51) and require a non-empty `reason` (422 `reason_required`).
+ */
+export const FinanceAssetCorrectSchema = z.object({
+  name: text.min(1).optional(),
+  code: z.string().max(32).optional(),
+  partner_id: id.nullable().optional(),
+  note: text.optional(),
+  analytic_distribution: FinanceAnalyticDistributionInputSchema.optional(),
+  salvage_value: money.min(0).optional(),
+  method: z.enum(['linear', 'degressive']).optional(),
+  method_number: z.number().int().min(1).max(1200).optional(),
+  method_progress_factor: z.number().gt(0).lt(1).optional(),
+  reason: text.optional(),
+}).strict().refine(
+  body => CORRECT_EDITABLE_FIELDS.some(field => body[field] !== undefined),
+  PATCH_MESSAGE,
+)
+
+/** POST /assets/{id}/lines/{line_id}/reverse: reverses the latest open-period posted depreciation line via balanced reversal entry. */
+export const FinanceAssetReverseLineSchema = z.object({
+  date: day.optional(),
+  reason: text.optional(),
+}).strict()
 
 /**
  * POST /assets/{id}/dispose: sells (`sale_value` above zero, with `sale_account_id` for the proceeds) or scrapes a running
@@ -137,5 +182,7 @@ export type FinanceAssetProfileCreate = z.infer<typeof FinanceAssetProfileCreate
 export type FinanceAssetProfilePatch = z.infer<typeof FinanceAssetProfilePatchSchema>
 export type FinanceAssetCreate = z.infer<typeof FinanceAssetCreateSchema>
 export type FinanceAssetUpdate = z.infer<typeof FinanceAssetUpdateSchema>
+export type FinanceAssetCorrect = z.infer<typeof FinanceAssetCorrectSchema>
+export type FinanceAssetReverseLine = z.infer<typeof FinanceAssetReverseLineSchema>
 export type FinanceAssetAction = z.infer<typeof FinanceAssetActionSchema>
 export type FinanceAssetComputeResult = z.infer<typeof FinanceAssetComputeResultSchema>

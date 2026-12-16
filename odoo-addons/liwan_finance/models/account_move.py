@@ -127,6 +127,23 @@ class AccountMove(models.Model):
         self.invoice_line_ids._liwan_require_kept_taxes()
         return super()._post(soft)
 
+    def _liwan_is_asset_linked_entry(self):
+        """True when this journal entry is a fixed-asset depreciation/disposal move or its reversal.
+
+        Checks ``account.move.line.asset_id`` across the move and its reversal chain as well as live
+        ``account.asset.line`` links so both sides of a reversed depreciation entry remain protected from manual
+        entry reset-to-draft even after ``asset_line.move_id`` is cleared or the asset is reset to draft.
+        """
+        self.ensure_one()
+        if self.move_type != 'entry':
+            return False
+        related = self | self.reversed_entry_id | self.reversal_move_ids
+        if any(line.asset_id for line in related.line_ids):
+            return True
+        return bool(self.env['account.asset.line'].search(
+            [('move_id', 'in', related.ids), ('type', 'in', ('depreciate', 'remove'))], limit=1,
+        ))
+
     def _liwan_zatca_qr_data_uri(self):
         """The ZATCA QR of a Saudi invoice as an inline PNG, so the PDF never fetches /report/barcode."""
         self.ensure_one()

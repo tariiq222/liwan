@@ -5,7 +5,7 @@ from odoo.exceptions import UserError
 from odoo.tests import tagged
 
 from .oca_common import ASSETS, LiwanFinanceOcaCase
-from .write_common import PASSWORD
+from .write_common import INVOICES, PASSWORD
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -97,6 +97,7 @@ class TestFinanceAssetDraftEdit(LiwanFinanceOcaCase):
 
     def test_a_start_date_in_a_locked_period_is_refused(self):
         asset = self.create()
+        self.env['liwan.finance.settings']._liwan_ensure(self.company).write({'locked_depreciation': 'refuse'})
         self.company.fiscalyear_lock_date = '2024-12-31'
         self.assertRefused(self.patch(asset, date_start='2024-06-01'), 422, 'period_locked', 'date_start')
         self.assertEqual(self.patch(asset, name='Renamed').status_code, 200)
@@ -148,3 +149,38 @@ class TestFinanceAssetDraftEdit(LiwanFinanceOcaCase):
         self.authenticate('assets_reader', PASSWORD)
         self.assertRefused(self.patch(asset, name='X'), 403, 'forbidden')
         self.assertRefused(self.api('DELETE', f'{ASSETS}/{asset["id"]}'), 403, 'forbidden')
+
+    def test_draft_analytic_distribution_and_bill_linked_cost_profile_guard(self):
+        plan = self.env['account.analytic.plan'].create({'name': 'Draft Asset Plan'})
+        center = self.env['account.analytic.account'].create({
+            'name': 'Draft CC', 'code': 'DCC', 'plan_id': plan.id, 'company_id': self.company.id,
+        })
+        asset = self.create(analytic_distribution={str(center.id): 100})
+        self.assertEqual(asset['analytic_distribution'][0]['account']['id'], center.id)
+        cleared = self.patch(asset, analytic_distribution={})
+        self.assertEqual(cleared.status_code, 200, cleared.text)
+        self.assertEqual(cleared.json()['analytic_distribution'], [])
+
+        # Bill-linked draft asset refuses changing purchase_value or profile_id with 422 asset_linked_to_bill.
+        other = self.env['account.asset.profile'].with_company(self.company).create({
+            'name': 'Other 3 years', 'company_id': self.company.id,
+            'account_asset_id': self.account('106002').id, 'account_depreciation_id': self.account('106007').id,
+            'account_expense_depreciation_id': self.account('400064').id, 'journal_id': self._journal(self.company, 'general').id,
+            'method': 'linear', 'method_time': 'year', 'method_number': 3, 'method_period': 'year',
+        })
+        bill = self.api('POST', INVOICES, json={
+            'move_type': 'in_invoice', 'partner_id': self.vendor.id,
+            'invoice_date': '2026-01-15', 'invoice_date_due': '2026-01-15',
+            'lines': [{
+                'name': 'Bill desk', 'account_id': self.account('106002').id,
+                'quantity': 1, 'price_unit': 8000, 'asset_profile_id': self.profile.id,
+            }],
+        })
+        self.assertEqual(bill.status_code, 201, bill.text)
+        posted = self.api('POST', f'{INVOICES}/{bill.json()["id"]}/post', json={})
+        self.assertEqual(posted.status_code, 200, posted.text)
+        bill_asset = self.api('GET', f'{ASSETS}/{posted.json()["lines"][0]["asset"]["id"]}').json()
+        self.assertTrue(bill_asset['bill_linked'])
+        self.assertRefused(self.patch(bill_asset, purchase_value=9000), 422, 'asset_linked_to_bill', 'purchase_value')
+        self.assertRefused(self.patch(bill_asset, profile_id=other.id), 422, 'asset_linked_to_bill', 'profile_id')
+        self.assertEqual(self.patch(bill_asset, name='Bill desk updated').status_code, 200)

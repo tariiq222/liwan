@@ -41,7 +41,7 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 | `POST /zakat/reviews` (201) | `finance.zakat.review` |
 | `GET /asset-profiles` (`archived`), `GET /asset-profiles/<id>`, `GET /assets`, `GET /assets/<id>` | `finance.assets.read` |
 | `POST /asset-profiles` (201), `PATCH /asset-profiles/<id>`, `POST /asset-profiles/<id>/archive`, `/unarchive` | `finance.assets.manage` |
-| `POST /assets` (201, a draft), `PATCH /assets/<id>` and `DELETE /assets/<id>` (204), draft only, `POST /assets/<id>/validate`, `POST /assets/<id>/dispose`, `POST /assets/compute-depreciation` | `finance.assets.manage` |
+| `POST /assets` (201, a draft), `PATCH /assets/<id>` and `DELETE /assets/<id>` (204), draft only, `POST /assets/<id>/validate`, `POST /assets/<id>/correct`, `POST /assets/<id>/reset-to-draft`, `POST /assets/<id>/lines/<line_id>/reverse`, `POST /assets/<id>/dispose`, `POST /assets/compute-depreciation` | `finance.assets.manage` |
 | `GET /bank-statements`, `GET /bank-statements/<id>`, `GET /bank-statement-lines/<id>/reconcile-proposals` | `finance.bank.read` |
 | `POST /bank-statements` (201), `POST /bank-statements/import/preview`, `POST /bank-statements/import` (201), `PATCH` and `DELETE` (204) `/bank-statements/<id>`, `POST /bank-statements/<id>/auto-reconcile`, `POST /bank-statement-lines/<id>/reconcile`, `/unreconcile` | `finance.bank.manage` |
 | `GET /budgets` (`state`, `q`), `GET /budgets/<id>`, `GET /reports/budget-vs-actual?budget_id[&date_to]` | `finance.budgets.read` |
@@ -406,13 +406,39 @@ loss accounts stay editable. Changing a profile never touches the entries alread
 ## Draft assets: edit and delete
 
 `PATCH /assets/<id>` takes any key of a creation body (`profile_id`, `name`, `code`, `purchase_value`, `salvage_value`,
-`date_start`, `partner_id` (`null` clears it), `note`), at least one, and returns the asset with its board. A new
-`profile_id` also changes the method. Only a draft is edited (422 `not_draft`); a `date_start` in a locked period is 422
-`period_locked`; a salvage value above the purchase value is 422 `invalid`. A plain `write` does not refresh the acquisition
-line of the board (OCA does that only in an onchange), so the route sets that line to the asset's depreciation base and start
-date itself, and the board computed when the asset is validated follows. `DELETE /assets/<id>` removes a draft through
-`unlink` (OCA's own refusals, such as posted depreciation lines, are 422 `invalid`). Both write one audit event
-(`asset_changed`, `asset_deleted`).
+`date_start`, `opening_date` (`null` clears it), `partner_id` (`null` clears it), `note`, `analytic_distribution`), at
+least one, and returns the asset with its board. A new `profile_id` also changes the method. Only a draft is edited (422
+`not_draft`); on a bill-linked draft asset (`bill_linked: true`), changing `purchase_value` or `profile_id` is 422
+`asset_linked_to_bill`. Setting, changing or clearing `opening_date` requires `finance.setup.manage` in addition to
+`finance.assets.manage` (403 `forbidden`); on an ordinary asset (no `opening_date`), a `date_start` in a locked period
+is accepted when `locked_depreciation` is `carry_forward` and refused (422 `period_locked` on `date_start` with
+`details.lines`) when it is `refuse`; a salvage value above the purchase value is 422 `invalid`. A plain `write` does
+not refresh the acquisition line of the board (OCA does that only in an onchange), so the route sets that line to the
+asset's depreciation base and start date itself, and the board computed when the asset is validated follows.
+`DELETE /assets/<id>` removes a draft through `unlink` (OCA's own refusals, such as posted depreciation lines, are 422
+`invalid`). Both write one audit event (`asset_changed`, `asset_deleted`).
+
+## Validated asset correction, reset to draft, and line reversal
+
+- `POST /assets/<id>/correct` (supports `Idempotency-Key`) updates a running (`open`) asset while preserving posted
+  moves, opening entries, locked-period immutability and Register == GL parity. Metadata fields (`name`, `code`,
+  `partner_id`, `note`, `analytic_distribution`) apply directly without recomputing the board (`reason` optional;
+  new non-empty `analytic_distribution` requires `modules.analytic` on `asset.company_id`). Prospective estimate fields
+  (`salvage_value`, `method`, `method_number`, `method_progress_factor`) require a non-empty `reason` (422
+  `reason_required`), spread the remaining depreciable base prospectively over remaining open periods (IAS 8.36 /
+  IAS 16.51, respecting `locked_depreciation` on `asset.company_id`), close the asset if remaining depreciable value
+  reaches zero (IAS 16.54), refuse `base_below_depreciated` / `duration_before_posted` / `period_locked`, and refuse
+  structural/historical keys (`purchase_value`, `date_start`, `opening_date`, `profile_id`, `method_time`,
+  `method_period`, `prorata`) with 422 `immutable_with_posted_entries` (or `asset_linked_to_bill` for bill-linked
+  cost/profile). Writes one `asset_corrected` audit event with structured before/after pairs (`<field>: <old>><new>`).
+- `POST /assets/<id>/reset-to-draft` returns an `open` asset with zero posted depreciation entries back to `draft`
+  (422 `has_posted_depreciation` when any depreciation line is posted; also requires `finance.setup.manage` on
+  `asset.company_id` when `opening_date` is set), unlinking unposted lines and writing `asset_reset_to_draft`.
+- `POST /assets/<id>/lines/<line_id>/reverse` (supports `Idempotency-Key`) reverses the **latest** open-period posted
+  depreciation line (LIFO, 422 `not_latest_posted_line` otherwise) via a balanced reversing journal entry
+  (`account.move.reversal`, never unlinking the original posted move), reopening `close` to `open`, and writes
+  `asset_line_reversed`. Locked move/reversal dates are refused with 422 `period_locked`. `POST /entries/<id>/reset-to-draft`
+  refuses asset depreciation/disposal moves with 422 `asset_linked_entry`.
 
 ## Asset disposal
 
@@ -633,11 +659,26 @@ from its parent, on its first write.
   them). `import_open_lines` leaves the locked lines out and moves the opening balance by their amounts, so the
   statement still closes where the file does; the answer carries `skipped_locked: {rows, total}` (empty and zero
   otherwise), and a file whose every line is locked is refused. A manual `POST /bank-statements` always refuses.
+- `locked_depreciation` (company scope, default `carry_forward`; a branch copies its parent's value) is what fixed-asset
+  depreciation does when an ordinary asset (no `opening_date`) starts in a locked period, for future validations only.
+  `carry_forward` zeroes locked-period lines and carries their sum into the first open depreciation line (whole-life
+  locked ordinary assets are refused). `refuse` refuses creating, editing or validating ordinary assets whose start date
+  or depreciation falls in a locked period (422 `period_locked` on `date_start` with `details.lines`), blocks closing or
+  locking over draft ordinary assets (`draft_assets_in_period`), and refuses switching to `refuse` while a draft ordinary
+  asset starts in a locked period (`assets_draft_in_locked_period`). Explicit `opening_date` (`liwan_opening_date`,
+  requiring `finance.setup.manage` in addition to `finance.assets.manage`) is the sole path to non-zero `init_entry`
+  depreciation lines.
+- `locked_bill_date` (company scope, default `first_open_period`; a branch copies its parent's value) governs purchase
+  documents (`in_invoice`, `in_refund`, `in_receipt`) whose `invoice_date` lies in a locked period: `first_open_period`
+  keeps `invoice_date` and posts on Odoo's first open accounting `date` (exposed on invoice shapes; assets created from
+  the bill start on that moved date); `refuse` refuses them (422 `period_locked`). Sale documents (`out_*`), manual
+  entries and payments in a locked period are always refused (ZATCA).
 - `GET /sections` (signed-in working-company member, `finance.enabled`): `{modules}`, the on/off map alone. Finance
   navigation and connected app screens use it without gaining access to the settings or Finance records.
-- `GET /settings` (`finance.setup.read`, held in the working company): `{modules, statement_locked_lines, can_manage,
-  revision}`. `PATCH /settings` `{modules?: {<key>: bool}, statement_locked_lines?, revision}` with at least one of the
-  two (`finance.setup.manage` in the working company and in its parent, else 403
+- `GET /settings` (`finance.setup.read`, held in the working company): `{modules, statement_locked_lines,
+  locked_depreciation, locked_bill_date, can_manage, revision}`. `PATCH /settings` `{modules?: {<key>: bool},
+  statement_locked_lines?, locked_depreciation?, locked_bill_date?, revision}` with at least one field
+  (`finance.setup.manage` in the working company and in its parent, else 403
   `forbidden`; a stale `revision` is 409 `conflict`; a write that changes no switch keeps the revision and writes nothing).
   `GET /settings/presets` (`finance.setup.manage`): the sectors `services`, `trading`, `contracting`, `import_distribution`
   with the switches each writes (`cheques` off for services, on for the others; `multi_currency` on) and whether the
@@ -652,7 +693,7 @@ from its parent, on its first write.
   non-empty `asset_profile_id` on an invoice line is the `assets` section's and a non-empty `analytic_distribution` on an
   invoice or entry line is the `analytic` section's (empty values always pass, and so does a distribution identical to one
   the document's existing lines already hold, so a draft saved before the section was switched off can still be saved; reads are never gated).
-- Each write that changes a switch or the locked-lines choice is one `finance_settings_changed` audit event naming the keys and `old>new`; a refused
+- Each write that changes a switch or a policy choice is one `finance_settings_changed` audit event naming the keys and `old>new`; a refused
   write leaves none. The export carries the `finance_settings` dataset and the AI agent reads the settings with
   `finance.get_settings`.
 
@@ -1002,16 +1043,20 @@ included) and long-term investments (`asset_non_current`). Account codes are tho
 ### Fixed assets (`finance.assets.*`)
 
 `GET /asset-profiles`, `GET /assets` (`state`, `profile_id`, `q`), `GET /assets/<id>` (with the depreciation board),
-`POST /assets` (`{profile_id, name, purchase_value, date_start, code?, salvage_value?, partner_id?, note?}`; a draft that
-takes the profile's method), `POST /assets/<id>/validate` (draft to running, computes the board; 422 `not_draft`) and
+`POST /assets` (`{profile_id, name, purchase_value, date_start, opening_date?, code?, salvage_value?, partner_id?, note?}`;
+a draft that takes the profile's method; `opening_date` needs `finance.setup.manage` and locked `date_start` follows
+`locked_depreciation`), `POST /assets/<id>/validate` (draft to running, computes the board; 422 `not_draft`, or 422
+`period_locked` on `date_start` with `details.lines` in `refuse` mode / whole-life locked) and
 `POST /assets/compute-depreciation {date}` (`date` not in the future, else 422 on `date`; posts the entry of every due
 line of the running assets up to `date`, and applies the pending recompute triggers, through OCA's
 `account.asset._compute_entries(date, check_triggers=True)` in the caller's rights; the OCA wizard is not used because it
 needs the full Accountant group. A line that cannot be posted refuses the whole request with 422, nothing is posted).
 `salvage_value` above `purchase_value` is 422. A draft is edited and deleted (see "Draft assets: edit and delete"), a
-running asset is sold or scrapped (see "Asset disposal"), and a vendor-bill line with an `asset_profile_id` becomes a draft
-asset when the bill is posted (`controllers/finance_assets.py`, `tests/test_finance_invoice_assets.py`). Not covered:
-editing a validated asset, groups, and the recompute triggers (a board is not recomputed when the fiscal year changes).
+running asset is sold or scrapped (see "Asset disposal") or corrected prospectively / reset to draft / reversed in
+open periods (see "Validated asset correction, reset to draft, and line reversal"), and a vendor-bill line with an
+`asset_profile_id` becomes a draft asset when the bill is posted (`controllers/finance_assets.py`,
+`tests/test_finance_invoice_assets.py`). Not covered: asset revaluation, groups, and the recompute triggers (a board is
+not recomputed when the fiscal year changes).
 
 ### Bank (`finance.bank.*`)
 

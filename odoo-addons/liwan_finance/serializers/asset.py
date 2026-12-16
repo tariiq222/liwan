@@ -1,4 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from .analytic import distribution_shares, parse_distribution
 from .common import dump_day, dump_ref
 from .parsing import (
     parse_day,
@@ -11,7 +12,19 @@ from .parsing import (
 )
 from odoo.addons.liwan_api.controllers.common import ApiError
 
-CREATE_FIELDS = frozenset({'profile_id', 'name', 'code', 'purchase_value', 'salvage_value', 'date_start', 'partner_id', 'note'})
+CREATE_FIELDS = frozenset({
+    'profile_id', 'name', 'code', 'purchase_value', 'salvage_value',
+    'date_start', 'opening_date', 'partner_id', 'note', 'analytic_distribution',
+})
+CORRECT_METADATA_FIELDS = frozenset({'name', 'code', 'partner_id', 'note', 'analytic_distribution'})
+CORRECT_ESTIMATE_FIELDS = frozenset({'salvage_value', 'method', 'method_number', 'method_progress_factor'})
+CORRECT_EDITABLE_FIELDS = CORRECT_METADATA_FIELDS | CORRECT_ESTIMATE_FIELDS
+CORRECT_FIELDS = CORRECT_EDITABLE_FIELDS | frozenset({'reason'})
+CORRECT_IMMUTABLE_FIELDS = frozenset({
+    'purchase_value', 'date_start', 'opening_date', 'profile_id', 'method_time', 'method_period', 'prorata',
+})
+CORRECT_BILL_LOCKED_FIELDS = frozenset({'purchase_value', 'profile_id'})
+REVERSE_LINE_FIELDS = frozenset({'date', 'reason'})
 COMPUTE_FIELDS = frozenset({'date'})
 DISPOSE_FIELDS = frozenset({'date_remove', 'sale_value', 'sale_account_id', 'plus_account_id', 'min_account_id', 'note'})
 ASSET_CODE_SIZE = 32
@@ -81,11 +94,15 @@ def dump_asset_detail(asset):
         **dump_asset(asset),
         'note': asset.note or '',
         'date_remove': dump_day(asset.date_remove),
+        'opening_date': dump_day(asset.liwan_opening_date),
         'method': asset.method,
         'method_time': asset.method_time,
         'method_number': asset.method_number,
         'method_period': asset.method_period,
+        'method_progress_factor': asset.method_progress_factor,
         'prorata': asset.prorata,
+        'analytic_distribution': distribution_shares(asset)[asset],
+        'bill_linked': asset._liwan_is_bill_linked(),
         'lines': [dump_depreciation_line(line) for line in asset.depreciation_line_ids.sorted(lambda line: (line.line_date, line.id))],
         **asset.env['liwan.finance.actions']._liwan_asset_actions(asset),
     }
@@ -102,6 +119,8 @@ def _parse_asset_fields(payload):
         parsed['purchase_value'] = parse_number(payload['purchase_value'], 'purchase_value', minimum=0, exclusive_minimum=True)
     if 'date_start' in payload:
         parsed['date_start'] = parse_day(payload['date_start'], 'date_start')
+    if 'opening_date' in payload:
+        parsed['opening_date'] = None if payload['opening_date'] is None else parse_day(payload['opening_date'], 'opening_date')
     if 'code' in payload:
         parsed['code'] = parse_text(payload['code'], 'code')
         if len(parsed['code']) > ASSET_CODE_SIZE:
@@ -110,6 +129,8 @@ def _parse_asset_fields(payload):
         parsed['salvage_value'] = parse_number(payload['salvage_value'], 'salvage_value', minimum=0)
     if 'note' in payload:
         parsed['note'] = parse_text(payload['note'], 'note')
+    if 'analytic_distribution' in payload:
+        parsed['analytic_distribution'] = parse_distribution(payload['analytic_distribution'], 'analytic_distribution')
     return parsed
 
 
@@ -140,6 +161,70 @@ def parse_asset_update(payload):
     parsed = _parse_asset_fields(payload)
     if 'partner_id' in payload:
         parsed['partner_id'] = None if payload['partner_id'] is None else parse_id(payload['partner_id'], 'partner_id')
+    return parsed
+
+
+def parse_asset_correct(payload, *, bill_linked=False):
+    """Validate a validated-asset correction body (metadata and/or prospective estimates).
+
+    Structural and historical fields (``purchase_value``, ``date_start``, ``opening_date``, ``profile_id``,
+    ``method_time``, ``method_period``, ``prorata``) are refused explicitly with 422 ``immutable_with_posted_entries``
+    (or ``asset_linked_to_bill`` for bill-linked cost/profile).
+    """
+    for field in sorted(set(payload) & CORRECT_IMMUTABLE_FIELDS):
+        if bill_linked and field in CORRECT_BILL_LOCKED_FIELDS:
+            raise ApiError(
+                422, 'asset_linked_to_bill',
+                f'{field} cannot be changed on an asset linked to a vendor bill',
+                field=field,
+            )
+        raise ApiError(
+            422, 'immutable_with_posted_entries',
+            f'{field} cannot be changed on a validated asset',
+            field=field,
+        )
+    reject_unknown(payload, CORRECT_FIELDS)
+    if not (set(payload) & CORRECT_EDITABLE_FIELDS):
+        raise ApiError(422, 'invalid', 'no fields to update')
+    parsed = _parse_asset_fields(payload)
+    if 'partner_id' in payload:
+        parsed['partner_id'] = None if payload['partner_id'] is None else parse_id(payload['partner_id'], 'partner_id')
+    if 'method' in payload:
+        if payload['method'] not in PROFILE_CHOICES['method']:
+            raise ApiError(
+                422, 'invalid',
+                f'method must be one of {", ".join(PROFILE_CHOICES["method"])}',
+                field='method',
+            )
+        parsed['method'] = payload['method']
+    if 'method_number' in payload:
+        number = int(parse_number(payload['method_number'], 'method_number', minimum=1, maximum=1200))
+        if number != payload['method_number']:
+            raise ApiError(422, 'invalid', 'method_number must be a whole number', field='method_number')
+        parsed['method_number'] = number
+    if 'method_progress_factor' in payload:
+        factor = parse_number(
+            payload['method_progress_factor'], 'method_progress_factor',
+            minimum=0, maximum=1, exclusive_minimum=True,
+        )
+        if factor >= 1:
+            raise ApiError(
+                422, 'invalid', 'method_progress_factor must be less than 1', field='method_progress_factor',
+            )
+        parsed['method_progress_factor'] = float(factor)
+    if 'reason' in payload:
+        parsed['reason'] = parse_text(payload['reason'], 'reason')
+    return parsed
+
+
+def parse_asset_reverse_line(payload):
+    """Validate a depreciation-line reversal body (optional open reversal ``date`` and ``reason``)."""
+    reject_unknown(payload, REVERSE_LINE_FIELDS)
+    parsed = {}
+    if 'date' in payload:
+        parsed['date'] = parse_day(payload['date'], 'date')
+    if 'reason' in payload:
+        parsed['reason'] = parse_text(payload['reason'], 'reason')
     return parsed
 
 

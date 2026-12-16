@@ -42,6 +42,7 @@ function document(id, moveType, state, paymentState, partner, lines, extra = {})
   const paid = { not_paid: 0, partial: total / 2, paid: total, in_payment: total }[paymentState] ?? 0
   const sale = moveType.startsWith('out_')
   const posted = state === 'posted'
+  const invoiceDate = extra.invoice_date ?? '2026-09-15'
   return {
     id,
     name: state === 'draft' ? null : `${{ out_invoice: 'INV', out_refund: 'RINV', in_invoice: 'BILL', in_refund: 'RBILL' }[moveType]}/2026/${String(id).padStart(4, '0')}`,
@@ -50,7 +51,8 @@ function document(id, moveType, state, paymentState, partner, lines, extra = {})
     payment_state: paymentState,
     partner,
     journal: sale ? SALES : PURCHASES,
-    invoice_date: '2026-09-15',
+    date: invoiceDate,
+    invoice_date: invoiceDate,
     invoice_date_due: '2026-10-15',
     payment_term: null,
     currency: CURRENCY,
@@ -79,7 +81,7 @@ export const financeDocuments = [
   document(8, 'out_refund', 'posted', 'not_paid', NOOR, [line(9, 'إشعار دائن للفاتورة', 1, 2500)]),
   document(9, 'out_refund', 'cancel', 'not_paid', NOOR, [line(10, 'إشعار ملغى', 1, 300)]),
   document(10, 'in_invoice', 'draft', 'not_paid', SUPPLY, [line(11, 'أثاث مكتبي', 6, 850)]),
-  document(11, 'in_invoice', 'posted', 'not_paid', SUPPLY, [line(12, 'أجهزة حاسب', 5, 3200)], { invoice_date: '2026-09-10', invoice_date_due: '2026-10-10' }),
+  document(11, 'in_invoice', 'posted', 'not_paid', SUPPLY, [line(12, 'أجهزة حاسب', 5, 3200)], { invoice_date: '2026-09-10', date: '2026-10-01', invoice_date_due: '2026-10-10' }),
   document(12, 'in_invoice', 'posted', 'paid', PRINT, [line(13, 'مطبوعات', 500, 4)], { invoice_date: '2026-06-20', invoice_date_due: '2026-07-20' }),
   document(13, 'in_invoice', 'posted', 'partial', PRINT, [line(14, 'لوحات إعلانية', 3, 1800)], { invoice_date: '2026-08-12', invoice_date_due: '2026-09-12' }),
   document(14, 'in_refund', 'draft', 'not_paid', SUPPLY, [line(15, 'مرتجع أجهزة', 1, 3200)]),

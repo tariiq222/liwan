@@ -13,6 +13,8 @@ import {
   type FinanceSettingsPreset,
 } from '@liwan/contracts'
 import { financeSetupScopeToken, type FinanceSetupScope } from './financeFiscalSetup'
+import { financeClosingKeys } from './useFinanceClosing'
+import { financeInvoiceKeys } from './useFinanceInvoices'
 import { hasFeature } from '../../modules/registry'
 import { useFinanceSetupScope } from './useFinanceSetup'
 import { EXPECTED_COMPANY_HEADER } from '../useApi'
@@ -77,11 +79,18 @@ export function useSaveFinanceSettings() {
   return useMutation({
     mutationFn: (body: FinanceSettingsPatch) => $api('/api/v1/finance/settings', { method: 'PATCH', body, schema: FinanceSettingsSchema }),
     // The switches belong to the identity that saved, which may have moved on when the answer arrives.
-    onMutate: () => scopeOwner(scope.value),
-    onSuccess: async (saved, _body, owner) => {
-      qc.setQueryData(scopeLeaf(financeSettingsKey, scope.value), saved)
+    onMutate: () => scope.value,
+    onSuccess: async (saved, body, savedScope) => {
+      qc.setQueryData(scopeLeaf(financeSettingsKey, savedScope ?? null), saved)
+      const owner = scopeOwner(savedScope ?? null)
       if (owner) publish(owner, saved)
-      await qc.invalidateQueries({ queryKey: financePresetsKey })
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: financePresetsKey }),
+        // The depreciation policy changes year-end blockers even before any assets are posted.
+        ...(body.locked_depreciation !== undefined ? [qc.invalidateQueries({ queryKey: financeClosingKeys.all })] : []),
+        // The bill date policy can change which posting actions a cached draft offers.
+        ...(body.locked_bill_date !== undefined ? [qc.invalidateQueries({ queryKey: financeInvoiceKeys.all })] : []),
+      ])
     },
   })
 }

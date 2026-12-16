@@ -243,7 +243,7 @@ describe('finance search providers', () => {
     calls.push([url, options.query])
     return url.endsWith('/partners')
       ? { items: [{ id: 3, name: 'النخبة', vat: '300', company_registry: '', street: '', city: '', state: null, country: null, is_company: true, customer: true, vendor: false, active: true }], total: 7 }
-      : { items: [{ id: 5, name: null, move_type: 'in_refund', state: 'draft', payment_state: 'not_paid', partner: { id: 2, name: 'الأفق' }, journal: { id: 1, name: 'J' }, invoice_date: null, invoice_date_due: null, currency: 'SAR', amount_untaxed: 1, amount_tax: 0, amount_total: 1, amount_residual: 1 }], total: 1 }
+      : { items: [{ id: 5, name: null, move_type: 'in_refund', state: 'draft', payment_state: 'not_paid', partner: { id: 2, name: 'الأفق' }, journal: { id: 1, name: 'J' }, date: '2026-10-01', invoice_date: null, invoice_date_due: null, payment_term: null, currency: 'SAR', amount_untaxed: 1, amount_tax: 0, amount_total: 1, amount_residual: 1, zatca_environment: null }], total: 1 }
   }) as unknown as AppSearchApi
 
   it('is listed after the PMO providers, in rail order', () => {

@@ -8,7 +8,7 @@ from .finance_credit_notes import (
     require_note_currency,
     require_note_of_current_environment,
 )
-from .finance_invoices import _lock_context
+from .finance_invoices import _lock_context, moves_late_bill
 from .idempotency import created_response, idempotent
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
@@ -16,7 +16,11 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
-from odoo.addons.liwan_finance.models.posting_gate import attempt, require_open_period
+from odoo.addons.liwan_finance.models.posting_gate import (
+    accounting_date,
+    attempt,
+    require_open_period,
+)
 from odoo.addons.liwan_finance.serializers.debit_note import parse_debit_note
 from odoo.addons.liwan_finance.serializers.invoice import dump_invoice_detail
 
@@ -59,15 +63,19 @@ class FinanceDebitNoteController(http.Controller):
                 'move_ids': [Command.set(invoice.ids)], 'copy_lines': parsed['copy_lines'],
                 **{key: parsed[key] for key in ('date', 'reason') if key in parsed},
             })
-            return request.env['account.move'].browse(wizard.create_debit()['res_id'])
+            debit_note = request.env['account.move'].browse(wizard.create_debit()['res_id'])
+            if moves_late:
+                debit_note.date = accounting_date(debit_note)
+            return debit_note
 
         lock = {
             **_lock_context(invoice), 'day': parsed.get('date') or invoice.date,
             'has_tax': parsed['copy_lines'] and bool(invoice.invoice_line_ids.tax_ids),
         }
-        if 'date' in parsed:
+        moves_late = moves_late_bill(invoice.move_type, invoice.company_id)
+        if 'date' in parsed and not moves_late:
             require_open_period(**lock, field='date')
-        debit_note = attempt(create, **lock)
+        debit_note = attempt(create, **({} if moves_late else lock))
         # The wizard always sets the type, origin, date and ref; it copies the lines only when asked.
         written = ('move_type', 'debit_origin_id', 'date', 'ref')
         if parsed['copy_lines']:

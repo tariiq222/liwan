@@ -60,9 +60,19 @@ class TestFinanceAuditCoverage(LiwanFinanceOcaCase):
         asset_id = result.json()['id']
         _result, new = self.call('POST', f'{ASSETS}/{asset_id}/validate', 200)
         self.assertOneEvent(new, 'asset_validated', 'account.asset', 'open')
-        _result, new = self.call('POST', f'{ASSETS}/compute-depreciation', 200, date='2026-10-31')
+        _result, new = self.call('POST', f'{ASSETS}/{asset_id}/reset-to-draft', 200)
+        self.assertOneEvent(new, 'asset_reset_to_draft', 'account.asset', 'open>draft')
+        _result, new = self.call('POST', f'{ASSETS}/{asset_id}/validate', 200)
+        self.assertOneEvent(new, 'asset_validated', 'account.asset', 'open')
+        _result, new = self.call('POST', f'{ASSETS}/compute-depreciation', 200, date='2025-12-31')
         self.assertOneEvent(new, 'asset_depreciation_computed', 'res.company')
         self.assertRegex(new.outcome, r'^\d+ entries$')
+        _result, new = self.call('POST', f'{ASSETS}/{asset_id}/correct', 200, name='Audited desk v2')
+        self.assertOneEvent(new, 'asset_corrected', 'account.asset', 'name: Audited desk>Audited desk v2')
+        detail = self.api('GET', f'{ASSETS}/{asset_id}').json()
+        latest_line = [line for line in detail['lines'] if line['type'] == 'depreciate' and line['posted']][-1]
+        _result, new = self.call('POST', f'{ASSETS}/{asset_id}/lines/{latest_line["id"]}/reverse', 200)
+        self.assertOneEvent(new, 'asset_line_reversed', 'account.asset')
 
     def test_partners_are_audited(self):
         result, new = self.call('POST', PARTNERS, 201, name='Audited Partner', customer=True)

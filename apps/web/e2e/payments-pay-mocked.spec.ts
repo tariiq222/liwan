@@ -520,6 +520,10 @@ test.describe('the payment link action on a customer invoice', () => {
       await expect(page.getByTestId('finance-invoice-state')).toBeVisible()
       await expect(page.getByTestId('finance-invoice-pdf').or(page.getByTestId('finance-invoice-post'))).toBeVisible()
       await expect(paymentLink(page)).toHaveCount(0)
+      if (name === 'a vendor bill') {
+        await expect(page.getByTestId('finance-invoice-accounting-date')).toContainText('2026-10-01')
+        await expect(page.getByText('2026-09-10', { exact: true })).toBeVisible()
+      }
     })
   }
 

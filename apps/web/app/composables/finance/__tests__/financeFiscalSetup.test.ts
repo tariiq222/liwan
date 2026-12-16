@@ -179,11 +179,11 @@ describe('the messages a refusal becomes', () => {
       .toBe('t:finance.setup.fiscal.errors.fiscal_year_has_posted_entries')
   })
 
-  it('words the unposted depreciation refusal with the line count, in the card and under its field', () => {
+  it.each(['unposted_depreciation', 'draft_assets_in_period'])('words %s with the count, in the card and under its field', (code) => {
     const counted = (key: string, params?: Record<string, unknown>) => `${key}:${JSON.stringify(params)}`
-    const refusal = new ApiError(422, 'unposted_depreciation', 'server text', 'fiscalyear_lock_date', { count: 2 })
-    const expected = 'finance.setup.fiscal.errors.unposted_depreciation:{"count":2}'
-    expect(financeFiscalErrorKey('unposted_depreciation')).toBe('finance.setup.fiscal.errors.unposted_depreciation')
+    const refusal = new ApiError(422, code, 'server text', 'fiscalyear_lock_date', { count: 2 })
+    const expected = `finance.setup.fiscal.errors.${code}:{"count":2}`
+    expect(financeFiscalErrorKey(code)).toBe(`finance.setup.fiscal.errors.${code}`)
     expect(financeFiscalSaveMessage(refusal, counted)).toBe(expected)
     expect(financeFiscalFieldError(refusal, 'fiscalyear_lock_date', counted)).toBe(expected)
   })

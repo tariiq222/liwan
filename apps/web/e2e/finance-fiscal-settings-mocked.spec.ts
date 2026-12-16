@@ -4,6 +4,7 @@ import { createServer as createNetServer } from 'node:net'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type Page, type Route } from '@playwright/test'
+import type { FinanceSettings, FinanceSettingsPatch } from '@liwan/contracts'
 
 // The fiscal editor of the finance settings card, against an upstream this spec owns.
 //
@@ -67,12 +68,17 @@ function me() {
 }
 
 const SECTION_MODULES = { assets: true, budgets: true, analytic: true, multi_currency: false, recurring: false, cheques: false, approvals: false }
+const INITIAL_SETTINGS: FinanceSettings = {
+  modules: SECTION_MODULES, statement_locked_lines: 'refuse_file', locked_depreciation: 'carry_forward', locked_bill_date: 'first_open_period', can_manage: true, revision: 1,
+}
+let settings = INITIAL_SETTINGS
+let settingsPatches: FinanceSettingsPatch[] = []
 
 function jsonFor(pathname: string): unknown {
   if (pathname === '/api/v1/me') return me()
   if (pathname === '/api/v1/finance/setup') return { ...SETUP, fiscal: { ...SETUP.fiscal, hard_lock_date: hardLockDate } }
   if (pathname === '/api/v1/finance/sections') return { modules: SECTION_MODULES }
-  if (pathname === '/api/v1/finance/settings') return { modules: SECTION_MODULES, statement_locked_lines: 'refuse_file', can_manage: mode === 'manager', revision: 1 }
+  if (pathname === '/api/v1/finance/settings') return { ...settings, can_manage: mode === 'manager' }
   if (pathname === '/api/v1/branding') return { name: 'ليوان', logo_url: null, primary_color: '#14102a', font: 'IBM_Plex_Sans_Arabic' }
   // The other cards of the page are not this spec's subject; they answer an empty list.
   if (pathname.startsWith('/api/v1/')) return { items: [], total: 0 }
@@ -161,6 +167,7 @@ test.afterAll(async () => {
 test.beforeEach(() => {
   mode = 'manager'; fiscalPatches = []; rejectNextPatch = null
   hardLockRequests = []; rejectNextLock = null; hardLockDate = null
+  settings = INITIAL_SETTINGS; settingsPatches = []
 })
 
 /** Serves the settings page over the synthetic upstream and captures every fiscal write it makes. */
@@ -170,6 +177,18 @@ async function routeFiscal(page: Page, cookies: Array<{ name: string; value: str
     ...cookies.map(cookie => ({ ...cookie, url: origin })),
   ])
   await page.route('**/api/v1/**', fulfillApi)
+  await page.route('**/api/v1/finance/settings', async (route) => {
+    if (route.request().method() !== 'PATCH') { await fulfillApi(route); return }
+    const body = route.request().postDataJSON() as FinanceSettingsPatch
+    settingsPatches.push(body)
+    if (body.locked_depreciation === 'refuse') {
+      await route.fulfill({ status: 422, json: { code: 'assets_draft_in_locked_period', message: 'server text' } })
+      return
+    }
+    const { modules, ...policy } = body
+    settings = { ...settings, ...policy, modules: { ...settings.modules, ...modules }, revision: settings.revision + 1 }
+    await fulfillApi(route)
+  })
   await page.route('**/api/v1/finance/setup/fiscal/lock', fulfillLock)
   await page.route('**/api/v1/finance/setup/fiscal', async (route) => {
     if (route.request().method() !== 'PATCH') { await fulfillApi(route); return }
@@ -195,7 +214,7 @@ async function fulfillLock(route: Route) {
   if (rejectNextLock) {
     const { status, code, message } = rejectNextLock
     rejectNextLock = null
-    await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ code, message, field: 'hard_lock_date' }) })
+    await route.fulfill({ status, json: { code, message, field: 'hard_lock_date', ...(code === 'draft_assets_in_period' ? { details: { count: 2 } } : {}) } })
     return
   }
   hardLockDate = body.hard_lock_date
@@ -273,7 +292,30 @@ test('a reader sees the same fields disabled, a view-only badge and no save bar'
   await expect(page.getByTestId('settings-tab-sections')).toBeVisible()
   await page.getByTestId('settings-tab-sections').click()
   await expect(page.getByTestId('finance-sections-readonly')).toBeVisible()
+  const lockedPeriod = page.getByTestId('finance-locked-period')
+  await expect(lockedPeriod.getByTestId('finance-locked-depreciation-select')).toBeDisabled()
+  await expect(lockedPeriod.getByTestId('finance-locked-bill-date-select')).toBeDisabled()
+  expect(settingsPatches).toHaveLength(0)
   expect(fiscalPatches).toHaveLength(0)
+})
+
+test('locked-period choices save separately and a refusal keeps the previous policy', async ({ page }) => {
+  await openFiscal(page)
+  await page.getByTestId('settings-tab-sections').click()
+  const card = page.getByTestId('finance-locked-period')
+  const bills = card.getByTestId('finance-locked-bill-date-select')
+  await expect(bills).toHaveText('الترحيل في أول فترة مفتوحة')
+  await bills.click()
+  await page.getByRole('option', { name: 'رفض الترحيل', exact: true }).click()
+  await expect(bills).toHaveText('رفض الترحيل')
+  expect(settingsPatches).toEqual([{ locked_bill_date: 'refuse', revision: 1 }])
+
+  const depreciation = card.getByTestId('finance-locked-depreciation-select')
+  await depreciation.click()
+  await page.getByRole('option', { name: 'رفض الإهلاك في الفترات المقفلة', exact: true }).click()
+  await expect(card.getByRole('alert')).toContainText('توجد أصول مسودة يبدأ إهلاكها في فترة مقفلة')
+  await expect(depreciation).toHaveText('ترحيل الإهلاك إلى أول فترة مفتوحة')
+  expect(settingsPatches[1]).toEqual({ locked_depreciation: 'refuse', revision: 2 })
 })
 
 test('an impossible year end blocks the save and sends nothing', async ({ page }) => {
@@ -451,6 +493,7 @@ test('cancelling the confirmation sends nothing and keeps the chosen day', async
 for (const refusal of [
   { code: 'draft_entries_in_period', message: 'توجد قيود مسودة حتى هذا التاريخ. رحِّلها أو احذفها قبل الإقفال النهائي.' },
   { code: 'unreconciled_bank_lines', message: 'توجد أسطر كشف بنكي غير مسوّاة حتى هذا التاريخ. سوِّها أو احذفها قبل القفل.' },
+  { code: 'draft_assets_in_period', message: 'توجد أصول مسودة يبدأ إهلاكها في الفترة التي تريد قفلها (العدد: 2). راجعها قبل القفل.' },
   { code: 'lock_date_loosening', message: 'الإقفال النهائي لا يُزال ولا يُرجع إلى تاريخ أسبق.' },
 ]) {
   test(`a ${refusal.code} refusal is shown in Arabic and the lock stays unset`, async ({ page }) => {

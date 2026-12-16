@@ -58,6 +58,9 @@ describe('finance closing contracts', () => {
     const blocker = { code: 'unposted_depreciation', message: 'post the depreciation', details: { count: 2 } }
     expect(FinanceClosingPreviewSchema.parse({ ...PREVIEW, blockers: [blocker] }).blockers).toEqual([blocker])
     expect(FinanceClosingErrorCodeSchema.parse('unposted_depreciation')).toBe('unposted_depreciation')
+    const draftAssets = { code: 'draft_assets_in_period', message: 'validate or delete draft assets', details: { count: 1 } }
+    expect(FinanceClosingPreviewSchema.parse({ ...PREVIEW, blockers: [draftAssets] }).blockers).toEqual([draftAssets])
+    expect(FinanceClosingErrorCodeSchema.parse('draft_assets_in_period')).toBe('draft_assets_in_period')
   })
 
   it('lists the closing refusals', () => {

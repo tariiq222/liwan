@@ -1,18 +1,27 @@
 {
   "allowed_actions": [
-    "dispose"
+    "dispose",
+    "correct",
+    "reverse_last_depreciation"
   ],
-  "blocked_actions": [],
+  "analytic_distribution": [],
+  "bill_linked": false,
+  "blocked_actions": [
+    {
+      "action": "reset_to_draft",
+      "reason": "has_posted_depreciation"
+    }
+  ],
   "code": "",
   "currency": "SAR",
   "date_remove": null,
-  "date_start": "2024-01-01",
+  "date_start": "2026-10-01",
   "depreciation_base": 12000.0,
   "id": 1,
   "lines": [
     {
       "amount": 12000.0,
-      "date": "2024-01-01",
+      "date": "2026-10-01",
       "depreciated_value": 0.0,
       "entry": null,
       "id": 3,
@@ -21,77 +30,626 @@
       "type": "create"
     },
     {
-      "amount": 2400.0,
-      "date": "2024-12-31",
+      "amount": 200.0,
+      "date": "2026-10-31",
       "depreciated_value": 0.0,
       "entry": {
         "id": 5,
-        "name": "TA/2024/12/0001 (Meeting table - 10/1)"
+        "name": "TA/2026/10/0002 (Office furniture - 115/1)"
       },
       "id": 4,
       "posted": true,
+      "remaining_value": 11800.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2026-11-30",
+      "depreciated_value": 200.0,
+      "entry": null,
+      "id": 6,
+      "posted": false,
+      "remaining_value": 11600.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2026-12-31",
+      "depreciated_value": 400.0,
+      "entry": null,
+      "id": 7,
+      "posted": false,
+      "remaining_value": 11400.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2027-01-31",
+      "depreciated_value": 600.0,
+      "entry": null,
+      "id": 8,
+      "posted": false,
+      "remaining_value": 11200.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2027-02-28",
+      "depreciated_value": 800.0,
+      "entry": null,
+      "id": 9,
+      "posted": false,
+      "remaining_value": 11000.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2027-03-31",
+      "depreciated_value": 1000.0,
+      "entry": null,
+      "id": 10,
+      "posted": false,
+      "remaining_value": 10800.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2027-04-30",
+      "depreciated_value": 1200.0,
+      "entry": null,
+      "id": 11,
+      "posted": false,
+      "remaining_value": 10600.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2027-05-31",
+      "depreciated_value": 1400.0,
+      "entry": null,
+      "id": 12,
+      "posted": false,
+      "remaining_value": 10400.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2027-06-30",
+      "depreciated_value": 1600.0,
+      "entry": null,
+      "id": 13,
+      "posted": false,
+      "remaining_value": 10200.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2027-07-31",
+      "depreciated_value": 1800.0,
+      "entry": null,
+      "id": 14,
+      "posted": false,
+      "remaining_value": 10000.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2027-08-31",
+      "depreciated_value": 2000.0,
+      "entry": null,
+      "id": 15,
+      "posted": false,
+      "remaining_value": 9800.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2027-09-30",
+      "depreciated_value": 2200.0,
+      "entry": null,
+      "id": 16,
+      "posted": false,
       "remaining_value": 9600.0,
       "type": "depreciate"
     },
     {
-      "amount": 2400.0,
-      "date": "2025-12-31",
+      "amount": 200.0,
+      "date": "2027-10-31",
       "depreciated_value": 2400.0,
-      "entry": {
-        "id": 7,
-        "name": "TA/2025/12/0002 (Meeting table - 10/2)"
-      },
-      "id": 6,
-      "posted": true,
+      "entry": null,
+      "id": 17,
+      "posted": false,
+      "remaining_value": 9400.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2027-11-30",
+      "depreciated_value": 2600.0,
+      "entry": null,
+      "id": 18,
+      "posted": false,
+      "remaining_value": 9200.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2027-12-31",
+      "depreciated_value": 2800.0,
+      "entry": null,
+      "id": 19,
+      "posted": false,
+      "remaining_value": 9000.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2028-01-31",
+      "depreciated_value": 3000.0,
+      "entry": null,
+      "id": 20,
+      "posted": false,
+      "remaining_value": 8800.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2028-02-29",
+      "depreciated_value": 3200.0,
+      "entry": null,
+      "id": 21,
+      "posted": false,
+      "remaining_value": 8600.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2028-03-31",
+      "depreciated_value": 3400.0,
+      "entry": null,
+      "id": 22,
+      "posted": false,
+      "remaining_value": 8400.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2028-04-30",
+      "depreciated_value": 3600.0,
+      "entry": null,
+      "id": 23,
+      "posted": false,
+      "remaining_value": 8200.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2028-05-31",
+      "depreciated_value": 3800.0,
+      "entry": null,
+      "id": 24,
+      "posted": false,
+      "remaining_value": 8000.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2028-06-30",
+      "depreciated_value": 4000.0,
+      "entry": null,
+      "id": 25,
+      "posted": false,
+      "remaining_value": 7800.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2028-07-31",
+      "depreciated_value": 4200.0,
+      "entry": null,
+      "id": 26,
+      "posted": false,
+      "remaining_value": 7600.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2028-08-31",
+      "depreciated_value": 4400.0,
+      "entry": null,
+      "id": 27,
+      "posted": false,
+      "remaining_value": 7400.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2028-09-30",
+      "depreciated_value": 4600.0,
+      "entry": null,
+      "id": 28,
+      "posted": false,
       "remaining_value": 7200.0,
       "type": "depreciate"
     },
     {
-      "amount": 2400.0,
-      "date": "2026-12-31",
+      "amount": 200.0,
+      "date": "2028-10-31",
       "depreciated_value": 4800.0,
       "entry": null,
-      "id": 8,
+      "id": 29,
+      "posted": false,
+      "remaining_value": 7000.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2028-11-30",
+      "depreciated_value": 5000.0,
+      "entry": null,
+      "id": 30,
+      "posted": false,
+      "remaining_value": 6800.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2028-12-31",
+      "depreciated_value": 5200.0,
+      "entry": null,
+      "id": 31,
+      "posted": false,
+      "remaining_value": 6600.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2029-01-31",
+      "depreciated_value": 5400.0,
+      "entry": null,
+      "id": 32,
+      "posted": false,
+      "remaining_value": 6400.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2029-02-28",
+      "depreciated_value": 5600.0,
+      "entry": null,
+      "id": 33,
+      "posted": false,
+      "remaining_value": 6200.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2029-03-31",
+      "depreciated_value": 5800.0,
+      "entry": null,
+      "id": 34,
+      "posted": false,
+      "remaining_value": 6000.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2029-04-30",
+      "depreciated_value": 6000.0,
+      "entry": null,
+      "id": 35,
+      "posted": false,
+      "remaining_value": 5800.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2029-05-31",
+      "depreciated_value": 6200.0,
+      "entry": null,
+      "id": 36,
+      "posted": false,
+      "remaining_value": 5600.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2029-06-30",
+      "depreciated_value": 6400.0,
+      "entry": null,
+      "id": 37,
+      "posted": false,
+      "remaining_value": 5400.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2029-07-31",
+      "depreciated_value": 6600.0,
+      "entry": null,
+      "id": 38,
+      "posted": false,
+      "remaining_value": 5200.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2029-08-31",
+      "depreciated_value": 6800.0,
+      "entry": null,
+      "id": 39,
+      "posted": false,
+      "remaining_value": 5000.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2029-09-30",
+      "depreciated_value": 7000.0,
+      "entry": null,
+      "id": 40,
       "posted": false,
       "remaining_value": 4800.0,
       "type": "depreciate"
     },
     {
-      "amount": 2400.0,
-      "date": "2027-12-31",
+      "amount": 200.0,
+      "date": "2029-10-31",
       "depreciated_value": 7200.0,
       "entry": null,
-      "id": 9,
+      "id": 41,
+      "posted": false,
+      "remaining_value": 4600.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2029-11-30",
+      "depreciated_value": 7400.0,
+      "entry": null,
+      "id": 42,
+      "posted": false,
+      "remaining_value": 4400.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2029-12-31",
+      "depreciated_value": 7600.0,
+      "entry": null,
+      "id": 43,
+      "posted": false,
+      "remaining_value": 4200.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2030-01-31",
+      "depreciated_value": 7800.0,
+      "entry": null,
+      "id": 44,
+      "posted": false,
+      "remaining_value": 4000.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2030-02-28",
+      "depreciated_value": 8000.0,
+      "entry": null,
+      "id": 45,
+      "posted": false,
+      "remaining_value": 3800.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2030-03-31",
+      "depreciated_value": 8200.0,
+      "entry": null,
+      "id": 46,
+      "posted": false,
+      "remaining_value": 3600.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2030-04-30",
+      "depreciated_value": 8400.0,
+      "entry": null,
+      "id": 47,
+      "posted": false,
+      "remaining_value": 3400.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2030-05-31",
+      "depreciated_value": 8600.0,
+      "entry": null,
+      "id": 48,
+      "posted": false,
+      "remaining_value": 3200.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2030-06-30",
+      "depreciated_value": 8800.0,
+      "entry": null,
+      "id": 49,
+      "posted": false,
+      "remaining_value": 3000.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2030-07-31",
+      "depreciated_value": 9000.0,
+      "entry": null,
+      "id": 50,
+      "posted": false,
+      "remaining_value": 2800.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2030-08-31",
+      "depreciated_value": 9200.0,
+      "entry": null,
+      "id": 51,
+      "posted": false,
+      "remaining_value": 2600.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2030-09-30",
+      "depreciated_value": 9400.0,
+      "entry": null,
+      "id": 52,
       "posted": false,
       "remaining_value": 2400.0,
       "type": "depreciate"
     },
     {
-      "amount": 2400.0,
-      "date": "2028-12-31",
+      "amount": 200.0,
+      "date": "2030-10-31",
       "depreciated_value": 9600.0,
       "entry": null,
-      "id": 10,
+      "id": 53,
+      "posted": false,
+      "remaining_value": 2200.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2030-11-30",
+      "depreciated_value": 9800.0,
+      "entry": null,
+      "id": 54,
+      "posted": false,
+      "remaining_value": 2000.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2030-12-31",
+      "depreciated_value": 10000.0,
+      "entry": null,
+      "id": 55,
+      "posted": false,
+      "remaining_value": 1800.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2031-01-31",
+      "depreciated_value": 10200.0,
+      "entry": null,
+      "id": 56,
+      "posted": false,
+      "remaining_value": 1600.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2031-02-28",
+      "depreciated_value": 10400.0,
+      "entry": null,
+      "id": 57,
+      "posted": false,
+      "remaining_value": 1400.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2031-03-31",
+      "depreciated_value": 10600.0,
+      "entry": null,
+      "id": 58,
+      "posted": false,
+      "remaining_value": 1200.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2031-04-30",
+      "depreciated_value": 10800.0,
+      "entry": null,
+      "id": 59,
+      "posted": false,
+      "remaining_value": 1000.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2031-05-31",
+      "depreciated_value": 11000.0,
+      "entry": null,
+      "id": 60,
+      "posted": false,
+      "remaining_value": 800.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2031-06-30",
+      "depreciated_value": 11200.0,
+      "entry": null,
+      "id": 61,
+      "posted": false,
+      "remaining_value": 600.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2031-07-31",
+      "depreciated_value": 11400.0,
+      "entry": null,
+      "id": 62,
+      "posted": false,
+      "remaining_value": 400.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2031-08-31",
+      "depreciated_value": 11600.0,
+      "entry": null,
+      "id": 63,
+      "posted": false,
+      "remaining_value": 200.0,
+      "type": "depreciate"
+    },
+    {
+      "amount": 200.0,
+      "date": "2031-09-30",
+      "depreciated_value": 11800.0,
+      "entry": null,
+      "id": 64,
       "posted": false,
       "remaining_value": 0.0,
       "type": "depreciate"
     }
   ],
   "method": "linear",
-  "method_number": 5,
-  "method_period": "year",
-  "method_time": "year",
-  "name": "Meeting table",
+  "method_number": 60,
+  "method_period": "month",
+  "method_progress_factor": 0.3,
+  "method_time": "number",
+  "name": "Office furniture",
   "note": "",
+  "opening_date": null,
   "partner": null,
   "profile": {
     "id": 2,
-    "name": "Furniture 5 years"
+    "name": "Furniture 5 years monthly"
   },
-  "prorata": false,
+  "prorata": true,
   "purchase_value": 12000.0,
   "salvage_value": 0.0,
   "state": "open",
-  "value_depreciated": 4800.0,
-  "value_residual": 7200.0
+  "value_depreciated": 200.0,
+  "value_residual": 11800.0
 }

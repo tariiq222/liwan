@@ -24069,7 +24069,8 @@
           "period_locked",
           "has_payments",
           "has_reconciliations",
-          "zatca_not_onboarded"
+          "zatca_not_onboarded",
+          "has_posted_depreciation"
         ],
         "type": "string"
       },
@@ -25290,7 +25291,10 @@
           "validate",
           "edit",
           "delete",
-          "dispose"
+          "dispose",
+          "correct",
+          "reset_to_draft",
+          "reverse_last_depreciation"
         ],
         "type": "string"
       },
@@ -25344,10 +25348,92 @@
         ],
         "type": "object"
       },
+      "FinanceAssetCorrectSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "analytic_distribution": {
+            "additionalProperties": {
+              "exclusiveMinimum": 0,
+              "maximum": 100,
+              "type": "number"
+            },
+            "propertyNames": {
+              "pattern": "^[1-9]\\d*$",
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "code": {
+            "maxLength": 32,
+            "type": "string"
+          },
+          "method": {
+            "enum": [
+              "linear",
+              "degressive"
+            ],
+            "type": "string"
+          },
+          "method_number": {
+            "maximum": 1200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "method_progress_factor": {
+            "exclusiveMaximum": 1,
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          },
+          "note": {
+            "maxLength": 255,
+            "type": "string"
+          },
+          "partner_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "maxLength": 255,
+            "type": "string"
+          },
+          "salvage_value": {
+            "exclusiveMaximum": 1000000000000,
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
       "FinanceAssetCreateSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "analytic_distribution": {
+            "additionalProperties": {
+              "exclusiveMinimum": 0,
+              "maximum": 100,
+              "type": "number"
+            },
+            "propertyNames": {
+              "pattern": "^[1-9]\\d*$",
+              "type": "string"
+            },
+            "type": "object"
+          },
           "code": {
             "maxLength": 32,
             "type": "string"
@@ -25364,6 +25450,17 @@
           "note": {
             "maxLength": 255,
             "type": "string"
+          },
+          "opening_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "partner_id": {
             "anyOf": [
@@ -25411,11 +25508,55 @@
                 "validate",
                 "edit",
                 "delete",
-                "dispose"
+                "dispose",
+                "correct",
+                "reset_to_draft",
+                "reverse_last_depreciation"
               ],
               "type": "string"
             },
             "type": "array"
+          },
+          "analytic_distribution": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "account": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "code"
+                  ],
+                  "type": "object"
+                },
+                "percent": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "account",
+                "percent"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "bill_linked": {
+            "type": "boolean"
           },
           "blocked_actions": {
             "items": {
@@ -25426,7 +25567,10 @@
                     "validate",
                     "edit",
                     "delete",
-                    "dispose"
+                    "dispose",
+                    "correct",
+                    "reset_to_draft",
+                    "reverse_last_depreciation"
                   ],
                   "type": "string"
                 },
@@ -25438,7 +25582,8 @@
                     "period_locked",
                     "has_payments",
                     "has_reconciliations",
-                    "zatca_not_onboarded"
+                    "zatca_not_onboarded",
+                    "has_posted_depreciation"
                   ],
                   "type": "string"
                 }
@@ -25577,6 +25722,9 @@
             ],
             "type": "string"
           },
+          "method_progress_factor": {
+            "type": "number"
+          },
           "method_time": {
             "enum": [
               "year",
@@ -25589,6 +25737,17 @@
           },
           "note": {
             "type": "string"
+          },
+          "opening_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "partner": {
             "anyOf": [
@@ -25674,11 +25833,15 @@
           "value_residual",
           "note",
           "date_remove",
+          "opening_date",
           "method",
           "method_time",
           "method_number",
           "method_period",
+          "method_progress_factor",
           "prorata",
+          "analytic_distribution",
+          "bill_linked",
           "lines",
           "allowed_actions",
           "blocked_actions"
@@ -26424,6 +26587,21 @@
         ],
         "type": "object"
       },
+      "FinanceAssetReverseLineSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 255,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "FinanceAssetSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -26579,6 +26757,18 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "analytic_distribution": {
+            "additionalProperties": {
+              "exclusiveMinimum": 0,
+              "maximum": 100,
+              "type": "number"
+            },
+            "propertyNames": {
+              "pattern": "^[1-9]\\d*$",
+              "type": "string"
+            },
+            "type": "object"
+          },
           "code": {
             "maxLength": 32,
             "type": "string"
@@ -26595,6 +26785,17 @@
           "note": {
             "maxLength": 255,
             "type": "string"
+          },
+          "opening_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "partner_id": {
             "anyOf": [
@@ -26657,6 +26858,9 @@
           "payment_reset_to_draft",
           "asset_created",
           "asset_validated",
+          "asset_corrected",
+          "asset_reset_to_draft",
+          "asset_line_reversed",
           "asset_depreciation_computed",
           "bank_statement_created",
           "bank_line_reconciled",
@@ -26757,6 +26961,9 @@
                     "payment_reset_to_draft",
                     "asset_created",
                     "asset_validated",
+                    "asset_corrected",
+                    "asset_reset_to_draft",
+                    "asset_line_reversed",
                     "asset_depreciation_computed",
                     "bank_statement_created",
                     "bank_line_reconciled",
@@ -26928,6 +27135,9 @@
               "payment_reset_to_draft",
               "asset_created",
               "asset_validated",
+              "asset_corrected",
+              "asset_reset_to_draft",
+              "asset_line_reversed",
               "asset_depreciation_computed",
               "bank_statement_created",
               "bank_line_reconciled",
@@ -28779,7 +28989,8 @@
                     "period_locked",
                     "has_payments",
                     "has_reconciliations",
-                    "zatca_not_onboarded"
+                    "zatca_not_onboarded",
+                    "has_posted_depreciation"
                   ],
                   "type": "string"
                 }
@@ -30077,6 +30288,7 @@
           "year_not_ended",
           "has_drafts",
           "unposted_depreciation",
+          "draft_assets_in_period",
           "previous_year_open",
           "account_not_closable",
           "no_retained_earnings_account",
@@ -30093,6 +30305,7 @@
               "year_not_ended",
               "has_drafts",
               "unposted_depreciation",
+              "draft_assets_in_period",
               "previous_year_open",
               "account_not_closable",
               "no_retained_earnings_account",
@@ -30126,6 +30339,7 @@
           "year_not_ended",
           "has_drafts",
           "unposted_depreciation",
+          "draft_assets_in_period",
           "previous_year_open",
           "account_not_closable",
           "no_retained_earnings_account",
@@ -30188,6 +30402,7 @@
                     "year_not_ended",
                     "has_drafts",
                     "unposted_depreciation",
+                    "draft_assets_in_period",
                     "previous_year_open",
                     "account_not_closable",
                     "no_retained_earnings_account",
@@ -31554,7 +31769,8 @@
                     "period_locked",
                     "has_payments",
                     "has_reconciliations",
-                    "zatca_not_onboarded"
+                    "zatca_not_onboarded",
+                    "has_posted_depreciation"
                   ],
                   "type": "string"
                 }
@@ -31594,6 +31810,10 @@
           },
           "currency": {
             "minLength": 1,
+            "type": "string"
+          },
+          "date": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
             "type": "string"
           },
           "debit_origin": {
@@ -32187,6 +32407,7 @@
           "payment_state",
           "partner",
           "journal",
+          "date",
           "invoice_date",
           "invoice_date_due",
           "payment_term",
@@ -32496,6 +32717,10 @@
                   "minLength": 1,
                   "type": "string"
                 },
+                "date": {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "type": "string"
+                },
                 "id": {
                   "exclusiveMinimum": 0,
                   "maximum": 9007199254740991,
@@ -32652,6 +32877,7 @@
                 "payment_state",
                 "partner",
                 "journal",
+                "date",
                 "invoice_date",
                 "invoice_date_due",
                 "payment_term",
@@ -32817,6 +33043,10 @@
             "minLength": 1,
             "type": "string"
           },
+          "date": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
           "id": {
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
@@ -32973,6 +33203,7 @@
           "payment_state",
           "partner",
           "journal",
+          "date",
           "invoice_date",
           "invoice_date_due",
           "payment_term",
@@ -33642,6 +33873,22 @@
           "balance"
         ],
         "type": "object"
+      },
+      "FinanceLockedBillDateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "first_open_period",
+          "refuse"
+        ],
+        "type": "string"
+      },
+      "FinanceLockedDepreciationSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "carry_forward",
+          "refuse"
+        ],
+        "type": "string"
       },
       "FinanceModuleKeySchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -34437,7 +34684,8 @@
                           "period_locked",
                           "has_payments",
                           "has_reconciliations",
-                          "zatca_not_onboarded"
+                          "zatca_not_onboarded",
+                          "has_posted_depreciation"
                         ],
                         "type": "string"
                       }
@@ -34720,7 +34968,8 @@
                     "period_locked",
                     "has_payments",
                     "has_reconciliations",
-                    "zatca_not_onboarded"
+                    "zatca_not_onboarded",
+                    "has_posted_depreciation"
                   ],
                   "type": "string"
                 }
@@ -35324,7 +35573,8 @@
                         "period_locked",
                         "has_payments",
                         "has_reconciliations",
-                        "zatca_not_onboarded"
+                        "zatca_not_onboarded",
+                        "has_posted_depreciation"
                       ],
                       "type": "string"
                     }
@@ -35517,7 +35767,8 @@
                         "period_locked",
                         "has_payments",
                         "has_reconciliations",
-                        "zatca_not_onboarded"
+                        "zatca_not_onboarded",
+                        "has_posted_depreciation"
                       ],
                       "type": "string"
                     }
@@ -36062,6 +36313,20 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "locked_bill_date": {
+            "enum": [
+              "first_open_period",
+              "refuse"
+            ],
+            "type": "string"
+          },
+          "locked_depreciation": {
+            "enum": [
+              "carry_forward",
+              "refuse"
+            ],
+            "type": "string"
+          },
           "modules": {
             "additionalProperties": false,
             "properties": {
@@ -36262,6 +36527,20 @@
           "can_manage": {
             "type": "boolean"
           },
+          "locked_bill_date": {
+            "enum": [
+              "first_open_period",
+              "refuse"
+            ],
+            "type": "string"
+          },
+          "locked_depreciation": {
+            "enum": [
+              "carry_forward",
+              "refuse"
+            ],
+            "type": "string"
+          },
           "modules": {
             "additionalProperties": false,
             "properties": {
@@ -36314,6 +36593,8 @@
         "required": [
           "modules",
           "statement_locked_lines",
+          "locked_depreciation",
+          "locked_bill_date",
           "can_manage",
           "revision"
         ],
@@ -89890,7 +90171,8 @@
                     "period_locked",
                     "has_payments",
                     "has_reconciliations",
-                    "zatca_not_onboarded"
+                    "zatca_not_onboarded",
+                    "has_posted_depreciation"
                   ],
                   "type": "string"
                 }
@@ -142434,6 +142716,59 @@
         }
       }
     },
+    "/api/v1/finance/assets/{asset_id}/correct": {
+      "post": {
+        "operationId": "liwan_finance.FinanceAssetController.correct_asset.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Correct a validated (``open``) asset: metadata edits apply directly and estimate revisions spread prospectively.",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceAssetController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "correct_asset",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/finance/assets/{asset_id}/dispose": {
       "post": {
         "operationId": "liwan_finance.FinanceAssetController.dispose_asset.post",
@@ -142482,6 +142817,120 @@
           ],
           "feature_operation": "write",
           "handler": "dispose_asset",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/assets/{asset_id}/lines/{line_id}/reverse": {
+      "post": {
+        "operationId": "liwan_finance.FinanceAssetController.reverse_asset_line.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "line_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Reverse the latest open-period posted depreciation line via a balanced reversal journal entry.",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceAssetController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "reverse_asset_line",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/assets/{asset_id}/reset-to-draft": {
+      "post": {
+        "operationId": "liwan_finance.FinanceAssetController.reset_asset_to_draft.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Return an open asset with zero posted depreciation entries back to draft.",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceAssetController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "reset_asset_to_draft",
           "readonly": false,
           "route_type": "json2"
         }

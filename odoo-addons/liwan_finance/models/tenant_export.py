@@ -12,7 +12,7 @@ from odoo.addons.liwan_api.models.tenant_export_hooks import (
     REASON_RUNTIME,
     model_dataset,
 )
-from odoo.addons.liwan_finance.models.finance_settings import MODULE_KEYS
+from odoo.addons.liwan_finance.models.finance_settings import CHOICE_KEYS, MODULE_KEYS
 
 APP = 'finance'
 PARTNER_SCOPE = 'Only accounting partners (customers and vendors with a non-zero customer or supplier rank).'
@@ -207,7 +207,7 @@ SETTINGS_FIELDS = (
     'company_id',
     'revision',
     *(f'module_{key}' for key in MODULE_KEYS),
-    'statement_locked_lines',
+    *CHOICE_KEYS,
     'create_date',
     'write_date',
 )

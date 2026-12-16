@@ -131,6 +131,8 @@
       "total": "الإجمالي",
       "residual": "المتبقي للسداد",
       "journal": "دفتر اليومية",
+      "documentDate": "تاريخ المستند",
+      "accountingDate": "تاريخ القيد المحاسبي",
       "currency": "العملة",
       "debitOrigin": "إشعار مدين على",
       "creditOrigin": "إشعار دائن على",

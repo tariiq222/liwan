@@ -7,6 +7,7 @@ import { financeErrorMessage } from '../financeErrors'
 import { assetErrorKey } from './assetErrors'
 import { assetDraftDirty, buildAssetCreate, buildAssetUpdate, emptyAssetDraft, hasAssetErrors, validateAssetDraft, type AssetFormDraft } from './assetDraft'
 import { assetMethodSummary } from './assetMethod'
+import AssetAnalyticEditor from './AssetAnalyticEditor.vue'
 
 // The editor of an asset: the create panel (a new draft on a profile, whose depreciation method it takes) and the record
 // page's edit mode (a draft's fields, the profile included). The board is computed when the asset is run; the server has
@@ -16,9 +17,14 @@ const props = defineProps<{
   /** The draft being edited; omitted when a new asset is created. */
   recordId?: number
   initial?: AssetFormDraft
+  billLinked?: boolean
 }>()
 const emit = defineEmits<{ saved: [id: number]; cancel: [] }>()
 const { t } = useI18n()
+const { can } = useAccess()
+const canSetOpeningDate = computed(() => can('finance.setup.manage'))
+const sections = useTenantSections()
+const analyticEnabled = computed(() => sections.value['finance.analytic'] !== false && (can('finance.analytic.read') || !!props.initial?.analyticShares.length))
 const hydrated = useHydrated()
 const create = useCreateFinanceAsset()
 const update = useUpdateFinanceAsset()
@@ -30,7 +36,7 @@ const attempted = ref(false)
 const saved = ref(false)
 const error = ref('')
 const dirty = computed(() => !saved.value && assetDraftDirty(draft, baseline))
-const errors = computed(() => validateAssetDraft(draft))
+const errors = computed(() => validateAssetDraft(draft, analyticEnabled.value))
 const shown = computed(() => attempted.value ? errors.value : {})
 const profileItems = computed(() => (profiles.data.value?.items ?? []).map(profile => ({ value: profile.id, label: profile.name })))
 const profile = computed(() => profiles.data.value?.items.find(item => item.id === draft.profileId))
@@ -42,7 +48,7 @@ async function submit() {
   error.value = ''
   if (hasAssetErrors(errors.value)) return
   // A change that only differs in formatting (12000.00, a typed 0 salvage, trailing spaces) builds an empty body: unchanged.
-  const body = props.recordId ? buildAssetUpdate(draft, baseline) : null
+  const body = props.recordId ? buildAssetUpdate(draft, baseline, canSetOpeningDate.value, { billLinked: props.billLinked, analyticEnabled: analyticEnabled.value }) : null
   if (props.recordId && body && Object.keys(body).length === 0) {
     emit('saved', props.recordId)
     return
@@ -50,7 +56,7 @@ async function submit() {
   try {
     const record = props.recordId
       ? await update.mutateAsync({ id: props.recordId, body: body! })
-      : await create.mutateAsync(buildAssetCreate(draft))
+      : await create.mutateAsync(buildAssetCreate(draft, canSetOpeningDate.value, analyticEnabled.value))
     saved.value = true
     await nextTick()
     emit('saved', record.id)
@@ -64,10 +70,11 @@ async function submit() {
   <SharedUnsavedChanges :dirty="dirty" />
   <UForm novalidate :state="draft" class="liwan-form" method="post" data-testid="finance-asset-form" @submit="submit">
     <UAlert v-if="error" role="alert" color="error" variant="subtle" :title="error" data-testid="finance-asset-form-error" />
+    <UAlert v-if="billLinked" color="info" variant="subtle" :title="t('financeAssets.record.billLinked')" :description="t('financeAssets.record.billLinkedHint')" />
     <SharedFormSection panel :title="t('financeAssets.form.details')">
       <div class="grid gap-4">
         <UFormField :label="t('financeAssets.form.profile')" name="finance-asset-profile" required :help="profile ? assetMethodSummary(profile, t) : undefined" :error="shown.profile ? t('financeAssets.form.profileRequired') : undefined">
-          <USelect id="finance-asset-profile" :model-value="draft.profileId ?? undefined" class="w-full" :items="profileItems" :loading="profiles.isPending.value" :placeholder="t('financeAssets.form.profilePlaceholder')" :color="shown.profile ? 'error' : undefined" :disabled="!hydrated || pending" @update:model-value="draft.profileId = $event" />
+          <USelect id="finance-asset-profile" :model-value="draft.profileId ?? undefined" class="w-full" :items="profileItems" :loading="profiles.isPending.value" :placeholder="t('financeAssets.form.profilePlaceholder')" :color="shown.profile ? 'error' : undefined" :disabled="!hydrated || pending || billLinked" @update:model-value="draft.profileId = $event" />
         </UFormField>
         <div class="liwan-auto-grid gap-4">
           <UFormField :label="t('financeAssets.form.name')" name="finance-asset-name" required :error="shown.name ? t('financeAssets.form.nameRequired') : undefined">
@@ -80,19 +87,23 @@ async function submit() {
         <UFormField :label="t('financeAssets.form.dateStart')" name="finance-asset-date-start" required :error="shown.dateStart ? t('financeAssets.form.dateRequired') : undefined">
           <SharedDateField id="finance-asset-date-start" v-model="draft.dateStart" :disabled="!hydrated || pending" />
         </UFormField>
+        <UFormField v-if="canSetOpeningDate" :label="t('financeAssets.form.openingDate')" :help="t('financeAssets.form.openingDateHint')" name="finance-asset-opening-date">
+          <SharedDateField id="finance-asset-opening-date" v-model="draft.openingDate" :disabled="!hydrated || pending" />
+        </UFormField>
         <UFormField :label="t('financeAssets.form.partner')" name="finance-asset-partner">
           <PartnerPicker id="finance-asset-partner" v-model="draft.partnerId" kind="vendor" :disabled="pending" :placeholder="t('financeAssets.form.partnerPlaceholder')" />
         </UFormField>
         <UFormField :label="t('financeAssets.form.note')" name="finance-asset-note">
           <UTextarea id="finance-asset-note" v-model="draft.note" class="w-full" maxlength="255" :rows="3" :disabled="!hydrated || pending" />
         </UFormField>
+        <AssetAnalyticEditor v-if="analyticEnabled" v-model="draft.analyticShares" :disabled="!hydrated || pending" :show-errors="attempted" />
       </div>
     </SharedFormSection>
 
     <SharedFormSection panel :title="t('financeAssets.form.values')">
       <div class="liwan-auto-grid gap-4">
         <UFormField :label="t('financeAssets.form.purchaseValue')" name="finance-asset-purchase" required :error="shown.purchaseValue ? t('financeAssets.form.purchaseInvalid') : undefined">
-          <UInput id="finance-asset-purchase" v-model="draft.purchaseValue" inputmode="decimal" class="w-full tabular-nums" :disabled="!hydrated || pending" />
+          <UInput id="finance-asset-purchase" v-model="draft.purchaseValue" inputmode="decimal" class="w-full tabular-nums" :disabled="!hydrated || pending || billLinked" />
         </UFormField>
         <UFormField :label="t('financeAssets.form.salvageValue')" name="finance-asset-salvage" :error="shown.salvageValue ? t('financeAssets.form.salvageInvalid') : undefined">
           <UInput id="finance-asset-salvage" v-model="draft.salvageValue" inputmode="decimal" class="w-full tabular-nums" :disabled="!hydrated || pending" />

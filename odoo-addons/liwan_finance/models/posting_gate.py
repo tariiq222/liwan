@@ -27,10 +27,11 @@ class PostingKind:
 class PostingRefused(UserError):
     """The gate refused a posting. A UserError, so Odoo's crons and OCA's loops catch it like any other refusal."""
 
-    def __init__(self, message, code, field=None):
+    def __init__(self, message, code, field=None, details=None):
         super().__init__(message)
         self.code = code
         self.field = field
+        self.details = details
 
 
 def is_period_locked(day, journal=None, has_tax=False, *, company):
@@ -40,10 +41,18 @@ def is_period_locked(day, journal=None, has_tax=False, *, company):
 
 def accounting_date(move):
     """The day a lock date judges ``move`` on: its date once posted (Odoo locks on it, and a vendor bill's can be
-    later than its invoice date), else its invoice date, else today for a sale document without one (Odoo dates it
-    then), else its date."""
+    later than its invoice date), else for a draft purchase document in ``first_open_period`` mode the first open date
+    Odoo moves it to, else its invoice date, else today for a sale document without one (Odoo dates it then), else its
+    date."""
     if move.state == 'posted':
         return move.date
+    if (
+        move.is_purchase_document(include_receipts=True)
+        and move.env['liwan.finance.settings']._liwan_choice('locked_bill_date', move.company_id) == 'first_open_period'
+    ):
+        source = move.invoice_date or move.date
+        if source:
+            return move._get_accounting_date(source, move._affect_tax_report())
     if move.invoice_date:
         return move.invoice_date
     if move.is_sale_document(include_receipts=True):
@@ -104,7 +113,8 @@ def refusal(error, *, day=None, journal=None, has_tax=False, move=None, company=
     """
     detail = {'detail': str(error)}
     if isinstance(error, PostingRefused):
-        return ApiError(422, error.code, str(error), field=error.field, details=detail)
+        details = {**detail, **error.details} if error.details else detail
+        return ApiError(422, error.code, str(error), field=error.field, details=details)
     if is_period_locked(day, journal, has_tax, company=company):
         return period_locked(details=detail)
     if move and zatca_blocks_posting(move):

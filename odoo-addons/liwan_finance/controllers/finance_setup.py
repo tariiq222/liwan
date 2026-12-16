@@ -89,13 +89,22 @@ def _lock_of(vals):
 
 
 def _require_no_unposted_depreciation(vals, company):
-    """A fiscal or hard lock needs the depreciation due up to it posted: its entries would be refused for good."""
+    """A fiscal or hard lock needs the depreciation due up to it posted, and in refuse mode no draft ordinary assets
+    starting up to it: their entries would be refused for good."""
     field, lock = _lock_of(vals)
-    count = request.env['account.asset.line']._liwan_unposted_depreciation_count(company, lock) if lock else 0
+    if not lock:
+        return
+    count = request.env['account.asset.line']._liwan_unposted_depreciation_count(company, lock)
     if count:
         raise ApiError(
             422, 'unposted_depreciation', 'depreciation due up to the lock date must be posted first',
             field=field, details={'count': count},
+        )
+    drafts = request.env['account.asset']._liwan_locked_draft_count(company, lock)
+    if drafts:
+        raise ApiError(
+            422, 'draft_assets_in_period', 'draft assets starting up to the lock date must be validated or deleted first',
+            field=field, details={'count': drafts},
         )
 
 

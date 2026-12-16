@@ -29,6 +29,7 @@ export function __setRouter(r: Router) { router = r }
 export function __getRouter(): Router | null { return router }
 const nuxtApp = {
   isHydrating: false,
+  $financeIdentityGeneration: ref(0),
   payload: {},
   hooks: { hook: () => () => {} },
   hook: () => () => {},
