@@ -3,7 +3,7 @@ import { ASSISTANT_PANEL, slideOverId } from '@/composables/useSlideOver'
 import { useAssistantSheet } from '@/composables/useAssistantSheet'
 
 // The top-bar button that opens the assistant panel: the sparkles button with the surface's label (the label drops out
-// below 1100px, and the whole button below 768px where the tab bar carries Liwan AI). It is absent for a user who may not
+// below 900px, and the whole button below 768px where the tab bar carries Liwan AI). It is absent for a user who may not
 // use the assistant and on the assistant's own full page.
 const { t } = useI18n()
 const hydrated = useHydrated()

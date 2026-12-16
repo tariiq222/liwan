@@ -116,9 +116,25 @@ function patchResults() {
   const root = document.querySelector('[data-testid="command-palette"]')
   root?.querySelector('[role="listbox"]')?.setAttribute('aria-label', view.value === 'shortcuts' ? t('shortcuts.title') : t('app.search'))
   // A focusable viewport is no longer presentational, so it becomes a plain group (a listbox may own groups).
-  const viewport = root?.querySelector('[data-slot="viewport"]')
+  const viewport = root?.querySelector<HTMLElement>('[data-slot="viewport"]')
   viewport?.setAttribute('tabindex', '0')
   viewport?.setAttribute('role', 'group')
+  if (viewport) watchMoreBelow(viewport)
+}
+// The list fades at its bottom edge while more rows follow (shell.css reads `data-more`), so a list cut by the footer
+// reads as continuing. Set on every update and on scroll, in plain JS so it also holds with reduced motion.
+const MORE_BELOW_SLACK = 4
+const boundViewports = new WeakSet<HTMLElement>()
+function markMoreBelow(viewport: HTMLElement) {
+  const more = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > MORE_BELOW_SLACK
+  if (more) viewport.dataset.more = 'true'
+  else delete viewport.dataset.more
+}
+function watchMoreBelow(viewport: HTMLElement) {
+  markMoreBelow(viewport)
+  if (boundViewports.has(viewport)) return
+  boundViewports.add(viewport)
+  viewport.addEventListener('scroll', () => markMoreBelow(viewport), { passive: true })
 }
 function onBackspace() {
   if (view.value === 'shortcuts' && !term.value) view.value = 'main'
@@ -142,13 +158,11 @@ const paletteFuse = computed(() => ({
   resultLimit: paletteLimit.value,
 }))
 
-// Rows are at least one control height (--liwan-control-h, 36px at the shell's 0.9 scale) with `--text-sm` text, and the chord hint follows its label instead of sitting at the far end of
-// the row (the wrapper stops growing and the trailing group loses its auto margin). The keyboard-selected row gets the
-// accented surface in the dark theme, where the library's elevated/50 fill is nearly the dialog's own colour.
+// Rows are at least one control height (--liwan-control-h, 36px at the shell's 0.9 scale) with `--text-sm` text. The
+// keyboard-selected row gets the accented surface in the dark theme, where the library's elevated/50 fill is nearly the
+// dialog's own colour. The chord hint is one column at the row's inline-end edge (see the trailing slot).
 const paletteUi = {
   item: 'min-h-(--liwan-control-h) items-center gap-2.5 px-2 py-1.5 text-sm dark:data-highlighted:not-data-disabled:before:bg-accented',
-  itemWrapper: 'flex-initial',
-  itemTrailing: 'ms-0',
 }
 
 const liveGroups = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() => {
@@ -257,7 +271,7 @@ function onAfterLeave() {
         </template>
         <template #item-trailing="{ item }">
           <span v-if="item.current" class="shrink-0 text-xs text-muted" data-testid="palette-current">{{ t('search.current') }}</span>
-          <span v-if="item.kbds?.length" class="flex shrink-0 items-center gap-0.5" dir="ltr" :aria-hidden="item.kbdsHidden ? 'true' : undefined">
+          <span v-if="item.kbds?.length" class="flex min-w-13 shrink-0 items-center justify-start gap-0.5" dir="ltr" :aria-hidden="item.kbdsHidden ? 'true' : undefined">
             <template v-for="kbd in item.kbds" :key="typeof kbd === 'string' ? kbd : kbd?.value">
               <UKbd v-if="typeof kbd === 'string'" :value="kbd" color="neutral" variant="soft" size="md" class="text-muted" />
             </template>

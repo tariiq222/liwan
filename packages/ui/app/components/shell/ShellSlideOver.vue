@@ -22,6 +22,24 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [] }>()
 defineSlots<{ lead?: () => unknown; default?: () => unknown }>()
 const panel = ref<HTMLElement | null>(null)
+
+// The panel hangs from its trigger: its inline-end edge is the trigger's inline-end edge (so it never overhangs the
+// header's content margin, which the trigger sits inside), pulled in only when the panel would leave the window. The
+// trigger is the element that names this panel in `aria-controls`. On a phone the panel spans the screen (CSS).
+const PANEL_WINDOW_GAP = 10
+const anchorEnd = ref<string>()
+function anchor() {
+  const trigger = document.querySelector<HTMLElement>(`[aria-controls="${props.id}"]`)
+  if (!trigger || !panel.value) return
+  const width = document.documentElement.clientWidth
+  const rect = trigger.getBoundingClientRect()
+  const rtl = getComputedStyle(document.documentElement).direction === 'rtl'
+  const edge = rtl ? rect.left : width - rect.right
+  anchorEnd.value = `${Math.round(Math.max(PANEL_WINDOW_GAP, Math.min(edge, width - panel.value.offsetWidth - PANEL_WINDOW_GAP)))}px`
+}
+onMounted(() => { if (props.open) anchor() })
+watch(() => props.open, (open) => { if (open) anchor() }, { flush: 'post' })
+useEventListener(() => (typeof window === 'undefined' ? undefined : window), 'resize', () => { if (props.open) anchor() })
 onClickOutside(panel, () => { if (props.open) emit('close') }, { ignore: ['[data-slide-over-trigger]', '[data-dismissable-layer]', '[data-reka-popper-content-wrapper]'] })
 useEventListener(() => (typeof document === 'undefined' ? undefined : document), 'keydown', (event: KeyboardEvent) => {
   // A menu or dialog that owns the key (reka-ui layers) closes first; an IME composition keeps it too. The panel's own
@@ -35,7 +53,7 @@ useEventListener(() => (typeof document === 'undefined' ? undefined : document),
 
 <template>
   <Transition name="liwan-slideover">
-    <aside v-show="props.open" :id="props.id" ref="panel" class="liwan-slideover liwan-print-hide" tabindex="-1" role="dialog" aria-modal="false" :aria-label="props.title" :data-testid="props.id" :data-dismissable-layer="props.open ? '' : undefined">
+    <aside v-show="props.open" :id="props.id" ref="panel" class="liwan-slideover liwan-print-hide" :style="anchorEnd ? { '--liwan-slideover-end': anchorEnd } : undefined" tabindex="-1" role="dialog" aria-modal="false" :aria-label="props.title" :data-testid="props.id" :data-dismissable-layer="props.open ? '' : undefined">
       <div class="liwan-slideover-head">
         <slot name="lead" />
         <h2 class="liwan-slideover-title">{{ props.title }}</h2>

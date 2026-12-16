@@ -6,8 +6,8 @@ import BrandWordmark from '../shared/layout/BrandWordmark.vue'
 // both kept in either mode, then the default slot (global mode: the base and pinned applications; app mode: the open
 // application and its links), and `footer` (the three general destinations), fixed under the list. `surface="drawer"`
 // is the same content flat inside the phone drawer, without the brand mark and the core row (the tab bar carries them).
-// The list scrolls without a scrollbar, so whichever edge has rows hidden past it dissolves and shows a small chevron:
-// the cue is measured here in script (the list, its content and the window resize, and every scroll), so it holds in the
+// The list scrolls without a scrollbar, so whichever edge has rows hidden past it dissolves and gets a slim strip of its own
+// beside the list, holding a small chevron that never lies over a row: the cue is measured here in script (the list, its content and the window resize, and every scroll), so it holds in the
 // icon strip and the drawer and under reduced motion alike.
 // Presentational: labels and rows come in as props and slots.
 const props = withDefaults(defineProps<{
@@ -56,13 +56,13 @@ onMounted(measureEdges)
     <slot name="org" />
     <slot v-if="props.surface === 'sidebar'" name="core" />
     <div class="liwan-side-scroll">
+      <span v-if="hiddenBefore" class="liwan-side-more" data-edge="before" aria-hidden="true"><UIcon name="i-lucide-chevron-up" /></span>
       <nav ref="body" class="liwan-side-body" data-fresh-navigation :aria-label="props.label" :data-hidden-before="hiddenBefore ? 'true' : undefined" :data-hidden-after="hiddenAfter ? 'true' : undefined" @scroll.passive="measureEdges">
         <!-- Keyed on the mode: switching between the day and an application swaps the body, never the sidebar itself. -->
         <Transition name="liwan-side-swap" mode="out-in">
           <div :key="props.mode" class="liwan-side-swap" :data-mode="props.mode"><slot /></div>
         </Transition>
       </nav>
-      <span v-if="hiddenBefore" class="liwan-side-more" data-edge="before" aria-hidden="true"><UIcon name="i-lucide-chevron-up" /></span>
       <span v-if="hiddenAfter" class="liwan-side-more" data-edge="after" aria-hidden="true"><UIcon name="i-lucide-chevron-down" /></span>
     </div>
     <div v-if="$slots.footer" class="liwan-side-footer">

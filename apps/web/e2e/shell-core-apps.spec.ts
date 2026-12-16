@@ -260,6 +260,28 @@ test.describe('vertical room', () => {
   })
 })
 
+test.describe('icon strip axis', () => {
+  test('in the 84px strip the logo, the tiles, the section icons and the footer icons share one vertical axis', async ({ page }) => {
+    await login(page)
+    await page.setViewportSize({ width: 1024, height: 768 })
+    await open(page, '/hr')
+    const menu = page.getByTestId('application-navigation')
+    const centres = await menu.evaluate(sidebar => {
+      const middle = (node: Element) => { const box = node.getBoundingClientRect(); return box.x + box.width / 2 }
+      const parts = [sidebar.querySelector('.liwan-side-brand'), ...sidebar.querySelectorAll('.liwan-core-app, .liwan-side-appblock > :first-child, .liwan-side-row [data-slot="icon"]')]
+      return parts.filter((node): node is Element => !!node).map(middle)
+    })
+    expect(centres.length).toBeGreaterThan(8)
+    expect(Math.max(...centres) - Math.min(...centres)).toBeLessThanOrEqual(1)
+    // Each flyout arrow stays inside its row, at least 4px from the strip's edge.
+    const edge = (await menu.boundingBox())!
+    for (const marker of await menu.locator('.liwan-side-marker').all()) {
+      const box = (await marker.boundingBox())!
+      expect(Math.min(box.x - edge.x, edge.x + edge.width - (box.x + box.width))).toBeGreaterThanOrEqual(4)
+    }
+  })
+})
+
 test.describe('overflow cues', () => {
   test('in the 84px strip a list with rows past the bottom edge shows the fade and the chevron, and loses them at the end', async ({ page }) => {
     await login(page)
@@ -267,7 +289,10 @@ test.describe('overflow cues', () => {
     await open(page, '/apps')
     const body = page.getByTestId('application-navigation').locator('.liwan-side-body')
     await expect(body).toHaveAttribute('data-hidden-after', 'true')
-    await expect(page.getByTestId('application-navigation').locator('.liwan-side-more[data-edge="after"]')).toBeVisible()
+    const cue = page.getByTestId('application-navigation').locator('.liwan-side-more[data-edge="after"]')
+    await expect(cue).toBeVisible()
+    // The cue has its own strip below the list: it never overlaps a row.
+    expect((await cue.boundingBox())!.y).toBeGreaterThanOrEqual((await body.boundingBox())!.y + (await body.boundingBox())!.height - 1)
     await body.evaluate(element => { element.scrollTop = element.scrollHeight })
     await expect(body).not.toHaveAttribute('data-hidden-after', 'true')
     await expect(body).toHaveAttribute('data-hidden-before', 'true')

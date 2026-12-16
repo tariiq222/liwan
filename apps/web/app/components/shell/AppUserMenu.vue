@@ -92,7 +92,7 @@ const items = computed<DropdownMenuItem[][]>(() => [
       : { label: company.name, icon: 'i-lucide-building-2', disabled: companySwitching.value, onSelect: () => { void switchTo(company.id) } }),
   ]] : []),
   [
-    { label: t('nav.userMenu.accountServices'), icon: 'i-lucide-layout-grid', to: '/account' },
+    { label: t('nav.userMenu.accountServices'), icon: 'i-lucide-id-card', to: '/account' },
     ...(linked.value && leaveAction.value ? [{ label: t(leaveAction.value.labelKey), icon: leaveAction.value.icon, to: leaveAction.value.to }] : []),
     { label: t('nav.userMenu.accountPassword'), icon: 'i-lucide-user-round', to: '/account/settings' },
   ],

@@ -62,14 +62,14 @@ describe('top bar user button', () => {
     expect(shell).toContain('.liwan-user:hover, .liwan-user[data-state="open"] { background: var(--ui-bg-muted); }')
   })
 
-  it('keeps the avatar alone below 1100px', () => {
-    expect(shell).toMatch(/@media \(max-width: 1099px\) \{[^@]*\.liwan-user :is\(\[data-slot="copy"\], \[data-slot="chevron"\]\) \{ display: none; \}/)
+  it('keeps the avatar alone below 900px', () => {
+    expect(shell).toMatch(/@media \(max-width: 899px\) \{[^@]*\.liwan-user :is\(\[data-slot="copy"\], \[data-slot="chevron"\]\) \{ display: none; \}/)
   })
 })
 
 describe('top bar assistant button', () => {
-  it('keeps its label down to 1100px and is not shown on a phone', () => {
-    expect(shell).toMatch(/@media \(max-width: 1099px\) \{[^@]*\.liwan-ai-button \[data-slot="label"\] \{ display: none; \}/)
+  it('keeps its label down to 900px and is not shown on a phone', () => {
+    expect(shell).toMatch(/@media \(max-width: 899px\) \{[^@]*\.liwan-ai-button \[data-slot="label"\] \{ display: none; \}/)
     expect(shell).toMatch(/@media \(max-width: 767px\) \{\s*\.liwan-ai-button \{ display: none; \}/)
     expect(shell).not.toContain('1379px')
   })
@@ -107,14 +107,26 @@ describe('top bar on a phone', () => {
 })
 
 describe('top bar user presence dot', () => {
-  it('sits in the avatar bottom inline-end corner with a surface ring', () => {
+  it('sits on the avatar rim at the bottom inline-end corner, clear of the initial, with a surface ring', () => {
     const dot = rule('.liwan-user [data-slot="status"]')
-    expect(dot).toMatch(/inset-inline-end: 0;/)
-    expect(dot).toMatch(/inset-block-end: 0;/)
+    expect(dot).toMatch(/inset-inline-end: -2px;/)
+    expect(dot).toMatch(/inset-block-end: -2px;/)
     expect(dot).toMatch(/box-shadow: 0 0 0 2px var\(--ui-bg\);/)
   })
 
   it('keeps the caption at 12px or more', () => {
     expect(rule('.liwan-user [data-slot="caption"]')).toMatch(/font-size: max\(var\(--text-xs\), 12px\);/)
+  })
+})
+
+describe('slide-over panel anchoring', () => {
+  it('hangs from its trigger through one custom property, with the 28px edge as the fallback', () => {
+    expect(rule('.liwan-slideover')).toMatch(/inset-inline-end: var\(--liwan-slideover-end, 28px\);/)
+  })
+})
+
+describe('command palette list', () => {
+  it('fades at its bottom edge only while more rows follow', () => {
+    expect(shell).toContain('.liwan-search-dialog [data-slot="viewport"][data-more="true"] { mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent); }')
   })
 })

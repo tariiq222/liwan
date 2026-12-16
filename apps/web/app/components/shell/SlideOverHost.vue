@@ -3,6 +3,7 @@ import type { Component } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import NotificationsPanel from '@/components/notifications/NotificationsPanel.vue'
 import { assistantBodyView, useAssistantSheet } from '@/composables/useAssistantSheet'
+import { useNotifications } from '@/composables/useNotifications'
 import { useShellModel } from '@/composables/useShellModel'
 import { ASSISTANT_PANEL, NOTIFICATIONS_PANEL, slideOverId, useSlideOver } from '@/composables/useSlideOver'
 
@@ -15,10 +16,13 @@ const route = useRoute()
 const slideOver = useSlideOver()
 const assistant = useAssistantSheet()
 const { activeModule } = useShellModel()
+const notifications = useNotifications(useHydrated())
+// «افتح الكل» is offered once there is something to open: not while the list is empty (a failed or pending load keeps it).
+const notificationsEmpty = computed(() => !notifications.isLoading.value && !notifications.error.value && !notifications.data.value?.items.length)
 
-interface HostedPanel { id: string; title: string; allTo: RouteLocationRaw; allLabel: string; body: Component; flush?: boolean; keep?: boolean; icon: string }
+interface HostedPanel { id: string; title: string; allTo?: RouteLocationRaw; allLabel: string; body: Component; flush?: boolean; keep?: boolean; icon: string }
 const hosted = computed<HostedPanel[]>(() => [
-  { id: NOTIFICATIONS_PANEL, title: t('notifications.title'), allTo: '/notifications', allLabel: t('nav.panel.openAll'), body: NotificationsPanel, icon: 'i-lucide-bell' },
+  { id: NOTIFICATIONS_PANEL, title: t('notifications.title'), allTo: notificationsEmpty.value ? undefined : '/notifications', allLabel: t('nav.panel.openAll'), body: NotificationsPanel, icon: 'i-lucide-bell' },
   ...(assistant.surface.value && assistant.showButton.value
     ? [{ id: ASSISTANT_PANEL, title: t(assistant.surface.value.labelKey), allTo: assistant.fullPageTo(activeModule.value), allLabel: t('nav.assistantSheet.openFullPage'), body: assistantBodyView(assistant.surface.value), flush: true, keep: true, icon: 'i-lucide-sparkles' }]
     : []),
