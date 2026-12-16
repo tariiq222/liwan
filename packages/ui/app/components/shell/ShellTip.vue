@@ -1,10 +1,10 @@
 <script setup lang="ts">
 // The name tooltip of a sidebar item. Only the icon-only strip (768px to 1099px) shows it, because the expanded sidebar
-// and the phone drawer already draw the label. It opens on hover and on keyboard focus, on the inline-end side of the
+// and the phone drawer already draw the label; `always` keeps it on at every width for a tip that says more than the label. It opens on hover and on keyboard focus, on the inline-end side of the
 // rail, and the wrapped element keeps its own aria-label, and the tooltip's description link is dropped so the name
 // is not read twice.
 // Presentational: the label comes in as a prop.
-const props = defineProps<{ label: string; disabled?: boolean }>()
+const props = defineProps<{ label: string; always?: boolean; disabled?: boolean }>()
 const collapsed = useSidebarCollapsed()
 const { localeProperties } = useI18n()
 function onOpenChange(open: boolean) {
@@ -16,7 +16,7 @@ const inlineEnd = computed(() => (localeProperties.value.dir === 'rtl' ? 'left' 
 <template>
   <UTooltip
     :text="props.label"
-    :disabled="props.disabled || !collapsed"
+    :disabled="props.disabled || (!collapsed && !props.always)"
     :delay-duration="300"
     ignore-non-keyboard-focus
     @update:open="onOpenChange"

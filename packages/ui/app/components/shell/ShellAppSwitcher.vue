@@ -34,7 +34,7 @@ const menuItems = computed(() => [
     :items="menuItems"
     :disabled="props.disabled"
     :content="{ align: 'start', sideOffset: 6 }"
-    :ui="{ content: 'w-(--reka-dropdown-menu-trigger-width) min-w-52 p-1.5', item: 'gap-2.5 rounded-inner px-2 py-1.5 font-medium' }"
+    :ui="{ content: 'w-(--reka-dropdown-menu-trigger-width) min-w-52 p-1.5 dark:bg-elevated dark:ring-accented dark:shadow-(--liwan-rail-shadow)', item: 'gap-2.5 rounded-inner px-2 py-1.5 font-medium' }"
     :data-testid="`${props.testIdPrefix}navigation-app-switcher`"
   >
     <button type="button" class="liwan-side-appblock" :disabled="props.disabled" :aria-label="`${props.app.label} — ${props.menuLabel}`" :aria-haspopup="'menu'" :data-testid="`${props.testIdPrefix}navigation-app-block`">

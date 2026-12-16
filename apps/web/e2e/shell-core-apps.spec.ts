@@ -190,8 +190,10 @@ test.describe('sidebar footer', () => {
       await expect(footer.getByTestId('footer-tool-apps')).toHaveAttribute('href', '/apps')
       await expect(footer.getByTestId('footer-tool-settings')).toHaveAttribute('href', /^\/settings/)
       const ids = await footer.getByTestId('footer-tools').locator('a, button').evaluateAll(items => items.map(item => item.getAttribute('data-testid')))
-      expect(ids).toEqual(['footer-tool-apps', 'footer-tool-settings', 'footer-tool-support'])
+      expect(ids).toEqual(['footer-tool-apps', 'footer-tool-settings', 'footer-tool-help'])
       for (const id of ids) await expect(footer.getByTestId(id!).locator('[data-slot="caption"]')).toBeVisible()
+      // Every caption is one line: none is clipped or wrapped.
+      for (const caption of await footer.locator('[data-slot="caption"]').all()) expect(await caption.evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().height < 20)).toBe(true)
       await expect(menu.getByTestId('footer-toggle')).toHaveCount(0)
       await expect(menu.getByTestId('footer-list')).toHaveCount(0)
       await expect(menu.getByTestId('account-menu')).toHaveCount(0)
@@ -205,11 +207,12 @@ test.describe('sidebar footer', () => {
     }
   })
 
-  test('the support button is aria-disabled, focusable for a keyboard user, with no link and no action yet', async ({ page }) => {
+  test('the help button is aria-disabled, focusable for a keyboard user, with no link and no action yet', async ({ page }) => {
     await open(page, '/apps')
     const menu = page.getByTestId('application-navigation')
-    const support = menu.getByTestId('footer-tool-support')
-    await expect(support).toHaveAccessibleName('الدعم الفني (قريبًا)')
+    const support = menu.getByTestId('footer-tool-help')
+    await expect(support).toHaveAccessibleName('مساعدة ليوان (قريبًا)')
+    await expect(support.locator('[data-slot="caption"]')).toHaveText('مساعدة ليوان')
     await expect(support).toHaveAttribute('aria-disabled', 'true')
     await expect(support).not.toHaveAttribute('disabled', /.*/)
     await expect(support).not.toHaveAttribute('href', /.+/)
@@ -242,6 +245,18 @@ test.describe('sidebar footer', () => {
     await menu.getByTestId('footer-tool-settings').hover()
     await expect(page.locator('[role="tooltip"]').filter({ hasText: 'الإعدادات' })).toBeVisible()
     expect(await fitsWidth(page)).toBe(true)
+  })
+})
+
+test.describe('vertical room', () => {
+  test('at 1280x800 the fixed chrome leaves all four HR groups above the footer', async ({ page }) => {
+    await login(page)
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await open(page, '/hr')
+    const menu = page.getByTestId('application-navigation')
+    const last = (await menu.getByRole('button', { name: 'الرواتب والتأمينات' }).boundingBox())!
+    expect(last.y + last.height).toBeLessThanOrEqual((await menu.locator('.liwan-side-footer').boundingBox())!.y)
+    await expect(menu.locator('.liwan-side-body')).not.toHaveAttribute('data-hidden-after', 'true')
   })
 })
 

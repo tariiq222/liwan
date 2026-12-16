@@ -10,7 +10,7 @@ import { useShellModel } from '@/composables/useShellModel'
 // applications under «تطبيقاتي». App mode (an application, settings or the self-service pages): the application
 // switcher block (listing Meetings first, Documents and Operations, then the remaining pinned applications), then its
 // own links (create action first, then sections). The footer is the three general destinations («كل التطبيقات»,
-// the settings and the support button) in both; the account is in the top bar. `surface="drawer"` is the same
+// the settings and the help button) in both; the account is in the top bar. `surface="drawer"` is the same
 // content inside the phone drawer, without the brand and the core row (the tab bar carries them).
 const props = withDefaults(defineProps<{ surface?: 'sidebar' | 'drawer' }>(), { surface: 'sidebar' })
 const emit = defineEmits<{ navigate: [] }>()
@@ -40,12 +40,12 @@ const settings = computed(() => shell.rail.value.utility[0])
 const baseRows = computed<ShellNavigationLink[]>(() =>
   shell.rail.value.base.map(item => link(item.id, t(item.labelKey), item.icon, item.to, shell.activeModule.value === item.id, item.id)),
 )
-// The footer: «كل التطبيقات», the settings (opening it enters the settings application's own menu) and the support
+// The footer: «كل التطبيقات», the settings (opening it enters the settings application's own menu) and the help
 // button (no page yet).
 const footerTools = computed<ShellFooterTool[]>(() => [
   { id: 'apps', label: t('nav.allApps'), icon: 'i-lucide-layout-grid', to: '/apps', active: onAppsPage.value },
   ...(settings.value ? [{ id: settings.value.id, label: t(settings.value.labelKey), icon: settings.value.icon, to: settings.value.to, active: navigation.activeId.value === settings.value.id }] : []),
-  { id: 'support', label: t('nav.supportSoon'), icon: 'i-lucide-life-buoy', disabled: true },
+  { id: 'help', label: t('nav.help'), tip: t('nav.helpSoon'), icon: 'i-lucide-circle-help', disabled: true },
 ])
 // Every switchable application except the open one: Meetings first, then Documents and Operations, then the remaining pinned applications (owner decision 2026-11-25).
 const switchItems = computed(() => {

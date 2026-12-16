@@ -18,21 +18,21 @@ const prefix = computed(() => props.testIdPrefix ?? '')
 
 <template>
   <div class="liwan-side-foot-bar" role="group" :aria-label="props.label" :data-testid="`${prefix}footer-tools`">
-    <ShellTip v-for="tool in props.tools" :key="tool.id" :label="tool.label">
+    <ShellTip v-for="tool in props.tools" :key="tool.id" :label="tool.tip ?? tool.label" :always="!!tool.tip">
       <NuxtLink
         v-if="tool.to"
         :to="tool.to"
         class="liwan-core-app"
         :data-active="tool.active ? 'true' : undefined"
         :aria-current="tool.active ? 'page' : undefined"
-        :aria-label="tool.label"
+        :aria-label="tool.tip ?? tool.label"
         :data-testid="`${prefix}footer-tool-${tool.id}`"
         @click="emit('navigate', tool)"
       >
         <UIcon :name="tool.icon" aria-hidden="true" />
         <span data-slot="caption" aria-hidden="true">{{ tool.label }}</span>
       </NuxtLink>
-      <button v-else type="button" class="liwan-core-app" :aria-label="tool.label" :aria-disabled="tool.disabled ? 'true' : undefined" :data-testid="`${prefix}footer-tool-${tool.id}`">
+      <button v-else type="button" class="liwan-core-app" :aria-label="tool.tip ?? tool.label" :aria-disabled="tool.disabled ? 'true' : undefined" :data-testid="`${prefix}footer-tool-${tool.id}`">
         <UIcon :name="tool.icon" aria-hidden="true" />
         <span data-slot="caption" aria-hidden="true">{{ tool.label }}</span>
       </button>

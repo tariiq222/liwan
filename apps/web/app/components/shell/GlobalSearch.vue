@@ -142,6 +142,15 @@ const paletteFuse = computed(() => ({
   resultLimit: paletteLimit.value,
 }))
 
+// Rows are at least one control height (--liwan-control-h, 36px at the shell's 0.9 scale) with `--text-sm` text, and the chord hint follows its label instead of sitting at the far end of
+// the row (the wrapper stops growing and the trailing group loses its auto margin). The keyboard-selected row gets the
+// accented surface in the dark theme, where the library's elevated/50 fill is nearly the dialog's own colour.
+const paletteUi = {
+  item: 'min-h-(--liwan-control-h) items-center gap-2.5 px-2 py-1.5 text-sm dark:data-highlighted:not-data-disabled:before:bg-accented',
+  itemWrapper: 'flex-initial',
+  itemTrailing: 'ms-0',
+}
+
 const liveGroups = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() => {
   if (!open.value) return []
   const visible = useNav(me.value)
@@ -220,6 +229,7 @@ function onAfterLeave() {
         :input="inputProps"
         :loading="searching"
         :fuse="paletteFuse"
+        :ui="paletteUi"
         preserve-group-order
         :dir="localeProperties.dir"
         :data-view="view"
@@ -249,7 +259,7 @@ function onAfterLeave() {
           <span v-if="item.current" class="shrink-0 text-xs text-muted" data-testid="palette-current">{{ t('search.current') }}</span>
           <span v-if="item.kbds?.length" class="flex shrink-0 items-center gap-0.5" dir="ltr" :aria-hidden="item.kbdsHidden ? 'true' : undefined">
             <template v-for="kbd in item.kbds" :key="typeof kbd === 'string' ? kbd : kbd?.value">
-              <UKbd v-if="typeof kbd === 'string'" :value="kbd" size="sm" />
+              <UKbd v-if="typeof kbd === 'string'" :value="kbd" color="neutral" variant="soft" size="md" class="text-muted" />
             </template>
           </span>
         </template>
