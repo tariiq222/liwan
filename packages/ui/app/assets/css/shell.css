@@ -112,8 +112,8 @@ button.liwan-side-org:focus-visible, .liwan-drawer-app-grid :is(a, button):focus
 /* The popover is already elevated in dark mode, almost the same shade as a normal active row. */
 .dark [role="menuitem"][aria-current="page"]:has(.liwan-app-tile) { background: var(--ui-bg-accented); }
 .liwan-drawer-app-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--spacing); }
-.liwan-drawer-app-grid[data-expanded="false"]:has(button) { grid-template-columns: repeat(2, minmax(44px, 1fr)) minmax(44px, 1.3fr) minmax(44px, .95fr); }
 .liwan-drawer-app-grid[data-expanded="false"] :is(a, button) { padding-block: var(--spacing); }
+.liwan-drawer-app-grid[data-expanded="false"] a[aria-current] { padding-inline: calc(2 * var(--spacing)); }
 .liwan-drawer-app-grid :is(a, button) {
   display: flex;
   min-inline-size: 44px;
@@ -125,10 +125,14 @@ button.liwan-side-org:focus-visible, .liwan-drawer-app-grid :is(a, button):focus
   padding: calc(2 * var(--spacing)) var(--spacing);
   text-align: center;
   font-size: max(var(--text-xs), 12px);
+  border: 1px solid var(--ui-border);
+  background: var(--ui-bg);
+  color: var(--liwan-ink);
   border-radius: var(--radius-control);
 }
-.liwan-drawer-app-grid a[aria-current] { background: var(--liwan-ink); color: var(--liwan-on-ink); font-weight: 600; outline-color: var(--liwan-on-ink); }
-.liwan-drawer-app-grid button { border: 1px solid var(--ui-border); background: var(--ui-bg); color: var(--liwan-ink); font-weight: 600; white-space: nowrap; cursor: pointer; }
+.liwan-drawer-app-grid a[aria-current] { position: relative; background: var(--ui-bg-accented); border-color: var(--ui-border-accented); font-weight: 600; }
+.liwan-drawer-app-grid a[aria-current]::before { content: ''; position: absolute; inset-block: 9px; inset-inline-start: 0; inline-size: 3px; border-radius: var(--radius-tile); background: var(--app-accent, var(--liwan-ink)); }
+.liwan-drawer-app-grid button { font-weight: 600; white-space: nowrap; cursor: pointer; }
 .liwan-drawer-app-grid button .iconify { inline-size: 20px; block-size: 20px; }
 .liwan-drawer-app-grid[data-expanded="true"] button { grid-column: 1 / -1; flex-direction: row; }
 .liwan-drawer-app-grid h3, .liwan-drawer-app-grid-heading { grid-column: 1 / -1; padding: var(--spacing) calc(2 * var(--spacing)); color: var(--ui-text-toned); font-size: max(var(--text-xs), 12px); font-weight: 600; }
@@ -142,13 +146,13 @@ button.liwan-side-org:focus-visible, .liwan-drawer-app-grid :is(a, button):focus
 .dark .liwan-core-app { background: var(--ui-bg-muted); }
 .liwan-core-app .iconify { flex: none; width: calc(17px * var(--liwan-ui-scale)); height: calc(17px * var(--liwan-ui-scale)); }
 .liwan-core-app [data-slot="caption"] { max-width: 100%; overflow: hidden; font-size: max(var(--text-xs), 12px); font-weight: 500; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
-.liwan-core-app [data-slot="glyph"] { position: relative; display: grid; flex: none; }
+.liwan-core-app [data-slot="glyph"] { display: grid; flex: none; }
 .liwan-core-app:hover { background: var(--ui-bg-muted); }
 .dark .liwan-core-app:hover { background: var(--ui-bg-elevated); }
 .liwan-core-app[data-active="true"] { border-color: var(--liwan-ink); background: var(--liwan-ink); color: var(--liwan-on-ink); }
 .liwan-core-app:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-/* The unread badge rides the icon's top inline-end corner inside the tile, like the phone tab bar's, with a ring in the tile's own surface. */
-.liwan-core-app [data-slot="badge"] { position: absolute; inset-block-start: -6px; inset-inline-end: -9px; min-width: 16px; padding-inline: 4px; border-radius: 999px; background: var(--liwan-ink); box-shadow: 0 0 0 2px var(--ui-bg); color: var(--liwan-on-ink); font-size: max(var(--text-xs), 12px); font-weight: 700; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
+/* The badge inherits the tile's inline direction. Only the digits are isolated as LTR. */
+.liwan-core-app [data-slot="badge"] { position: absolute; inset-block-start: -8px; inset-inline-end: -6px; min-width: 16px; padding-inline: 4px; border-radius: 999px; background: var(--liwan-ink); box-shadow: 0 0 0 2px var(--ui-bg); color: var(--liwan-on-ink); font-size: max(var(--text-xs), 12px); font-weight: 700; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
 .dark .liwan-core-app [data-slot="badge"] { box-shadow: 0 0 0 2px var(--ui-bg-muted); }
 .liwan-core-app[data-active="true"] [data-slot="badge"] { background: var(--liwan-on-ink); box-shadow: 0 0 0 2px var(--liwan-ink); color: var(--liwan-ink); }
 button.liwan-core-app { font-family: inherit; cursor: pointer; }
@@ -215,13 +219,11 @@ button.liwan-side-row { border: 0; background: transparent; cursor: pointer; }
    The open child has one indicator: a filled surface with no ring, and its accent bar lies on the branch's guide line, which every sibling shares. */
 .liwan-side-row[aria-expanded] { color: var(--ui-text-highlighted); font-weight: 600; }
 .liwan-side-row[aria-expanded="true"]:has(+ .liwan-side-branch [data-active="true"]) :is([data-slot="icon"], [data-slot="label"]) { color: var(--app-accent, var(--liwan-ink)); }
+.dark .liwan-side-row[aria-expanded="true"]:has(+ .liwan-side-branch [data-active="true"]) [data-slot="label"] { color: var(--ui-text-highlighted); }
 .liwan-side-branch .liwan-side-row:not([data-active="true"]) { color: var(--ui-text-toned); font-weight: 400; }
 .liwan-side-branch .liwan-side-row[data-active="true"] { background: var(--ui-bg-muted); box-shadow: none; }
 .dark .liwan-side-branch .liwan-side-row[data-active="true"] { background: var(--liwan-nav-active); box-shadow: none; }
 .liwan-side-branch .liwan-side-row[data-active="true"]::before { inset-block: 6px; inset-inline-start: -8px; }
-/* The strip's flyout arrow sits in the row's own padding on the inline-end side of the icon, never over the glyph. */
-.liwan-side-marker { position: absolute; inset-block-start: 50%; inset-inline-end: 3px; display: grid; translate: 0 -50%; place-items: center; color: var(--ui-text-muted); }
-.liwan-side-marker .iconify { width: 12px; height: 12px; }
 .liwan-side-branch-menu { display: grid; gap: 2px; }
 .liwan-side-branch-title { margin: 0; padding: 6px 10px 4px; color: var(--ui-text-muted); font-size: var(--text-xs); font-weight: 600; }
 .liwan-side-branch-menu .liwan-side-row { height: calc(36px * var(--liwan-ui-scale)); }
@@ -260,16 +262,17 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
   .liwan-sidebar[data-surface="sidebar"] .liwan-side-brand { justify-content: center; padding: 2px 0 14px; }
   .liwan-sidebar[data-surface="sidebar"] :is(.liwan-side-core, .liwan-side-foot-bar) { display: flex; flex-direction: column; align-items: center; gap: 6px; }
   .liwan-sidebar[data-surface="sidebar"] .liwan-side-core { margin-block-end: 8px; padding-block-end: 8px; }
-  .liwan-sidebar[data-surface="sidebar"] :is(.liwan-core-app, .liwan-side-org, .liwan-rail-menu) { inline-size: var(--core-size); block-size: var(--core-size); min-height: 0; padding: 0; border-radius: var(--radius-tile); }
-  .liwan-sidebar[data-surface="sidebar"] .liwan-core-app [data-slot="badge"] { inset-inline-end: -5px; }
+  .liwan-sidebar[data-surface="sidebar"] :is(.liwan-core-app, .liwan-side-org, .liwan-rail-menu, .liwan-side-row, .liwan-side-appblock) { inline-size: var(--core-size); block-size: var(--core-size); min-height: 0; padding: 0; border-radius: var(--radius-tile); margin-inline: auto; justify-content: center; }
+  .liwan-sidebar[data-surface="sidebar"] .liwan-core-app [data-slot="badge"] { inset-block-start: -10px; inset-inline-end: -8px; }
   .liwan-sidebar[data-surface="sidebar"] .liwan-core-app[data-active="true"] { background: var(--ui-bg-accented); color: var(--liwan-ink); border-color: var(--ui-border-accented); }
   .liwan-sidebar[data-surface="sidebar"] .liwan-core-app[data-active="true"]::before { content: ''; position: absolute; inset-block: 5px; inset-inline-start: 0; inline-size: 3px; border-radius: var(--radius-tile); background: currentColor; }
   .liwan-sidebar[data-surface="sidebar"] .liwan-core-app[data-active="true"] [data-slot="badge"] { background: var(--liwan-ink); color: var(--liwan-on-ink); box-shadow: 0 0 0 2px var(--ui-bg-accented); }
-  .liwan-sidebar[data-surface="sidebar"] .liwan-side-row { justify-content: center; padding-inline: 0; height: calc(38px * var(--liwan-ui-scale)); }
+  .liwan-sidebar[data-surface="sidebar"] .liwan-side-group { gap: var(--spacing); }
   .liwan-sidebar[data-surface="sidebar"] .liwan-side-group + .liwan-side-group { margin-block-start: 6px; padding-block-start: 6px; border-block-start: 1px solid var(--liwan-rail-border); }
-  .liwan-sidebar[data-surface="sidebar"] .liwan-side-appblock { position: relative; width: fit-content; justify-content: center; margin-inline: auto; padding: 0; border: 0; background: transparent; }
-  .liwan-sidebar[data-surface="sidebar"] .liwan-side-appblock [data-slot="chevron"] { position: absolute; inset-block-start: 50%; inset-inline-start: calc(100% + 3px); translate: 0 -50%; place-items: center; color: var(--ui-text-muted); opacity: 1; }
-  .liwan-sidebar[data-surface="sidebar"] .liwan-side-appblock [data-slot="chevron"] .iconify { width: 12px; height: 12px; }
+  .liwan-sidebar[data-surface="sidebar"] .liwan-side-appblock { position: relative; border: 0; background: transparent; }
+  .liwan-sidebar[data-surface="sidebar"] :is(.liwan-side-marker, .liwan-side-appblock [data-slot="chevron"]) { position: absolute; inset-block-end: 1px; inset-inline-end: 1px; display: grid; place-items: center; color: var(--ui-text-toned); opacity: 1; }
+  .liwan-sidebar[data-surface="sidebar"] .liwan-side-appblock [data-slot="chevron"] { background: var(--ui-bg); border-radius: var(--radius-inner); }
+  .liwan-sidebar[data-surface="sidebar"] :is(.liwan-side-marker, .liwan-side-appblock [data-slot="chevron"]) .iconify { inline-size: 10px; block-size: 10px; }
 }
 /* One corner for the four top-bar controls: the radius token plus the plain round shape, stated on the rendered elements (the search
    trigger is a UButton that also carries the squircle `rounded-control` class, so the shape must be set on it directly). */
@@ -568,6 +571,8 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
     scroll-behavior: auto !important;
   }
 }
+
+.dark .liwan-search-dialog kbd { color: var(--ui-text-toned); box-shadow: inset 0 0 0 1px var(--ui-text-muted); }
 
 /* Native scrollbar when it has a gutter; a persistent position cue for overlay scrollbars. */
 .liwan-search-dialog [data-slot="content"] { position: relative; }

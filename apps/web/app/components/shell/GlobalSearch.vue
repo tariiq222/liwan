@@ -229,7 +229,7 @@ function onAfterLeave() {
     :ui="{ content: 'liwan-search-dialog max-w-2xl max-h-[min(620px,calc(100dvh-2rem))] gap-0 divide-y-0 overflow-hidden rounded-card p-0', overlay: 'liwan-search-overlay' }"
   >
     <UButton
-      :aria-label="t('app.search')"
+      :aria-label="t('nav.searchLiwan')"
       aria-keyshortcuts="Meta+K Control+K"
       color="neutral"
       variant="outline"
@@ -239,7 +239,7 @@ function onAfterLeave() {
     >
       <span class="flex min-w-0 items-center gap-2">
         <UIcon name="i-lucide-search" class="size-4 shrink-0" aria-hidden="true" />
-        <span data-slot="label" class="liwan-search-trigger-label truncate">{{ t('app.search') }}</span>
+        <span data-slot="label" class="liwan-search-trigger-label truncate">{{ t('nav.searchLiwan') }}</span>
       </span>
       <UKbd dir="ltr">{{ metaKey }}K</UKbd>
     </UButton>
@@ -294,8 +294,8 @@ function onAfterLeave() {
           <p class="px-4 py-10 text-center text-base text-muted">{{ t('app.noResults') }}</p>
         </template>
         <template #footer>
-          <p v-if="view === 'shortcuts'" class="text-xs text-muted" data-testid="palette-footer">{{ t('shortcuts.layoutNote') }}</p>
-          <div v-else class="flex flex-wrap items-center gap-3 text-xs text-muted" data-testid="palette-footer">
+          <p v-if="view === 'shortcuts'" class="text-xs text-muted dark:text-toned" data-testid="palette-footer">{{ t('shortcuts.layoutNote') }}</p>
+          <div v-else class="flex flex-wrap items-center gap-3 text-xs text-muted dark:text-toned" data-testid="palette-footer">
             <span class="flex items-center gap-1">
               <span class="flex gap-0.5" dir="ltr" aria-hidden="true"><UKbd value="arrowup" size="sm" /><UKbd value="arrowdown" size="sm" /></span>
               {{ t('search.footerMove') }}

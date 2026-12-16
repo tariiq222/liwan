@@ -107,7 +107,7 @@ const switchItems = computed(() => {
     </template>
     <template v-else-if="app">
       <ShellAppSwitcher :app="app" :groups="switchItems" :menu-label="t('nav.switchApp')" :disabled="!hydrated" :test-id-prefix="prefix"
-        :drawer="props.surface === 'drawer' ? { all: t('nav.allAppsCount', { count: switchItems.reduce((sum, group) => sum + group.items.length, 0) }), collapse: t('nav.collapseApps') } : undefined"
+        :drawer="props.surface === 'drawer' ? { all: t('nav.allAppsCount', { count: switchItems.reduce((sum, group) => sum + group.items.length, 0) }), collapse: t('nav.collapseApps'), sections: t('nav.appSections') } : undefined"
         @navigate="emit('navigate')" />
       <ShellNavSection v-for="section in app.sections" :key="section.id" :label="app.label" :title="section.title || undefined" :items="section.items" :test-id-prefix="prefix" :hydrated="hydrated" @navigate="emit('navigate')" />
     </template>

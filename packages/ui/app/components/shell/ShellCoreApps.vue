@@ -31,8 +31,8 @@ const nameOf = (item: ShellQuickItem) => (hasCount(item.count) ? `${item.label} 
       >
         <span data-slot="glyph" aria-hidden="true">
           <UIcon :name="item.icon" />
-          <span v-if="hasCount(item.count)" data-slot="badge" dir="ltr">{{ countLabel(item.count) }}</span>
         </span>
+        <span v-if="hasCount(item.count)" data-slot="badge" aria-hidden="true"><bdi dir="ltr">{{ countLabel(item.count) }}</bdi></span>
         <span data-slot="caption" aria-hidden="true">{{ item.label }}</span>
       </NuxtLink>
     </ShellTip>

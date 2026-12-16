@@ -203,13 +203,13 @@ describe('ShellCoreApps', () => {
   it('draws the badge only for an item with a count, capped at 99+', async () => {
     const html = await render()
     expect(html.match(/data-slot="badge"/g)).toHaveLength(2)
-    expect(html).toContain('>4</span>')
-    expect(html).toContain('>99+</span>')
+    expect(html).toContain('>4</bdi>')
+    expect(html).toContain('>99+</bdi>')
   })
 
-  it('puts the badge on the icon (inside its glyph wrapper), before the caption', async () => {
+  it('puts the badge outside the glyph on the tile, before the caption', async () => {
     const html = await render({ items: [row('chat', { label: 'المحادثات', count: 1 })] })
-    expect(html).toMatch(/data-slot="glyph"[^>]*>.*?data-slot="badge"[^>]*>1<.*?data-slot="caption"/)
+    expect(html).toMatch(/data-slot="glyph"[^>]*>.*?<\/span><span data-slot="badge"[^>]*><bdi dir="ltr">1<\/bdi>.*?data-slot="caption"/)
   })
 
   it('draws no badge and no (0) in the name for a zero count, and still draws a positive one', async () => {

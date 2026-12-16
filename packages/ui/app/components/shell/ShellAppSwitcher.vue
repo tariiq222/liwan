@@ -5,7 +5,7 @@ import type { ShellNavigationLink } from '../../types/shell'
 const props = withDefaults(defineProps<{
   app: { id?: string, label: string, icon: string }
   groups: { label: string; items: ShellNavigationLink[] }[]
-  drawer?: { all: string; collapse: string }
+  drawer?: { all: string; collapse: string; sections: string }
   /** Accessible name of the menu trigger (the block's own name is the application's). */
   menuLabel: string
   disabled?: boolean
@@ -26,11 +26,12 @@ const menuItems = computed(() => props.groups.map(group => [
   })),
 ]))
 const tiles = computed(() => props.groups.flatMap(group => group.items))
+const previewLimit = 7 // Two rows of four, with the final slot reserved for the disclosure.
 const expanded = ref(false)
 const drawerGroups = computed(() => {
   if (expanded.value) return props.groups
   const list = tiles.value
-  const items = list.slice(0, 3)
+  const items = list.slice(0, previewLimit)
   const current = list.findIndex(item => item.id === props.app.id)
   if (current >= items.length) items[items.length - 1] = list[current]!
   return [{ label: '', items }]
@@ -48,12 +49,12 @@ const drawerGroups = computed(() => {
           <span class="w-full text-center leading-[1.35]" :class="expanded ? 'line-clamp-2 min-h-[2lh] text-balance' : 'truncate'">{{ item.label }}</span>
         </NuxtLink>
       </template>
-      <button v-if="tiles.length > 3" type="button" :aria-expanded="expanded" @click="expanded = !expanded">
+      <button v-if="tiles.length > previewLimit" type="button" :aria-expanded="expanded" @click="expanded = !expanded">
         <UIcon :name="expanded ? 'i-lucide-chevron-up' : 'i-lucide-layout-grid'" aria-hidden="true" />
         <span>{{ expanded ? props.drawer.collapse : props.drawer.all }}</span>
       </button>
     </div>
-    <h3 class="liwan-drawer-app-grid-heading truncate">{{ props.app.label }}</h3>
+    <h3 class="liwan-drawer-app-grid-heading truncate">{{ props.drawer.sections }}</h3>
   </template>
   <UDropdownMenu
     v-else-if="props.groups.length"
