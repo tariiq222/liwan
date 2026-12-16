@@ -36,6 +36,8 @@ from . import (
     posting_source,
     privacy_hooks,
     products_service,
+    recurring_schedule,
+    recurring_template,
     res_company,
     res_partner,
     setup_service,

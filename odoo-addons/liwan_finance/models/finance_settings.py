@@ -34,6 +34,7 @@ LOCKED_BILL_DATE = (
 PAYMENT_MODE = [('immediate', 'Immediate'), ('draft_then_post', 'Draft then post')]
 BRANCH_POLICY = [('inherit_parent', 'Inherit parent'), ('own', 'Own policy')]
 NO_AGE_LIMIT = -1
+RECURRING_ON_LOCK = [('refuse_notify', 'Hold and notify'), ('next_open_day', 'Post on the first open date')]
 AGE_KEY = 'approved_invoice_max_age_days'
 CHOICES = {
     'payment_posting_mode': (PAYMENT_MODE, 'immediate'),
@@ -41,6 +42,7 @@ CHOICES = {
     'statement_locked_lines': (STATEMENT_LOCKED_LINES, 'refuse_file'),
     'locked_depreciation': (LOCKED_DEPRECIATION, 'carry_forward'),
     'locked_bill_date': (LOCKED_BILL_DATE, 'first_open_period'),
+    'recurring_on_lock': (RECURRING_ON_LOCK, 'refuse_notify'),
 }
 CHOICE_KEYS = tuple(CHOICES)
 CHOICE_DEFAULTS = {key: default for key, (_selection, default) in CHOICES.items()}
@@ -74,8 +76,8 @@ class LiwanFinanceSettings(models.Model):
     module_analytic = fields.Boolean(default=MODULE_DEFAULTS['analytic'])
     # Documents, accounts and journals in a currency other than the company's.
     module_multi_currency = fields.Boolean(default=MODULE_DEFAULTS['multi_currency'])
-    # Recurring documents. Stored now; the section arrives with its own part.
     module_recurring = fields.Boolean(default=MODULE_DEFAULTS['recurring'])
+    recurring_on_lock = fields.Selection(RECURRING_ON_LOCK, required=True, default=CHOICE_DEFAULTS['recurring_on_lock'])
     # Cheques. Stored now; the section arrives with its own part.
     module_cheques = fields.Boolean(default=MODULE_DEFAULTS['cheques'])
     # Local switch, independent of the inherited policy and accounting options.
@@ -419,6 +421,12 @@ class LiwanFinanceSettings(models.Model):
             return self
         written = {f'module_{key}': value for key, value in changed.items()}
         super().write({**written, **choices_changed, 'revision': revision + 1})
+        if changed.get('recurring') is False:
+            # The checked, locked local policy row provides access even to a setup-only manager.
+            drafts = local.env['account.move'].search(local._liwan_periodic_domain(), order='id')
+            lock_documents(drafts)
+            for draft in drafts:
+                draft._liwan_stop_schedule('section_off')
         if policy or 'approvals' in changed or {'payment_posting_mode', 'branch_policy'} & choices_changed.keys():
             affected._liwan_sync_controls()
 
@@ -431,6 +439,10 @@ class LiwanFinanceSettings(models.Model):
             AUDIT_ACTION, self, fields_written=tuple(changes), outcome='; '.join(outcome),
         )
         return self
+
+    def _liwan_periodic_domain(self):
+        self.ensure_one()
+        return [('company_id', '=', self.company_id.id), ('state', '=', 'draft'), ('auto_post', 'not in', ('no', 'at_date'))]
 
     def _liwan_bound_documents(self):
         self.ensure_one()

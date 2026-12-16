@@ -29,7 +29,7 @@ export const financeApprovalBlockReasons = [
  * action's route answers with, so the explanation next to a disabled button and the error after a forced call agree.
  */
 export const FinanceActionBlockReasonSchema = z.enum([
-  'tenant_read_only', 'tenant_suspended', 'feature_not_included', 'period_locked',
+  'tenant_read_only', 'tenant_suspended', 'feature_not_included', 'module_disabled', 'period_locked',
   'has_payments', 'has_reconciliations', 'zatca_not_onboarded', 'has_posted_depreciation',
   ...financeApprovalBlockReasons,
 ])

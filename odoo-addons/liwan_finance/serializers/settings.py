@@ -59,6 +59,9 @@ def dump_settings(settings, modules, choices, revision, can_manage):
         **{key: choices[key] for key in CHOICE_KEYS},
         **_controls(env, effective),
         'pending_approval_count': pending,
+        'scheduled_document_count': current.env['account.move'].search_count(
+            current._liwan_periodic_domain(),
+        ) if current and can_manage else 0,
         'policy_source': {'id': source.id, 'name': source.name},
         'policy_inherited': inherited,
         'policy_read_only': inherited or not can_manage,

@@ -24066,6 +24066,7 @@
           "tenant_read_only",
           "tenant_suspended",
           "feature_not_included",
+          "module_disabled",
           "period_locked",
           "has_payments",
           "has_reconciliations",
@@ -25375,6 +25376,7 @@
                     "tenant_read_only",
                     "tenant_suspended",
                     "feature_not_included",
+                    "module_disabled",
                     "period_locked",
                     "has_payments",
                     "has_reconciliations",
@@ -26921,6 +26923,7 @@
                     "tenant_read_only",
                     "tenant_suspended",
                     "feature_not_included",
+                    "module_disabled",
                     "period_locked",
                     "has_payments",
                     "has_reconciliations",
@@ -27323,6 +27326,7 @@
                     "tenant_read_only",
                     "tenant_suspended",
                     "feature_not_included",
+                    "module_disabled",
                     "period_locked",
                     "has_payments",
                     "has_reconciliations",
@@ -28580,6 +28584,14 @@
       "FinanceAuditActionSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
+          "schedule_set",
+          "schedule_cleared",
+          "scheduled_posted",
+          "recurring_held",
+          "recurring_redated",
+          "entry_template_created",
+          "entry_template_changed",
+          "entry_template_deleted",
           "account_created",
           "account_changed",
           "account_archived",
@@ -28683,6 +28695,14 @@
               "properties": {
                 "action": {
                   "enum": [
+                    "schedule_set",
+                    "schedule_cleared",
+                    "scheduled_posted",
+                    "recurring_held",
+                    "recurring_redated",
+                    "entry_template_created",
+                    "entry_template_changed",
+                    "entry_template_deleted",
                     "account_created",
                     "account_changed",
                     "account_archived",
@@ -28857,6 +28877,14 @@
         "properties": {
           "action": {
             "enum": [
+              "schedule_set",
+              "schedule_cleared",
+              "scheduled_posted",
+              "recurring_held",
+              "recurring_redated",
+              "entry_template_created",
+              "entry_template_changed",
+              "entry_template_deleted",
               "account_created",
               "account_changed",
               "account_archived",
@@ -29010,6 +29038,17 @@
           "outcome"
         ],
         "type": "object"
+      },
+      "FinanceAutoPostSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "no",
+          "at_date",
+          "monthly",
+          "quarterly",
+          "yearly"
+        ],
+        "type": "string"
       },
       "FinanceBalanceSheetSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -30744,6 +30783,7 @@
                     "tenant_read_only",
                     "tenant_suspended",
                     "feature_not_included",
+                    "module_disabled",
                     "period_locked",
                     "has_payments",
                     "has_reconciliations",
@@ -33023,6 +33063,702 @@
         ],
         "type": "object"
       },
+      "FinanceEntryTemplateCreateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "journal_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "account_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "analytic_distribution": {
+                  "additionalProperties": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 100,
+                    "type": "number"
+                  },
+                  "propertyNames": {
+                    "pattern": "^[1-9]\\d*$",
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "direction": {
+                  "enum": [
+                    "debit",
+                    "credit"
+                  ],
+                  "type": "string"
+                },
+                "formula": {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "input",
+                    "computed"
+                  ],
+                  "type": "string"
+                },
+                "name": {
+                  "maxLength": 255,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "partner_id": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sequence": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 2147483647,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "sequence",
+                "name",
+                "direction",
+                "kind",
+                "account_id"
+              ],
+              "type": "object"
+            },
+            "minItems": 2,
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          },
+          "ref": {
+            "maxLength": 255,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "journal_id",
+          "lines"
+        ],
+        "type": "object"
+      },
+      "FinanceEntryTemplateDetailSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "journal": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "account": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "analytic_distribution": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "account": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991,
+                            "type": "integer"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "code"
+                        ],
+                        "type": "object"
+                      },
+                      "percent": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "account",
+                      "percent"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "direction": {
+                  "enum": [
+                    "debit",
+                    "credit"
+                  ],
+                  "type": "string"
+                },
+                "formula": {
+                  "anyOf": [
+                    {
+                      "maxLength": 200,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "kind": {
+                  "enum": [
+                    "input",
+                    "computed"
+                  ],
+                  "type": "string"
+                },
+                "name": {
+                  "maxLength": 255,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "partner": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sequence": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 2147483647,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "sequence",
+                "name",
+                "direction",
+                "kind",
+                "id",
+                "account",
+                "partner",
+                "analytic_distribution",
+                "formula"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "ref": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "journal",
+          "ref",
+          "lines"
+        ],
+        "type": "object"
+      },
+      "FinanceEntryTemplateLineInputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "analytic_distribution": {
+            "additionalProperties": {
+              "exclusiveMinimum": 0,
+              "maximum": 100,
+              "type": "number"
+            },
+            "propertyNames": {
+              "pattern": "^[1-9]\\d*$",
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "direction": {
+            "enum": [
+              "debit",
+              "credit"
+            ],
+            "type": "string"
+          },
+          "formula": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "input",
+              "computed"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          },
+          "partner_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sequence": {
+            "exclusiveMinimum": 0,
+            "maximum": 2147483647,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sequence",
+          "name",
+          "direction",
+          "kind",
+          "account_id"
+        ],
+        "type": "object"
+      },
+      "FinanceEntryTemplateLineSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "analytic_distribution": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "account": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "code"
+                  ],
+                  "type": "object"
+                },
+                "percent": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "account",
+                "percent"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "direction": {
+            "enum": [
+              "debit",
+              "credit"
+            ],
+            "type": "string"
+          },
+          "formula": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "input",
+              "computed"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          },
+          "partner": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sequence": {
+            "exclusiveMinimum": 0,
+            "maximum": 2147483647,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sequence",
+          "name",
+          "direction",
+          "kind",
+          "id",
+          "account",
+          "partner",
+          "analytic_distribution",
+          "formula"
+        ],
+        "type": "object"
+      },
+      "FinanceEntryTemplateListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "journal": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "ref": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "journal",
+                "ref"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "FinanceEntryTemplatePatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "journal_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "account_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "analytic_distribution": {
+                  "additionalProperties": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 100,
+                    "type": "number"
+                  },
+                  "propertyNames": {
+                    "pattern": "^[1-9]\\d*$",
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "direction": {
+                  "enum": [
+                    "debit",
+                    "credit"
+                  ],
+                  "type": "string"
+                },
+                "formula": {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "input",
+                    "computed"
+                  ],
+                  "type": "string"
+                },
+                "name": {
+                  "maxLength": 255,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "partner_id": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sequence": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 2147483647,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "sequence",
+                "name",
+                "direction",
+                "kind",
+                "account_id"
+              ],
+              "type": "object"
+            },
+            "minItems": 2,
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          },
+          "ref": {
+            "maxLength": 255,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "FinanceEntryTemplateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "journal": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "name": {
+            "type": "string"
+          },
+          "ref": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "journal",
+          "ref"
+        ],
+        "type": "object"
+      },
       "FinanceFiscalYearListSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -33368,9 +34104,29 @@
         ],
         "type": "object"
       },
+      "FinanceHoldReasonSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "period_locked",
+          "approval_required",
+          "approval_stale",
+          "approved_invoice_too_old",
+          "poster_required",
+          "author_unauthorized",
+          "invoice_date_past",
+          "zatca_not_onboarded",
+          "supplier_invoice_required",
+          "feature_not_included",
+          "module_disabled",
+          "posting_failed"
+        ],
+        "type": "string"
+      },
       "FinanceInvoiceActionSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
+          "schedule",
+          "unschedule",
           "edit",
           "delete",
           "post",
@@ -33538,6 +34294,8 @@
           "allowed_actions": {
             "items": {
               "enum": [
+                "schedule",
+                "unschedule",
                 "edit",
                 "delete",
                 "post",
@@ -33599,6 +34357,7 @@
                         "tenant_read_only",
                         "tenant_suspended",
                         "feature_not_included",
+                        "module_disabled",
                         "period_locked",
                         "has_payments",
                         "has_reconciliations",
@@ -33869,6 +34628,8 @@
               "properties": {
                 "action": {
                   "enum": [
+                    "schedule",
+                    "unschedule",
                     "edit",
                     "delete",
                     "post",
@@ -33888,6 +34649,7 @@
                     "tenant_read_only",
                     "tenant_suspended",
                     "feature_not_included",
+                    "module_disabled",
                     "period_locked",
                     "has_payments",
                     "has_reconciliations",
@@ -34302,6 +35064,110 @@
           "ref": {
             "type": "string"
           },
+          "schedule": {
+            "additionalProperties": false,
+            "properties": {
+              "author": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "auto_post": {
+                "enum": [
+                  "no",
+                  "at_date",
+                  "monthly",
+                  "quarterly",
+                  "yearly"
+                ],
+                "type": "string"
+              },
+              "held": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "reason": {
+                        "enum": [
+                          "period_locked",
+                          "approval_required",
+                          "approval_stale",
+                          "approved_invoice_too_old",
+                          "poster_required",
+                          "author_unauthorized",
+                          "invoice_date_past",
+                          "zatca_not_onboarded",
+                          "supplier_invoice_required",
+                          "feature_not_included",
+                          "module_disabled",
+                          "posting_failed"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "reason"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "origin_id": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "until": {
+                "anyOf": [
+                  {
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "auto_post",
+              "until",
+              "origin_id",
+              "author",
+              "held"
+            ],
+            "type": "object"
+          },
           "source_order": {
             "anyOf": [
               {
@@ -34545,6 +35411,7 @@
           "amount_total",
           "amount_residual",
           "zatca_environment",
+          "schedule",
           "approval",
           "ref",
           "debit_origin",
@@ -34875,6 +35742,7 @@
                               "tenant_read_only",
                               "tenant_suspended",
                               "feature_not_included",
+                              "module_disabled",
                               "period_locked",
                               "has_payments",
                               "has_reconciliations",
@@ -35089,6 +35957,110 @@
                     }
                   ]
                 },
+                "schedule": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "author": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "auto_post": {
+                      "enum": [
+                        "no",
+                        "at_date",
+                        "monthly",
+                        "quarterly",
+                        "yearly"
+                      ],
+                      "type": "string"
+                    },
+                    "held": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "enum": [
+                                "period_locked",
+                                "approval_required",
+                                "approval_stale",
+                                "approved_invoice_too_old",
+                                "poster_required",
+                                "author_unauthorized",
+                                "invoice_date_past",
+                                "zatca_not_onboarded",
+                                "supplier_invoice_required",
+                                "feature_not_included",
+                                "module_disabled",
+                                "posting_failed"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "origin_id": {
+                      "anyOf": [
+                        {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "until": {
+                      "anyOf": [
+                        {
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "auto_post",
+                    "until",
+                    "origin_id",
+                    "author",
+                    "held"
+                  ],
+                  "type": "object"
+                },
                 "state": {
                   "enum": [
                     "draft",
@@ -35131,6 +36103,7 @@
                 "amount_total",
                 "amount_residual",
                 "zatca_environment",
+                "schedule",
                 "approval"
               ],
               "type": "object"
@@ -35317,6 +36290,7 @@
                         "tenant_read_only",
                         "tenant_suspended",
                         "feature_not_included",
+                        "module_disabled",
                         "period_locked",
                         "has_payments",
                         "has_reconciliations",
@@ -35531,6 +36505,110 @@
               }
             ]
           },
+          "schedule": {
+            "additionalProperties": false,
+            "properties": {
+              "author": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "auto_post": {
+                "enum": [
+                  "no",
+                  "at_date",
+                  "monthly",
+                  "quarterly",
+                  "yearly"
+                ],
+                "type": "string"
+              },
+              "held": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "reason": {
+                        "enum": [
+                          "period_locked",
+                          "approval_required",
+                          "approval_stale",
+                          "approved_invoice_too_old",
+                          "poster_required",
+                          "author_unauthorized",
+                          "invoice_date_past",
+                          "zatca_not_onboarded",
+                          "supplier_invoice_required",
+                          "feature_not_included",
+                          "module_disabled",
+                          "posting_failed"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "reason"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "origin_id": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "until": {
+                "anyOf": [
+                  {
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "auto_post",
+              "until",
+              "origin_id",
+              "author",
+              "held"
+            ],
+            "type": "object"
+          },
           "state": {
             "enum": [
               "draft",
@@ -35573,6 +36651,7 @@
           "amount_total",
           "amount_residual",
           "zatca_environment",
+          "schedule",
           "approval"
         ],
         "type": "object"
@@ -37051,6 +38130,7 @@
                         "tenant_read_only",
                         "tenant_suspended",
                         "feature_not_included",
+                        "module_disabled",
                         "period_locked",
                         "has_payments",
                         "has_reconciliations",
@@ -37335,6 +38415,7 @@
                     "tenant_read_only",
                     "tenant_suspended",
                     "feature_not_included",
+                    "module_disabled",
                     "period_locked",
                     "has_payments",
                     "has_reconciliations",
@@ -37624,6 +38705,7 @@
                               "tenant_read_only",
                               "tenant_suspended",
                               "feature_not_included",
+                              "module_disabled",
                               "period_locked",
                               "has_payments",
                               "has_reconciliations",
@@ -37726,6 +38808,7 @@
                           "tenant_read_only",
                           "tenant_suspended",
                           "feature_not_included",
+                          "module_disabled",
                           "period_locked",
                           "has_payments",
                           "has_reconciliations",
@@ -38044,6 +39127,7 @@
                         "tenant_read_only",
                         "tenant_suspended",
                         "feature_not_included",
+                        "module_disabled",
                         "period_locked",
                         "has_payments",
                         "has_reconciliations",
@@ -38146,6 +39230,7 @@
                     "tenant_read_only",
                     "tenant_suspended",
                     "feature_not_included",
+                    "module_disabled",
                     "period_locked",
                     "has_payments",
                     "has_reconciliations",
@@ -38771,6 +39856,7 @@
                             "tenant_read_only",
                             "tenant_suspended",
                             "feature_not_included",
+                            "module_disabled",
                             "period_locked",
                             "has_payments",
                             "has_reconciliations",
@@ -39055,6 +40141,7 @@
                         "tenant_read_only",
                         "tenant_suspended",
                         "feature_not_included",
+                        "module_disabled",
                         "period_locked",
                         "has_payments",
                         "has_reconciliations",
@@ -39339,6 +40426,7 @@
                             "tenant_read_only",
                             "tenant_suspended",
                             "feature_not_included",
+                            "module_disabled",
                             "period_locked",
                             "has_payments",
                             "has_reconciliations",
@@ -39623,6 +40711,7 @@
                         "tenant_read_only",
                         "tenant_suspended",
                         "feature_not_included",
+                        "module_disabled",
                         "period_locked",
                         "has_payments",
                         "has_reconciliations",
@@ -40254,6 +41343,65 @@
         ],
         "type": "object"
       },
+      "FinanceRecurringHeldBellRowSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": {},
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "document": {
+            "enum": [
+              "entry",
+              "vendor_bill",
+              "customer_invoice"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "is_read": {
+            "type": "boolean"
+          },
+          "kind": {
+            "const": "finance.recurring_held",
+            "type": "string"
+          },
+          "move_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "move_id",
+          "document",
+          "title",
+          "body",
+          "created_at",
+          "is_read"
+        ],
+        "type": "object"
+      },
+      "FinanceRecurringOnLockSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "refuse_notify",
+          "next_open_day"
+        ],
+        "type": "string"
+      },
       "FinanceRefSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -40292,6 +41440,150 @@
           "code",
           "label",
           "value"
+        ],
+        "type": "object"
+      },
+      "FinanceScheduleFilterSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "scheduled",
+          "held"
+        ],
+        "type": "string"
+      },
+      "FinanceScheduleInputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "auto_post": {
+            "enum": [
+              "at_date",
+              "monthly",
+              "quarterly",
+              "yearly"
+            ],
+            "type": "string"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "auto_post",
+          "until"
+        ],
+        "type": "object"
+      },
+      "FinanceScheduleSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "author": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "auto_post": {
+            "enum": [
+              "no",
+              "at_date",
+              "monthly",
+              "quarterly",
+              "yearly"
+            ],
+            "type": "string"
+          },
+          "held": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "reason": {
+                    "enum": [
+                      "period_locked",
+                      "approval_required",
+                      "approval_stale",
+                      "approved_invoice_too_old",
+                      "poster_required",
+                      "author_unauthorized",
+                      "invoice_date_past",
+                      "zatca_not_onboarded",
+                      "supplier_invoice_required",
+                      "feature_not_included",
+                      "module_disabled",
+                      "posting_failed"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "reason"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "origin_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "until": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "auto_post",
+          "until",
+          "origin_id",
+          "author",
+          "held"
         ],
         "type": "object"
       },
@@ -40669,6 +41961,13 @@
               }
             },
             "type": "object"
+          },
+          "recurring_on_lock": {
+            "enum": [
+              "refuse_notify",
+              "next_open_day"
+            ],
+            "type": "string"
           },
           "revision": {
             "exclusiveMinimum": 0,
@@ -41572,9 +42871,21 @@
             ],
             "type": "object"
           },
+          "recurring_on_lock": {
+            "enum": [
+              "refuse_notify",
+              "next_open_day"
+            ],
+            "type": "string"
+          },
           "revision": {
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "scheduled_document_count": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
             "type": "integer"
           },
           "statement_locked_lines": {
@@ -41600,6 +42911,8 @@
           "statement_locked_lines",
           "locked_depreciation",
           "locked_bill_date",
+          "recurring_on_lock",
+          "scheduled_document_count",
           "can_manage",
           "revision"
         ],
@@ -42730,6 +44043,90 @@
           "tax_account",
           "active",
           "used"
+        ],
+        "type": "object"
+      },
+      "FinanceTemplateEntryCreateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "amounts": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "amount": {
+                  "exclusiveMaximum": 1000000000000,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "sequence": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 2147483647,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "sequence",
+                "amount"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "date": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "partner_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ref": {
+            "maxLength": 255,
+            "type": "string"
+          },
+          "schedule": {
+            "additionalProperties": false,
+            "properties": {
+              "auto_post": {
+                "enum": [
+                  "at_date",
+                  "monthly",
+                  "quarterly",
+                  "yearly"
+                ],
+                "type": "string"
+              },
+              "until": {
+                "anyOf": [
+                  {
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "auto_post",
+              "until"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "date",
+          "amounts"
         ],
         "type": "object"
       },
@@ -95162,7 +96559,9 @@
           "delete",
           "post",
           "reset_to_draft",
-          "unreconcile"
+          "unreconcile",
+          "schedule",
+          "unschedule"
         ],
         "type": "string"
       },
@@ -95260,7 +96659,9 @@
                 "delete",
                 "post",
                 "reset_to_draft",
-                "unreconcile"
+                "unreconcile",
+                "schedule",
+                "unschedule"
               ],
               "type": "string"
             },
@@ -95302,6 +96703,7 @@
                         "tenant_read_only",
                         "tenant_suspended",
                         "feature_not_included",
+                        "module_disabled",
                         "period_locked",
                         "has_payments",
                         "has_reconciliations",
@@ -95576,7 +96978,9 @@
                     "delete",
                     "post",
                     "reset_to_draft",
-                    "unreconcile"
+                    "unreconcile",
+                    "schedule",
+                    "unschedule"
                   ],
                   "type": "string"
                 },
@@ -95585,6 +96989,7 @@
                     "tenant_read_only",
                     "tenant_suspended",
                     "feature_not_included",
+                    "module_disabled",
                     "period_locked",
                     "has_payments",
                     "has_reconciliations",
@@ -95761,6 +97166,110 @@
           "ref": {
             "type": "string"
           },
+          "schedule": {
+            "additionalProperties": false,
+            "properties": {
+              "author": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "auto_post": {
+                "enum": [
+                  "no",
+                  "at_date",
+                  "monthly",
+                  "quarterly",
+                  "yearly"
+                ],
+                "type": "string"
+              },
+              "held": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "reason": {
+                        "enum": [
+                          "period_locked",
+                          "approval_required",
+                          "approval_stale",
+                          "approved_invoice_too_old",
+                          "poster_required",
+                          "author_unauthorized",
+                          "invoice_date_past",
+                          "zatca_not_onboarded",
+                          "supplier_invoice_required",
+                          "feature_not_included",
+                          "module_disabled",
+                          "posting_failed"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "reason"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "origin_id": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "until": {
+                "anyOf": [
+                  {
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "auto_post",
+              "until",
+              "origin_id",
+              "author",
+              "held"
+            ],
+            "type": "object"
+          },
           "state": {
             "enum": [
               "draft",
@@ -95780,6 +97289,7 @@
           "currency",
           "amount_total",
           "approval",
+          "schedule",
           "lines",
           "allowed_actions",
           "blocked_actions"
@@ -95996,6 +97506,7 @@
                               "tenant_read_only",
                               "tenant_suspended",
                               "feature_not_included",
+                              "module_disabled",
                               "period_locked",
                               "has_payments",
                               "has_reconciliations",
@@ -96118,6 +97629,110 @@
                 "ref": {
                   "type": "string"
                 },
+                "schedule": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "author": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "auto_post": {
+                      "enum": [
+                        "no",
+                        "at_date",
+                        "monthly",
+                        "quarterly",
+                        "yearly"
+                      ],
+                      "type": "string"
+                    },
+                    "held": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "enum": [
+                                "period_locked",
+                                "approval_required",
+                                "approval_stale",
+                                "approved_invoice_too_old",
+                                "poster_required",
+                                "author_unauthorized",
+                                "invoice_date_past",
+                                "zatca_not_onboarded",
+                                "supplier_invoice_required",
+                                "feature_not_included",
+                                "module_disabled",
+                                "posting_failed"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "origin_id": {
+                      "anyOf": [
+                        {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "until": {
+                      "anyOf": [
+                        {
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "auto_post",
+                    "until",
+                    "origin_id",
+                    "author",
+                    "held"
+                  ],
+                  "type": "object"
+                },
                 "state": {
                   "enum": [
                     "draft",
@@ -96136,7 +97751,8 @@
                 "journal",
                 "currency",
                 "amount_total",
-                "approval"
+                "approval",
+                "schedule"
               ],
               "type": "object"
             },
@@ -96272,6 +97888,7 @@
                         "tenant_read_only",
                         "tenant_suspended",
                         "feature_not_included",
+                        "module_disabled",
                         "period_locked",
                         "has_payments",
                         "has_reconciliations",
@@ -96394,6 +98011,110 @@
           "ref": {
             "type": "string"
           },
+          "schedule": {
+            "additionalProperties": false,
+            "properties": {
+              "author": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "auto_post": {
+                "enum": [
+                  "no",
+                  "at_date",
+                  "monthly",
+                  "quarterly",
+                  "yearly"
+                ],
+                "type": "string"
+              },
+              "held": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "reason": {
+                        "enum": [
+                          "period_locked",
+                          "approval_required",
+                          "approval_stale",
+                          "approved_invoice_too_old",
+                          "poster_required",
+                          "author_unauthorized",
+                          "invoice_date_past",
+                          "zatca_not_onboarded",
+                          "supplier_invoice_required",
+                          "feature_not_included",
+                          "module_disabled",
+                          "posting_failed"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "reason"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "origin_id": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "until": {
+                "anyOf": [
+                  {
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "auto_post",
+              "until",
+              "origin_id",
+              "author",
+              "held"
+            ],
+            "type": "object"
+          },
           "state": {
             "enum": [
               "draft",
@@ -96412,7 +98133,8 @@
           "journal",
           "currency",
           "amount_total",
-          "approval"
+          "approval",
+          "schedule"
         ],
         "type": "object"
       },
@@ -150956,6 +152678,110 @@
         }
       }
     },
+    "/api/v1/finance/entries/{entry_id}/schedule": {
+      "delete": {
+        "operationId": "liwan_finance.FinanceRecurringController.unschedule_entry.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "unschedule_entry",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceRecurringController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "unschedule_entry",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      },
+      "put": {
+        "operationId": "liwan_finance.FinanceRecurringController.schedule_entry.put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "schedule_entry",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceRecurringController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "schedule_entry",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/finance/entries/{entry_id}/unreconcile": {
       "post": {
         "operationId": "liwan_finance.FinanceEntryController.unreconcile_entry.post",
@@ -151004,6 +152830,292 @@
           ],
           "feature_operation": "write",
           "handler": "unreconcile_entry",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/entry-templates": {
+      "get": {
+        "operationId": "liwan_finance.FinanceRecurringController.list_entry_templates.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_entry_templates",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceRecurringController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_entry_templates",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_finance.FinanceRecurringController.create_entry_template.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "create_entry_template",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceRecurringController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "create_entry_template",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/entry-templates/{template_id}": {
+      "delete": {
+        "operationId": "liwan_finance.FinanceRecurringController.delete_entry_template.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "template_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "delete_entry_template",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceRecurringController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "delete_entry_template",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      },
+      "get": {
+        "operationId": "liwan_finance.FinanceRecurringController.get_entry_template.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "template_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_entry_template",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceRecurringController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_entry_template",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_finance.FinanceRecurringController.patch_entry_template.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "template_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_entry_template",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceRecurringController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_entry_template",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/entry-templates/{template_id}/entries": {
+      "post": {
+        "operationId": "liwan_finance.FinanceRecurringController.generate_entry.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "template_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "generate_entry",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceRecurringController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "generate_entry",
           "readonly": false,
           "route_type": "json2"
         }
@@ -152005,6 +154117,110 @@
           ],
           "feature_operation": "write",
           "handler": "reset_invoice_to_draft",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/invoices/{invoice_id}/schedule": {
+      "delete": {
+        "operationId": "liwan_finance.FinanceRecurringController.unschedule_invoice.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "unschedule_invoice",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceRecurringController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "unschedule_invoice",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      },
+      "put": {
+        "operationId": "liwan_finance.FinanceRecurringController.schedule_invoice.put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "schedule_invoice",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceRecurringController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "schedule_invoice",
           "readonly": false,
           "route_type": "json2"
         }

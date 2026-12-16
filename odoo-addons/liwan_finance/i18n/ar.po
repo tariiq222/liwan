@@ -25,6 +25,78 @@ msgstr "%(model)s %(id)s غير موجود"
 
 #. module: liwan_finance
 #. odoo-python
+#: code:addons/liwan_finance/models/notification_types.py:0
+msgid "Scheduled posting held: %(document)s (%(date)s). %(reason)s"
+msgstr "توقف الترحيل المجدول للمستند %(document)s بتاريخ %(date)s. %(reason)s"
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/notification_types.py:0
+msgid "Draft"
+msgstr "مسودة"
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__period_locked
+msgid "The period is locked."
+msgstr "الفترة المحاسبية مقفلة."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__approval_required
+msgid "Approval is required."
+msgstr "يتطلب الترحيل موافقة."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__approval_stale
+msgid "The approval needs to be renewed."
+msgstr "يلزم تجديد الموافقة."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__approved_invoice_too_old
+msgid "The approved invoice is too old."
+msgstr "تجاوزت الفاتورة المعتمدة المدة المسموح بها للترحيل."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__poster_required
+msgid "An independent poster is required."
+msgstr "يجب أن يتولى الترحيل شخص آخر مخوّل بذلك."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__author_unauthorized
+msgid "The scheduler no longer has posting rights."
+msgstr "لم تعد لدى من أنشأ الجدول صلاحية الترحيل."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__invoice_date_past
+msgid "Check the invoice issue date."
+msgstr "راجع تاريخ إصدار الفاتورة."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__zatca_not_onboarded
+msgid "Complete ZATCA onboarding."
+msgstr "أكمل الربط مع هيئة الزكاة والضريبة والجمارك."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__supplier_invoice_required
+msgid "Check the supplier tax invoice."
+msgstr "راجع الفاتورة الضريبية للمورّد."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__feature_not_included
+msgid "Finance is unavailable."
+msgstr "تطبيق المالية غير متاح."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__module_disabled
+msgid "Recurring entries are disabled."
+msgstr "قسم القيود المتكررة غير مفعّل."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__posting_failed
+msgid "Automatic posting failed."
+msgstr "تعذّر الترحيل التلقائي."
+
+#. module: liwan_finance
+#. odoo-python
 #: code:addons/liwan_finance/models/budget_guard.py:0
 msgid "A %(state)s budget cannot be changed this way."
 msgstr "لا يمكن تغيير ميزانية بحالة %(state)s بهذه الطريقة."

@@ -74,6 +74,7 @@ reports, assets and bank"). Only modules a route uses are declared:
 | `account_financial_report` (account-financial-reporting) | trial balance, general ledger, aged partner balance |
 | `partner_statement` (account-financial-reporting) | partner activity and outstanding statements |
 | `account_asset_management` (account-financial-tools) | fixed assets and their depreciation board |
+| `account_move_template` (account-financial-tools) | journal entry templates and draft generation |
 | `account_reconcile_oca` (account-reconcile), with `account_statement_base` | bank statement line reconciliation |
 | `account_statement_import_camt` (bank-statement-import), with `account_statement_import_file` and `account_statement_import_base` | the CAMT parser (`account.statement.import.camt.parser`) and the `unique_import_id` line field behind the bank statement import; the OCA wizard and its menus are never used (OFX is read by `liwan_finance` itself, no OCA 19.0 module reads it) |
 | `mis_builder` (mis-builder) | profit and loss, balance sheet, Zakat base (templates shipped as data) |

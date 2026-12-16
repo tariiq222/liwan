@@ -1,0 +1,14 @@
+{
+  "items": [
+    {
+      "id": 1,
+      "journal": {
+        "id": 2,
+        "name": "Tax Adjustments"
+      },
+      "name": "Monthly rent",
+      "ref": "RENT"
+    }
+  ],
+  "total": 1
+}

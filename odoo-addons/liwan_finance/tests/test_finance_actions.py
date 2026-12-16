@@ -85,7 +85,7 @@ class TestFinanceActions(LiwanFinanceOcaCase):
 
     def test_a_draft_invoice_offers_edit_delete_post_and_cancel(self):
         allowed, blocked = self.actions(self.make_invoice())
-        self.assertEqual((allowed, blocked), ({'edit', 'delete', 'post', 'cancel'}, {}))
+        self.assertEqual((allowed, blocked), ({'edit', 'delete', 'post', 'cancel'}, {'schedule': 'module_disabled'}))
 
     def test_a_posted_unpaid_invoice_offers_the_transitions_and_the_follow_ups(self):
         allowed, blocked = self.actions(self.make_invoice('posted'))
@@ -125,7 +125,7 @@ class TestFinanceActions(LiwanFinanceOcaCase):
         draft, posted = self.make_invoice(), self.make_invoice('posted')
         self.company.fiscalyear_lock_date = LOCKED
         allowed, blocked = self.actions(self.read(f'{INVOICES}/{draft["id"]}'))
-        self.assertEqual((allowed, blocked), ({'edit', 'delete', 'cancel'}, {'post': 'period_locked'}))
+        self.assertEqual((allowed, blocked), ({'edit', 'delete', 'cancel'}, {'post': 'period_locked', 'schedule': 'module_disabled'}))
         allowed, blocked = self.actions(self.read(f'{INVOICES}/{posted["id"]}'))
         self.assertEqual({key: blocked[key] for key in ('cancel', 'reset_to_draft')}, {'cancel': 'period_locked', 'reset_to_draft': 'period_locked'})
         self.assertRefused(self.api('POST', f'{INVOICES}/{draft["id"]}/post', json={}), 422, 'period_locked')
@@ -154,13 +154,15 @@ class TestFinanceActions(LiwanFinanceOcaCase):
     # --- entries ---------------------------------------------------------------------------------------
 
     def test_an_entry_offers_what_its_state_allows(self):
-        self.assertEqual(self.actions(self.make_entry()), ({'edit', 'delete', 'post'}, {}))
+        self.assertEqual(self.actions(self.make_entry()), ({'edit', 'delete', 'post'}, {'schedule': 'module_disabled'}))
         self.assertEqual(self.actions(self.make_entry('posted')), ({'reset_to_draft'}, {}))
 
     def test_a_posted_entry_in_a_closed_period_blocks_post_and_reset(self):
         draft, posted = self.make_entry(), self.make_entry('posted')
         self.company.fiscalyear_lock_date = LOCKED
-        self.assertEqual(self.actions(self.read(f'{ENTRIES}/{draft["id"]}')), ({'edit', 'delete'}, {'post': 'period_locked'}))
+        self.assertEqual(self.actions(self.read(f'{ENTRIES}/{draft["id"]}')), (
+            {'edit', 'delete'}, {'post': 'period_locked', 'schedule': 'module_disabled'},
+        ))
         self.assertEqual(self.actions(self.read(f'{ENTRIES}/{posted["id"]}')), (set(), {'reset_to_draft': 'period_locked'}))
         self.assertRefused(self.api('POST', f'{ENTRIES}/{posted["id"]}/reset-to-draft', json={}), 422, 'period_locked')
 
@@ -240,7 +242,7 @@ class TestFinanceActions(LiwanFinanceOcaCase):
         entry, asset, budget = self.make_entry(), self.make_asset(), self.make_budget()
         with self.expired():
             allowed, blocked = self.served('_liwan_invoice_actions', 'account.move', draft['id'])
-            self.assertEqual((allowed, set(blocked)), (set(), {'edit', 'delete', 'post', 'cancel'}))
+            self.assertEqual((allowed, set(blocked)), (set(), {'edit', 'delete', 'post', 'cancel', 'schedule'}))
             self.assertEqual(set(blocked.values()), {'tenant_read_only'})
             allowed, blocked = self.served('_liwan_invoice_actions', 'account.move', posted['id'])
             self.assertEqual(allowed, {'pdf'})
@@ -261,5 +263,5 @@ class TestFinanceActions(LiwanFinanceOcaCase):
         set_probe_feature(self, 'finance.enabled', enabled=False, retained=True)
         allowed, blocked = self.served('_liwan_invoice_actions', 'account.move', draft['id'])
         self.assertEqual((allowed, set(blocked.values())), (set(), {'feature_not_included'}))
-        self.assertEqual(set(blocked), {'edit', 'delete', 'post', 'cancel'})
+        self.assertEqual(set(blocked), {'edit', 'delete', 'post', 'cancel', 'schedule'})
         self.assertRefused(self.api('POST', f'{INVOICES}/{draft["id"]}/post', json={}), 403, 'feature_not_included')

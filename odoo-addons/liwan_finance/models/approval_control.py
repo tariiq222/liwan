@@ -111,6 +111,8 @@ def segregation(doc):
 
 
 def creators(doc):
+    if doc._name == 'account.move' and doc.auto_post_origin_id and doc.auto_post_origin_id != doc:
+        return set((doc.auto_post_origin_id.create_uid | doc.liwan_recurring_author_id).ids)
     return set(legs(doc).create_uid.ids)
 
 
@@ -231,6 +233,8 @@ def guard_create(model, vals_list):
 def guard_edit(docs, vals=None):
     if not docs:
         return
+    if vals and docs._name == 'account.move' and docs._liwan_schedule_metadata_write(vals):
+        return
     if vals and _FIELDS.intersection(vals):
         if set(vals) <= _FIELDS and all(_mark(doc) in docs.env.cr.precommit.data.get(_CONTROL, ()) for doc in docs):
             return
@@ -282,7 +286,10 @@ def post_block(doc):
     if not doc._liwan_posting_kind().policy or not enabled(doc):
         return None
     rule = segregation(doc)
-    if rule != 'off' and (not all(leg.create_uid for leg in legs(doc)) or doc.env.uid in creators(doc)):
+    if rule != 'off' and (not all(leg.create_uid for leg in legs(doc)) or doc.env.uid in creators(doc) or (
+        doc._name == 'account.move' and doc.auto_post_origin_id and doc.auto_post_origin_id != doc
+        and (not doc.auto_post_origin_id.create_uid or not doc.liwan_recurring_author_id)
+    )):
         return 'segregation_violation'
     request = doc.liwan_approval_request_id
     if not request:
@@ -321,18 +328,18 @@ def check_post_right(doc, family):
             raise AccessError(env._('Creating an asset requires asset management rights.'))
 
 
-def check_schedule(move):
-    """CE's cron is not a substitute for an independent poster or an approval."""
+def check_schedule(move, frequency):
+    """Check scheduling authority now; review and segregation apply afresh to every occurrence."""
     kind = move._liwan_posting_kind()
-    if not kind.policy:
+    if not kind.policy and frequency == 'at_date':
         return
     if move.liwan_approval_request_id:
         raise PostingRefused(move.env._('Withdraw the approval before changing this draft.'), 'approval_frozen')
-    check_post_right(move, kind.family)
-    if enabled(move):
-        row = policy(move)
-        if row.segregation != 'off' or row.approval != 'off':
-            raise AccessError(move.env._('Use the posting action.'))
+    move._liwan_require_schedulable()
+    if frequency != 'at_date':
+        move.env['liwan.finance.settings']._liwan_require_module('recurring', move.company_id)
+    if not move._liwan_recurring_copy():
+        check_post_right(move, kind.family)
 
 
 def check_post(doc):

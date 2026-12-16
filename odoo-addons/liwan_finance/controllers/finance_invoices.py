@@ -9,6 +9,7 @@ from .common import (
     list_page,
     parse_choice,
     require_capability,
+    schedule_domain,
     state_summary,
 )
 from .finance_partners import company_partners_domain
@@ -331,7 +332,7 @@ def moves_late_bill(move_type, company):
 
 def _invoices_domain(args, *, include_state=True):
     Move = request.env['account.move']
-    domain = company_invoices_domain() + filter_domain(args, 'invoice_date')
+    domain = company_invoices_domain() + filter_domain(args, 'invoice_date') + schedule_domain(args)
     move_type = parse_choice(args.get('move_type'), _invoice_types(), 'move_type')
     if move_type:
         domain.append(('move_type', '=', move_type))

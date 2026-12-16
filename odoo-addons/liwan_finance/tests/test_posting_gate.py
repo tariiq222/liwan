@@ -116,15 +116,18 @@ class TestPostingGate(LiwanFinanceOcaCase):
         self.lock()
         self.assertGateRefuses(closing.action_post)
 
-    def test_the_auto_post_cron_leaves_a_refused_move_a_draft_and_stops_trying(self):
-        """The cron catches a UserError per move, writes the reason on it and sets ``auto_post`` to ``no``."""
-        entry = self.draft_entry(auto_post='at_date')
+    def test_the_auto_post_cron_holds_a_locked_draft_and_notifies_posters(self):
+        entry = self.draft_entry()
+        entry.with_user(self.manager).auto_post = 'at_date'
         self.lock()
-        # A test cursor refuses the commit and rollback of the cron; the refusal happens before any write.
+        # Keep the cron in the test transaction.
         with patch.object(type(self.env['ir.cron']), '_commit_progress'), patch.object(self.env.cr, 'rollback'):
             self.env['account.move']._autopost_draft_entries()
         self.assertEqual((entry.state, entry.auto_post), ('draft', 'no'))
-        self.assertIn('locked', entry.message_ids[:1].body)
+        self.assertEqual(entry.liwan_hold_reason, 'period_locked')
+        self.assertTrue(self.env['mail.message'].search_count([
+            ('liwan_notification_kind', '=', 'finance.recurring_held'), ('res_id', '=', entry.id),
+        ]))
 
     def test_a_statement_import_with_a_line_in_a_locked_period_is_refused_whole(self):
         self.lock()

@@ -13,6 +13,7 @@ from .parsing import (
     reject_unknown,
     require_keys,
 )
+from .recurring import dump_schedule
 from .zatca import dump_zatca_submission, zatca_document
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_api.serializers.common import iso
@@ -27,6 +28,7 @@ CREATE_FIELDS = EDITABLE_FIELDS | {'move_type', 'journal_id'}
 def dump_invoice(move, *, detail=False):
     return {
         'approval': dump_approval(move, detail=detail),
+        'schedule': dump_schedule(move),
         'id': move.id,
         'name': dump_number(move.name),
         'move_type': move.move_type,

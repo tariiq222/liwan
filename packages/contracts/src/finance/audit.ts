@@ -2,6 +2,8 @@ import { z } from 'zod'
 import { id, list } from './shared'
 
 export const FinanceAuditActionSchema = z.enum([
+  'schedule_set', 'schedule_cleared', 'scheduled_posted', 'recurring_held', 'recurring_redated',
+  'entry_template_created', 'entry_template_changed', 'entry_template_deleted',
   'account_created', 'account_changed', 'account_archived', 'account_unarchived',
   'zakat_adjustment_added', 'zakat_adjustment_removed', 'zakat_reviewed', 'asset_profile_created', 'asset_profile_changed', 'asset_profile_archived', 'asset_profile_unarchived', 'asset_changed', 'asset_deleted', 'asset_disposed', 'bank_statement_imported', 'bank_statement_changed', 'bank_statement_deleted', 'bank_line_unreconciled', 'bank_statement_auto_reconciled', 'payment_created', 'payment_changed', 'payment_posted', 'payment_allocated', 'payment_unallocated',
   'payment_cancelled', 'payment_reset_to_draft', 'asset_created', 'asset_validated', 'asset_corrected', 'asset_reset_to_draft', 'asset_line_reversed', 'asset_depreciation_computed', 'bank_statement_created', 'bank_line_reconciled',
