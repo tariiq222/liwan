@@ -12,9 +12,12 @@ class LiwanFinanceAuditEvent(models.Model):
     was moved from and to is the point of the record, so their outcome is ``<old>><new>`` (a day, or empty
     for no lock), one row per changed field. The second exception is the finance settings
     (``finance_settings_changed``): a switch is not sensitive and the change is the record, so ``fields_written`` names the
-    switches changed (``modules.<key>``) and the outcome is ``<key>: <old>><new>`` for each, one row per write. Rows are created by
-    ``_liwan_log`` in the caller's own environment (the ACL grants create to the capability groups that
-    perform the actions, no ``sudo()``) and can never be changed or deleted.
+    switches changed (``modules.<key>``) and the outcome is ``<key>: <old>><new>`` for each, one row per write. The third
+    exception is a validated-asset correction (``asset_corrected``) and line reversal (``asset_line_reversed``):
+    accounting estimate and asset metadata changes carry no secrets, and the before/after values
+    (``<field>: <old>><new>``) and reversed line dates (``line <id> (<date>)><reversal_date>``) are the audit record.
+    Rows are created by ``_liwan_log`` in the caller's own environment (the ACL grants create to the capability groups
+    that perform the actions, no ``sudo()``) and can never be changed or deleted.
     """
     _name = 'liwan.finance.audit.event'
     _description = 'LiwanOS finance audit event'
@@ -66,6 +69,9 @@ class LiwanFinanceAuditEvent(models.Model):
         ('transfer_created', 'Internal transfer created'),
         ('asset_created', 'Asset created'),
         ('asset_validated', 'Asset validated'),
+        ('asset_corrected', 'Asset corrected'),
+        ('asset_reset_to_draft', 'Asset reset to draft'),
+        ('asset_line_reversed', 'Asset depreciation line reversed'),
         ('asset_depreciation_computed', 'Asset depreciation computed'),
         ('bank_statement_created', 'Bank statement created'),
         ('bank_line_reconciled', 'Bank line reconciled'),

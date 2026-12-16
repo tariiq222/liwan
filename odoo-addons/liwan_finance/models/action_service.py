@@ -131,7 +131,14 @@ class LiwanFinanceActions(models.AbstractModel):
             ]
         elif entry.state == 'posted':
             reconciled = entry.line_ids.filtered(lambda line: line.matched_debit_ids or line.matched_credit_ids)
-            offers.append(('reset_to_draft', 'finance.entries.post', 'has_reconciliations' if reconciled else locked))
+            can_post = self.env['liwan.access.service']._liwan_has_capability(
+                self.env.user, 'finance.entries.post', company=entry.company_id,
+            )
+            asset_linked = can_post and bool(self.env['account.asset.line'].search(
+                [('move_id', '=', entry.id), ('type', 'in', ('depreciate', 'remove'))], limit=1,
+            ))
+            if not asset_linked:
+                offers.append(('reset_to_draft', 'finance.entries.post', 'has_reconciliations' if reconciled else locked))
             if reconciled:
                 counterparts = (reconciled.matched_debit_ids.debit_move_id | reconciled.matched_credit_ids.credit_move_id).move_id
                 counterpart_locked = any(
@@ -178,6 +185,23 @@ class LiwanFinanceActions(models.AbstractModel):
             offers = [('validate', manage, None), ('edit', manage, None), ('delete', manage, None)]
         elif asset.state in ('open', 'close'):
             offers = [('dispose', manage, None)]
+            posted = asset._liwan_posted_depreciate_lines()
+            if asset.state == 'open':
+                offers.append(('correct', manage, None))
+                can_reset_opening = (
+                    not asset.liwan_opening_date
+                    or self.env['liwan.access.service']._liwan_has_capability(
+                        self.env.user, 'finance.setup.manage', company=asset.company_id,
+                    )
+                )
+                if can_reset_opening:
+                    offers.append(('reset_to_draft', manage, 'has_posted_depreciation' if posted else None))
+            if posted:
+                last_move = posted[-1].move_id
+                locked = 'period_locked' if is_period_locked(
+                    last_move.date, last_move.journal_id, company=asset.company_id,
+                ) else None
+                offers.append(('reverse_last_depreciation', manage, locked))
         else:
             offers = []
         return self._liwan_resolve(asset.company_id, offers, write_block)

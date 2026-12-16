@@ -504,3 +504,46 @@ class TestFinanceAssetIdempotency(KeyedPost, LiwanFinanceOcaCase):
         self.assertEqual(replay.status_code, 403, replay.text)
         self.assertNotIn('"id"', replay.text)
         self.assertEqual(self.asset_count(), before)
+
+    def test_a_repeated_asset_correction_and_line_reversal_execute_once(self):
+        asset_id = self.running_asset()
+        correct_route = f'{ASSETS}/{asset_id}/correct'
+        correct_body = {'salvage_value': 1000, 'reason': 'Idempotent estimate revision'}
+        first = self.send(correct_route, correct_body, 'asset-correct-1')
+        second = self.send(correct_route, correct_body, 'asset-correct-1')
+        self.assertEqual((first.status_code, second.status_code), (200, 200), first.text)
+        self.assertEqual(first.json(), second.json())
+        self.assertEqual(
+            self.env['liwan.finance.audit.event'].search_count([
+                ('action', '=', 'asset_corrected'), ('res_id', '=', asset_id),
+            ]),
+            1,
+        )
+        self.assertRefused(
+            self.send(correct_route, {'salvage_value': 2000, 'reason': 'Different body'}, 'asset-correct-1'),
+            422, 'idempotency_key_reused',
+        )
+
+        posted = [line for line in first.json()['lines'] if line['type'] == 'depreciate' and line['posted']]
+        latest = posted[-1]
+        orig_move = self.env['account.move'].browse(latest['entry']['id'])
+        rev_route = f'{ASSETS}/{asset_id}/lines/{latest["id"]}/reverse'
+        rev_body = {'reason': 'Idempotent reversal'}
+        rev1 = self.send(rev_route, rev_body, 'asset-reverse-1')
+        rev2 = self.send(rev_route, rev_body, 'asset-reverse-1')
+        self.assertEqual((rev1.status_code, rev2.status_code), (200, 200), rev1.text)
+        self.assertEqual(rev1.json(), rev2.json())
+        self.assertEqual(len(orig_move.reversal_move_ids), 1)
+        self.assertEqual(
+            self.env['liwan.finance.audit.event'].search_count([
+                ('action', '=', 'asset_line_reversed'), ('res_id', '=', asset_id),
+            ]),
+            1,
+        )
+        self.assertRefused(
+            self.send(rev_route, {'reason': 'Other reason'}, 'asset-reverse-1'),
+            422, 'idempotency_key_reused',
+        )
+        self.env['liwan.finance.settings']._liwan_ensure(self.company).module_assets = False
+        self.assertRefused(self.send(correct_route, correct_body, 'asset-correct-1'), 403, 'module_disabled')
+        self.assertRefused(self.send(rev_route, rev_body, 'asset-reverse-1'), 403, 'module_disabled')

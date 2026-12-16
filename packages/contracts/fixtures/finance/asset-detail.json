@@ -1,8 +1,17 @@
 {
   "allowed_actions": [
-    "dispose"
+    "dispose",
+    "correct",
+    "reverse_last_depreciation"
   ],
-  "blocked_actions": [],
+  "analytic_distribution": [],
+  "bill_linked": false,
+  "blocked_actions": [
+    {
+      "action": "reset_to_draft",
+      "reason": "has_posted_depreciation"
+    }
+  ],
   "code": "",
   "currency": "SAR",
   "date_remove": null,
@@ -26,7 +35,7 @@
       "depreciated_value": 0.0,
       "entry": {
         "id": 5,
-        "name": "TA/2026/10/0002 (Office furniture - 76/1)"
+        "name": "TA/2026/10/0002 (Office furniture - 115/1)"
       },
       "id": 4,
       "posted": true,
@@ -627,6 +636,7 @@
   "method": "linear",
   "method_number": 60,
   "method_period": "month",
+  "method_progress_factor": 0.3,
   "method_time": "number",
   "name": "Office furniture",
   "note": "",
