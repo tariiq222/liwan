@@ -1,0 +1,170 @@
+{
+  "financeCurrency": {
+    "title": "Currencies and exchange rates",
+    "description": "The root company's currencies and their exchange rates. A rate is the company currency units for one foreign unit.",
+    "forbidden": "You don’t have permission to view this page.",
+    "empty": "No currencies.",
+    "recordKind": "Currency",
+    "companyCurrency": "Company currency",
+    "count": "{count} currency | {count} currencies",
+    "filters": {
+      "search": "Search by code or name",
+      "state": "Status",
+      "all": "All",
+      "active": "Active",
+      "inactive": "Inactive"
+    },
+    "columns": {
+      "code": "Code",
+      "name": "Name",
+      "symbol": "Symbol",
+      "latestDate": "Latest rate date",
+      "latestRate": "Latest rate",
+      "state": "Status"
+    },
+    "states": {
+      "active": "Active",
+      "inactive": "Inactive"
+    },
+    "record": {
+      "activate": "Activate currency",
+      "deactivate": "Deactivate currency",
+      "companyHint": "This is the company currency; its rate is always 1.",
+      "latest": "Latest rate on {date}:",
+      "noRate": "This currency has no exchange rate yet.",
+      "deactivateTitle": "Deactivate {code}?",
+      "deactivateHint": "New documents won’t offer the currency. Deactivation is refused while an account, journal or open document uses it."
+    },
+    "rates": {
+      "title": "Exchange rates",
+      "new": "New exchange rate",
+      "edit": "Edit rate",
+      "delete": "Delete rate",
+      "editTitle": "Edit {code} exchange rate",
+      "empty": "No exchange rates in this period.",
+      "equation": "1 {code} = {rate} {company}",
+      "deleteTitle": "Delete the rate of {date}?",
+      "deleteHint": "Documents on this day will then use the closest earlier rate.",
+      "actionsNamed": "Actions for the rate of {date}",
+      "footer": "Showing {shown} of {total} rate | Showing {shown} of {total} rates",
+      "columns": {
+        "date": "Date",
+        "rate": "Rate",
+        "scope": "Scope"
+      },
+      "scopes": {
+        "company": "Company",
+        "global": "Global (read-only)"
+      },
+      "filters": {
+        "dateFrom": "From",
+        "dateTo": "To"
+      },
+      "form": {
+        "details": "Exchange rate",
+        "hint": "How many {company} one {code} is worth on this day.",
+        "dateFixed": "A saved rate keeps its date. Delete it and create another to change the day.",
+        "rate": "Rate in {company}",
+        "saved": "Currently saved rate:",
+        "requiredHint": "Marked fields are required.",
+        "create": "Create rate",
+        "update": "Save changes",
+        "dateRequired": "Choose the rate’s date.",
+        "rateInvalid": "Enter a positive rate using digits and a decimal point."
+      }
+    },
+    "errors": {
+      "rate_exists": "This currency already has a rate for this day. Edit the existing rate instead.",
+      "period_locked": "The date is in a locked period. Choose a date in an open period.",
+      "currency_in_use": "An account, journal or open document uses this currency, so it can’t be deactivated.",
+      "conflict": "Someone else changed this value after you opened the page. Review the saved value and try again.",
+      "missing_exchange_rate": "No exchange rate on or before this date for: {currencies}.",
+      "exchange_config_missing": "Complete the company’s exchange setup: {field}.",
+      "exchangeConfig": "the exchange difference journal and the gain and loss accounts",
+      "fx_revaluation_exists": "A revaluation is already posted for this date. Cancel it first to revalue again.",
+      "fx_revaluation_later_exists": "A revaluation is posted at a later date. You can’t revalue at an earlier date.",
+      "fx_revaluation_changed": "Balances or rates changed after the preview. Review the refreshed preview and post again.",
+      "fx_revaluation_managed": "This entry belongs to a currency revaluation and is managed from the revaluation page only.",
+      "module_disabled": "The multi-currency section is switched off in this company’s finance settings.",
+      "forbidden": "You don’t have the permission this action needs in this company."
+    },
+    "fx": {
+      "title": "Foreign currency revaluation",
+      "description": "Value foreign-currency balances and open items at the period-end rate and post the differences to exchange gains and losses.",
+      "new": "New revaluation",
+      "empty": "No revaluations yet.",
+      "emptyHint": "Enter the period-end exchange rates, then preview the revaluation and post it.",
+      "footer": "Showing {shown} of {total} revaluation | Showing {shown} of {total} revaluations",
+      "stale": "Needs rerun",
+      "staleTitle": "The revaluation’s inputs changed after it was posted",
+      "staleHint": "A backdated settlement was recorded or the rate it used changed. The period can’t be locked until you cancel this run and revalue again.",
+      "recordTitle": "Revaluation of {date}",
+      "recordKind": "Currency revaluation",
+      "byCurrency": "By currency",
+      "rateOn": "Rate on {date}:",
+      "reversedOn": "Reversed on",
+      "blockedTitle": "The revaluation can’t be posted now",
+      "fixRate": "Enter the rate",
+      "fixConfig": "Complete the setup",
+      "cancelledTitle": "This revaluation was cancelled",
+      "cancelledHint": "Its cancellation entries are posted, and the date can be revalued again.",
+      "rerun": "Revalue this date",
+      "columns": {
+        "date": "Date",
+        "state": "Status",
+        "method": "Method",
+        "reversal": "Reversal",
+        "gain": "Gains",
+        "loss": "Losses"
+      },
+      "states": {
+        "posted": "Posted",
+        "cancelled": "Cancelled"
+      },
+      "totals": {
+        "gain": "Exchange gains",
+        "loss": "Exchange losses",
+        "net": "Net"
+      },
+      "lines": {
+        "title": "Revalued items",
+        "empty": "No foreign-currency items need revaluation on this date.",
+        "footer": "Showing {shown} of {total} item | Showing {shown} of {total} items",
+        "currency": "Currency",
+        "account": "Account",
+        "partner": "Customer or vendor",
+        "maturity": "Due",
+        "residualCurrency": "Residual in currency",
+        "rate": "Rate",
+        "residualCompany": "Residual at cost",
+        "previous": "Outstanding earlier revaluation",
+        "adjustment": "Posted difference"
+      },
+      "form": {
+        "details": "Revaluation date",
+        "hint": "The revaluation uses the latest exchange rate on or before the chosen date, and the method and reversal set in the finance settings.",
+        "dateHint": "Usually the last day of the period. A future date or a date in a locked period is refused.",
+        "post": "Post revaluation",
+        "postHint": "Exactly what the preview shows is posted.",
+        "postForbidden": "Posting needs both the currency management and the entry posting permissions."
+      },
+      "cancel": {
+        "action": "Cancel revaluation",
+        "title": "Cancel the revaluation of {date}?",
+        "hint": "Entries reversing this run are posted at its date; the date can then be revalued again.",
+        "confirm": "Cancel the run",
+        "reason": "Reason for cancelling",
+        "reasonRequired": "Enter the reason for cancelling.",
+        "by": "Cancelled by"
+      },
+      "entries": {
+        "title": "Entries",
+        "none": "No entry was posted: there were no differences on this date.",
+        "revaluation": "Revaluation entry",
+        "reversal": "Reversal entry",
+        "release": "Settlement entry",
+        "cancellation": "Cancellation entry"
+      }
+    }
+  }
+}

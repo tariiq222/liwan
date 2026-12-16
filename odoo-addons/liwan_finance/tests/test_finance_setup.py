@@ -26,6 +26,7 @@ COMPANY_KEYS = {
 FISCAL_KEYS = {
     'fiscalyear_last_day', 'fiscalyear_last_month', 'fiscalyear_lock_date', 'tax_lock_date',
     'sale_lock_date', 'purchase_lock_date', 'hard_lock_date', 'transfer_account',
+    'currency_exchange_journal', 'income_currency_exchange_account', 'expense_currency_exchange_account',
 }
 VALID_VAT = '300000000000003'
 PASSWORD = 'finance_setup_pass_123'

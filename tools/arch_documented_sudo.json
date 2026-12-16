@@ -165,6 +165,11 @@
       "kind": "required",
       "reason": "_liwan_policy_chain: self.sudo().with_context(active_test=False) resolves only the checked target company's ancestors and validates affected inheriting branches, including mirror publication and withdrawal on disable. rule_finance_settings_company and rule_finance_posting_policy_company exclude a branch-only poster's parent and inactive descendants of setup managers; access_finance_policy_read excludes non-setup actors. The gate consumes policy internally; setup serialization projects typed values only."
     },
+    "odoo-addons/liwan_finance/models/fx_revaluation.py": {
+      "count": 1,
+      "kind": "required",
+      "reason": "_liwan_lock_blockers: self.sudo().with_context(active_test=False).search counts pending reversals and stale bases under an inherited lock. rule_finance_fx_revaluation_company and rule_finance_fx_revaluation_line_company hide child companies from a root-only setup manager or closing reader. The search is pinned to this company's subtree and lock date; only counts leave the method."
+    },
     "odoo-addons/liwan_finance/models/res_company.py": {
       "count": 1,
       "kind": "required",

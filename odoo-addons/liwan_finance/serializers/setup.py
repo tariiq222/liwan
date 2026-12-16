@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from .common import dump_day, dump_ref
 from .zatca import dump_zatca_readiness
+from odoo.addons.liwan_finance.models.setup_service import EXCHANGE_FIELDS
 
 IDENTITY_FIELDS = ('vat', 'company_registry', 'street', 'city', 'state', 'country')
 ADDRESS_FIELDS = ('street', 'city', 'state', 'country')
@@ -43,6 +44,7 @@ def _dump_fiscal(company):
         'fiscalyear_last_month': int(company.fiscalyear_last_month),
         **{field: dump_day(company[field]) for field in LOCK_DATE_FIELDS},
         'transfer_account': dump_ref(company.transfer_account_id),
+        **{field.removesuffix('_id'): dump_ref(company[field]) for field in EXCHANGE_FIELDS},
     }
 
 

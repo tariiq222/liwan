@@ -81,6 +81,46 @@
       "schema": "FinanceSettingsSchema"
     },
     {
+      "name": "finance/currencies",
+      "addon": "liwan_finance",
+      "method": "GET",
+      "route": "/api/v1/finance/currencies",
+      "status": 200,
+      "schema": "FinanceCurrencyListSchema"
+    },
+    {
+      "name": "finance/currency-rates",
+      "addon": "liwan_finance",
+      "method": "GET",
+      "route": "/api/v1/finance/currencies/USD/rates",
+      "status": 200,
+      "schema": "FinanceCurrencyRateListSchema"
+    },
+    {
+      "name": "finance/fx-preview",
+      "addon": "liwan_finance",
+      "method": "GET",
+      "route": "/api/v1/finance/fx-revaluations/preview",
+      "status": 200,
+      "schema": "FxRevaluationPreviewSchema"
+    },
+    {
+      "name": "finance/fx-revaluations",
+      "addon": "liwan_finance",
+      "method": "GET",
+      "route": "/api/v1/finance/fx-revaluations",
+      "status": 200,
+      "schema": "FxRevaluationListSchema"
+    },
+    {
+      "name": "finance/fx-revaluation-detail",
+      "addon": "liwan_finance",
+      "method": "GET",
+      "route": "/api/v1/finance/fx-revaluations/{id}",
+      "status": 200,
+      "schema": "FxRevaluationDetailSchema"
+    },
+    {
       "name": "finance/settings-presets",
       "addon": "liwan_finance",
       "method": "GET",

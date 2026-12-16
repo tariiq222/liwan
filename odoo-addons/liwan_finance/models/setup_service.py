@@ -11,7 +11,9 @@ _logger = logging.getLogger(__name__)
 
 # The hard lock date is irreversible in stock Odoo, which refuses to lower or remove it; only the confirmed
 # ``/setup/fiscal/lock`` route passes it here.
+EXCHANGE_FIELDS = ('currency_exchange_journal_id', 'income_currency_exchange_account_id', 'expense_currency_exchange_account_id')
 COMPANY_FISCAL_FIELDS = frozenset({
+    *EXCHANGE_FIELDS,
     'fiscalyear_last_day', 'fiscalyear_last_month',
     'fiscalyear_lock_date', 'tax_lock_date', 'sale_lock_date', 'purchase_lock_date', 'hard_lock_date',
     'tax_calculation_rounding_method', 'transfer_account_id',

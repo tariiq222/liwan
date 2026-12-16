@@ -37,6 +37,7 @@
         'security/ir.model.access.csv',
         'security/ir.model.access-approval.csv',
         'security/finance_audit_rules.xml',
+        'security/finance_fx_rules.xml',
         'data/finance_access_permissions.xml',
         'data/finance_mis_reports.xml',
         'data/zatca_edi_schedule.xml',

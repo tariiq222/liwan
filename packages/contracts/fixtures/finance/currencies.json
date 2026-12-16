@@ -1,0 +1,1365 @@
+{
+  "items": [
+    {
+      "active": false,
+      "code": "AED",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "United Arab Emirates dirham",
+      "symbol": "AED"
+    },
+    {
+      "active": false,
+      "code": "AFN",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Afghan afghani",
+      "symbol": "Afs"
+    },
+    {
+      "active": false,
+      "code": "ALL",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Albanian lek",
+      "symbol": "L"
+    },
+    {
+      "active": false,
+      "code": "AMD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Armenian dram",
+      "symbol": "դր."
+    },
+    {
+      "active": false,
+      "code": "ANG",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Netherlands Antillean guilder",
+      "symbol": "ƒ"
+    },
+    {
+      "active": false,
+      "code": "AOA",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Angolan kwanza",
+      "symbol": "Kz"
+    },
+    {
+      "active": false,
+      "code": "ARS",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Argentine peso",
+      "symbol": "$"
+    },
+    {
+      "active": false,
+      "code": "AUD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Australian dollar",
+      "symbol": "$"
+    },
+    {
+      "active": false,
+      "code": "AWG",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Aruban florin",
+      "symbol": "Afl."
+    },
+    {
+      "active": false,
+      "code": "AZN",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Azerbaijani manat",
+      "symbol": "₼"
+    },
+    {
+      "active": false,
+      "code": "BAM",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Bosnia and Herzegovina convertible mark",
+      "symbol": "KM"
+    },
+    {
+      "active": false,
+      "code": "BBD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Barbados dollar",
+      "symbol": "Bds$"
+    },
+    {
+      "active": false,
+      "code": "BDT",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Bangladeshi taka",
+      "symbol": "৳"
+    },
+    {
+      "active": false,
+      "code": "BGN",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Bulgarian lev",
+      "symbol": "лв"
+    },
+    {
+      "active": false,
+      "code": "BHD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Bahraini dinar",
+      "symbol": "BD"
+    },
+    {
+      "active": false,
+      "code": "BIF",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Burundian franc",
+      "symbol": "FBu"
+    },
+    {
+      "active": false,
+      "code": "BMD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Bermudian dollar",
+      "symbol": "BD$"
+    },
+    {
+      "active": false,
+      "code": "BND",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Brunei dollar",
+      "symbol": "B$"
+    },
+    {
+      "active": false,
+      "code": "BOB",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Boliviano",
+      "symbol": "Bs."
+    },
+    {
+      "active": false,
+      "code": "BRL",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Brazilian real",
+      "symbol": "R$"
+    },
+    {
+      "active": false,
+      "code": "BSD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Bahamian dollar",
+      "symbol": "B$"
+    },
+    {
+      "active": false,
+      "code": "BTN",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Bhutanese ngultrum",
+      "symbol": "Nu."
+    },
+    {
+      "active": false,
+      "code": "BWP",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Botswana pula",
+      "symbol": "P"
+    },
+    {
+      "active": false,
+      "code": "BYN",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Belarusian ruble",
+      "symbol": "Br"
+    },
+    {
+      "active": false,
+      "code": "BYR",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Belarusian ruble",
+      "symbol": "BR"
+    },
+    {
+      "active": false,
+      "code": "BZD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Belize dollar",
+      "symbol": "BZ$"
+    },
+    {
+      "active": false,
+      "code": "CAD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Canadian dollar",
+      "symbol": "$"
+    },
+    {
+      "active": false,
+      "code": "CDF",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Congolese franc",
+      "symbol": "Fr"
+    },
+    {
+      "active": false,
+      "code": "CHF",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Swiss franc",
+      "symbol": "CHF"
+    },
+    {
+      "active": false,
+      "code": "CLF",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Unidad de Fomento",
+      "symbol": "$"
+    },
+    {
+      "active": false,
+      "code": "CLP",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Chilean peso",
+      "symbol": "$"
+    },
+    {
+      "active": false,
+      "code": "CNH",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Chinese yuan - Offshore",
+      "symbol": "¥"
+    },
+    {
+      "active": false,
+      "code": "CNY",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Chinese yuan",
+      "symbol": "¥"
+    },
+    {
+      "active": false,
+      "code": "COP",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Colombian peso",
+      "symbol": "$"
+    },
+    {
+      "active": false,
+      "code": "COU",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Unidad de Valor Real",
+      "symbol": "$"
+    },
+    {
+      "active": false,
+      "code": "CRC",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Costa Rican colón",
+      "symbol": "₡"
+    },
+    {
+      "active": false,
+      "code": "CUC",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Cuban convertible peso",
+      "symbol": "$"
+    },
+    {
+      "active": false,
+      "code": "CUP",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Cuban peso",
+      "symbol": "$"
+    },
+    {
+      "active": false,
+      "code": "CVE",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Cape Verdean escudo",
+      "symbol": "$"
+    },
+    {
+      "active": false,
+      "code": "CZK",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Czech koruna",
+      "symbol": "Kč"
+    },
+    {
+      "active": false,
+      "code": "DJF",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Djiboutian franc",
+      "symbol": "Fdj"
+    },
+    {
+      "active": false,
+      "code": "DKK",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Danish krone",
+      "symbol": "kr"
+    },
+    {
+      "active": false,
+      "code": "DOP",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Dominican peso",
+      "symbol": "RD$"
+    },
+    {
+      "active": false,
+      "code": "DZD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Algerian dinar",
+      "symbol": "DA"
+    },
+    {
+      "active": false,
+      "code": "EGP",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Egyptian pound",
+      "symbol": "LE"
+    },
+    {
+      "active": false,
+      "code": "ERN",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Eritrean nakfa",
+      "symbol": "Nfk"
+    },
+    {
+      "active": false,
+      "code": "ETB",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Ethiopian birr",
+      "symbol": "Br"
+    },
+    {
+      "active": false,
+      "code": "EUR",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Euro",
+      "symbol": "€"
+    },
+    {
+      "active": false,
+      "code": "FJD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Fiji dollar",
+      "symbol": "FJ$"
+    },
+    {
+      "active": false,
+      "code": "FKP",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Falkland Islands pound",
+      "symbol": "£"
+    },
+    {
+      "active": false,
+      "code": "GBP",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Pound sterling",
+      "symbol": "£"
+    },
+    {
+      "active": false,
+      "code": "GEL",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Georgian lari",
+      "symbol": "ლ"
+    },
+    {
+      "active": false,
+      "code": "GHS",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Ghanaian cedi",
+      "symbol": "GH¢"
+    },
+    {
+      "active": false,
+      "code": "GIP",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Gibraltar pound",
+      "symbol": "£"
+    },
+    {
+      "active": false,
+      "code": "GMD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Gambian dalasi",
+      "symbol": "D"
+    },
+    {
+      "active": false,
+      "code": "GNF",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Guinean franc",
+      "symbol": "FG"
+    },
+    {
+      "active": false,
+      "code": "GTQ",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Guatemalan Quetzal",
+      "symbol": "Q"
+    },
+    {
+      "active": false,
+      "code": "GYD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Guyanese dollar",
+      "symbol": "$"
+    },
+    {
+      "active": false,
+      "code": "HKD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Hong Kong dollar",
+      "symbol": "$"
+    },
+    {
+      "active": false,
+      "code": "HNL",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Honduran lempira",
+      "symbol": "L"
+    },
+    {
+      "active": false,
+      "code": "HRK",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Croatian kuna",
+      "symbol": "kn"
+    },
+    {
+      "active": false,
+      "code": "HTG",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Haitian gourde",
+      "symbol": "G"
+    },
+    {
+      "active": false,
+      "code": "HUF",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Hungarian forint",
+      "symbol": "Ft"
+    },
+    {
+      "active": false,
+      "code": "IDR",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Indonesian rupiah",
+      "symbol": "Rp"
+    },
+    {
+      "active": false,
+      "code": "ILS",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Israeli new shekel",
+      "symbol": "₪"
+    },
+    {
+      "active": false,
+      "code": "INR",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Indian rupee",
+      "symbol": "₹"
+    },
+    {
+      "active": false,
+      "code": "IQD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Iraqi dinar",
+      "symbol": " ع.د"
+    },
+    {
+      "active": false,
+      "code": "IRR",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Iranian rial",
+      "symbol": "﷼"
+    },
+    {
+      "active": false,
+      "code": "ISK",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Icelandic króna",
+      "symbol": "kr"
+    },
+    {
+      "active": false,
+      "code": "JMD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Jamaican dollar",
+      "symbol": "$"
+    },
+    {
+      "active": false,
+      "code": "JOD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Jordanian dinar",
+      "symbol": " د.ا "
+    },
+    {
+      "active": false,
+      "code": "JPY",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Japanese yen",
+      "symbol": "¥"
+    },
+    {
+      "active": false,
+      "code": "KES",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Kenyan shilling",
+      "symbol": "KSh"
+    },
+    {
+      "active": false,
+      "code": "KGS",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Kyrgyzstani som",
+      "symbol": "лв"
+    },
+    {
+      "active": false,
+      "code": "KHR",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Cambodian riel",
+      "symbol": "៛"
+    },
+    {
+      "active": false,
+      "code": "KMF",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Comorian franc",
+      "symbol": "CF"
+    },
+    {
+      "active": false,
+      "code": "KPW",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "North Korean won",
+      "symbol": "₩"
+    },
+    {
+      "active": false,
+      "code": "KRW",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "South Korean won",
+      "symbol": "₩"
+    },
+    {
+      "active": false,
+      "code": "KWD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Kuwaiti dinar",
+      "symbol": " د.ك "
+    },
+    {
+      "active": false,
+      "code": "KYD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Cayman Islands dollar",
+      "symbol": "$"
+    },
+    {
+      "active": false,
+      "code": "KZT",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Kazakhstani tenge",
+      "symbol": "₸"
+    },
+    {
+      "active": false,
+      "code": "LAK",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Lao kip",
+      "symbol": "₭"
+    },
+    {
+      "active": false,
+      "code": "LBP",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Lebanese pound",
+      "symbol": "ل.ل"
+    },
+    {
+      "active": false,
+      "code": "LKR",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Sri Lankan rupee",
+      "symbol": "Rs"
+    },
+    {
+      "active": false,
+      "code": "LRD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Liberian dollar",
+      "symbol": "L$"
+    },
+    {
+      "active": false,
+      "code": "LSL",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Lesotho loti",
+      "symbol": "M"
+    },
+    {
+      "active": false,
+      "code": "LTL",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Lithuanian litas",
+      "symbol": "Lt"
+    },
+    {
+      "active": false,
+      "code": "LVL",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Latvian lats",
+      "symbol": "Ls"
+    },
+    {
+      "active": false,
+      "code": "LYD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Libyan dinar",
+      "symbol": " ل.د "
+    },
+    {
+      "active": false,
+      "code": "MAD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Moroccan dirham",
+      "symbol": "DH"
+    },
+    {
+      "active": false,
+      "code": "MDL",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Moldovan leu",
+      "symbol": "L"
+    },
+    {
+      "active": false,
+      "code": "MGA",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Malagasy ariary",
+      "symbol": "Ar"
+    },
+    {
+      "active": false,
+      "code": "MKD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Macedonian denar",
+      "symbol": "ден"
+    },
+    {
+      "active": false,
+      "code": "MMK",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Myanmar kyat",
+      "symbol": "K"
+    },
+    {
+      "active": false,
+      "code": "MNT",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Mongolian tögrög",
+      "symbol": "₮"
+    },
+    {
+      "active": false,
+      "code": "MOP",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Macanese pataca",
+      "symbol": "MOP$"
+    },
+    {
+      "active": false,
+      "code": "MRO",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Mauritanian ouguiya (old)",
+      "symbol": "UM"
+    },
+    {
+      "active": false,
+      "code": "MRU",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Mauritanian ouguiya",
+      "symbol": "UM"
+    },
+    {
+      "active": false,
+      "code": "MUR",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Mauritian rupee",
+      "symbol": "Rs"
+    },
+    {
+      "active": false,
+      "code": "MVR",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Maldivian rufiyaa",
+      "symbol": "Rf"
+    },
+    {
+      "active": false,
+      "code": "MWK",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Malawian kwacha",
+      "symbol": "MK"
+    },
+    {
+      "active": false,
+      "code": "MXN",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Mexican peso",
+      "symbol": "$"
+    },
+    {
+      "active": false,
+      "code": "MYR",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Malaysian ringgit",
+      "symbol": "RM"
+    },
+    {
+      "active": false,
+      "code": "MZN",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Mozambican metical",
+      "symbol": "MT"
+    },
+    {
+      "active": false,
+      "code": "NAD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Namibian dollar",
+      "symbol": "$"
+    },
+    {
+      "active": false,
+      "code": "NGN",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Nigerian naira",
+      "symbol": "₦"
+    },
+    {
+      "active": false,
+      "code": "NIO",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Nicaraguan córdoba",
+      "symbol": "C$"
+    },
+    {
+      "active": false,
+      "code": "NOK",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Norwegian krone",
+      "symbol": "kr"
+    },
+    {
+      "active": false,
+      "code": "NPR",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Nepalese rupee",
+      "symbol": "₨"
+    },
+    {
+      "active": false,
+      "code": "NZD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "New Zealand dollar",
+      "symbol": "$"
+    },
+    {
+      "active": false,
+      "code": "OMR",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Omani rial",
+      "symbol": "ر.ع."
+    },
+    {
+      "active": false,
+      "code": "PAB",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Panamanian balboa",
+      "symbol": "B/."
+    },
+    {
+      "active": false,
+      "code": "PEN",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Peruvian sol",
+      "symbol": "S/"
+    },
+    {
+      "active": false,
+      "code": "PGK",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Papua New Guinean kina",
+      "symbol": "K"
+    },
+    {
+      "active": false,
+      "code": "PHP",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Philippine peso",
+      "symbol": "₱"
+    },
+    {
+      "active": false,
+      "code": "PKR",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Pakistani rupee",
+      "symbol": "Rs."
+    },
+    {
+      "active": false,
+      "code": "PLN",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Polish złoty",
+      "symbol": "zł"
+    },
+    {
+      "active": false,
+      "code": "PYG",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Paraguayan guaraní",
+      "symbol": "₲"
+    },
+    {
+      "active": false,
+      "code": "QAR",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Qatari riyal",
+      "symbol": "QR"
+    },
+    {
+      "active": false,
+      "code": "RON",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Romanian leu",
+      "symbol": "lei"
+    },
+    {
+      "active": false,
+      "code": "RSD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Serbian dinar",
+      "symbol": "din."
+    },
+    {
+      "active": false,
+      "code": "RUB",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Russian ruble",
+      "symbol": "руб"
+    },
+    {
+      "active": false,
+      "code": "RWF",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Rwandan franc",
+      "symbol": "RF"
+    },
+    {
+      "active": true,
+      "code": "SAR",
+      "is_company_currency": true,
+      "latest_rate": null,
+      "name": "Saudi riyal",
+      "symbol": "SR"
+    },
+    {
+      "active": false,
+      "code": "SBD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Solomon Islands dollar",
+      "symbol": "SI$"
+    },
+    {
+      "active": false,
+      "code": "SCR",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Seychellois rupee",
+      "symbol": "SR"
+    },
+    {
+      "active": false,
+      "code": "SDG",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Sudanese pound",
+      "symbol": "ج.س."
+    },
+    {
+      "active": false,
+      "code": "SEK",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Swedish krona",
+      "symbol": "kr"
+    },
+    {
+      "active": false,
+      "code": "SGD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Singapore dollar",
+      "symbol": "S$"
+    },
+    {
+      "active": false,
+      "code": "SHP",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Saint Helena pound",
+      "symbol": "£"
+    },
+    {
+      "active": false,
+      "code": "SLE",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Sierra Leonean leone",
+      "symbol": "Le"
+    },
+    {
+      "active": false,
+      "code": "SLL",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Sierra Leonean leone",
+      "symbol": "Le"
+    },
+    {
+      "active": false,
+      "code": "SOS",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Somali shilling",
+      "symbol": "Sh."
+    },
+    {
+      "active": false,
+      "code": "SRD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Surinamese dollar",
+      "symbol": "$"
+    },
+    {
+      "active": false,
+      "code": "SSP",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "South Sudanese pound",
+      "symbol": "£"
+    },
+    {
+      "active": false,
+      "code": "STD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "São Tomé and Príncipe dobra",
+      "symbol": "Db"
+    },
+    {
+      "active": false,
+      "code": "STN",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "São Tomé and Príncipe dobra",
+      "symbol": "Db"
+    },
+    {
+      "active": false,
+      "code": "SVC",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Salvadoran Colon",
+      "symbol": "¢"
+    },
+    {
+      "active": false,
+      "code": "SYP",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Syrian pound",
+      "symbol": "£"
+    },
+    {
+      "active": false,
+      "code": "SZL",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Swazi lilangeni",
+      "symbol": "E"
+    },
+    {
+      "active": false,
+      "code": "THB",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Thai baht",
+      "symbol": "฿"
+    },
+    {
+      "active": false,
+      "code": "TJS",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Tajikistani somoni",
+      "symbol": "TJS"
+    },
+    {
+      "active": false,
+      "code": "TMT",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Turkmenistan manat",
+      "symbol": "T"
+    },
+    {
+      "active": false,
+      "code": "TND",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Tunisian dinar",
+      "symbol": "DT"
+    },
+    {
+      "active": false,
+      "code": "TOP",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Tongan paʻanga",
+      "symbol": "T$"
+    },
+    {
+      "active": false,
+      "code": "TRY",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Turkish lira",
+      "symbol": "₺"
+    },
+    {
+      "active": false,
+      "code": "TTD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Trinidad and Tobago dollar",
+      "symbol": "$"
+    },
+    {
+      "active": false,
+      "code": "TWD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "New Taiwan dollar",
+      "symbol": "NT$"
+    },
+    {
+      "active": false,
+      "code": "TZS",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Tanzanian shilling",
+      "symbol": "TSh"
+    },
+    {
+      "active": false,
+      "code": "UAH",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Ukraine Hryvnia",
+      "symbol": "₴"
+    },
+    {
+      "active": false,
+      "code": "UGX",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Ugandan shilling",
+      "symbol": "USh"
+    },
+    {
+      "active": true,
+      "code": "USD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "United States dollar",
+      "symbol": "$"
+    },
+    {
+      "active": false,
+      "code": "UYI",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Uruguay Peso en Unidades Indexadas",
+      "symbol": "$"
+    },
+    {
+      "active": false,
+      "code": "UYU",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Uruguayan peso",
+      "symbol": "$"
+    },
+    {
+      "active": false,
+      "code": "UYW",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Unidad previsional",
+      "symbol": "$"
+    },
+    {
+      "active": false,
+      "code": "UZS",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Uzbekistan som",
+      "symbol": "лв"
+    },
+    {
+      "active": false,
+      "code": "VEF",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Venezuelan bolívar fuerte",
+      "symbol": "Bs.F"
+    },
+    {
+      "active": false,
+      "code": "VES",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Venezuelan bolívar soberano",
+      "symbol": "Bs"
+    },
+    {
+      "active": false,
+      "code": "VND",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Vietnamese đồng",
+      "symbol": "₫"
+    },
+    {
+      "active": false,
+      "code": "VUV",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Vanuatu vatu",
+      "symbol": "VT"
+    },
+    {
+      "active": false,
+      "code": "WST",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Samoan tālā",
+      "symbol": "WS$"
+    },
+    {
+      "active": false,
+      "code": "XAF",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "CFA franc BEAC",
+      "symbol": "FCFA"
+    },
+    {
+      "active": false,
+      "code": "XCD",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "East Caribbean dollar",
+      "symbol": "$"
+    },
+    {
+      "active": false,
+      "code": "XCG",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Caribbean Guilder",
+      "symbol": "Cg"
+    },
+    {
+      "active": false,
+      "code": "XOF",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "CFA franc BCEAO",
+      "symbol": "CFA"
+    },
+    {
+      "active": false,
+      "code": "XPF",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "CFP franc",
+      "symbol": "XPF"
+    },
+    {
+      "active": false,
+      "code": "YER",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Yemeni rial",
+      "symbol": "﷼"
+    },
+    {
+      "active": false,
+      "code": "ZAR",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "South African rand",
+      "symbol": "R"
+    },
+    {
+      "active": false,
+      "code": "ZIG",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Zimbabwe Gold",
+      "symbol": "ZiG"
+    },
+    {
+      "active": false,
+      "code": "ZMW",
+      "is_company_currency": false,
+      "latest_rate": null,
+      "name": "Zambian kwacha",
+      "symbol": "ZK"
+    }
+  ],
+  "total": 170
+}

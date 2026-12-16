@@ -29,6 +29,9 @@ const VALUES = {
   purchase_lock_date: null as string | null,
   hard_lock_date: '2026-01-01' as string | null,
   transfer_account: null as { id: number; name: string } | null,
+  currency_exchange_journal: null as { id: number; name: string } | null,
+  income_currency_exchange_account: null as { id: number; name: string } | null,
+  expense_currency_exchange_account: null as { id: number; name: string } | null,
 }
 
 const baseline = () => financeFiscalDraftFromValues(VALUES)
@@ -43,6 +46,7 @@ describe('the fiscal draft and its delta', () => {
     expect(baseline()).toEqual({
       fiscalyear_last_day: '31', fiscalyear_last_month: '12', transfer_account_id: null,
       fiscalyear_lock_date: '2026-06-30', tax_lock_date: null, sale_lock_date: null, purchase_lock_date: null,
+      currency_exchange_journal_id: null, income_currency_exchange_account_id: null, expense_currency_exchange_account_id: null,
     })
     expect(financeFiscalDelta(baseline(), baseline())).toBeNull()
   })

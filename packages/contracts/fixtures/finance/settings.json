@@ -2,7 +2,9 @@
   "approved_invoice_max_age_days": null,
   "branch_policy": "inherit_parent",
   "can_manage": true,
-  "effective_source_revision": 405874409473,
+  "effective_source_revision": 47244640257,
+  "fx_revaluation_method": "open_items",
+  "fx_reversal": "next_day",
   "locked_bill_date": "first_open_period",
   "locked_depreciation": "carry_forward",
   "modules": {
@@ -14,37 +16,7 @@
     "multi_currency": true,
     "recurring": false
   },
-  "own_policy": {
-    "approved_invoice_max_age_days": null,
-    "payment_posting_mode": "immediate",
-    "policy": {
-      "customer_invoice": {
-        "approval": "off",
-        "invoice_date_on_post": "keep",
-        "process_id": null,
-        "segregation": "off",
-        "threshold": 0.0
-      },
-      "entry": {
-        "approval": "off",
-        "process_id": null,
-        "segregation": "off",
-        "threshold": 0.0
-      },
-      "payment": {
-        "approval": "off",
-        "process_id": null,
-        "segregation": "off",
-        "threshold": 0.0
-      },
-      "vendor_bill": {
-        "approval": "off",
-        "process_id": null,
-        "segregation": "off",
-        "threshold": 0.0
-      }
-    }
-  },
+  "own_policy": null,
   "payment_posting_mode": "immediate",
   "pending_approval_count": 0,
   "policy": {
@@ -74,8 +46,8 @@
       "threshold": 0.0
     }
   },
-  "policy_inherited": true,
-  "policy_read_only": true,
+  "policy_inherited": false,
+  "policy_read_only": false,
   "policy_source": {
     "id": 1,
     "name": "Finance Company A"

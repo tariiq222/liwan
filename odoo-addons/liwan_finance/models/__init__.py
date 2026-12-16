@@ -22,6 +22,8 @@ from . import (
     finance_approval_process,
     finance_approval_request,
     finance_settings,
+    fx_revaluation,
+    fx_settlement,
     idempotency,
     integration_registry,
     ir_attachment,
