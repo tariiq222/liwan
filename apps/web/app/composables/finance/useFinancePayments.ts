@@ -66,8 +66,10 @@ function usePaymentWrite<T, R>(request: (input: T) => Promise<R>) {
     mutationFn: request,
     // A payment changes the documents it pays: update cached record detail(s) and refresh lists from the server.
     onSuccess: (result) => {
+      let pairedId: number | null = null
       if (isPaymentDetail(result)) {
         qc.setQueryData(financePaymentKeys.record(result.id), result)
+        pairedId = result.paired_payment?.id ?? null
       } else if (typeof result === 'object' && result !== null && 'outbound' in result && 'inbound' in result) {
         const pair = result as { outbound: FinancePaymentDetail; inbound: FinancePaymentDetail }
         qc.setQueryData(financePaymentKeys.record(pair.outbound.id), pair.outbound)
@@ -75,6 +77,7 @@ function usePaymentWrite<T, R>(request: (input: T) => Promise<R>) {
       }
       return Promise.all([
         qc.invalidateQueries({ queryKey: financePaymentKeys.all, predicate: q => q.queryKey[2] !== 'record' }),
+        ...(pairedId !== null ? [qc.invalidateQueries({ queryKey: financePaymentKeys.record(pairedId) })] : []),
         qc.invalidateQueries({ queryKey: financeInvoiceKeys.all }),
       ])
     },

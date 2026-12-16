@@ -16,7 +16,7 @@ import {
 } from '../useFinanceApprovals'
 import { financeEntryKeys } from '../useFinanceEntries'
 import { financeInvoiceKeys } from '../useFinanceInvoices'
-import { financePaymentKeys } from '../useFinancePayments'
+import { financePaymentKeys, useFinancePaymentPost } from '../useFinancePayments'
 
 const approvalDetail = {
   required: true,
@@ -133,10 +133,12 @@ describe('useFinanceApprovals', () => {
     client.clear()
   })
 
-  it('approves a payment and updates the payment detail cache', async () => {
-    const api = vi.fn().mockResolvedValue(paymentDetail)
+  it('approves a paired transfer payment and invalidates the paired leg record cache', async () => {
+    const pairedDetail = { ...paymentDetail, paired_payment: { id: 10, name: null } }
+    const api = vi.fn().mockResolvedValue(pairedDetail)
     stubSession(api)
     const client = new QueryClient()
+    client.setQueryData(financePaymentKeys.record(10), { ...paymentDetail, id: 10 })
     const app = createSSRApp({
       async setup() {
         await useFinanceDocumentApprovalAction('payments').mutateAsync({
@@ -154,7 +156,27 @@ describe('useFinanceApprovals', () => {
       body: { request_id: 11, revision: 2 },
       schema: FinancePaymentDetailSchema,
     })
-    expect(client.getQueryData(financePaymentKeys.record(9))).toEqual(paymentDetail)
+    expect(client.getQueryData(financePaymentKeys.record(9))).toEqual(pairedDetail)
+    expect(client.getQueryState(financePaymentKeys.record(10))?.isInvalidated).toBe(true)
+    client.clear()
+  })
+
+  it('posts a paired transfer payment and invalidates the paired leg record cache', async () => {
+    const pairedDetail = { ...paymentDetail, state: 'paid' as const, paired_payment: { id: 10, name: 'BNK2/2026/0010' } }
+    const api = vi.fn().mockResolvedValue(pairedDetail)
+    stubSession(api)
+    const client = new QueryClient()
+    client.setQueryData(financePaymentKeys.record(10), { ...paymentDetail, id: 10 })
+    const app = createSSRApp({
+      async setup() {
+        await useFinancePaymentPost().mutateAsync(9)
+        return () => null
+      },
+    }).use(VueQueryPlugin, { queryClient: client })
+
+    await renderToString(app)
+    expect(client.getQueryData(financePaymentKeys.record(9))).toEqual(pairedDetail)
+    expect(client.getQueryState(financePaymentKeys.record(10))?.isInvalidated).toBe(true)
     client.clear()
   })
 

@@ -75,26 +75,6 @@ export function useCreateDefaultFinanceApprovalProcess() {
   })
 }
 
-/** Archives an unbound Finance approval process for `kind` using its process revision. */
-export function useArchiveFinanceApprovalProcess() {
-  const { $api } = useApi()
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: ({ kind, processId, revision }: { kind: FinancePostingKind; processId: number; revision: number }) =>
-      $api(`/api/v1/finance/approval-processes/${kind}/${processId}`, {
-        method: 'DELETE',
-        body: { revision },
-        schema: FinanceApprovalProcessBindingSchema,
-      }),
-    onSuccess: async () => {
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: financeApprovalKeys.all }),
-        qc.invalidateQueries({ queryKey: financeSettingsKey }),
-      ])
-    },
-  })
-}
-
 /** Loads the published Finance approval process definition for the process editor page. */
 export function useFinanceApprovalProcessEditor(
   kind: MaybeRefOrGetter<FinancePostingKind | null>,
@@ -199,8 +179,12 @@ export function useFinanceDocumentApprovalAction<F extends FinanceApprovalFamily
         qc.setQueryData(financeEntryKeys.record(detail.id), detail)
         void qc.invalidateQueries({ queryKey: financeEntryKeys.all, predicate: q => q.queryKey[2] !== 'record' })
       } else {
-        void qc.cancelQueries({ queryKey: financePaymentKeys.record(detail.id) })
-        qc.setQueryData(financePaymentKeys.record(detail.id), detail)
+        const payment = detail as FinancePaymentDetail
+        void qc.cancelQueries({ queryKey: financePaymentKeys.record(payment.id) })
+        qc.setQueryData(financePaymentKeys.record(payment.id), payment)
+        if (payment.paired_payment) {
+          void qc.invalidateQueries({ queryKey: financePaymentKeys.record(payment.paired_payment.id) })
+        }
         void qc.invalidateQueries({ queryKey: financePaymentKeys.all, predicate: q => q.queryKey[2] !== 'record' })
         void qc.invalidateQueries({ queryKey: financeInvoiceKeys.all })
       }

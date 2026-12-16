@@ -1,6 +1,7 @@
 import { createServer } from 'node:http'
 import { createServer as createNetServer } from 'node:net'
 import { spawn, type ChildProcess } from 'node:child_process'
+import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type Page, type Route } from '@playwright/test'
 import {
@@ -18,6 +19,9 @@ import {
 // 3. Payment detail page (/finance/payments/[id]) with intended_allocations, paired_payment link and Post button.
 
 const WEB_ROOT = fileURLToPath(new URL('..', import.meta.url))
+process.env.NUXT_ODOO_DB = 'liwan_finance_approvals_unused_scratch'
+// This spec serves its own build on its own port: playwright.config.ts sets an Origin for :3000 which would fail same-origin checks.
+test.use({ extraHTTPHeaders: {} })
 const COMPANY = { id: 1, name: 'شركة المثال' }
 const ALL_CAPS = [
   'finance.setup.read',
@@ -230,6 +234,9 @@ function startStub(port: number) {
 }
 
 async function interceptApi(page: Page) {
+  await page.context().addCookies([
+    { name: 'session_id', value: 'approvals_mock', url: baseUrl, httpOnly: true, sameSite: 'Lax' },
+  ])
   await page.route('**/api/v1/**', async (route: Route) => {
     const req = route.request()
     const url = new URL(req.url())
@@ -309,33 +316,49 @@ async function interceptApi(page: Page) {
   })
 }
 
-let stub: ReturnType<typeof createServer>
-let nuxt: ChildProcess
+let stub: ReturnType<typeof createServer> | undefined
+let nitro: ChildProcess | undefined
 let baseUrl = ''
 
 test.describe('Finance A1 approvals (mocked)', () => {
   test.beforeAll(async () => {
     const stubPort = await freePort()
-    const webPort = await freePort()
+    const appPort = await freePort()
     stub = await startStub(stubPort)
-    baseUrl = `http://127.0.0.1:${webPort}`
-    nuxt = spawn('npx', ['nuxt', 'dev', '--port', String(webPort), '--host', '127.0.0.1'], {
+    nitro = spawn(process.execPath, [resolve(WEB_ROOT, '.output/server/index.mjs')], {
       cwd: WEB_ROOT,
-      env: { ...process.env, NUXT_ODOO_URL: `http://127.0.0.1:${stubPort}` },
-      stdio: 'ignore',
+      env: {
+        ...process.env,
+        HOST: '127.0.0.1',
+        PORT: String(appPort),
+        NITRO_PORT: String(appPort),
+        NITRO_HOST: '127.0.0.1',
+        NUXT_ODOO_URL: `http://127.0.0.1:${stubPort}`,
+        NUXT_ODOO_DB: 'liwan_finance_approvals_unused_scratch',
+        NUXT_PUBLIC_WS_URL: '',
+        NUXT_CUSTOMER_COMMERCIAL_ENABLED: 'false',
+      },
+      stdio: ['ignore', 'ignore', 'ignore'],
     })
-    for (let i = 0; i < 60; i++) {
+    baseUrl = `http://127.0.0.1:${appPort}`
+    const started = Date.now()
+    while (Date.now() - started < 30_000) {
       try {
-        const res = await fetch(`${baseUrl}/api/v1/me`)
-        if (res.ok) break
-      } catch { /* wait */ }
-      await new Promise(resolve => setTimeout(resolve, 500))
+        if ((await fetch(`${baseUrl}/settings/apps/finance`)).status === 200) return
+      } catch { /* still booting */ }
+      await new Promise(wait => setTimeout(wait, 250))
     }
+    throw new Error(`nuxt server did not become ready on ${baseUrl}`)
   })
 
   test.afterAll(async () => {
-    nuxt?.kill('SIGTERM')
-    await new Promise<void>(resolve => stub?.close(() => resolve()))
+    if (nitro && nitro.exitCode === null) {
+      const exited = new Promise<void>(done => nitro!.once('exit', () => done()))
+      nitro.kill('SIGTERM')
+      await Promise.race([exited, new Promise(wait => setTimeout(wait, 3000))])
+      if (nitro.exitCode === null) nitro.kill('SIGKILL')
+    }
+    await new Promise<void>(done => (stub ? stub.close(() => done()) : done()))
   })
 
   test.beforeEach(() => {
@@ -349,9 +372,11 @@ test.describe('Finance A1 approvals (mocked)', () => {
     await interceptApi(page)
     await page.goto(`${baseUrl}/settings/apps/finance?tab=sections`)
     await expect(page.getByTestId('finance-approval-policies')).toBeVisible()
-    await page.getByTestId('finance-policy-payment-segregation').click()
+    const paymentSegregation = page.getByTestId('finance-policy-payment-segregation')
+    await expect(paymentSegregation).toBeEnabled()
+    await paymentSegregation.click()
     await page.getByRole('option', { name: 'المنشئ لا يرحّل' }).click()
-    await page.getByTestId('finance-approval-policies').getByRole('button', { name: 'حفظ' }).click()
+    await page.getByTestId('settings-save-bar-save').click()
     await expect(page.getByTestId('finance-approvals-payment-mode-conflict')).toBeVisible()
     await page.getByTestId('finance-approvals-switch-draft-mode').click()
     await expect(page.getByTestId('finance-approvals-payment-mode-conflict')).toBeHidden()
