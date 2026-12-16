@@ -12,6 +12,7 @@ import {
   type FinanceInvoiceTransition,
 } from '@/composables/finance/useFinanceInvoices'
 import { offeredMenuItems, readFinanceActions } from '../financeActions'
+import { FINANCE_APPROVAL_STATUS_TONE } from '../approvalErrors'
 import { registerPaymentLink } from '../payments/paymentModel'
 import { financeErrorMessage } from '../financeErrors'
 import { financeErrorKey, zatcaSubmissionFromDetails } from './invoiceErrors'
@@ -56,6 +57,7 @@ export function useInvoiceRecord(moveType: FinanceMoveType) {
     if (!record) return []
     return [
       statusTag({ tone: INVOICE_STATE_TONE[record.state], label: t(`financeDocuments.states.${record.state}`) }, 'finance-invoice-state'),
+      ...(record.approval.status !== 'not_required' ? [statusTag({ tone: FINANCE_APPROVAL_STATUS_TONE[record.approval.status], label: t(`finance.approval.status.${record.approval.status}`) }, 'finance-invoice-approval-state')] : []),
       ...(record.state === 'posted' ? [statusTag({ tone: PAYMENT_STATE_TONE[record.payment_state], label: t(`financeDocuments.paymentStates.${record.payment_state}`) }, 'finance-invoice-payment-state')] : []),
       ...(record.zatca ? [statusTag({ tone: ZATCA_STATE_TONE[record.zatca.submission.state], label: `${t('financeDocuments.zatca.short')}: ${t(`financeDocuments.zatcaStates.${record.zatca.submission.state}`)}` }, 'finance-invoice-zatca-state')] : []),
       ...(record.partner ? [{ label: record.partner.name, kind: 'person' as const, icon: 'i-lucide-user', testId: 'finance-invoice-partner' }] : []),
@@ -63,6 +65,9 @@ export function useInvoiceRecord(moveType: FinanceMoveType) {
   })
 
   const editing = ref(false)
+  watch(() => !actions.value?.can('edit') || invoice.value?.approval.frozen, (blocked) => {
+    if (blocked) editing.value = false
+  })
   const confirming = ref<Confirmation>(null)
   const debitReason = ref('')
   const debitCopyLines = ref(true)

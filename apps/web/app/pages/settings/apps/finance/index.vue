@@ -11,6 +11,7 @@ import FiscalHardLockCard from '@/components/finance/FiscalHardLockCard.vue'
 import FiscalSetupCard from '@/components/finance/FiscalSetupCard.vue'
 import FinanceModulesCard from '@/components/finance/settings/FinanceModulesCard.vue'
 import FinancePresetsCard from '@/components/finance/settings/FinancePresetsCard.vue'
+import FinanceApprovalPolicyCard from '@/components/finance/settings/FinanceApprovalPolicyCard.vue'
 import FinanceBankImportCard from '@/components/finance/settings/FinanceBankImportCard.vue'
 import FinanceLockedPeriodCard from '@/components/finance/settings/FinanceLockedPeriodCard.vue'
 import { financeSetupProgress } from '@/composables/finance/financeSetupSteps'
@@ -135,6 +136,7 @@ const ZATCA_TONE = { not_started: 'neutral', compliance_checked: 'info', onboard
           <UAlert v-if="!settings.data.value.can_manage" color="info" variant="subtle" icon="i-lucide-lock" :title="t('finance.sections.readOnlyTitle')" :description="t('finance.sections.readOnly')" data-testid="finance-sections-readonly" />
           <FinancePresetsCard v-if="shows('presets') && presets.data.value" :settings="settings.data.value" :presets="presets.data.value.items" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" :reload-presets="reloadPresets" />
           <FinanceModulesCard :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
+          <FinanceApprovalPolicyCard :settings="settings.data.value" :currency="data?.company.currency ?? 'SAR'" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
           <FinanceBankImportCard :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
           <FinanceLockedPeriodCard :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
         </template>

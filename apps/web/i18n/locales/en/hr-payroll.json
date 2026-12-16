@@ -349,7 +349,11 @@
       "profile_unavailable": "The salary file profile is no longer available. Refresh the page and choose another profile.",
       "currency_unsupported": "Payroll can be posted to accounting only for companies in Saudi riyals.",
       "account_not_reconcilable": "This account does not allow reconciliation. Choose an account with reconciliation enabled.",
-      "ownRecordForbidden": "You cannot approve a run that holds your own payslip. Someone else with the approval capability approves it."
+      "ownRecordForbidden": "You cannot approve a run that holds your own payslip. Someone else with the approval capability approves it.",
+      "approval_required": "This document requires approval in Finance before posting.",
+      "approval_frozen": "The Finance document is currently frozen by an active approval.",
+      "approval_stale": "The document changed after approval was requested. Withdraw in Finance and try again.",
+      "segregation_violation": "Finance segregation of duties prevents the same user from performing this action."
     },
     "compensation": {
       "title": "Compensation",
@@ -428,7 +432,10 @@
         }
       },
       "entryName": "Accounting entry: {name}",
-      "paymentName": "Salary payment: {name}"
+      "paymentName": "Salary payment: {name}",
+      "draftEntry": "Staged accounting entry draft awaiting approval and posting (#{id})",
+      "draftPayment": "Staged salary payment draft awaiting approval and posting (#{id})",
+      "openDraft": "Open in Finance"
     },
     "financeSettings": {
       "title": "Payroll accounting",
@@ -514,7 +521,8 @@
       "saveError": "Could not save the case"
     },
     "eosProvisions": {
-      "posted": "End-of-service provision posted for this month: {name}"
+      "posted": "End-of-service provision posted for this month: {name}",
+      "draft": "End-of-service provision draft staged for this month awaiting approval and posting (#{id})."
     },
     "revision": {
       "conflict": "Someone else changed these settings while you were editing. Your draft is kept; reload to review the latest values before saving.",

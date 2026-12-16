@@ -1,3 +1,5 @@
+import { financeApprovalErrorKey } from '../approvalErrors'
+
 /** API error codes the accounting pages explain in the user's language; any other code shows the server's own message. */
 const CODE_KEYS = {
   unbalanced: 'unbalanced',
@@ -8,5 +10,6 @@ const CODE_KEYS = {
 
 export function entryErrorKey(code: string): string | null {
   const key = (CODE_KEYS as Record<string, string>)[code]
-  return key ? `financeAccounting.errors.${key}` : null
+  if (key) return `financeAccounting.errors.${key}`
+  return financeApprovalErrorKey(code)
 }

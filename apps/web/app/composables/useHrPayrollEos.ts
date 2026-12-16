@@ -6,7 +6,7 @@ import {
   HrEosCaseMapSchema,
   HrEosEstimateSchema,
   HrEosProvisionListSchema,
-  HrEosProvisionSchema,
+  HrEosProvisionResultSchema,
   HrSettlementSchema,
   type HrEosCase,
   type HrEosCaseMapWrite,
@@ -63,7 +63,7 @@ export async function saveHrEosCase($api: Api, qc: QueryClient, body: HrEosCaseM
 
 /** The provision answers with its item; the provisions list and every cached run (their allowed actions) are refetched. */
 export async function postHrEosProvision($api: Api, qc: QueryClient, month: string) {
-  const item = await $api(PROVISIONS_PATH, { method: 'POST', body: { month }, schema: HrEosProvisionSchema })
+  const item = await $api(PROVISIONS_PATH, { method: 'POST', body: { month }, schema: HrEosProvisionResultSchema })
   void qc.invalidateQueries({ queryKey: hrPayrollKeys.eosProvisions })
   void qc.invalidateQueries({ queryKey: hrPayrollKeys.runs })
   return item

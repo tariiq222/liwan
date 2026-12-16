@@ -10,14 +10,44 @@ import { financeInvoiceKeys } from '../useFinanceInvoices'
 import { useTenantSections } from '../../useTenantSections'
 
 const modules = { assets: true, budgets: false, analytic: false, multi_currency: false, recurring: false, cheques: false, approvals: false }
-const settings: FinanceSettings = { modules, statement_locked_lines: 'refuse_file', locked_depreciation: 'carry_forward', locked_bill_date: 'first_open_period', can_manage: true, revision: 4 }
-const services: FinanceSettingsPreset = { key: 'services', values: { modules: { assets: false, budgets: true } }, matches: false }
+const defaultRow = { segregation: 'off' as const, approval: 'off' as const, threshold: 0, process_id: null }
+const settings: FinanceSettings = {
+  modules,
+  statement_locked_lines: 'refuse_file',
+  locked_depreciation: 'carry_forward',
+  locked_bill_date: 'first_open_period',
+  payment_posting_mode: 'immediate',
+  approved_invoice_max_age_days: null,
+  policy: {
+    customer_invoice: { ...defaultRow, invoice_date_on_post: 'keep' },
+    vendor_bill: { ...defaultRow },
+    payment: { ...defaultRow },
+    entry: { ...defaultRow },
+  },
+  branch_policy: 'own',
+  policy_source: { id: 1, name: 'شركة المثال' },
+  policy_inherited: false,
+  policy_read_only: false,
+  effective_source_revision: 4,
+  own_policy: null,
+  pending_approval_count: 0,
+  can_manage: true,
+  revision: 4,
+}
+const trading: FinanceSettingsPreset = {
+  key: 'trading',
+  values: {
+    modules: { cheques: true, multi_currency: true },
+    policy: { vendor_bill: { segregation: 'creator_cannot_post' } },
+  },
+  matches: false,
+}
 
 describe('finance settings', () => {
   afterEach(() => vi.unstubAllGlobals())
   it('reads the contract shapes the server sends', () => {
     expect(FinanceSettingsSchema.parse(settings)).toEqual(settings)
-    expect(FinanceSettingsPresetListSchema.parse({ items: [services], total: 1 }).items[0]!.key).toBe('services')
+    expect(FinanceSettingsPresetListSchema.parse({ items: [trading], total: 1 }).items[0]!.key).toBe('trading')
   })
 
   it('publishes every switch to the identity as finance.<module>', () => {
@@ -27,16 +57,28 @@ describe('finance settings', () => {
     })
   })
 
-  it('applies a preset as its own values at the revision the screen holds', () => {
-    expect(financePresetPatch(services, settings)).toEqual({ modules: { assets: false, budgets: true }, revision: 4 })
+  it('applies a preset as its own values including vendor bill segregation at the revision the screen holds', () => {
+    expect(financePresetPatch(trading, settings)).toEqual({
+      modules: { cheques: true, multi_currency: true },
+      policy: { vendor_bill: { segregation: 'creator_cannot_post' } },
+      revision: 4,
+      effective_source_revision: 4,
+    })
+    const inherited = { ...settings, policy_inherited: true, policy_read_only: true }
+    expect(financePresetPatch(trading, inherited)).toEqual({
+      modules: { cheques: true, multi_currency: true },
+      revision: 4,
+      effective_source_revision: 4,
+    })
   })
 
-  it('lists only the switches a preset would change', () => {
-    expect(financePresetChanges(services, settings)).toEqual([
-      { key: 'assets', from: true, to: false },
-      { key: 'budgets', from: false, to: true },
+  it('lists only the switches and segregation a preset would change', () => {
+    expect(financePresetChanges(trading, settings)).toEqual([
+      { kind: 'module', key: 'multi_currency', from: false, to: true },
+      { kind: 'module', key: 'cheques', from: false, to: true },
+      { kind: 'vendor_bill_segregation', key: 'vendor_bill_segregation', from: 'off', to: 'creator_cannot_post' },
     ])
-    expect(financePresetChanges({ ...services, values: { modules: { assets: true } } }, settings)).toEqual([])
+    expect(financePresetChanges({ ...trading, values: { modules: { cheques: false } } }, settings)).toEqual([])
   })
 
   it('keeps the settings cache under the finance prefix the write invalidations reach', () => {
