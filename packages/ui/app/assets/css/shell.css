@@ -547,12 +547,14 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
 .liwan-mobile-menu[data-state="closed"], .liwan-mobile-menu-overlay[data-state="closed"] { animation-duration: var(--liwan-motion-exit); animation-timing-function: var(--liwan-motion-ease); }
 
 /* The drawer reuses the one sidebar body. */
+.liwan-mobile-menu > [data-slot="header"] { min-block-size: 56px; }
 .liwan-mobile-menu .liwan-side-row { height: 44px; }
 .liwan-mobile-menu .liwan-mobile-menu-close { position: static; display: grid; place-items: center; margin-inline-start: auto; inline-size: 44px; block-size: 44px; padding: 0; border: 1px solid var(--ui-border); border-radius: var(--radius-control); color: var(--liwan-ink); background: var(--ui-bg); }
 .liwan-mobile-menu .liwan-mobile-menu-close .iconify { inline-size: 20px; block-size: 20px; }
 
 /* Touch: every shell control keeps a 44px target. */
 @media (pointer: coarse) {
+  .liwan-switcher-item { min-block-size: 44px; }
   .liwan-shell { --liwan-bar-tile: max(44px, calc(40px * var(--liwan-ui-scale))); }
   .liwan-shell :is(.liwan-tool, .liwan-user, .liwan-slideover-close, .liwan-search-trigger, .liwan-ai-button, .liwan-side-row, .liwan-tabbar-item) { min-height: 44px; min-width: 44px; }
   .liwan-sidebar[data-surface] :is(.liwan-core-app, button.liwan-side-org, button.liwan-side-appblock, .liwan-rail-menu), .liwan-call-trigger { min-height: 44px; min-width: 44px; }

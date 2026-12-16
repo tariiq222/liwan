@@ -33,8 +33,7 @@ export function clickPageCreate(root: ParentNode): boolean {
 }
 
 /**
- * `C` fallback: where the module's first create link goes, from the links the sidebar shows (so a
- * hidden create, such as the pinned new-project link on a project route, is never a shortcut).
+ * `C` fallback: the first pinned create link in the manifest available on this route.
  * Null when there is none or it points at the page already open, so the key is left alone.
  */
 export function createShortcutTarget<T>(

@@ -31,7 +31,7 @@ test('global search is a reloadable page with no overlay layer', async ({ page }
 test('header search stays a centered popup and does not replace the current route', async ({ page }) => {
   await login(page)
   await page.goto('/tasks?q=kept-search')
-  await page.getByRole('button', { name: 'بحث', exact: true }).click()
+  await page.getByTestId('global-search-trigger').click()
   const dialog = page.getByRole('dialog', { name: 'بحث', exact: true })
   await expect(dialog).toBeVisible()
   await expect(page).toHaveURL(/\/tasks\?q=kept-search/)

@@ -19,7 +19,7 @@ const testId = computed(() => `${props.testIdPrefix ?? ''}shell-org`)
 
 <template>
   <UDropdownMenu v-if="items.length > 1" :items="items" :disabled="props.disabled" :content="{ align: 'start', sideOffset: 6 }"
-    :ui="{ content: 'min-w-52 w-(--reka-dropdown-menu-trigger-width)', item: 'pointer-coarse:min-h-[44px]' }">
+    :ui="{ content: 'min-w-52 w-(--reka-dropdown-menu-trigger-width)', item: 'liwan-switcher-item' }">
     <button type="button" class="liwan-side-org" :data-testid="testId" :disabled="props.disabled" :aria-label="props.menuLabel ? `${props.name} — ${props.menuLabel}` : props.name">
       <span data-slot="initial" aria-hidden="true">{{ props.initial }}</span>
       <span data-slot="name">{{ props.name }}</span>

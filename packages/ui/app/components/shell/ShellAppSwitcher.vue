@@ -46,7 +46,7 @@ const drawerGroups = computed(() => {
         <NuxtLink v-for="item in group.items" :key="item.id" :to="item.to" :aria-current="item.id === props.app.id ? 'page' : undefined"
           :data-testid="`${props.testIdPrefix}${item.testId}`" @click="emit('navigate')">
           <ShellAppTile :icon="item.icon" :app="item.id" :size="expanded ? 'md' : 'sm'" />
-          <span class="w-full text-center leading-[1.35]" :class="expanded ? 'line-clamp-2 min-h-[2lh] text-balance' : 'truncate'">{{ item.label }}</span>
+          <span class="w-full text-center leading-snug" :class="expanded ? 'line-clamp-2 min-h-[2lh] text-balance' : 'truncate'">{{ item.label }}</span>
         </NuxtLink>
       </template>
       <button v-if="tiles.length > previewLimit" type="button" :aria-expanded="expanded" @click="expanded = !expanded">
@@ -61,7 +61,7 @@ const drawerGroups = computed(() => {
     :items="menuItems"
     :disabled="props.disabled"
     :content="{ align: 'start', sideOffset: 6 }"
-    :ui="{ content: 'w-(--reka-dropdown-menu-trigger-width) min-w-52 p-1.5 dark:bg-elevated dark:ring-accented dark:shadow-(--liwan-rail-shadow)', item: 'min-h-[36px] items-center gap-2.5 rounded-inner px-2 py-1.5 font-medium aria-[current=page]:bg-(--liwan-rail-active) aria-[current=page]:text-(--liwan-rail-active-ink) pointer-coarse:min-h-[44px]' }"
+    :ui="{ content: 'w-(--reka-dropdown-menu-trigger-width) min-w-52 p-1.5 dark:bg-elevated dark:ring-accented dark:shadow-(--liwan-rail-shadow)', item: 'liwan-switcher-item min-h-(--liwan-control-h) items-center gap-2.5 rounded-inner px-2 py-1.5 font-medium aria-[current=page]:bg-(--liwan-rail-active) aria-[current=page]:text-(--liwan-rail-active-ink)' }"
     :data-testid="`${props.testIdPrefix}navigation-app-switcher`"
   >
     <button type="button" class="liwan-side-appblock" :disabled="props.disabled" :aria-label="`${props.app.label} — ${props.menuLabel}`" :aria-haspopup="'menu'" :data-testid="`${props.testIdPrefix}navigation-app-block`">

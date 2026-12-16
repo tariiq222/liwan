@@ -16,7 +16,7 @@ watch(() => route.fullPath, () => { open.value = false })
 </script>
 
 <template>
-  <USlideover v-model:open="open" :side="localeProperties.dir === 'rtl' ? 'right' : 'left'" :title="t('nav.navigation')" :content="dialogContent" :ui="{ content: 'liwan-mobile-menu', overlay: 'liwan-mobile-menu-overlay', header: 'min-h-[56px] py-1', close: 'liwan-mobile-menu-close', body: 'flex min-h-0 flex-col overflow-hidden pt-2' }">
+  <USlideover v-model:open="open" :side="localeProperties.dir === 'rtl' ? 'right' : 'left'" :title="t('nav.navigation')" :description="t('nav.apps')" :content="dialogContent" :ui="{ content: 'liwan-mobile-menu', overlay: 'liwan-mobile-menu-overlay', header: 'py-1', description: 'sr-only', close: 'liwan-mobile-menu-close', body: 'flex min-h-0 flex-col overflow-hidden pt-2' }">
     <template #body>
       <AppSidebar surface="drawer" @navigate="open = false" />
     </template>

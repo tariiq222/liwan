@@ -64,7 +64,7 @@ test.describe('top bar (desktop)', () => {
     const menu = page.getByRole('menu')
     await expect(menu).toBeVisible()
     await expect(trigger).toHaveAttribute('aria-expanded', 'true')
-    await expect(menu.getByRole('menuitem', { name: 'إعدادات الحساب وكلمة المرور' })).toHaveAttribute('href', '/account/settings')
+    await expect(menu.getByRole('menuitem', { name: 'الأمان وكلمة المرور' })).toHaveAttribute('href', '/account/settings')
     await expect(menu.getByRole('menuitem', { name: 'الشركة' })).toHaveCount(0)
     await expect(menu.getByTestId('user-menu-appearance').getByRole('button', { name: 'داكن' })).toBeVisible()
     await expect(menu.getByTestId('user-menu-font-size').getByRole('button', { name: 'وسط' })).toBeVisible()
@@ -147,9 +147,9 @@ test.describe('top bar (desktop)', () => {
     })
   }
 
-  test('account settings and password opens the account settings page', async ({ page }) => {
+  test('security and password opens the account settings page', async ({ page }) => {
     await page.getByTestId('account-menu').click()
-    await page.getByRole('menuitem', { name: 'إعدادات الحساب وكلمة المرور' }).click()
+    await page.getByRole('menuitem', { name: 'الأمان وكلمة المرور' }).click()
     await expect(page).toHaveURL(/\/account\/settings$/)
   })
 
@@ -168,7 +168,8 @@ test.describe('top bar (desktop)', () => {
     }
   })
 
-  test('the font size control switches html[data-font-size] and all three preference controls stretch compactly', async ({ page }) => {
+  test('the font size control switches html[data-font-size] and the three 36px controls fit a 768px-high window', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 768 })
     const html = page.locator('html')
     try {
       await restoreAppearance(page)
@@ -178,7 +179,10 @@ test.describe('top bar (desktop)', () => {
       await page.getByTestId('account-menu').click()
       const row = page.getByTestId('user-menu-font-size')
       await expect(row).toBeVisible()
-      // All three preference controls stretch to the same full width with compact 26px segments on one row.
+      const menu = page.getByRole('menu')
+      await expect(menu).toBeInViewport({ ratio: 1 })
+      expect(await menu.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true)
+      // Measure the full control, including its inset around the buttons, without the opening transform.
       const widths = await Promise.all(['user-menu-appearance', 'user-menu-font-size', 'user-menu-language'].map(id =>
         page.getByTestId(id).locator('[data-slot="segmented-control"]').evaluate(el => {
           const menu = el.closest('[role="menu"]')!.getBoundingClientRect()
@@ -188,10 +192,11 @@ test.describe('top bar (desktop)', () => {
             width: Math.round(rect.width),
             fits: rect.left >= menu.left - 1 && rect.right <= menu.right + 1,
             oneRow: new Set(buttons.map(b => Math.round(b.top))).size === 1,
-            compactHeight: buttons.every(b => b.height <= 28),
+            height: (el as HTMLElement).offsetHeight,
           }
         })))
-      expect(widths.every(item => item.fits && item.oneRow && item.compactHeight)).toBe(true)
+      expect(widths.every(item => item.fits && item.oneRow)).toBe(true)
+      for (const control of widths) expect(control.height).toBe(36)
       expect(Math.abs(widths[0]!.width - widths[1]!.width)).toBeLessThanOrEqual(2)
       expect(Math.abs(widths[1]!.width - widths[2]!.width)).toBeLessThanOrEqual(2)
       // On a paid application (/projects), the global account menu stays in Liwan ink (--ui-text-highlighted) and aligns its labels to inline-start.
@@ -276,7 +281,7 @@ test.describe('top bar (phone)', () => {
     expect(await fitsWidth(page)).toBe(true)
     await trigger.click()
     const menu = page.getByRole('menu')
-    await expect(menu.getByRole('menuitem', { name: 'إعدادات الحساب وكلمة المرور' })).toBeVisible()
+    await expect(menu.getByRole('menuitem', { name: 'الأمان وكلمة المرور' })).toBeVisible()
     await expect(menu.getByTestId('user-menu-appearance')).toBeVisible()
     await expect(page.getByTestId('shell-tabbar')).toBeVisible()
   })

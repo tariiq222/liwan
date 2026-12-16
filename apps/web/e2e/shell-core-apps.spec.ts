@@ -70,14 +70,19 @@ test.describe('core apps icon row', () => {
     })
   }
 
-  test('documents: a click on its row in the base section opens its own full page, not the slide-over, and lights the row', async ({ page }) => {
+  test('documents opens its full page from the base section and is current in the app switcher', async ({ page }) => {
     await open(page, '/apps')
     const menu = page.getByTestId('application-navigation')
     await expect(menu.getByTestId('core-app-documents')).toHaveCount(0)
     await menu.locator('.liwan-side-body').getByTestId('navigation-app-documents').click()
     await expect(page).toHaveURL(/\/documents$/)
     await expect(page.getByTestId('global-search-trigger')).toBeEnabled()
-    await expect(menu.getByTestId('navigation-app-documents')).toHaveAttribute('data-active', 'true')
+    await expect(menu).toHaveAttribute('data-mode', 'app')
+    await expect(menu.getByTestId('context-link-documents')).toHaveAttribute('aria-current', 'page')
+    await menu.getByTestId('navigation-app-block').click()
+    const switcher = page.getByRole('menu')
+    await expect(switcher.getByTestId('navigation-app-documents')).toHaveAttribute('aria-current', 'page')
+    await expect(switcher.locator('[aria-current="page"]')).toHaveCount(1)
     await expect(menu.locator('[data-testid^="core-app-"][aria-current="page"]')).toHaveCount(0)
     await expect(page.locator('[data-testid^="slide-over-"]:visible')).toHaveCount(0)
   })
@@ -97,18 +102,21 @@ test.describe('core apps icon row', () => {
     await expect(caption).toHaveText('المحادثات')
     const iconBox = (await tile.locator('.iconify').boundingBox())!
     expect((await caption.boundingBox())!.y).toBeGreaterThanOrEqual(iconBox.y + iconBox.height)
-    expect((await tile.boundingBox())!.height).toBeGreaterThanOrEqual(44)
-    // The caption is at least 12px with 6px of padding on each side, and the badge stays inside the tile.
+    expect((await tile.boundingBox())!.height).toBeGreaterThanOrEqual(40)
+    // The caption is at least 12px with 6px of padding on each side.
     expect(await caption.evaluate(node => parseFloat(getComputedStyle(node).fontSize))).toBeGreaterThanOrEqual(12)
     expect(await tile.evaluate(node => parseFloat(getComputedStyle(node).paddingInlineStart))).toBeGreaterThanOrEqual(6)
-    const badge = page.getByTestId('application-navigation').locator('[data-testid^="core-app-"] [data-slot="badge"]').first()
-    if (await badge.count()) {
-      const around = (await badge.locator('xpath=ancestor::a').boundingBox())!
-      const dot = (await badge.boundingBox())!
-      expect(dot.x).toBeGreaterThanOrEqual(around.x)
-      expect(dot.x + dot.width).toBeLessThanOrEqual(around.x + around.width)
-      expect(dot.y).toBeGreaterThanOrEqual(around.y)
-    }
+    // Badges straddle the top inline-end corner without reaching the neighbouring tile.
+    const row = page.getByTestId('application-navigation').getByTestId('core-apps')
+    expect(await row.locator('[data-slot="badge"]').evaluateAll(badges => badges.every(badge => {
+      const dot = badge.getBoundingClientRect()
+      const link = badge.closest('a')!
+      const box = link.getBoundingClientRect()
+      const end = getComputedStyle(link).direction === 'rtl' ? box.left : box.right
+      const next = link.nextElementSibling?.getBoundingClientRect()
+      return dot.top < box.top && dot.bottom > box.top && dot.left < end && dot.right > end
+        && (!next || dot.left >= next.right || dot.right <= next.left)
+    }))).toBe(true)
     await tile.hover()
     await page.waitForTimeout(500)
     await expect(page.locator('[role="tooltip"]')).toHaveCount(0)
@@ -185,7 +193,28 @@ test.describe('core apps icon row', () => {
     await expect(drawer.getByTestId('mobile-application-navigation')).toBeVisible()
     await expect(drawer.getByTestId('mobile-core-apps')).toHaveCount(0)
     await expect(drawer.locator('.liwan-side-brand')).toHaveCount(0)
-    await expect(drawer.getByRole('heading', { name: 'التطبيقات' })).toBeVisible()
+    for (const name of ['القائمة', 'تطبيقات المنصة', 'تطبيقاتي']) {
+      await expect(drawer.getByRole('heading', { name, exact: true })).toBeVisible()
+    }
+  })
+})
+
+test.describe('touch sidebar', () => {
+  test.use({ viewport: { width: 1440, height: 900 }, hasTouch: true })
+
+  test('core tiles and footer buttons have 44px touch targets', async ({ page }) => {
+    await login(page)
+    await open(page, '/apps')
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true)
+    const menu = page.getByTestId('application-navigation')
+    for (const id of ['core-apps', 'footer-tools']) {
+      const targets = menu.getByTestId(id).locator('a, button')
+      await expect(targets).toHaveCount(3)
+      for (const target of await targets.all()) {
+        const box = (await target.boundingBox())!
+        expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44)
+      }
+    }
   })
 })
 
@@ -214,7 +243,7 @@ test.describe('sidebar footer', () => {
       const boxes = await footer.getByTestId('footer-tools').locator('a, button').evaluateAll(items => items.map(item => { const box = item.getBoundingClientRect(); return { top: Math.round(box.top), width: Math.round(box.width), height: box.height } }))
       expect(new Set(boxes.map(box => box.top)).size).toBe(1)
       expect(Math.max(...boxes.map(box => box.width)) - Math.min(...boxes.map(box => box.width))).toBeLessThanOrEqual(1)
-      for (const box of boxes) expect(box.height).toBeGreaterThanOrEqual(44)
+      for (const box of boxes) expect(box.height).toBeGreaterThanOrEqual(40)
     }
   })
 
