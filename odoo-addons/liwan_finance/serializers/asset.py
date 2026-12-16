@@ -11,7 +11,7 @@ from .parsing import (
 )
 from odoo.addons.liwan_api.controllers.common import ApiError
 
-CREATE_FIELDS = frozenset({'profile_id', 'name', 'code', 'purchase_value', 'salvage_value', 'date_start', 'partner_id', 'note'})
+CREATE_FIELDS = frozenset({'profile_id', 'name', 'code', 'purchase_value', 'salvage_value', 'date_start', 'opening_date', 'partner_id', 'note'})
 COMPUTE_FIELDS = frozenset({'date'})
 DISPOSE_FIELDS = frozenset({'date_remove', 'sale_value', 'sale_account_id', 'plus_account_id', 'min_account_id', 'note'})
 ASSET_CODE_SIZE = 32
@@ -81,6 +81,7 @@ def dump_asset_detail(asset):
         **dump_asset(asset),
         'note': asset.note or '',
         'date_remove': dump_day(asset.date_remove),
+        'opening_date': dump_day(asset.liwan_opening_date),
         'method': asset.method,
         'method_time': asset.method_time,
         'method_number': asset.method_number,
@@ -102,6 +103,8 @@ def _parse_asset_fields(payload):
         parsed['purchase_value'] = parse_number(payload['purchase_value'], 'purchase_value', minimum=0, exclusive_minimum=True)
     if 'date_start' in payload:
         parsed['date_start'] = parse_day(payload['date_start'], 'date_start')
+    if 'opening_date' in payload:
+        parsed['opening_date'] = None if payload['opening_date'] is None else parse_day(payload['opening_date'], 'opening_date')
     if 'code' in payload:
         parsed['code'] = parse_text(payload['code'], 'code')
         if len(parsed['code']) > ASSET_CODE_SIZE:

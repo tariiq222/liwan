@@ -39,7 +39,7 @@ describe('finance asset schemas', () => {
     expect(FinanceAssetListSchema.parse({ items: [ASSET], total: 1 })).toEqual({ items: [ASSET], total: 1 })
     expect(FinanceAssetProfileListSchema.parse({ items: [PROFILE], total: 1 })).toEqual({ items: [PROFILE], total: 1 })
     const detail = {
-      ...ASSET, note: '', date_remove: null, method: 'linear', method_time: 'year', method_number: 5, method_period: 'year', prorata: false,
+      ...ASSET, note: '', date_remove: null, opening_date: null, method: 'linear', method_time: 'year', method_number: 5, method_period: 'year', prorata: false,
       lines: [LINE, { ...LINE, id: 9, type: 'create', posted: false, entry: null }],
       allowed_actions: ['dispose'], blocked_actions: [],
     }
@@ -52,18 +52,24 @@ describe('finance asset schemas', () => {
 
   it('accept an edit body of any creation keys, a null partner, and reject an empty or unknown one', () => {
     expect(FinanceAssetUpdateSchema.parse({ name: 'Table' })).toEqual({ name: 'Table' })
-    expect(FinanceAssetUpdateSchema.parse({ partner_id: null, salvage_value: 0, date_start: '2026-02-01', profile_id: 4 }))
-      .toEqual({ partner_id: null, salvage_value: 0, date_start: '2026-02-01', profile_id: 4 })
+    expect(FinanceAssetUpdateSchema.parse({
+      partner_id: null, salvage_value: 0, date_start: '2026-02-01', opening_date: '2025-12-31', profile_id: 4,
+    })).toEqual({
+      partner_id: null, salvage_value: 0, date_start: '2026-02-01', opening_date: '2025-12-31', profile_id: 4,
+    })
+    expect(FinanceAssetUpdateSchema.parse({ opening_date: null })).toEqual({ opening_date: null })
     expect(() => FinanceAssetUpdateSchema.parse({})).toThrow()
     expect(() => FinanceAssetUpdateSchema.parse({ state: 'open' })).toThrow()
     expect(() => FinanceAssetUpdateSchema.parse({ purchase_value: 0 })).toThrow()
     expect(() => FinanceAssetUpdateSchema.parse({ date_start: '01/02/2026' })).toThrow()
+    expect(() => FinanceAssetUpdateSchema.parse({ opening_date: '31/12/2025' })).toThrow()
   })
 
   it('accept a create body and reject an unknown key, a zero value and a bad date', () => {
     const body = { profile_id: 4, name: 'Table', purchase_value: 12000, date_start: '2026-01-01' }
-    expect(FinanceAssetCreateSchema.parse({ ...body, code: 'T-1', salvage_value: 0, partner_id: null, note: 'x' }))
-      .toEqual({ ...body, code: 'T-1', salvage_value: 0, partner_id: null, note: 'x' })
+    expect(FinanceAssetCreateSchema.parse({ ...body, code: 'T-1', salvage_value: 0, opening_date: '2025-12-31', partner_id: null, note: 'x' }))
+      .toEqual({ ...body, code: 'T-1', salvage_value: 0, opening_date: '2025-12-31', partner_id: null, note: 'x' })
+    expect(FinanceAssetCreateSchema.parse({ ...body, opening_date: null })).toEqual({ ...body, opening_date: null })
     expect(() => FinanceAssetCreateSchema.parse({ ...body, state: 'open' })).toThrow()
     expect(() => FinanceAssetCreateSchema.parse({ ...body, purchase_value: 0 })).toThrow()
     expect(() => FinanceAssetCreateSchema.parse({ ...body, purchase_value: '12000' })).toThrow()

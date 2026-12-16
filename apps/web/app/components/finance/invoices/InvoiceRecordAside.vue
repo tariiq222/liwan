@@ -5,8 +5,9 @@ import Money from './Money.vue'
 import type { InvoiceRecordState } from './useInvoiceRecord'
 
 // The aside of a document's record page: its properties, and the ZATCA standing of a Saudi sale document.
-defineProps<{ record: InvoiceRecordState; moveType: FinanceMoveType }>()
+const props = defineProps<{ record: InvoiceRecordState; moveType: FinanceMoveType }>()
 const { t } = useI18n()
+const purchase = computed(() => props.record.invoice?.move_type.startsWith('in_'))
 </script>
 
 <template>
@@ -15,7 +16,8 @@ const { t } = useI18n()
       <SharedPropertyRow :label="t(`financeDocuments.kinds.${moveType}.partner`)" :value="record.invoice.partner?.name ?? null" />
       <SharedPropertyRow :label="t('financeDocuments.columns.number')"><bdi>{{ record.invoice.name ?? t('financeDocuments.draftNumber') }}</bdi></SharedPropertyRow>
       <SharedPropertyRow :label="t('financeDocuments.record.journal')" :value="record.invoice.journal.name" />
-      <SharedPropertyRow :label="t('financeDocuments.columns.date')"><bdi class="tabular-nums">{{ record.invoice.invoice_date ?? t('app.notAvailable') }}</bdi></SharedPropertyRow>
+      <SharedPropertyRow :label="t(purchase ? 'financeDocuments.record.documentDate' : 'financeDocuments.columns.date')"><bdi class="tabular-nums">{{ record.invoice.invoice_date ?? t('app.notAvailable') }}</bdi></SharedPropertyRow>
+      <SharedPropertyRow v-if="purchase" :label="t('financeDocuments.record.accountingDate')" data-testid="finance-invoice-accounting-date"><bdi dir="ltr" class="tabular-nums">{{ record.invoice.date }}</bdi></SharedPropertyRow>
       <SharedPropertyRow :label="t('financeDocuments.columns.dueDate')"><bdi class="tabular-nums">{{ record.invoice.invoice_date_due ?? t('app.notAvailable') }}</bdi></SharedPropertyRow>
       <SharedPropertyRow :label="t('financeDocuments.form.ref')" :value="record.invoice.ref || null" />
       <SharedPropertyRow :label="t('financeDocuments.record.currency')" :value="record.invoice.currency" />

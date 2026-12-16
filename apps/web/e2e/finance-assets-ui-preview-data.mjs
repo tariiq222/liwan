@@ -109,7 +109,7 @@ function buildAsset([id, code, name, profileId, purchase_value, salvage_value, d
   summary.value_depreciated = depreciated
   summary.value_residual = state === 'removed' ? 0 : cents(summary.depreciation_base - depreciated)
   const { method, method_time, method_number, method_period, prorata } = profileRow
-  return { ...summary, note, date_remove: state === 'removed' ? TODAY : null, method, method_time, method_number, method_period, prorata, lines }
+  return { ...summary, note, opening_date: null, date_remove: state === 'removed' ? TODAY : null, method, method_time, method_number, method_period, prorata, lines }
 }
 
 export const financeAssets = SOURCES.map(buildAsset)
@@ -138,7 +138,7 @@ const withActions = asset => ({
   blocked_actions: [],
 })
 
-const summary = ({ lines: _lines, note: _note, date_remove: _removed, method: _method, method_time: _time, method_number: _number, method_period: _period, prorata: _prorata, ...rest }) => rest
+const summary = ({ lines: _lines, note: _note, opening_date: _opening, date_remove: _removed, method: _method, method_time: _time, method_number: _number, method_period: _period, prorata: _prorata, ...rest }) => rest
 
 export function financeAssetsPreviewData(path, url) {
   const route = String(path || '/').replace(/\/+$/, '') || '/'

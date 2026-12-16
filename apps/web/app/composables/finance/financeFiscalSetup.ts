@@ -45,6 +45,7 @@ const FISCAL_ERROR_KEYS: Record<string, string> = {
   draft_entries_in_period: 'finance.setup.fiscal.errors.draft_entries_in_period',
   unreconciled_bank_lines: 'finance.setup.fiscal.errors.unreconciled_bank_lines',
   unposted_depreciation: 'finance.setup.fiscal.errors.unposted_depreciation',
+  draft_assets_in_period: 'finance.setup.fiscal.errors.draft_assets_in_period',
   invalid_request_context: 'finance.setup.fiscal.errors.invalid_request_context',
   request_context_changed: 'finance.setup.fiscal.errors.request_context_changed',
 }

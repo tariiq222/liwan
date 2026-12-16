@@ -72,7 +72,17 @@ def _asset_values(parsed, company=None):
         values['partner_id'] = parsed['partner_id'] and company_records(
             'res.partner', [parsed['partner_id']], 'partner_id', company_partners_domain(company),
         ).id
+    if 'opening_date' in parsed:
+        values['liwan_opening_date'] = parsed['opening_date'] or False
     return values
+
+
+def _require_opening_date_manage(company):
+    """Setting or changing an asset's opening date creates unposted opening entries and needs ``finance.setup.manage``."""
+    if not request.env['liwan.access.service']._liwan_has_capability(
+        request.env.user, 'finance.setup.manage', company=company,
+    ):
+        raise ApiError(403, 'forbidden', 'finance.setup.manage is required to set an asset opening date')
 
 
 def _sync_acquisition_line(asset):
@@ -139,7 +149,10 @@ class FinanceAssetController(http.Controller):
 
     @idempotent(guard=_guard_asset_delivery)
     def _create_asset(self, **payload):
-        values = _asset_values(parse_asset_create(payload))
+        parsed = parse_asset_create(payload)
+        if parsed.get('opening_date') is not None:
+            _require_opening_date_manage(request.env.company)
+        values = _asset_values(parsed)
         asset = attempt(lambda: request.env['account.asset'].create(values))
         request.env['liwan.finance.audit.event']._liwan_log('asset_created', asset, fields_written=tuple(values), outcome=asset.state)
         return request.make_json_response(dump_asset_detail(asset), status=201)
@@ -150,29 +163,28 @@ class FinanceAssetController(http.Controller):
     def patch_asset(self, asset_id, **payload):
         """Corrects a draft asset: the keys of a creation body, any of them. The profile (so the method) can change too.
 
-        The acquisition line of the board follows the new value, salvage and start date. A start date in a locked period
-        is 422 ``period_locked``.
+        The acquisition line of the board follows the new value, salvage and start date. Setting or changing
+        ``opening_date`` needs ``finance.setup.manage``. In ``refuse`` mode, a start date in a locked period on an
+        ordinary asset is 422 ``period_locked``.
         """
         require_capability('finance.assets.manage')
         asset = _find_asset(asset_id)
         require_state(asset, 'draft', 'not_draft')
         parsed = parse_asset_update(payload)
+        if 'opening_date' in parsed and (parsed['opening_date'] or False) != asset.liwan_opening_date:
+            _require_opening_date_manage(asset.company_id)
         if 'purchase_value' in parsed or 'salvage_value' in parsed:
             require_salvage_within_purchase(
                 parsed.get('purchase_value', asset.purchase_value), parsed.get('salvage_value', asset.salvage_value),
             )
         values = _asset_values(parsed, asset.company_id)
-        if 'date_start' in values:
-            journal = request.env['account.asset.profile'].browse(values.get('profile_id', asset.profile_id.id)).journal_id
-            if is_period_locked(values['date_start'], journal, company=asset.company_id):
-                raise period_locked(field='date_start')
         written = tuple(values)
 
         def change():
             asset.write(values)
             _sync_acquisition_line(asset)
 
-        attempt(change, day=values.get('date_start'), company=asset.company_id)
+        attempt(change)
         request.env['liwan.finance.audit.event']._liwan_log('asset_changed', asset, fields_written=written, outcome=asset.state)
         return dump_asset_detail(asset)
 

@@ -1,14 +1,16 @@
 {
   "can_manage": true,
+  "locked_bill_date": "first_open_period",
+  "locked_depreciation": "carry_forward",
   "modules": {
-    "analytic": false,
+    "analytic": true,
     "approvals": false,
     "assets": true,
-    "budgets": false,
+    "budgets": true,
     "cheques": false,
     "multi_currency": true,
     "recurring": false
   },
   "revision": 2,
-  "statement_locked_lines": "refuse_file"
+  "statement_locked_lines": "import_open_lines"
 }

@@ -39,6 +39,13 @@ class LiwanFinanceCase(LiwanApiCase):
     a finance manager and an outsider in the first one, and a posted sale invoice
     of 1000 SAR with 15% VAT in each company."""
 
+    def force_lock(self, day, field='fiscalyear_lock_date', company=None):
+        """Set a lock date directly without the checks that refuse a lock over existing drafts or unreconciled lines."""
+        target = company or self.company
+        self.env.flush_all()
+        self.env.cr.execute(f'UPDATE res_company SET {field} = %s WHERE id = %s', (day, target.id))
+        self.env['res.company'].invalidate_model()
+
     @contextmanager
     def kinds_seen(self):
         """The posting kinds the gate resolves while the block runs."""

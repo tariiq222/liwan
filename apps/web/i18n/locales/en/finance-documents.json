@@ -131,6 +131,8 @@
       "total": "Total",
       "residual": "Balance due",
       "journal": "Journal",
+      "documentDate": "Document date",
+      "accountingDate": "Accounting date",
       "currency": "Currency",
       "debitOrigin": "Debit note of",
       "creditOrigin": "Credit note of",

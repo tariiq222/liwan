@@ -29,11 +29,6 @@ class TestPostingGate(LiwanFinanceOcaCase):
     def lock(self):
         self.company.fiscalyear_lock_date = LOCK
 
-    def force_lock(self, day, field='fiscalyear_lock_date'):
-        """Lock ``day`` without the check that refuses a lock above unreconciled statement lines."""
-        self.env.cr.execute(f'UPDATE res_company SET {field} = %s WHERE id = %s', (day, self.company.id))
-        self.env['res.company'].invalidate_model()
-
     def draft_entry(self, day=LOCKED_DAY, **values):
         return self.env['account.move'].with_company(self.company).create({
             'move_type': 'entry', 'date': day, 'journal_id': self._journal(self.company, 'general').id,
@@ -181,18 +176,26 @@ class TestPostingGate(LiwanFinanceOcaCase):
         self.assertEqual([(line['asset_id'], line['date']) for line in lines], [(locked.id, '2024-12-31')])
         self.assertFalse(self.env['account.asset.line'].search([('asset_id', 'in', (locked | open_asset).ids), ('move_check', '=', True)]))
 
-    def test_a_board_made_under_a_hard_lock_opens_with_the_locked_lines_as_opening_entries(self):
+    def test_a_board_made_under_a_hard_lock_carries_locked_depreciation_to_the_first_open_line(self):
         asset = self.asset('2022-01-01')
         self.force_lock('2024-12-31', 'hard_lock_date')
         asset.validate()
-        dated = {line.line_date.isoformat(): line.init_entry for line in asset.depreciation_line_ids if line.type == 'depreciate'}
+        dated = {
+            line.line_date.isoformat(): (line.amount, line.init_entry)
+            for line in asset.depreciation_line_ids if line.type == 'depreciate'
+        }
         self.assertEqual(
-            dated, {'2022-12-31': True, '2023-12-31': True, '2024-12-31': True, '2025-12-31': False, '2026-12-31': False},
+            dated,
+            {
+                '2022-12-31': (0.0, True), '2023-12-31': (0.0, True), '2024-12-31': (0.0, True),
+                '2025-12-31': (9600.0, False), '2026-12-31': (2400.0, False),
+            },
         )
         result = self.api('POST', f'{ASSETS}/compute-depreciation', json={'date': '2026-01-01'})
         self.assertEqual(result.status_code, 200, result.text)
         self.assertEqual(len(result.json()['entries']), 1)
-        self.assertEqual(asset.depreciation_line_ids.filtered('move_check').line_date.isoformat(), '2025-12-31')
+        posted = asset.depreciation_line_ids.filtered('move_check')
+        self.assertEqual((posted.line_date.isoformat(), posted.amount), ('2025-12-31', 9600.0))
 
     def test_the_disposal_of_an_asset_is_refused_in_a_locked_period(self):
         profile = self.asset_profile(self.company)
@@ -444,16 +447,23 @@ class TestPostingGate(LiwanFinanceOcaCase):
         self.assertRefused(result, 422, 'period_locked', 'date_remove')
         self.assertEqual([line['date'] for line in result.json()['details']['lines']], ['2024-12-31'])
 
-    def test_an_asset_may_start_in_a_locked_period_and_its_locked_lines_are_opening_entries(self):
+    def test_an_asset_starting_in_a_locked_period_carries_forward_under_default_setting(self):
         body = {'profile_id': self.asset_profile(self.company).id, 'name': 'Table', 'purchase_value': 12000, 'date_start': '2024-01-01'}
         self.lock()
         result = self.api('POST', ASSETS, json=body)
         self.assertEqual(result.status_code, 201, result.text)
         asset = self.env['account.asset'].browse(result.json()['id'])
         asset.validate()
-        dated = {line.line_date.isoformat(): line.init_entry for line in asset.depreciation_line_ids if line.type == 'depreciate'}
+        dated = {
+            line.line_date.isoformat(): (line.amount, line.init_entry)
+            for line in asset.depreciation_line_ids if line.type == 'depreciate'
+        }
         self.assertEqual(
-            dated, {'2024-12-31': True, '2025-12-31': True, '2026-12-31': False, '2027-12-31': False, '2028-12-31': False},
+            dated,
+            {
+                '2024-12-31': (0.0, True), '2025-12-31': (0.0, True),
+                '2026-12-31': (7200.0, False), '2027-12-31': (2400.0, False), '2028-12-31': (2400.0, False),
+            },
         )
 
     def test_a_branch_asset_with_unposted_depreciation_blocks_a_hard_lock_set_from_the_parent(self):

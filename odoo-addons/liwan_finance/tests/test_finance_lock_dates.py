@@ -49,6 +49,7 @@ class TestFinanceLockDates(LiwanFinanceOcaCase):
         self.assertEqual(self.api('POST', INVOICES, json=self.bill_body(invoice_date=LOCKED_DAY)).status_code, 201)
         self.company.sale_lock_date = False
         self.lock('purchase_lock_date')
+        self.env['liwan.finance.settings']._liwan_ensure(self.company).write({'locked_bill_date': 'refuse'})
         self.assertLocked(self.api('POST', INVOICES, json=self.bill_body(invoice_date=LOCKED_DAY)), 'invoice_date')
         self.assertEqual(self.api('POST', INVOICES, json=self.invoice_body(invoice_date=LOCKED_DAY)).status_code, 201)
 
@@ -68,6 +69,7 @@ class TestFinanceLockDates(LiwanFinanceOcaCase):
         draft = self.create_invoice(self.invoice_body(invoice_date=LOCKED_DAY))
         bill = self.create_invoice(self.bill_body(invoice_date=LOCKED_DAY))
         self.lock()
+        self.env['liwan.finance.settings']._liwan_ensure(self.company).write({'locked_bill_date': 'refuse'})
         for document in (draft, bill):
             with self.subTest(move_type=document['move_type']):
                 self.assertLocked(self.api('POST', f'{INVOICES}/{document["id"]}/post', json={}), 'invoice_date')

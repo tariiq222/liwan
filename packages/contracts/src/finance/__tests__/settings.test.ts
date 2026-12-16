@@ -10,15 +10,24 @@ import {
 const MODULES = {
   assets: true, budgets: true, analytic: true, multi_currency: true, recurring: false, cheques: false, approvals: false,
 }
-const SETTINGS = { modules: MODULES, statement_locked_lines: 'refuse_file', can_manage: true, revision: 1 }
+const SETTINGS = {
+  modules: MODULES,
+  statement_locked_lines: 'refuse_file',
+  locked_depreciation: 'carry_forward',
+  locked_bill_date: 'first_open_period',
+  can_manage: true,
+  revision: 1,
+}
 
 describe('finance settings contract', () => {
-  it('carries the seven module switches, the locked-lines choice and nothing else', () => {
+  it('carries the seven module switches, the policy choices and nothing else', () => {
     expect(FINANCE_MODULE_KEYS).toEqual(Object.keys(MODULES))
     expect(FinanceSettingsSchema.parse(SETTINGS)).toEqual(SETTINGS)
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, modules: { ...MODULES, zatca: true } })).toThrow()
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, modules: { ...MODULES, assets: 'yes' } })).toThrow()
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, statement_locked_lines: 'import_all' })).toThrow()
+    expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, locked_depreciation: 'skip' })).toThrow()
+    expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, locked_bill_date: 'allow' })).toThrow()
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, revision: 0 })).toThrow()
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, secret: 1 })).toThrow()
   })
@@ -40,13 +49,21 @@ describe('finance settings contract', () => {
     expect(() => FinanceSettingsPatchSchema.parse({ modules: { cheques: 1 }, revision: 3 })).toThrow()
   })
 
-  it('accepts a patch of the locked-lines choice alone, the switches alone or both, never neither', () => {
+  it('accepts a patch of any policy choice alone, the switches alone or a combination, never none', () => {
     const choice = { statement_locked_lines: 'import_open_lines', revision: 2 }
     expect(FinanceSettingsPatchSchema.parse(choice)).toEqual(choice)
-    const both = { modules: { cheques: true }, statement_locked_lines: 'refuse_file', revision: 2 }
+    const depr = { locked_depreciation: 'refuse', revision: 2 }
+    expect(FinanceSettingsPatchSchema.parse(depr)).toEqual(depr)
+    const bill = { locked_bill_date: 'refuse', revision: 2 }
+    expect(FinanceSettingsPatchSchema.parse(bill)).toEqual(bill)
+    const both = {
+      modules: { cheques: true }, statement_locked_lines: 'refuse_file', locked_depreciation: 'carry_forward', locked_bill_date: 'first_open_period', revision: 2,
+    }
     expect(FinanceSettingsPatchSchema.parse(both)).toEqual(both)
     expect(() => FinanceSettingsPatchSchema.parse({ revision: 2 })).toThrow()
     expect(() => FinanceSettingsPatchSchema.parse({ statement_locked_lines: 'skip', revision: 2 })).toThrow()
+    expect(() => FinanceSettingsPatchSchema.parse({ locked_depreciation: 'skip', revision: 2 })).toThrow()
+    expect(() => FinanceSettingsPatchSchema.parse({ locked_bill_date: 'skip', revision: 2 })).toThrow()
   })
 
   it('lists the sector presets', () => {

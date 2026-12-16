@@ -39,6 +39,7 @@
         "year_not_ended": "The fiscal year has not ended yet.",
         "has_drafts": "There are draft entries in the year (count: {drafts}). Post or delete them first.",
         "unposted_depreciation": "Depreciation due in the year has not been posted (lines: {count}). Post it first.",
+        "draft_assets_in_period": "Some draft assets start depreciating by the end of this fiscal year (count: {count}). Review them before closing.",
         "previous_year_open": "Earlier fiscal years are still open. Close them first.",
         "account_not_closable": "Some accounts are archived or in a foreign currency and hold a balance.",
         "no_retained_earnings_account": "The company has no retained earnings account.",

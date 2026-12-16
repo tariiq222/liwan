@@ -32,6 +32,7 @@ def dump_invoice(move):
         'payment_state': move.payment_state,
         'partner': dump_ref(move.partner_id),
         'journal': dump_ref(move.journal_id),
+        'date': dump_day(move.date),
         'invoice_date': dump_day(move.invoice_date),
         'invoice_date_due': dump_day(move.invoice_date_due),
         'payment_term': dump_ref(move.invoice_payment_term_id),

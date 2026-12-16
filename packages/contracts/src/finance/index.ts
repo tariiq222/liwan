@@ -28,6 +28,8 @@ export const FinanceInvoiceSchema = z.object({
   payment_state: FinancePaymentStateSchema,
   partner: FinanceRefSchema.nullable(),
   journal: FinanceRefSchema,
+  /** Accounting posting date; may differ from `invoice_date` on a late purchase bill in `first_open_period` mode. */
+  date: day,
   invoice_date: day.nullable(),
   invoice_date_due: day.nullable(),
   /** The term that derives the due date; null when the due date was typed. */

@@ -38,7 +38,7 @@ class TestFinanceStatementLockedLines(LiwanFinanceOcaCase):
     # --- refuse_file (the default) ----------------------------------------------------------------------
 
     def test_the_default_is_to_refuse_the_file(self):
-        self.assertEqual(self.env['liwan.finance.settings']._liwan_statement_locked_lines(), 'refuse_file')
+        self.assertEqual(self.env['liwan.finance.settings']._liwan_choice('statement_locked_lines'), 'refuse_file')
 
     def test_refuse_with_every_line_open_imports_and_skips_nothing(self):
         result = self.importing([(OPEN_DAY, 10), ('2026-11-03', 5)], end=15)
@@ -113,10 +113,10 @@ class TestFinanceStatementLockedLines(LiwanFinanceOcaCase):
         settings = self.env['liwan.finance.settings']
         settings._liwan_ensure(self.company).write({'statement_locked_lines': 'import_open_lines'})
         branch = self.env['res.company'].create({'name': 'Locked lines branch', 'parent_id': self.company.id})
-        self.assertEqual(settings._liwan_statement_locked_lines(branch), 'import_open_lines')
+        self.assertEqual(settings._liwan_choice('statement_locked_lines', branch), 'import_open_lines')
         settings._liwan_ensure(branch).write({'statement_locked_lines': 'refuse_file'})
-        self.assertEqual(settings._liwan_statement_locked_lines(self.company), 'import_open_lines')
-        self.assertEqual(settings._liwan_statement_locked_lines(branch), 'refuse_file')
+        self.assertEqual(settings._liwan_choice('statement_locked_lines', self.company), 'import_open_lines')
+        self.assertEqual(settings._liwan_choice('statement_locked_lines', branch), 'refuse_file')
         # The branch inherits its parent's lock and may lock further on its own: a day open for the parent is locked for it.
         branch.fiscalyear_lock_date = '2026-11-15'
         for day, parent_locked, branch_locked in ((LOCKED_DAY, True, True), (OPEN_DAY, False, True), ('2026-11-20', False, False)):
