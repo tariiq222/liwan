@@ -19,4 +19,4 @@ const render = (surface: 'sidebar' | 'drawer' = 'sidebar') => () => ({ component
 export const Global: Story = { name: 'عام: المنظمة ويومي وتطبيقاتي', parameters: storyContext('apps/web/app/layouts/default.vue:90'), loaders: [at('/')], render: render() }
 export const Application: Story = { name: 'تطبيق مفتوح: رجوع وكتلة التطبيق وروابطه', parameters: storyContext('apps/web/app/layouts/default.vue:90'), loaders: [at('/projects')], render: render() }
 export const Settings: Story = { name: 'الإعدادات بالنمط نفسه', parameters: storyContext('apps/web/app/layouts/default.vue:90'), loaders: [at('/settings/team/users')], render: render() }
-export const Drawer: Story = { name: 'داخل درج الجوال', parameters: storyContext('apps/web/app/components/shell/AppDrawer.vue:25'), loaders: [at('/projects')], render: render('drawer') }
+export const Drawer: Story = { name: 'داخل درج الجوال', parameters: storyContext('apps/web/app/components/shell/AppDrawer.vue:21'), loaders: [at('/projects')], render: render('drawer') }

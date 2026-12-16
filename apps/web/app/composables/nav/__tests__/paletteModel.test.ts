@@ -163,6 +163,24 @@ const base = {
 }
 
 describe('paletteGroups', () => {
+  it('prepends only the open app’s navigable leaves, with branch names and exact filter targets, before typing', () => {
+    const target = { path: '/people', query: { status: 'active' } }
+    const page = { id: 'people', testId: 'context-people', icon: 'i-lucide-users', label: 'People', to: '/people', active: true }
+    const branch = { ...page, children: [
+      { ...page, label: 'All', active: false, testId: 'context-all' },
+      { ...page, label: 'Active', to: target, testId: 'context-active' },
+    ] }
+    const application = { ...page, label: 'HR', sections: [{ id: 'team', title: '', items: [branch] }] }
+    const groups = paletteGroups({ ...base, application })
+    expect(groups.map(group => group.id)).toEqual(['sections', 'goto', 'actions'])
+    expect(groups[0]).toMatchObject({ label: 'HR', items: [
+      { label: 'People · All', to: '/people', current: false },
+      { label: 'People · Active', to: target, current: true },
+    ] })
+    expect(paletteGroups({ ...base, application, term: 'people' })[0]?.id).toBe('goto')
+    expect(paletteGroups({ ...base, application: { ...application, sections: [] } })[0]?.id).toBe('goto')
+  })
+
   it('shows Go to then Actions before a term is typed', () => {
     expect(paletteGroups(base).map(group => group.id)).toEqual(['goto', 'actions'])
   })

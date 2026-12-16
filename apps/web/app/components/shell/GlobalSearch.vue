@@ -3,6 +3,7 @@ import { refDebounced, useMediaQuery } from '@vueuse/core'
 import type { CommandPaletteGroup, CommandPaletteItem, CommandPaletteProps } from '@nuxt/ui'
 import { useNav } from '@/composables/nav/shellModules'
 import { useShellModel } from '@/composables/useShellModel'
+import { useApplicationNavigation } from '@/composables/useApplicationNavigation'
 import {
   commandItems, paletteNavigation, helpItems, paletteGroups, PALETTE_RESULT_LIMIT, visibleCommands, type PaletteItem,
 } from '@/composables/nav/paletteModel'
@@ -19,6 +20,7 @@ import { clearNavigationFocus, offerNavigationFocus } from '@liwan/ui/app/compos
 const { t, localeProperties } = useI18n()
 const appConfig = useAppConfig()
 const { identity: me, rail, pinned } = useShellModel()
+const { item: application } = useApplicationNavigation()
 const { can } = useAccess()
 const { $api } = useApi()
 const route = useRoute()
@@ -82,7 +84,7 @@ function toItem(item: PaletteItem): CommandPaletteItem {
     // The only filled row is the keyboard-selected one: a link to the page the person is on must not read as selected
     // (UCommandPalette fills the router's active link), so it is flagged `current` and shown with a trailing marker.
     active: false,
-    current: !action && pathOf(item.to) === route.path,
+    current: item.current ?? (!action && pathOf(item.to) === route.path),
     onSelect(event: Event) {
       if (!action) {
         leavingFor = pathOf(item.to)
@@ -172,6 +174,7 @@ const liveGroups = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() => {
     view: view.value,
     term: trimmed.value,
     navigation: paletteNavigation(rail.value, pinned.value, visible, key => t(key), !!trimmed.value),
+    application: application.value,
     search: sections.filter(section => section.visible.value).map(section => ({
       id: section.provider.id,
       label: t(section.provider.labelKey),

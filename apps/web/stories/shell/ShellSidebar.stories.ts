@@ -30,7 +30,7 @@ export const Global: Story = {
       <template #org><ShellOrgCard name="شركة الندى للتجارة" initial="ن" /></template>
       <template #core><ShellCoreApps label="التطبيقات الأساسية" :items="coreAppRows" /></template>
       <ShellNavSection label="تطبيقات المنصة" title="تطبيقات المنصة" :items="baseRows" />
-      <ShellNavSection label="تطبيقاتي" title="تطبيقاتي" :action="{ label: 'تعديل', to: '/apps', icon: 'i-lucide-pencil' }" :items="pinnedRows" />
+      <ShellNavSection label="تطبيقاتي" title="تطبيقاتي" :action="{ label: 'تعديل', to: '/apps' }" :items="pinnedRows" />
       ${footer}
     </ShellSidebar></div>`,
   }),

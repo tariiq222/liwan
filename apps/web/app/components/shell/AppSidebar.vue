@@ -96,10 +96,12 @@ const switchItems = computed(() => {
 
     <template v-if="navigation.mode.value === 'global'">
       <ShellNavSection v-if="baseRows.length" :label="t('nav.baseApps')" :title="t('nav.baseApps')" :items="baseRows" :test-id-prefix="prefix" :hydrated="hydrated" @navigate="emit('navigate')" />
-      <ShellNavSection :label="t('nav.myApps')" :title="t('nav.myApps')" :action="{ label: t('nav.editApps'), to: '/apps', icon: 'i-lucide-pencil' }" :items="pinnedRows" :test-id-prefix="prefix" :hydrated="hydrated" @navigate="emit('navigate')" />
+      <ShellNavSection :label="t('nav.myApps')" :title="t('nav.myApps')" :action="{ label: t('app.edit'), to: '/apps' }" :items="pinnedRows" :test-id-prefix="prefix" :hydrated="hydrated" @navigate="emit('navigate')" />
     </template>
     <template v-else-if="app">
-      <ShellAppSwitcher :app="app" :groups="switchItems" :strip="props.surface === 'drawer'" :menu-label="t('nav.switchApp')" :disabled="!hydrated" :test-id-prefix="prefix" @navigate="emit('navigate')" />
+      <ShellAppSwitcher :app="app" :groups="switchItems" :menu-label="t('nav.switchApp')" :disabled="!hydrated" :test-id-prefix="prefix"
+        :drawer="props.surface === 'drawer' ? { all: t('nav.allAppsCount', { count: switchItems.reduce((sum, group) => sum + group.items.length, 0) }), collapse: t('nav.collapseApps') } : undefined"
+        @navigate="emit('navigate')" />
       <ShellNavSection v-for="section in app.sections" :key="section.id" :label="app.label" :title="section.title || undefined" :items="section.items" :test-id-prefix="prefix" :hydrated="hydrated" @navigate="emit('navigate')" />
     </template>
 

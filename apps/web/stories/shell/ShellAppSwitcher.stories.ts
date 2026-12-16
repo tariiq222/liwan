@@ -15,5 +15,5 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const Switcher: Story = { name: 'كتلة التطبيق مع قائمة التبديل' }
-export const Drawer: Story = { name: 'شريط التطبيقات في الدرج', args: { strip: true } }
+export const Drawer: Story = { name: 'شبكة التطبيقات في الدرج', args: { drawer: { all: `الكل (${switchGroups.flatMap(group => group.items).length})`, collapse: 'طيّ القائمة' } } }
 export const NoApplications: Story = { name: 'بلا تطبيقات مثبّتة', args: { groups: [] } }

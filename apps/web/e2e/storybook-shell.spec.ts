@@ -142,7 +142,7 @@ test.describe('Tasmim shell (desktop)', () => {
     await expect(page.getByTestId('slide-over-tasks-all')).toHaveCount(0)
   })
 
-  test('the grouped app switcher lists base and pinned groups with aria-current and a check, and the drawer variant draws the strip', async ({ page }) => {
+  test('the grouped app switcher lists base and pinned groups with aria-current and a check, and the drawer variant draws a grid', async ({ page }) => {
     await open(page, 'shell-shellappswitcher--switcher', 'locale:ar;appearance:light')
     await page.getByTestId('navigation-app-block').click()
     const menu = page.getByRole('menu')
@@ -157,8 +157,8 @@ test.describe('Tasmim shell (desktop)', () => {
     await expect(current.locator('[data-slot="itemTrailing"] .iconify')).toBeVisible()
     await open(page, 'shell-shellappswitcher--drawer', 'locale:ar;appearance:light')
     await expect(page.getByTestId('navigation-app-block')).toHaveCount(0)
-    await expect(page.locator('.liwan-app-strip [aria-current]')).toHaveText('إدارة العملاء')
-    expect(await page.locator('.liwan-app-strip a').count()).toBeGreaterThan(1)
+    await expect(page.locator('.liwan-drawer-app-grid [aria-current]')).toHaveText('إدارة العملاء')
+    expect(await page.locator('.liwan-drawer-app-grid a').count()).toBeGreaterThan(1)
   })
 
   test('ShellOrgCard Companies opens the company switcher from shell-org', async ({ page }) => {
@@ -246,8 +246,8 @@ test.describe('Tasmim shell (390px)', () => {
     await expect(menu).toBeVisible()
     await expect(menu).toHaveAttribute('data-surface', 'drawer')
     await expect(menu.getByTestId('mobile-navigation-app-block')).toHaveCount(0)
-    await expect(menu.locator('.liwan-app-strip [aria-current]')).toHaveText('المشاريع')
-    expect(await menu.locator('.liwan-app-strip a').count()).toBeGreaterThan(1)
+    await expect(menu.locator('.liwan-drawer-app-grid [aria-current]')).toHaveText('المشاريع')
+    expect(await menu.locator('.liwan-drawer-app-grid a').count()).toBeGreaterThan(1)
     expect((await menu.boundingBox())!.width).toBeLessThanOrEqual(390)
   })
 

@@ -132,11 +132,14 @@ describe('command palette list', () => {
   })
 })
 
-describe('slide-over «open all» link', () => {
-  it('is a link-styled text button with at least a 28px hit area', () => {
+describe('slide-over header controls', () => {
+  it('pairs the secondary text button with a visible control-sized close target', () => {
     const all = rule('.liwan-slideover-all')
-    expect(all).toMatch(/min-height: 28px;/)
-    expect(all).toMatch(/text-decoration: underline;/)
-    expect(all).toMatch(/padding-inline: 8px;/)
+    expect(all).toContain('margin-inline-start: auto;')
+    expect(all).toContain('min-block-size: var(--liwan-control-h);')
+    const close = rule('.liwan-slideover-close')
+    expect(close).toContain('inline-size: var(--liwan-control-h);')
+    expect(close).toContain('block-size: var(--liwan-control-h);')
+    expect(close).toContain('background: var(--ui-bg-muted);')
   })
 })

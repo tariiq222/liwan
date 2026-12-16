@@ -10,7 +10,7 @@ import { personalAction, personalEntries } from '@/composables/nav/personalModel
 // The user at the far end of the top bar: avatar (with the live-connection dot), name, the same caption the menu's card
 // shows (the job title once it has loaded, else the first role) and a chevron. The menu is short on purpose: the employee
 // card, one row to the /account hub that lists the person's services («حسابي وخدماتي»), a quick leave request (only when
-// the account is linked to an employee record and its application offers one), the account settings and password page,
+// the account is linked to an employee record and its application offers one),
 // the appearance, font size and language switches and sign out. Not offered because the product has no support for them:
 // a presence status, per-user notification preferences and an automatic (follow the system) appearance.
 const { t, locale } = useI18n()
@@ -73,7 +73,6 @@ const items = computed<DropdownMenuItem[][]>(() => [
   [
     { label: t('nav.userMenu.accountServices'), icon: 'i-lucide-id-card', to: '/account' },
     ...(linked.value && leaveAction.value ? [{ label: t(leaveAction.value.labelKey), icon: leaveAction.value.icon, to: leaveAction.value.to }] : []),
-    { label: t('nav.userMenu.accountPassword'), icon: 'i-lucide-user-round', to: '/account/settings' },
   ],
   [{ slot: 'appearance', onSelect: keepOpen }, { slot: 'fontSize', onSelect: keepOpen }, { slot: 'language', onSelect: keepOpen }],
   // The exit arrow points toward the end side in LTR; the glyph is vertically symmetric, so a half turn mirrors it for RTL.

@@ -9,8 +9,8 @@ const props = withDefaults(defineProps<{
   /** Accessible name of the group (the heading when there is one). */
   label: string
   title?: string
-  /** An icon-only link at the end of the heading (the pinned list's edit link); `label` is its accessible name and tooltip. */
-  action?: { label: string; to: string; icon: string }
+  /** Text action beside the heading, used for editing pinned applications. */
+  action?: { label: string; to: string }
   items: ShellNavigationLink[]
   /** Prefix of every row's test id, so the drawer copy and the column never share one. */
   testIdPrefix?: string
@@ -109,8 +109,8 @@ const testId = (row: ShellNavigationLink) => `${props.testIdPrefix ?? ''}${row.t
   <div class="liwan-side-group" role="group" :aria-label="props.title || props.label">
     <div v-if="props.title" class="liwan-side-heading">
       <h3>{{ props.title }}</h3>
-      <NuxtLink v-if="props.action" :to="props.action.to" class="liwan-side-action" :aria-label="props.action.label" :title="props.action.label" data-testid="side-section-action">
-        <UIcon :name="props.action.icon" class="size-4" aria-hidden="true" />
+      <NuxtLink v-if="props.action" :to="props.action.to" class="liwan-side-action" data-testid="side-section-action">
+        {{ props.action.label }}
       </NuxtLink>
     </div>
     <ReuseRows :rows="props.items" :path="[]" />

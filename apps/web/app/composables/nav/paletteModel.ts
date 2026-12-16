@@ -6,7 +6,7 @@ import type { AppCommand, AppSearchRow } from '../../modules/types'
 import { CHORD_START_KEY } from '@liwan/ui/app/composables/shortcuts/keymap'
 import type { NavItem } from './shellModules'
 import type { ShellRailModel } from './sidebarModel'
-import type { ShellRailItem } from '@liwan/ui/app/types/shell'
+import type { ShellNavigationItem, ShellNavigationLink, ShellRailItem } from '@liwan/ui/app/types/shell'
 
 interface ShortcutHelpEntry { id: string; labelKey: string; kbds: readonly string[] }
 /** The fixed rows of the `?` help view in reading order; a `G` row per visible go key follows (paletteModel.helpItems). */
@@ -46,6 +46,7 @@ export interface PaletteItem {
   suffix?: string
   icon?: string
   app?: string
+  current?: boolean
   to?: RouteLocationRaw
   kbds?: string[]
   /** The key hint is decoration: hidden from assistive tech so the option's name stays its label. */
@@ -107,6 +108,15 @@ export function visibleCommands(identity: AccessIdentity, commands: readonly App
 
 const goKbds = (key: string) => ['G', key.toUpperCase()]
 
+/** Branches toggle in the sidebar; only their leaves navigate. Keep parent context for repeated “All” labels. */
+function sectionItems(links: ShellNavigationLink[], parent = ''): PaletteItem[] {
+  return links.flatMap((link): PaletteItem[] => {
+    const label = parent ? `${parent} · ${link.label}` : link.label
+    if (link.children?.length) return sectionItems(link.children, label)
+    return [{ id: `section:${link.testId}`, label, icon: link.icon, to: link.to, current: !!link.active }]
+  })
+}
+
 /** Follow the sidebar before typing, but keep every permitted app searchable by name. */
 export function paletteNavigation(rail: ShellRailModel, pinned: readonly ShellRailItem[], visible: readonly NavItem[], label: (key: string) => string, searching: boolean): PaletteGroup[] {
   const pages = new Map(visible.map(item => [item.to, item]))
@@ -166,6 +176,7 @@ export function paletteGroups(input: {
   view: 'main' | 'shortcuts'
   term: string
   navigation: PaletteGroup[]
+  application?: ShellNavigationItem | null
   search: readonly PaletteSearchSection[]
   actions: PaletteItem[]
   help: PaletteItem[]
@@ -195,7 +206,9 @@ export function paletteGroups(input: {
     }
     return items.length ? [{ id: `search-${section.id}`, label: section.label, items, ignoreFilter: true }] : []
   }) : []
+  const app = !input.term.trim() && input.application
   return [
+    ...(app ? [{ id: 'sections', label: app.label, items: app.sections.flatMap(section => sectionItems(section.items)) }] : []),
     ...input.navigation,
     ...search,
     { id: 'actions', label: input.labels.actions, items: input.actions },

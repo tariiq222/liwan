@@ -59,7 +59,7 @@ useEventListener(() => (typeof document === 'undefined' ? undefined : document),
         <h2 class="liwan-slideover-title">{{ props.title }}</h2>
         <NuxtLink v-if="props.allTo" :to="props.allTo" class="liwan-slideover-all" :data-testid="`${props.id}-all`">{{ props.allLabel }}</NuxtLink>
         <button type="button" class="liwan-slideover-close" :style="props.allTo ? undefined : 'margin-inline-start:auto'" :aria-label="props.closeLabel" :data-testid="`${props.id}-close`" @click="emit('close')">
-          <UIcon name="i-lucide-x" class="size-4" aria-hidden="true" />
+          <UIcon name="i-lucide-x" class="size-5" aria-hidden="true" />
         </button>
       </div>
       <div class="liwan-slideover-body" :data-flush="props.flush ? 'true' : undefined"><slot /></div>

@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { useResizeObserver } from '@vueuse/core'
 import type { ShellNavigationLink } from '../../types/shell'
 
-// One application list, presented as a grouped menu or as four tiles at a time inside the phone drawer.
+// The phone drawer previews the current application and its three neighbours in the same order as the menu.
 const props = withDefaults(defineProps<{
   app: { id?: string, label: string, icon: string }
   groups: { label: string; items: ShellNavigationLink[] }[]
-  strip?: boolean
+  drawer?: { all: string; collapse: string }
   /** Accessible name of the menu trigger (the block's own name is the application's). */
   menuLabel: string
   disabled?: boolean
@@ -27,45 +26,33 @@ const menuItems = computed(() => props.groups.map(group => [
   })),
 ]))
 const tiles = computed(() => props.groups.flatMap(group => group.items))
-const track = useTemplateRef<HTMLElement>('track')
-const hiddenBefore = ref(false)
-const hiddenAfter = ref(false)
-function measure() {
-  const el = track.value
-  if (!el) return
-  const offset = Math.abs(el.scrollLeft)
-  hiddenBefore.value = offset > 1
-  hiddenAfter.value = el.scrollWidth - el.clientWidth - offset > 1
-}
-function revealCurrent() {
-  const el = track.value
-  if (!el) return
-  // Scroll the strip alone. Keep its reading-order start when the current tile already fits.
-  const current = el.querySelector<HTMLElement>('[aria-current="page"]')
-  if (current) {
-    const start = current.offsetLeft - el.scrollLeft
-    if (start < -1 || start + current.offsetWidth > el.clientWidth + 1) {
-      el.scrollTo({ left: current.offsetLeft - current.offsetWidth, behavior: 'instant' })
-    }
-  }
-  measure()
-}
-useResizeObserver(track, revealCurrent)
-watch([() => props.app.id, () => tiles.value.length], revealCurrent, { flush: 'post' })
+const expanded = ref(false)
+const drawerGroups = computed(() => {
+  if (expanded.value) return props.groups
+  const list = tiles.value
+  const first = Math.max(0, list.findIndex(item => item.id === props.app.id))
+  const items = [...list.slice(first), ...list.slice(0, first)].slice(0, 4)
+  return [{ label: '', items }]
+})
 </script>
 
 <template>
-  <template v-if="props.strip && tiles.length">
-    <div class="liwan-app-strip-frame" :data-hidden-before="hiddenBefore" :data-hidden-after="hiddenAfter">
-      <div ref="track" class="liwan-app-strip" role="group" :aria-label="props.menuLabel" @scroll.passive="measure">
-        <NuxtLink v-for="item in tiles" :key="item.id" :to="item.to" :aria-current="item.id === props.app.id ? 'page' : undefined"
+  <template v-if="props.drawer && tiles.length">
+    <div class="liwan-drawer-app-grid" role="group" :aria-label="props.menuLabel" :data-expanded="expanded">
+      <template v-for="group in drawerGroups" :key="group.label">
+        <h3 v-if="group.label">{{ group.label }}</h3>
+        <NuxtLink v-for="item in group.items" :key="item.id" :to="item.to" :aria-current="item.id === props.app.id ? 'page' : undefined"
           :data-testid="`${props.testIdPrefix}${item.testId}`" @click="emit('navigate')">
           <ShellAppTile :icon="item.icon" :app="item.id" size="md" />
-          <span class="w-full truncate">{{ item.label }}</span>
+          <span class="line-clamp-2 min-h-[2lh] w-full text-center leading-[1.35] text-balance">{{ item.label }}</span>
         </NuxtLink>
-      </div>
+      </template>
+      <button v-if="tiles.length > 4" type="button" :aria-expanded="expanded" @click="expanded = !expanded">
+        <UIcon :name="expanded ? 'i-lucide-chevron-up' : 'i-lucide-layout-grid'" aria-hidden="true" />
+        <span>{{ expanded ? props.drawer.collapse : props.drawer.all }}</span>
+      </button>
     </div>
-    <h3 class="liwan-app-strip-heading truncate">{{ props.app.label }}</h3>
+    <h3 class="liwan-drawer-app-grid-heading truncate">{{ props.app.label }}</h3>
   </template>
   <UDropdownMenu
     v-else-if="props.groups.length"

@@ -223,7 +223,8 @@
     "allAppsCaption": "All apps",
     "footerShortcuts": "General shortcuts",
     "myApps": "My apps",
-    "editApps": "Customize sidebar",
+    "allAppsCount": "All ({count})",
+    "collapseApps": "Show fewer",
     "switchApp": "Switch application",
     "switchCompany": "Switch company",
     "allApps": "All apps",
@@ -233,7 +234,6 @@
     "userMenu": {
       "label": "User menu",
       "accountServices": "My account & services",
-      "accountPassword": "Account settings & password",
       "appearance": "Appearance",
       "light": "Light",
       "dark": "Dark"

@@ -223,7 +223,8 @@
     "allAppsCaption": "التطبيقات",
     "footerShortcuts": "اختصارات عامة",
     "myApps": "تطبيقاتي",
-    "editApps": "تخصيص الشريط",
+    "allAppsCount": "الكل ({count})",
+    "collapseApps": "طيّ القائمة",
     "switchApp": "تبديل التطبيق",
     "switchCompany": "تبديل الشركة",
     "allApps": "كل التطبيقات",
@@ -233,7 +234,6 @@
     "userMenu": {
       "label": "قائمة المستخدم",
       "accountServices": "حسابي وخدماتي",
-      "accountPassword": "إعدادات الحساب وكلمة المرور",
       "appearance": "المظهر",
       "light": "فاتح",
       "dark": "داكن"
