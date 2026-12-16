@@ -42,7 +42,7 @@ export function railModel(modules: readonly ShellModuleDefinition[]): ShellRailM
   return { core, base, applications, unpinned, utility, all: [...core, ...base, ...applications, ...unpinned, ...utility] }
 }
 
-/** The create links the sidebar lists first for the open page: the pinned ones, minus «مشروع جديد» where it would repeat the page. */
+/** The module's pinned create links for the open page (used by the C shortcut), minus «مشروع جديد» where it would repeat the page. */
 export function pinnedCreateLinks(links: readonly ShellContextLink[], path: string): ShellContextLink[] {
   return links.filter(link => link.pinned && !(link.id === 'new-project' && hidePinnedNewProject(path)))
 }

@@ -7,9 +7,8 @@ const route = (path: string, query: Record<string, unknown> = {}): AppSidebarRou
 const activeRows = (current: AppSidebarRoute) => salesSidebar.rows.filter(item => item.active(current)).map(item => item.id)
 
 describe('the sales sidebar menu', () => {
-  it('is the sales manifest menu: a create link, the list and its reports, and no recent records', () => {
+  it('is the sales manifest menu: the list and its reports, and no recent records', () => {
     expect(manifest.sidebar).toBe(salesSidebar)
-    expect(manifest.contextLinks?.('/sales').find(link => link.id === salesSidebar.create)).toMatchObject({ pinned: true, capability: 'sales.quotations.manage' })
     expect(salesSidebar.rows.map(item => [item.id, item.capability])).toEqual([
       ['sales', 'sales.read'],
       ['sales-reports', 'sales.reports.read'],

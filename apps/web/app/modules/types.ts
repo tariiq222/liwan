@@ -392,12 +392,10 @@ export interface AppSidebarRecent {
   to: (id: number) => string
 }
 /**
- * A flat sidebar menu: the application's primary create action (the id of its pinned context link), its pages one
- * level deep with optional counts, and the records opened last. An application without one keeps the generic
- * context-link menu.
+ * A flat sidebar menu: the application's pages one level deep with optional counts, and the records opened last.
+ * An application without one keeps the generic context-link menu.
  */
 export interface AppSidebarMenu {
-  create: string
   rows: readonly AppSidebarRow[]
   counts?: readonly AppSidebarCounts[]
   recent?: AppSidebarRecent

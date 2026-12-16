@@ -8,11 +8,10 @@ const insidePath = (route: AppSidebarRoute, path: string) => {
 }
 
 /**
- * The products sidebar: pinned create action (`new-product`), one row for the catalog,
+ * The products sidebar: one row for the catalog,
  * and its live server count loaded with `limit: 1` under the `products` query-key root.
  */
 export const productsSidebar: AppSidebarMenu = {
-  create: 'new-product',
   rows: [
     {
       id: 'products', labelKey: 'products.title', icon: 'i-lucide-package', to: { path: '/products' },

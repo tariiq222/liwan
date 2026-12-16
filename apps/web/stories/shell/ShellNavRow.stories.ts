@@ -17,4 +17,3 @@ export const AppTile: Story = { name: 'تطبيق ببلاطته الملونة'
 export const Active: Story = { name: 'الصفحة الحالية', parameters: context, args: { item: { id: 'tasks', label: 'مهامي', icon: 'i-lucide-check-square', to: '/my-tasks', active: true, app: 'tasks' } } }
 export const WithCount: Story = { name: 'مع عدّاد', parameters: context, args: { item: { id: 'inbox', label: 'رسائل العملاء', icon: 'i-lucide-messages-square', to: '/inbox', active: false, app: 'inbox', count: 120 } } }
 export const Plain: Story = { name: 'أيقونة عادية', parameters: context, args: { item: { id: 'home', label: 'يومي', icon: 'i-lucide-house', to: '/', active: false } } }
-export const CreateAction: Story = { name: 'إجراء الإنشاء', parameters: context, args: { item: { id: 'new', label: 'مشروع جديد', icon: 'i-lucide-plus', to: '/projects/new', active: false, primary: true } } }

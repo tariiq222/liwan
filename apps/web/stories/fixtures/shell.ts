@@ -54,8 +54,7 @@ export const footerTools: ShellFooterTool[] = [
   { id: 'settings', label: 'الإعدادات', icon: 'i-lucide-settings', to: '/settings', active: false },
   { id: 'help', label: 'المساعدة', tip: 'مركز المساعدة (قريبًا)', icon: 'i-lucide-circle-help', disabled: true },
 ]
-/** The links of one application (the projects settings of a long list): a create action, then a branch with children. */
-export const appActionRows: ShellNavigationLink[] = [{ id: 'new-project', label: 'مشروع جديد', icon: 'i-lucide-plus', to: '/projects/new', active: false, primary: true, testId: 'quick-action-new-project' }]
+export const switchGroups = [{ label: 'تطبيقات المنصة', items: baseRows }, { label: 'تطبيقاتي', items: pinnedRows }]
 export const appLinkRows: ShellNavigationLink[] = [
   { id: 'projects-all', label: 'كل المشاريع', icon: 'i-lucide-folder-kanban', to: '/projects', active: true, testId: 'context-link-projects' },
   {
@@ -66,18 +65,3 @@ export const appLinkRows: ShellNavigationLink[] = [
     ],
   },
 ]
-/** The applications of the switcher grid. */
-export const switcherApps = [
-  { id: 'crm', label: 'إدارة العملاء', icon: 'i-lucide-handshake', to: '/crm' },
-  { id: 'inbox', label: 'رسائل العملاء', icon: 'i-lucide-messages-square', to: '/inbox' },
-  { id: 'tasks', label: 'مهامي', icon: 'i-lucide-check-square', to: '/my-tasks' },
-  { id: 'meetings', label: 'الاجتماعات', icon: 'i-lucide-calendar-days', to: '/meetings' },
-  { id: 'hr', label: 'الموارد البشرية', icon: 'i-lucide-users', to: '/hr' },
-  { id: 'finance', label: 'المالية', icon: 'i-lucide-landmark', to: '/finance' },
-]
-
-/** The same user, who may also work in two branches of the tenant; the working company is the first. */
-export const multiCompanyShellMe = MeSchema.parse({
-  ...shellMe,
-  companies: [{ id: 1, name: 'شركة المثال' }, { id: 2, name: 'فرع جدة' }, { id: 3, name: 'فرع الدمام' }],
-})

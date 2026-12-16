@@ -103,6 +103,27 @@
 .liwan-side-org [data-slot="initial"] { display: grid; width: 28px; height: 28px; flex: none; place-items: center; overflow: hidden; border-radius: var(--radius-tile); background: var(--ui-bg-muted); color: var(--liwan-ink); font-size: var(--text-sm); font-weight: 700; }
 .liwan-side-org img { width: 28px; height: 28px; flex: none; border-radius: var(--radius-tile); object-fit: contain; }
 .liwan-side-org [data-slot="name"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.liwan-side-org { cursor: pointer; text-align: start; }
+button.liwan-side-org:disabled { cursor: default; }
+button.liwan-side-org:focus-visible, .liwan-app-strip a:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+@media (hover: hover) {
+  button.liwan-side-org:hover:not(:disabled), .liwan-app-strip a:hover { background: var(--ui-bg-muted); }
+}
+.liwan-app-strip {
+  --strip-angle: 90deg;
+  display: flex;
+  gap: var(--spacing);
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-inline: contain;
+  padding-block-end: calc(2 * var(--spacing));
+  mask-image: linear-gradient(var(--strip-angle), transparent, currentColor var(--side-fade-start), currentColor calc(100% - var(--side-fade-end)), transparent);
+}
+.liwan-app-strip:dir(rtl) { --strip-angle: 270deg; }
+.liwan-app-strip[data-hidden-before="true"] { --side-fade-start: var(--side-fade-size); }
+.liwan-app-strip[data-hidden-after="true"] { --side-fade-end: var(--side-fade-size); }
+.liwan-app-strip a { display: flex; flex: 0 0 6rem; min-inline-size: 0; min-block-size: 44px; flex-direction: column; gap: var(--spacing); align-items: center; padding: calc(2 * var(--spacing)) var(--spacing); text-align: center; font-size: max(var(--text-xs), 12px); border-radius: var(--radius-control); }
+.liwan-app-strip a[aria-current] { background: var(--ui-bg-muted); font-weight: 600; box-shadow: inset 0 0 0 1px var(--ui-border-accented); }
 /* The core-applications row and the bottom group: equal columns of tiles, each the icon with its name as a caption under it (44px
    touch height at the least). A tile is a surface with a hairline and an ink icon; the open one is the only solid ink tile, with the inverse
    text. Between 768px and 1099px both are upright squares of icons only (the captions drop out, ShellTip names them). */
@@ -170,10 +191,6 @@ button.liwan-side-row { border: 0; background: transparent; cursor: pointer; }
 .liwan-side-row:has([data-slot="chevron"]) { --liwan-side-end-reserve: 0px; }
 .liwan-side-row [data-slot="chevron"] { color: var(--ui-text-muted); transition: rotate var(--shell-duration) var(--shell-ease); }
 .liwan-side-row[aria-expanded="true"] [data-slot="chevron"] { rotate: 180deg; }
-/* The create action reads as a subtle dashed quick-action row that becomes solid on hover. */
-.liwan-side-row[data-primary="true"] { margin-block-end: 4px; border: 1px dashed var(--ui-border-accented); background: transparent; color: var(--brand-link); font-weight: 600; }
-.liwan-side-row[data-primary="true"]:hover { border-style: solid; border-color: var(--ui-border-accented); background: var(--ui-bg); }
-.liwan-side-row[data-primary="true"] [data-slot="icon"] { color: var(--brand-link); }
 @media (forced-colors: active) {
   .liwan-side-row[data-active="true"] { outline: 2px solid Highlight; }
 }
@@ -218,7 +235,9 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
    Everything that has more behind it says so on its icon: a branch row has the flyout arrow, the application block the switcher arrow. */
 @media (min-width: 768px) and (max-width: 1099px) {
   .liwan-sidebar[data-surface="sidebar"] { padding: 16px 10px; }
-  .liwan-sidebar[data-surface="sidebar"] :is(.liwan-side-brand-copy, .liwan-side-org, .liwan-side-heading, .liwan-side-row [data-slot="label"], .liwan-side-row [data-slot="count"], .liwan-side-row [data-slot="chevron"], .liwan-side-appblock [data-slot="name"], .liwan-side-branch, .liwan-core-app [data-slot="caption"]) { display: none; }
+  .liwan-sidebar[data-surface="sidebar"] :is(.liwan-side-brand-copy, .liwan-side-org [data-slot="name"], .liwan-side-heading, .liwan-side-row [data-slot="label"], .liwan-side-row [data-slot="count"], .liwan-side-row [data-slot="chevron"], .liwan-side-appblock [data-slot="name"], .liwan-side-branch, .liwan-core-app [data-slot="caption"]) { display: none; }
+  .liwan-side-org { position: relative; justify-content: center; padding-inline: 0; }
+  .liwan-side-org [data-slot="chevron"] { position: absolute; inset-inline-end: 0; inline-size: var(--text-xs); }
   .liwan-sidebar[data-surface="sidebar"] .liwan-side-scroll { --side-fade-size: 22px; }
   .liwan-sidebar[data-surface="sidebar"] .liwan-side-brand { justify-content: center; padding: 2px 0 14px; }
   .liwan-sidebar[data-surface="sidebar"] :is(.liwan-side-core, .liwan-side-foot-bar) { display: flex; flex-direction: column; align-items: center; gap: 8px; }
@@ -226,7 +245,6 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
   .liwan-sidebar[data-surface="sidebar"] .liwan-core-app { width: var(--core-size); height: var(--core-size); min-height: 0; padding: 0; border-radius: var(--radius-tile); }
   .liwan-sidebar[data-surface="sidebar"] .liwan-core-app [data-slot="badge"] { inset-inline-end: -5px; }
   .liwan-sidebar[data-surface="sidebar"] .liwan-side-row { justify-content: center; padding-inline: 0; }
-  .liwan-sidebar[data-surface="sidebar"] .liwan-side-row[data-primary="true"] { border: 0; }
   .liwan-sidebar[data-surface="sidebar"] .liwan-side-group + .liwan-side-group { margin-block-start: 6px; padding-block-start: 6px; border-block-start: 1px solid var(--liwan-rail-border); }
   .liwan-sidebar[data-surface="sidebar"] .liwan-side-appblock { position: relative; width: fit-content; justify-content: center; margin-inline: auto; padding: 0; border: 0; background: transparent; }
   .liwan-sidebar[data-surface="sidebar"] .liwan-side-appblock [data-slot="chevron"] { position: absolute; inset-block-start: 50%; inset-inline-start: calc(100% + 3px); translate: 0 -50%; place-items: center; color: var(--ui-text-muted); opacity: 1; }
@@ -270,7 +288,9 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
   .liwan-shell { --liwan-bar-tile: 44px; }
   .liwan-mobile-menu-trigger { display: inline-flex; flex: none; }
   .liwan-shell-header { --liwan-bar-icon: 20px; gap: 8px; }
-  .liwan-shell-header-start { display: flex; }
+  .liwan-shell-header-start { display: flex; flex: 1; }
+  .liwan-shell-mark { flex: none; }
+  .liwan-shell-location { font-size: max(var(--text-base), 14px); }
   .liwan-shell-mark [data-slot="label"] { display: none; }
   /* The search field becomes an icon button; the command palette stays reachable on a phone. */
   .liwan-shell-header-search { min-width: 0; flex: none; }
@@ -341,7 +361,11 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
 .liwan-call-chip { height: var(--liwan-bar-tile); }
 .liwan-call-trigger { height: 100%; border-radius: var(--liwan-bar-radius); corner-shape: round; }
 .liwan-call-trigger .iconify { width: var(--liwan-bar-icon); height: var(--liwan-bar-icon); }
-.liwan-call-chip[data-phase="idle"] .liwan-call-trigger { width: var(--liwan-bar-tile); justify-content: center; padding: 0; border: 1px solid var(--ui-border); background: var(--ui-bg); box-shadow: none; color: var(--liwan-ink); }
+.liwan-call-chip[data-phase="idle"] .liwan-call-trigger { min-inline-size: var(--liwan-bar-tile); justify-content: center; border: 1px solid var(--ui-border); background: var(--ui-bg); box-shadow: none; color: var(--liwan-ink); }
+@media (width < 900px) {
+  .liwan-call-label { display: none; }
+  .liwan-call-chip[data-phase="idle"] .liwan-call-trigger { inline-size: var(--liwan-bar-tile); padding: 0; }
+}
 .liwan-call-chip[data-phase="idle"] .liwan-call-trigger:hover:not(:disabled) { background: var(--ui-bg-muted); }
 @media (max-width: 767px) {
   /* The capsule has one tool on a phone: it dissolves, and the tool is the framed tile itself. */
@@ -499,8 +523,9 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
 
 /* Touch: every shell control keeps a 44px target. */
 @media (pointer: coarse) {
+  .liwan-shell { --liwan-bar-tile: max(44px, calc(40px * var(--liwan-ui-scale))); }
   .liwan-shell :is(.liwan-tool, .liwan-user, .liwan-slideover-close, .liwan-search-trigger, .liwan-ai-button, .liwan-side-row, .liwan-tabbar-item) { min-height: 44px; min-width: 44px; }
-  .liwan-sidebar[data-surface] .liwan-core-app { min-height: 44px; min-width: 44px; }
+  .liwan-sidebar[data-surface] :is(.liwan-core-app, button.liwan-side-org, button.liwan-side-appblock), .liwan-call-trigger { min-height: 44px; min-width: 44px; }
   /* The page's own buttons, links and selects too (a switch keeps its own track). */
   .liwan-shell-main :is(button[data-slot="base"]:not([role="switch"]), a[data-slot="base"], [data-slot="select-trigger"]) { min-height: 44px; min-width: 44px; }
 }

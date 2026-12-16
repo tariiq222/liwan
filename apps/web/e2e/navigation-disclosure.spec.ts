@@ -19,7 +19,7 @@ test('the application name is static and each branch folds on its own button wit
   await expect(sales).toHaveAttribute('aria-expanded', 'false')
   await expect(navigation.getByTestId('context-link-sales-customers')).toHaveCount(0)
   await expect(navigation.getByTestId('context-link-finance-purchases')).toBeVisible()
-  await expect(navigation.getByTestId('quick-action-new-sales-invoice')).toBeVisible()
+  await expect(navigation.locator('[data-testid^="quick-action-"]')).toHaveCount(0)
   await expect(page).toHaveURL(originalUrl)
   await sales.click()
   await expect(navigation.getByTestId('context-link-sales-customers')).toBeVisible()

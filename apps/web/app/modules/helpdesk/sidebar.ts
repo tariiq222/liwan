@@ -8,11 +8,10 @@ const isUnassigned = (route: AppSidebarRoute) => onPath(route, '/helpdesk') && r
 const isMine = (route: AppSidebarRoute) => onPath(route, '/helpdesk') && route.query.assignee === 'me'
 
 /**
- * The helpdesk sidebar: pinned create action, the tickets queue with its agent slices (open, unassigned, mine)
+ * The helpdesk sidebar: the tickets queue with its agent slices (open, unassigned, mine)
  * counted from `/api/v1/helpdesk/summary`, and support reports.
  */
 export const helpdeskSidebar: AppSidebarMenu = {
-  create: 'helpdesk-new',
   rows: [
     {
       id: 'helpdesk-tickets',

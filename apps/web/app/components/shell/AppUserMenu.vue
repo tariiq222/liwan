@@ -5,8 +5,6 @@ import { useAppearance } from '@/composables/useAppearance'
 import type { FontSize } from '@/utils/appearance'
 import { useLocaleChoice } from '@/composables/useLocaleChoice'
 import { useSignOut } from '@/composables/useSignOut'
-import { useSwitchCompany } from '@/composables/useSwitchCompany'
-import { companySwitching } from '@/utils/companySwitch'
 import { personalAction, personalEntries } from '@/composables/nav/personalModel'
 
 // The user at the far end of the top bar: avatar (with the live-connection dot), name, the same caption the menu's card
@@ -14,9 +12,7 @@ import { personalAction, personalEntries } from '@/composables/nav/personalModel
 // card, one row to the /account hub that lists the person's services («حسابي وخدماتي»), a quick leave request (only when
 // the account is linked to an employee record and its application offers one), the account settings and password page,
 // the appearance, font size and language switches and sign out. Not offered because the product has no support for them:
-// a presence status, per-user notification preferences and an automatic (follow the system) appearance. A person who
-// belongs to more than one company of the tenant also gets the list of them under the card: the working one is marked,
-// another one switches the whole session to it.
+// a presence status, per-user notification preferences and an automatic (follow the system) appearance.
 const { t, locale } = useI18n()
 const { me } = useMe()
 const { $api } = useApi()
@@ -24,7 +20,6 @@ const { connected } = useBus()
 const hydrated = useHydrated()
 const toast = useToast()
 const signOut = useSignOut()
-const switchCompany = useSwitchCompany()
 const { mode, fontSize, setMode, setFontSize } = useAppearance()
 const { languages, choose } = useLocaleChoice()
 
@@ -73,24 +68,8 @@ async function leave() {
   if (!(await signOut())) toast.add({ title: t('account.logoutFailed'), color: 'error' })
 }
 
-const companies = computed(() => me.value?.companies ?? [])
-async function switchTo(companyId: number) {
-  try {
-    await switchCompany(companyId)
-  } catch (cause) {
-    toast.add({ title: cause instanceof Error ? cause.message : t('errors.generic'), color: 'error' })
-  }
-}
-
 const items = computed<DropdownMenuItem[][]>(() => [
   [{ slot: 'employee', onSelect: keepOpen }],
-  ...(companies.value.length > 1 ? [[
-    { type: 'label' as const, label: t('nav.userMenu.company') },
-    // The working company is a checked item: it stays reachable by keyboard and is announced as checked, and selecting it does nothing.
-    ...companies.value.map(company => company.id === me.value?.company.id
-      ? { type: 'checkbox' as const, label: company.name, icon: 'i-lucide-building-2', checked: true, onSelect: keepOpen }
-      : { label: company.name, icon: 'i-lucide-building-2', disabled: companySwitching.value, onSelect: () => { void switchTo(company.id) } }),
-  ]] : []),
   [
     { label: t('nav.userMenu.accountServices'), icon: 'i-lucide-id-card', to: '/account' },
     ...(linked.value && leaveAction.value ? [{ label: t(leaveAction.value.labelKey), icon: leaveAction.value.icon, to: leaveAction.value.to }] : []),

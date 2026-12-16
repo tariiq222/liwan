@@ -65,6 +65,7 @@ test.describe('top bar (desktop)', () => {
     await expect(menu).toBeVisible()
     await expect(trigger).toHaveAttribute('aria-expanded', 'true')
     await expect(menu.getByRole('menuitem', { name: 'إعدادات الحساب وكلمة المرور' })).toHaveAttribute('href', '/account/settings')
+    await expect(menu.getByRole('menuitem', { name: 'الشركة' })).toHaveCount(0)
     await expect(menu.getByTestId('user-menu-appearance').getByRole('button', { name: 'داكن' })).toBeVisible()
     await expect(menu.getByTestId('user-menu-font-size').getByRole('button', { name: 'وسط' })).toBeVisible()
     await expect(menu.getByTestId('user-menu-language').getByRole('button', { name: 'English' })).toBeVisible()
@@ -254,9 +255,18 @@ test.describe('top bar (phone)', () => {
   test.use({ viewport: PHONE })
   test.beforeEach(async ({ page }) => { await login(page) })
 
-  test('keeps the compact bar: mark, search, notifications and the user avatar opening the same menu', async ({ page }) => {
+  test('keeps the compact bar: mark with location title, search, notifications and the user avatar opening the same menu', async ({ page }) => {
     await open(page, '/projects')
     const bar = page.getByTestId('shell-header')
+    const mark = bar.locator('.liwan-shell-mark')
+    const location = bar.locator('.liwan-shell-location')
+    await expect(mark).toBeVisible()
+    await expect(location).toBeVisible()
+    await expect(location).toHaveText('المشاريع')
+    const markBox = (await mark.boundingBox())!
+    const locationBox = (await location.boundingBox())!
+    expect(locationBox.x + locationBox.width).toBeLessThanOrEqual(markBox.x + 1)
+    expect(Math.abs(locationBox.y + locationBox.height / 2 - (markBox.y + markBox.height / 2))).toBeLessThanOrEqual(4)
     await expect(bar.getByTestId('global-search-trigger')).toBeVisible()
     await expect(bar.getByTestId('notification-bell')).toBeVisible()
     // The tool panels are gone entirely now, not hidden at this width.

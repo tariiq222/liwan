@@ -20,7 +20,7 @@ describe('shell type sizes', () => {
     for (const { selector, size } of sizes) {
       if (size.startsWith('var(--text-')) continue
       // A floor in px keeps a caption at 12px or more even at the small root, where --text-xs is 10.8px.
-      const floor = /^max\(var\(--text-xs\), (\d+)px\)$/.exec(size)?.[1]
+      const floor = /^max\(var\(--text-(?:xs|base)\), (\d+)px\)$/.exec(size)?.[1]
       if (floor && Number(floor) >= 12) continue
       const rem = /^(\d*\.?\d+)rem$/.exec(size)
       expect(rem, `${selector}: ${size}`).not.toBeNull()

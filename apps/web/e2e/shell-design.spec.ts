@@ -54,6 +54,38 @@ test.describe('unified application navigation', () => {
     await expect(customers).toHaveCSS('font-weight', '600')
     expect(await fitsWidth(page)).toBe(true)
   })
+
+  test('the grouped app switcher mirrors the sidebar base and pinned order with aria-current and a check on the open app', async ({ page }) => {
+    await open(page, '/')
+    const menu = page.getByTestId('application-navigation')
+    const globalOrder = await menu.locator('.liwan-side-body [data-testid^="navigation-app-"]').evaluateAll(els =>
+      els.map(el => el.getAttribute('data-testid')),
+    )
+    expect(globalOrder.length).toBeGreaterThan(2)
+    await menu.getByTestId('navigation-app-projects').click()
+    await expect(page).toHaveURL(/\/projects/)
+    await expect(menu).toHaveAttribute('data-mode', 'app')
+    await menu.getByTestId('navigation-app-block').click()
+    const switcher = page.getByRole('menu')
+    await expect(switcher).toBeVisible()
+    const baseGroup = switcher.getByRole('group', { name: 'تطبيقات المنصة' })
+    const myGroup = switcher.getByRole('group', { name: 'تطبيقاتي' })
+    await expect(baseGroup).toBeVisible()
+    await expect(myGroup).toBeVisible()
+    await expect(baseGroup.getByTestId('navigation-app-documents')).toBeVisible()
+    const switcherOrder = await switcher.locator('[data-testid^="navigation-app-"]').evaluateAll(els =>
+      els.map(el => el.getAttribute('data-testid')),
+    )
+    expect(switcherOrder).toEqual(globalOrder)
+    expect(switcherOrder[0]).toBe('navigation-app-documents')
+    const current = myGroup.getByTestId('navigation-app-projects')
+    await expect(current).toHaveAttribute('aria-current', 'page')
+    await expect(switcher.locator('[aria-current="page"]')).toHaveCount(1)
+    await expect(current.locator('[data-slot="itemTrailing"] .iconify')).toBeVisible()
+    await expect(switcher.locator('[data-testid^="navigation-app-"]:not([aria-current]) [data-slot="itemTrailing"] .iconify')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(switcher).toBeHidden()
+  })
 })
 
 test.describe('unified mobile navigation', () => {
@@ -64,7 +96,10 @@ test.describe('unified mobile navigation', () => {
     await page.getByTestId('mobile-navigation-trigger').click()
     const drawer = page.locator('#mobile-navigation')
     await expect(drawer).toBeVisible()
-    await expect(drawer.getByTestId('mobile-navigation-app-block')).toHaveText('المالية')
+    await expect(drawer.getByTestId('mobile-navigation-app-block')).toHaveCount(0)
+    await expect(drawer.locator('.liwan-app-strip [aria-current]')).toHaveText('المالية')
+    await expect(drawer.locator('.liwan-app-strip [aria-current]')).toHaveAttribute('aria-current', 'page')
+    expect(await drawer.locator('.liwan-app-strip a').count()).toBeGreaterThan(1)
     for (const link of await drawer.getByRole('link').all()) expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44)
     expect(await drawer.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
     const customers = drawer.getByTestId('mobile-context-link-sales-customers')
@@ -141,7 +176,8 @@ test.describe('sidebar modes and widths', () => {
     await expect(projects).toBeVisible()
     await expect(projects).toHaveAccessibleName('المشاريع')
     await expect(projects.locator('[data-slot="label"]')).toBeHidden()
-    await expect(menu.getByTestId('shell-org')).toBeHidden()
+    await expect(menu.getByTestId('shell-org')).toBeVisible()
+    await expect(menu.getByTestId('shell-org').locator('[data-slot="name"]')).toBeHidden()
     expect(await fitsWidth(page)).toBe(true)
   })
 

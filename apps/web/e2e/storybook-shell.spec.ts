@@ -141,6 +141,49 @@ test.describe('Tasmim shell (desktop)', () => {
     await open(page, 'shell-shellslideover--no-all-link', 'locale:ar;appearance:light')
     await expect(page.getByTestId('slide-over-tasks-all')).toHaveCount(0)
   })
+
+  test('the grouped app switcher lists base and pinned groups with aria-current and a check, and the drawer variant draws the strip', async ({ page }) => {
+    await open(page, 'shell-shellappswitcher--switcher', 'locale:ar;appearance:light')
+    await page.getByTestId('navigation-app-block').click()
+    const menu = page.getByRole('menu')
+    await expect(menu).toBeVisible()
+    const baseGroup = menu.getByRole('group', { name: 'تطبيقات المنصة' })
+    const myGroup = menu.getByRole('group', { name: 'تطبيقاتي' })
+    await expect(baseGroup).toBeVisible()
+    await expect(myGroup).toBeVisible()
+    await expect(baseGroup.getByTestId('navigation-app-documents')).toBeVisible()
+    const current = myGroup.getByTestId('navigation-app-crm')
+    await expect(current).toHaveAttribute('aria-current', 'page')
+    await expect(current.locator('[data-slot="itemTrailing"] .iconify')).toBeVisible()
+    await open(page, 'shell-shellappswitcher--drawer', 'locale:ar;appearance:light')
+    await expect(page.getByTestId('navigation-app-block')).toHaveCount(0)
+    await expect(page.locator('.liwan-app-strip [aria-current]')).toHaveText('إدارة العملاء')
+    expect(await page.locator('.liwan-app-strip a').count()).toBeGreaterThan(1)
+  })
+
+  test('ShellOrgCard Companies opens the company switcher from shell-org', async ({ page }) => {
+    await open(page, 'shell-shellorgcard--initial', 'locale:ar;appearance:light')
+    await expect(page.getByTestId('shell-org')).toBeVisible()
+    await expect(page.locator('button[data-testid="shell-org"]')).toHaveCount(0)
+    await open(page, 'shell-shellorgcard--companies', 'locale:ar;appearance:light')
+    const org = page.locator('button[data-testid="shell-org"]')
+    await expect(org).toBeVisible()
+    await org.click()
+    const menu = page.getByRole('menu')
+    await expect(menu.getByRole('menuitemcheckbox', { name: 'شركة الندى للتجارة' })).toHaveAttribute('aria-checked', 'true')
+    await expect(menu.getByRole('menuitemcheckbox', { name: 'شركة الشرق' })).toHaveAttribute('aria-checked', 'false')
+  })
+
+  test('idle telephony call chip shows its Call label from 900px and hides it below', async ({ page }) => {
+    await open(page, 'shell-shellcallchip--idle', 'locale:ar;appearance:light')
+    const label = page.getByTestId('telephony-call-chip').locator('.liwan-call-label')
+    await expect(label).toBeVisible()
+    await expect(label).toHaveText('اتصال')
+    await page.setViewportSize({ width: 900, height: 900 })
+    await expect(label).toBeVisible()
+    await page.setViewportSize({ width: 899, height: 900 })
+    await expect(label).toBeHidden()
+  })
 })
 
 test.describe('Tasmim shell (tablet 900px)', () => {
@@ -183,6 +226,7 @@ test.describe('Tasmim shell (390px)', () => {
         expect(header.width).toBeCloseTo(390, 0)
         expect(header.height).toBeCloseTo(54, 0)
         // The search stays as an icon button and the bell stays; the tools the tab bar covers drop out.
+        await expect(page.getByTestId('shell-header').locator('.liwan-shell-location')).toHaveText(locale === 'ar' ? 'المشاريع' : 'Projects')
         await expect(page.getByTestId('global-search-trigger')).toBeVisible()
         await expect(page.getByTestId('notification-bell')).toBeVisible()
         await expect(page.getByTestId('chat-tool')).toBeHidden()
@@ -201,6 +245,9 @@ test.describe('Tasmim shell (390px)', () => {
     const menu = page.getByTestId('mobile-application-navigation')
     await expect(menu).toBeVisible()
     await expect(menu).toHaveAttribute('data-surface', 'drawer')
+    await expect(menu.getByTestId('mobile-navigation-app-block')).toHaveCount(0)
+    await expect(menu.locator('.liwan-app-strip [aria-current]')).toHaveText('المشاريع')
+    expect(await menu.locator('.liwan-app-strip a').count()).toBeGreaterThan(1)
     expect((await menu.boundingBox())!.width).toBeLessThanOrEqual(390)
   })
 

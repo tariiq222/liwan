@@ -3,9 +3,9 @@ import ShellSidebar from '@liwan/ui/app/components/shell/ShellSidebar.vue'
 import ShellNavSection from '@liwan/ui/app/components/shell/ShellNavSection.vue'
 import ShellOrgCard from '@liwan/ui/app/components/shell/ShellOrgCard.vue'
 import ShellCoreApps from '@liwan/ui/app/components/shell/ShellCoreApps.vue'
-import ShellAppTile from '@liwan/ui/app/components/shell/ShellAppTile.vue'
+import ShellAppSwitcher from '@liwan/ui/app/components/shell/ShellAppSwitcher.vue'
 import ShellFooterBar from '@liwan/ui/app/components/shell/ShellFooterBar.vue'
-import { appActionRows, appLinkRows, baseRows, coreAppRows, footerTools, pinnedRows } from '../fixtures/shell'
+import { switchGroups, appLinkRows, baseRows, coreAppRows, footerTools, pinnedRows } from '../fixtures/shell'
 import { storyContext } from '../support/context'
 
 const meta = {
@@ -17,8 +17,8 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-const components = { ShellSidebar, ShellNavSection, ShellOrgCard, ShellCoreApps, ShellAppTile, ShellFooterBar }
-const context = storyContext('apps/web/app/components/shell/AppSidebar.vue:71')
+const components = { ShellSidebar, ShellNavSection, ShellOrgCard, ShellCoreApps, ShellAppSwitcher, ShellFooterBar }
+const context = storyContext('apps/web/app/components/shell/AppSidebar.vue:76')
 const footer = `<template #footer><ShellFooterBar label="اختصارات عامة" :tools="footerTools" /></template>`
 
 export const Global: Story = {
@@ -40,12 +40,11 @@ export const Application: Story = {
   name: 'تطبيق مفتوح',
   parameters: context,
   render: args => ({
-    components, setup: () => ({ args, appActionRows, appLinkRows, coreAppRows, footerTools }),
+    components, setup: () => ({ args, switchGroups, appLinkRows, coreAppRows, footerTools }),
     template: `<div class="liwan-shell min-h-svh"><ShellSidebar v-bind="args" mode="app">
       <template #org><ShellOrgCard name="شركة الندى للتجارة" initial="ن" /></template>
       <template #core><ShellCoreApps label="التطبيقات الأساسية" :items="coreAppRows" /></template>
-      <div class="liwan-side-appblock"><ShellAppTile icon="i-lucide-folder-kanban" app="projects" size="md" /><span data-slot="name">المشاريع</span></div>
-      <ShellNavSection label="إجراءات" :items="appActionRows" />
+      <ShellAppSwitcher :app="switchGroups[1].items[2]" :groups="switchGroups" menu-label="تبديل التطبيق" />
       <ShellNavSection label="المشاريع" title="المشاريع" :items="appLinkRows" />
       ${footer}
     </ShellSidebar></div>`,

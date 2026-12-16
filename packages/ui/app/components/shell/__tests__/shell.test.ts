@@ -76,10 +76,9 @@ describe('ShellNavRow', () => {
     expect(await render(row('crm', { app: 'crm' }))).not.toContain('liwan-shell-icon')
   })
 
-  it('caps the count at 99+ and marks the create action', async () => {
+  it('caps the count at 99+', async () => {
     expect(await render(row('inbox', { count: 4 }))).toContain('>4<')
     expect(await render(row('inbox', { count: 250 }))).toContain('>99+<')
-    expect(await render(row('new', { primary: true }))).toContain('data-primary="true"')
   })
 
   it('draws no count for zero, and still draws a positive one', async () => {
