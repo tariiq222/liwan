@@ -229,9 +229,7 @@ class FinanceEntryController(http.Controller):
         entry = _find_entry(entry_id)
         if entry.state == 'draft':
             raise ApiError(422, 'invalid_state', 'the entry is already a draft')
-        if request.env['account.asset.line'].search(
-            [('move_id', '=', entry.id), ('type', 'in', ('depreciate', 'remove'))], limit=1,
-        ):
+        if entry._liwan_is_asset_linked_entry():
             raise ApiError(
                 422, 'asset_linked_entry',
                 'an entry linked to a fixed asset cannot be reset to draft; reverse it from the asset',

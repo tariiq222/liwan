@@ -249,16 +249,21 @@ class TestFinanceAssetCorrection(LiwanFinanceOcaCase):
         # Raise salvage_value to 2,400 and extend to 5 yrs -> remaining = 9,600 - 4,800 = 4,800 over 3 yrs = 1,600/yr.
         raised = self.correct(asset, salvage_value=2400, method_number=5, reason='Salvage review')
         self.assertEqual(raised.status_code, 200, raised.text)
-        r_lines = self.deprec_lines(raised.json())
+        r_fresh = self.api('GET', f'{ASSETS}/{asset["id"]}').json()
+        r_lines = self.deprec_lines(r_fresh)
         self.assertEqual([line['amount'] for line in r_lines if line['posted']], [2400.0, 2400.0])
-        self.assertEqual([line['amount'] for line in r_lines if not line['posted']], [1600.0, 1600.0, 1600.0])
+        self.assertEqual(
+            [(line['amount'], line['depreciated_value'], line['remaining_value']) for line in r_lines if not line['posted']],
+            [(1600.0, 4800.0, 3200.0), (1600.0, 6400.0, 1600.0), (1600.0, 8000.0, 0.0)],
+        )
 
         # Lower salvage_value to 1,200 -> remaining = 10,800 - 4,800 = 6,000 over 3 yrs = 2,000/yr.
         lowered = self.correct(asset, salvage_value=1200, reason='Lower salvage')
         self.assertEqual(lowered.status_code, 200, lowered.text)
+        l_fresh = self.api('GET', f'{ASSETS}/{asset["id"]}').json()
         self.assertEqual(
-            [line['amount'] for line in self.deprec_lines(lowered.json()) if not line['posted']],
-            [2000.0, 2000.0, 2000.0],
+            [(line['amount'], line['depreciated_value'], line['remaining_value']) for line in self.deprec_lines(l_fresh) if not line['posted']],
+            [(2000.0, 4800.0, 4000.0), (2000.0, 6800.0, 2000.0), (2000.0, 8800.0, 0.0)],
         )
 
         # Salvage exceeding carrying amount (depreciation_base < already_depreciated) is refused.
@@ -386,7 +391,8 @@ class TestFinanceAssetCorrection(LiwanFinanceOcaCase):
         # Prospective salvage change (1,500) spreads 10,000 - 1,500 - 4,000 = 4,500 over 2025, 2026, 2027 = 1,500/yr.
         res = self.correct(asset, salvage_value=1500, reason='Salvage revision on migrated asset')
         self.assertEqual(res.status_code, 200, res.text)
-        lines = self.deprec_lines(res.json())
+        fresh = self.api('GET', f'{ASSETS}/{asset["id"]}').json()
+        lines = self.deprec_lines(fresh)
         self.assertEqual(
             [(line['date'], line['amount']) for line in lines],
             [
@@ -396,6 +402,11 @@ class TestFinanceAssetCorrection(LiwanFinanceOcaCase):
                 ('2026-12-31', 1500.0),
                 ('2027-12-31', 1500.0),
             ],
+        )
+        # Running depreciated/remaining on unposted lines follow the new base (8,500) and end at 0.0.
+        self.assertEqual(
+            [(line['depreciated_value'], line['remaining_value']) for line in lines[2:]],
+            [(4000.0, 3000.0), (5500.0, 1500.0), (7000.0, 0.0)],
         )
         # Changing opening_date on an open asset via /correct is refused.
         self.assertRefused(
@@ -562,14 +573,21 @@ class TestFinanceAssetCorrection(LiwanFinanceOcaCase):
         self.assertEqual(orig_move2.state, 'posted')
         reversals = orig_move2.reversal_move_ids
         self.assertEqual(len(reversals), 1)
+        rev_move2_id = reversals.id
         self.assertEqual((reversals.state, reversals.date.isoformat()), ('posted', '2025-01-10'))
         self.assertEqual(
             self.events('asset_line_reversed', asset['id']).outcome,
             f'line {line2["id"]} (2024-12-31)>2025-01-10',
         )
 
-        # Lock 2023-12-31 -> line1 can NO LONGER be reversed (422 period_locked) and action is blocked!
+        # Both the original posted depreciation move AND its reversal move stay protected from entry reset-to-draft!
         self.authenticate(self.manager.login, MANAGER_PASSWORD)
+        for entry_id in (move2_id, rev_move2_id):
+            detail = self.api('GET', f'{ENTRIES}/{entry_id}').json()
+            self.assertNotIn('reset_to_draft', detail['allowed_actions'])
+            self.assertRefused(self.api('POST', f'{ENTRIES}/{entry_id}/reset-to-draft', json={}), 422, 'asset_linked_entry')
+
+        # Lock 2023-12-31 -> line1 can NO LONGER be reversed (422 period_locked) and action is blocked!
         self.company.fiscalyear_lock_date = '2023-12-31'
         locked_view = self.api('GET', f'{ASSETS}/{asset["id"]}').json()
         self.assertNotIn('reverse_last_depreciation', locked_view['allowed_actions'])
@@ -583,6 +601,16 @@ class TestFinanceAssetCorrection(LiwanFinanceOcaCase):
         self.assertEqual(rev1.json()['value_depreciated'], 0.0)
         self.assertIn('reset_to_draft', rev1.json()['allowed_actions'])
         self.assertEqual(self.reset_to_draft(asset).status_code, 200)
+        # Even after reset-to-draft unlinks all draft lines, both historical sides stay guarded!
+        for entry_id in (move2_id, rev_move2_id):
+            detail = self.api('GET', f'{ENTRIES}/{entry_id}').json()
+            self.assertNotIn('reset_to_draft', detail['allowed_actions'])
+            self.assertRefused(self.api('POST', f'{ENTRIES}/{entry_id}/reset-to-draft', json={}), 422, 'asset_linked_entry')
+        # Re-validate and re-post -> both historical moves remain guarded.
+        self.assertEqual(self.api('POST', f'{ASSETS}/{asset["id"]}/validate', json={}).status_code, 200)
+        self.assertEqual(self.api('POST', f'{ASSETS}/compute-depreciation', json={'date': '2023-12-31'}).status_code, 200)
+        for entry_id in (move2_id, rev_move2_id):
+            self.assertRefused(self.api('POST', f'{ENTRIES}/{entry_id}/reset-to-draft', json={}), 422, 'asset_linked_entry')
 
         # Disposal move is also guarded against entry reset-to-draft.
         disp_asset = self.create_asset(purchase_value=5000, date_start='2025-01-01')
@@ -632,6 +660,8 @@ class TestFinanceAssetCorrection(LiwanFinanceOcaCase):
         self.assertAlmostEqual(self.gl_balance('400064') - base_400064, total_reg_depr, places=2)
 
         # Checkpoint 4: dispose a2 early on 2026-06-30 for 2,000 proceeds to bank account (101001).
+        base_gain = self.gl_balance('710901')
+        base_loss = self.gl_balance('580901')
         disp = self.api('POST', f'{ASSETS}/{a2["id"]}/dispose', json={
             'date_remove': '2026-06-30',
             'sale_value': 2000,
@@ -640,14 +670,162 @@ class TestFinanceAssetCorrection(LiwanFinanceOcaCase):
             'min_account_id': self.loss_account.id,
         })
         self.assertEqual(disp.status_code, 200, disp.text)
-        # 106007 now holds only a1's accumulated depreciation (10,800); a2's accumulated depreciation was cleared!
+        a2_disp = disp.json()
+        a2_total_depr = round(sum(
+            line['amount'] for line in self.deprec_lines(a2_disp) if line['posted']
+        ), 2)
+        a2_carrying = round(a2_disp['purchase_value'] - a2_total_depr, 2)
+        expected_result = round(2000.0 - a2_carrying, 2)
+        # 106007 holds only a1's accumulated depreciation (10,800); a2's accumulated depreciation cleared to 0.
         self.assertAlmostEqual(self.gl_balance('106007') - base_106007, -a1_after['value_depreciated'], places=2)
-        # 106002 holds a1's purchase_value (12,000) + a2's remaining salvage (1,000, since OCA credits depreciation_base=9,000).
-        self.assertAlmostEqual(
-            self.gl_balance('106002') - base_106002,
-            a1_after['purchase_value'] + a2_after['salvage_value'],
-            places=2,
+        # 106002 holds ONLY a1's gross cost (12,000); a2's full 10,000 (incl. 1,000 salvage) cleared to 0!
+        self.assertAlmostEqual(self.gl_balance('106002') - base_106002, a1_after['purchase_value'], places=2)
+        # Gain/loss reflects sale_value - actual carrying_value (purchase_value - accumulated_depreciation).
+        net_gl_result = round((base_gain - self.gl_balance('710901')) - (self.gl_balance('580901') - base_loss), 2)
+        self.assertAlmostEqual(net_gl_result, expected_result, places=2)
+
+    def test_disposal_with_salvage_clears_gross_cost_for_sale_scrap_and_closed_asset(self):
+        base_106002 = self.gl_balance('106002')
+        base_106007 = self.gl_balance('106007')
+
+        # 1. Sale of an open asset with salvage where sale_value is between value_residual and carrying_value (a LOSS!).
+        # purchase=10,000, salvage=2,000 -> base=8,000 (1,600/yr); post 2022 & 2023 -> depr=3,200, residual=4,800, carrying=6,800.
+        _b1, a_sale = self.create_bill_asset(validate=True, amount=10000, day='2022-01-01')
+        self.assertEqual(self.correct(a_sale, salvage_value=2000, reason='Salvage 2k').status_code, 200)
+        self.assertEqual(self.api('POST', f'{ASSETS}/compute-depreciation', json={'date': '2023-12-31'}).status_code, 200)
+        # Dispose on 2024-01-01 for 5,500 (> residual ~4,795.62, but < carrying ~6,795.62 -> MUST book a LOSS!).
+        sold = self.api('POST', f'{ASSETS}/{a_sale["id"]}/dispose', json={
+            'date_remove': '2024-01-01', 'sale_value': 5500, 'sale_account_id': self.account('101001').id,
+            'plus_account_id': self.gain_account.id, 'min_account_id': self.loss_account.id,
+        })
+        self.assertEqual(sold.status_code, 200, sold.text)
+        self.assertAlmostEqual(self.gl_balance('106002') - base_106002, 0.0, places=2)
+        self.assertAlmostEqual(self.gl_balance('106007') - base_106007, 0.0, places=2)
+        sale_move = self.env['account.asset'].browse(a_sale['id']).depreciation_line_ids.filtered(lambda row: row.type == 'remove').move_id
+        sale_balances = {row.account_id.with_company(self.company).code: round(row.balance, 2) for row in sale_move.line_ids}
+        self.assertEqual(sale_balances['106002'], -10000.0)
+        self.assertIn('580901', sale_balances)
+        self.assertNotIn('710901', sale_balances)
+        self.assertGreater(sale_balances['580901'], 1000.0)
+
+        # 2. Scrap (sale_value=0) of an open asset with salvage -> clears full 10,000, loss == carrying_value.
+        _b2, a_scrap = self.create_bill_asset(validate=True, amount=10000, day='2022-01-01')
+        self.assertEqual(self.correct(a_scrap, salvage_value=1500, reason='Salvage 1.5k').status_code, 200)
+        self.assertEqual(self.api('POST', f'{ASSETS}/compute-depreciation', json={'date': '2023-12-31'}).status_code, 200)
+        scrapped = self.api('POST', f'{ASSETS}/{a_scrap["id"]}/dispose', json={
+            'date_remove': '2024-01-01', 'min_account_id': self.loss_account.id,
+        })
+        self.assertEqual(scrapped.status_code, 200, scrapped.text)
+        self.assertAlmostEqual(self.gl_balance('106002') - base_106002, 0.0, places=2)
+        self.assertAlmostEqual(self.gl_balance('106007') - base_106007, 0.0, places=2)
+
+        # 3. Fully depreciated (close) asset with non-zero salvage (purchase=6,000, salvage=1,000, depr=5,000, carrying=1,000):
+        #    scrap -> DR 106007 5,000, DR loss 1,000, CR 106002 6,000!
+        _b3, a_closed = self.create_bill_asset(validate=True, amount=6000, day='2022-01-01')
+        self.assertEqual(self.correct(a_closed, salvage_value=1000, method_number=2, reason='2y life').status_code, 200)
+        self.assertEqual(self.api('POST', f'{ASSETS}/compute-depreciation', json={'date': '2023-12-31'}).status_code, 200)
+        closed_detail = self.api('GET', f'{ASSETS}/{a_closed["id"]}').json()
+        self.assertEqual((closed_detail['state'], closed_detail['value_residual']), ('close', 0.0))
+        disp_closed = self.api('POST', f'{ASSETS}/{a_closed["id"]}/dispose', json={
+            'date_remove': '2024-02-01', 'min_account_id': self.loss_account.id,
+        })
+        self.assertEqual(disp_closed.status_code, 200, disp_closed.text)
+        closed_move = self.env['account.asset'].browse(a_closed['id']).depreciation_line_ids.filtered(lambda row: row.type == 'remove').move_id
+        closed_balances = {row.account_id.with_company(self.company).code: round(row.balance, 2) for row in closed_move.line_ids}
+        self.assertEqual(closed_balances, {'106007': 5000.0, '580901': 1000.0, '106002': -6000.0})
+        self.assertAlmostEqual(self.gl_balance('106002') - base_106002, 0.0, places=2)
+        self.assertAlmostEqual(self.gl_balance('106007') - base_106007, 0.0, places=2)
+
+        # 4. Fully depreciated (close) asset with non-zero salvage sold AT carrying value (1,000) -> zero gain/loss line!
+        _b4, a_even = self.create_bill_asset(validate=True, amount=6000, day='2022-01-01')
+        self.assertEqual(self.correct(a_even, salvage_value=1000, method_number=2, reason='2y life').status_code, 200)
+        self.assertEqual(self.api('POST', f'{ASSETS}/compute-depreciation', json={'date': '2023-12-31'}).status_code, 200)
+        disp_even = self.api('POST', f'{ASSETS}/{a_even["id"]}/dispose', json={
+            'date_remove': '2024-02-01', 'sale_value': 1000, 'sale_account_id': self.account('101001').id,
+            'plus_account_id': self.gain_account.id, 'min_account_id': self.loss_account.id,
+        })
+        self.assertEqual(disp_even.status_code, 200, disp_even.text)
+        even_move = self.env['account.asset'].browse(a_even['id']).depreciation_line_ids.filtered(lambda row: row.type == 'remove').move_id
+        even_balances = {row.account_id.with_company(self.company).code: round(row.balance, 2) for row in even_move.line_ids}
+        self.assertEqual(even_balances, {'106007': 5000.0, '101001': 1000.0, '106002': -6000.0})
+        self.assertAlmostEqual(self.gl_balance('106002') - base_106002, 0.0, places=2)
+        self.assertAlmostEqual(self.gl_balance('106007') - base_106007, 0.0, places=2)
+
+    def test_small_remaining_balance_never_produces_negative_lines(self):
+        settings = self.env['liwan.finance.settings']._liwan_ensure(self.company)
+        # 1. Linear in both carry_forward and refuse modes: 12,000 / 5y, 2,400 posted, salvage=9,599.98 -> remaining 0.02 over 4 periods.
+        for mode in ('carry_forward', 'refuse'):
+            with self.subTest(mode=mode):
+                settings.locked_depreciation = mode
+                asset = self.create_asset(purchase_value=12000, date_start='2023-01-01', depreciate_until='2023-12-31')
+                res = self.correct(asset, salvage_value=9599.98, reason=f'Tiny remaining ({mode})')
+                self.assertEqual(res.status_code, 200, res.text)
+                lines = self.deprec_lines(res.json())
+                unposted = [line for line in lines if not line['posted']]
+                self.assertTrue(all(line['amount'] >= 0.0 for line in unposted), unposted)
+                self.assertAlmostEqual(sum(line['amount'] for line in unposted), 0.02, places=2)
+                self.assertAlmostEqual(lines[-1]['remaining_value'], 0.0, places=2)
+
+        # 2. Prorata + days_calc weighted schedule with tiny remaining 0.02 over 4 periods.
+        days_profile = self.env['account.asset.profile'].with_company(self.company).create({
+            'name': 'Days weighted 5y', 'company_id': self.company.id,
+            'account_asset_id': self.account('106002').id,
+            'account_depreciation_id': self.account('106007').id,
+            'account_expense_depreciation_id': self.account('400064').id,
+            'journal_id': self._journal(self.company, 'general').id,
+            'method': 'linear', 'method_time': 'year', 'method_number': 5, 'method_period': 'year',
+            'prorata': True, 'days_calc': True,
+        })
+        prorata_asset = self.create_asset(
+            profile_id=days_profile.id, purchase_value=10000, date_start='2023-07-01', depreciate_until='2023-12-31',
         )
+        already = prorata_asset['value_depreciated']
+        tiny_salvage = round(10000.0 - already - 0.02, 2)
+        res_days = self.correct(prorata_asset, salvage_value=tiny_salvage, reason='Tiny remaining days_calc')
+        self.assertEqual(res_days.status_code, 200, res_days.text)
+        days_lines = self.deprec_lines(res_days.json())
+        days_unposted = [line for line in days_lines if not line['posted']]
+        self.assertTrue(all(line['amount'] >= 0.0 for line in days_unposted), days_unposted)
+        self.assertAlmostEqual(sum(line['amount'] for line in days_unposted), 0.02, places=2)
+        self.assertAlmostEqual(days_lines[-1]['remaining_value'], 0.0, places=2)
+
+        # 3. Degressive with tiny remaining 0.02 over 4 FYs.
+        degr_asset = self.create_asset(purchase_value=12000, date_start='2023-01-01', depreciate_until='2023-12-31')
+        res_degr = self.correct(
+            degr_asset, salvage_value=9599.98, method='degressive', method_progress_factor=0.4,
+            reason='Tiny remaining degressive',
+        )
+        self.assertEqual(res_degr.status_code, 200, res_degr.text)
+        degr_lines = self.deprec_lines(res_degr.json())
+        degr_unposted = [line for line in degr_lines if not line['posted']]
+        self.assertTrue(all(line['amount'] >= 0.0 for line in degr_unposted), degr_unposted)
+        self.assertAlmostEqual(sum(line['amount'] for line in degr_unposted), 0.02, places=2)
+        self.assertAlmostEqual(degr_lines[-1]['remaining_value'], 0.0, places=2)
+
+    def test_bill_linked_asset_shortened_to_one_remaining_period_has_unique_dates(self):
+        settings = self.env['liwan.finance.settings']._liwan_ensure(self.company)
+        for mode in ('carry_forward', 'refuse'):
+            with self.subTest(mode=mode):
+                settings.locked_depreciation = mode
+                _bill_id, asset = self.create_bill_asset(validate=True, amount=12000, day='2022-01-01')
+                self.assertEqual(
+                    self.api('POST', f'{ASSETS}/compute-depreciation', json={'date': '2023-12-31'}).status_code, 200,
+                )
+                # Shorten 5y -> 3y (2 posted + 1 remaining): len(move_check_lines) == 3 == total_table_lines in OCA!
+                shortened = self.correct(asset, method_number=3, reason=f'Shorten bill asset ({mode})')
+                self.assertEqual(shortened.status_code, 200, shortened.text)
+                lines = self.deprec_lines(shortened.json())
+                dates = [line['date'] for line in lines]
+                self.assertEqual(dates, ['2022-12-31', '2023-12-31', '2024-12-31'])
+                self.assertEqual(len(dates), len(set(dates)))
+                self.assertEqual([line['amount'] for line in lines], [2400.0, 2400.0, 7200.0])
+                self.assertEqual((lines[-1]['depreciated_value'], lines[-1]['remaining_value']), (4800.0, 0.0))
+                # Posting the remaining period succeeds cleanly and closes the asset!
+                self.assertEqual(
+                    self.api('POST', f'{ASSETS}/compute-depreciation', json={'date': '2024-12-31'}).status_code, 200,
+                )
+                closed = self.api('GET', f'{ASSETS}/{asset["id"]}').json()
+                self.assertEqual((closed['state'], closed['value_depreciated'], closed['value_residual']), ('close', 12000.0, 0.0))
 
     # --- 8. Branch & multi-company isolation (env.company != asset.company_id) -------------------------
 

@@ -547,3 +547,60 @@ class TestFinanceAssetIdempotency(KeyedPost, LiwanFinanceOcaCase):
         self.env['liwan.finance.settings']._liwan_ensure(self.company).module_assets = False
         self.assertRefused(self.send(correct_route, correct_body, 'asset-correct-1'), 403, 'module_disabled')
         self.assertRefused(self.send(rev_route, rev_body, 'asset-reverse-1'), 403, 'module_disabled')
+
+    def test_parent_cannot_replay_branch_asset_correction_or_reversal_after_revocation(self):
+        branch = self.env['res.company'].create({'name': 'Correction replay branch', 'parent_id': self.company.id})
+        self.manager.company_ids = [Command.link(branch.id)]
+        assignment = self.env['liwan.access.assignment']._liwan_access_create({
+            'user_id': self.manager.id, 'role_id': self.env.ref('liwan_finance.role_finance_manager').id, 'company_id': branch.id,
+        })
+        journal = self.env['account.journal'].with_company(branch).create({'name': 'Branch corr journal', 'code': 'BCOR', 'type': 'general'})
+        asset_account = self.env['account.account'].with_company(branch).create({
+            'code': '989911', 'name': 'Branch fixed asset', 'account_type': 'asset_fixed',
+        })
+        profile = self.profile.with_company(branch).copy({
+            'name': 'Branch corr profile', 'company_id': branch.id, 'journal_id': journal.id, 'account_asset_id': asset_account.id,
+        })
+        asset = self.env['account.asset'].with_company(branch).create(self.asset_body(profile_id=profile.id, company_id=branch.id))
+        asset.validate()
+        self.authenticate(self.manager.login, MANAGER_PASSWORD)
+        self.assertEqual(self.api('POST', f'{ASSETS}/compute-depreciation', json={'date': '2025-12-31'}).status_code, 200)
+
+        correct_route = f'{ASSETS}/{asset.id}/correct'
+        correct_body = {'salvage_value': 1000, 'reason': 'Branch idempotent correction'}
+        corr1 = self.send(correct_route, correct_body, 'branch-correct-1')
+        self.assertEqual(corr1.status_code, 200, corr1.text)
+        self.assertEqual(self.send(correct_route, correct_body, 'branch-correct-1').json(), corr1.json())
+
+        latest = [line for line in corr1.json()['lines'] if line['type'] == 'depreciate' and line['posted']][-1]
+        orig_move = self.env['account.move'].browse(latest['entry']['id'])
+        rev_route = f'{ASSETS}/{asset.id}/lines/{latest["id"]}/reverse'
+        rev_body = {'reason': 'Branch idempotent reversal'}
+        rev1 = self.send(rev_route, rev_body, 'branch-reverse-1')
+        self.assertEqual(rev1.status_code, 200, rev1.text)
+        self.assertEqual(self.send(rev_route, rev_body, 'branch-reverse-1').json(), rev1.json())
+
+        # Switching branch assets off refuses replay with 403 module_disabled.
+        settings = self.env['liwan.finance.settings']._liwan_ensure(branch)
+        settings.module_assets = False
+        self.assertRefused(self.send(correct_route, correct_body, 'branch-correct-1'), 403, 'module_disabled')
+        self.assertRefused(self.send(rev_route, rev_body, 'branch-reverse-1'), 403, 'module_disabled')
+
+        # Re-enabling branch assets and revoking branch grant refuses replay with 404 not_found (no body leak).
+        settings.module_assets = True
+        assignment._liwan_access_unlink()
+        self.authenticate(self.manager.login, MANAGER_PASSWORD)
+        for route, body, key in (
+            (correct_route, correct_body, 'branch-correct-1'),
+            (rev_route, rev_body, 'branch-reverse-1'),
+        ):
+            replay = self.send(route, body, key)
+            self.assertRefused(replay, 404, 'not_found')
+            self.assertNotIn('"id"', replay.text)
+        self.assertEqual(len(orig_move.reversal_move_ids), 1)
+        self.assertEqual(
+            self.env['liwan.finance.audit.event'].search_count([
+                ('company_id', '=', branch.id), ('action', '=', 'asset_corrected'), ('res_id', '=', asset.id),
+            ]),
+            1,
+        )

@@ -134,9 +134,7 @@ class LiwanFinanceActions(models.AbstractModel):
             can_post = self.env['liwan.access.service']._liwan_has_capability(
                 self.env.user, 'finance.entries.post', company=entry.company_id,
             )
-            asset_linked = can_post and bool(self.env['account.asset.line'].search(
-                [('move_id', '=', entry.id), ('type', 'in', ('depreciate', 'remove'))], limit=1,
-            ))
+            asset_linked = can_post and entry._liwan_is_asset_linked_entry()
             if not asset_linked:
                 offers.append(('reset_to_draft', 'finance.entries.post', 'has_reconciliations' if reconciled else locked))
             if reconciled:

@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo import api, fields, models
+from odoo import Command, api, fields, models
 from odoo.exceptions import AccessError
 
 from odoo.addons.liwan_finance.models.posting_gate import (
@@ -66,23 +66,50 @@ class AccountAsset(models.Model):
             })
 
     def _liwan_spread_group(self, lines, total):
-        """Spread ``total`` across ``lines`` (by days when ``days_calc`` is set, else equally) with exact sum."""
+        """Spread ``total`` across ``lines`` via cumulative rounded targets so no line is ever negative."""
         currency = self.company_id.currency_id
-        total = currency.round(total) + 0.0
+        total = max(0.0, currency.round(total) + 0.0)
         count = len(lines)
         if not count:
             return
-        total_days = sum(line['days'] for line in lines) if self.days_calc else 0
+        use_days = bool(self.days_calc) and sum(line['days'] for line in lines) > 0
+        weights = [line['days'] for line in lines] if use_days else [1] * count
+        total_weight = sum(weights)
         allocated = 0.0
-        for index, line in enumerate(lines):
+        cum_weight = 0
+        for index, (line, weight) in enumerate(zip(lines, weights)):
+            cum_weight += weight
             if index == count - 1:
-                amount = currency.round(total - allocated) + 0.0
-            elif total_days > 0:
-                amount = currency.round(total * line['days'] / total_days) + 0.0
+                target = total
             else:
-                amount = currency.round(total / count) + 0.0
+                target = currency.round(total * cum_weight / total_weight) + 0.0
+            target = min(total, max(allocated, target))
+            amount = currency.round(target - allocated) + 0.0
             line['amount'] = amount
             allocated = currency.round(allocated + amount) + 0.0
+
+    def _liwan_normalize_remaining_table(self, table, table_i_start, line_i_start, last_line):
+        """Remove duplicate/stale entries OCA's catch-up hack appends when ``len(move_check_lines) == total_table_lines``."""
+        last_date = last_line.line_date if last_line else None
+        seen_dates = set()
+        for idx, entry in enumerate(table[table_i_start:]):
+            start = line_i_start if idx == 0 else 0
+            prefix = entry['lines'][:start]
+            cleaned = []
+            prev_date = last_date if (idx == 0 and last_date) else (
+                prefix[-1]['date'] if prefix else entry['date_start']
+            )
+            for line in entry['lines'][start:]:
+                day = line['date']
+                if (last_date and day <= last_date) or day in seen_dates:
+                    continue
+                seen_dates.add(day)
+                item = dict(line)
+                if item.get('days', 0) <= 0:
+                    item['days'] = max(1, (day - prev_date).days)
+                cleaned.append(item)
+                prev_date = day
+            entry['lines'] = prefix + cleaned
 
     def _liwan_spread_prospective_table(self, table, table_i_start, line_i_start, depreciated_value_posted):
         """Replace OCA's catch-up adjustment on remaining lines with IAS 8.36 / IAS 16.51 prospective spreading."""
@@ -91,7 +118,7 @@ class AccountAsset(models.Model):
         target_base = self.depreciation_base - (
             self.salvage_value if self.method in ('linear-limit', 'degr-limit') else 0.0
         )
-        remaining = currency.round(target_base - depreciated_value_posted) + 0.0
+        remaining = max(0.0, currency.round(target_base - depreciated_value_posted) + 0.0)
         groups = []
         for idx, entry in enumerate(table[table_i_start:]):
             lines = entry['lines'][line_i_start if idx == 0 else 0:]
@@ -125,9 +152,9 @@ class AccountAsset(models.Model):
                 full_count = len(entry['lines'])
                 if full_count and len(lines) < full_count:
                     fy_base = fy_base * len(lines) / full_count
-                fy_amount = currency.round(min(fy_base, fy_remaining)) + 0.0
+                fy_amount = max(0.0, currency.round(min(fy_base, fy_remaining)) + 0.0)
             self._liwan_spread_group(lines, fy_amount)
-            fy_remaining = currency.round(fy_remaining - sum(line['amount'] for line in lines)) + 0.0
+            fy_remaining = max(0.0, currency.round(fy_remaining - sum(line['amount'] for line in lines)) + 0.0)
 
     def _liwan_apply_correction(self, values, *, recompute=False):
         """Apply metadata and/or prospective estimate changes on an ``open`` asset.
@@ -336,6 +363,7 @@ class AccountAsset(models.Model):
         posted_lines,
     ):
         if self.env.context.get('liwan_prospective_spread'):
+            self._liwan_normalize_remaining_table(table, table_i_start, line_i_start, last_line)
             if posted_lines or (
                 self.method in ('degressive', 'degr-linear', 'degr-limit') and self.method_time != 'year'
             ):
@@ -406,6 +434,35 @@ class AccountAsset(models.Model):
 
 class AccountAssetLine(models.Model):
     _inherit = 'account.asset.line'
+
+    def _compute_values(self):
+        """Keep running ``depreciated_value`` and ``remaining_value`` accurate on unposted lines after base changes.
+
+        OCA derives the first new line's ``depreciated_value`` from ``depreciation_base - previous.remaining_value``,
+        which becomes stale when ``salvage_value`` (and thus ``depreciation_base``) is revised prospectively while
+        historical posted/opening lines retain their original ``remaining_value``. Recompute unposted lines in ``self``
+        from the asset's current ``depreciation_base`` and chronological cumulative depreciation without modifying
+        historical posted lines.
+        """
+        super()._compute_values()
+        exclude_ids = set(self.env.context.get('no_compute_asset_line_ids') or ())
+        dlines = self.filtered(
+            lambda line: line.type == 'depreciate' and line.id not in exclude_ids and not line.move_check,
+        )
+        if not dlines:
+            return
+        for asset in dlines.asset_id:
+            currency = asset.company_id.currency_id
+            base = asset.depreciation_base
+            all_lines = (asset.depreciation_line_ids | dlines).filtered(
+                lambda line: line.type == 'depreciate' and line.id not in exclude_ids,
+            ).sorted(lambda line: (line.line_date, line._origin.id or 0))
+            running = 0.0
+            for line in all_lines:
+                if line in dlines:
+                    line.depreciated_value = currency.round(running) + 0.0
+                    line.remaining_value = currency.round(base - running - line.amount) + 0.0
+                running = currency.round(running + line.amount) + 0.0
 
     def _liwan_reverse_move(self, reversal_date, reason=False):
         """Reverse this posted depreciation line's move via a balanced ``account.move.reversal`` entry.
@@ -507,3 +564,58 @@ class AccountAssetLine(models.Model):
         if {'init_entry', 'amount', 'line_date', 'asset_id', 'type', 'move_id'} & set(vals):
             self._liwan_enforce_depreciate_policy(normalize=False)
         return res
+
+
+class AccountAssetRemove(models.TransientModel):
+    _inherit = 'account.asset.remove'
+
+    def _get_removal_data(self, asset, residual_value):
+        """Clear full gross cost ``purchase_value`` and compute gain/loss from actual carrying value.
+
+        OCA credits ``account_asset_id`` for ``depreciation_base`` only, stranding non-zero ``salvage_value`` on the
+        fixed asset account whenever ``purchase_value > depreciation_base``. Adjust the lines returned by ``super()``
+        so the fixed asset account clears to zero and gain/loss reflects ``sale_value - (purchase_value - depreciated)``.
+        """
+        move_lines = super()._get_removal_data(asset, residual_value)
+        currency = asset.company_id.currency_id
+        salvage_gap = currency.round(asset.purchase_value - asset.depreciation_base) + 0.0
+        if currency.is_zero(salvage_gap):
+            return move_lines
+        profile = asset.profile_id
+        carrying_value = currency.round(residual_value + salvage_gap) + 0.0
+        last_index = len(move_lines) - 1
+        adjusted = []
+        has_residual_line = False
+        for index, command in enumerate(move_lines):
+            vals = dict(command[2])
+            if vals.get('account_id') == profile.account_asset_id.id:
+                gross = currency.round(asset.purchase_value) + 0.0
+                comp = currency.compare_amounts(gross, 0)
+                vals['debit'] = -gross if comp < 0 else 0.0
+                vals['credit'] = gross if comp > 0 else 0.0
+            elif self.posting_regime == 'residual_value' and vals.get('account_id') == self.account_residual_value_id.id:
+                has_residual_line = True
+                comp = currency.compare_amounts(carrying_value, 0)
+                vals['debit'] = carrying_value if comp > 0 else 0.0
+                vals['credit'] = -carrying_value if comp < 0 else 0.0
+            elif self.posting_regime == 'gain_loss_on_sale' and index == last_index:
+                balance = currency.round(self.sale_value - carrying_value) + 0.0
+                if currency.is_zero(balance):
+                    continue
+                comp = currency.compare_amounts(balance, 0)
+                vals['account_id'] = self.account_plus_value_id.id if comp > 0 else self.account_min_value_id.id
+                vals['debit'] = -balance if comp < 0 else 0.0
+                vals['credit'] = balance if comp > 0 else 0.0
+            adjusted.append(Command.create(vals))
+        if self.posting_regime == 'residual_value' and not has_residual_line and not currency.is_zero(carrying_value):
+            comp = currency.compare_amounts(carrying_value, 0)
+            adjusted.append(Command.create({
+                'name': asset.name,
+                'account_id': self.account_residual_value_id.id,
+                'analytic_distribution': asset.analytic_distribution,
+                'debit': carrying_value if comp > 0 else 0.0,
+                'credit': -carrying_value if comp < 0 else 0.0,
+                'partner_id': asset.partner_id.id or False,
+                'asset_id': asset.id,
+            }))
+        return adjusted
