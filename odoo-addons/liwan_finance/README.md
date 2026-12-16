@@ -698,6 +698,11 @@ attachments. Rejection or withdrawal releases it. The final decision does not po
 the current company policy, actual approvers, posting rights and accounting locks. Resetting a posted document to draft
 requires a new approval. Payroll documents are resumed only through the originating application.
 
+Recording a completed gateway refund requires `payments.refund` in the order's company. The refund service locks
+the order and checks the amount and replay rules before generating any credits. Only those new credit notes linked
+to its completed refund children use that authorization instead of manual invoice posting and approval. Accounting
+locks, VAT and ZATCA checks still apply. A gateway callback cannot adopt a draft invoice or a manual credit note.
+
 `payment_posting_mode` defaults to `immediate`, incompatible with active payment review or separation. Choose
 `draft_then_post` in the same settings write to enable them. Registering against invoices then records the intended
 allocations without settling invoices. Posting compares outstanding amounts and recalculates the settlement before

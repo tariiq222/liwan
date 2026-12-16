@@ -9,7 +9,7 @@ from odoo import SUPERUSER_ID, fields, models
 from odoo.exceptions import AccessError, LockError
 
 from . import posting_source
-from .payment_transaction import generated_invoice
+from .payment_transaction import generated_credit, generated_invoice
 from .posting_gate import PostingRefused, is_period_locked
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_core.models.protected_write import marked
@@ -313,7 +313,8 @@ def check_post_right(doc, family):
         return
     env['liwan.entitlement.service'].require('finance.enabled')
     access = env['liwan.access.service']
-    if not generated_invoice(doc) and not access._liwan_has_capability(env.user, f'finance.{family}.post', company=doc.company_id):
+    automated = generated_invoice(doc) or generated_credit(doc)
+    if not automated and not access._liwan_has_capability(env.user, f'finance.{family}.post', company=doc.company_id):
         raise AccessError(env._('Posting this document requires its posting permission.'))
     if family == 'invoices' and any(line.asset_profile_id and not line.asset_id for line in doc.invoice_line_ids):
         if not access._liwan_has_capability(env.user, 'finance.assets.manage', company=doc.company_id):
@@ -341,6 +342,10 @@ def check_post(doc):
         return
     env = doc.env
     check_post_right(doc, kind.family)
+    if generated_credit(doc):
+        # Payment refund authorization replaces human review only for this new credit.
+        # The enclosing move gate still locks it and enforces the period, VAT and EDI checks.
+        return
     # A registered kind without a provisioned row is a configuration error, never an exemption.
     policy(doc)
     check_conversion(doc)

@@ -4,6 +4,7 @@ from odoo.exceptions import AccessError, LockError, UserError
 
 from .access_service import ORDERS_READ, REFUND, SYSTEM_ADMIN
 from .payer_service import STUCK_AFTER, payment_stuck
+from odoo.addons.liwan_core.models.protected_write import marked
 
 OPEN_STATES = ('draft', 'sent')
 ONLINE_ORDER = ('liwan_payment_deadline', '!=', False)
@@ -148,7 +149,11 @@ class LiwanPaymentsService(models.AbstractModel):
             credit_notes = order._liwan_credit_notes(to_credit)
         refunds = self._liwan_refund_payments(order, amount, reference, credit_notes)
         refunds._set_done()
-        refunds._post_process()
+        # The gateway has already returned the money. Only this authorized, locked order's
+        # freshly generated credits may be posted by these children, including split refunds.
+        links = {(tx.id, note.id) for tx in refunds for note in credit_notes}
+        with marked(self.env, {'liwan.payments.refund_credits': links}):
+            refunds._post_process()
         # Who recorded which gateway refund: the order is elevated, so its author is the caller, named here.
         order.message_post(author_id=self.env.user.partner_id.id, body=self.env._(
             "Refund of %(amount)s recorded under the gateway reference %(reference)s.", amount=amount, reference=reference,

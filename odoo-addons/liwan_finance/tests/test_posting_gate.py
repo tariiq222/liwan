@@ -375,6 +375,50 @@ class TestPostingGate(LiwanFinanceOcaCase):
         self.assertFalse(transaction.is_post_processed or transaction.payment_id)
         self.assertEqual(invoice.state, 'draft')
 
+    def refund_of_posted_invoice(self):
+        invoice = self.draft_invoice(day=OPEN_DAY)
+        invoice.action_post()
+        tx = self.gateway_transaction(invoice_ids=[Command.set(invoice.ids)], state='done', is_post_processed=True)
+        credit = invoice._reverse_moves([{'date': OPEN_DAY}])
+        refund = tx._create_child_transaction(115, is_refund=True, provider_reference='R-GATE-1', invoice_ids=[Command.set(credit.ids)])
+        refund._set_done()
+        return refund, credit
+
+    def test_done_refund_cannot_adopt_a_human_credit_note_or_forge_its_provenance(self):
+        refund, credit = self.refund_of_posted_invoice()
+        with self.assertRaises(PostingRefused) as caught, self.env.cr.savepoint():
+            refund.with_context(liwan_refund_credits=[(refund.id, credit.id)])._post_process()
+        self.assertEqual(caught.exception.code, 'not_posted')
+        self.assertFalse(refund.is_post_processed or refund.payment_id)
+        self.assertEqual(credit.state, 'draft')
+
+    def test_only_the_generated_refund_credit_is_exempt_from_invoice_review(self):
+        refund, credit = self.refund_of_posted_invoice()
+        refund.payment_id = self.draft_payment(OPEN_DAY)
+        settings = self.env['liwan.finance.settings'].with_user(self.manager).with_company(self.company)._liwan_current()
+        settings._liwan_apply(settings.revision, modules={'approvals': True})
+        settings.env['liwan.operation.process']._liwan_default_process('customer_invoice', settings.revision)
+        settings._liwan_apply(settings.revision, policy={'customer_invoice': {'approval': 'always'}})
+        manual = credit.reversed_entry_id._reverse_moves([{'date': OPEN_DAY}])
+        with marked(self.env, {'liwan.payments.refund_credits': [(refund.id, credit.id)]}):
+            refund._post_process()
+        self.assertEqual(credit.state, 'posted')
+        self.assertFalse(credit.liwan_approval_request_id)
+        with self.assertRaises(PostingRefused) as caught:
+            manual.action_post()
+        self.assertEqual(caught.exception.code, 'approval_required')
+        self.assertEqual(manual.state, 'draft')
+
+    def test_generated_refund_credit_keeps_the_period_lock_and_loses_its_marker_on_refusal(self):
+        refund, credit = self.refund_of_posted_invoice()
+        self.force_lock('2099-12-31')
+        with self.env.cr.savepoint(), marked(self.env, {'liwan.payments.refund_credits': [(refund.id, credit.id)]}):
+            self.assertGateRefuses(refund._post_process)
+        self.assertEqual(credit.state, 'draft')
+        with self.assertRaises(PostingRefused) as caught:
+            refund._post_process()
+        self.assertEqual(caught.exception.code, 'not_posted')
+
     def test_an_online_payment_cannot_move_a_locked_invoice_to_an_open_period(self):
         invoice = self.draft_invoice()
         transaction = self.gateway_transaction(invoice_ids=[Command.set(invoice.ids)], state='done')
