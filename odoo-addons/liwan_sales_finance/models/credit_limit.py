@@ -1,0 +1,132 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+from contextvars import ContextVar
+
+from odoo import api, models
+from odoo.exceptions import AccessError
+
+from .sale_order import CONFIRMED, FINANCE_FEATURE, SALES_FEATURE
+from odoo.addons.liwan_finance.models.approval_control import lock
+from odoo.addons.liwan_finance.models.credit_limit import (
+    CREDIT_LIMIT_WARNING,
+    is_credit_limit_blocking,
+    prepare_confirm_credit_check,
+)
+from odoo.addons.liwan_sales.models.sale_order import (
+    ConfirmationHeld,
+    record_confirm_warning,
+)
+
+BLOCKED_MSG = 'Order cannot be confirmed because the customer credit limit would be exceeded.'
+_CONFIRMING = ContextVar('liwan_sales_finance_confirming', default=None)
+
+
+def _checked_confirm_active(orders):
+    active = _CONFIRMING.get()
+    return bool(active and active[0] is orders.env.cr and set(orders.ids) <= active[1])
+
+
+class SaleOrderCreditLimit(models.Model):
+    _inherit = 'sale.order'
+
+    def _liwan_credit_bridge_active(self):
+        entitlement = self.env['liwan.entitlement.service']
+        return bool(entitlement._liwan_feature_included(SALES_FEATURE) and entitlement._liwan_feature_included(FINANCE_FEATURE))
+
+    def _liwan_exempt_paid(self):
+        """True iff this non-staff online order is fully collected in the same currency via verified captures."""
+        self.ensure_one()
+        if not self.env.su or self.liwan_staff_document or not (self.liwan_payment_deadline and self.require_payment):
+            return False
+        if self.state not in ('draft', 'sent') or self.currency_id.compare_amounts(self.amount_total, 0.0) <= 0:
+            return False
+        lock(self)
+        lock(self.order_line)
+        txs = self.transaction_ids
+        lock(txs)
+        lock(txs.child_transaction_ids)
+        self.env.flush_all()
+        self.invalidate_recordset()
+        self.order_line.invalidate_recordset()
+        txs.invalidate_recordset()
+        txs.child_transaction_ids.invalidate_recordset()
+        if self.liwan_staff_document or not (self.liwan_payment_deadline and self.require_payment):
+            return False
+        if self.state not in ('draft', 'sent') or self.currency_id.compare_amounts(self.amount_total, 0.0) <= 0:
+            return False
+        registered = set(self.env['liwan.payments.provider.registry']._liwan_provider_map())
+        payments = self.transaction_ids.filtered(lambda tx: tx.state == 'done' and tx.operation != 'refund')
+        if not payments or self.transaction_ids.filtered(
+            lambda tx: tx.state == 'done' and tx.operation == 'refund' and tx.source_transaction_id not in payments,
+        ):
+            return False
+        seen = set()
+        for tx in payments:
+            identity = (tx.provider_id.id, tx.provider_reference)
+            if (
+                self.currency_id.compare_amounts(tx.amount, 0.0) <= 0 or tx.operation != 'online_redirect'
+                or tx.provider_code not in registered or not tx.provider_reference or identity in seen
+                or tx.sale_order_ids != self or tx.company_id != self.company_id or tx.partner_id != self.partner_id
+                or tx.currency_id != self.currency_id or tx.source_transaction_id or (tx.invoice_ids - self.invoice_ids)
+            ):
+                return False
+            seen.add(identity)
+            if any(child.operation != 'refund' for child in tx.child_transaction_ids):
+                return False
+            for refund in tx.child_transaction_ids.filtered(lambda c: c.state == 'done'):
+                if (
+                    self.currency_id.compare_amounts(refund.amount, 0.0) >= 0 or refund.source_transaction_id != tx
+                    or refund.company_id != self.company_id or refund.currency_id != self.currency_id
+                    or (refund.sale_order_ids - self)
+                ):
+                    return False
+        return self.currency_id.compare_amounts(self._liwan_net_received(), self.amount_total) >= 0
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        if self._liwan_credit_bridge_active():
+            default_state = self.env.context.get('default_state')
+            for vals in vals_list:
+                if vals.get('state', default_state) == CONFIRMED:
+                    company = self.env['res.company'].browse(vals.get('company_id')) or self.env.company
+                    if is_credit_limit_blocking(company):
+                        raise ConfirmationHeld(CREDIT_LIMIT_WARNING, BLOCKED_MSG)
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if vals.get('state') == CONFIRMED and self._liwan_credit_bridge_active() and not _checked_confirm_active(self):
+            for order in self.filtered(lambda o: o.state != CONFIRMED):
+                if is_credit_limit_blocking(order.company_id):
+                    raise ConfirmationHeld(CREDIT_LIMIT_WARNING, BLOCKED_MSG)
+        return super().write(vals)
+
+    def action_confirm(self):
+        if not self or not self._liwan_credit_bridge_active():
+            return super().action_confirm()
+        self.check_access('write')
+        if not self.env.su and (self.company_id - self.env.companies):
+            raise AccessError(self.env._('Access denied for company.'))
+        if not self.filtered(lambda o: o.state in ('draft', 'sent')):
+            return super().action_confirm()
+        defer_mail = len(self) > 1 and bool(self.env.context.get('send_email'))
+        with self.env.cr.savepoint():
+            result = True
+            for order in self.sorted('id'):
+                verdict, touch_fence = ('allow', None)
+                if order.state in ('draft', 'sent') and not order._liwan_exempt_paid():
+                    verdict, touch_fence = prepare_confirm_credit_check(order)
+                    if verdict == 'block':
+                        raise ConfirmationHeld(CREDIT_LIMIT_WARNING, BLOCKED_MSG)
+                token = _CONFIRMING.set((self.env.cr, frozenset((order.id,))))
+                try:
+                    target = order.with_context(send_email=False) if defer_mail else order
+                    result = super(SaleOrderCreditLimit, target).action_confirm()
+                finally:
+                    _CONFIRMING.reset(token)
+                if touch_fence:
+                    touch_fence()
+                if verdict == 'warn' and order.state == CONFIRMED:
+                    record_confirm_warning(order, CREDIT_LIMIT_WARNING)
+                self.env.flush_all()
+            if defer_mail:
+                self._send_order_confirmation_mail()
+            return result

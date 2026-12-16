@@ -16,6 +16,7 @@ from odoo.addons.liwan_sales.models.access_service import (
     QUOTATIONS_MANAGE,
     READ,
 )
+from odoo.addons.liwan_sales.models.sale_order import collect_confirm_warnings
 from odoo.addons.liwan_sales.serializers.order import (
     dump_order,
     dump_orders,
@@ -127,6 +128,10 @@ class SalesOrdersController(http.Controller):
     @requires_capability(ORDERS_CONFIRM)
     def move_order(self, order_id, **_):
         action = request.httprequest.path.rsplit('/', 1)[1]
+        if action == 'confirm':
+            with collect_confirm_warnings(request.env, order_id) as warnings:
+                order = _service()._liwan_transition(order_id, action)
+            return {**_detail(order), 'warnings': warnings}
         return _detail(_service()._liwan_transition(order_id, action))
 
     @http.route('/api/v1/sales/orders/<int:order_id>/cancel', type='json2', auth='user', methods=['POST'], readonly=False)
