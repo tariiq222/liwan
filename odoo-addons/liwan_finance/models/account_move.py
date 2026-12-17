@@ -30,6 +30,10 @@ _KIND = object()
 _CLOSING = object()
 _CASH_BASIS = 'liwan.finance.cash_basis'
 _REVERSAL = 'liwan.finance.reversal'
+# The rate difference and cash basis entries of the partials being unlinked, which stock reverses after the partials are
+# gone (``account.partial.reconcile.unlink``); set only there.
+_UNDONE_EXCHANGE = 'liwan.finance.undone_exchange'
+_UNDONE_CASH_BASIS = 'liwan.finance.undone_cash_basis'
 
 
 class AccountPartialReconcile(models.Model):
@@ -47,6 +51,14 @@ class AccountPartialReconcile(models.Model):
     def _create_tax_cash_basis_moves(self):
         with marked(self.env, {_CASH_BASIS: self.ids}):
             return super()._create_tax_cash_basis_moves()
+
+    def unlink(self):
+        """Stock unlinks the partials first and then reverses their rate difference and cash basis entries, which by then
+        have lost the link that makes them system entries (``exchange_move_id``, ``tax_cash_basis_rec_id``). They keep
+        their kind for the call, so their reversals post as theirs, never as journal entries typed by hand."""
+        cash_basis = self.env['account.move'].search([('tax_cash_basis_rec_id', 'in', self.ids)])
+        with marked(self.env, {_UNDONE_EXCHANGE: self.exchange_move_id.ids, _UNDONE_CASH_BASIS: cash_basis.ids}):
+            return super().unlink()
 
 
 class AccountMove(models.Model):
@@ -209,8 +221,11 @@ class AccountMove(models.Model):
             if self.env.context.get('_liwan_origin') is not _KIND or marked not in kinds.values():
                 raise PostingRefused(self.env._('Unknown posting kind.'), 'invalid')
             return marked
-        if self.move_type == 'entry' and self.tax_cash_basis_rec_id:
+        undone = self.env.cr.precommit.data
+        if self.move_type == 'entry' and (self.tax_cash_basis_rec_id or self.id in undone.get(_UNDONE_CASH_BASIS, ())):
             return kinds['cash_basis']
+        if self.move_type == 'entry' and self.id in undone.get(_UNDONE_EXCHANGE, ()):
+            return kinds['exchange_difference']
         if self.move_type == 'entry' and self.reversed_entry_id and self.reversed_entry_id._liwan_posting_kind().system:
             return self.reversed_entry_id._liwan_posting_kind()  # the reversal of a rate difference or cash basis entry
         if self.origin_payment_id:
