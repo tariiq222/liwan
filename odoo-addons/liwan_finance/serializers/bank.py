@@ -11,6 +11,7 @@ from .parsing import (
 )
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_finance.models.bank_rule_engine import Previews, line_amounts
+from odoo.addons.liwan_finance.models.finance_settings import RULES_WITH_REVIEW
 
 STATEMENT_FIELDS = frozenset({'journal_id', 'date', 'name', 'balance_start', 'balance_end_real', 'lines'})
 STATEMENT_LINE_FIELDS = frozenset({'date', 'payment_ref', 'partner_id', 'amount', 'foreign_currency', 'amount_currency'})
@@ -65,13 +66,20 @@ def dump_bank_line(line, proposal=None):
 
 
 def dump_bank_lines(lines):
-    """The statement lines in the order given; the pending proposals of all of them are read together."""
-    proposals = lines.env['liwan.finance.bank.proposal'].search([('statement_line_id', 'in', lines.ids), ('state', '=', 'pending')])
+    """The statement lines in the order given; the pending proposals of all of them are read together.
+
+    A proposal is shown only while its company matches with review (a leftover of a switch back to ``certain_only`` is
+    never offered), and one whose rule can no longer propose is shown as clearing nothing (``balanced`` false, no lines).
+    """
+    settings = lines.env['liwan.finance.settings']
+    reviewing = lines.company_id.filtered(lambda company: settings._liwan_choice('auto_match_scope', company) == RULES_WITH_REVIEW)
+    open_lines = lines.filtered(lambda line: line.company_id in reviewing and not line.is_reconciled)
+    proposals = lines.env['liwan.finance.bank.proposal'].search([('statement_line_id', 'in', open_lines.ids), ('state', '=', 'pending')])
     previews = Previews(lines.env)
     by_line = {proposal.statement_line_id.id: proposal for proposal in proposals}
     return [
         dump_bank_line(line, dump_rule_proposal(by_line[line.id], *previews.of(line, by_line[line.id].reconcile_model_id)))
-        if line.id in by_line and not line.is_reconciled else dump_bank_line(line)
+        if line.id in by_line else dump_bank_line(line)
         for line in lines
     ]
 

@@ -2,6 +2,7 @@
 """Matching a bank statement with reconciliation rules: proposals, their confirmation and rejection, and the gates around them."""
 from functools import partial
 from inspect import unwrap
+from time import monotonic
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -15,6 +16,8 @@ from .oca_common import BANK, BANK_LINES, LiwanFinanceOcaCase
 from .write_common import PASSWORD
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_finance.controllers import finance_bank
+from odoo.addons.liwan_finance.models import bank_rule_engine
+from odoo.addons.liwan_finance.models.approval_control import lock as approval_lock
 
 RULES = '/api/v1/finance/reconcile-models'
 SETTINGS = '/api/v1/finance/settings'
@@ -258,12 +261,81 @@ class TestFinanceBankRules(LiwanFinanceOcaCase):
             {'account_id': self.fees.id, 'amount_type': 'regex', 'amount_string': r'FEE ([\d.,]+)', 'label': 'Read'},
             {'account_id': self.fees.id, 'amount_type': 'percentage', 'amount_string': 100, 'label': 'Rest'},
         ])
-        for text in ('FEE 1,2,3', 'FEE 1.234,567,8', 'FEE 1,25.0.0'):
+        for text in ('FEE 1,2,3', 'FEE 1.234,567,8', 'FEE 1,25.0.0', 'FEE 12.500'):
             with self.subTest(text=text):
                 statement, _lines = self.statement(lines=[{'date': '2026-10-27', 'payment_ref': f'Bank fee {text}', 'amount': -1300}])
                 plan = self.auto(statement['id'])
                 self.assertEqual(plan['proposed'], [])
                 self.assertEqual([item['reason'] for item in plan['review']], ['no_match'])
+
+    def test_a_later_rule_still_proposes_when_an_earlier_one_cannot_read_the_amount(self):
+        self.review()
+        self.rule(name='Reads', sequence=1, lines=[
+            {'account_id': self.fees.id, 'amount_type': 'regex', 'amount_string': r'FEE ([\d.,]+)', 'label': 'Read'},
+            {'account_id': self.fees.id, 'amount_type': 'percentage', 'amount_string': 100, 'label': 'Rest'},
+        ])
+        whole = self.rule(name='Whole', sequence=2)
+        statement, _lines = self.statement(lines=[{'date': '2026-10-27', 'payment_ref': 'Bank fee FEE 12.500', 'amount': -50}])
+        [proposed] = self.auto(statement['id'])['proposed']
+        self.assertEqual(proposed['rule']['id'], whole['id'])
+
+    # --- the time of matching and what a statement shows ----------------------------------------------
+
+    def test_a_request_matches_rules_for_a_bounded_time_and_says_which_lines_are_left(self):
+        self.review()
+        self.rule()
+        statement, lines = self.statement(lines=[{'date': '2026-10-27', 'payment_ref': f'Bank fee {number}', 'amount': -10 - number} for number in range(6)])
+        original, tried = finance_bank.first_match, []
+
+        def first_match(*args, **kwargs):
+            tried.append(True)
+            if len(tried) > 2:
+                raise bank_rule_engine.MatchTimeSpentError
+            return original(*args, **kwargs)
+
+        with patch.object(finance_bank, 'first_match', first_match):
+            plan = self.auto(statement['id'], apply=True)
+        self.assertEqual(len(plan['proposed']), 2)
+        left = [item for item in plan['review'] if item['reason'] == 'failed']
+        self.assertEqual(len(left), 4)
+        self.assertTrue(all('time' in item['message'] for item in left))
+        self.assertEqual(len(self.env['liwan.finance.bank.proposal'].search([('statement_line_id', 'in', list(lines.values()))])), 2)
+        # nothing was lost: the lines left are matched by the next run
+        again = self.auto(statement['id'], apply=True)
+        self.assertEqual((len(again['proposed']), [item['reason'] for item in again['review']]), (6, []))
+
+    def test_two_thousand_worst_case_lines_are_answered_within_the_time_of_a_request(self):
+        self.review()
+        self.rule(match_label='match_regex', match_label_param='a*a*b', name='Worst accepted')
+        statement = self.env['account.bank.statement'].with_company(self.company).create({
+            'date': '2026-10-31',
+            'line_ids': [Command.create({'journal_id': self.bank.id, 'date': '2026-10-28', 'payment_ref': 'a' * 128, 'amount': -10 - number}) for number in range(2000)],
+        })
+        started = monotonic()
+        with patch.object(bank_rule_engine, 'MATCH_SECONDS', 1.0):
+            plan = self.auto(statement.id)
+        self.assertLess(monotonic() - started, 60)
+        self.assertEqual(plan['proposed'], [])
+        reasons = {item['reason'] for item in plan['review']}
+        self.assertEqual(len(plan['review']), 2000)
+        self.assertTrue(reasons <= {'no_match', 'failed'} and 'failed' in reasons, reasons)
+        self.assertTrue(all('time' in item['message'] for item in plan['review'] if item['reason'] == 'failed'))
+
+    def test_a_statement_shows_no_proposal_outside_review_and_shows_one_whose_rule_cannot_propose_as_clearing_nothing(self):
+        statement, line_id, proposal = self.proposed_fee()
+        shown = self.api('GET', f'{BANK}/{statement["id"]}').json()['lines']
+        self.assertEqual({line['id']: line['proposal'] is not None for line in shown}[line_id], True)
+        proposal.reconcile_model_id.match_label = 'match_regex'
+        proposal.reconcile_model_id.match_label_param = r'(a+)+$'
+        result = self.api('GET', f'{BANK}/{statement["id"]}')
+        self.assertEqual(result.status_code, 200, result.text)
+        [kept] = [line['proposal'] for line in result.json()['lines'] if line['id'] == line_id]
+        self.assertEqual((kept['id'], kept['balanced'], kept['lines']), (proposal.id, False, []))
+        proposal.reconcile_model_id.match_label = 'contains'
+        self.env['liwan.finance.settings']._liwan_row(self.company).auto_match_scope = 'certain_only'
+        shown = self.api('GET', f'{BANK}/{statement["id"]}').json()['lines']
+        self.assertEqual([line['proposal'] for line in shown], [None, None])
+        self.assertRefused(self.confirm(line_id, proposal.id), 422, 'rules_disabled')
 
     # --- confirming and rejecting ---------------------------------------------------------------------
 
@@ -773,7 +845,7 @@ class TestFinanceBankRuleRace(TransactionCase):
             env = api.Environment(cursor, SUPERUSER_ID, {'allowed_company_ids': [company_id]})
             return env['liwan.finance.bank.proposal'].search([('statement_line_id', '=', line_id), ('state', '=', 'pending')]).ids
 
-    def test_a_run_that_applies_waits_for_a_switch_in_flight_and_then_reads_the_new_scope(self):
+    def test_a_run_that_applies_is_refused_while_a_switch_is_in_flight_and_then_reads_the_new_scope(self):
         fixture = self._fixture()
         company_id, _accounts, _bank, statement_id, *_rest, line_id = fixture
         try:
@@ -787,13 +859,72 @@ class TestFinanceBankRuleRace(TransactionCase):
                     with self.registry.cursor() as switcher:
                         switcher_env = api.Environment(switcher, SUPERUSER_ID, {'allowed_company_ids': [company_id]})
                         self._switch_to_certain_only(switcher_env, company_id)
-                        # the switch holds the row of the setting: the run is told the row is busy, not that it may proceed
+                        # the switch holds the row of the setting: the write of the proposals is refused as busy
                         with self.assertRaises(LiwanAccessRule) as caught:
                             service_model.retrying(partial(run, loser_env), env=loser_env)
                         self.assertEqual(caught.exception.code, 'conflict')
                         switcher.commit()
                     # it began before the switch committed: its snapshot still reads the old scope, which the lock refuses
                     answer = service_model.retrying(partial(run, loser_env), env=loser_env)
+            self.assertEqual((answer['scope'], answer['proposed']), ('certain_only', []))
+            self.assertEqual(self._pending(company_id, line_id), [])
+        finally:
+            self._cleanup(fixture)
+
+    def _during_the_computation(self, fixture, action):
+        """``first_match`` as the run calls it, doing ``action(company_id)`` once before the first line is matched."""
+        original, done = finance_bank.first_match, []
+
+        def first_match(*args, **kwargs):
+            if not done:
+                done.append(True)
+                action(fixture[0])
+            return original(*args, **kwargs)
+
+        return patch.object(finance_bank, 'first_match', first_match)
+
+    def test_a_posting_is_not_blocked_while_a_run_computes_its_matches(self):
+        fixture = self._fixture()
+        company_id, _accounts, _bank, statement_id, *_rest, line_id = fixture
+        try:
+            self._settle_without_proposal(fixture)
+
+            def post_meanwhile(company_id):
+                # what a posting does with the policy row of the company: lock it, skipping a busy one
+                with self.registry.cursor() as poster:
+                    env = api.Environment(poster, SUPERUSER_ID, {'allowed_company_ids': [company_id]})
+                    approval_lock(env['liwan.finance.settings']._liwan_row(env['res.company'].browse(company_id)))
+                    poster.rollback()
+
+            stub = RuleRaceRequest(None)
+            with patch.object(finance_bank, 'request', stub), patch.object(finance_bank, 'require_capability'):
+                with self._during_the_computation(fixture, post_meanwhile), self.registry.cursor() as cursor:
+                    env = api.Environment(cursor, SUPERUSER_ID, {'allowed_company_ids': [company_id]})
+                    answer = self._apply(stub, statement_id)(env)
+                    cursor.commit()
+            self.assertEqual([item['line_id'] for item in answer['proposed']], [line_id])
+            self.assertEqual(len(self._pending(company_id, line_id)), 1)
+        finally:
+            self._cleanup(fixture)
+
+    def test_a_switch_committed_during_a_run_leaves_no_visible_or_confirmable_proposal(self):
+        fixture = self._fixture()
+        company_id, _accounts, _bank, statement_id, *_rest, line_id = fixture
+        try:
+            self._settle_without_proposal(fixture)
+
+            def switch_meanwhile(company_id):
+                with self.registry.cursor() as switcher:
+                    self._switch_to_certain_only(api.Environment(switcher, SUPERUSER_ID, {'allowed_company_ids': [company_id]}), company_id)
+                    switcher.commit()
+
+            stub = RuleRaceRequest(None)
+            with patch.object(finance_bank, 'request', stub), patch.object(finance_bank, 'require_capability'):
+                with self._during_the_computation(fixture, switch_meanwhile), self.registry.cursor() as cursor:
+                    env = api.Environment(cursor, SUPERUSER_ID, {'allowed_company_ids': [company_id]})
+                    self.assertFalse(env['account.bank.statement.line'].browse(line_id).is_reconciled)
+                    answer = service_model.retrying(partial(self._apply(stub, statement_id), env), env=env)
+                    cursor.commit()
             self.assertEqual((answer['scope'], answer['proposed']), ('certain_only', []))
             self.assertEqual(self._pending(company_id, line_id), [])
         finally:

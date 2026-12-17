@@ -59,8 +59,9 @@ export const FinanceReconcileModelLineInputSchema = z.object({
   /**
    * A percentage above 0 and at most 100 (as text or number), a positive fixed amount, or the pattern of a `regex` line.
    * A pattern (this one and `match_label_param` with `match_regex`) is a bounded regular expression of at most 255
-   * characters: no backreference or lookaround, no repeated group holding a repetition or an alternation, at most 3 wide
-   * repetitions (`*`, `+`, `{n,}`); the server answers 422 `invalid` on the field otherwise.
+   * characters with a budget of choices under 20,000 over the first 128 characters of the text: no backreference or
+   * lookaround, no repeated group holding a choice (a variable repetition or an alternation), and few open repetitions
+   * (`INV\s*(\d+)` fits, three `*` or `+` before a required tail do not); the server answers 422 `invalid` on the field.
    */
   amount_string: z.union([z.string().min(1).max(255), z.number().positive()]),
   tax_ids: z.array(id).optional(),

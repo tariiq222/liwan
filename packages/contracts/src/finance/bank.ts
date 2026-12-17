@@ -218,7 +218,7 @@ export const FinanceBankAutoReconcileSchema = z.object({
   matched: z.array(z.object({ line_id: id, move_line_id: id, entry: z.string() }).strict()),
   /** Lines a rule fits and clears; `proposal_id` is null until `apply` writes the proposal. */
   proposed: z.array(FinanceBankRuleBookingSchema.extend({ line_id: id, proposal_id: id.nullable() }).strict()),
-  /** Lines left to a person: several candidates, none, a rule that does not clear the line (`rule_unbalanced`), or refused (`failed`, with `message`). */
+  /** Lines left to a person: several candidates, none, a rule that does not clear the line (`rule_unbalanced`), or refused (`failed`, with `message`: a locked period, or the matching time of the request ran out, so apply again). */
   review: z.array(z.object({
     line_id: id,
     reason: z.enum(['ambiguous', 'no_match', 'rule_unbalanced', 'failed']),

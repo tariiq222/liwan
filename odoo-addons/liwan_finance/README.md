@@ -515,9 +515,13 @@ A proposal belongs to the rule as it was when it was made: archiving a rule, or 
 a proposal whose rule has since been archived, left incomplete, outside the pattern subset below, no longer fits the line's
 conditions or books fixed amounts in a currency other than the line's is 422 `rule_inactive`, and booking such a rule by
 hand (`reconcile_model_id`) is 422 `invalid` on `reconcile_model_id`. An `apply` run also removes the pending proposal of a
-line that has become ambiguous or failed since (a dry run writes nothing), and it locks the settings row that answers for
-the company, as the settings write does, before it reads `auto_match_scope`: a switch to `certain_only` either finishes
-first or the run is refused with 409 `conflict`, so it never leaves new pending proposals behind.
+line that has become ambiguous or failed since (a dry run writes nothing). The matching is computed first, without locks,
+so postings and other writers of the company are never held up by a long run; only to write the proposals does the run lock
+the lines and then the settings row that answers for the company, as the settings write does. A switch to `certain_only`
+either commits first (the run is retried on its new snapshot and reads the new scope) or is refused as busy, so no proposal
+is written behind it; a statement shows its pending proposals only while the company matches with review, and one whose
+rule can no longer propose is shown with no lines and `balanced: false`. One request matches rules for at most
+`MATCH_SECONDS` (5 s); the lines it did not reach are in `review` as `failed` with a message to apply again.
 Switching to `rules_with_review` turns every rule of the company that would reconcile by itself (archived ones too)
 into a manual one in the same operation; switching back removes the pending proposals and keeps the rules. Both write
 the settings audit event with the count. A company in `rules_with_review` refuses `trigger='auto_reconcile'` on
@@ -532,15 +536,22 @@ exceed the bank line and the rule is `rule_unbalanced`.
 
 Patterns (`match_regex` and the amount of a `regex` line) run on text from the bank, and Python's `re` backtracks, so
 `models/safe_regex.py` accepts a bounded subset only, at validation (422 `invalid` on the field) and again before a stored
-pattern is compiled (a rule that fails it is `configured: false`, proposes nothing and cannot be booked): at most 255
-characters; no backreference, lookaround, conditional, comment or inline flag; a repeated group may hold neither a variable
-repetition nor an alternation (`(a+)+`, `(a|b)*`; a fixed `(\d{3},)*` is fine); no repeat above 100; at most 3 wide
-repetitions (`*`, `+`, `{n,}` or a repeat above 20), which bounds the worst case at a low-degree polynomial; the pattern is
-searched in the first 128 characters of the reference or note. An amount read from the label follows the separators: when
-`.` and `,` both appear the last one is the decimal mark; a repeated separator groups thousands; a single separator before
-exactly three digits groups thousands (`1,250` is 1250) except in a currency of three decimals, where it is ambiguous; any
-other single separator is the decimal mark. Arabic and Persian digits and separators are read. A text that stays ambiguous
-gives no amount and the rule proposes nothing for the line.
+pattern is compiled (a rule that fails it is `configured: false`, proposes nothing and cannot be booked). A pattern has a
+budget of choices that must stay under 20,000 over the first 128 characters of the reference or note (nothing longer is
+searched): each variable quantifier (`?`, `*`, `+`, `{m,n}`) multiplies it by the lengths it can take (`?` 2, `\d{1,3}` 3,
+`.*` 129), an alternation adds its branches, a group repeated a fixed number of times is raised to that power, and a
+quantifier at the very end of the pattern counts 1 because the first match ends the search. A group with a choice inside
+(`(a+)+`, `(a|b)*`) is never repeated a variable number of times; backreferences, lookaround, conditionals, comments and
+inline flags are refused, groups nest at most 16 deep, a repeat count is at most 100 and a pattern at most 255 characters;
+anything the scanner does not understand is refused. The cap was set by measurement (the worst accepted random pattern
+stays under about 50 ms from every start position of adversarial texts). `INV\s*(\d+)`, `FEE (\d+[.,]\d+)`,
+`fee.*?(\d+[.,]\d+)` and `\bVAT\s*(\d+)%` pass; `fee\s*(\d+[.,]\d+)\s*SAR` (three open repetitions before a required
+tail) and `a?` repeated thirty times do not. An amount read from the label follows the separators: when `.` and `,` both
+appear the last one is the decimal mark; a repeated separator groups thousands; a single `,` before exactly three digits
+groups thousands (`1,250` is 1250) except in a currency of three decimals, where it is ambiguous; a single `.` before exactly
+three digits (`12.500`) is ambiguous in every currency; any other single separator is the decimal mark. Arabic and Persian
+digits and separators, the Arabic comma included, are read. A text that stays ambiguous gives no amount: that rule proposes
+nothing for the line, and a later rule may still propose.
 
 Amounts are computed in the currency of the bank transaction (the line's foreign currency, else its journal's) and
 carried to the company currency at the rate the bank applied (`company amount / transaction amount`), the rounding

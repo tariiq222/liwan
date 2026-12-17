@@ -13,6 +13,7 @@ that turns a rule and a statement line into them; it is used to preview a propos
 """
 import re
 from dataclasses import dataclass, field
+from time import monotonic
 
 from odoo import Command, fields
 from odoo.tools import html2plaintext
@@ -21,10 +22,13 @@ from .safe_regex import compile_safe, search
 from odoo.addons.liwan_finance.serializers.analytic import distribution_shares
 
 PERCENTAGE_TYPES = ('percentage', 'percentage_st_line')
+# The time one request may spend matching rules against statement lines; the patterns are bounded one by one
+# (``safe_regex``), this bounds their sum over a statement.
+MATCH_SECONDS = 5.0
 # Digits and separators of Arabic and Persian labels read as the ASCII ones a number is parsed from.
 ASCII_DIGITS = str.maketrans({
     **{chr(0x0660 + digit): str(digit) for digit in range(10)}, **{chr(0x06F0 + digit): str(digit) for digit in range(10)},
-    '\u066b': '.', '\u066c': ',',
+    '\u066b': '.', '\u066c': ',', '\u060c': ',',
 })
 AMOUNT_TEXT = re.compile(r'[0-9][0-9.,]*')
 FIRST_GROUP = re.compile(r'[1-9][0-9]{0,2}')
@@ -72,9 +76,10 @@ def parse_amount(text, decimals):
     """The number written in ``text``, or None when it can be read two ways or is not a number.
 
     The last separator is the decimal mark when both ``.`` and ``,`` appear (the other only groups thousands); a
-    separator that repeats groups thousands; a single separator followed by exactly three digits groups thousands in a
-    currency of at most two decimals (``1,250`` is 1250) and is ambiguous in one of three (``1,250`` is 1.250 or 1250),
-    and any other single separator is the decimal mark. Digits and separators of Arabic labels are read as ASCII ones.
+    separator that repeats groups thousands. A single ``,`` before exactly three digits groups thousands in a currency of
+    at most two decimals (``1,250`` is 1250) and is ambiguous in one of three; a single ``.`` before exactly three digits is
+    ambiguous (``12.500`` is 12.5 or 12500) in any currency; any other single separator is the decimal mark. Digits and
+    separators of Arabic labels (including the Arabic comma and thousands separator) are read as ASCII ones.
     """
     text = text.translate(ASCII_DIGITS).strip()
     if not AMOUNT_TEXT.fullmatch(text):
@@ -93,13 +98,14 @@ def parse_amount(text, decimals):
         return float(grouped) if grouped else None
     integer, fraction = text.split(mark)
     if len(fraction) == 3 and FIRST_GROUP.fullmatch(integer):
-        return float(integer + fraction) if decimals < 3 else None
+        return float(integer + fraction) if mark == ',' and decimals < 3 else None
     return float(f'{integer}.{fraction or 0}')
 
 
 def _extract_amount(pattern, texts, decimals):
     """The amount a ``regex`` rule line reads from the first text it matches: 0.0 when no text matches, None when the
-    match is not a number ``parse_amount`` can read without guessing (the rule then proposes nothing for the line).
+    match is not a number ``parse_amount`` can read without guessing (the rule then books nothing for that line, and a
+    later rule may still propose).
 
     Two capture groups are the integer and the decimal part; otherwise the match is a number as ``parse_amount`` reads it.
     """
@@ -243,7 +249,7 @@ def compute_lines(line, rule, residual, residual_company, fiscal_positions):
     taxes included, and each amount reaches the company currency at the rate ``residual_company / residual``, the one the
     bank applied; when the lines clear the transaction the rounding of the company currency is settled on the largest
     one, so both currencies clear together. A rule that reads an amount from the label and cannot read it without guessing
-    books nothing.
+    books nothing for the line.
     """
     currency, line_amount, _company_amount = line_amounts(line)
     company_currency = line.company_id.currency_id
@@ -304,14 +310,31 @@ def compute_lines(line, rule, residual, residual_company, fiscal_positions):
     )
 
 
-def first_match(line, rules, rejected_rule_ids, fiscal_positions):
+class MatchTimeSpentError(Exception):
+    """The request has used its ``MATCH_SECONDS`` of rule matching."""
+
+
+class MatchBudget:
+    """The time left for matching rules in one request, checked between two rules."""
+
+    def __init__(self):
+        self.deadline = monotonic() + MATCH_SECONDS
+
+    def spend_check(self):
+        """``MatchTimeSpentError`` once the time is used up."""
+        if monotonic() > self.deadline:
+            raise MatchTimeSpentError
+
+
+def first_match(line, rules, rejected_rule_ids, fiscal_positions, budget):
     """``(rule, computation)`` of the first rule that fits ``line`` and books something, or None.
 
     Rules are tried in order; one the caller already rejected for this line is skipped, and so is one whose fixed amounts
-    are not in the line's currency.
+    are not in the line's currency. ``MatchTimeSpentError`` when ``budget`` runs out before the next rule is tried.
     """
     currency, amount, company_amount = line_amounts(line)
     for rule in rules:
+        budget.spend_check()
         if rule.id in rejected_rule_ids or not rule.usable_in(currency) or not rule.matches(line):
             continue
         computation = compute_lines(line, rule, -amount, -company_amount, fiscal_positions)
@@ -354,12 +377,18 @@ class Previews:
         self.fiscal_positions = {}
 
     def rule(self, record):
+        """The loaded rule, or None for one that cannot propose (archived, incomplete or with a pattern ``safe_regex``
+        refuses): such a rule is never compiled."""
         if record.id not in self.rules:
-            self.rules[record.id] = compile_rule(record)
+            usable = record.active and record._liwan_is_configured()
+            self.rules[record.id] = compile_rule(record) if usable else None
         return self.rules[record.id]
 
     def of(self, line, record):
-        """``(rule, computation)`` of the rule ``record`` for the open statement line ``line``."""
+        """``(rule, computation)`` of the rule ``record`` for the open statement line ``line``; a rule that cannot propose
+        books nothing and clears nothing."""
         rule = self.rule(record)
+        if not rule:
+            return record, Computation(lines=[], total=0.0, company_total=0.0, balanced=False, has_tax=False)
         _currency, amount, company_amount = line_amounts(line)
         return rule, compute_lines(line, rule, -amount, -company_amount, self.fiscal_positions)
