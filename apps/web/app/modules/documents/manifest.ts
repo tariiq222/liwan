@@ -3,11 +3,11 @@ import type { AppManifest } from '../types'
 const manifest: AppManifest = {
   id: 'documents', feature: null, routePrefixes: ['/documents', '/account/documents'],
   appCard: { category: 'team', plan: 'included', surface: 'lav' },
-  rail: [{ id: 'documents', labelKey: 'documents.title', icon: 'i-lucide-files', to: '/documents', order: 70, footer: 1 }],
+  rail: [{ id: 'documents', labelKey: 'documents.title', icon: 'i-lucide-files', to: '/documents', order: 70, base: 1 }],
   nav: [{ to: '/documents', labelKey: 'documents.title', icon: 'i-lucide-files', shortcut: '6', capability: 'documents.items.read' }],
   contextLinks: () => [
     { id: 'new-document', labelKey: 'documents.new', icon: 'i-lucide-plus', to: '/documents/new', capability: 'documents.items.manage', pinned: true },
-    { id: 'documents', labelKey: 'documents.title', icon: 'i-lucide-files', to: '/documents', capability: 'documents.items.read' },
+    { id: 'documents', labelKey: 'documents.title', icon: 'i-lucide-folder-open', to: '/documents', capability: 'documents.items.read' },
   ],
   landing: [{ path: '/documents', capability: 'documents.items.read' }],
   personal: [{

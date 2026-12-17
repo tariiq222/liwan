@@ -6,7 +6,7 @@ const apps = ['tasks', 'projects', 'crm', 'chat', 'hr', 'finance', 'inbox']
 const item = (id: string) => ({ id, labelKey: id, icon: 'i-lucide-box', to: `/${id}` })
 const rail = (): ShellRailModel => {
   const applications = apps.map(item)
-  return { core: [item('home'), item('meetings')], footer: [item('documents'), item('operations')], applications, utility: [item('settings')], all: applications }
+  return { core: [item('home'), item('meetings')], base: [item('documents'), item('operations')], applications, unpinned: [item('ai')], utility: [item('settings')], all: applications }
 }
 
 describe('rail pins', () => {
@@ -36,7 +36,7 @@ describe('rail pins', () => {
     expect(list.map(entry => entry.id)).toEqual(['tasks', 'hr'])
     expect(pinnedApplications(rail(), [])).toEqual([])
   })
-  it('keeps a stored pin of a footer application out of the pins and the list', () => {
+  it('keeps a stored pin of a base application out of the pins and the list', () => {
     expect(resolveRailPins(apps, ['operations', 'documents', 'hr'])).toEqual(['hr'])
     expect(pinnedApplications(rail(), ['operations', 'documents', 'hr']).map(entry => entry.id)).toEqual(['hr'])
   })

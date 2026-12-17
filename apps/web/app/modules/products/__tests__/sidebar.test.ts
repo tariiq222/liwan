@@ -7,9 +7,8 @@ const route = (path: string, query: Record<string, unknown> = {}): AppSidebarRou
 const activeRows = (current: AppSidebarRoute) => productsSidebar.rows.filter(item => item.active(current)).map(item => item.id)
 
 describe('the products sidebar menu', () => {
-  it('is the products manifest menu: a create link, one flat row and no recent records', () => {
+  it('is the products manifest menu: one flat row and no recent records', () => {
     expect(manifest.sidebar).toBe(productsSidebar)
-    expect(manifest.contextLinks?.('/products').find(link => link.id === productsSidebar.create)).toMatchObject({ pinned: true, capability: 'products.manage' })
     expect(productsSidebar.rows.map(item => [item.id, item.capability])).toEqual([['products', 'products.read']])
     expect(productsSidebar.recent).toBeUndefined()
   })

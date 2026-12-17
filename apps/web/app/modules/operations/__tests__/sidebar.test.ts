@@ -9,9 +9,8 @@ const route = (path: string, query: Record<string, unknown> = {}): AppSidebarRou
 const activeRows = (current: AppSidebarRoute) => operationsSidebar.rows.filter(item => item.active(current)).map(item => item.id)
 
 describe('the operations sidebar menu', () => {
-  it('keeps the manifest create action, three flat rows in original order, and no recent section', () => {
+  it('keeps three flat rows in original order, and no recent section', () => {
     expect(manifest.sidebar).toBe(operationsSidebar)
-    expect(manifest.contextLinks?.('/operations').find(link => link.id === operationsSidebar.create)).toMatchObject({ pinned: true, capability: 'operations.requests.create' })
     expect(operationsSidebar.rows.map(item => [item.id, item.labelKey, item.to.path, item.capability])).toEqual([
       ['operation-mine', 'operations.nav.mine', '/operations', 'operations.requests.read'],
       ['operation-pending', 'operations.nav.pending', '/operations/pending', 'operations.requests.read'],
@@ -76,6 +75,6 @@ describe('the operations sidebar menu', () => {
       ['operation-mine', 6],
       ['operation-pending', 2],
     ])
-    expect(item.actions.map(action => action.id)).toEqual(['new-operation'])
+    expect('actions' in item).toBe(false)
   })
 })

@@ -12,7 +12,7 @@ const meta = {
       { id: 'home', label: 'يومي', icon: 'i-lucide-house', to: '/', active: true },
       { id: 'tasks', label: 'مهامي', icon: 'i-lucide-check-square', to: '/my-tasks', active: false },
       { id: 'chat', label: 'المحادثات', icon: 'i-lucide-message-circle', to: '/chat', active: false },
-      { id: 'ai', label: 'Liwan AI', icon: 'i-lucide-sparkles', to: '/ai', active: false },
+      { id: 'ai', label: 'ليوان AI', icon: 'i-lucide-sparkles', to: '/ai', active: false },
       { id: 'more', label: 'المزيد', icon: 'i-lucide-layout-grid', active: false },
     ],
   },

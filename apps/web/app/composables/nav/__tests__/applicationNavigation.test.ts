@@ -75,18 +75,21 @@ describe('shared section hierarchy across applications', () => {
       expect(selected.map(row => row.to)).toEqual([`/finance/partners?kind=${kind}`])
     }
   })
-  it('nests the document archive only when permitted and otherwise retains a direct link', () => {
+  it('nests the document archive only when permitted, omits create actions, and otherwise retains a direct link', () => {
     const capabilities = ['liwan.internal', 'documents.items.read']
     const direct = buildModule('documents', '/documents', capabilities).sections.flatMap(section => section.items).find(row => row.id === 'documents')!
     expect(direct.to).toBe('/documents')
     expect(direct.children).toBeUndefined()
-    const archived = buildModule('documents', '/documents', [...capabilities, 'documents.items.archive'], { archived: '1' }).sections.flatMap(section => section.items).find(row => row.id === 'documents')!
-    expect(archived.children?.find(row => row.id === 'archived-documents')).toMatchObject({ active: true, to: { path: '/documents', query: { archived: '1' } } })
+    const menu = buildModule('documents', '/documents', [...capabilities, 'documents.items.manage', 'documents.items.archive'], { archived: '1' })
+    expect('actions' in menu).toBe(false)
+    const archived = menu.sections.flatMap(section => section.items).find(row => row.id === 'documents')!
+    expect(archived.children?.find(row => row.id === 'archived-documents')).toMatchObject({ active: true, testId: 'quick-view-archived-documents', to: { path: '/documents', query: { archived: '1' } } })
+    expect(archived.children?.some(child => child.id === 'new-document')).toBe(false)
   })
 })
 
 describe('unified application navigation', () => {
-  it('keeps all meeting destinations flat inside two titled sections with one primary create action', () => {
+  it('keeps all meeting destinations flat inside two titled sections with no create actions', () => {
     const item = build().find(item => item.id === 'meetings')!
     expect(item).toBeDefined()
     expect(item.sections.map(section => [section.id, section.title, section.items.map(row => row.id)])).toEqual([
@@ -94,21 +97,18 @@ describe('unified application navigation', () => {
       ['meetings-organization', 'meetingsUi.sidebarOrganization', ['meeting-series']],
     ])
     expect(item.sections.flatMap(section => section.items).every(row => !row.children)).toBe(true)
-    expect(item.actions.filter(action => typeof action.to === 'object' && action.to.path === '/meetings/new')).toHaveLength(1)
-    expect(item.actions[0]).toMatchObject({ id: 'new-meeting', primary: true })
+    expect('actions' in item).toBe(false)
   })
   it('does not carry an operations filter into an unopened meetings menu', () => {
     const item = build('/operations', { state: 'done', mine: '1', project_id: '99' }).find(item => item.id === 'meetings')!
     expect(item.active).toBe(false)
     const rows = item.sections.flatMap(section => section.items)
     expect(rows.filter(row => row.active).map(row => row.id)).toEqual(['meetings'])
-    const create = item.actions.find(action => action.id === 'new-meeting')!
-    expect(create.to).toEqual({ path: '/meetings/new', query: { returnTo: '/meetings' } })
   })
-  it('keeps creation and unavailable applications out of a read-only menu', () => {
+  it('keeps unavailable applications and create actions out of a read-only menu', () => {
     const items = build('/meetings', {}, { capabilities: ['liwan.internal', 'meetings.read'] })
     const meetings = items.find(item => item.id === 'meetings')!
-    expect(meetings.actions).toEqual([])
+    expect('actions' in meetings).toBe(false)
     expect(items.some(item => item.id === 'operations')).toBe(false)
   })
   it('keeps meetings lit on list filters and lights recent meetings when opened', () => {
@@ -157,10 +157,9 @@ describe('the flat projects menu', () => {
     applicationNavigation({ identity, route: route(path, query), activeId: 'projects', contextLinks: contextLinksForModule('projects', identity, path), translate: key => key, ...extra }).find(item => item.id === 'projects')!
   const rows = (item: ReturnType<typeof projectsMenu>) => item.sections.flatMap(section => section.items)
 
-  it('lists one level of pages with the create action first and no branches', () => {
+  it('lists one level of pages with no create actions and no branches', () => {
     const item = projectsMenu('/projects')
-    expect(item.actions.map(action => action.id)).toEqual(['new-project'])
-    expect(item.actions[0]).toMatchObject({ primary: true, to: { path: '/projects/new', query: { returnTo: '/projects' } } })
+    expect('actions' in item).toBe(false)
     expect(rows(item).map(row => row.id)).toEqual(['project-dashboard', 'projects', 'tasks', 'projects-attention'])
     expect(rows(item).every(row => !row.children)).toBe(true)
   })
@@ -192,6 +191,6 @@ describe('the flat projects menu', () => {
     const item = projectsMenu('/projects', {}, {}, { capabilities: ['liwan.internal', 'pmo.projects.read'] })
     expect(item.sections.length).toBe(1)
     expect(rows(item).map(row => row.id)).toEqual(['project-dashboard', 'projects', 'projects-attention'])
-    expect(item.actions).toEqual([])
+    expect('actions' in item).toBe(false)
   })
 })
