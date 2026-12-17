@@ -1,11 +1,17 @@
 {
   "items": [
     {
-      "company_id": 17,
+      "company_id": 101,
       "date": "2025-01-31",
       "id": 1,
-      "rate": 3.8000000000000003
+      "rate": 3.75
+    },
+    {
+      "company_id": null,
+      "date": "2025-01-20",
+      "id": 2,
+      "rate": 3.72
     }
   ],
-  "total": 1
+  "total": 2
 }
