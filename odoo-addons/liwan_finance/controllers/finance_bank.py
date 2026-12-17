@@ -631,8 +631,9 @@ class FinanceBankController(http.Controller):
     def confirm_proposals(self, statement_id, **payload):
         """Confirms the proposals of ``proposal_ids`` one by one: each line settles or fails on its own (``failed``).
 
-        The patterns of all the rules share the matching time of the request (``MATCH_SECONDS``): the proposals left when it
-        is spent are ``failed`` with code ``time_spent``, to confirm again."""
+        The patterns of all the rules share the matching time of the request (``MATCH_SECONDS``): once it is spent, the
+        remaining proposals whose rules run patterns are ``failed`` with code ``time_spent``, to confirm again; the others
+        still confirm."""
         require_capability('finance.bank.manage')
         statement = _find_statement(statement_id)
         ids = parse_proposals_confirm(payload)

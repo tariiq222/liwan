@@ -254,7 +254,7 @@ export type FinanceBankImportPreview = z.infer<typeof FinanceBankImportPreviewSc
 export type FinanceBankImportFormat = z.infer<typeof FinanceBankImportFormatSchema>
 export type FinanceBankImportRead = z.infer<typeof FinanceBankImportReadSchema>
 export type FinanceBankImportColumns = z.infer<typeof FinanceBankImportColumnsSchema>
-/** POST /bank-statements/{id}/proposals/confirm: the lines booked, and each proposal that was refused with the code of the refusal (`time_spent` for the proposals left when the matching time of the request ran out; they stay pending). */
+/** POST /bank-statements/{id}/proposals/confirm: the lines booked, and each proposal that was refused with the code of the refusal (`time_spent` for the remaining proposals whose rules run patterns, once the matching time of the request is spent: they stay pending and the others still confirm). */
 export const FinanceBankProposalsBatchConfirmResultSchema = z.object({
   confirmed: z.array(FinanceBankLineSchema),
   failed: z.array(z.object({ proposal_id: id, line_id: id, code: z.string(), message: z.string() }).strict()),

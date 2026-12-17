@@ -512,7 +512,7 @@ reconcile (`reconcile_model_id`, alone or after items) books the leftover with a
 reconciliation clears the line's pending proposal. Lock order: statement line, then proposal, then journal items.
 A proposal belongs to one rule: when a run finds another rule for the line, the pending row is deleted and a new one is
 made, so the id a person saw answers 409 `conflict` and the person never confirms a rule other than the one shown. A proposal belongs to the rule as it was when it was made: archiving a rule, or changing its conditions or lines
-(`PATCH` with any condition or `lines`; a name or sequence alone keeps them), removes its pending proposals; confirming
+(`PATCH` with any condition or `lines`; a name or sequence alone keeps them), removes its pending proposals; a matching run that read the rule before the change was saved can still add a proposal of the old version, and confirming it checks the rule again and books from its current version; confirming
 a proposal whose rule has since been archived, left incomplete, outside the pattern subset below, no longer fits the line's
 conditions or books fixed amounts in a currency other than the line's is 422 `rule_inactive`, and booking such a rule by
 hand (`reconcile_model_id`) is 422 `invalid` on `reconcile_model_id`. An `apply` run also removes the pending proposal of a
