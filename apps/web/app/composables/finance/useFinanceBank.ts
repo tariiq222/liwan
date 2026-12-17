@@ -24,6 +24,7 @@ import {
 import { ApiError } from '../useApi'
 import type { BankListParams } from '@/components/finance/bank/bankListParams'
 import { financeInvoiceKeys } from './useFinanceInvoices'
+import { financePartnerCreditLimitKeys } from './useFinancePartnerCreditLimit'
 
 export const financeBankKeys = {
   all: ['finance', 'bank'] as const,
@@ -104,6 +105,8 @@ function useBankWrite<T, R>(request: (input: T) => Promise<R>, options: { refres
     onSuccess: () => Promise.all([
       qc.invalidateQueries({ queryKey: financeBankKeys.all }),
       qc.invalidateQueries({ queryKey: financeInvoiceKeys.all }),
+      // Matching a deposit at the bank clears its cheques, which leave the credit exposure.
+      qc.invalidateQueries({ queryKey: financePartnerCreditLimitKeys.all }),
     ]),
   })
 }

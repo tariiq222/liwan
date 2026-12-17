@@ -37117,6 +37117,14 @@
         },
         "type": "object"
       },
+      "FinanceCreditOpenChequesSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "count",
+          "ignore"
+        ],
+        "type": "string"
+      },
       "FinanceCurrencyListSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -45268,6 +45276,18 @@
             "minLength": 1,
             "type": "string"
           },
+          "open_cheque_amount": {
+            "anyOf": [
+              {
+                "maximum": 999999999999.99,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "partner_id": {
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
@@ -45283,6 +45303,7 @@
           "credit_limit",
           "use_partner_credit_limit",
           "account_default_credit_limit",
+          "open_cheque_amount",
           "can_manage"
         ],
         "type": "object"
@@ -50932,6 +50953,13 @@
             ],
             "type": "string"
           },
+          "credit_open_cheques": {
+            "enum": [
+              "count",
+              "ignore"
+            ],
+            "type": "string"
+          },
           "effective_source_revision": {
             "maximum": 9007199254740991,
             "minimum": 0,
@@ -51313,6 +51341,13 @@
                       ],
                       "type": "string"
                     },
+                    "credit_open_cheques": {
+                      "enum": [
+                        "count",
+                        "ignore"
+                      ],
+                      "type": "string"
+                    },
                     "modules": {
                       "additionalProperties": false,
                       "properties": {
@@ -51406,6 +51441,13 @@
                   "off",
                   "warn",
                   "block"
+                ],
+                "type": "string"
+              },
+              "credit_open_cheques": {
+                "enum": [
+                  "count",
+                  "ignore"
                 ],
                 "type": "string"
               },
@@ -51507,6 +51549,13 @@
               "off",
               "warn",
               "block"
+            ],
+            "type": "string"
+          },
+          "credit_open_cheques": {
+            "enum": [
+              "count",
+              "ignore"
             ],
             "type": "string"
           },
@@ -52267,6 +52316,7 @@
           "fx_revaluation_method",
           "fx_reversal",
           "credit_limit_mode",
+          "credit_open_cheques",
           "account_default_credit_limit",
           "can_manage",
           "revision"

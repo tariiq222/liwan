@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { FinanceCreditLimitModeSchema, type FinanceCreditLimitMode, type FinanceSettings, type FinanceSettingsPatch } from '@liwan/contracts'
+import { FinanceCreditLimitModeSchema, FinanceCreditOpenChequesSchema, type FinanceCreditLimitMode, type FinanceCreditOpenCheques, type FinanceSettings, type FinanceSettingsPatch } from '@liwan/contracts'
 import { ApiError } from '@/composables/useApi'
 import { saveErrorMessage } from '@/utils/formFeedback'
 import { useSaveFinanceSettings } from '@/composables/finance/useFinanceSettings'
 import { formatCreditLimitInput, parseCreditLimitInput, type CreditLimitAmountIssue } from '../creditLimitAmount'
 
 // The company's customer credit-limit policy: off, warn or block on sales-order confirmation (invoices only ever warn),
-// and the fallback limit customers follow unless a partner overrides it. `can_manage` alone governs editing; the
-// approval flow's inherited-policy controls do not apply here because this setting is per company and never inherited.
+// whether a received cheque stays in the exposure until the bank collects it, and the fallback limit customers follow
+// unless a partner overrides it. `can_manage` alone governs editing; the approval flow's inherited-policy controls do not
+// apply here. Each setting belongs to the company that owns the document and a new branch starts with a copy of its
+// parent's; the counted cheques themselves are the customer's across the main company and its branches.
 const props = defineProps<{
   settings: FinanceSettings
   currency: string
@@ -25,16 +27,21 @@ const ISSUE_KEYS: Record<CreditLimitAmountIssue, string> = {
 }
 
 const mode = ref<FinanceCreditLimitMode>(props.settings.credit_limit_mode)
+const openCheques = ref<FinanceCreditOpenCheques>(props.settings.credit_open_cheques)
 const amountText = ref(formatCreditLimitInput(props.settings.account_default_credit_limit))
 // The values the draft was read from; a settings refresh that changed them locks the draft like a 409.
-const baseline = ref({ mode: props.settings.credit_limit_mode, amount: props.settings.account_default_credit_limit })
+const baseline = ref({
+  mode: props.settings.credit_limit_mode,
+  openCheques: props.settings.credit_open_cheques,
+  amount: props.settings.account_default_credit_limit,
+})
 
 const error = ref<unknown>(null)
 const conflict = ref(false)
 const reloading = ref(false)
 const reloadFailed = ref(false)
 const attempted = ref(false)
-const fieldErrors = ref<Partial<Record<'credit_limit_mode' | 'account_default_credit_limit', string>>>({})
+const fieldErrors = ref<Partial<Record<'credit_limit_mode' | 'credit_open_cheques' | 'account_default_credit_limit', string>>>({})
 
 const locked = computed(() => !hydrated.value || !props.canEdit || saving.value || reloading.value)
 
@@ -44,9 +51,16 @@ const modeOptions = computed(() => FinanceCreditLimitModeSchema.options.map(valu
   description: t(`finance.settings.creditLimits.mode.options.${value}Hint`),
 })))
 
+const openChequesOptions = computed(() => FinanceCreditOpenChequesSchema.options.map(value => ({
+  value,
+  label: t(`finance.settings.creditLimits.openCheques.options.${value}`),
+  description: t(`finance.settings.creditLimits.openCheques.options.${value}Hint`),
+})))
+
 function syncFromSettings(next: FinanceSettings) {
-  baseline.value = { mode: next.credit_limit_mode, amount: next.account_default_credit_limit }
+  baseline.value = { mode: next.credit_limit_mode, openCheques: next.credit_open_cheques, amount: next.account_default_credit_limit }
   mode.value = next.credit_limit_mode
+  openCheques.value = next.credit_open_cheques
   amountText.value = formatCreditLimitInput(next.account_default_credit_limit)
   attempted.value = false
   fieldErrors.value = {}
@@ -56,7 +70,9 @@ const parsedAmount = computed(() => parseCreditLimitInput(amountText.value))
 const dirty = computed(() => {
   if (!props.canEdit) return false
   if (typeof parsedAmount.value === 'string') return true
-  return mode.value !== props.settings.credit_limit_mode || parsedAmount.value !== props.settings.account_default_credit_limit
+  return mode.value !== props.settings.credit_limit_mode
+    || openCheques.value !== props.settings.credit_open_cheques
+    || parsedAmount.value !== props.settings.account_default_credit_limit
 })
 
 // A refetch (or another card's save) may bring newer settings: an untouched draft follows them, while a draft whose
@@ -69,7 +85,11 @@ watch(() => props.settings, (next) => {
     error.value = null
     return
   }
-  if (next.credit_limit_mode !== baseline.value.mode || next.account_default_credit_limit !== baseline.value.amount) {
+  if (
+    next.credit_limit_mode !== baseline.value.mode
+    || next.credit_open_cheques !== baseline.value.openCheques
+    || next.account_default_credit_limit !== baseline.value.amount
+  ) {
     conflict.value = true
     error.value = new ApiError(409, 'conflict', t('app.settingsConflict'))
   }
@@ -89,6 +109,12 @@ function chooseMode(value: string) {
   if (locked.value) return
   mode.value = value as FinanceCreditLimitMode
   delete fieldErrors.value.credit_limit_mode
+}
+
+function chooseOpenCheques(value: string) {
+  if (locked.value) return
+  openCheques.value = value as FinanceCreditOpenCheques
+  delete fieldErrors.value.credit_open_cheques
 }
 
 function revert() {
@@ -113,8 +139,13 @@ async function reload() {
 }
 
 function buildPatch(amount: number): FinanceSettingsPatch | null {
-  const changed: { credit_limit_mode?: FinanceCreditLimitMode; account_default_credit_limit?: number } = {}
+  const changed: {
+    credit_limit_mode?: FinanceCreditLimitMode
+    credit_open_cheques?: FinanceCreditOpenCheques
+    account_default_credit_limit?: number
+  } = {}
   if (mode.value !== props.settings.credit_limit_mode) changed.credit_limit_mode = mode.value
+  if (openCheques.value !== props.settings.credit_open_cheques) changed.credit_open_cheques = openCheques.value
   if (amount !== props.settings.account_default_credit_limit) changed.account_default_credit_limit = amount
   if (Object.keys(changed).length === 0) return null
   return { ...changed, revision: props.settings.revision, effective_source_revision: props.settings.effective_source_revision }
@@ -145,10 +176,10 @@ async function saveChanges() {
       return
     }
     error.value = cause
-    if (cause instanceof ApiError && cause.status === 422 && (cause.field === 'credit_limit_mode' || cause.field === 'account_default_credit_limit')) {
-      fieldErrors.value[cause.field] = t(cause.field === 'credit_limit_mode'
-        ? 'finance.settings.creditLimits.errors.modeInvalid'
-        : 'finance.settings.creditLimits.errors.amountInvalid')
+    if (cause instanceof ApiError && cause.status === 422 && (cause.field === 'credit_limit_mode' || cause.field === 'credit_open_cheques' || cause.field === 'account_default_credit_limit')) {
+      fieldErrors.value[cause.field] = t(cause.field === 'account_default_credit_limit'
+        ? 'finance.settings.creditLimits.errors.amountInvalid'
+        : 'finance.settings.creditLimits.errors.modeInvalid')
     }
   }
 }
@@ -193,6 +224,23 @@ async function saveChanges() {
           :disabled="locked"
           :label="t('finance.settings.creditLimits.mode.label')"
           @update:model-value="chooseMode"
+        />
+      </div>
+    </UFormField>
+
+    <UFormField
+      name="credit_open_cheques"
+      :label="t('finance.settings.creditLimits.openCheques.label')"
+      :description="t('finance.settings.creditLimits.openCheques.hint')"
+      :error="fieldErrors.credit_open_cheques"
+    >
+      <div data-testid="finance-credit-open-cheques">
+        <SharedOptionCards
+          :model-value="openCheques"
+          :options="openChequesOptions"
+          :disabled="locked"
+          :label="t('finance.settings.creditLimits.openCheques.label')"
+          @update:model-value="chooseOpenCheques"
         />
       </div>
     </UFormField>

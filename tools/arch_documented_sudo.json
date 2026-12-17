@@ -163,7 +163,7 @@
     "odoo-addons/liwan_finance/models/credit_limit.py": {
       "count": 1,
       "kind": "required",
-      "reason": "credit_verdict uses `document.sudo()` via `_scoped_elevated` on the checked company-bound singleton to project the local setting and CE group-protected `res.partner` `credit`, `credit_to_invoice` and `credit_limit` (`account.group_account_invoice`, `account.group_account_readonly`) across all customers' relevant ledger/order rows inaccessible to Sales (`liwan_sales`); only `allow`, `warn` or `block` escapes."
+      "reason": "credit_verdict uses `document.sudo()` via `_scoped_elevated` on the checked company-bound singleton to project the local setting and CE group-protected `res.partner` `credit`, `credit_to_invoice` and `credit_limit` (`account.group_account_invoice`, `account.group_account_readonly`) across all customers' relevant ledger/order rows inaccessible to Sales (`liwan_sales`), and the same environment reads the customer's uncollected incoming `account.payment` cheques of the root company and its branches (`open_cheque_exposure`, which Sales and branch-only users cannot read); only `allow`, `warn` or `block` escapes, and the partner credit page gets the cheque amount only for a holder of `finance.payments.read`."
     },
     "odoo-addons/liwan_finance/models/finance_settings.py": {
       "count": 1,

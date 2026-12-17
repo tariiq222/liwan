@@ -34,6 +34,7 @@ const settings = FinanceSettingsSchema.parse({
   own_policy: null,
   pending_approval_count: 0,
   credit_limit_mode: 'warn',
+  credit_open_cheques: 'count',
   account_default_credit_limit: 7500,
   can_manage: true,
   revision: 1,
@@ -69,10 +70,15 @@ function serve(initial: FinanceSettings) {
           http.get('/api/v1/finance/settings', () => HttpResponse.json(current)),
           http.get('/api/v1/finance/settings/presets', () => HttpResponse.json({ items: [], total: 0 })),
           http.patch('/api/v1/finance/settings', async ({ request }) => {
-            const body = await request.json() as { credit_limit_mode?: FinanceSettings['credit_limit_mode']; account_default_credit_limit?: number }
+            const body = await request.json() as {
+              credit_limit_mode?: FinanceSettings['credit_limit_mode']
+              credit_open_cheques?: FinanceSettings['credit_open_cheques']
+              account_default_credit_limit?: number
+            }
             current = {
               ...current,
               ...(body.credit_limit_mode !== undefined ? { credit_limit_mode: body.credit_limit_mode } : {}),
+              ...(body.credit_open_cheques !== undefined ? { credit_open_cheques: body.credit_open_cheques } : {}),
               ...(body.account_default_credit_limit !== undefined ? { account_default_credit_limit: body.account_default_credit_limit } : {}),
               revision: current.revision + 1,
               effective_source_revision: current.effective_source_revision + 1,
@@ -99,6 +105,11 @@ export const Block: Story = {
   name: 'منع تأكيد الطلب',
   args: { settings: { ...settings, credit_limit_mode: 'block', account_default_credit_limit: 25000 }, currency: 'SAR', canEdit: true, reloadSettings: async () => settings },
   parameters: serve({ ...settings, credit_limit_mode: 'block', account_default_credit_limit: 25000 }),
+}
+export const IgnoreOpenCheques: Story = {
+  name: 'عدم احتساب الشيكات غير المحصّلة',
+  args: { settings: { ...settings, credit_open_cheques: 'ignore' }, currency: 'SAR', canEdit: true, reloadSettings: async () => settings },
+  parameters: serve({ ...settings, credit_open_cheques: 'ignore' }),
 }
 const readOnly = { ...settings, can_manage: false }
 export const ReadOnly: Story = {

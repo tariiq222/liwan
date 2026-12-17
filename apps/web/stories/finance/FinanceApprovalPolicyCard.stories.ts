@@ -33,6 +33,7 @@ const activeSettings = FinanceSettingsSchema.parse({
   own_policy: null,
   pending_approval_count: 1,
   credit_limit_mode: 'warn',
+  credit_open_cheques: 'count',
   account_default_credit_limit: 5000,
   can_manage: true,
   revision: 2,

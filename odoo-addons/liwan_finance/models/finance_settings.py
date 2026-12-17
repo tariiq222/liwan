@@ -5,6 +5,7 @@ from odoo.exceptions import AccessError
 from .approval_control import lock, lock_documents
 from .credit_limit import (
     CREDIT_LIMIT_MODES,
+    CREDIT_OPEN_CHEQUES,
     credit_limit_mode_for,
     default_credit_limit,
 )
@@ -57,6 +58,7 @@ CHOICES = {
     'locked_bill_date': (LOCKED_BILL_DATE, 'first_open_period'),
     'recurring_on_lock': (RECURRING_ON_LOCK, 'refuse_notify'),
     'cheques_postdated': (CHEQUES_POSTDATED, 'off'),
+    'credit_open_cheques': (CREDIT_OPEN_CHEQUES, 'count'),
 }
 CHOICE_KEYS = tuple(CHOICES)
 CHOICE_DEFAULTS = {key: default for key, (_selection, default) in CHOICES.items()}
@@ -72,7 +74,7 @@ class LiwanFinanceSettings(models.Model):
     entitlement (``finance.enabled``) and its switch both hold. Switching a section off keeps its data and hides it; some
     sections refuse it while the data is still in use (``_liwan_switch_off_refusals``). The choice settings in
     ``CHOICES`` (``statement_locked_lines``, ``locked_depreciation``, ``locked_bill_date``, ``fx_revaluation_method``,
-    ``fx_reversal``, ``auto_match_scope``) govern future operations in locked periods, future revaluations and the
+    ``fx_reversal``, ``auto_match_scope``, ``credit_open_cheques``) govern future operations in locked periods, future revaluations and the
     matching of future bank statements; ``_liwan_choice_refusals`` guards disallowed transitions and
     ``_liwan_switch_auto_match_scope`` applies the one change that touches existing rules and proposals.
     ``revision`` refuses a write based on a stale read. Changed by a holder of ``finance.setup.manage`` in the working company and in its parent.
@@ -123,6 +125,8 @@ class LiwanFinanceSettings(models.Model):
         help='What posting a purchase document does when its invoice date lies in a locked period.',
     )
     cheques_postdated = fields.Selection(CHEQUES_POSTDATED, required=True, default=CHOICE_DEFAULTS['cheques_postdated'])
+    # Whether a received customer cheque stays in the credit exposure until the bank collects it.
+    credit_open_cheques = fields.Selection(CREDIT_OPEN_CHEQUES, required=True, default=CHOICE_DEFAULTS['credit_open_cheques'])
     # Only new stored fact for customer credit limits: CE res.company.account_use_credit_limit is the switch.
     credit_limit_block = fields.Boolean(default=False, copy=False)
     credit_limit_mode = fields.Selection(CREDIT_LIMIT_MODES, compute='_compute_credit_limit_settings', store=False)

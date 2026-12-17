@@ -37,11 +37,13 @@ const message = computed(() => error.value ? saveErrorMessage(error.value, t('er
 const changeLabel = (change: FinancePresetChange) => {
   if (change.kind === 'module') return t(`finance.sections.modules.${change.key}.title`)
   if (change.kind === 'cheques_postdated') return t('financeCheques.settings.postdated')
+  if (change.kind === 'credit_open_cheques') return t('finance.sections.presets.creditOpenCheques')
   return t(change.kind === 'credit_limit_mode' ? 'finance.sections.presets.creditLimitMode' : 'finance.sections.presets.vendorBillSegregation')
 }
 const changeValue = (change: FinancePresetChange, side: 'from' | 'to') => {
   if (change.kind === 'module') return t(change[side] ? 'finance.sections.on' : 'finance.sections.off')
   if (change.kind === 'cheques_postdated') return t(change[side] === 'on' ? 'finance.sections.on' : 'finance.sections.off')
+  if (change.kind === 'credit_open_cheques') return t(`finance.settings.creditLimits.openCheques.options.${change[side]}`)
   return t(change.kind === 'credit_limit_mode'
     ? `finance.settings.creditLimits.mode.options.${change[side]}`
     : `finance.settings.approvals.segregation.${change[side]}`)

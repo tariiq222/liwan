@@ -133,6 +133,7 @@ const financeSettings = {
   own_policy: null,
   pending_approval_count: 0,
   credit_limit_mode: 'warn',
+  credit_open_cheques: 'count',
   account_default_credit_limit: 10000,
   can_manage: false,
   revision: 1,
@@ -152,7 +153,7 @@ export function financePreviewData(path, url) {
     const partnerId = Number(route.split('/')[5])
     const partner = partners.find(row => row.id === partnerId)
     if (!partner) return null
-    return { partner_id: partner.id, currency: 'SAR', credit_limit: 10000, use_partner_credit_limit: false, account_default_credit_limit: 10000, can_manage: false }
+    return { partner_id: partner.id, currency: 'SAR', credit_limit: 10000, use_partner_credit_limit: false, account_default_credit_limit: 10000, open_cheque_amount: 0, can_manage: false }
   }
   if (route.startsWith('/api/v1/finance/partners/')) {
     const found = byId(partners, route, '/api/v1/finance/partners')

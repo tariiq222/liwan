@@ -51,6 +51,10 @@ const unavailable = computed(() => query.error.value instanceof ApiError && quer
         <SharedPropertyRow :label="t('finance.partners.creditLimit.companyDefault')">
           <Money :amount="limit.account_default_credit_limit" :currency="limit.currency" data-testid="finance-partner-credit-limit-default" />
         </SharedPropertyRow>
+        <SharedPropertyRow v-if="limit.open_cheque_amount" :label="t('finance.partners.creditLimit.openCheques')">
+          <Money :amount="limit.open_cheque_amount" :currency="limit.currency" data-testid="finance-partner-credit-limit-open-cheques" />
+          <p class="mt-1 text-xs text-muted" data-testid="finance-partner-credit-limit-open-cheques-hint">{{ t('finance.partners.creditLimit.openChequesHint') }}</p>
+        </SharedPropertyRow>
       </SharedPropertiesPanel>
     </SharedPageState>
   </SharedRecordSection>
