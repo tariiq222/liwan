@@ -378,8 +378,8 @@ def _check_settlement(bill_line, other):
 def _unbacked_item(item):
     """Whether ``item`` names a non-resident party, off a payable (``_check_settlement`` judges those), and is no document
     money may settle: not that party's receivable from an invoice or a credit note (a refund of a real credit), not a line
-    of a payment, a bounced cheque's reversal, a bank statement line or a system entry (a rate difference, its reversal,
-    cash basis, revaluation, closing, asset). The account type is read first, so an ordinary item costs no query."""
+    of a payment, a bounced cheque's reversal, a bank statement line, a rate difference entry or one of the system posting
+    kinds. The account type is read first, so an ordinary item costs no query."""
     move = item.move_id
     account_type = item.account_id.account_type
     if account_type == 'liability_payable' or not is_non_resident(item.partner_id):

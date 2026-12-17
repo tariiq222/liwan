@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { FinanceAnalyticDistributionInputSchema, FinanceAnalyticShareSchema } from './analytic'
-import { financeWithholdingSettlementReasons, FinanceRefSchema, id, list, money, PATCH_MESSAGE, requirePatchField, text } from './shared'
+import { FinanceRefSchema, id, list, money, PATCH_MESSAGE, requirePatchField, text } from './shared'
 
 export const FinanceReconcileMatchAmountSchema = z.enum(['lower', 'greater', 'between'])
 export const FinanceReconcileMatchLabelSchema = z.enum(['contains', 'not_contains', 'match_regex'])
@@ -150,7 +150,7 @@ export const FinanceBankRuleBookingSchema = z.object({
 export const FinanceBankRuleProposalSchema = FinanceBankRuleBookingSchema.extend({
   id,
   state: z.literal('pending'),
-  refusal: z.enum(financeWithholdingSettlementReasons).optional(),
+  refusal: z.literal('withholding_bill_first').optional(),
 }).strict()
 
 /** POST /bank-statement-lines/{id}/proposal/confirm. */
