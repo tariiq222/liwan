@@ -15,6 +15,7 @@ from .posting_gate import (
     zatca_blocks_posting,
 )
 from .posting_source import source_managed
+from .vendor_withholding import mode_for, move_issue, move_missing
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_core.models.protected_write import is_marked_write, marked
 
@@ -37,6 +38,8 @@ HOLD_REASONS = [
     ('supplier_invoice_required', 'Check the supplier tax invoice.'), ('feature_not_included', 'Finance is unavailable.'),
     ('module_disabled', 'Recurring entries are disabled.'), ('posting_failed', 'Automatic posting failed.'),
     ('missing_exchange_rate', 'Enter the exchange rate for the document date.'),
+    ('withholding_invalid', 'Correct the withholding tax of the bill lines.'),
+    ('withholding_required', 'Add the withholding tax to the service lines.'),
 ]
 
 
@@ -281,6 +284,12 @@ class AccountMove(models.Model):
             if self.invoice_date != control.posting_day(self):
                 return 'post_anchored', None
         elif self.move_type == 'in_invoice':
+            # Rechecked when it posts, not when it was scheduled: a wrong selection would be refused, and under enforce a
+            # service line of a vendor flagged non-resident since then could not be paid once the bill is posted.
+            if move_issue(self):
+                return 'hold', 'withholding_invalid'
+            if mode_for(company) == 'enforce' and move_missing(self):
+                return 'hold', 'withholding_required'
             # Self-assessed (reverse charge) VAT nets to zero yet still claims input VAT, which needs the supplier's evidence.
             if not self.currency_id.is_zero(self.amount_tax) or self.line_ids.filtered('tax_line_id'):
                 return 'hold', 'supplier_invoice_required'

@@ -163,17 +163,18 @@ def dump_payment_withholding(payment, counterpart, facts=None):
     G rows are the company-borne tax of the bills a posted payment settles (realised cash-basis lines), or the estimate of
     a draft's intended allocations; a cancelled payment has none. The net amount is what the vendor receives."""
     currency = payment.currency_id
-    if payment.state in POSTED_STATES:
-        stage = 'posted'
-    elif payment.state in REVERSED_STATES:
+    # A bounced cheque's reversal undid its withholding with its settlement, as a cancellation does.
+    if payment.state in REVERSED_STATES or payment.liwan_cheque_bounced_move_id:
         stage = 'reversed'
+    elif payment.state in POSTED_STATES:
+        stage = 'posted'
     else:
         stage = 'estimated'
     facts = facts or withholding_facts(counterpart)
     rows = deducted_rows(payment.withholding_line_ids, currency, stage)
-    deducted = sum(row['amount'] for row in rows) if stage != 'reversed' else 0.0
-    if payment.state in POSTED_STATES:
+    if stage == 'posted':
         rows += gross_posted_rows(payment, counterpart, facts)
     elif payment.state == 'draft' and payment.liwan_intent_ids:
         rows += gross_estimate_rows([(row.move_line_id.move_id, row.amount) for row in payment.liwan_intent_ids], currency, facts)
-    return rows, currency.round(payment.amount - deducted) + 0.0
+    net = payment.amount if stage == 'reversed' else payment._liwan_net_amount()
+    return rows, currency.round(net) + 0.0

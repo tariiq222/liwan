@@ -74,6 +74,9 @@ const makeSettings = (overrides: Partial<FinanceSettings> = {}): FinanceSettings
   statement_locked_lines: 'refuse_file',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
+  recurring_on_lock: 'refuse_notify',
+  cheques_postdated: 'off',
+  scheduled_document_count: 0,
   fx_revaluation_method: 'open_items',
   fx_reversal: 'next_day',
   payment_posting_mode: 'immediate',
@@ -92,6 +95,7 @@ const makeSettings = (overrides: Partial<FinanceSettings> = {}): FinanceSettings
   own_policy: null,
   pending_approval_count: 0,
   credit_limit_mode: 'off',
+  credit_open_cheques: 'count',
   vendor_withholding: 'suggest',
   account_default_credit_limit: 0,
   can_manage: true,
@@ -160,6 +164,7 @@ function makeBill(id: number, over: { name: string | null; state: 'draft' | 'pos
     debit_origin: null,
     credit_origin: null,
     zatca: null,
+    schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null },
     lines: over.lines ?? [],
     approval: APPROVAL,
     allowed_actions: posted ? ['register_payment'] : ['edit', 'post', 'delete'],
@@ -176,6 +181,7 @@ const makePayment = (id: number, over: Partial<FinancePaymentDetail>): FinancePa
   id,
   name: `BNK1/2026/00${id}`,
   payment_type: 'outbound',
+  is_cheque: false,
   partner_type: 'supplier',
   state: 'in_process',
   partner: VENDOR,
@@ -293,7 +299,7 @@ function jsonFor(pathname: string): unknown {
   if (pathname === '/api/v1/finance/partners/20') return partner
   if (pathname === '/api/v1/finance/partners') return { items: [summary(partner)], total: 1 }
   if (pathname === '/api/v1/finance/countries') return { items: [{ id: 57, name: 'ألمانيا', code: 'DE' }], total: 1 }
-  if (pathname === '/api/v1/finance/journals') return { items: [{ id: 3, name: 'البنك الأهلي', code: 'BNK1', type: 'bank', currency: 'SAR', default_account: null, active: true }], total: 1 }
+  if (pathname === '/api/v1/finance/journals') return { items: [{ id: 3, name: 'البنك الأهلي', code: 'BNK1', type: 'bank', currency: 'SAR', default_account: null, active: true, bank_acc_number: 'SA00', bank_name: 'الأهلي', check_manual_sequencing: null, check_next_number: null, inbound_payment_methods: [], outbound_payment_methods: [] }], total: 1 }
   const billMatch = /^\/api\/v1\/finance\/invoices\/(\d+)$/.exec(pathname)
   if (billMatch) return bills[Number(billMatch[1])] ?? null
   const paymentMatch = /^\/api\/v1\/finance\/payments\/(\d+)$/.exec(pathname)

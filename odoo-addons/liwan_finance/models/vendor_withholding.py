@@ -294,11 +294,12 @@ def check_register(wizard, invoices):
 
 
 def _manual_payable_entry(item):
-    """Whether ``item`` sits on a payable in a journal entry booked by hand: no bill, payment, statement line or
-    cash-basis entry made it."""
+    """Whether ``item`` sits on a payable in a journal entry booked by hand: no bill, payment (nor the reversal of one,
+    such as a bounced cheque's), statement line or cash-basis entry made it."""
     move = item.move_id
     return (item.account_id.account_type == 'liability_payable' and move.move_type == 'entry'
-            and not (move.origin_payment_id or move.statement_line_id or move.tax_cash_basis_origin_move_id))
+            and not (move.origin_payment_id or move.reversed_entry_id.origin_payment_id or move.statement_line_id
+                     or move.tax_cash_basis_origin_move_id))
 
 
 def _rate_difference_partial(partial):

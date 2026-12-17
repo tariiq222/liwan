@@ -18,6 +18,8 @@ from .finance_documents import _render
 from .finance_partners import company_partners_domain
 from .finance_payments import (
     FinancePaymentController,
+    _checked_register_wizard,
+    _create_unbilled_payment,
     _find_payment,
     _find_payment_invoices,
     _immediate,
@@ -135,9 +137,9 @@ def _create_cheque(parsed):
         direction = 'inbound' if invoices[0].is_inbound() else 'outbound'
         details = _cheque_vals(parsed, direction, journal, create=True)
         values, _journal = _wizard_values({**parsed, 'payment_method_line_id': details.pop('payment_method_line_id')}, invoices)
-        wizard = request.env['account.payment.register'].with_company(company).with_context(
-            active_model='account.move', active_ids=invoices.ids,
-        ).create(values)
+        # The same withholding checks as a registered payment; the cheque carries the withholding lines and is written for
+        # the net amount (``account.payment._liwan_net_amount``).
+        wizard = _checked_register_wizard(invoices, values)
         if wizard.payment_type != direction:
             raise ApiError(422, 'invalid', 'the cheque direction does not match these documents', field='invoice_ids')
         payment = wizard.env['liwan.finance.payment.intent']._liwan_prepare(wizard, invoices, details)
@@ -149,7 +151,8 @@ def _create_cheque(parsed):
         direction = parsed['payment_type']
         partner = company_records('res.partner', [parsed['partner_id']], 'partner_id', company_partners_domain(company))
         values = _payment_values(parsed, journal, company)
-        payment = request.env['account.payment'].create({
+        # A cheque naming no bill is an advance: the same check as ``POST /payments/standalone``.
+        payment = _create_unbilled_payment({
             **values, **_cheque_vals(parsed, direction, journal, create=True), 'partner_id': partner.id,
             'partner_type': 'customer' if direction == 'inbound' else 'supplier',
         })

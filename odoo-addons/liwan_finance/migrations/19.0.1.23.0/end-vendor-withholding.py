@@ -1,9 +1,10 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Vendor withholding (T2): carry retained payment and invoice replay bodies to the new shapes, then provision.
 
-``POST /api/v1/finance/payments``, ``/payments/standalone`` and ``/payments/transfer`` replay the stored response of a
-successful request. The payment shape gained ``withholding_lines`` and ``net_amount``. A payment answered before the
-upgrade withheld nothing through LiwanOS, so its missing keys are ``[]`` and its own ``amount``; a payment that carries
+``POST /api/v1/finance/payments``, ``/payments/standalone``, ``/payments/transfer`` and ``/cheques`` replay the stored
+response of a successful request. The payment shape, which a cheque extends, gained ``withholding_lines`` and
+``net_amount``. A payment answered before the upgrade withheld nothing through LiwanOS, so its missing keys are ``[]``
+and its own ``amount``; a payment that carries
 stock withholding lines now cannot be described from its stored body and fails the upgrade instead of being guessed.
 ``POST /api/v1/finance/invoices`` and ``/invoices/{id}/credit-note`` and ``/debit-note`` replay an invoice detail, each
 tax of whose lines gained ``withholding``: the kind read from that tax itself (``vendor_withholding.tax_kind``), as the
@@ -19,7 +20,10 @@ from odoo import SUPERUSER_ID, api
 
 from odoo.addons.liwan_finance.models.vendor_withholding import tax_kind
 
-PAYMENT_PATHS = ('/api/v1/finance/payments', '/api/v1/finance/payments/standalone', '/api/v1/finance/payments/transfer')
+PAYMENT_PATHS = (
+    '/api/v1/finance/payments', '/api/v1/finance/payments/standalone', '/api/v1/finance/payments/transfer',
+    '/api/v1/finance/cheques',
+)
 SUCCESS_STATUSES = (200, 201)
 INVOICE_PATH = re.compile(r'^/api/v1/finance/invoices(/\d+/(credit|debit)-note)?$')
 

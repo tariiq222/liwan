@@ -38198,7 +38198,9 @@
           "feature_not_included",
           "module_disabled",
           "posting_failed",
-          "missing_exchange_rate"
+          "missing_exchange_rate",
+          "withholding_invalid",
+          "withholding_required"
         ],
         "type": "string"
       },
@@ -39318,7 +39320,9 @@
                           "feature_not_included",
                           "module_disabled",
                           "posting_failed",
-                          "missing_exchange_rate"
+                          "missing_exchange_rate",
+                          "withholding_invalid",
+                          "withholding_required"
                         ],
                         "type": "string"
                       }
@@ -40282,7 +40286,9 @@
                                 "feature_not_included",
                                 "module_disabled",
                                 "posting_failed",
-                                "missing_exchange_rate"
+                                "missing_exchange_rate",
+                                "withholding_invalid",
+                                "withholding_required"
                               ],
                               "type": "string"
                             }
@@ -41461,7 +41467,9 @@
                           "feature_not_included",
                           "module_disabled",
                           "posting_failed",
-                          "missing_exchange_rate"
+                          "missing_exchange_rate",
+                          "withholding_invalid",
+                          "withholding_required"
                         ],
                         "type": "string"
                       }
@@ -42118,7 +42126,9 @@
                           "feature_not_included",
                           "module_disabled",
                           "posting_failed",
-                          "missing_exchange_rate"
+                          "missing_exchange_rate",
+                          "withholding_invalid",
+                          "withholding_required"
                         ],
                         "type": "string"
                       }
@@ -49379,7 +49389,9 @@
                       "feature_not_included",
                       "module_disabled",
                       "posting_failed",
-                      "missing_exchange_rate"
+                      "missing_exchange_rate",
+                      "withholding_invalid",
+                      "withholding_required"
                     ],
                     "type": "string"
                   }
@@ -106373,7 +106385,9 @@
                           "feature_not_included",
                           "module_disabled",
                           "posting_failed",
-                          "missing_exchange_rate"
+                          "missing_exchange_rate",
+                          "withholding_invalid",
+                          "withholding_required"
                         ],
                         "type": "string"
                       }
@@ -106860,7 +106874,9 @@
                                 "feature_not_included",
                                 "module_disabled",
                                 "posting_failed",
-                                "missing_exchange_rate"
+                                "missing_exchange_rate",
+                                "withholding_invalid",
+                                "withholding_required"
                               ],
                               "type": "string"
                             }
@@ -107266,7 +107282,9 @@
                           "feature_not_included",
                           "module_disabled",
                           "posting_failed",
-                          "missing_exchange_rate"
+                          "missing_exchange_rate",
+                          "withholding_invalid",
+                          "withholding_required"
                         ],
                         "type": "string"
                       }

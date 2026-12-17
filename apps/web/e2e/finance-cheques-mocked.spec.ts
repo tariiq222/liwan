@@ -4,7 +4,16 @@ import { createServer as createNetServer } from 'node:net'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type Page, type Route } from '@playwright/test'
-import { FinanceChequeCreateSchema, FinanceChequeDepositCreateSchema, type FinanceChequeCreate, type FinanceChequeDepositCreate, type FinanceSettings } from '@liwan/contracts'
+import {
+  FinanceChequeCreateSchema,
+  FinanceChequeDepositCreateSchema,
+  FinanceInvoiceDetailSchema,
+  FinancePaymentRegisterSchema,
+  type FinanceChequeCreate,
+  type FinanceChequeDepositCreate,
+  type FinancePaymentRegister,
+  type FinanceSettings,
+} from '@liwan/contracts'
 
 // Cheque pages against an upstream this spec owns. It needs a built server (`npm -w apps/web run build`)
 // because it runs `.output/server/index.mjs`, and it picks free ports so it never touches :3000/:8069.
@@ -50,6 +59,30 @@ const bounced = detail(cheque({
   id: 42, name: 'CHK/42', state: 'in_process', cheque_status: 'bounced',
   allowed_actions: ['pdf'], blocked_actions: [],
 }), { bounce_date: '2026-12-16', bounce_reason: 'رصيد غير كاف', bounced_move: { id: 77, name: 'CHK/77' } })
+// A posted vendor bill of a non-resident vendor: a cheque registered against it previews its withholding like a payment.
+const VENDOR = { id: 20, name: 'شركة برلين للمعدات' }
+const vendorBill = FinanceInvoiceDetailSchema.parse({
+  id: 31, name: 'BILL/2026/0031', move_type: 'in_invoice', state: 'posted', payment_state: 'not_paid', partner: VENDOR,
+  journal: { id: 2, name: 'المشتريات' }, date: '2026-12-10', invoice_date: '2026-12-10', invoice_date_due: '2026-12-31',
+  payment_term: null, currency: 'SAR', amount_untaxed: 1000, amount_tax: 0, amount_total: 1000, amount_residual: 1000,
+  zatca_environment: null, ref: 'REF-31', fiscal_position: null, debit_origin: null, credit_origin: null, zatca: null,
+  schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null }, lines: [],
+  approval: { ...approval, steps: null, events: null, cycle: null, process_revision: null },
+  allowed_actions: ['register_payment'], blocked_actions: [],
+})
+const { lines: _lines, allowed_actions: _allowed, blocked_actions: _blocked, fiscal_position: _fp, debit_origin: _debit, credit_origin: _credit, zatca: _zatca, ref: _ref, ...billSummary } = vendorBill
+const billListItem = { ...billSummary, approval }
+const deducted = { tax: { id: 61, name: 'استقطاع 5% إيجار (مخصوم)' }, kind: 'D', base: 1000, amount: 50, currency: 'SAR', stage: 'estimated' }
+let previewBlocked = false
+let previews: FinancePaymentRegister[] = []
+
+function withholdingPreview(body: FinancePaymentRegister) {
+  const blockers = previewBlocked ? [{ code: 'withholding_required', details: { invoice_ids: [31], lines: { 31: [0] }, setup: [], full_amount: null } }] : []
+  return previewBlocked
+    ? { amount: body.amount, net_amount: body.amount, currency: 'SAR', withholding_lines: [], blockers }
+    : { amount: body.amount, net_amount: body.amount - 50, currency: 'SAR', withholding_lines: [deducted], blockers }
+}
+
 const young = cheque({ id: 43, name: 'CHK/43', state: 'in_process', cheque_status: 'in_hand', date: '2026-12-20', maturity_date: '2027-01-02', allowed_actions: [] })
 
 let postdated: 'on' | 'off' = 'on'
@@ -91,7 +124,7 @@ const settings = (): FinanceSettings => ({
 const capabilities = [
   'finance.payments.read', 'finance.payments.manage', 'finance.payments.post',
   'finance.journals.read', 'finance.journals.manage', 'finance.accounts.manage', 'finance.entries.read',
-  'finance.setup.read', 'finance.setup.manage', 'settings.company.read',
+  'finance.setup.read', 'finance.setup.manage', 'settings.company.read', 'finance.invoices.read', 'finance.invoices.manage',
 ]
 
 function me() {
@@ -135,6 +168,8 @@ function jsonFor(pathname: string, query: URLSearchParams): unknown {
     { id: 8, name: 'البنك', code: 'BNK', type: 'bank', currency: 'SAR', default_account: null, active: true, bank_acc_number: 'SA00', bank_name: 'الأهلي', check_manual_sequencing: null, check_next_number: null, ...methods },
   ], total: 2 }
   if (pathname === '/api/v1/finance/partners') return { items: [partner], total: 1 }
+  if (pathname === '/api/v1/finance/invoices') return { items: [billListItem], total: 1 }
+  if (pathname === '/api/v1/finance/invoices/31') return vendorBill
   if (pathname.startsWith('/api/v1/')) return query.has('unused') ? null : empty
   return null
 }
@@ -177,6 +212,12 @@ async function routeCheques(page: Page) {
       const body = FinanceChequeCreateSchema.parse(route.request().postDataJSON())
       creates.push(body)
       await fulfill(route, created, 201)
+      return
+    }
+    if (method === 'POST' && url.pathname === '/api/v1/finance/payments/withholding-preview') {
+      const body = FinancePaymentRegisterSchema.parse(route.request().postDataJSON())
+      previews.push(body)
+      await fulfill(route, withholdingPreview(body))
       return
     }
     if (method === 'POST' && url.pathname === '/api/v1/finance/cheques/42/bounce') {
@@ -240,7 +281,7 @@ test.afterAll(async () => {
 })
 
 test.beforeEach(() => {
-  creates = []; deposits = []; bounces = []; settingPatches = []; setups = 0
+  creates = []; deposits = []; bounces = []; settingPatches = []; setups = 0; previews = []; previewBlocked = false
   postdated = 'on'; setupState = { incoming_ready: true, outgoing_ready: true, deposit_ready: true }; current42 = posted
 })
 
@@ -342,4 +383,51 @@ test('keeps post-dated cheques on when open ones still exist', async ({ page }) 
   await card.getByTestId('finance-cheques-postdated').click()
   await expect(card.getByText('ما زالت شيكات مؤجلة مفتوحة. سوِّها قبل إيقاف هذا الخيار.')).toBeVisible()
   expect(settingPatches).toEqual([{ cheques_postdated: 'off', revision: 3 }])
+})
+
+async function openBillCheque(page: Page) {
+  await routeCheques(page)
+  await page.goto(`${origin}/finance/cheques/new`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('finance-cheque-form')).toBeVisible()
+  await page.locator('#finance-cheque-mode').click()
+  await page.getByRole('option', { name: 'تسوية فواتير مفتوحة' }).click()
+  await page.locator('#finance-cheque-invoices').click()
+  await page.getByRole('option', { name: /BILL\/2026\/0031/ }).click()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('#finance-cheque-amount')).toHaveValue('1000')
+  await page.locator('#finance-cheque-journal').click()
+  await page.getByRole('option', { name: /البنك/ }).click()
+}
+
+test('a cheque for a vendor bill shows the payment withholding preview and is written for the net', async ({ page }) => {
+  await openBillCheque(page)
+  await expect(page.getByTestId('finance-payment-withholding-preview')).toBeVisible()
+  await expect(page.getByTestId('finance-payment-withholding-net')).toContainText('950.00')
+  await expect(page.getByTestId('finance-payment-withholding-row-0')).toContainText('استقطاع 5% إيجار (مخصوم)')
+  expect(previews.at(-1)).toEqual({ invoice_ids: [31], amount: 1000, payment_date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), journal_id: 8 })
+  await page.getByTestId('finance-cheque-save').click()
+  await expect.poll(() => creates.length).toBe(1)
+  expect(creates[0]).toMatchObject({ invoice_ids: [31], amount: 1000, journal_id: 8 })
+  expect(creates[0]).not.toHaveProperty('withholding_lines')
+})
+
+test('a cheque for a vendor bill is not sent while the withholding preview refuses it', async ({ page }) => {
+  previewBlocked = true
+  await openBillCheque(page)
+  await expect(page.getByTestId('finance-payment-withholding-blocker-withholding_required')).toBeVisible()
+  await expect(page.getByTestId('finance-payment-withholding-open-bill-31')).toHaveAttribute('href', /\/finance\/purchases\/bills\/31/)
+  await expect(page.getByTestId('finance-cheque-save')).toBeDisabled()
+  expect(creates).toEqual([])
+})
+
+test('a received cheque asks no withholding preview', async ({ page }) => {
+  await routeCheques(page)
+  await page.goto(`${origin}/finance/cheques/new`, { waitUntil: 'domcontentloaded' })
+  await page.locator('#finance-cheque-mode').click()
+  await page.getByRole('option', { name: 'شيك مستقل' }).click()
+  await page.locator('#finance-cheque-partner').click()
+  await page.getByRole('option', { name: 'الأفق' }).click()
+  await page.locator('#finance-cheque-amount').fill('250')
+  await expect(page.getByTestId('finance-payment-withholding-preview')).toHaveCount(0)
+  expect(previews).toEqual([])
 })

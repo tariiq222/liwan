@@ -2,6 +2,7 @@
 import FinanceApprovalPanel from '../FinanceApprovalPanel.vue'
 import FinanceBlockedNotice from '../FinanceBlockedNotice.vue'
 import Money from '../invoices/Money.vue'
+import PaymentWithholdingLines from '../payments/PaymentWithholdingLines.vue'
 import ChequeForm from './ChequeForm.vue'
 import type { ChequeRecordState } from './useChequeRecord'
 
@@ -64,6 +65,21 @@ const { t } = useI18n()
     <ChequeForm v-if="record.editing && record.actions.can('edit')" :key="record.cheque.id" :cheque="record.cheque" @saved="record.editing = false" @cancel="record.editing = false" />
 
     <FinanceApprovalPanel family="payments" :record-id="record.cheque.id" :approval="record.cheque.approval" :disabled="record.busy" @conflict="record.retry()" />
+
+    <SharedRecordSection
+      v-if="record.cheque.withholding_lines.length"
+      variant="panel"
+      :title="t('financeDocuments.payments.withholding.recordTitle')"
+      :description="t('financeDocuments.payments.withholding.recordHint')"
+      data-testid="finance-cheque-withholding-section"
+    >
+      <PaymentWithholdingLines
+        :amount="record.cheque.amount"
+        :net-amount="record.cheque.net_amount"
+        :currency="record.cheque.currency"
+        :lines="record.cheque.withholding_lines"
+      />
+    </SharedRecordSection>
 
     <SharedRecordSection v-if="record.cheque.intended_allocations.length" variant="panel" :title="t('financeCheques.allocations')" data-testid="finance-cheque-allocations">
       <ul class="grid gap-2">

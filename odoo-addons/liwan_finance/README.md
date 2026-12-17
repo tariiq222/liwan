@@ -594,7 +594,10 @@ segregation and posting checks. The origin creator and scheduler, not the last p
 copy. A refusal leaves a draft with a reason, an audit event and a bell notification for authorized recipients.
 The next occurrence keeps the original calendar, including across a date adjustment. Catch-up after an outage is
 one occurrence per series per cron selection. A held draft can be reviewed and posted manually without a second copy.
-Taxed bills need human confirmation of the supplier invoice. Untaxed bills follow `locked_bill_date`. A sale in
+Taxed bills need human confirmation of the supplier invoice. Untaxed bills follow `locked_bill_date`. A bill's vendor
+withholding is checked again when it is due: a wrong selection holds it as `withholding_invalid` in every mode, and under
+`enforce` a service line of a non-resident vendor without its withholding tax holds it as `withholding_required`; the
+other due documents of the run post. A sale in
 a locked period stays held. An earlier issue date requires human review unless the invoice policy sets it at post.
 
 `GET /entry-templates` and `GET /entry-templates/{id}` require entry read permission. Entry managers may create,
@@ -1186,6 +1189,16 @@ Payments answer `withholding_lines` (`{tax, kind, base, amount, currency, stage}
 draft's intended allocations) and `net_amount` (amount less D). `POST /payments/withholding-preview`
 (`finance.payments.manage`, the registration body) answers `{amount, net_amount, currency, withholding_lines,
 blockers}` from a register wizard inside a rolled-back savepoint: nothing persists.
+
+Cheques follow the same rules. `POST /cheques` naming no bill is an advance: the outgoing one to a non-resident vendor
+under `enforce` is refused with `withholding_bill_first` before it is kept (one helper with `POST /payments/standalone`)
+and again when it posts. `POST /cheques` with `invoice_ids` locks the bills and runs the registration checks above
+(`withholding_required`, `withholding_setup_missing`, `withholding_split_required`); the cheque carries the derived
+withholding lines and `net_amount`, and is written for the net: its amount in words and its printed amount are the
+amount less D. Bouncing a cheque with withholding reverses its withholding lines with its entry (the rows answer
+`reversed`, the Withholding Return nets out) and reopens the bills in full; cancelling it does the same, and a new
+payment or cheque is registered against the bills. The customer credit exposure counts incoming customer cheques only,
+so withholding never changes it.
 
 ## OCA-backed reports, assets and bank
 

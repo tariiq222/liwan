@@ -435,7 +435,7 @@
         "netAmount": "Net to vendor",
         "recordTitle": "Withholding tax",
         "recordHint": "Deducted rows reduce what the vendor receives. Company-borne rows never reduce it.",
-        "reversedNote": "This payment was cancelled; its withholding is reversed.",
+        "reversedNote": "This payment was cancelled or its cheque bounced; its withholding is reversed.",
         "keepFirst": "Keep only the first bill",
         "retry": "Try again",
         "payInFull": "Pay in full",

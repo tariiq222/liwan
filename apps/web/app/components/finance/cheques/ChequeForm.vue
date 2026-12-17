@@ -4,14 +4,15 @@ import { refDebounced } from '@vueuse/core'
 import { ApiError } from '@/composables/useApi'
 import { useFinanceInvoicesByIds, useFinanceOpenInvoices } from '@/composables/finance/useFinanceInvoices'
 import { useCreateFinanceCheque, useFinanceChequeSummary, usePatchFinanceCheque, useSetupChequeJournal } from '@/composables/finance/useFinanceCheques'
-import { useFinancePaymentJournals } from '@/composables/finance/useFinancePayments'
+import { useFinancePaymentJournals, useFinancePaymentWithholdingCheck } from '@/composables/finance/useFinancePayments'
 import { useFinanceSettings } from '@/composables/finance/useFinanceSettings'
 import { financeErrorMessage } from '../financeErrors'
 import { financeErrorKey } from '../invoices/invoiceErrors'
 import PartnerPicker from '../invoices/PartnerPicker.vue'
 import { invoiceTitle } from '../invoices/invoiceKinds'
 import { formatAmount } from '../invoices/formatAmount'
-import { paymentDirection, paymentDue } from '../payments/paymentModel'
+import PaymentWithholdingPreview from '../payments/PaymentWithholdingPreview.vue'
+import { buildPaymentRegister, firstBillOnly, paymentDirection, paymentDue, validatePaymentDraft } from '../payments/paymentModel'
 import { buildChequeCreate, chequePatchFromDraft, type ChequeDraft, validateChequeDraft } from './chequeModel'
 
 const props = defineProps<{ cheque?: FinanceCheque; backTo?: string }>()
@@ -64,6 +65,28 @@ watch(due, (value) => {
   draft.amount = value > 0 ? String(value) : ''
 })
 
+// A cheque for vendor bills is a registration against them: the payment form's withholding preview and blockers, from
+// the same server preview of the same body, and it is not sent while the preview refuses it or has not answered.
+const registerBody = computed(() => {
+  const records = pickedInvoices.value.records
+  if (!settlement.value || !draft.invoiceIds.length || records.length !== draft.invoiceIds.length) return null
+  return Object.keys(validatePaymentDraft(draft, due.value)).length ? null : buildPaymentRegister(draft.invoiceIds, draft)
+})
+const withholding = useFinancePaymentWithholdingCheck(registerBody, () => direction.value === 'outbound' && can('finance.payments.manage'), hydrated)
+
+function keepFirstBill() {
+  const kept = firstBillOnly(pickedInvoices.value.records, draft.invoiceIds)
+  if (!kept) return
+  draft.invoiceIds = kept.ids
+  amountTouched.value = false
+  draft.amount = kept.amount
+}
+
+function payInFull(amount: number) {
+  draft.amount = String(amount)
+  amountTouched.value = true
+}
+
 const bankJournals = computed(() => (journals.data.value ?? []).filter(journal => journal.type === 'bank'))
 // Received cheques belong to a check journal (a bank journal without a bank account); issued cheques to any bank journal.
 // The cheque's own journal stays in the list while a draft is edited even if it no longer matches the direction.
@@ -106,6 +129,7 @@ async function submit() {
   if (!hydrated.value || pending.value) return
   attempted.value = true
   if (Object.keys(validateChequeDraft(draft, options.value)).length) return
+  if (settlement.value && withholding.value.blocksRegistration) return
   failure.value = null
   try {
     if (props.cheque) {
@@ -189,11 +213,25 @@ const setupRefused = computed(() => failure.value instanceof ApiError && failure
         <UTextarea id="finance-cheque-memo" v-model="draft.memo" class="w-full" :rows="2" :disabled="!hydrated" />
       </UFormField>
     </SharedFormSection>
+    <PaymentWithholdingPreview
+      v-if="settlement"
+      :state="withholding.state"
+      :preview="withholding.preview"
+      :error="withholding.error"
+      :invoices="pickedInvoices.records"
+      :can-manage-invoices="can('finance.invoices.manage')"
+      :can-read-taxes="can('finance.taxes.read')"
+      :can-manage-taxes="can('finance.taxes.manage')"
+      @keep-first="keepFirstBill"
+      @pay-in-full="payInFull"
+      @retry="withholding.retry()"
+    />
     <SharedFormActions>
+      <span v-if="settlement && withholding.state === 'checking'" class="text-xs text-muted" role="status" data-testid="finance-cheque-withholding-checking">{{ t('financeDocuments.payments.withholding.checking') }}</span>
       <div class="ms-auto flex items-center gap-2">
         <UButton v-if="cheque" type="button" color="neutral" variant="outline" :disabled="pending" :label="t('app.cancel')" @click="emit('cancel')" />
         <UButton v-else type="button" color="neutral" variant="outline" :to="backTo" :disabled="pending" :label="t('app.cancel')" />
-        <UButton type="submit" color="primary" :disabled="!hydrated" :loading="pending" :label="t(cheque ? 'app.saveChanges' : 'app.create')" data-testid="finance-cheque-save" />
+        <UButton type="submit" color="primary" :disabled="!hydrated || (settlement && withholding.blocksRegistration)" :loading="pending" :label="t(cheque ? 'app.saveChanges' : 'app.create')" data-testid="finance-cheque-save" />
       </div>
     </SharedFormActions>
   </UForm>

@@ -2432,6 +2432,16 @@ msgid "Enter the exchange rate for the document date."
 msgstr "أدخل سعر الصرف لتاريخ المستند."
 
 #. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__withholding_invalid
+msgid "Correct the withholding tax of the bill lines."
+msgstr "صحّح ضريبة الاستقطاع في بنود الفاتورة."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__withholding_required
+msgid "Add the withholding tax to the service lines."
+msgstr "أضف ضريبة الاستقطاع إلى بنود الخدمات."
+
+#. module: liwan_finance
 #. odoo-python
 #: code:addons/liwan_finance/models/recurring_schedule.py:0
 msgid "Stop the schedule before removing its latest occurrence."

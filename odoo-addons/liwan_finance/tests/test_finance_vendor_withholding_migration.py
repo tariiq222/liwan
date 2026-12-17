@@ -45,8 +45,11 @@ class TestFinanceVendorWithholdingMigration(VendorWithholdingCase):
         single = self.row('wht-mig-single', f'{PAYMENTS}/standalone', old)
         transfer = self.row('wht-mig-transfer', f'{PAYMENTS}/transfer', {'outbound': old, 'inbound': {**old, 'id': plain.id}})
         refused = self.row('wht-mig-refused', PAYMENTS, {'code': 'invalid'}, status=422)
+        cheque = self.row('wht-mig-cheque', '/api/v1/finance/cheques', {**old, 'is_cheque': True, 'cheque_status': 'issued'})
         self.migrate()
         self.assertEqual(json.loads(single.body), {**old, 'withholding_lines': [], 'net_amount': 75})
+        self.assertEqual(json.loads(cheque.body), {**old, 'is_cheque': True, 'cheque_status': 'issued',
+                                                   'withholding_lines': [], 'net_amount': 75})
         legs = json.loads(transfer.body)
         self.assertEqual((legs['outbound']['net_amount'], legs['inbound']['withholding_lines']), (75, []))
         self.assertEqual(json.loads(refused.body), {'code': 'invalid'})

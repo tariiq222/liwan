@@ -194,6 +194,26 @@ def _register_wizard(invoices, values):
     return wizard
 
 
+def _checked_register_wizard(invoices, values):
+    """The register wizard of ``invoices`` once withholding allows the registration (``check_register``), for a payment
+    or a cheque registered against them. Two registrations of one bill do not interleave: the second answers 409
+    conflict instead of computing its withholding from a residual the first is about to change."""
+    lock(invoices)
+    wizard = _register_wizard(invoices, values)
+    check_register(wizard, invoices)
+    return wizard
+
+
+def _create_unbilled_payment(values):
+    """A payment or cheque that names no bill, kept only once ``check_advance_payment`` lets it through (an advance to a
+    non-resident vendor under ``enforce`` is refused); posting checks it again. A refusal undoes the draft with its
+    savepoint, so nothing stays created."""
+    with request.env.cr.savepoint():
+        payment = request.env['account.payment'].create(values)
+        check_advance_payment(payment)
+    return payment
+
+
 def _refuse_withholding_reallocation(payment):
     """422 ``withholding_payment_reallocation`` for a payment carrying withholding: it is cancelled and registered
     again, never set against or taken off other documents."""
@@ -334,11 +354,7 @@ class FinancePaymentController(http.Controller):
         values, journal = _wizard_values(parsed, invoices)
 
         def register():
-            # Two registrations of one bill do not interleave: the second answers 409 conflict instead of computing its
-            # withholding from a residual the first is about to change.
-            lock(invoices)
-            wizard = _register_wizard(invoices, values)
-            check_register(wizard, invoices)
+            wizard = _checked_register_wizard(invoices, values)
             if immediate:
                 return _created_payments(wizard.action_create_payments())
             return wizard.env['liwan.finance.payment.intent']._liwan_prepare(wizard, invoices)
@@ -418,8 +434,7 @@ class FinancePaymentController(http.Controller):
         values['partner_id'] = partner.id
 
         def create():
-            payment = request.env['account.payment'].create(values)
-            check_advance_payment(payment)
+            payment = _create_unbilled_payment(values)
             if immediate:
                 payment.action_post()
             return payment
