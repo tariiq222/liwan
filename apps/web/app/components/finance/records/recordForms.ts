@@ -162,7 +162,7 @@ export const priceIncludeEditable = (tax: FinanceTax | undefined, draft: Pick<Ta
 /** A new purchase tax is added to the price unless the accountant says otherwise; a sale tax never carries the field. */
 export function taxCreate(draft: TaxDraft): FinanceTaxCreate {
   return {
-    name: trim(draft.name), type_tax_use: draft.use, amount_type: draft.amountType, amount: draft.amount ?? 0,
+    name: trim(draft.name), type_tax_use: draft.use, amount_type: draft.amountType === 'fixed' ? 'fixed' : 'percent', amount: draft.amount ?? 0,
     ...(draft.use === 'purchase' ? { price_include: draft.priceInclude } : {}),
     tax_account_id: draft.taxAccountId ?? 0,
   }
@@ -267,13 +267,25 @@ export function assetProfilePatch(profile: FinanceAssetProfile, draft: AssetProf
   })
 }
 
-/** The refusals an archive can get that this app words itself; any other code shows the server's own text. */
+/** The refusals an archive or setup-record save can get that this app words itself; any other code shows the server's own text. */
 const ARCHIVE_ERROR_KEYS: Readonly<Record<string, string>> = {
   journal_has_drafts: 'financeRecords.errors.journal_has_drafts',
+  protected_position: 'financeRecords.errors.protected_position',
+  shared_tax_mapping: 'financeRecords.errors.shared_tax_mapping',
+  position_in_use: 'financeRecords.errors.position_in_use',
+  invalid_tax_mapping: 'financeRecords.errors.invalid_tax_mapping',
+  tax_setup_missing: 'financeRecords.errors.tax_setup_missing',
+  conflict: 'financeRecords.errors.conflict',
 }
 
-/** The locale key of a refused archive, or null when the app has no wording for its code. */
+/** The locale key of a refused setup-record operation (by `details.reason` first, then `code`), or null otherwise. */
 export function archiveErrorKey(error: unknown): string | null {
-  const code = error && typeof error === 'object' && 'code' in error ? (error as { code: unknown }).code : undefined
+  if (!error || typeof error !== 'object') return null
+  const details = 'details' in error && error.details && typeof error.details === 'object'
+    ? (error.details as Record<string, unknown>)
+    : undefined
+  const reason = typeof details?.reason === 'string' ? details.reason : undefined
+  if (reason && Object.hasOwn(ARCHIVE_ERROR_KEYS, reason)) return ARCHIVE_ERROR_KEYS[reason]!
+  const code = 'code' in error ? (error as { code: unknown }).code : undefined
   return typeof code === 'string' && Object.hasOwn(ARCHIVE_ERROR_KEYS, code) ? ARCHIVE_ERROR_KEYS[code]! : null
 }

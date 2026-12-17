@@ -23,7 +23,12 @@
       "cheque_not_mature": "This cheque has not matured yet.",
       "deposit_has_bounced_cheques": "This deposit batch contains a bounced cheque and cannot return to draft.",
       "deposit_already_cleared": "This deposit batch is already matched at the bank.",
-      "empty_deposit": "Add at least one cheque before validating the deposit."
+      "empty_deposit": "Add at least one cheque before validating the deposit.",
+      "purchase_nature_required": "Choose the purchase supply nature (imported goods, imported services or customs VAT) on cross-border vendor lines before posting.",
+      "import_tax_mismatch": "A line tax conflicts with the required Saudi import VAT treatment or vendor country. Review and update the draft before posting.",
+      "tax_setup_missing": "A required Saudi import VAT tax or a tax used on this draft is missing or archived. Review Taxes and update the draft.",
+      "fiscal_position_changed": "The partner fiscal position or its tax mappings changed since this draft was saved. Review and save the draft lines before posting.",
+      "invalid_tax_mapping": "The fiscal position tax mapping is invalid or strips a required tax. Review the fiscal position and update the draft lines before posting."
     },
     "nav": {
       "overview": "Overview",
@@ -75,10 +80,13 @@
       "accountsSettings": "Chart of accounts setup",
       "journalsSettings": "Journals",
       "taxesSettings": "Taxes",
+      "fiscalPositionsSettings": "Fiscal positions",
       "paymentTermsSettings": "Payment terms",
       "assetProfilesSettings": "Asset profiles",
       "cashFlow": "Cash flow",
-      "vatReturn": "VAT return"
+      "vatReturn": "VAT return",
+      "fxRevaluations": "Currency revaluation",
+      "currenciesSettings": "Currencies and rates"
     },
     "kpi": {
       "label": "Finance figures",
@@ -161,6 +169,15 @@
         "taxHint": "The tax number is validated against the partner's country.",
         "vat": "Tax number",
         "companyRegistry": "Commercial registration",
+        "fiscalPosition": "Fiscal position override",
+        "fiscalPositionAuto": "Automatic by country",
+        "fiscalPositionHint": "Leave automatic to resolve the fiscal position from the partner country. Changes apply to new calculations and never rewrite posted documents.",
+        "fiscalPositionReadOnlyHint": "Changing the fiscal position override requires tax management permission.",
+        "fiscalPositionEffective": "Effective fiscal position",
+        "fiscalPositionOverride": "Manual override",
+        "fiscalPositionModeAuto": "Automatic",
+        "fiscalPositionModeManual": "Manual",
+        "fiscalPositionsError": "Fiscal positions could not be loaded.",
         "address": "Address",
         "street": "Street",
         "city": "City",
@@ -287,12 +304,21 @@
           "unposted_depreciation": "Depreciation due up to this date has not been posted (lines: {count}). Post it before locking.",
           "draft_assets_in_period": "Depreciation starts in the period you’re locking for these draft assets (count: {count}). Review them before locking.",
           "transferAccountCannotClear": "The transfer account cannot be removed, only replaced by another account.",
-          "draft_entries_in_period": "There are draft entries up to this date. Post or delete them before the hard lock."
+          "draft_entries_in_period": "There are draft entries up to this date. Post or delete them before the hard lock.",
+          "fx_reversal_pending": "Some currency revaluation reversals in the period you’re locking aren’t posted yet (count: {count}). Post them before locking.",
+          "fx_revaluation_stale": "The inputs of posted currency revaluations in the period you’re locking changed (count: {count}). Cancel and revalue them before locking."
         },
         "transfer_account_id": "Internal transfer account",
         "transferAccountHint": "The account transfers between banks and cash boxes pass through. It must be a reconcilable current asset.",
         "transferAccountPlaceholder": "Choose an account",
-        "transferAccountReadOnly": "Reading the chart of accounts is needed to change this account."
+        "transferAccountReadOnly": "Reading the chart of accounts is needed to change this account.",
+        "currency_exchange_journal_id": "Exchange difference journal",
+        "income_currency_exchange_account_id": "Exchange gain account",
+        "expense_currency_exchange_account_id": "Exchange loss account",
+        "exchangeHint": "Realised exchange differences and revaluations post here.",
+        "exchangeReadOnly": "Changing this field needs permission to view journals or the chart of accounts.",
+        "exchangeNone": "No journal",
+        "exchangeAccountPlaceholder": "Search for an account"
       },
       "hardLock": {
         "title": "Hard lock",
@@ -452,6 +478,35 @@
         "title": "Turn off Approvals?",
         "description": "There is 1 pending or unposted approved request. Turning this off closes it and unfreezes the document while keeping payment posting mode and invoice dating. | There are {count} pending or unposted approved requests. Turning this off closes them and unfreezes the documents while keeping payment posting mode and invoice dating.",
         "confirm": "Turn off approvals"
+      },
+      "currency": {
+        "title": "Foreign currencies",
+        "hint": "How foreign-currency amounts are revalued at period end. Changes apply to future revaluations only.",
+        "method": {
+          "label": "What is revalued",
+          "options": {
+            "open_items": "Every open foreign-currency item",
+            "open_itemsHint": "Every open foreign-currency invoice or payment, plus the balances of accounts held in a foreign currency such as banks.",
+            "account_balances": "Foreign-currency accounts only",
+            "account_balancesHint": "Only accounts that have a foreign currency, such as a USD bank or a USD receivable account. Foreign items on ordinary accounts aren’t revalued."
+          }
+        },
+        "reversal": {
+          "label": "Revaluation entry reversal",
+          "options": {
+            "next_day": "Reverse the next day",
+            "next_dayHint": "The entry is reversed the next day, so the settlement difference alone explains the realised gain or loss. Recommended.",
+            "none": "No reversal",
+            "noneHint": "The revalued amount stays on the balance sheet until the next revaluation; the outstanding difference is released when the item is settled."
+          }
+        },
+        "links": {
+          "label": "Currency pages",
+          "hint": "Exchange rates, revaluation runs, and the exchange difference journal and accounts.",
+          "rates": "Exchange rates",
+          "runs": "Revaluations",
+          "accounts": "Exchange accounts"
+        }
       }
     },
     "settings": {

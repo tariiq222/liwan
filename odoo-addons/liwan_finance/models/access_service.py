@@ -5,6 +5,7 @@ from .res_company import ZATCA_ENVIRONMENT_PERMISSION
 from odoo.addons.liwan_core.models.access_branch import BranchStrictCapabilities
 
 FINANCE_PERMISSIONS = frozenset({
+    'finance.currency.read', 'finance.currency.manage',
     'finance.invoices.read', 'finance.payments.read',
     'finance.accounts.read', 'finance.accounts.manage', 'finance.journals.read', 'finance.journals.manage',
     'finance.partners.read', 'finance.partners.manage',
@@ -25,6 +26,7 @@ FINANCE_PERMISSIONS = frozenset({
     'finance.payment_terms.read', 'finance.payment_terms.manage',
 })
 FINANCE_PERMISSION_DEPENDENCIES = {
+    'finance.currency.manage': {'finance.currency.read'},
     'finance.zakat.review': {'finance.zakat.read'},
     'finance.zakat.manage': {'finance.zakat.read'},
     'finance.accounts.manage': {'finance.accounts.read'},
@@ -54,6 +56,7 @@ FINANCE_PERMISSION_DEPENDENCIES = {
 # reconciles them (including write-offs); it never posts invoices or journal entries, closes years, changes
 # setup or onboards ZATCA.
 FINANCE_ACCOUNTANT_PERMISSIONS = frozenset({
+    'finance.currency.read',
     'finance.invoices.read', 'finance.invoices.manage',
     'finance.payments.read', 'finance.payments.manage', 'finance.payments.post',
     'finance.partners.read', 'finance.partners.manage',
@@ -66,6 +69,7 @@ FINANCE_ACCOUNTANT_PERMISSIONS = frozenset({
 })
 # Read-only by construction: a new read capability is added here by an explicit decision.
 FINANCE_AUDITOR_PERMISSIONS = frozenset({
+    'finance.currency.read',
     'finance.invoices.read', 'finance.payments.read', 'finance.partners.read',
     'finance.accounts.read', 'finance.journals.read', 'finance.entries.read',
     'finance.bank.read', 'finance.statements.read', 'finance.zakat.read',
@@ -90,15 +94,23 @@ class LiwanFinanceAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_model_company_ids(self, model_name, operation):
-        """A branch shares the chart of accounts of its ancestors: their accounts are inside the fence of its users.
+        """A branch shares the chart, taxes and fiscal positions of its ancestors: reading them stays inside the fence.
 
         The core fence admits a record whose ``company_ids`` meets the companies the user holds a capability in, so
         the chart the branch shares (owned by its root company) was hidden from the branch's own finance staff, with
-        native ``parent_of`` rules and domains all agreeing it should be visible. Only reading the accounts is widened:
-        a branch uses its parent's chart and never changes it, and entries, journals and taxes belong to one company.
+        native ``parent_of`` rules and domains all agreeing it should be visible. Only reading the shared chart models
+        (accounts, taxes, tax repartition lines and fiscal positions) is widened: a branch uses its parent's chart and
+        localization setup and never changes them, while entries and journals stay per company.
         """
         companies = super()._liwan_model_company_ids(model_name, operation)
-        if model_name != 'account.account' or operation != 'read' or not companies:
+        if (
+            model_name not in (
+                'account.account', 'account.fiscal.position', 'account.tax',
+                'account.tax.group', 'account.tax.repartition.line',
+            )
+            or operation != 'read'
+            or not companies
+        ):
             return companies
         ancestors = {int(part) for company in self.env['res.company'].browse(companies) for part in company.parent_path.split('/') if part}
         return sorted(ancestors | set(companies))

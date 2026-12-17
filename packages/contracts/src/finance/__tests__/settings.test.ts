@@ -20,6 +20,8 @@ const SETTINGS = {
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
   cheques_postdated: 'off',
+  fx_revaluation_method: 'open_items',
+  fx_reversal: 'next_day',
   credit_limit_mode: 'off',
   account_default_credit_limit: 0,
   branch_policy: 'inherit_parent',

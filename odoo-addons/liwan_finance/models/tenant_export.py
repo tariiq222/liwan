@@ -80,7 +80,22 @@ TAX_FIELDS = (
     'tax_exigibility',
     'l10n_sa_is_retention',
     'l10n_sa_exemption_reason_code',
+    'fiscal_position_ids',
+    'original_tax_ids',
     'description',
+    'create_date',
+    'write_date',
+)
+FISCAL_POSITION_FIELDS = (
+    'id',
+    'name',
+    'active',
+    'company_id',
+    'auto_apply',
+    'sequence',
+    'country_id',
+    'country_group_id',
+    'tax_ids',
     'create_date',
     'write_date',
 )
@@ -153,6 +168,7 @@ MOVE_LINE_FIELDS = (
     'tax_ids',
     'tax_line_id',
     'tax_base_amount',
+    'liwan_purchase_nature',
     'analytic_distribution',
     'date_maturity',
     'reconciled',
@@ -208,6 +224,7 @@ PARTNER_FIELDS = (
     'city',
     'state_id',
     'country_id',
+    'property_account_position_id',
     'email',
     'phone',
     'active',
@@ -264,6 +281,10 @@ class LiwanFinanceTenantExport(models.AbstractModel):
             model_dataset(self.env, APP, 'finance_accounts', 'Chart of accounts', 'account.account', fields=ACCOUNT_FIELDS),
             model_dataset(self.env, APP, 'finance_taxes', 'Taxes', 'account.tax', fields=TAX_FIELDS),
             model_dataset(
+                self.env, APP, 'finance_fiscal_positions', 'Fiscal positions', 'account.fiscal.position',
+                fields=FISCAL_POSITION_FIELDS,
+            ),
+            model_dataset(
                 self.env, APP, 'finance_moves', 'Journal entries & invoices', 'account.move',
                 fields=MOVE_FIELDS, attachments=True,
             ),
@@ -284,6 +305,21 @@ class LiwanFinanceTenantExport(models.AbstractModel):
             self._liwan_export_partner_credit_limits(),
             model_dataset(
                 self.env, APP, 'finance_settings', 'Settings', 'liwan.finance.settings', fields=SETTINGS_FIELDS,
+            ),
+            model_dataset(
+                self.env, APP, 'finance_currency_rates', 'Currency rates', 'res.currency.rate',
+                fields=('id', 'company_id', 'currency_id', 'name', 'rate'),
+            ),
+            model_dataset(
+                self.env, APP, 'finance_fx_revaluations', 'Currency revaluations', 'liwan.finance.fx.revaluation',
+                fields=('id', 'company_id', 'date', 'state', 'method', 'reversal', 'move_id', 'reversal_move_id',
+                        'basis_digest', 'rate_digest', 'cancel_reason', 'cancelled_by_id', 'revision'),
+            ),
+            model_dataset(
+                self.env, APP, 'finance_fx_revaluation_lines', 'Currency revaluation bases', 'liwan.finance.fx.revaluation.line',
+                fields=('id', 'company_id', 'run_id', 'account_id', 'partner_id', 'item_id', 'currency_id', 'date_maturity',
+                        'residual_currency', 'residual_company', 'rate', 'target', 'previous', 'adjustment'),
+                domain=[('item_id.move_id', 'not any', line_scope[0])] if line_scope else (), scope=line_filter_scope,
             ),
             model_dataset(
                 self.env, APP, 'finance_posting_policies', 'Posting policies', 'liwan.finance.posting.policy',

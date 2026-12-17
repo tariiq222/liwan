@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { FinanceAnalyticShareSchema } from './analytic'
 import { FinanceApprovalDetailSchema, FinanceApprovalSummarySchema } from './approvals'
+import { FinancePurchaseNatureSchema } from './fiscal-positions'
 import { currency, day, FinanceActionBlockReasonSchema, FinanceRefSchema, financeActions, id, list, money, PATCH_MESSAGE, requirePatchField, text } from './shared'
 import { FinanceZatcaModeSchema } from './setup'
 import { FinanceZatcaSubmissionSchema } from './zatca'
@@ -60,6 +61,8 @@ export const FinanceInvoiceLineSchema = z.object({
   /** The asset profile and the asset a vendor-bill line capitalises into; null for a caller who cannot read fixed assets. */
   asset_profile: FinanceRefSchema.nullable(),
   asset: FinanceRefSchema.nullable(),
+  /** Explicit purchase nature for vendor bills/refunds (`goods`, `service`, `customs_vat`); null when unset or on sale documents. */
+  purchase_nature: FinancePurchaseNatureSchema.nullable(),
 }).strict()
 
 /** ZATCA facts of a Saudi sale document; the QR payload is base64 TLV, null until the document is posted. */
@@ -75,6 +78,8 @@ export const FinanceSourceOrderSchema = z.object({ id, number: z.string().min(1)
 export const FinanceInvoiceDetailSchema = FinanceInvoiceSchema.extend({
   approval: FinanceApprovalDetailSchema,
   ref: z.string(),
+  /** Fiscal position applied on the document; null when none applies. */
+  fiscal_position: FinanceRefSchema.nullable(),
   /** The sales order it was made from; present only with the sales bridge, null for a caller who cannot read that order. */
   source_order: FinanceSourceOrderSchema.nullable().optional(),
   debit_origin: FinanceRefSchema.nullable(),
@@ -134,7 +139,7 @@ export const FinanceTaxSchema = z.object({
   id,
   name: z.string(),
   type_tax_use: z.enum(['sale', 'purchase']),
-  amount_type: z.enum(['percent', 'fixed']),
+  amount_type: z.enum(['percent', 'fixed', 'division']),
   amount: z.number(),
   /** The computed answer: a sale tax follows the company's price mode, a purchase tax its own stored answer. */
   price_include: z.boolean(),
@@ -318,6 +323,8 @@ export * from './budgets'
 export * from './cheques'
 export * from './closing'
 export * from './creditLimit'
+export * from './currency'
+export * from './fiscal-positions'
 export * from './journal-entries'
 export * from './lookups'
 export * from './partners'

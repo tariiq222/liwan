@@ -39,7 +39,7 @@ const meta = {
   parameters: {
     layout: 'padded',
     a11y: { test: 'error' },
-    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:144', 'مفتاح الشيكات المؤجلة في تبويب أقسام إعدادات المالية، بجانب بطاقة قفل الفترة.'),
+    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:145', 'مفتاح الشيكات المؤجلة في تبويب أقسام إعدادات المالية، بجانب بطاقة قفل الفترة.'),
   },
   render: args => ({
     components: { FinanceChequesSettingsCard },

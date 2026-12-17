@@ -44,6 +44,8 @@ export const FinanceLockedDepreciationSchema = z.enum(['carry_forward', 'refuse'
  * the document (company scope; future postings only; sale documents are always refused).
  */
 export const FinanceLockedBillDateSchema = z.enum(['first_open_period', 'refuse'])
+export const FinanceFxRevaluationMethodSchema = z.enum(['open_items', 'account_balances'])
+export const FinanceFxReversalSchema = z.enum(['next_day', 'none'])
 
 /** Whether the company accepts cheque dates later than the payment date. */
 export const FinanceChequesPostdatedSchema = z.enum(['off', 'on'])
@@ -123,6 +125,8 @@ export const FinanceSettingsSchema = FinanceApprovalSettingsSchema.extend({
   locked_depreciation: FinanceLockedDepreciationSchema,
   locked_bill_date: FinanceLockedBillDateSchema,
   cheques_postdated: FinanceChequesPostdatedSchema,
+  fx_revaluation_method: FinanceFxRevaluationMethodSchema,
+  fx_reversal: FinanceFxReversalSchema,
   credit_limit_mode: FinanceCreditLimitModeSchema,
   account_default_credit_limit: FinanceCreditLimitAmountSchema,
   can_manage: z.boolean(),
@@ -137,6 +141,8 @@ const settingsChanges = z.object({
   locked_depreciation: FinanceLockedDepreciationSchema.optional(),
   locked_bill_date: FinanceLockedBillDateSchema.optional(),
   cheques_postdated: FinanceChequesPostdatedSchema.optional(),
+  fx_revaluation_method: FinanceFxRevaluationMethodSchema.optional(),
+  fx_reversal: FinanceFxReversalSchema.optional(),
   credit_limit_mode: FinanceCreditLimitModeSchema.optional(),
   account_default_credit_limit: FinanceCreditLimitAmountSchema.optional(),
   branch_policy: FinanceBranchPolicySchema.optional(),
@@ -219,6 +225,8 @@ export type FinanceStatementLockedLines = z.infer<typeof FinanceStatementLockedL
 export type FinanceLockedDepreciation = z.infer<typeof FinanceLockedDepreciationSchema>
 export type FinanceLockedBillDate = z.infer<typeof FinanceLockedBillDateSchema>
 export type FinanceChequesPostdated = z.infer<typeof FinanceChequesPostdatedSchema>
+export type FinanceFxRevaluationMethod = z.infer<typeof FinanceFxRevaluationMethodSchema>
+export type FinanceFxReversal = z.infer<typeof FinanceFxReversalSchema>
 export type FinanceCreditLimitMode = z.infer<typeof FinanceCreditLimitModeSchema>
 export type FinancePostingKind = z.infer<typeof FinancePostingKindSchema>
 export type FinanceSegregationMode = z.infer<typeof FinanceSegregationModeSchema>

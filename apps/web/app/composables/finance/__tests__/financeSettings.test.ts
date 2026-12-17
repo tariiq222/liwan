@@ -6,6 +6,7 @@ import type { FinanceSettings, FinanceSettingsPreset } from '@liwan/contracts'
 import { FinanceSettingsPatchSchema, FinanceSettingsPresetListSchema, FinanceSettingsSchema } from '@liwan/contracts'
 import { financePresetChanges, financePresetPatch, financeSectionsOf, financeSettingsKey, usePublishFinanceSections, useLoadFinanceSections, useSaveFinanceSettings } from '../useFinanceSettings'
 import { financeClosingKeys } from '../useFinanceClosing'
+import { financeFxKeys } from '../useFinanceFxRevaluations'
 import { financeInvoiceKeys } from '../useFinanceInvoices'
 import { financeRecordKeys } from '../useFinanceRecords'
 import { financePartnerCreditLimitKeys } from '../useFinancePartnerCreditLimit'
@@ -19,6 +20,8 @@ const settings: FinanceSettings = {
   statement_locked_lines: 'refuse_file',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
+  fx_revaluation_method: 'open_items',
+  fx_reversal: 'next_day',
   payment_posting_mode: 'immediate',
   approved_invoice_max_age_days: null,
   policy: {
@@ -128,15 +131,17 @@ describe('finance settings', () => {
   })
 
   it.each([
-    { change: { locked_depreciation: 'refuse' }, closingInvalidated: true, invoiceInvalidated: false, chequesInvalidated: false, journalsInvalidated: false, creditLimitInvalidated: false },
-    { change: { locked_bill_date: 'refuse' }, closingInvalidated: false, invoiceInvalidated: true, chequesInvalidated: false, journalsInvalidated: false, creditLimitInvalidated: false },
-    { change: { statement_locked_lines: 'import_open_lines' }, closingInvalidated: false, invoiceInvalidated: false, chequesInvalidated: false, journalsInvalidated: false, creditLimitInvalidated: false },
-    { change: { cheques_postdated: 'on' }, closingInvalidated: false, invoiceInvalidated: false, chequesInvalidated: true, journalsInvalidated: false, creditLimitInvalidated: false },
-    { change: { modules: { cheques: false } }, closingInvalidated: false, invoiceInvalidated: false, chequesInvalidated: true, journalsInvalidated: true, creditLimitInvalidated: false },
-    { change: { modules: { approvals: true } }, closingInvalidated: false, invoiceInvalidated: true, chequesInvalidated: true, journalsInvalidated: false, creditLimitInvalidated: false },
-    { change: { payment_posting_mode: 'draft_then_post' }, closingInvalidated: false, invoiceInvalidated: true, chequesInvalidated: true, journalsInvalidated: false, creditLimitInvalidated: false },
-    { change: { credit_limit_mode: 'block', account_default_credit_limit: 5000 }, closingInvalidated: false, invoiceInvalidated: false, chequesInvalidated: false, journalsInvalidated: false, creditLimitInvalidated: true },
-  ] as const)('caches $change and invalidates only the affected finance data', async ({ change, closingInvalidated, invoiceInvalidated, chequesInvalidated, journalsInvalidated, creditLimitInvalidated }) => {
+    { change: { locked_depreciation: 'refuse' }, closingInvalidated: true, invoiceInvalidated: false, chequesInvalidated: false, journalsInvalidated: false, fxInvalidated: false, creditLimitInvalidated: false },
+    { change: { locked_bill_date: 'refuse' }, closingInvalidated: false, invoiceInvalidated: true, chequesInvalidated: false, journalsInvalidated: false, fxInvalidated: false, creditLimitInvalidated: false },
+    { change: { statement_locked_lines: 'import_open_lines' }, closingInvalidated: false, invoiceInvalidated: false, chequesInvalidated: false, journalsInvalidated: false, fxInvalidated: false, creditLimitInvalidated: false },
+    { change: { cheques_postdated: 'on' }, closingInvalidated: false, invoiceInvalidated: false, chequesInvalidated: true, journalsInvalidated: false, fxInvalidated: false, creditLimitInvalidated: false },
+    { change: { modules: { cheques: false } }, closingInvalidated: false, invoiceInvalidated: false, chequesInvalidated: true, journalsInvalidated: true, fxInvalidated: false, creditLimitInvalidated: false },
+    { change: { modules: { approvals: true } }, closingInvalidated: false, invoiceInvalidated: true, chequesInvalidated: true, journalsInvalidated: false, fxInvalidated: false, creditLimitInvalidated: false },
+    { change: { payment_posting_mode: 'draft_then_post' }, closingInvalidated: false, invoiceInvalidated: true, chequesInvalidated: true, journalsInvalidated: false, fxInvalidated: false, creditLimitInvalidated: false },
+    { change: { fx_revaluation_method: 'account_balances' }, closingInvalidated: false, invoiceInvalidated: false, chequesInvalidated: false, journalsInvalidated: false, fxInvalidated: true, creditLimitInvalidated: false },
+    { change: { fx_reversal: 'none' }, closingInvalidated: false, invoiceInvalidated: false, chequesInvalidated: false, journalsInvalidated: false, fxInvalidated: true, creditLimitInvalidated: false },
+    { change: { credit_limit_mode: 'block', account_default_credit_limit: 5000 }, closingInvalidated: false, invoiceInvalidated: false, chequesInvalidated: false, journalsInvalidated: false, fxInvalidated: false, creditLimitInvalidated: true },
+  ] as const)('caches $change and invalidates only the affected finance data', async ({ change, closingInvalidated, invoiceInvalidated, chequesInvalidated, journalsInvalidated, fxInvalidated, creditLimitInvalidated }) => {
     const patch = { ...change, revision: settings.revision }
     const saved = { ...settings, ...patch, revision: 5 }
     const api = vi.fn().mockResolvedValue(saved)
@@ -156,6 +161,8 @@ describe('finance settings', () => {
     client.setQueryData(journalsPickerKey, [])
     const journalsRecordKey = financeRecordKeys.item('journals', 8)
     client.setQueryData(journalsRecordKey, { id: 8 })
+    const fxKey = financeFxKeys.preview('2026-01-31', { limit: 25, offset: 0 })
+    client.setQueryData(fxKey, { blockers: [] })
     const partnerLimitKey = financePartnerCreditLimitKeys.detail(13, { userId: 7, companyId: 3, epoch: 0 })
     client.setQueryData(partnerLimitKey, { partner_id: 13, can_manage: true })
     const app = createSSRApp({
@@ -173,6 +180,7 @@ describe('finance settings', () => {
       expect(client.getQueryState(chequesKey)?.isInvalidated).toBe(chequesInvalidated)
       expect(client.getQueryState(journalsPickerKey)?.isInvalidated).toBe(journalsInvalidated)
       expect(client.getQueryState(journalsRecordKey)?.isInvalidated).toBe(journalsInvalidated)
+      expect(client.getQueryState(fxKey)?.isInvalidated).toBe(fxInvalidated)
       expect(client.getQueryState(partnerLimitKey)?.isInvalidated).toBe(creditLimitInvalidated)
     } finally {
       client.clear()

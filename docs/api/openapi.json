@@ -19937,6 +19937,50 @@
         ],
         "type": "string"
       },
+      "CurrencyCodeSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "pattern": "^[A-Z]{3}$",
+        "type": "string"
+      },
+      "CurrencyRateCreateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+            "type": "string"
+          },
+          "rate": {
+            "exclusiveMinimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "rate"
+        ],
+        "type": "object"
+      },
+      "CurrencyRateUpdateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "expected_rate": {
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
+          "rate": {
+            "exclusiveMinimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "rate",
+          "expected_rate"
+        ],
+        "type": "object"
+      },
       "CurrencyRefSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -24084,7 +24128,12 @@
           "approval_stale",
           "segregation_violation",
           "approved_invoice_too_old",
-          "payment_intent_stale"
+          "payment_intent_stale",
+          "purchase_nature_required",
+          "import_tax_mismatch",
+          "tax_setup_missing",
+          "fiscal_position_changed",
+          "invalid_tax_mapping"
         ],
         "type": "string"
       },
@@ -25401,7 +25450,12 @@
                     "approval_stale",
                     "segregation_violation",
                     "approved_invoice_too_old",
-                    "payment_intent_stale"
+                    "payment_intent_stale",
+                    "purchase_nature_required",
+                    "import_tax_mismatch",
+                    "tax_setup_missing",
+                    "fiscal_position_changed",
+                    "invalid_tax_mapping"
                   ],
                   "type": "string"
                 }
@@ -26955,7 +27009,12 @@
                     "approval_stale",
                     "segregation_violation",
                     "approved_invoice_too_old",
-                    "payment_intent_stale"
+                    "payment_intent_stale",
+                    "purchase_nature_required",
+                    "import_tax_mismatch",
+                    "tax_setup_missing",
+                    "fiscal_position_changed",
+                    "invalid_tax_mapping"
                   ],
                   "type": "string"
                 }
@@ -27365,7 +27424,12 @@
                     "approval_stale",
                     "segregation_violation",
                     "approved_invoice_too_old",
-                    "payment_intent_stale"
+                    "payment_intent_stale",
+                    "purchase_nature_required",
+                    "import_tax_mismatch",
+                    "tax_setup_missing",
+                    "fiscal_position_changed",
+                    "invalid_tax_mapping"
                   ],
                   "type": "string"
                 }
@@ -28612,6 +28676,13 @@
       "FinanceAuditActionSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
+          "fx_rate_created",
+          "fx_rate_updated",
+          "fx_rate_deleted",
+          "fx_currency_activated",
+          "fx_currency_deactivated",
+          "fx_revaluation_posted",
+          "fx_revaluation_cancelled",
           "account_created",
           "account_changed",
           "account_archived",
@@ -28690,6 +28761,10 @@
           "tax_changed",
           "tax_archived",
           "tax_unarchived",
+          "fiscal_position_created",
+          "fiscal_position_changed",
+          "fiscal_position_archived",
+          "fiscal_position_unarchived",
           "payment_term_created",
           "payment_term_changed",
           "payment_term_archived",
@@ -28715,6 +28790,13 @@
               "properties": {
                 "action": {
                   "enum": [
+                    "fx_rate_created",
+                    "fx_rate_updated",
+                    "fx_rate_deleted",
+                    "fx_currency_activated",
+                    "fx_currency_deactivated",
+                    "fx_revaluation_posted",
+                    "fx_revaluation_cancelled",
                     "account_created",
                     "account_changed",
                     "account_archived",
@@ -28793,6 +28875,10 @@
                     "tax_changed",
                     "tax_archived",
                     "tax_unarchived",
+                    "fiscal_position_created",
+                    "fiscal_position_changed",
+                    "fiscal_position_archived",
+                    "fiscal_position_unarchived",
                     "payment_term_created",
                     "payment_term_changed",
                     "payment_term_archived",
@@ -28889,6 +28975,13 @@
         "properties": {
           "action": {
             "enum": [
+              "fx_rate_created",
+              "fx_rate_updated",
+              "fx_rate_deleted",
+              "fx_currency_activated",
+              "fx_currency_deactivated",
+              "fx_revaluation_posted",
+              "fx_revaluation_cancelled",
               "account_created",
               "account_changed",
               "account_archived",
@@ -28967,6 +29060,10 @@
               "tax_changed",
               "tax_archived",
               "tax_unarchived",
+              "fiscal_position_created",
+              "fiscal_position_changed",
+              "fiscal_position_archived",
+              "fiscal_position_unarchived",
               "payment_term_created",
               "payment_term_changed",
               "payment_term_archived",
@@ -30794,7 +30891,12 @@
                     "approval_stale",
                     "segregation_violation",
                     "approved_invoice_too_old",
-                    "payment_intent_stale"
+                    "payment_intent_stale",
+                    "purchase_nature_required",
+                    "import_tax_mismatch",
+                    "tax_setup_missing",
+                    "fiscal_position_changed",
+                    "invalid_tax_mapping"
                   ],
                   "type": "string"
                 }
@@ -32426,7 +32528,12 @@
                     "approval_stale",
                     "segregation_violation",
                     "approved_invoice_too_old",
-                    "payment_intent_stale"
+                    "payment_intent_stale",
+                    "purchase_nature_required",
+                    "import_tax_mismatch",
+                    "tax_setup_missing",
+                    "fiscal_position_changed",
+                    "invalid_tax_mapping"
                   ],
                   "type": "string"
                 }
@@ -32519,7 +32626,12 @@
                               "approval_stale",
                               "segregation_violation",
                               "approved_invoice_too_old",
-                              "payment_intent_stale"
+                              "payment_intent_stale",
+                              "purchase_nature_required",
+                              "import_tax_mismatch",
+                              "tax_setup_missing",
+                              "fiscal_position_changed",
+                              "invalid_tax_mapping"
                             ],
                             "type": "string"
                           }
@@ -32632,7 +32744,12 @@
                           "approval_stale",
                           "segregation_violation",
                           "approved_invoice_too_old",
-                          "payment_intent_stale"
+                          "payment_intent_stale",
+                          "purchase_nature_required",
+                          "import_tax_mismatch",
+                          "tax_setup_missing",
+                          "fiscal_position_changed",
+                          "invalid_tax_mapping"
                         ],
                         "type": "string"
                       }
@@ -33226,7 +33343,12 @@
                         "approval_stale",
                         "segregation_violation",
                         "approved_invoice_too_old",
-                        "payment_intent_stale"
+                        "payment_intent_stale",
+                        "purchase_nature_required",
+                        "import_tax_mismatch",
+                        "tax_setup_missing",
+                        "fiscal_position_changed",
+                        "invalid_tax_mapping"
                       ],
                       "type": "string"
                     }
@@ -33521,7 +33643,12 @@
                     "approval_stale",
                     "segregation_violation",
                     "approved_invoice_too_old",
-                    "payment_intent_stale"
+                    "payment_intent_stale",
+                    "purchase_nature_required",
+                    "import_tax_mismatch",
+                    "tax_setup_missing",
+                    "fiscal_position_changed",
+                    "invalid_tax_mapping"
                   ],
                   "type": "string"
                 }
@@ -33925,7 +34052,12 @@
                               "approval_stale",
                               "segregation_violation",
                               "approved_invoice_too_old",
-                              "payment_intent_stale"
+                              "payment_intent_stale",
+                              "purchase_nature_required",
+                              "import_tax_mismatch",
+                              "tax_setup_missing",
+                              "fiscal_position_changed",
+                              "invalid_tax_mapping"
                             ],
                             "type": "string"
                           }
@@ -34038,7 +34170,12 @@
                           "approval_stale",
                           "segregation_violation",
                           "approved_invoice_too_old",
-                          "payment_intent_stale"
+                          "payment_intent_stale",
+                          "purchase_nature_required",
+                          "import_tax_mismatch",
+                          "tax_setup_missing",
+                          "fiscal_position_changed",
+                          "invalid_tax_mapping"
                         ],
                         "type": "string"
                       }
@@ -34393,7 +34530,12 @@
                         "approval_stale",
                         "segregation_violation",
                         "approved_invoice_too_old",
-                        "payment_intent_stale"
+                        "payment_intent_stale",
+                        "purchase_nature_required",
+                        "import_tax_mismatch",
+                        "tax_setup_missing",
+                        "fiscal_position_changed",
+                        "invalid_tax_mapping"
                       ],
                       "type": "string"
                     }
@@ -34506,7 +34648,12 @@
                     "approval_stale",
                     "segregation_violation",
                     "approved_invoice_too_old",
-                    "payment_intent_stale"
+                    "payment_intent_stale",
+                    "purchase_nature_required",
+                    "import_tax_mismatch",
+                    "tax_setup_missing",
+                    "fiscal_position_changed",
+                    "invalid_tax_mapping"
                   ],
                   "type": "string"
                 }
@@ -34827,6 +34974,8 @@
       "FinanceClosingBlockerCodeSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
+          "fx_revaluation_stale",
+          "fx_reversal_pending",
           "year_not_ended",
           "has_drafts",
           "unposted_depreciation",
@@ -34844,6 +34993,8 @@
         "properties": {
           "code": {
             "enum": [
+              "fx_revaluation_stale",
+              "fx_reversal_pending",
               "year_not_ended",
               "has_drafts",
               "unposted_depreciation",
@@ -34878,6 +35029,8 @@
         "enum": [
           "already_closed",
           "period_locked",
+          "fx_revaluation_stale",
+          "fx_reversal_pending",
           "year_not_ended",
           "has_drafts",
           "unposted_depreciation",
@@ -34941,6 +35094,8 @@
               "properties": {
                 "code": {
                   "enum": [
+                    "fx_revaluation_stale",
+                    "fx_reversal_pending",
                     "year_not_ended",
                     "has_drafts",
                     "unposted_depreciation",
@@ -35142,6 +35297,251 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "FinanceCurrencyListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "active": {
+                  "type": "boolean"
+                },
+                "code": {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                "is_company_currency": {
+                  "type": "boolean"
+                },
+                "latest_rate": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "date": {
+                          "format": "date",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                          "type": "string"
+                        },
+                        "rate": {
+                          "exclusiveMinimum": 0,
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "date",
+                        "rate"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "symbol": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "name",
+                "symbol",
+                "active",
+                "is_company_currency",
+                "latest_rate"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "FinanceCurrencyPatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "expected_active": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "active",
+          "expected_active"
+        ],
+        "type": "object"
+      },
+      "FinanceCurrencyRateListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "company_id": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "date": {
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                  "type": "string"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "rate": {
+                  "exclusiveMinimum": 0,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "date",
+                "rate",
+                "id",
+                "company_id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "FinanceCurrencyRateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "company_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "date": {
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+            "type": "string"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "rate": {
+            "exclusiveMinimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "rate",
+          "id",
+          "company_id"
+        ],
+        "type": "object"
+      },
+      "FinanceCurrencySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "code": {
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "is_company_currency": {
+            "type": "boolean"
+          },
+          "latest_rate": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "date": {
+                    "format": "date",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                    "type": "string"
+                  },
+                  "rate": {
+                    "exclusiveMinimum": 0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "date",
+                  "rate"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "symbol": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "symbol",
+          "active",
+          "is_company_currency",
+          "latest_rate"
+        ],
         "type": "object"
       },
       "FinanceCustomerInvoicePolicySchema": {
@@ -35821,6 +36221,451 @@
         ],
         "type": "object"
       },
+      "FinanceFiscalPositionCreateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "mappings": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "destination_tax_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "source_tax_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "source_tax_id",
+                "destination_tax_id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "mappings"
+        ],
+        "type": "object"
+      },
+      "FinanceFiscalPositionDetailSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "auto_apply": {
+            "type": "boolean"
+          },
+          "company": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "mappings": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "destination": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "protected": {
+                  "type": "boolean"
+                },
+                "source": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "source",
+                "destination",
+                "protected"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "member_taxes": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "protected": {
+            "type": "boolean"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "active",
+          "company",
+          "auto_apply",
+          "protected",
+          "revision",
+          "mappings",
+          "member_taxes"
+        ],
+        "type": "object"
+      },
+      "FinanceFiscalPositionErrorReasonSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "protected_position",
+          "shared_tax_mapping",
+          "position_in_use",
+          "invalid_tax_mapping",
+          "purchase_nature_required",
+          "import_tax_mismatch",
+          "tax_setup_missing",
+          "fiscal_position_changed"
+        ],
+        "type": "string"
+      },
+      "FinanceFiscalPositionListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "active": {
+                  "type": "boolean"
+                },
+                "auto_apply": {
+                  "type": "boolean"
+                },
+                "company": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "protected": {
+                  "type": "boolean"
+                },
+                "revision": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "active",
+                "company",
+                "auto_apply",
+                "protected",
+                "revision"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "FinanceFiscalPositionMappingInputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "destination_tax_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "source_tax_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source_tax_id",
+          "destination_tax_id"
+        ],
+        "type": "object"
+      },
+      "FinanceFiscalPositionMappingSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "destination": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "protected": {
+            "type": "boolean"
+          },
+          "source": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "source",
+          "destination",
+          "protected"
+        ],
+        "type": "object"
+      },
+      "FinanceFiscalPositionPatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "mappings": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "destination_tax_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "source_tax_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "source_tax_id",
+                "destination_tax_id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "type": "object"
+      },
+      "FinanceFiscalPositionSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "auto_apply": {
+            "type": "boolean"
+          },
+          "company": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "protected": {
+            "type": "boolean"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "active",
+          "company",
+          "auto_apply",
+          "protected",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "FinanceFiscalPositionTransitionSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "type": "object"
+      },
       "FinanceFiscalYearListSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -35973,6 +36818,22 @@
           "open",
           "locked",
           "closed"
+        ],
+        "type": "string"
+      },
+      "FinanceFxRevaluationMethodSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "open_items",
+          "account_balances"
+        ],
+        "type": "string"
+      },
+      "FinanceFxReversalSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "next_day",
+          "none"
         ],
         "type": "string"
       },
@@ -36264,6 +37125,21 @@
                   "maximum": 9007199254740991,
                   "type": "integer"
                 },
+                "purchase_nature": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "goods",
+                        "service",
+                        "customs_vat"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "quantity": {
                   "exclusiveMaximum": 1000000000000,
                   "minimum": 0,
@@ -36415,7 +37291,12 @@
                         "approval_stale",
                         "segregation_violation",
                         "approved_invoice_too_old",
-                        "payment_intent_stale"
+                        "payment_intent_stale",
+                        "purchase_nature_required",
+                        "import_tax_mismatch",
+                        "tax_setup_missing",
+                        "fiscal_position_changed",
+                        "invalid_tax_mapping"
                       ],
                       "type": "string"
                     }
@@ -36712,7 +37593,12 @@
                     "approval_stale",
                     "segregation_violation",
                     "approved_invoice_too_old",
-                    "payment_intent_stale"
+                    "payment_intent_stale",
+                    "purchase_nature_required",
+                    "import_tax_mismatch",
+                    "tax_setup_missing",
+                    "fiscal_position_changed",
+                    "invalid_tax_mapping"
                   ],
                   "type": "string"
                 }
@@ -36759,6 +37645,31 @@
             "type": "string"
           },
           "debit_origin": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fiscal_position": {
             "anyOf": [
               {
                 "additionalProperties": false,
@@ -36990,6 +37901,21 @@
                     }
                   ]
                 },
+                "purchase_nature": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "goods",
+                        "service",
+                        "customs_vat"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "quantity": {
                   "type": "number"
                 },
@@ -37028,7 +37954,8 @@
                 "price_total",
                 "analytic_distribution",
                 "asset_profile",
-                "asset"
+                "asset",
+                "purchase_nature"
               ],
               "type": "object"
             },
@@ -37361,6 +38288,7 @@
           "zatca_environment",
           "approval",
           "ref",
+          "fiscal_position",
           "debit_origin",
           "credit_origin",
           "zatca",
@@ -37415,6 +38343,21 @@
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
             "type": "integer"
+          },
+          "purchase_nature": {
+            "anyOf": [
+              {
+                "enum": [
+                  "goods",
+                  "service",
+                  "customs_vat"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "quantity": {
             "exclusiveMaximum": 1000000000000,
@@ -37594,6 +38537,21 @@
               }
             ]
           },
+          "purchase_nature": {
+            "anyOf": [
+              {
+                "enum": [
+                  "goods",
+                  "service",
+                  "customs_vat"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "quantity": {
             "type": "number"
           },
@@ -37632,7 +38590,8 @@
           "price_total",
           "analytic_distribution",
           "asset_profile",
-          "asset"
+          "asset",
+          "purchase_nature"
         ],
         "type": "object"
       },
@@ -37707,7 +38666,12 @@
                               "approval_stale",
                               "segregation_violation",
                               "approved_invoice_too_old",
-                              "payment_intent_stale"
+                              "payment_intent_stale",
+                              "purchase_nature_required",
+                              "import_tax_mismatch",
+                              "tax_setup_missing",
+                              "fiscal_position_changed",
+                              "invalid_tax_mapping"
                             ],
                             "type": "string"
                           }
@@ -38047,6 +39011,21 @@
                   "maximum": 9007199254740991,
                   "type": "integer"
                 },
+                "purchase_nature": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "goods",
+                        "service",
+                        "customs_vat"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "quantity": {
                   "exclusiveMaximum": 1000000000000,
                   "minimum": 0,
@@ -38176,7 +39155,12 @@
                         "approval_stale",
                         "segregation_violation",
                         "approved_invoice_too_old",
-                        "payment_intent_stale"
+                        "payment_intent_stale",
+                        "purchase_nature_required",
+                        "import_tax_mismatch",
+                        "tax_setup_missing",
+                        "fiscal_position_changed",
+                        "invalid_tax_mapping"
                       ],
                       "type": "string"
                     }
@@ -38473,7 +39457,12 @@
                     "approval_stale",
                     "segregation_violation",
                     "approved_invoice_too_old",
-                    "payment_intent_stale"
+                    "payment_intent_stale",
+                    "purchase_nature_required",
+                    "import_tax_mismatch",
+                    "tax_setup_missing",
+                    "fiscal_position_changed",
+                    "invalid_tax_mapping"
                   ],
                   "type": "string"
                 }
@@ -38520,6 +39509,31 @@
             "type": "string"
           },
           "debit_origin": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fiscal_position": {
             "anyOf": [
               {
                 "additionalProperties": false,
@@ -38751,6 +39765,21 @@
                     }
                   ]
                 },
+                "purchase_nature": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "goods",
+                        "service",
+                        "customs_vat"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "quantity": {
                   "type": "number"
                 },
@@ -38789,7 +39818,8 @@
                 "price_total",
                 "analytic_distribution",
                 "asset_profile",
-                "asset"
+                "asset",
+                "purchase_nature"
               ],
               "type": "object"
             },
@@ -39130,6 +40160,7 @@
           "zatca_environment",
           "approval",
           "ref",
+          "fiscal_position",
           "debit_origin",
           "credit_origin",
           "zatca",
@@ -39207,7 +40238,12 @@
                         "approval_stale",
                         "segregation_violation",
                         "approved_invoice_too_old",
-                        "payment_intent_stale"
+                        "payment_intent_stale",
+                        "purchase_nature_required",
+                        "import_tax_mismatch",
+                        "tax_setup_missing",
+                        "fiscal_position_changed",
+                        "invalid_tax_mapping"
                       ],
                       "type": "string"
                     }
@@ -39487,6 +40523,307 @@
           "draft",
           "posted",
           "cancel"
+        ],
+        "type": "object"
+      },
+      "FinanceInvoiceTaxPreviewLineInputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "discount": {
+            "maximum": 100,
+            "minimum": 0,
+            "type": "number"
+          },
+          "name": {
+            "maxLength": 255,
+            "type": "string"
+          },
+          "price_unit": {
+            "exclusiveMaximum": 1000000000000,
+            "exclusiveMinimum": -1000000000000,
+            "type": "number"
+          },
+          "product_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "purchase_nature": {
+            "anyOf": [
+              {
+                "enum": [
+                  "goods",
+                  "service",
+                  "customs_vat"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quantity": {
+            "exclusiveMaximum": 1000000000000,
+            "minimum": 0,
+            "type": "number"
+          },
+          "tax_ids": {
+            "items": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "FinanceInvoiceTaxPreviewLineSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "tax": {
+            "type": "number"
+          },
+          "taxes": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "type": "number"
+          },
+          "untaxed": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "taxes",
+          "untaxed",
+          "tax",
+          "total"
+        ],
+        "type": "object"
+      },
+      "FinanceInvoiceTaxPreviewRequestSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "invoice_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "invoice_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "journal_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "account_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "discount": {
+                  "maximum": 100,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "name": {
+                  "maxLength": 255,
+                  "type": "string"
+                },
+                "price_unit": {
+                  "exclusiveMaximum": 1000000000000,
+                  "exclusiveMinimum": -1000000000000,
+                  "type": "number"
+                },
+                "product_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "purchase_nature": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "goods",
+                        "service",
+                        "customs_vat"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "quantity": {
+                  "exclusiveMaximum": 1000000000000,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "tax_ids": {
+                  "items": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "move_type": {
+            "enum": [
+              "out_invoice",
+              "in_invoice",
+              "out_refund",
+              "in_refund"
+            ],
+            "type": "string"
+          },
+          "partner_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "move_type",
+          "partner_id",
+          "lines"
+        ],
+        "type": "object"
+      },
+      "FinanceInvoiceTaxPreviewSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "fiscal_position": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "tax": {
+                  "type": "number"
+                },
+                "taxes": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "total": {
+                  "type": "number"
+                },
+                "untaxed": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "taxes",
+                "untaxed",
+                "tax",
+                "total"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "fiscal_position",
+          "lines",
+          "currency"
         ],
         "type": "object"
       },
@@ -40827,6 +42164,18 @@
           "customer": {
             "type": "boolean"
           },
+          "fiscal_position_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "is_company": {
             "type": "boolean"
           },
@@ -40962,6 +42311,161 @@
           "use_partner_credit_limit",
           "account_default_credit_limit",
           "can_manage"
+        ],
+        "type": "object"
+      },
+      "FinancePartnerDetailSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "city": {
+            "type": "string"
+          },
+          "company_registry": {
+            "type": "string"
+          },
+          "country": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "customer": {
+            "type": "boolean"
+          },
+          "effective_fiscal_position": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fiscal_position_override": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "is_company": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "street": {
+            "type": "string"
+          },
+          "vat": {
+            "type": "string"
+          },
+          "vendor": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "vat",
+          "company_registry",
+          "street",
+          "city",
+          "state",
+          "country",
+          "is_company",
+          "customer",
+          "vendor",
+          "active",
+          "fiscal_position_override",
+          "effective_fiscal_position"
         ],
         "type": "object"
       },
@@ -41112,6 +42616,18 @@
           },
           "customer": {
             "type": "boolean"
+          },
+          "fiscal_position_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "is_company": {
             "type": "boolean"
@@ -41546,7 +43062,12 @@
                         "approval_stale",
                         "segregation_violation",
                         "approved_invoice_too_old",
-                        "payment_intent_stale"
+                        "payment_intent_stale",
+                        "purchase_nature_required",
+                        "import_tax_mismatch",
+                        "tax_setup_missing",
+                        "fiscal_position_changed",
+                        "invalid_tax_mapping"
                       ],
                       "type": "string"
                     }
@@ -41838,7 +43359,12 @@
                     "approval_stale",
                     "segregation_violation",
                     "approved_invoice_too_old",
-                    "payment_intent_stale"
+                    "payment_intent_stale",
+                    "purchase_nature_required",
+                    "import_tax_mismatch",
+                    "tax_setup_missing",
+                    "fiscal_position_changed",
+                    "invalid_tax_mapping"
                   ],
                   "type": "string"
                 }
@@ -42139,7 +43665,12 @@
                               "approval_stale",
                               "segregation_violation",
                               "approved_invoice_too_old",
-                              "payment_intent_stale"
+                              "payment_intent_stale",
+                              "purchase_nature_required",
+                              "import_tax_mismatch",
+                              "tax_setup_missing",
+                              "fiscal_position_changed",
+                              "invalid_tax_mapping"
                             ],
                             "type": "string"
                           }
@@ -42249,7 +43780,12 @@
                           "approval_stale",
                           "segregation_violation",
                           "approved_invoice_too_old",
-                          "payment_intent_stale"
+                          "payment_intent_stale",
+                          "purchase_nature_required",
+                          "import_tax_mismatch",
+                          "tax_setup_missing",
+                          "fiscal_position_changed",
+                          "invalid_tax_mapping"
                         ],
                         "type": "string"
                       }
@@ -42579,7 +44115,12 @@
                         "approval_stale",
                         "segregation_violation",
                         "approved_invoice_too_old",
-                        "payment_intent_stale"
+                        "payment_intent_stale",
+                        "purchase_nature_required",
+                        "import_tax_mismatch",
+                        "tax_setup_missing",
+                        "fiscal_position_changed",
+                        "invalid_tax_mapping"
                       ],
                       "type": "string"
                     }
@@ -42689,7 +44230,12 @@
                     "approval_stale",
                     "segregation_violation",
                     "approved_invoice_too_old",
-                    "payment_intent_stale"
+                    "payment_intent_stale",
+                    "purchase_nature_required",
+                    "import_tax_mismatch",
+                    "tax_setup_missing",
+                    "fiscal_position_changed",
+                    "invalid_tax_mapping"
                   ],
                   "type": "string"
                 }
@@ -43326,7 +44872,12 @@
                             "approval_stale",
                             "segregation_violation",
                             "approved_invoice_too_old",
-                            "payment_intent_stale"
+                            "payment_intent_stale",
+                            "purchase_nature_required",
+                            "import_tax_mismatch",
+                            "tax_setup_missing",
+                            "fiscal_position_changed",
+                            "invalid_tax_mapping"
                           ],
                           "type": "string"
                         }
@@ -43618,7 +45169,12 @@
                         "approval_stale",
                         "segregation_violation",
                         "approved_invoice_too_old",
-                        "payment_intent_stale"
+                        "payment_intent_stale",
+                        "purchase_nature_required",
+                        "import_tax_mismatch",
+                        "tax_setup_missing",
+                        "fiscal_position_changed",
+                        "invalid_tax_mapping"
                       ],
                       "type": "string"
                     }
@@ -43914,7 +45470,12 @@
                             "approval_stale",
                             "segregation_violation",
                             "approved_invoice_too_old",
-                            "payment_intent_stale"
+                            "payment_intent_stale",
+                            "purchase_nature_required",
+                            "import_tax_mismatch",
+                            "tax_setup_missing",
+                            "fiscal_position_changed",
+                            "invalid_tax_mapping"
                           ],
                           "type": "string"
                         }
@@ -44206,7 +45767,12 @@
                         "approval_stale",
                         "segregation_violation",
                         "approved_invoice_too_old",
-                        "payment_intent_stale"
+                        "payment_intent_stale",
+                        "purchase_nature_required",
+                        "import_tax_mismatch",
+                        "tax_setup_missing",
+                        "fiscal_position_changed",
+                        "invalid_tax_mapping"
                       ],
                       "type": "string"
                     }
@@ -44637,6 +46203,15 @@
         ],
         "type": "object"
       },
+      "FinancePurchaseNatureSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "goods",
+          "service",
+          "customs_vat"
+        ],
+        "type": "string"
+      },
       "FinanceReadersSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
@@ -44977,6 +46552,20 @@
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
+          },
+          "fx_revaluation_method": {
+            "enum": [
+              "open_items",
+              "account_balances"
+            ],
+            "type": "string"
+          },
+          "fx_reversal": {
+            "enum": [
+              "next_day",
+              "none"
+            ],
+            "type": "string"
           },
           "locked_bill_date": {
             "enum": [
@@ -45527,6 +47116,20 @@
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
+          },
+          "fx_revaluation_method": {
+            "enum": [
+              "open_items",
+              "account_balances"
+            ],
+            "type": "string"
+          },
+          "fx_reversal": {
+            "enum": [
+              "next_day",
+              "none"
+            ],
+            "type": "string"
           },
           "locked_bill_date": {
             "enum": [
@@ -46248,6 +47851,8 @@
           "locked_depreciation",
           "locked_bill_date",
           "cheques_postdated",
+          "fx_revaluation_method",
+          "fx_reversal",
           "credit_limit_mode",
           "account_default_credit_limit",
           "can_manage",
@@ -46282,6 +47887,30 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "currency_exchange_journal_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expense_currency_exchange_account_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "fiscalyear_last_day": {
             "maximum": 31,
             "minimum": 1,
@@ -46297,6 +47926,18 @@
               {
                 "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
                 "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "income_currency_exchange_account_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
               },
               {
                 "type": "null"
@@ -46489,6 +48130,56 @@
           "fiscal": {
             "additionalProperties": false,
             "properties": {
+              "currency_exchange_journal": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "expense_currency_exchange_account": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "fiscalyear_last_day": {
                 "maximum": 31,
                 "minimum": 1,
@@ -46515,6 +48206,31 @@
                   {
                     "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
                     "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "income_currency_exchange_account": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
                   },
                   {
                     "type": "null"
@@ -46588,7 +48304,10 @@
               "sale_lock_date",
               "purchase_lock_date",
               "hard_lock_date",
-              "transfer_account"
+              "transfer_account",
+              "currency_exchange_journal",
+              "income_currency_exchange_account",
+              "expense_currency_exchange_account"
             ],
             "type": "object"
           },
@@ -47181,7 +48900,8 @@
                 "amount_type": {
                   "enum": [
                     "percent",
-                    "fixed"
+                    "fixed",
+                    "division"
                   ],
                   "type": "string"
                 },
@@ -47315,7 +49035,8 @@
           "amount_type": {
             "enum": [
               "percent",
-              "fixed"
+              "fixed",
+              "division"
             ],
             "type": "string"
           },
@@ -49991,6 +51712,974 @@
           "email"
         ],
         "type": "object"
+      },
+      "FxRevaluationCancelSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "revision": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "FxRevaluationCreateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "basis_digest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "date": {
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "date",
+          "basis_digest"
+        ],
+        "type": "object"
+      },
+      "FxRevaluationDetailSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "basis_digest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "by_currency": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "currency": {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                "gain": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "loss": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "net": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "gain",
+                "loss",
+                "net",
+                "currency"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "can_cancel": {
+            "type": "boolean"
+          },
+          "cancel_move_ids": {
+            "items": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "cancel_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cancelled_by": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "date": {
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+            "type": "string"
+          },
+          "gain": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "lines": {
+            "additionalProperties": false,
+            "properties": {
+              "items": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "account": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    "adjustment": {
+                      "type": "number"
+                    },
+                    "currency": {
+                      "pattern": "^[A-Z]{3}$",
+                      "type": "string"
+                    },
+                    "date_maturity": {
+                      "anyOf": [
+                        {
+                          "format": "date",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "item_id": {
+                      "anyOf": [
+                        {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "partner": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "previous": {
+                      "type": "number"
+                    },
+                    "rate": {
+                      "exclusiveMinimum": 0,
+                      "type": "number"
+                    },
+                    "residual_company": {
+                      "type": "number"
+                    },
+                    "residual_currency": {
+                      "type": "number"
+                    },
+                    "target": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "currency",
+                    "account",
+                    "partner",
+                    "item_id",
+                    "date_maturity",
+                    "residual_currency",
+                    "residual_company",
+                    "rate",
+                    "target",
+                    "previous",
+                    "adjustment"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "total": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "items",
+              "total"
+            ],
+            "type": "object"
+          },
+          "loss": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "method": {
+            "enum": [
+              "open_items",
+              "account_balances"
+            ],
+            "type": "string"
+          },
+          "move_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "release_move_ids": {
+            "items": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "reversal": {
+            "enum": [
+              "next_day",
+              "none"
+            ],
+            "type": "string"
+          },
+          "reversal_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reversal_move_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "state": {
+            "enum": [
+              "posted",
+              "cancelled"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "date",
+          "method",
+          "reversal",
+          "state",
+          "gain",
+          "loss",
+          "stale",
+          "move_id",
+          "reversal_move_id",
+          "reversal_date",
+          "lines",
+          "basis_digest",
+          "by_currency",
+          "can_cancel",
+          "revision",
+          "cancel_reason",
+          "cancelled_by",
+          "cancel_move_ids",
+          "release_move_ids"
+        ],
+        "type": "object"
+      },
+      "FxRevaluationLineSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "adjustment": {
+            "type": "number"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "date_maturity": {
+            "anyOf": [
+              {
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "partner": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previous": {
+            "type": "number"
+          },
+          "rate": {
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
+          "residual_company": {
+            "type": "number"
+          },
+          "residual_currency": {
+            "type": "number"
+          },
+          "target": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "currency",
+          "account",
+          "partner",
+          "item_id",
+          "date_maturity",
+          "residual_currency",
+          "residual_company",
+          "rate",
+          "target",
+          "previous",
+          "adjustment"
+        ],
+        "type": "object"
+      },
+      "FxRevaluationListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "date": {
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                  "type": "string"
+                },
+                "gain": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "loss": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "method": {
+                  "enum": [
+                    "open_items",
+                    "account_balances"
+                  ],
+                  "type": "string"
+                },
+                "move_id": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reversal": {
+                  "enum": [
+                    "next_day",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                "reversal_move_id": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "stale": {
+                  "type": "boolean"
+                },
+                "state": {
+                  "enum": [
+                    "posted",
+                    "cancelled"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "date",
+                "method",
+                "reversal",
+                "state",
+                "gain",
+                "loss",
+                "stale",
+                "move_id",
+                "reversal_move_id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "FxRevaluationPreviewSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "basis_digest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "blockers": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "enum": [
+                    "missing_exchange_rate",
+                    "exchange_config_missing",
+                    "period_locked",
+                    "fx_revaluation_exists",
+                    "fx_revaluation_later_exists"
+                  ],
+                  "type": "string"
+                },
+                "details": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "currencies": {
+                      "items": {
+                        "pattern": "^[A-Z]{3}$",
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "field": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "required": [
+                "code",
+                "details"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "by_currency": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "currency": {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                "gain": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "loss": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "net": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "gain",
+                "loss",
+                "net",
+                "currency"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "date": {
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+            "type": "string"
+          },
+          "lines": {
+            "additionalProperties": false,
+            "properties": {
+              "items": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "account": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    "adjustment": {
+                      "type": "number"
+                    },
+                    "currency": {
+                      "pattern": "^[A-Z]{3}$",
+                      "type": "string"
+                    },
+                    "date_maturity": {
+                      "anyOf": [
+                        {
+                          "format": "date",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "item_id": {
+                      "anyOf": [
+                        {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "partner": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "previous": {
+                      "type": "number"
+                    },
+                    "rate": {
+                      "exclusiveMinimum": 0,
+                      "type": "number"
+                    },
+                    "residual_company": {
+                      "type": "number"
+                    },
+                    "residual_currency": {
+                      "type": "number"
+                    },
+                    "target": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "currency",
+                    "account",
+                    "partner",
+                    "item_id",
+                    "date_maturity",
+                    "residual_currency",
+                    "residual_company",
+                    "rate",
+                    "target",
+                    "previous",
+                    "adjustment"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "total": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "items",
+              "total"
+            ],
+            "type": "object"
+          },
+          "method": {
+            "enum": [
+              "open_items",
+              "account_balances"
+            ],
+            "type": "string"
+          },
+          "rates": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "currency": {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                "date": {
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                  "type": "string"
+                },
+                "rate": {
+                  "exclusiveMinimum": 0,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "date",
+                "rate",
+                "currency"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "reversal": {
+            "enum": [
+              "next_day",
+              "none"
+            ],
+            "type": "string"
+          },
+          "reversal_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "totals": {
+            "additionalProperties": false,
+            "properties": {
+              "gain": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "loss": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "net": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "gain",
+              "loss",
+              "net"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "date",
+          "method",
+          "reversal",
+          "reversal_date",
+          "lines",
+          "basis_digest",
+          "by_currency",
+          "totals",
+          "rates",
+          "blockers"
+        ],
+        "type": "object"
+      },
+      "FxRevaluationSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+            "type": "string"
+          },
+          "gain": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "loss": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "method": {
+            "enum": [
+              "open_items",
+              "account_balances"
+            ],
+            "type": "string"
+          },
+          "move_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reversal": {
+            "enum": [
+              "next_day",
+              "none"
+            ],
+            "type": "string"
+          },
+          "reversal_move_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "state": {
+            "enum": [
+              "posted",
+              "cancelled"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "date",
+          "method",
+          "reversal",
+          "state",
+          "gain",
+          "loss",
+          "stale",
+          "move_id",
+          "reversal_move_id"
+        ],
+        "type": "object"
+      },
+      "FxRevaluationStateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "posted",
+          "cancelled"
+        ],
+        "type": "string"
       },
       "GovernanceStakeholderRefSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -99970,7 +102659,12 @@
                         "approval_stale",
                         "segregation_violation",
                         "approved_invoice_too_old",
-                        "payment_intent_stale"
+                        "payment_intent_stale",
+                        "purchase_nature_required",
+                        "import_tax_mismatch",
+                        "tax_setup_missing",
+                        "fiscal_position_changed",
+                        "invalid_tax_mapping"
                       ],
                       "type": "string"
                     }
@@ -100261,7 +102955,12 @@
                     "approval_stale",
                     "segregation_violation",
                     "approved_invoice_too_old",
-                    "payment_intent_stale"
+                    "payment_intent_stale",
+                    "purchase_nature_required",
+                    "import_tax_mismatch",
+                    "tax_setup_missing",
+                    "fiscal_position_changed",
+                    "invalid_tax_mapping"
                   ],
                   "type": "string"
                 }
@@ -100680,7 +103379,12 @@
                               "approval_stale",
                               "segregation_violation",
                               "approved_invoice_too_old",
-                              "payment_intent_stale"
+                              "payment_intent_stale",
+                              "purchase_nature_required",
+                              "import_tax_mismatch",
+                              "tax_setup_missing",
+                              "fiscal_position_changed",
+                              "invalid_tax_mapping"
                             ],
                             "type": "string"
                           }
@@ -100964,7 +103668,12 @@
                         "approval_stale",
                         "segregation_violation",
                         "approved_invoice_too_old",
-                        "payment_intent_stale"
+                        "payment_intent_stale",
+                        "purchase_nature_required",
+                        "import_tax_mismatch",
+                        "tax_setup_missing",
+                        "fiscal_position_changed",
+                        "invalid_tax_mapping"
                       ],
                       "type": "string"
                     }
@@ -156699,6 +159408,307 @@
         }
       }
     },
+    "/api/v1/finance/currencies": {
+      "get": {
+        "operationId": "liwan_finance.FinanceCurrencyController.currencies.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "currencies",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceCurrencyController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "currencies",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/currencies/{code}": {
+      "patch": {
+        "operationId": "liwan_finance.FinanceCurrencyController.patch_currency.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_currency",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceCurrencyController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_currency",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/currencies/{code}/rates": {
+      "get": {
+        "operationId": "liwan_finance.FinanceCurrencyController.rates.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "rates",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceCurrencyController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "rates",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_finance.FinanceCurrencyController.create_rate.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "create_rate",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceCurrencyController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "create_rate",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/currency-rates/{rate_id}": {
+      "delete": {
+        "operationId": "liwan_finance.FinanceCurrencyController.delete_rate.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rate_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "delete_rate",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceCurrencyController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "delete_rate",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_finance.FinanceCurrencyController.patch_rate.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rate_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_rate",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceCurrencyController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_rate",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/finance/entries": {
       "get": {
         "operationId": "liwan_finance.FinanceEntryController.list_entries.get",
@@ -157396,6 +160406,294 @@
         }
       }
     },
+    "/api/v1/finance/fiscal-positions": {
+      "get": {
+        "operationId": "liwan_finance.FinanceFiscalPositionController.list_fiscal_positions.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_fiscal_positions",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceFiscalPositionController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_fiscal_positions",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_finance.FinanceFiscalPositionController.create_fiscal_position.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "create_fiscal_position",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceFiscalPositionController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "create_fiscal_position",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/fiscal-positions/{position_id}": {
+      "get": {
+        "operationId": "liwan_finance.FinanceFiscalPositionController.get_fiscal_position.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "position_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_fiscal_position",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceFiscalPositionController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_fiscal_position",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_finance.FinanceFiscalPositionController.patch_fiscal_position.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "position_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_fiscal_position",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceFiscalPositionController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_fiscal_position",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/fiscal-positions/{position_id}/archive": {
+      "post": {
+        "operationId": "liwan_finance.FinanceFiscalPositionController.archive_fiscal_position.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "position_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "archive_fiscal_position",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceFiscalPositionController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "archive_fiscal_position",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/fiscal-positions/{position_id}/unarchive": {
+      "post": {
+        "operationId": "liwan_finance.FinanceFiscalPositionController.unarchive_fiscal_position.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "position_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "unarchive_fiscal_position",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceFiscalPositionController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "unarchive_fiscal_position",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/finance/fiscal-years": {
       "get": {
         "operationId": "liwan_finance.FinanceClosingController.list_fiscal_years.get",
@@ -157542,6 +160840,230 @@
         }
       }
     },
+    "/api/v1/finance/fx-revaluations": {
+      "get": {
+        "operationId": "liwan_finance.FinanceFxController.list_runs.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_runs",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceFxController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_runs",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_finance.FinanceFxController.post_run.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "post_run",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceFxController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "post_run",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/fx-revaluations/preview": {
+      "get": {
+        "operationId": "liwan_finance.FinanceFxController.preview_run.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "preview_run",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceFxController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "preview_run",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/fx-revaluations/{run_id}": {
+      "get": {
+        "operationId": "liwan_finance.FinanceFxController.get_run.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_run",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceFxController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_run",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/fx-revaluations/{run_id}/cancel": {
+      "post": {
+        "operationId": "liwan_finance.FinanceFxController.cancel_run.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "cancel_run",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceFxController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "cancel_run",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/finance/invoices": {
       "get": {
         "operationId": "liwan_finance.FinanceInvoiceController.list_invoices.get",
@@ -157655,6 +161177,46 @@
           ],
           "feature_operation": "read",
           "handler": "summary_invoices",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/invoices/tax-preview": {
+      "post": {
+        "operationId": "liwan_finance.FinanceInvoiceController.preview_invoice_taxes_route.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "preview_invoice_taxes_route",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceInvoiceController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "preview_invoice_taxes_route",
           "readonly": true,
           "route_type": "json2"
         }

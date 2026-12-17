@@ -12,6 +12,7 @@ from .credit_limit import (
     evaluate_collected_invoice_post,
 )
 from .payment_transaction import remember_invoices
+from .purchase_tax import require_valid_move_taxes
 from odoo.addons.liwan_core.models.protected_write import marked
 from odoo.addons.liwan_finance.models.posting_gate import (
     PostingKind,
@@ -283,6 +284,8 @@ class AccountMove(models.Model):
         for move in self:
             if move.liwan_check_deposit_id or move.liwan_bounced_payment_id:
                 control.check_post_right(move, 'payments')
+            if move.move_type in ('out_invoice', 'out_refund', 'in_invoice', 'in_refund') and not move._liwan_posting_kind().system:
+                require_valid_move_taxes(move)
             if move.origin_payment_id and not control.is_posting(move.origin_payment_id) and not move._liwan_posting_kind().system:
                 raise PostingRefused(self.env._('Post the originating payment instead.'), 'invalid_state')
         today = fields.Date.context_today(self)

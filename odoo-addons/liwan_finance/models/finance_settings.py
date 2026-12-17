@@ -42,6 +42,8 @@ BRANCH_POLICY = [('inherit_parent', 'Inherit parent'), ('own', 'Own policy')]
 NO_AGE_LIMIT = -1
 AGE_KEY = 'approved_invoice_max_age_days'
 CHOICES = {
+    'fx_revaluation_method': ([('open_items', 'Open items'), ('account_balances', 'Account balances')], 'open_items'),
+    'fx_reversal': ([('next_day', 'Reverse next day'), ('none', 'Carry forward')], 'next_day'),
     'payment_posting_mode': (PAYMENT_MODE, 'immediate'),
     'branch_policy': (BRANCH_POLICY, 'inherit_parent'),
     'statement_locked_lines': (STATEMENT_LOCKED_LINES, 'refuse_file'),
@@ -62,8 +64,9 @@ class LiwanFinanceSettings(models.Model):
     One record per company, and a new branch starts with a copy of its parent's. The section is open for a company when its
     entitlement (``finance.enabled``) and its switch both hold. Switching a section off keeps its data and hides it; some
     sections refuse it while the data is still in use (``_liwan_switch_off_refusals``). The choice settings in
-    ``CHOICES`` (``statement_locked_lines``, ``locked_depreciation``, ``locked_bill_date``) govern future operations in
-    locked periods; ``_liwan_choice_refusals`` guards disallowed transitions. ``revision`` refuses a write based on a
+    ``CHOICES`` (``statement_locked_lines``, ``locked_depreciation``, ``locked_bill_date``, ``fx_revaluation_method``,
+    ``fx_reversal``) govern future operations in locked periods and future revaluations; ``_liwan_choice_refusals``
+    guards disallowed transitions. ``revision`` refuses a write based on a
     stale read. Changed by a holder of ``finance.setup.manage`` in the working company and in its parent.
     """
     _name = 'liwan.finance.settings'
@@ -73,6 +76,8 @@ class LiwanFinanceSettings(models.Model):
 
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade')
     revision = fields.Integer(required=True, default=1)
+    fx_revaluation_method = fields.Selection(CHOICES['fx_revaluation_method'][0], required=True, default=CHOICE_DEFAULTS['fx_revaluation_method'])
+    fx_reversal = fields.Selection(CHOICES['fx_reversal'][0], required=True, default=CHOICE_DEFAULTS['fx_reversal'])
     # Fixed assets and their depreciation.
     module_assets = fields.Boolean(default=MODULE_DEFAULTS['assets'])
     # Budgets and budget versus actual.
@@ -91,6 +96,7 @@ class LiwanFinanceSettings(models.Model):
     approved_invoice_max_age_days = fields.Integer(required=True, default=NO_AGE_LIMIT)
     policy_ids = fields.One2many('liwan.finance.posting.policy', 'settings_id', copy=False)
     approval_fence = fields.Integer(default=0, copy=False, readonly=True)
+    fx_fence = fields.Integer(default=0, copy=False, readonly=True)
     _valid_age = models.Constraint('CHECK(approved_invoice_max_age_days >= -1)', 'Invalid age limit.')
     statement_locked_lines = fields.Selection(
         STATEMENT_LOCKED_LINES, required=True, default=CHOICE_DEFAULTS['statement_locked_lines'],
@@ -130,12 +136,16 @@ class LiwanFinanceSettings(models.Model):
         return super().create(vals_list)
 
     def write(self, vals):
-        if not self.env.su or set(vals) & {'policy_ids', 'company_id', 'approval_fence'}:
+        if not self.env.su or set(vals) & {'policy_ids', 'company_id', 'approval_fence', 'fx_fence'}:
             raise AccessError(self.env._('Use Finance settings to change posting controls.'))
         return super().write(vals)
 
     def _liwan_touch_approval_fence(self):
         super().write({'approval_fence': self.approval_fence + 1})
+
+    def _liwan_touch_fx_fence(self):
+        """A lock alone doesn't invalidate repeatable-read snapshots of an earlier FX run."""
+        super().write({'fx_fence': self.fx_fence + 1})
 
     @api.model
     def _liwan_policy_chain(self, company):

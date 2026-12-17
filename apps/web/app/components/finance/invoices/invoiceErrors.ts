@@ -35,6 +35,11 @@ const CODE_KEYS = {
   invalid_deposit_accounts: 'invalidDepositAccounts',
   deposit_has_bounced_cheques: 'depositHasBouncedCheques',
   deposit_already_cleared: 'depositAlreadyCleared',
+  purchase_nature_required: 'purchaseNatureRequired',
+  import_tax_mismatch: 'importTaxMismatch',
+  tax_setup_missing: 'taxSetupMissing',
+  fiscal_position_changed: 'fiscalPositionChanged',
+  invalid_tax_mapping: 'invalidTaxMapping',
 } as const
 
 export function financeErrorKey(code: string): string | null {

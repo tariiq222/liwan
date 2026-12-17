@@ -15,12 +15,13 @@ function sources(dir: string): string[] {
   })
 }
 
-const RESOURCES = ['accounts', 'journals', 'taxes', 'payment-terms', 'asset-profiles'] as const
+const RESOURCES = ['accounts', 'journals', 'taxes', 'fiscal-positions', 'payment-terms', 'asset-profiles'] as const
 const LIST_PAGES = RESOURCES.map(name => `pages/settings/apps/finance/${name}/index.vue`)
 const CREATE_PAGES = RESOURCES.map(name => `pages/settings/apps/finance/${name}/new.vue`)
 const EDIT_PAGES = RESOURCES.map(name => `pages/settings/apps/finance/${name}/[id]/edit.vue`)
-const PAGES = [...LIST_PAGES, ...CREATE_PAGES, ...EDIT_PAGES]
-const FILES = [...PAGES, ...sources('components/finance/records'), 'composables/finance/useFinanceRecords.ts']
+const DETAIL_PAGES = ['pages/settings/apps/finance/fiscal-positions/[id]/index.vue']
+const PAGES = [...LIST_PAGES, ...CREATE_PAGES, ...DETAIL_PAGES, ...EDIT_PAGES]
+const FILES = [...PAGES, ...sources('components/finance/records'), 'composables/finance/useFinanceRecords.ts', 'composables/finance/useFiscalPositions.ts']
 
 function leafKeys(value: unknown, prefix = ''): string[] {
   if (typeof value !== 'object' || value === null) return [prefix]

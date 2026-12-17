@@ -11,7 +11,22 @@ _logger = logging.getLogger(__name__)
 
 # The hard lock date is irreversible in stock Odoo, which refuses to lower or remove it; only the confirmed
 # ``/setup/fiscal/lock`` route passes it here.
+EXCHANGE_FIELDS = ('currency_exchange_journal_id', 'income_currency_exchange_account_id', 'expense_currency_exchange_account_id')
+
+
+def exchange_record(company, field):
+    """Resolve one exchange-config relation in ``company`` without reading foreign records across record rules."""
+    model = 'account.journal' if field == 'currency_exchange_journal_id' else 'account.account'
+    record_id = company[field].id
+    if not record_id:
+        return company.env[model]
+    Model = company.env[model].with_company(company)
+    scope = [('company_id', '=', company.id)] if model == 'account.journal' else Model._check_company_domain(company)
+    return Model.search([*scope, ('id', '=', record_id), ('active', '=', True)], limit=1)
+
+
 COMPANY_FISCAL_FIELDS = frozenset({
+    *EXCHANGE_FIELDS,
     'fiscalyear_last_day', 'fiscalyear_last_month',
     'fiscalyear_lock_date', 'tax_lock_date', 'sale_lock_date', 'purchase_lock_date', 'hard_lock_date',
     'tax_calculation_rounding_method', 'transfer_account_id',

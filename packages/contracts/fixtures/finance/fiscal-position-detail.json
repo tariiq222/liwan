@@ -1,0 +1,127 @@
+{
+  "active": true,
+  "auto_apply": true,
+  "company": {
+    "id": 2,
+    "name": "Finance Company A"
+  },
+  "id": 1,
+  "mappings": [
+    {
+      "destination": {
+        "id": 4,
+        "name": "0% EX G"
+      },
+      "protected": true,
+      "source": {
+        "id": 3,
+        "name": "15%"
+      }
+    }
+  ],
+  "member_taxes": [
+    {
+      "id": 5,
+      "name": "0% EX S"
+    },
+    {
+      "id": 6,
+      "name": "0% EXT FS"
+    },
+    {
+      "id": 7,
+      "name": "0% EXT LI"
+    },
+    {
+      "id": 8,
+      "name": "0% EXT RE"
+    },
+    {
+      "id": 9,
+      "name": "0%"
+    },
+    {
+      "id": 10,
+      "name": "15% R C"
+    },
+    {
+      "id": 11,
+      "name": "15% EX ONLY B"
+    },
+    {
+      "id": 12,
+      "name": "15% EX ONLY"
+    },
+    {
+      "id": 13,
+      "name": "0% EXT"
+    },
+    {
+      "id": 14,
+      "name": "5% WH R G"
+    },
+    {
+      "id": 15,
+      "name": "5% WH AT AF MF G"
+    },
+    {
+      "id": 16,
+      "name": "5% WH TC ICS G"
+    },
+    {
+      "id": 17,
+      "name": "5% WH D G"
+    },
+    {
+      "id": 18,
+      "name": "5% WH IL IRP G"
+    },
+    {
+      "id": 19,
+      "name": "15% WH R G"
+    },
+    {
+      "id": 20,
+      "name": "15% WH O G"
+    },
+    {
+      "id": 21,
+      "name": "20% WH MF G"
+    },
+    {
+      "id": 22,
+      "name": "5% WH R D"
+    },
+    {
+      "id": 23,
+      "name": "5% WH AT AF MF D"
+    },
+    {
+      "id": 24,
+      "name": "5% WH TC ICS D"
+    },
+    {
+      "id": 25,
+      "name": "5% WH D D"
+    },
+    {
+      "id": 26,
+      "name": "5% WH IL IRP D"
+    },
+    {
+      "id": 27,
+      "name": "15% WH R D"
+    },
+    {
+      "id": 28,
+      "name": "15% WH O D"
+    },
+    {
+      "id": 29,
+      "name": "20% WH MF D"
+    }
+  ],
+  "name": "Non-Saudi Arabia",
+  "protected": true,
+  "revision": 119785507611860
+}

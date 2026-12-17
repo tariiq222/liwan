@@ -7,6 +7,7 @@ from .write_common import PARTNERS, LiwanFinanceWriteCase
 PARTNER_KEYS = {
     'id', 'name', 'vat', 'company_registry', 'street', 'city', 'state', 'country', 'is_company',
     'customer', 'vendor', 'active',
+    'fiscal_position_override', 'effective_fiscal_position',
 }
 
 

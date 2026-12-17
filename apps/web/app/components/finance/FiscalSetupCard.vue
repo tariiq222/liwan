@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import type { FinanceSetup } from '@liwan/contracts'
+import type { FinanceAccount, FinanceSetup } from '@liwan/contracts'
 import AccountPicker from '@/components/finance/AccountPicker.vue'
 import { ApiError } from '@/composables/useApi'
+import { useFinanceGeneralJournals } from '@/composables/finance/useFinanceEntries'
 import { useFinanceSetupScope, useSaveFinanceFiscal } from '@/composables/finance/useFinanceSetup'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 import {
@@ -20,8 +21,9 @@ import {
 
 // The fiscal year and lock dates of the current company. `scope` is the identity the setup was read for: the write states
 // it as a precondition, and the page mounts the card again for another identity, so a draft never moves to one. A draft that
-// breaks a rule sends nothing and says which field; the server's refusal keeps the draft.
-const props = defineProps<{ setup: FinanceSetup; scope: FinanceSetupScope; canEdit: boolean; contextChanged: boolean; reloadSetup: () => Promise<FinanceSetup> }>()
+// breaks a rule sends nothing and says which field; the server's refusal keeps the draft. `multiCurrency`: the tenant's
+// multi-currency section is on, so the exchange journal and the gain and loss accounts are shown.
+const props = defineProps<{ setup: FinanceSetup; scope: FinanceSetupScope; canEdit: boolean; contextChanged: boolean; multiCurrency: boolean; reloadSetup: () => Promise<FinanceSetup> }>()
 // `contextChanged`: the server refused a write because the company or sign-in changed. The page owns the notice, since it
 // mounts a new card for the new identity. `saved` clears it.
 const emit = defineEmits<{ contextChanged: []; saved: [] }>()
@@ -30,6 +32,29 @@ const hydrated = useHydrated()
 const { can } = useAccess()
 // The picker searches the chart of accounts; without that read the saved account is shown, not editable.
 const canPickAccount = computed(() => can('finance.accounts.read'))
+// The exchange journal is a general journal; without the journals read the saved one is shown, not editable.
+const canPickJournal = computed(() => can('finance.journals.read'))
+const journals = useFinanceGeneralJournals(() => props.multiCurrency && canPickJournal.value)
+const NO_JOURNAL = 'none'
+const journalItems = computed(() => {
+  const saved = props.setup.fiscal.currency_exchange_journal
+  const rows = (journals.data.value?.items ?? []).map(journal => ({ value: String(journal.id), label: journal.name }))
+  const kept = saved && !rows.some(row => row.value === String(saved.id)) ? [{ value: String(saved.id), label: saved.name }] : []
+  return [{ value: NO_JOURNAL, label: t('finance.setup.fiscal.exchangeNone') }, ...kept, ...rows]
+})
+const journalChoice = computed({
+  get: () => draft.value.currency_exchange_journal_id === null ? NO_JOURNAL : String(draft.value.currency_exchange_journal_id),
+  set: (value: string) => { draft.value.currency_exchange_journal_id = value === NO_JOURNAL ? null : Number(value) },
+})
+// The gain account is an income account and the loss account an expense account (the server checks the same groups).
+const EXCHANGE_ACCOUNTS = {
+  income_currency_exchange_account_id: { saved: 'income_currency_exchange_account', types: ['income', 'income_other'] },
+  expense_currency_exchange_account_id: { saved: 'expense_currency_exchange_account', types: ['expense', 'expense_other'] },
+} as const satisfies Record<string, { saved: keyof FinanceSetup['fiscal']; types: readonly FinanceAccount['account_type'][] }>
+type ExchangeAccountField = keyof typeof EXCHANGE_ACCOUNTS
+const exchangeAccountFields = Object.keys(EXCHANGE_ACCOUNTS) as ExchangeAccountField[]
+const savedName = (field: ExchangeAccountField) => props.setup.fiscal[EXCHANGE_ACCOUNTS[field].saved]?.name
+const allowAccount = (field: ExchangeAccountField) => (account: FinanceAccount) => (EXCHANGE_ACCOUNTS[field].types as readonly string[]).includes(account.account_type)
 const toast = useToast()
 const { mutateAsync: saveFiscal } = useSaveFinanceFiscal()
 const { read: readScope } = useFinanceSetupScope()
@@ -180,6 +205,26 @@ const monthOptions = computed(() => Array.from({ length: 12 }, (_, index) => ({
         :aria-label="t('finance.setup.fiscal.transfer_account_id')"
       />
     </UFormField>
+    <template v-if="multiCurrency">
+      <UFormField :label="t('finance.setup.fiscal.currency_exchange_journal_id')" name="finance-fiscal-currency_exchange_journal_id" :help="t(canPickJournal ? 'finance.setup.fiscal.exchangeHint' : 'finance.setup.fiscal.exchangeReadOnly')" :error="fieldMessage('currency_exchange_journal_id')">
+        <UInput v-if="!canPickJournal" id="finance-fiscal-currency_exchange_journal_id" class="w-full" disabled :model-value="setup.fiscal.currency_exchange_journal?.name ?? ''" :aria-label="t('finance.setup.fiscal.currency_exchange_journal_id')" />
+        <USelect v-else id="finance-fiscal-currency_exchange_journal_id" v-model="journalChoice" class="w-full" :items="journalItems" :loading="journals.isFetching.value" :disabled="locked" :aria-label="t('finance.setup.fiscal.currency_exchange_journal_id')" data-testid="finance-fiscal-exchange-journal" />
+      </UFormField>
+      <UFormField v-for="field in exchangeAccountFields" :key="field" :label="t(`finance.setup.fiscal.${field}`)" :name="`finance-fiscal-${field}`" :help="t(canPickAccount ? 'finance.setup.fiscal.exchangeHint' : 'finance.setup.fiscal.exchangeReadOnly')" :error="fieldMessage(field)">
+        <UInput v-if="!canPickAccount" :id="`finance-fiscal-${field}`" class="w-full" disabled :model-value="savedName(field) ?? ''" :aria-label="t(`finance.setup.fiscal.${field}`)" />
+        <AccountPicker
+          v-else
+          :id="`finance-fiscal-${field}`"
+          v-model="draft[field]"
+          :allow="allowAccount(field)"
+          :selected-label="savedName(field)"
+          :placeholder="t('finance.setup.fiscal.exchangeAccountPlaceholder')"
+          :invalid="!!fieldMessage(field)"
+          :disabled="locked"
+          :aria-label="t(`finance.setup.fiscal.${field}`)"
+        />
+      </UFormField>
+    </template>
     </div>
   </SharedSettingsCard>
 </template>

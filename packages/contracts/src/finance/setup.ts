@@ -62,6 +62,9 @@ export const FinanceSetupSchema = z.object({
     hard_lock_date: day.nullable(),
     /** The account internal transfers pass through; the Saudi chart sets "Liquidity Transfer". */
     transfer_account: ref.nullable(),
+    currency_exchange_journal: ref.nullable(),
+    income_currency_exchange_account: ref.nullable(),
+    expense_currency_exchange_account: ref.nullable(),
   }).strict(),
   journals: z.object({ sale: count, purchase: count, bank: count, cash: count }).strict(),
   taxes: z.object({ sale_count: count, purchase_count: count, vat_15_present: z.boolean() }).strict(),
@@ -79,6 +82,9 @@ export const FinanceSetupFiscalInputSchema = z.object({
   sale_lock_date: day.nullable(),
   purchase_lock_date: day.nullable(),
   transfer_account_id: z.number().int().positive(),
+  currency_exchange_journal_id: id.nullable(),
+  income_currency_exchange_account_id: id.nullable(),
+  expense_currency_exchange_account_id: id.nullable(),
 }).partial().strict()
 
 /** POST /finance/setup/fiscal/lock: the irreversible hard lock, which only moves later and needs the explicit confirmation. */
