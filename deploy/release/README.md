@@ -40,12 +40,15 @@ GitHub is the only system for source, CI, image build and release. The GitHub Ac
 to the private GHCR registry under `ghcr.io/tariiq222` and publishes the release document image
 `ghcr.io/tariiq222/liwan-release:<commit>`.
 
-A push to `main` builds and publishes nothing. A `release/**` tag builds the images for `linux/arm64` and `linux/amd64`
-on two native legs and publishes one document `liwan-release:<commit>` covering both, only when both legs pass; a failed
-leg leaves no document and no staging call. A valid document that exists is final, so a tag published before amd64 was
-added keeps its arm64-only document. A host requires only its own platform, so an amd64 host refuses an arm64-only
-release and needs a new tag on a new commit (the document is keyed by commit and final). The carrier image is always pulled and created with `--platform linux/arm64` (every carrier
-has it; it is a scratch image that is never run), so reading the document does not depend on the host's architecture. The command never reuses a local copy: it pulls the document fresh for the candidate
+A push to `main` builds and publishes nothing. A `release/**` tag builds the images for `linux/amd64` only (every LiwanOS
+server is x86_64) in one native job and publishes the document `liwan-release:<commit>` only when that build passes; a
+failed build leaves no document and no staging call. A valid document that exists is final, so an earlier tag keeps its
+document (release 19.0.1.0.23 covers `linux/arm64` and `linux/amd64`, the ones before it `linux/arm64` alone). A host
+requires only its own platform, so an arm64 host refuses an amd64-only release and an amd64 host refuses an arm64-only
+one; a refused commit needs a new tag on a new commit (the document is keyed by commit and final). The carrier image is
+always pulled and created with `--platform linux/amd64` (a scratch image that is never run), so reading the document
+does not depend on the host's architecture. That reads release 23 and every later release, but not the carrier of an
+earlier arm64-only release. The command never reuses a local copy: it pulls the document fresh for the candidate
 commit on every run and removes the image afterwards.
 
 - staging: waits for the build that the release tag starts; the workflow's hook starts the job after it. The x86 staging host is stopped when unused (row A6.7 of the bring-up guide), so start it through OCI and wait until it answers before the release tag is pushed, because the hook calls it.

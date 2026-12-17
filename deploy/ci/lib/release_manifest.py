@@ -13,10 +13,11 @@ manifest format has fields a reviewer normally fills in, which CI cannot judge, 
 is conservative: mode ``infrastructure_maintenance``, every LiwanOS module listed for upgrade, and
 compatibility evidence that names this workflow run, not a human review. ``images`` carries every
 published image, including the ones the release manifest format has no field for (proxy, AI egress,
-mail relay), each by its ``linux/arm64`` digest (a document has one digest per image there). ``platforms`` carries, for
-the same references, the digest of the image of each architecture the document covers: ``linux/arm64`` and
-``linux/amd64`` for every document the publish workflow writes now (an earlier one covers ``linux/arm64`` alone); every
-reference covers the same architectures, and a host pulls the image of its own architecture. The document has no
+mail relay), each by the digest of its image (a document has one digest per image there). ``platforms`` carries, for
+the same references, the digest of the image of each architecture the document covers: ``linux/amd64`` alone for every
+document the publish workflow writes now (every LiwanOS server is x86_64); release 19.0.1.0.23 covers ``linux/arm64`` and
+``linux/amd64`` and the ones before it ``linux/arm64`` alone, and the reader still accepts all of them. Every reference
+covers the same architectures, and a host pulls the image of its own architecture. The document has no
 signature: its trust is the registry write credential and the GitHub ``release/*`` tag commit (on ``main``) it names
 (plan decision D17).
 
@@ -72,7 +73,7 @@ def validate_document(document: object, commit: str | None = None, required: tup
     """The document itself, or a ValueError that names the first thing wrong with it.
 
     ``commit`` is the commit the caller is deploying; ``required`` the platforms the host needs
-    (for example ``('linux/arm64',)``): a document that lacks one is refused.
+    (for example ``('linux/amd64',)``): a document that lacks one is refused.
     """
     if not isinstance(document, dict) or document.get('schemaVersion') != SCHEMA_VERSION:
         raise ValueError(f'the release document is not a schemaVersion {SCHEMA_VERSION} object')

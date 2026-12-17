@@ -33,8 +33,8 @@ GitHub Actions (publish.yml, release tag only) --POST hook--> Openship job `liwa
 - The staging host runs the Openship panel (`openship.liwanos.com`) and its edge itself. Production is registered as a
   server in that panel.
 - Staging follows the highest `release/19.0.X.Y.Z` tag, its own platform required, and is updated only when the owner says to
-  publish to staging: that creates the release tag; the tag run builds the nine images for arm64 (`ubuntu-24.04-arm`, 17 to
-  23 minutes) and amd64 on two native legs, publishes the release document when both pass and calls the staging hook.
+  publish to staging: that creates the release tag; the tag run builds the nine images for amd64 in one native job,
+  publishes the release document when it passes and calls the staging hook.
   Staging waits for that build. A push to `main` builds and publishes nothing and reaches no server.
 - Production job has no hook: the owner starts it from Openship with an explicit `--tag <tag>` and it never picks the highest tag by itself. It takes
   only a tag that staging already served and passed; the coordinator checks this by hand until the enforced gate of
@@ -323,7 +323,7 @@ Section A is the staging bring-up; these rows hold what is true of this host and
 | B4 | DNS: `staging`, `*.staging` and the two control hosts of section D point at `144.24.209.69`, DNS only (grey cloud), as in A1. | Cloudflare |
 | B5 | No self-hosted runner is registered for the repository while it is public (a fork pull request could run code on it), so nothing on this host builds images or runs job code (A8.4b). | GitHub runner settings |
 | B6 | A 4 GB swap file. It takes the over-commit of the `staging_12g` profile (A3.5), which equals the swap with no margin: under that load the 1 GB reserve is what a one-off Odoo run uses (one run at the assumed 800 MiB; its real ceiling is the container limit), and a restore (1536 MiB) would not fit in it. | `/etc/fstab`, compose limits |
-| B7 | The candidate is the highest `release/19.0.X.Y.Z` tag, not `main`. The document must carry digests for the host's own platform and the tag commit must be on GitHub `main`. The server is updated only when the owner says to publish to staging: the tag is created, the tag run builds both platforms (17 to 23 minutes), then calls the staging hook. | [release/README.md](../../deploy/release/README.md) |
+| B7 | The candidate is the highest `release/19.0.X.Y.Z` tag, not `main`. The document must carry digests for the host's own platform and the tag commit must be on GitHub `main`. The server is updated only when the owner says to publish to staging: the tag is created, the tag run builds the amd64 images, then calls the staging hook. | [release/README.md](../../deploy/release/README.md) |
 | B8 | The job `liwan-staging-release` has a token hook; its URL and token go into the repository secrets `LIWAN_STAGING_HOOK_URL` and `LIWAN_STAGING_HOOK_TOKEN` (A7.3 to A7.5). The tag run calls it as its last step. | Openship, GitHub |
 | B9 | A merge to `main` reaches no server: publish a test tag and watch the build, the hook call and the job end in `RESULT: committed <commit>`. | acceptance |
 
@@ -395,8 +395,8 @@ An SSH tunnel is not a supported method. It would pass the allowlist only if the
 ## When the repository goes private (checked 2026-11-21, not permanent facts)
 
 - Servers need `LIWAN_GITHUB_READ_TOKEN` in `github-read` (A5.1).
-- GitHub-hosted runner minutes become paid (arm64 Linux 2-core 0.005 USD per minute against a monthly included
-  amount). The images are built only on a release tag, so the cost applies per tag. The build then moves to a self-hosted
+- GitHub-hosted runner minutes become paid (billed per minute against a monthly included amount; the figure
+  recorded here was for an arm64 runner, which the build no longer uses, so read the current x86_64 one). The images are built only on a release tag, so the cost applies per tag. The build then moves to a self-hosted
   runner on `liwanos-staging` (self-hosted minutes are free today; GitHub postponed a 0.002 USD per minute fee it
   announced in December 2025, without a new date).
 - GHCR container storage and transfer are free today, with one month's notice promised before billing.

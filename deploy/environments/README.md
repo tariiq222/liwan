@@ -40,7 +40,7 @@ Two other env files stay separate, because the services read them directly: the 
 
 - Staging has no real customer data. Use test-mode payment and SMS keys only. It runs on the Oracle Arm host
   `liwanos-staging`, apart from production, and follows the highest `release/19.0.X.Y.Z` tag. It waits for the
-  build that the release tag starts (each host requires its own platform). A release tag builds arm64 and amd64; nothing follows
+  build that the release tag starts (each host requires its own platform). A release tag builds amd64; nothing follows
   `main`. Production applies only the tag its job command names (`release.py run --environment production --tag <tag>`);
   it never takes the highest tag by itself.
 - The staging proof is built: the environment that serves a release signs `{tag, commit, releaseDocumentDigest,
