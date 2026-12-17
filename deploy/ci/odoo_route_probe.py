@@ -6,7 +6,9 @@
       odoo-bin shell -d <scratch db> ... < deploy/ci/odoo_route_probe.py
 
 Every boolean feature of the installed modules is switched on (reads and writes), then every feature owned
-by LIWAN_PROBE_OFF is switched off with no retained read. A probe user holding every assignable role of the
+by LIWAN_PROBE_OFF is switched off with no retained read. The tenant's own section switches of an installed
+application (SECTION_SETTINGS) are switched on too, so a route behind one answers instead of refusing with 403
+``module_disabled``. A probe user holding every assignable role of the
 company calls, through the real HTTP dispatch (ir.http guard, feature and capability gates):
 
 - the routes of LIWAN_PROBE_ANSWER and LIWAN_PROBE_ALSO_ANSWER modules, which must answer 2xx (or 400/422 for a
@@ -36,6 +38,8 @@ PROBE_LOGIN = 'liwan_ci_route_probe'
 ACCOUNT_LOGIN = 'liwan-ci-account@example.invalid'
 PROBE_MOBILE = '+966500000001'  # a signed-in account without a mobile number is refused on most routes
 NEEDS_INPUT = (400, 422)
+# Settings models whose ``module_*`` booleans are a tenant's own section switches (403 ``module_disabled`` while off).
+SECTION_SETTINGS = ('liwan.finance.settings',)
 
 
 def modules_from(name):
@@ -89,6 +93,19 @@ def set_features(env, off_module):
         'features': features, 'retained_read_features': retained,
     })
     return sorted(switched_off)
+
+
+def open_sections(env):
+    """The section switches of the working company on; the switches written, per settings model."""
+    opened = {}
+    for name in SECTION_SETTINGS:
+        if name not in env:
+            continue
+        settings = env[name].sudo()._liwan_ensure(env.company)
+        switches = sorted(field for field in settings._fields if field.startswith('module_'))
+        settings.write(dict.fromkeys(switches, True))
+        opened[name] = switches
+    return opened
 
 
 def probe_user(env):
@@ -164,9 +181,11 @@ def account_lifecycle(env, client, cookie):
 def run(env):
     off = os.environ.get('LIWAN_PROBE_OFF', '')
     switched_off = set_features(env, off)
+    opened = open_sections(env)
     user, roles = probe_user(env)
     env.cr.commit()
     print(f'probe user holds {len(roles)} roles; features switched off for {off or "nothing"}: {switched_off or "none"}')
+    print(f'section switches on: {opened or "none"}')
     cookie = session_cookie(env, user)
     client = Client(http.root, use_cookies=False)
     me = client.get('/api/v1/me', headers={'Cookie': cookie})
