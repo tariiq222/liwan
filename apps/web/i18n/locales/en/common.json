@@ -365,6 +365,7 @@
     }
   },
   "account": {
+    "settingsDescription": "Update your password and choose your theme, language and text size.",
     "title": "Self-service",
     "company": "Organization",
     "logoutFailed": "The session could not be ended. Check your connection and try again.",
@@ -381,7 +382,10 @@
     "overview": "Overview",
     "settings": "Account settings",
     "identity": "My account",
+    "name": "Name",
     "preferences": "My preferences",
+    "preferencesHint": "Preferences save automatically as soon as you select them.",
+    "autoSaved": "Saved automatically",
     "viewProfile": "View my employment profile",
     "attention": "Needs your attention",
     "openSection": "Open {name}",
@@ -396,7 +400,6 @@
     "addMobile": "Add number",
     "changeMobile": "Change number",
     "noMobile": "Not added yet",
-    "fontPreviewGlyph": "A",
     "devicesTitle": "Trusted devices",
     "devicesHint": "These devices sign in without a new code. Remove any device you do not recognise.",
     "devicesEmpty": "No trusted devices.",
@@ -412,7 +415,19 @@
     "profileFailed": "The preferences could not be saved.",
     "devicesForgetConfirm": "Confirm forgetting the devices",
     "devicesForgetConfirmHint": "Every other device will need a new code to sign in.",
-    "devicesForgetFailed": "The devices could not be revoked."
+    "devicesForgetFailed": "The devices could not be revoked.",
+    "otherServices": "Other services",
+    "otherServicesHint": "No active items right now — open any service to view its details.",
+    "emptyPay": "No approved payslips yet",
+    "emptyRequests": "No open requests right now",
+    "emptyInsurance": "No policy on file",
+    "emptyAssets": "No assets assigned",
+    "emptyDocuments": "No documents",
+    "emptyOnboarding": "No open tasks",
+    "emptyWarnings": "No warnings",
+    "emptyService": "No items right now",
+    "sessionTitle": "Current session",
+    "sessionHint": "End your current session on this browser."
   },
   "bus": {
     "connected": "Connected",
@@ -503,8 +518,11 @@
     },
     "open": "Open application",
     "openShort": "Open",
-    "pin": "Pin to the rail",
-    "unpin": "Remove from the rail",
+    "pin": "Pin to sidebar",
+    "pinShort": "Pin",
+    "unpinShort": "Unpin",
+    "alwaysPinned": "Always in sidebar",
+    "unpin": "Remove from sidebar",
     "apps": {
       "appointments": {
         "description": "Customer bookings in one calendar."

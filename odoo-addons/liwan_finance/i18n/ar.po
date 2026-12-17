@@ -1915,6 +1915,87 @@ msgid "This document is the origin of a recurring series and cannot be deleted."
 msgstr "هذا المستند هو بداية سلسلة متكررة ولا يمكن حذفه."
 
 #. module: liwan_finance
+#: model:ir.model.fields,field_description:liwan_finance.field_liwan_finance_settings__cheques_postdated
+msgid "Cheques Postdated"
+msgstr "الشيكات المؤجلة"
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_settings__cheques_postdated__off
+msgid "Current-dated cheques only"
+msgstr "الشيكات الحالية فقط"
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_settings__cheques_postdated__on
+msgid "Accept postdated cheques"
+msgstr "قبول الشيكات المؤجلة"
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_journal.py:0
+msgid "Checks in Hand"
+msgstr "شيكات في الحيازة"
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_journal.py:0
+msgid "Checks Received"
+msgstr "الشيكات الواردة"
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment_cheque.py:0
+msgid "Postdated cheques are disabled."
+msgstr "قبول الشيكات المؤجلة غير مفعّل."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment_cheque.py:0
+msgid "Maturity must be after the payment date."
+msgstr "يجب أن يكون تاريخ الاستحقاق بعد تاريخ الدفع."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment_cheque.py:0
+msgid "An incoming cheque must be in the currency of its journal."
+msgstr "يجب أن يكون الشيك الوارد بعملة دفتره."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment_cheque.py:0
+msgid "Configure a reconcilable cheque transit account."
+msgstr "اضبط حسابًا وسيطًا للشيكات يقبل المطابقة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_check_deposit.py:0
+msgid "This cheque has not matured on the deposit date."
+msgstr "لم يحلّ تاريخ استحقاق هذا الشيك في تاريخ الإيداع."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment_cheque.py:0
+msgid "This cheque has already bounced."
+msgstr "ارتدّ هذا الشيك مسبقًا."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment_cheque.py:0
+msgid "This cheque is in a validated deposit."
+msgstr "هذا الشيك ضمن إيداع معتمد."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment_cheque.py:0
+msgid "This cheque has already cleared."
+msgstr "تمت تسوية هذا الشيك بالفعل."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment_cheque.py:0
+msgid "Bounced cheque %(number)s: %(reason)s"
+msgstr "شيك مرتجع %(number)s: %(reason)s"
+
+#. module: liwan_finance
 #: model:ir.model.fields,field_description:liwan_finance.field_account_move_line__liwan_purchase_nature
 msgid "Purchase nature"
 msgstr "طبيعة التوريد"

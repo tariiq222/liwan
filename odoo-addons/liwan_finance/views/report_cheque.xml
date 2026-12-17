@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="action_report_cheque_voucher" model="ir.actions.report">
+        <field name="name">Cheque Payment Voucher</field>
+        <field name="model">account.payment</field>
+        <field name="report_type">qweb-pdf</field>
+        <field name="report_name">liwan_finance.report_cheque_voucher</field>
+        <field name="report_file">liwan_finance.report_cheque_voucher</field>
+    </record>
+
+    <template id="report_cheque_voucher">
+        <t t-call="web.html_container">
+            <t t-foreach="docs" t-as="o">
+                <t t-set="arabic" t-value="o.env.context.get('liwan_report_lang') == 'ar' or (not o.env.context.get('liwan_report_lang') and (o.env.lang or '').startswith('ar'))"/>
+                <t t-foreach="o._check_get_pages()" t-as="check">
+                    <div class="page" t-att-dir="'rtl' if arabic else 'ltr'" style="font-family: DejaVu Sans, sans-serif;">
+                        <h1>Cheque Payment Voucher <span dir="rtl">سند دفع بشيك</span></h1>
+                        <p><strong t-esc="check['company']"/> · <span t-esc="o._liwan_cheque_bank()"/></p>
+                        <t t-if="check_first">
+                            <dl>
+                                <dt>Cheque number / رقم الشيك</dt><dd><span dir="ltr" t-esc="check['sequence_number']"/></dd>
+                                <dt>Payment date / تاريخ الدفع</dt><dd><span dir="ltr" t-field="o.date"/></dd>
+                                <t t-if="o.liwan_cheque_maturity_date">
+                                    <dt>Postdated — maturity / شيك مؤجل — الاستحقاق</dt>
+                                    <dd><span dir="ltr" t-field="o.liwan_cheque_maturity_date"/></dd>
+                                </t>
+                                <dt>Payee / المستفيد</dt><dd t-esc="check['partner_name']"/>
+                                <dt>Amount / المبلغ</dt><dd><span dir="ltr" t-esc="check['amount']"/></dd>
+                                <dt>Amount in words / المبلغ كتابةً</dt><dd><span t-field="o.check_amount_in_words"/></dd>
+                                <dt>Memo / البيان</dt><dd t-esc="check['memo'] or '—'"/>
+                            </dl>
+                            <p style="margin: 26px 0;">Authorized signature / التوقيع المعتمد: ___________________________</p>
+                        </t>
+                        <h2>Remittance stub / إشعار تسوية</h2>
+                        <table t-if="check['stub_lines']" class="table table-sm" style="width: 100%;">
+                            <thead>
+                                <tr><th>Reference / المرجع</th><th>Due date / الاستحقاق</th><th>Paid / المدفوع</th></tr>
+                            </thead>
+                            <tbody>
+                                <t t-foreach="check['stub_lines']" t-as="line">
+                                    <tr t-if="line.get('header')"><th colspan="3" t-esc="line['name']"/></tr>
+                                    <tr t-else="">
+                                        <td t-esc="line['number']"/><td t-esc="line['due_date']"/><td t-esc="line['amount_paid']"/>
+                                    </tr>
+                                </t>
+                                <tr t-if="check['stub_cropped']"><td colspan="3">…</td></tr>
+                            </tbody>
+                        </table>
+                        <p t-else="">No invoices allocated / لا توجد فواتير مرتبطة</p>
+                    </div>
+                </t>
+            </t>
+        </t>
+    </template>
+
+    <template id="report_cheque_deposit_fields" inherit_id="account_check_deposit.report_checkdeposit">
+        <xpath expr="//div[@class='page']" position="attributes">
+            <attribute name="t-att-dir">'rtl' if o.env.context.get('liwan_report_lang') == 'ar' or (not o.env.context.get('liwan_report_lang') and (o.env.lang or '').startswith('ar')) else 'ltr'</attribute>
+        </xpath>
+        <xpath expr="//h1" position="replace">
+            <h1>Check Deposit / إيداع الشيكات <span t-field="o.name"/></h1>
+        </xpath>
+        <xpath expr="//th[span[@t-field='move_line.ref']] | //th[normalize-space(.)='Reference']" position="replace">
+            <th class="text-start">Reference, bank and maturity / المرجع والبنك والاستحقاق</th>
+        </xpath>
+        <xpath expr="//span[@t-field='move_line.ref']" position="replace">
+            <t t-set="cheque" t-value="move_line.move_id.origin_payment_id"/>
+            <span t-esc="cheque.liwan_cheque_number or move_line.ref"/>
+            <span t-if="cheque.liwan_cheque_bank_name" t-esc="cheque.liwan_cheque_bank_name"/>
+            <span t-if="cheque.liwan_cheque_maturity_date" t-field="cheque.liwan_cheque_maturity_date"/>
+        </xpath>
+    </template>
+</odoo>

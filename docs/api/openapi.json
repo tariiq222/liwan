@@ -24116,6 +24116,14 @@
           "has_reconciliations",
           "zatca_not_onboarded",
           "has_posted_depreciation",
+          "cheque_bounced",
+          "cheque_in_deposit",
+          "cheque_already_cleared",
+          "cheque_number_missing",
+          "cheque_not_mature",
+          "deposit_has_bounced_cheques",
+          "deposit_already_cleared",
+          "empty_deposit",
           "approval_required",
           "approval_frozen",
           "approval_stale",
@@ -25431,6 +25439,14 @@
                     "has_reconciliations",
                     "zatca_not_onboarded",
                     "has_posted_depreciation",
+                    "cheque_bounced",
+                    "cheque_in_deposit",
+                    "cheque_already_cleared",
+                    "cheque_number_missing",
+                    "cheque_not_mature",
+                    "deposit_has_bounced_cheques",
+                    "deposit_already_cleared",
+                    "empty_deposit",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -26983,6 +26999,14 @@
                     "has_reconciliations",
                     "zatca_not_onboarded",
                     "has_posted_depreciation",
+                    "cheque_bounced",
+                    "cheque_in_deposit",
+                    "cheque_already_cleared",
+                    "cheque_number_missing",
+                    "cheque_not_mature",
+                    "deposit_has_bounced_cheques",
+                    "deposit_already_cleared",
+                    "empty_deposit",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -27391,6 +27415,14 @@
                     "has_reconciliations",
                     "zatca_not_onboarded",
                     "has_posted_depreciation",
+                    "cheque_bounced",
+                    "cheque_in_deposit",
+                    "cheque_already_cleared",
+                    "cheque_number_missing",
+                    "cheque_not_mature",
+                    "deposit_has_bounced_cheques",
+                    "deposit_already_cleared",
+                    "empty_deposit",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -30886,6 +30918,14 @@
                     "has_reconciliations",
                     "zatca_not_onboarded",
                     "has_posted_depreciation",
+                    "cheque_bounced",
+                    "cheque_in_deposit",
+                    "cheque_already_cleared",
+                    "cheque_number_missing",
+                    "cheque_not_mature",
+                    "deposit_has_bounced_cheques",
+                    "deposit_already_cleared",
+                    "empty_deposit",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -32187,6 +32227,2798 @@
           "difference"
         ],
         "type": "object"
+      },
+      "FinanceChequeActionSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "post",
+          "edit",
+          "cancel",
+          "reset_to_draft",
+          "bounce",
+          "mark_printed",
+          "pdf",
+          "allocate",
+          "unallocate"
+        ],
+        "type": "string"
+      },
+      "FinanceChequeBounceSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "bounce_date": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "bounce_date",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "FinanceChequeCreateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "amount": {
+                "exclusiveMaximum": 1000000000000,
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              "cheque_bank_name": {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              "cheque_number": {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              "invoice_ids": {
+                "items": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "journal_id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "maturity_date": {
+                "anyOf": [
+                  {
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "memo": {
+                "maxLength": 255,
+                "type": "string"
+              },
+              "payment_date": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "amount",
+              "payment_date",
+              "journal_id",
+              "invoice_ids"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "amount": {
+                "exclusiveMaximum": 1000000000000,
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              "cheque_bank_name": {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              "cheque_number": {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              "journal_id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "maturity_date": {
+                "anyOf": [
+                  {
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "memo": {
+                "maxLength": 255,
+                "type": "string"
+              },
+              "partner_id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "payment_date": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              "payment_type": {
+                "const": "inbound",
+                "type": "string"
+              }
+            },
+            "required": [
+              "amount",
+              "payment_date",
+              "journal_id",
+              "cheque_number",
+              "cheque_bank_name",
+              "payment_type",
+              "partner_id"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "amount": {
+                "exclusiveMaximum": 1000000000000,
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              "cheque_bank_name": {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              "cheque_number": {
+                "pattern": "^[0-9]{1,18}$",
+                "type": "string"
+              },
+              "journal_id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "maturity_date": {
+                "anyOf": [
+                  {
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "memo": {
+                "maxLength": 255,
+                "type": "string"
+              },
+              "partner_id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "payment_date": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              "payment_type": {
+                "const": "outbound",
+                "type": "string"
+              }
+            },
+            "required": [
+              "amount",
+              "payment_date",
+              "journal_id",
+              "payment_type",
+              "partner_id"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "FinanceChequeDepositActionSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "edit",
+          "delete",
+          "validate",
+          "reset_to_draft",
+          "pdf"
+        ],
+        "type": "string"
+      },
+      "FinanceChequeDepositCreateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "bank_journal_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "cheque_ids": {
+            "items": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "deposit_date": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "journal_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deposit_date",
+          "journal_id",
+          "bank_journal_id"
+        ],
+        "type": "object"
+      },
+      "FinanceChequeDepositDetailSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "allowed_actions": {
+            "items": {
+              "enum": [
+                "edit",
+                "delete",
+                "validate",
+                "reset_to_draft",
+                "pdf"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "bank_journal": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "blocked_actions": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "enum": [
+                    "edit",
+                    "delete",
+                    "validate",
+                    "reset_to_draft",
+                    "pdf"
+                  ],
+                  "type": "string"
+                },
+                "reason": {
+                  "enum": [
+                    "tenant_read_only",
+                    "tenant_suspended",
+                    "feature_not_included",
+                    "module_disabled",
+                    "period_locked",
+                    "has_payments",
+                    "has_reconciliations",
+                    "zatca_not_onboarded",
+                    "has_posted_depreciation",
+                    "cheque_bounced",
+                    "cheque_in_deposit",
+                    "cheque_already_cleared",
+                    "cheque_number_missing",
+                    "cheque_not_mature",
+                    "deposit_has_bounced_cheques",
+                    "deposit_already_cleared",
+                    "empty_deposit",
+                    "approval_required",
+                    "approval_frozen",
+                    "approval_stale",
+                    "segregation_violation",
+                    "approved_invoice_too_old",
+                    "payment_intent_stale",
+                    "purchase_nature_required",
+                    "import_tax_mismatch",
+                    "tax_setup_missing",
+                    "fiscal_position_changed",
+                    "invalid_tax_mapping"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action",
+                "reason"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "check_count": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cheques": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "allowed_actions": {
+                  "items": {
+                    "enum": [
+                      "post",
+                      "edit",
+                      "cancel",
+                      "reset_to_draft",
+                      "bounce",
+                      "mark_printed",
+                      "pdf",
+                      "allocate",
+                      "unallocate"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "amount": {
+                  "type": "number"
+                },
+                "approval": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "allowed_actions": {
+                      "items": {
+                        "enum": [
+                          "submit",
+                          "approve",
+                          "reject",
+                          "withdraw"
+                        ],
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "blocked_actions": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "action": {
+                            "enum": [
+                              "submit",
+                              "approve",
+                              "reject",
+                              "withdraw"
+                            ],
+                            "type": "string"
+                          },
+                          "reason": {
+                            "enum": [
+                              "tenant_read_only",
+                              "tenant_suspended",
+                              "feature_not_included",
+                              "module_disabled",
+                              "period_locked",
+                              "has_payments",
+                              "has_reconciliations",
+                              "zatca_not_onboarded",
+                              "has_posted_depreciation",
+                              "cheque_bounced",
+                              "cheque_in_deposit",
+                              "cheque_already_cleared",
+                              "cheque_number_missing",
+                              "cheque_not_mature",
+                              "deposit_has_bounced_cheques",
+                              "deposit_already_cleared",
+                              "empty_deposit",
+                              "approval_required",
+                              "approval_frozen",
+                              "approval_stale",
+                              "segregation_violation",
+                              "approved_invoice_too_old",
+                              "payment_intent_stale",
+                              "purchase_nature_required",
+                              "import_tax_mismatch",
+                              "tax_setup_missing",
+                              "fiscal_position_changed",
+                              "invalid_tax_mapping"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "action",
+                          "reason"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "document_revision": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "frozen": {
+                      "type": "boolean"
+                    },
+                    "request_id": {
+                      "anyOf": [
+                        {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "required": {
+                      "type": "boolean"
+                    },
+                    "revision": {
+                      "anyOf": [
+                        {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "status": {
+                      "enum": [
+                        "not_required",
+                        "not_submitted",
+                        "pending",
+                        "approved",
+                        "rejected",
+                        "withdrawn"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "required",
+                    "status",
+                    "frozen",
+                    "request_id",
+                    "revision",
+                    "document_revision",
+                    "allowed_actions",
+                    "blocked_actions"
+                  ],
+                  "type": "object"
+                },
+                "blocked_actions": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "action": {
+                        "enum": [
+                          "post",
+                          "edit",
+                          "cancel",
+                          "reset_to_draft",
+                          "bounce",
+                          "mark_printed",
+                          "pdf",
+                          "allocate",
+                          "unallocate"
+                        ],
+                        "type": "string"
+                      },
+                      "reason": {
+                        "enum": [
+                          "tenant_read_only",
+                          "tenant_suspended",
+                          "feature_not_included",
+                          "module_disabled",
+                          "period_locked",
+                          "has_payments",
+                          "has_reconciliations",
+                          "zatca_not_onboarded",
+                          "has_posted_depreciation",
+                          "cheque_bounced",
+                          "cheque_in_deposit",
+                          "cheque_already_cleared",
+                          "cheque_number_missing",
+                          "cheque_not_mature",
+                          "deposit_has_bounced_cheques",
+                          "deposit_already_cleared",
+                          "empty_deposit",
+                          "approval_required",
+                          "approval_frozen",
+                          "approval_stale",
+                          "segregation_violation",
+                          "approved_invoice_too_old",
+                          "payment_intent_stale",
+                          "purchase_nature_required",
+                          "import_tax_mismatch",
+                          "tax_setup_missing",
+                          "fiscal_position_changed",
+                          "invalid_tax_mapping"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "reason"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "cheque_bank_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "cheque_number": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "cheque_status": {
+                  "enum": [
+                    "draft",
+                    "in_hand",
+                    "deposited",
+                    "issued",
+                    "cleared",
+                    "bounced",
+                    "canceled"
+                  ],
+                  "type": "string"
+                },
+                "currency": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "date": {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "type": "string"
+                },
+                "exchange_difference": {
+                  "type": "number"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "invoices": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "is_cheque": {
+                  "const": true,
+                  "type": "boolean"
+                },
+                "journal": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "maturity_date": {
+                  "anyOf": [
+                    {
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "memo": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "partner": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "partner_type": {
+                  "enum": [
+                    "customer",
+                    "supplier"
+                  ],
+                  "type": "string"
+                },
+                "payment_type": {
+                  "enum": [
+                    "inbound",
+                    "outbound"
+                  ],
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "draft",
+                    "in_process",
+                    "paid",
+                    "canceled",
+                    "rejected"
+                  ],
+                  "type": "string"
+                },
+                "unallocated": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "payment_type",
+                "is_cheque",
+                "partner_type",
+                "state",
+                "partner",
+                "journal",
+                "date",
+                "memo",
+                "currency",
+                "amount",
+                "unallocated",
+                "exchange_difference",
+                "invoices",
+                "approval",
+                "allowed_actions",
+                "blocked_actions",
+                "cheque_status",
+                "cheque_number",
+                "cheque_bank_name",
+                "maturity_date"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "cleared": {
+            "type": "boolean"
+          },
+          "currency": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "deposit_date": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "journal": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "move": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "draft",
+              "done"
+            ],
+            "type": "string"
+          },
+          "total_amount": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state",
+          "deposit_date",
+          "journal",
+          "bank_journal",
+          "currency",
+          "total_amount",
+          "check_count",
+          "cleared",
+          "cheques",
+          "move",
+          "allowed_actions",
+          "blocked_actions"
+        ],
+        "type": "object"
+      },
+      "FinanceChequeDepositListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "bank_journal": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "check_count": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "cleared": {
+                  "type": "boolean"
+                },
+                "currency": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "deposit_date": {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "type": "string"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "journal": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "draft",
+                    "done"
+                  ],
+                  "type": "string"
+                },
+                "total_amount": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "state",
+                "deposit_date",
+                "journal",
+                "bank_journal",
+                "currency",
+                "total_amount",
+                "check_count",
+                "cleared"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "FinanceChequeDepositPatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "bank_journal_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "cheque_ids": {
+            "items": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "deposit_date": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "FinanceChequeDepositSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "bank_journal": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "check_count": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cleared": {
+            "type": "boolean"
+          },
+          "currency": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "deposit_date": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "journal": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "draft",
+              "done"
+            ],
+            "type": "string"
+          },
+          "total_amount": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state",
+          "deposit_date",
+          "journal",
+          "bank_journal",
+          "currency",
+          "total_amount",
+          "check_count",
+          "cleared"
+        ],
+        "type": "object"
+      },
+      "FinanceChequeDepositStateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "draft",
+          "done"
+        ],
+        "type": "string"
+      },
+      "FinanceChequeDetailSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "allowed_actions": {
+            "items": {
+              "enum": [
+                "post",
+                "edit",
+                "cancel",
+                "reset_to_draft",
+                "bounce",
+                "mark_printed",
+                "pdf",
+                "allocate",
+                "unallocate"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "amount": {
+            "type": "number"
+          },
+          "amount_in_words": {
+            "type": "string"
+          },
+          "approval": {
+            "additionalProperties": false,
+            "properties": {
+              "allowed_actions": {
+                "items": {
+                  "enum": [
+                    "submit",
+                    "approve",
+                    "reject",
+                    "withdraw"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "blocked_actions": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "action": {
+                      "enum": [
+                        "submit",
+                        "approve",
+                        "reject",
+                        "withdraw"
+                      ],
+                      "type": "string"
+                    },
+                    "reason": {
+                      "enum": [
+                        "tenant_read_only",
+                        "tenant_suspended",
+                        "feature_not_included",
+                        "module_disabled",
+                        "period_locked",
+                        "has_payments",
+                        "has_reconciliations",
+                        "zatca_not_onboarded",
+                        "has_posted_depreciation",
+                        "cheque_bounced",
+                        "cheque_in_deposit",
+                        "cheque_already_cleared",
+                        "cheque_number_missing",
+                        "cheque_not_mature",
+                        "deposit_has_bounced_cheques",
+                        "deposit_already_cleared",
+                        "empty_deposit",
+                        "approval_required",
+                        "approval_frozen",
+                        "approval_stale",
+                        "segregation_violation",
+                        "approved_invoice_too_old",
+                        "payment_intent_stale",
+                        "purchase_nature_required",
+                        "import_tax_mismatch",
+                        "tax_setup_missing",
+                        "fiscal_position_changed",
+                        "invalid_tax_mapping"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "action",
+                    "reason"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "cycle": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "document_revision": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "events": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "actor": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "user_id": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name",
+                            "user_id"
+                          ],
+                          "type": "object"
+                        },
+                        "comment": {
+                          "type": "string"
+                        },
+                        "created_at": {
+                          "type": "string"
+                        },
+                        "cycle": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "kind": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "kind",
+                        "actor",
+                        "comment",
+                        "cycle",
+                        "created_at"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "frozen": {
+                "type": "boolean"
+              },
+              "process_revision": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "request_id": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "revision": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "enum": [
+                  "not_required",
+                  "not_submitted",
+                  "pending",
+                  "approved",
+                  "rejected",
+                  "withdrawn"
+                ],
+                "type": "string"
+              },
+              "steps": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "resolver": {
+                          "anyOf": [
+                            {
+                              "const": "finance_reviewers",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "resolver_label": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "reviewers": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991,
+                                "type": "integer"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "user_id": {
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991,
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "user_id"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "sequence": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "status": {
+                          "enum": [
+                            "waiting",
+                            "pending",
+                            "approved",
+                            "rejected",
+                            "cancel",
+                            "skipped"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "sequence",
+                        "name",
+                        "resolver",
+                        "resolver_label",
+                        "reviewers",
+                        "status"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "required",
+              "status",
+              "frozen",
+              "request_id",
+              "revision",
+              "document_revision",
+              "allowed_actions",
+              "blocked_actions",
+              "steps",
+              "events",
+              "cycle",
+              "process_revision"
+            ],
+            "type": "object"
+          },
+          "blocked_actions": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "enum": [
+                    "post",
+                    "edit",
+                    "cancel",
+                    "reset_to_draft",
+                    "bounce",
+                    "mark_printed",
+                    "pdf",
+                    "allocate",
+                    "unallocate"
+                  ],
+                  "type": "string"
+                },
+                "reason": {
+                  "enum": [
+                    "tenant_read_only",
+                    "tenant_suspended",
+                    "feature_not_included",
+                    "module_disabled",
+                    "period_locked",
+                    "has_payments",
+                    "has_reconciliations",
+                    "zatca_not_onboarded",
+                    "has_posted_depreciation",
+                    "cheque_bounced",
+                    "cheque_in_deposit",
+                    "cheque_already_cleared",
+                    "cheque_number_missing",
+                    "cheque_not_mature",
+                    "deposit_has_bounced_cheques",
+                    "deposit_already_cleared",
+                    "empty_deposit",
+                    "approval_required",
+                    "approval_frozen",
+                    "approval_stale",
+                    "segregation_violation",
+                    "approved_invoice_too_old",
+                    "payment_intent_stale",
+                    "purchase_nature_required",
+                    "import_tax_mismatch",
+                    "tax_setup_missing",
+                    "fiscal_position_changed",
+                    "invalid_tax_mapping"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action",
+                "reason"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "bounce_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bounce_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bounced_move": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cheque_bank_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cheque_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cheque_status": {
+            "enum": [
+              "draft",
+              "in_hand",
+              "deposited",
+              "issued",
+              "cleared",
+              "bounced",
+              "canceled"
+            ],
+            "type": "string"
+          },
+          "currency": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "date": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "deposit": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "deposit_date": {
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                    "type": "string"
+                  },
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "enum": [
+                      "draft",
+                      "done"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "state",
+                  "deposit_date"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "exchange_difference": {
+            "type": "number"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "intended_allocations": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "amount": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "currency": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "invoice": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "invoice",
+                "amount",
+                "currency"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "invoices": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "is_cheque": {
+            "const": true,
+            "type": "boolean"
+          },
+          "is_sent": {
+            "type": "boolean"
+          },
+          "journal": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "maturity_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "memo": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "partner": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "partner_type": {
+            "enum": [
+              "customer",
+              "supplier"
+            ],
+            "type": "string"
+          },
+          "payment_type": {
+            "enum": [
+              "inbound",
+              "outbound"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "draft",
+              "in_process",
+              "paid",
+              "canceled",
+              "rejected"
+            ],
+            "type": "string"
+          },
+          "unallocated": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "payment_type",
+          "is_cheque",
+          "partner_type",
+          "state",
+          "partner",
+          "journal",
+          "date",
+          "memo",
+          "currency",
+          "amount",
+          "unallocated",
+          "exchange_difference",
+          "invoices",
+          "approval",
+          "allowed_actions",
+          "blocked_actions",
+          "cheque_status",
+          "cheque_number",
+          "cheque_bank_name",
+          "maturity_date",
+          "intended_allocations",
+          "amount_in_words",
+          "is_sent",
+          "deposit",
+          "bounced_move",
+          "bounce_date",
+          "bounce_reason"
+        ],
+        "type": "object"
+      },
+      "FinanceChequeListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "allowed_actions": {
+                  "items": {
+                    "enum": [
+                      "post",
+                      "edit",
+                      "cancel",
+                      "reset_to_draft",
+                      "bounce",
+                      "mark_printed",
+                      "pdf",
+                      "allocate",
+                      "unallocate"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "amount": {
+                  "type": "number"
+                },
+                "approval": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "allowed_actions": {
+                      "items": {
+                        "enum": [
+                          "submit",
+                          "approve",
+                          "reject",
+                          "withdraw"
+                        ],
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "blocked_actions": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "action": {
+                            "enum": [
+                              "submit",
+                              "approve",
+                              "reject",
+                              "withdraw"
+                            ],
+                            "type": "string"
+                          },
+                          "reason": {
+                            "enum": [
+                              "tenant_read_only",
+                              "tenant_suspended",
+                              "feature_not_included",
+                              "module_disabled",
+                              "period_locked",
+                              "has_payments",
+                              "has_reconciliations",
+                              "zatca_not_onboarded",
+                              "has_posted_depreciation",
+                              "cheque_bounced",
+                              "cheque_in_deposit",
+                              "cheque_already_cleared",
+                              "cheque_number_missing",
+                              "cheque_not_mature",
+                              "deposit_has_bounced_cheques",
+                              "deposit_already_cleared",
+                              "empty_deposit",
+                              "approval_required",
+                              "approval_frozen",
+                              "approval_stale",
+                              "segregation_violation",
+                              "approved_invoice_too_old",
+                              "payment_intent_stale",
+                              "purchase_nature_required",
+                              "import_tax_mismatch",
+                              "tax_setup_missing",
+                              "fiscal_position_changed",
+                              "invalid_tax_mapping"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "action",
+                          "reason"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "document_revision": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "frozen": {
+                      "type": "boolean"
+                    },
+                    "request_id": {
+                      "anyOf": [
+                        {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "required": {
+                      "type": "boolean"
+                    },
+                    "revision": {
+                      "anyOf": [
+                        {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "status": {
+                      "enum": [
+                        "not_required",
+                        "not_submitted",
+                        "pending",
+                        "approved",
+                        "rejected",
+                        "withdrawn"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "required",
+                    "status",
+                    "frozen",
+                    "request_id",
+                    "revision",
+                    "document_revision",
+                    "allowed_actions",
+                    "blocked_actions"
+                  ],
+                  "type": "object"
+                },
+                "blocked_actions": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "action": {
+                        "enum": [
+                          "post",
+                          "edit",
+                          "cancel",
+                          "reset_to_draft",
+                          "bounce",
+                          "mark_printed",
+                          "pdf",
+                          "allocate",
+                          "unallocate"
+                        ],
+                        "type": "string"
+                      },
+                      "reason": {
+                        "enum": [
+                          "tenant_read_only",
+                          "tenant_suspended",
+                          "feature_not_included",
+                          "module_disabled",
+                          "period_locked",
+                          "has_payments",
+                          "has_reconciliations",
+                          "zatca_not_onboarded",
+                          "has_posted_depreciation",
+                          "cheque_bounced",
+                          "cheque_in_deposit",
+                          "cheque_already_cleared",
+                          "cheque_number_missing",
+                          "cheque_not_mature",
+                          "deposit_has_bounced_cheques",
+                          "deposit_already_cleared",
+                          "empty_deposit",
+                          "approval_required",
+                          "approval_frozen",
+                          "approval_stale",
+                          "segregation_violation",
+                          "approved_invoice_too_old",
+                          "payment_intent_stale",
+                          "purchase_nature_required",
+                          "import_tax_mismatch",
+                          "tax_setup_missing",
+                          "fiscal_position_changed",
+                          "invalid_tax_mapping"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "reason"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "cheque_bank_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "cheque_number": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "cheque_status": {
+                  "enum": [
+                    "draft",
+                    "in_hand",
+                    "deposited",
+                    "issued",
+                    "cleared",
+                    "bounced",
+                    "canceled"
+                  ],
+                  "type": "string"
+                },
+                "currency": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "date": {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "type": "string"
+                },
+                "exchange_difference": {
+                  "type": "number"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "invoices": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "is_cheque": {
+                  "const": true,
+                  "type": "boolean"
+                },
+                "journal": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "maturity_date": {
+                  "anyOf": [
+                    {
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "memo": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "partner": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "partner_type": {
+                  "enum": [
+                    "customer",
+                    "supplier"
+                  ],
+                  "type": "string"
+                },
+                "payment_type": {
+                  "enum": [
+                    "inbound",
+                    "outbound"
+                  ],
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "draft",
+                    "in_process",
+                    "paid",
+                    "canceled",
+                    "rejected"
+                  ],
+                  "type": "string"
+                },
+                "unallocated": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "payment_type",
+                "is_cheque",
+                "partner_type",
+                "state",
+                "partner",
+                "journal",
+                "date",
+                "memo",
+                "currency",
+                "amount",
+                "unallocated",
+                "exchange_difference",
+                "invoices",
+                "approval",
+                "allowed_actions",
+                "blocked_actions",
+                "cheque_status",
+                "cheque_number",
+                "cheque_bank_name",
+                "maturity_date"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "FinanceChequeMarkPrintedSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "check_number": {
+            "pattern": "^[0-9]{1,18}$",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "FinanceChequePatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "exclusiveMaximum": 1000000000000,
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
+          "cheque_bank_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cheque_number": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "journal_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "maturity_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "memo": {
+            "maxLength": 255,
+            "type": "string"
+          },
+          "payment_date": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "FinanceChequeSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "allowed_actions": {
+            "items": {
+              "enum": [
+                "post",
+                "edit",
+                "cancel",
+                "reset_to_draft",
+                "bounce",
+                "mark_printed",
+                "pdf",
+                "allocate",
+                "unallocate"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "amount": {
+            "type": "number"
+          },
+          "approval": {
+            "additionalProperties": false,
+            "properties": {
+              "allowed_actions": {
+                "items": {
+                  "enum": [
+                    "submit",
+                    "approve",
+                    "reject",
+                    "withdraw"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "blocked_actions": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "action": {
+                      "enum": [
+                        "submit",
+                        "approve",
+                        "reject",
+                        "withdraw"
+                      ],
+                      "type": "string"
+                    },
+                    "reason": {
+                      "enum": [
+                        "tenant_read_only",
+                        "tenant_suspended",
+                        "feature_not_included",
+                        "module_disabled",
+                        "period_locked",
+                        "has_payments",
+                        "has_reconciliations",
+                        "zatca_not_onboarded",
+                        "has_posted_depreciation",
+                        "cheque_bounced",
+                        "cheque_in_deposit",
+                        "cheque_already_cleared",
+                        "cheque_number_missing",
+                        "cheque_not_mature",
+                        "deposit_has_bounced_cheques",
+                        "deposit_already_cleared",
+                        "empty_deposit",
+                        "approval_required",
+                        "approval_frozen",
+                        "approval_stale",
+                        "segregation_violation",
+                        "approved_invoice_too_old",
+                        "payment_intent_stale",
+                        "purchase_nature_required",
+                        "import_tax_mismatch",
+                        "tax_setup_missing",
+                        "fiscal_position_changed",
+                        "invalid_tax_mapping"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "action",
+                    "reason"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "document_revision": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "frozen": {
+                "type": "boolean"
+              },
+              "request_id": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "revision": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "enum": [
+                  "not_required",
+                  "not_submitted",
+                  "pending",
+                  "approved",
+                  "rejected",
+                  "withdrawn"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "required",
+              "status",
+              "frozen",
+              "request_id",
+              "revision",
+              "document_revision",
+              "allowed_actions",
+              "blocked_actions"
+            ],
+            "type": "object"
+          },
+          "blocked_actions": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "enum": [
+                    "post",
+                    "edit",
+                    "cancel",
+                    "reset_to_draft",
+                    "bounce",
+                    "mark_printed",
+                    "pdf",
+                    "allocate",
+                    "unallocate"
+                  ],
+                  "type": "string"
+                },
+                "reason": {
+                  "enum": [
+                    "tenant_read_only",
+                    "tenant_suspended",
+                    "feature_not_included",
+                    "module_disabled",
+                    "period_locked",
+                    "has_payments",
+                    "has_reconciliations",
+                    "zatca_not_onboarded",
+                    "has_posted_depreciation",
+                    "cheque_bounced",
+                    "cheque_in_deposit",
+                    "cheque_already_cleared",
+                    "cheque_number_missing",
+                    "cheque_not_mature",
+                    "deposit_has_bounced_cheques",
+                    "deposit_already_cleared",
+                    "empty_deposit",
+                    "approval_required",
+                    "approval_frozen",
+                    "approval_stale",
+                    "segregation_violation",
+                    "approved_invoice_too_old",
+                    "payment_intent_stale",
+                    "purchase_nature_required",
+                    "import_tax_mismatch",
+                    "tax_setup_missing",
+                    "fiscal_position_changed",
+                    "invalid_tax_mapping"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action",
+                "reason"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "cheque_bank_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cheque_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cheque_status": {
+            "enum": [
+              "draft",
+              "in_hand",
+              "deposited",
+              "issued",
+              "cleared",
+              "bounced",
+              "canceled"
+            ],
+            "type": "string"
+          },
+          "currency": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "date": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "exchange_difference": {
+            "type": "number"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "invoices": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "is_cheque": {
+            "const": true,
+            "type": "boolean"
+          },
+          "journal": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "maturity_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "memo": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "partner": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "partner_type": {
+            "enum": [
+              "customer",
+              "supplier"
+            ],
+            "type": "string"
+          },
+          "payment_type": {
+            "enum": [
+              "inbound",
+              "outbound"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "draft",
+              "in_process",
+              "paid",
+              "canceled",
+              "rejected"
+            ],
+            "type": "string"
+          },
+          "unallocated": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "payment_type",
+          "is_cheque",
+          "partner_type",
+          "state",
+          "partner",
+          "journal",
+          "date",
+          "memo",
+          "currency",
+          "amount",
+          "unallocated",
+          "exchange_difference",
+          "invoices",
+          "approval",
+          "allowed_actions",
+          "blocked_actions",
+          "cheque_status",
+          "cheque_number",
+          "cheque_bank_name",
+          "maturity_date"
+        ],
+        "type": "object"
+      },
+      "FinanceChequeStatusSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "draft",
+          "in_hand",
+          "deposited",
+          "issued",
+          "cleared",
+          "bounced",
+          "canceled"
+        ],
+        "type": "string"
+      },
+      "FinanceChequeSummarySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "maturing_soon_count": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "postdated_open_count": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "setup": {
+            "additionalProperties": false,
+            "properties": {
+              "deposit_ready": {
+                "type": "boolean"
+              },
+              "incoming_ready": {
+                "type": "boolean"
+              },
+              "outgoing_ready": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "incoming_ready",
+              "outgoing_ready",
+              "deposit_ready"
+            ],
+            "type": "object"
+          },
+          "statuses": {
+            "additionalProperties": {
+              "additionalProperties": false,
+              "properties": {
+                "count": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "totals": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "amount": {
+                        "type": "number"
+                      },
+                      "currency": {
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "currency",
+                      "amount"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "count",
+                "totals"
+              ],
+              "type": "object"
+            },
+            "propertyNames": {
+              "enum": [
+                "draft",
+                "in_hand",
+                "deposited",
+                "issued",
+                "cleared",
+                "bounced",
+                "canceled"
+              ],
+              "type": "string"
+            },
+            "required": [
+              "draft",
+              "in_hand",
+              "deposited",
+              "issued",
+              "cleared",
+              "bounced",
+              "canceled"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "statuses",
+          "postdated_open_count",
+          "maturing_soon_count",
+          "setup"
+        ],
+        "type": "object"
+      },
+      "FinanceChequesPostdatedSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "off",
+          "on"
+        ],
+        "type": "string"
       },
       "FinanceClosingBlockerCodeSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -35214,6 +38046,14 @@
                         "has_reconciliations",
                         "zatca_not_onboarded",
                         "has_posted_depreciation",
+                        "cheque_bounced",
+                        "cheque_in_deposit",
+                        "cheque_already_cleared",
+                        "cheque_number_missing",
+                        "cheque_not_mature",
+                        "deposit_has_bounced_cheques",
+                        "deposit_already_cleared",
+                        "empty_deposit",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -35511,6 +38351,14 @@
                     "has_reconciliations",
                     "zatca_not_onboarded",
                     "has_posted_depreciation",
+                    "cheque_bounced",
+                    "cheque_in_deposit",
+                    "cheque_already_cleared",
+                    "cheque_number_missing",
+                    "cheque_not_mature",
+                    "deposit_has_bounced_cheques",
+                    "deposit_already_cleared",
+                    "empty_deposit",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -36682,6 +39530,14 @@
                               "has_reconciliations",
                               "zatca_not_onboarded",
                               "has_posted_depreciation",
+                              "cheque_bounced",
+                              "cheque_in_deposit",
+                              "cheque_already_cleared",
+                              "cheque_number_missing",
+                              "cheque_not_mature",
+                              "deposit_has_bounced_cheques",
+                              "deposit_already_cleared",
+                              "empty_deposit",
                               "approval_required",
                               "approval_frozen",
                               "approval_stale",
@@ -37271,6 +40127,14 @@
                         "has_reconciliations",
                         "zatca_not_onboarded",
                         "has_posted_depreciation",
+                        "cheque_bounced",
+                        "cheque_in_deposit",
+                        "cheque_already_cleared",
+                        "cheque_number_missing",
+                        "cheque_not_mature",
+                        "deposit_has_bounced_cheques",
+                        "deposit_already_cleared",
+                        "empty_deposit",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -37568,6 +40432,14 @@
                     "has_reconciliations",
                     "zatca_not_onboarded",
                     "has_posted_depreciation",
+                    "cheque_bounced",
+                    "cheque_in_deposit",
+                    "cheque_already_cleared",
+                    "cheque_number_missing",
+                    "cheque_not_mature",
+                    "deposit_has_bounced_cheques",
+                    "deposit_already_cleared",
+                    "empty_deposit",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -38447,6 +41319,14 @@
                         "has_reconciliations",
                         "zatca_not_onboarded",
                         "has_posted_depreciation",
+                        "cheque_bounced",
+                        "cheque_in_deposit",
+                        "cheque_already_cleared",
+                        "cheque_number_missing",
+                        "cheque_not_mature",
+                        "deposit_has_bounced_cheques",
+                        "deposit_already_cleared",
+                        "empty_deposit",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -39319,6 +42199,37 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "bank_acc_number": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bank_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "check_manual_sequencing": {
+            "type": "boolean"
+          },
+          "check_next_number": {
+            "pattern": "^[0-9]{1,18}$",
+            "type": "string"
+          },
           "code": {
             "maxLength": 255,
             "minLength": 1,
@@ -39341,10 +42252,68 @@
             "maximum": 9007199254740991,
             "type": "integer"
           },
+          "inbound_payment_methods": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "payment_account_id": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "payment_account_id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "name": {
             "maxLength": 255,
             "minLength": 1,
             "type": "string"
+          },
+          "outbound_payment_methods": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "payment_account_id": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "payment_account_id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "type": {
             "enum": [
@@ -39375,6 +42344,30 @@
               "properties": {
                 "active": {
                   "type": "boolean"
+                },
+                "bank_acc_number": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "bank_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "check_manual_sequencing": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "check_next_number": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "code": {
                   "type": "string"
@@ -39413,8 +42406,112 @@
                   "maximum": 9007199254740991,
                   "type": "integer"
                 },
+                "inbound_payment_methods": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "code": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "payment_account": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991,
+                                "type": "integer"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "code",
+                      "name",
+                      "payment_account"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
                 "name": {
                   "type": "string"
+                },
+                "outbound_payment_methods": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "code": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "payment_account": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991,
+                                "type": "integer"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "code",
+                      "name",
+                      "payment_account"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
                 },
                 "type": {
                   "enum": [
@@ -39435,6 +42532,12 @@
                 "type",
                 "currency",
                 "default_account",
+                "bank_acc_number",
+                "bank_name",
+                "check_manual_sequencing",
+                "check_next_number",
+                "inbound_payment_methods",
+                "outbound_payment_methods",
                 "active"
               ],
               "type": "object"
@@ -39457,6 +42560,37 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "bank_acc_number": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bank_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "check_manual_sequencing": {
+            "type": "boolean"
+          },
+          "check_next_number": {
+            "pattern": "^[0-9]{1,18}$",
+            "type": "string"
+          },
           "code": {
             "maxLength": 255,
             "minLength": 1,
@@ -39479,12 +42613,120 @@
             "maximum": 9007199254740991,
             "type": "integer"
           },
+          "inbound_payment_methods": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "payment_account_id": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "payment_account_id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "name": {
             "maxLength": 255,
             "minLength": 1,
             "type": "string"
+          },
+          "outbound_payment_methods": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "payment_account_id": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "payment_account_id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           }
         },
+        "type": "object"
+      },
+      "FinanceJournalPaymentMethodSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "payment_account": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "payment_account"
+        ],
         "type": "object"
       },
       "FinanceJournalSchema": {
@@ -39493,6 +42735,30 @@
         "properties": {
           "active": {
             "type": "boolean"
+          },
+          "bank_acc_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bank_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "check_manual_sequencing": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "check_next_number": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "code": {
             "type": "string"
@@ -39531,8 +42797,112 @@
             "maximum": 9007199254740991,
             "type": "integer"
           },
+          "inbound_payment_methods": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "payment_account": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "code",
+                "name",
+                "payment_account"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "name": {
             "type": "string"
+          },
+          "outbound_payment_methods": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "payment_account": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "code",
+                "name",
+                "payment_account"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "type": {
             "enum": [
@@ -39553,6 +42923,12 @@
           "type",
           "currency",
           "default_account",
+          "bank_acc_number",
+          "bank_name",
+          "check_manual_sequencing",
+          "check_next_number",
+          "inbound_payment_methods",
+          "outbound_payment_methods",
           "active"
         ],
         "type": "object"
@@ -40873,6 +44249,14 @@
                         "has_reconciliations",
                         "zatca_not_onboarded",
                         "has_posted_depreciation",
+                        "cheque_bounced",
+                        "cheque_in_deposit",
+                        "cheque_already_cleared",
+                        "cheque_number_missing",
+                        "cheque_not_mature",
+                        "deposit_has_bounced_cheques",
+                        "deposit_already_cleared",
+                        "empty_deposit",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -41163,6 +44547,14 @@
                     "has_reconciliations",
                     "zatca_not_onboarded",
                     "has_posted_depreciation",
+                    "cheque_bounced",
+                    "cheque_in_deposit",
+                    "cheque_already_cleared",
+                    "cheque_number_missing",
+                    "cheque_not_mature",
+                    "deposit_has_bounced_cheques",
+                    "deposit_already_cleared",
+                    "empty_deposit",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -41262,6 +44654,9 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "is_cheque": {
+            "type": "boolean"
           },
           "journal": {
             "additionalProperties": false,
@@ -41375,6 +44770,7 @@
           "id",
           "name",
           "payment_type",
+          "is_cheque",
           "partner_type",
           "state",
           "partner",
@@ -41458,6 +44854,14 @@
                               "has_reconciliations",
                               "zatca_not_onboarded",
                               "has_posted_depreciation",
+                              "cheque_bounced",
+                              "cheque_in_deposit",
+                              "cheque_already_cleared",
+                              "cheque_number_missing",
+                              "cheque_not_mature",
+                              "deposit_has_bounced_cheques",
+                              "deposit_already_cleared",
+                              "empty_deposit",
                               "approval_required",
                               "approval_frozen",
                               "approval_stale",
@@ -41566,6 +44970,14 @@
                           "has_reconciliations",
                           "zatca_not_onboarded",
                           "has_posted_depreciation",
+                          "cheque_bounced",
+                          "cheque_in_deposit",
+                          "cheque_already_cleared",
+                          "cheque_number_missing",
+                          "cheque_not_mature",
+                          "deposit_has_bounced_cheques",
+                          "deposit_already_cleared",
+                          "empty_deposit",
                           "approval_required",
                           "approval_frozen",
                           "approval_stale",
@@ -41625,6 +45037,9 @@
                     "type": "object"
                   },
                   "type": "array"
+                },
+                "is_cheque": {
+                  "type": "boolean"
                 },
                 "journal": {
                   "additionalProperties": false,
@@ -41710,6 +45125,7 @@
                 "id",
                 "name",
                 "payment_type",
+                "is_cheque",
                 "partner_type",
                 "state",
                 "partner",
@@ -41890,6 +45306,14 @@
                         "has_reconciliations",
                         "zatca_not_onboarded",
                         "has_posted_depreciation",
+                        "cheque_bounced",
+                        "cheque_in_deposit",
+                        "cheque_already_cleared",
+                        "cheque_number_missing",
+                        "cheque_not_mature",
+                        "deposit_has_bounced_cheques",
+                        "deposit_already_cleared",
+                        "empty_deposit",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -41998,6 +45422,14 @@
                     "has_reconciliations",
                     "zatca_not_onboarded",
                     "has_posted_depreciation",
+                    "cheque_bounced",
+                    "cheque_in_deposit",
+                    "cheque_already_cleared",
+                    "cheque_number_missing",
+                    "cheque_not_mature",
+                    "deposit_has_bounced_cheques",
+                    "deposit_already_cleared",
+                    "empty_deposit",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -42057,6 +45489,9 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "is_cheque": {
+            "type": "boolean"
           },
           "journal": {
             "additionalProperties": false,
@@ -42142,6 +45577,7 @@
           "id",
           "name",
           "payment_type",
+          "is_cheque",
           "partner_type",
           "state",
           "partner",
@@ -42629,6 +46065,14 @@
                             "has_reconciliations",
                             "zatca_not_onboarded",
                             "has_posted_depreciation",
+                            "cheque_bounced",
+                            "cheque_in_deposit",
+                            "cheque_already_cleared",
+                            "cheque_number_missing",
+                            "cheque_not_mature",
+                            "deposit_has_bounced_cheques",
+                            "deposit_already_cleared",
+                            "empty_deposit",
                             "approval_required",
                             "approval_frozen",
                             "approval_stale",
@@ -42919,6 +46363,14 @@
                         "has_reconciliations",
                         "zatca_not_onboarded",
                         "has_posted_depreciation",
+                        "cheque_bounced",
+                        "cheque_in_deposit",
+                        "cheque_already_cleared",
+                        "cheque_number_missing",
+                        "cheque_not_mature",
+                        "deposit_has_bounced_cheques",
+                        "deposit_already_cleared",
+                        "empty_deposit",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -43018,6 +46470,9 @@
                   "type": "object"
                 },
                 "type": "array"
+              },
+              "is_cheque": {
+                "type": "boolean"
               },
               "journal": {
                 "additionalProperties": false,
@@ -43131,6 +46586,7 @@
               "id",
               "name",
               "payment_type",
+              "is_cheque",
               "partner_type",
               "state",
               "partner",
@@ -43209,6 +46665,14 @@
                             "has_reconciliations",
                             "zatca_not_onboarded",
                             "has_posted_depreciation",
+                            "cheque_bounced",
+                            "cheque_in_deposit",
+                            "cheque_already_cleared",
+                            "cheque_number_missing",
+                            "cheque_not_mature",
+                            "deposit_has_bounced_cheques",
+                            "deposit_already_cleared",
+                            "empty_deposit",
                             "approval_required",
                             "approval_frozen",
                             "approval_stale",
@@ -43499,6 +46963,14 @@
                         "has_reconciliations",
                         "zatca_not_onboarded",
                         "has_posted_depreciation",
+                        "cheque_bounced",
+                        "cheque_in_deposit",
+                        "cheque_already_cleared",
+                        "cheque_number_missing",
+                        "cheque_not_mature",
+                        "deposit_has_bounced_cheques",
+                        "deposit_already_cleared",
+                        "empty_deposit",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -43598,6 +47070,9 @@
                   "type": "object"
                 },
                 "type": "array"
+              },
+              "is_cheque": {
+                "type": "boolean"
               },
               "journal": {
                 "additionalProperties": false,
@@ -43711,6 +47186,7 @@
               "id",
               "name",
               "payment_type",
+              "is_cheque",
               "partner_type",
               "state",
               "partner",
@@ -44466,6 +47942,13 @@
             ],
             "type": "string"
           },
+          "cheques_postdated": {
+            "enum": [
+              "off",
+              "on"
+            ],
+            "type": "string"
+          },
           "confirm_own": {
             "type": "boolean"
           },
@@ -44843,6 +48326,13 @@
                 "values": {
                   "additionalProperties": false,
                   "properties": {
+                    "cheques_postdated": {
+                      "enum": [
+                        "off",
+                        "on"
+                      ],
+                      "type": "string"
+                    },
                     "credit_limit_mode": {
                       "enum": [
                         "off",
@@ -44932,6 +48422,13 @@
           "values": {
             "additionalProperties": false,
             "properties": {
+              "cheques_postdated": {
+                "enum": [
+                  "off",
+                  "on"
+                ],
+                "type": "string"
+              },
               "credit_limit_mode": {
                 "enum": [
                   "off",
@@ -45018,6 +48515,13 @@
           },
           "can_manage": {
             "type": "boolean"
+          },
+          "cheques_postdated": {
+            "enum": [
+              "off",
+              "on"
+            ],
+            "type": "string"
           },
           "credit_limit_mode": {
             "enum": [
@@ -45778,6 +49282,7 @@
           "locked_depreciation",
           "locked_bill_date",
           "recurring_on_lock",
+          "cheques_postdated",
           "scheduled_document_count",
           "fx_revaluation_method",
           "fx_reversal",
@@ -100663,6 +104168,14 @@
                         "has_reconciliations",
                         "zatca_not_onboarded",
                         "has_posted_depreciation",
+                        "cheque_bounced",
+                        "cheque_in_deposit",
+                        "cheque_already_cleared",
+                        "cheque_number_missing",
+                        "cheque_not_mature",
+                        "deposit_has_bounced_cheques",
+                        "deposit_already_cleared",
+                        "empty_deposit",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -100954,6 +104467,14 @@
                     "has_reconciliations",
                     "zatca_not_onboarded",
                     "has_posted_depreciation",
+                    "cheque_bounced",
+                    "cheque_in_deposit",
+                    "cheque_already_cleared",
+                    "cheque_number_missing",
+                    "cheque_not_mature",
+                    "deposit_has_bounced_cheques",
+                    "deposit_already_cleared",
+                    "empty_deposit",
                     "approval_required",
                     "approval_frozen",
                     "approval_stale",
@@ -101476,6 +104997,14 @@
                               "has_reconciliations",
                               "zatca_not_onboarded",
                               "has_posted_depreciation",
+                              "cheque_bounced",
+                              "cheque_in_deposit",
+                              "cheque_already_cleared",
+                              "cheque_number_missing",
+                              "cheque_not_mature",
+                              "deposit_has_bounced_cheques",
+                              "deposit_already_cleared",
+                              "empty_deposit",
                               "approval_required",
                               "approval_frozen",
                               "approval_stale",
@@ -101863,6 +105392,14 @@
                         "has_reconciliations",
                         "zatca_not_onboarded",
                         "has_posted_depreciation",
+                        "cheque_bounced",
+                        "cheque_in_deposit",
+                        "cheque_already_cleared",
+                        "cheque_number_missing",
+                        "cheque_not_mature",
+                        "deposit_has_bounced_cheques",
+                        "deposit_already_cleared",
+                        "empty_deposit",
                         "approval_required",
                         "approval_frozen",
                         "approval_stale",
@@ -156605,6 +160142,1016 @@
           ],
           "feature_operation": "write",
           "handler": "reset_budget",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/cheques": {
+      "get": {
+        "operationId": "liwan_finance.FinanceChequeController.list_cheques.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_cheques",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceChequeController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_cheques",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_finance.FinanceChequeController.create_cheque.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "create_cheque",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceChequeController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "create_cheque",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/cheques/deposits": {
+      "get": {
+        "operationId": "liwan_finance.FinanceChequeController.list_cheque_deposits.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_cheque_deposits",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceChequeController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_cheque_deposits",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_finance.FinanceChequeController.create_cheque_deposit.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "create_cheque_deposit",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceChequeController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "create_cheque_deposit",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/cheques/deposits/eligible": {
+      "get": {
+        "operationId": "liwan_finance.FinanceChequeController.eligible_cheques.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "eligible_cheques",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceChequeController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "eligible_cheques",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/cheques/deposits/{deposit_id}": {
+      "delete": {
+        "operationId": "liwan_finance.FinanceChequeController.delete_cheque_deposit.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deposit_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "delete_cheque_deposit",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceChequeController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "delete_cheque_deposit",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      },
+      "get": {
+        "operationId": "liwan_finance.FinanceChequeController.get_cheque_deposit.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deposit_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_cheque_deposit",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceChequeController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_cheque_deposit",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_finance.FinanceChequeController.patch_cheque_deposit.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deposit_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_cheque_deposit",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceChequeController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_cheque_deposit",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/cheques/deposits/{deposit_id}/pdf": {
+      "get": {
+        "operationId": "liwan_finance.FinanceChequeController.cheque_deposit_pdf.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deposit_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "cheque_deposit_pdf",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "contract_namespace": "finance",
+          "controller": "FinanceChequeController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "cheque_deposit_pdf",
+          "readonly": true,
+          "route_type": "http"
+        }
+      }
+    },
+    "/api/v1/finance/cheques/deposits/{deposit_id}/reset-to-draft": {
+      "post": {
+        "operationId": "liwan_finance.FinanceChequeController.reset_cheque_deposit.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deposit_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "reset_cheque_deposit",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceChequeController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "reset_cheque_deposit",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/cheques/deposits/{deposit_id}/validate": {
+      "post": {
+        "operationId": "liwan_finance.FinanceChequeController.validate_cheque_deposit.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deposit_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "validate_cheque_deposit",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceChequeController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "validate_cheque_deposit",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/cheques/setup-journal": {
+      "post": {
+        "operationId": "liwan_finance.FinanceChequeController.setup_cheque_journal.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "setup_cheque_journal",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceChequeController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "setup_cheque_journal",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/cheques/summary": {
+      "get": {
+        "operationId": "liwan_finance.FinanceChequeController.cheque_summary.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "cheque_summary",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceChequeController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "cheque_summary",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/cheques/{cheque_id}": {
+      "get": {
+        "operationId": "liwan_finance.FinanceChequeController.get_cheque.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "cheque_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_cheque",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceChequeController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_cheque",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_finance.FinanceChequeController.patch_cheque.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "cheque_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_cheque",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceChequeController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_cheque",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/cheques/{cheque_id}/bounce": {
+      "post": {
+        "operationId": "liwan_finance.FinanceChequeController.bounce_cheque.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "cheque_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "bounce_cheque",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceChequeController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "bounce_cheque",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/cheques/{cheque_id}/cancel": {
+      "post": {
+        "operationId": "liwan_finance.FinanceChequeController.cancel_cheque.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "cheque_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "cancel_cheque",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceChequeController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "cancel_cheque",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/cheques/{cheque_id}/mark-printed": {
+      "post": {
+        "operationId": "liwan_finance.FinanceChequeController.mark_cheque_printed.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "cheque_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "mark_cheque_printed",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceChequeController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "mark_cheque_printed",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/cheques/{cheque_id}/pdf": {
+      "get": {
+        "operationId": "liwan_finance.FinanceChequeController.cheque_pdf.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "cheque_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "cheque_pdf",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "contract_namespace": "finance",
+          "controller": "FinanceChequeController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "cheque_pdf",
+          "readonly": true,
+          "route_type": "http"
+        }
+      }
+    },
+    "/api/v1/finance/cheques/{cheque_id}/post": {
+      "post": {
+        "operationId": "liwan_finance.FinanceChequeController.post_cheque.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "cheque_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "post_cheque",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceChequeController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "post_cheque",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/cheques/{cheque_id}/reset-to-draft": {
+      "post": {
+        "operationId": "liwan_finance.FinanceChequeController.reset_cheque.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "cheque_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "reset_cheque",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceChequeController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "reset_cheque",
           "readonly": false,
           "route_type": "json2"
         }

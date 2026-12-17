@@ -8,7 +8,7 @@ import { sectionOpen } from '../../registry'
 
 const CAPABILITIES = [
   'finance.invoices.read', 'finance.invoices.post', 'finance.entries.read', 'finance.entries.manage', 'finance.entries.post',
-  'finance.budgets.read', 'finance.budgets.manage', 'finance.assets.read', 'finance.assets.manage',
+  'finance.payments.read', 'finance.payments.manage', 'finance.budgets.read', 'finance.budgets.manage', 'finance.assets.read', 'finance.assets.manage',
   'finance.analytic.read', 'finance.analytic.manage', 'finance.setup.read', 'finance.setup.manage', 'finance.statements.read',
   'finance.currency.read', 'finance.currency.manage', 'finance.entries.read',
 ]
@@ -30,6 +30,9 @@ const GATED: Array<[string, string, string]> = [
   ['assets', '/settings/apps/finance/asset-profiles/new', 'finance.assets.manage'],
   ['analytic', '/finance/reports/analytic', 'finance.analytic.read'],
   ['analytic', '/settings/apps/finance/analytic-plans/new', 'finance.analytic.manage'],
+  ['cheques', '/finance/cheques', 'finance.payments.read'],
+  ['cheques', '/finance/cheques/new', 'finance.payments.manage'],
+  ['cheques', '/finance/cheques/deposits/new', 'finance.payments.manage'],
   ['recurring', '/finance/accounting/templates', 'finance.entries.read'],
   ['recurring', '/finance/accounting/templates/new', 'finance.entries.manage'],
   ['recurring', '/finance/accounting/templates/4/edit', 'finance.entries.manage'],
@@ -48,7 +51,7 @@ const GATED: Array<[string, string, string]> = [
 
 describe('finance optional sections: entitlement and switch together', () => {
   it('declares one section per switch it has screens for, each pointing at the settings card', () => {
-    expect(manifest.sections?.map(section => section.key)).toEqual(['finance.budgets', 'finance.assets', 'finance.analytic', 'finance.recurring', 'finance.multi_currency'])
+    expect(manifest.sections?.map(section => section.key)).toEqual(['finance.budgets', 'finance.assets', 'finance.analytic', 'finance.cheques', 'finance.recurring', 'finance.multi_currency'])
     for (const section of manifest.sections ?? []) {
       expect(FINANCE_MODULE_KEYS).toContain(section.key.replace('finance.', ''))
       expect(section.settingsTo).toBe('/settings/apps/finance#modules')
@@ -66,7 +69,7 @@ describe('finance optional sections: entitlement and switch together', () => {
   })
 
   describe.each([[true, true], [true, false], [false, true], [false, false]])('entitled=%s switched on=%s', (entitled, on) => {
-    const me = identity({ entitled, sections: sectionsWith(on ? [] : ['budgets', 'assets', 'analytic', 'recurring', 'multi_currency']) })
+    const me = identity({ entitled, sections: sectionsWith(on ? [] : ['budgets', 'assets', 'analytic', 'cheques', 'recurring', 'multi_currency']) })
     const open = entitled && on
 
     it.each(GATED)('%s: %s', (_section, path, capability) => {

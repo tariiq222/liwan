@@ -20,6 +20,7 @@ const SETTINGS = {
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
   recurring_on_lock: 'refuse_notify',
+  cheques_postdated: 'off',
   scheduled_document_count: 0,
   fx_revaluation_method: 'open_items',
   fx_reversal: 'next_day',
@@ -88,7 +89,7 @@ describe('finance settings contract', () => {
 
   it('lists the sector presets', () => {
     const list = {
-      items: [{ key: 'trading', values: { modules: { cheques: true, multi_currency: true }, policy: { vendor_bill: { segregation: 'creator_cannot_post' } } }, matches: false }],
+      items: [{ key: 'trading', values: { modules: { cheques: true, multi_currency: true }, cheques_postdated: 'on', policy: { vendor_bill: { segregation: 'creator_cannot_post' } } }, matches: false }],
       total: 1,
     }
     expect(FinanceSettingsPresetListSchema.parse(list)).toEqual(list)
@@ -96,6 +97,12 @@ describe('finance settings contract', () => {
     expect(() => FinanceSettingsPresetListSchema.parse({
       ...list, items: [{ ...list.items[0], values: { modules: {}, approval: 'on' } }],
     })).toThrow()
+  })
+
+  it('rejects enabling postdated cheques alongside an explicit cheque module disable', () => {
+    const patch = { revision: 1, cheques_postdated: 'on' }
+    expect(FinanceSettingsPatchSchema.parse(patch)).toEqual(patch)
+    expect(FinanceSettingsPatchSchema.safeParse({ ...patch, modules: { cheques: false } }).error?.issues[0]?.path).toEqual(['cheques_postdated'])
   })
 
   it('requires core policy rows and recognizes only typed bridge contributions and inheritable choices', () => {

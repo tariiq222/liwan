@@ -39,8 +39,18 @@ const manifest: AppManifest = {
     parts: [
       { id: 'project-creation', labelKey: 'settings.projects.creation.title', icon: 'i-lucide-circle-plus', capability: 'pmo.settings.manage' },
       { id: 'project-defaults', labelKey: 'settings.projects.defaults.title', icon: 'i-lucide-sliders-horizontal', capability: 'pmo.settings.manage' },
+      { id: 'project-tools', labelKey: 'settings.projects.tools.title', icon: 'i-lucide-wrench', capability: 'pmo.settings.manage' },
+      { id: 'project-approval', labelKey: 'settings.projects.governance.title', icon: 'i-lucide-shield-check', capability: 'pmo.settings.manage' },
+      { id: 'project-finance', labelKey: 'settings.projects.finance.title', icon: 'i-lucide-coins', capability: 'pmo.settings.manage' },
+      { id: 'project-change-categories', labelKey: 'settings.projects.changeCategories.title', icon: 'i-lucide-tags', capability: 'pmo.settings.manage' },
       { id: 'project-reminders', labelKey: 'settings.projects.reminders.label', icon: 'i-lucide-bell-ring', capability: 'pmo.settings.manage' },
+      { id: 'project-extensions', labelKey: 'settings.projects.extensions.title', icon: 'i-lucide-blocks', capability: 'pmo.settings.manage' },
       { id: 'catalogs', labelKey: 'settings.projects.catalogs.title', icon: 'i-lucide-list-tree', capability: 'pmo.settings.manage', within: '/settings/apps/projects/catalogs' },
+    ],
+    groups: [
+      { id: 'basics', labelKey: 'settings.projects.groups.basics', parts: ['project-creation', 'project-defaults'] },
+      { id: 'governance', labelKey: 'settings.projects.groups.governance', parts: ['project-tools', 'project-approval', 'project-finance', 'project-change-categories'] },
+      { id: 'reminders', labelKey: 'settings.projects.groups.reminders', parts: ['project-reminders', 'project-extensions', 'catalogs'] },
     ],
   },
   recordListSources: [

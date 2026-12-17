@@ -1,5 +1,6 @@
 {
   "integrations": {
+    "description": "اتصالات الشركة بالخدمات الخارجية وقنوات التواصل.",
     "title": "التكاملات",
     "separator": "، ",
     "provider": {

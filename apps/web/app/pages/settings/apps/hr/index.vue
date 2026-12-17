@@ -165,7 +165,7 @@ function retry() {
 
 <template>
   <SharedSettingsPage>
-    <SharedPageHeader :title="t('nav.hr')" />
+    <SharedPageHeader :title="t('nav.hr')" :description="t('hr.settings.description')" icon="i-lucide-users" />
     <SharedForbiddenState v-if="!parts.length" :description="t('errors.forbidden')" />
     <template v-else>
     <SharedRouteTabs :items="tabItems" :ariaLabel="t('hr.settingsGroups.label')" />
@@ -212,7 +212,7 @@ function retry() {
     <section v-if="shows('branch-access')" v-show="inTab('branch-access')" id="branch-access" class="liwan-settings-anchor">
       <BranchStrictCard scope="hr" path="/api/v1/hr/branch-strictness" :can-read="can('hr.employees.manage')" :can-edit="can('hr.employees.manage')" />
     </section>
-    <section v-if="shows('leave')" v-show="inTab('leave')" id="leave" class="liwan-settings-anchor">
+    <section v-if="shows('leave')" v-show="inTab('leave')" id="leave" class="liwan-settings-anchor grid gap-(--liwan-gap-card)">
       <SharedPageState empty-icon="i-lucide-settings" :loading="leaveSettings.isLoading.value" :error="leaveSettings.error.value" :empty="!leaveSettings.data.value" :keep-content="!!leaveSettings.data.value" @retry="leaveSettings.refetch">
         <LeaveSettingsForm v-if="leaveSettings.data.value" :settings="leaveSettings.data.value" :can-edit="canConfigLeave" :reload-settings="reloadLeaveSettings" />
       </SharedPageState>

@@ -8,7 +8,7 @@ const locale = (code: string) => JSON.parse(readFileSync(resolve(import.meta.dir
 
 describe('API error codes', () => {
   it('every explained code has a message in both languages', () => {
-    for (const code of ['not_draft', 'not_posted', 'has_payments', 'invalid_state', 'period_locked', 'missing_exchange_rate', 'pdf_unavailable', 'zatca_not_onboarded', 'zatca_not_applicable', 'zatca_test_document', 'zatca_rejected', 'zatca_unavailable', 'zatca_local_error', 'zatca_unauthorized', 'retry_too_soon', 'amount_exceeds_residual', 'journal_currency_mismatch', 'purchase_nature_required', 'import_tax_mismatch', 'tax_setup_missing', 'fiscal_position_changed', 'invalid_tax_mapping']) {
+    for (const code of ['not_draft', 'not_posted', 'has_payments', 'invalid_state', 'period_locked', 'missing_exchange_rate', 'pdf_unavailable', 'zatca_not_onboarded', 'zatca_not_applicable', 'zatca_test_document', 'zatca_rejected', 'zatca_unavailable', 'zatca_local_error', 'zatca_unauthorized', 'retry_too_soon', 'amount_exceeds_residual', 'journal_currency_mismatch', 'module_disabled', 'postdated_cheques_disabled', 'cheque_account_not_reconcilable', 'cheques_unsettled', 'postdated_cheques_open', 'cheque_not_mature', 'cheque_bounced', 'cheque_in_deposit', 'cheque_already_cleared', 'cheque_number_missing', 'empty_deposit', 'invalid_deposit_accounts', 'deposit_has_bounced_cheques', 'deposit_already_cleared', 'purchase_nature_required', 'import_tax_mismatch', 'tax_setup_missing', 'fiscal_position_changed', 'invalid_tax_mapping']) {
       const key = financeErrorKey(code)
       expect(key, code).not.toBeNull()
       const name = key!.replace('financeDocuments.errors.', '')

@@ -160,15 +160,15 @@ describe('finance manifest', () => {
 
   it('registers its commands with the capability of the route they open', () => {
     const commands = appCommands().filter(command => command.id.startsWith('finance.'))
-    expect(commands.map(command => command.to)).toEqual(['/finance/sales/invoices/new', '/finance/purchases/bills/new', '/finance/partners/new', '/finance/accounting/entries/new', '/finance/accounting/templates/new', '/finance/budgets/new', '/finance/assets/new', '/finance/bank/statements/new'])
+    expect(commands.map(command => command.to)).toEqual(['/finance/sales/invoices/new', '/finance/purchases/bills/new', '/finance/partners/new', '/finance/accounting/entries/new', '/finance/accounting/templates/new', '/finance/budgets/new', '/finance/assets/new', '/finance/cheques/new', '/finance/bank/statements/new'])
     for (const command of commands) expect(requiredCapabilityForPath(command.to), command.id).toBe(command.capability)
   })
 })
 
 describe('finance sidebar links', () => {
-  const top = ['finance-overview', 'finance-sales', 'finance-purchases', 'finance-payments', 'finance-partners', 'finance-accounting', 'finance-bank', 'finance-budgets', 'finance-assets', 'finance-reports']
+  const top = ['finance-overview', 'finance-sales', 'finance-purchases', 'finance-payments', 'finance-partners', 'finance-accounting', 'finance-bank', 'finance-budgets', 'finance-assets', 'finance-cheques', 'finance-reports']
 
-  it('keeps the ten top links in every section', () => {
+  it('keeps the top links in every section', () => {
     for (const path of ['/finance', '/finance/sales/invoices', '/finance/purchases/bills', '/finance/payments', '/finance/partners', '/finance/accounting/entries', '/finance/bank/statements/2', '/finance/budgets/3', '/finance/assets', '/finance/reports/vat']) {
       expect(ids(path).filter(id => top.includes(id)), path).toEqual(top)
     }

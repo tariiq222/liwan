@@ -42,7 +42,7 @@ class TestFinanceRecurringMigration(RecurringCase):
         self.assertFalse(settings.module_recurring)
         self.assertFalse(periodic.liwan_recurring_author_id)
         for _ in range(2):
-            migrate(self.env.cr, '19.0.1.16.0')
+            migrate(self.env.cr, '19.0.1.20.0')
             self.env.invalidate_all()
             self.assertTrue(settings.module_recurring)
             self.assertEqual(once.liwan_recurring_author_id, once.create_uid)

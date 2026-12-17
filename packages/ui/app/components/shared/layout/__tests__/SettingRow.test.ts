@@ -8,6 +8,7 @@ describe('SharedSettingRow', () => {
     expect(html).toContain('data-slot="setting-row"')
     expect(html).toContain('يحتاج إكمال المهام اعتماد المدير')
     expect(html).toContain('لا تُغلق المهمة قبل اعتماده.')
+    expect(html).toContain('text-toned')
     expect(html.indexOf('liwan-setting-row-text')).toBeLessThan(html.indexOf('liwan-setting-row-control'))
     expect(html).toContain('data-test="control"')
     expect(html).not.toContain('data-stacked')

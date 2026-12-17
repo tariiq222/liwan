@@ -76,6 +76,7 @@ const DEFAULT_POLICY_ROW = { segregation: 'off' as const, approval: 'off' as con
 function makeSettings(overrides: Partial<FinanceSettings> = {}): FinanceSettings {
   return FinanceSettingsSchema.parse({
     modules: { assets: true, budgets: true, analytic: true, multi_currency: false, recurring: false, cheques: false, approvals: false },
+    cheques_postdated: 'off',
     statement_locked_lines: 'refuse_file',
     locked_depreciation: 'carry_forward',
     locked_bill_date: 'first_open_period',

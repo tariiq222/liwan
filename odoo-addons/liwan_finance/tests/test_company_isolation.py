@@ -22,6 +22,7 @@ from odoo.addons.liwan_api.tests.common import (
     cover_isolation_routes,
     exempt_isolation_route,
 )
+from odoo.addons.liwan_finance.models.account_payment_cheque import cheque_method
 from odoo.addons.liwan_finance.models.fx_revaluation import operation as fx_operation
 
 # (current company tag, tags visible through the pinned set, tags that must stay hidden).
@@ -60,7 +61,7 @@ RECORD_ROUTES = {
 }
 
 
-EXPECTED_GET_RECORD_ROUTES = 31
+EXPECTED_GET_RECORD_ROUTES = 35
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -386,6 +387,38 @@ class TestFinanceCompanyIsolation(CompanyIsolationCase):
                 invoice = self.recs[tag]['invoice']
                 self.assert_hidden_every_way(f'/api/v1/finance/invoices/{invoice.id}/pdf', invoice.id)
 
+    def test_cheque_and_deposit_records_and_pdfs_are_company_scoped(self):
+        cheques = {}
+        deposits = {}
+        for idx, tag in enumerate(self.chart_tags, start=1):
+            company = self.by_tag[tag]
+            self.env['liwan.finance.settings']._liwan_ensure(company).module_cheques = True
+            receiving = self.env['account.journal'].with_company(company)._liwan_setup_cheque_journal()
+            bank = self.recs[tag]['journal']
+            bank.set_bank_account(f'293161190{idx}')
+            bank._liwan_fill_check_accounts()
+            cheque = self.env['account.payment'].with_company(company).create({
+                'payment_type': 'outbound', 'partner_type': 'supplier', 'amount': 100, 'date': '2026-10-19',
+                'journal_id': bank.id, 'partner_id': self.recs[tag]['partner'].id,
+                'payment_method_line_id': cheque_method(bank, 'outbound').id, 'check_number': f'0009{idx}',
+            })
+            cheque.action_post()
+            deposit = self.env['account.check.deposit'].with_user(self.iso_user).with_company(company).create({
+                'company_id': company.id, 'deposit_date': '2026-10-19', 'journal_id': receiving.id, 'bank_journal_id': bank.id,
+            })
+            cheques[tag] = cheque
+            deposits[tag] = deposit
+        for current, visible, hidden in MATRIX:
+            self.env_in(self.by_tag[current])
+            for tag in visible:
+                self.assertVisible(f'/api/v1/finance/cheques/{cheques[tag].id}')
+                self.assertVisible(f'/api/v1/finance/cheques/deposits/{deposits[tag].id}')
+            for tag in hidden:
+                self.assert_hidden_every_way(f'/api/v1/finance/cheques/{cheques[tag].id}', cheques[tag].id)
+                self.assert_hidden_every_way(f'/api/v1/finance/cheques/{cheques[tag].id}/pdf', cheques[tag].id)
+                self.assert_hidden_every_way(f'/api/v1/finance/cheques/deposits/{deposits[tag].id}', deposits[tag].id)
+                self.assert_hidden_every_way(f'/api/v1/finance/cheques/deposits/{deposits[tag].id}/pdf', deposits[tag].id)
+
     def test_partner_bank_accounts_follow_the_pinned_set(self):
         for current, visible, hidden in PARTNER_MATRIX:
             self.env_in(self.by_tag[current])
@@ -440,6 +473,10 @@ cover_isolation_routes((
     '/api/v1/finance/partners/<int:partner_id>/credit-limit',
     '/api/v1/finance/bank-statement-lines/<int:line_id>/reconcile-proposals',
     '/api/v1/finance/invoices/<int:invoice_id>/pdf',
+    '/api/v1/finance/cheques/<int:cheque_id>',
+    '/api/v1/finance/cheques/<int:cheque_id>/pdf',
+    '/api/v1/finance/cheques/deposits/<int:deposit_id>',
+    '/api/v1/finance/cheques/deposits/<int:deposit_id>/pdf',
     '/api/v1/finance/fx-revaluations/<int:run_id>',
     '/api/v1/finance/currencies/<string:code>/rates',
 ), source='liwan_finance/tests/test_company_isolation.py')

@@ -1,4 +1,4 @@
-import { defineComponent, getCurrentInstance, h, onMounted, ref } from 'vue'
+import { defineComponent, getCurrentInstance, h, nextTick, onMounted, ref } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import type { SettingsSaveEntry, SettingsSaveRegistry } from '../../../../composables/useSettingsSave'
 import { DEFAULT_STUBS, loadShared, renderShared } from '../../../../../test/helpers/renderShared'
@@ -16,7 +16,9 @@ const stubs = { SharedRecordSection }
 function pageRegistry() {
   const entries = new Map<string, SettingsSaveEntry>()
   const registry: SettingsSaveRegistry = {
+    total: { value: 0 } as never,
     pending: { value: 0 } as never,
+    defaultsPending: { value: 0 } as never,
     saving: { value: false } as never,
     failed: { value: false } as never,
     register(entry) {
@@ -69,11 +71,67 @@ describe('SharedSettingsCard', () => {
     expect([...page.entries.keys()]).toEqual(['followup'])
     expect(page.entries.get('followup')?.dirty).toBe(true)
     expect(dirty).toContain('app.unsaved')
+    expect(dirty).not.toContain('app.cardSaved')
     expect(dirty).not.toContain('app.revert')
     expect(dirty).not.toContain('app.saveChanges')
 
     const clean = await render({}, pageRegistry().registry)
     expect(clean).not.toContain('app.unsaved')
+    expect(clean).toContain('app.cardSaved')
+  })
+
+  it('never labels unmanaged, view-only, saving or failed cards as saved', async () => {
+    expect(await render({})).not.toContain('app.cardSaved')
+    for (const props of [{ canEdit: false }, { saving: true }, { conflict: true }, { message: 'failed' }, { saveLabel: 'Apply' }, { defaultPending: true }]) {
+      expect(await render(props, pageRegistry().registry)).not.toContain('app.cardSaved')
+    }
+  })
+
+  it('shows the default-setting badge instead of saved when defaultPending is true and clean, and reports defaultPending to the page registry', async () => {
+    const editablePage = pageRegistry()
+    const cleanDefault = await render({ defaultPending: true }, editablePage.registry)
+    expect(cleanDefault).toContain('data-testid="settings-card-default"')
+    expect(cleanDefault).toContain('app.defaultUnsaved')
+    expect(cleanDefault).not.toContain('data-testid="settings-card-saved"')
+    expect(cleanDefault).not.toContain('app.cardSaved')
+    expect(editablePage.entries.get('followup')?.defaultPending).toBe(true)
+
+    const readonlyPage = pageRegistry()
+    expect(await render({ defaultPending: true, canEdit: false }, readonlyPage.registry)).not.toContain('data-testid="settings-card-default"')
+    expect(readonlyPage.entries.get('followup')?.defaultPending).toBe(false)
+
+    const cleanPage = pageRegistry()
+    await render({ defaultPending: false }, cleanPage.registry)
+    expect(cleanPage.entries.get('followup')?.defaultPending).toBe(false)
+
+    for (const props of [
+      { defaultPending: true, dirty: true },
+      { defaultPending: true, saving: true },
+      { defaultPending: true, conflict: true },
+      { defaultPending: true, message: 'failed' },
+      { defaultPending: true, canEdit: false },
+    ]) {
+      expect(await render(props, pageRegistry().registry)).not.toContain('data-testid="settings-card-default"')
+    }
+  })
+
+  it('syncs defaultPending changes to the page registry reactively', async () => {
+    const page = pageRegistry()
+    const quiet = defineComponent(() => () => h('i'))
+    const UForm = defineComponent({ inheritAttrs: false, setup: (_, { attrs, slots }) => () => h('form', attrs, slots.default?.()) })
+    const Card = loadShared('SettingsCard', { modules: { '../../../composables/useSettingsSave': { ...settingsSave, useSettingsSaveRegistry: () => page.registry } } })
+    const defaultPending = ref(true)
+    const Host = defineComponent({
+      setup: () => () => h(Card, { id: 'c', title: 'C', canEdit: true, defaultPending: defaultPending.value }),
+    })
+    const app = hostRenderer.createApp(Host)
+    for (const [name, stub] of Object.entries({ ...DEFAULT_STUBS, UForm, SharedUnsavedChanges: quiet, SharedRecordSection, SharedFormActions: quiet })) app.component(name, stub)
+    app.mount(createHostNode())
+
+    expect(page.entries.get('c')?.defaultPending).toBe(true)
+    defaultPending.value = false
+    await nextTick()
+    expect(page.entries.get('c')?.defaultPending).toBe(false)
   })
 
   it('runs its save handler and resolves after it when the page bar asks, and reverts through its event', async () => {
@@ -84,6 +142,12 @@ describe('SharedSettingsCard', () => {
     await entry.submit()
     expect(saved).toBe(true)
     expect(entry.revert).toBeTypeOf('function')
+  })
+
+  it('tells the page whether the viewer may edit it, so a view-only card never counts toward the bar', async () => {
+    const page = pageRegistry()
+    await render({ canEdit: false }, page.registry)
+    expect(page.entries.get('followup')?.editable).toBe(false)
   })
 
   it('keeps its own footer for an action card with a save label, even inside a settings page', async () => {
@@ -124,20 +188,25 @@ describe('SharedSettingsCard focus after a failed save', () => {
     return page.entries.get('c')!
   }
 
-  it('moves focus to the first invalid control and centres it once a save fails', async () => {
+  it('saves without moving focus, so the page bar can focus the first failing card alone', async () => {
+    const control = makeControl()
+    await mountCard('NO', control).submit()
+    expect(control.focus).not.toHaveBeenCalled()
+  })
+
+  it('focuses the first invalid control and centres it when asked after a failed save', async () => {
     const control = makeControl()
     const entry = mountCard('NO', control)
-    expect(await entry.submit()).toBe(true)
+    await entry.submit()
+    expect(entry.focusFailure()).toBe(true)
     expect(control.focus).toHaveBeenCalledWith({ preventScroll: true })
     expect(control.scrollIntoView).toHaveBeenCalledWith({ block: 'center' })
   })
 
-  it('leaves focus alone when the bar says another card takes it, when the save succeeded, or when nothing is invalid', async () => {
-    const control = makeControl()
-    expect(await mountCard('NO', control).submit({ focus: false })).toBe(false)
-    expect(await mountCard('', control).submit()).toBe(false)
-    expect(await mountCard('NO', null).submit()).toBe(false)
-    expect(control.focus).not.toHaveBeenCalled()
+  it('has nothing to focus when no control is invalid and the failure alert is not drawn', async () => {
+    const entry = mountCard('', null)
+    await entry.submit()
+    expect(entry.focusFailure()).toBe(false)
   })
 })
 

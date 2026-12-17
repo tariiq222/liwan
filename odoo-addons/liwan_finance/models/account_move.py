@@ -6,6 +6,7 @@ from odoo.exceptions import AccessError
 from odoo.tools.image import image_data_uri
 
 from . import approval_control as control
+from .account_payment_cheque import CHEQUE_BOUNCE
 from .credit_limit import (
     commit_collected_invoice_post_warning,
     evaluate_collected_invoice_post,
@@ -29,6 +30,8 @@ _KIND = object()
 _CLOSING = object()
 _CASH_BASIS = 'liwan.finance.cash_basis'
 _REVERSAL = 'liwan.finance.reversal'
+_EXCHANGE_REVERSAL = 'liwan.finance.exchange_reversal'
+CHEQUE_DEPOSIT = object()
 
 
 class AccountPartialReconcile(models.Model):
@@ -38,6 +41,15 @@ class AccountPartialReconcile(models.Model):
         with marked(self.env, {_CASH_BASIS: self.ids}):
             return super()._create_tax_cash_basis_moves()
 
+    def unlink(self):
+        """Stock reverses the rate difference entry of the partials it removes, so the reversal is the system entry
+        its original was, not the manual one its stored facts alone would make of it."""
+        exchange = self.exchange_move_id
+        if not exchange:
+            return super().unlink()
+        with marked(self.env, {_EXCHANGE_REVERSAL: set(self.env.cr.precommit.data.get(_EXCHANGE_REVERSAL, ())) | set(exchange.ids)}):
+            return super().unlink()
+
 
 class AccountMove(models.Model):
     _inherit = 'account.move'
@@ -45,6 +57,10 @@ class AccountMove(models.Model):
     # Set only by the fiscal year-end close (controllers/finance_closing.py); never editable through the API.
     # Consumers of P&L actuals (reports, budgets) leave the moves with this year set out.
     liwan_closing_year = fields.Integer(string='Year-end closing of fiscal year', readonly=True, copy=False, index=True)
+    liwan_check_deposit_id = fields.Many2one('account.check.deposit', readonly=True, copy=False, check_company=True,
+                                           ondelete='set null', index='btree_not_null')
+    liwan_bounced_payment_id = fields.Many2one('account.payment', readonly=True, copy=False, check_company=True,
+                                              ondelete='restrict', index='btree_not_null')
 
     _closing_year_unique = models.UniqueIndex(
         '(company_id, liwan_closing_year) WHERE liwan_closing_year != 0',
@@ -75,6 +91,10 @@ class AccountMove(models.Model):
         control.guard_create(self, vals_list)
         for vals in vals_list:
             self._liwan_check_origins(vals)
+            for field, marker in (('liwan_check_deposit_id', CHEQUE_DEPOSIT), ('liwan_bounced_payment_id', CHEQUE_BOUNCE)):
+                origin = vals.get(field, self.env.context.get(f'default_{field}'))
+                if origin and self.env.context.get('liwan_cheque_origin') != (marker, origin):
+                    raise AccessError(self.env._('Use the cheque action to create this accounting entry.'))
             payment = vals.get('origin_payment_id') or self.env.context.get('default_origin_payment_id')
             if payment and not control.is_posting(self.env['account.payment'].browse(payment)):
                 raise AccessError(self.env._('Generate the payment move through its payment.'))
@@ -98,6 +118,10 @@ class AccountMove(models.Model):
         return moves
 
     def write(self, vals):
+        if {'liwan_check_deposit_id', 'liwan_bounced_payment_id'}.intersection(vals):
+            raise AccessError(self.env._('The cheque entry origin cannot be changed.'))
+        if vals.get('state') in ('draft', 'cancel'):
+            self._liwan_guard_cheque_move_lifecycle()
         if self._liwan_cron_drop(vals):
             return self._liwan_recover_schedule()
         vals = self._liwan_prepare_schedule_write(vals)
@@ -118,6 +142,7 @@ class AccountMove(models.Model):
         return super().write(vals)
 
     def unlink(self):
+        self._liwan_guard_cheque_move_lifecycle()
         control.guard_edit(self)
         if self._liwan_has_recurring_copies():
             raise PostingRefused(
@@ -125,6 +150,22 @@ class AccountMove(models.Model):
                 'has_recurring_copies',
             )
         return super().unlink()
+
+    def button_draft(self):
+        self._liwan_guard_cheque_move_lifecycle()
+        return super().button_draft()
+
+    def button_cancel(self):
+        self._liwan_guard_cheque_move_lifecycle()
+        return super().button_cancel()
+
+    def _liwan_guard_cheque_move_lifecycle(self):
+        for move in self:
+            if (move.liwan_bounced_payment_id or (move.liwan_check_deposit_id and
+                    self.env.context.get('liwan_cheque_origin') != (CHEQUE_DEPOSIT, move.liwan_check_deposit_id.id))):
+                raise AccessError(self.env._('Use the cheque or deposit to change its accounting entry.'))
+            if move.origin_payment_id.liwan_is_cheque:
+                move.origin_payment_id._liwan_guard_cheque_action('reset_to_draft')
 
     def _liwan_detail_extras(self):
         """What an installed bridge adds to the wire shape of this document's record page, as ``{key: value}``."""
@@ -172,6 +213,7 @@ class AccountMove(models.Model):
             PostingKind('entry', policy='entry', family='entries'),
             PostingKind('payment', policy='payment', family='payments'),
             PostingKind('bank_statement_line'), PostingKind('asset'), PostingKind('closing'),
+            PostingKind('check_deposit'), PostingKind('check_bounce'),
         ]
         kinds += [PostingKind(name, system=True) for name in ('exchange_difference', 'cash_basis', 'gateway_payment')]
         return {kind.name: kind for kind in kinds}
@@ -204,6 +246,8 @@ class AccountMove(models.Model):
             return marked
         if self.move_type == 'entry' and self.tax_cash_basis_rec_id:
             return kinds['cash_basis']
+        if self.move_type == 'entry' and self.reversed_entry_id.id in self.env.cr.precommit.data.get(_EXCHANGE_REVERSAL, ()):
+            return kinds['exchange_difference']
         if self.move_type == 'entry' and self.reversed_entry_id and self.reversed_entry_id._liwan_posting_kind().system:
             return self.reversed_entry_id._liwan_posting_kind()  # the reversal of a rate difference or cash basis entry
         if self.origin_payment_id:
@@ -222,6 +266,10 @@ class AccountMove(models.Model):
                     return kinds['asset']
             if self.liwan_closing_year:
                 return kinds['closing']
+            if self.liwan_check_deposit_id:
+                return kinds['check_deposit']
+            if self.liwan_bounced_payment_id:
+                return kinds['check_bounce']
         return kinds[MOVE_TYPE_KINDS[self.move_type]]
 
     def _liwan_require_postable(self, soft=False):
@@ -258,6 +306,8 @@ class AccountMove(models.Model):
         self._liwan_require_postable(soft)
         self.invoice_line_ids._liwan_require_kept_taxes()
         for move in self:
+            if move.liwan_check_deposit_id or move.liwan_bounced_payment_id:
+                control.check_post_right(move, 'payments')
             if move.move_type in ('out_invoice', 'out_refund', 'in_invoice', 'in_refund') and not move._liwan_posting_kind().system:
                 require_valid_move_taxes(move)
             if move.origin_payment_id and not control.is_posting(move.origin_payment_id) and not move._liwan_posting_kind().system:

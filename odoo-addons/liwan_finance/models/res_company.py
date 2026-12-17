@@ -21,6 +21,11 @@ OUTSTANDING_PAYMENTS = 'account_journal_payment_credit_account_id'
 class ResCompany(models.Model):
     _inherit = 'res.company'
 
+    account_check_printing_layout = fields.Selection(
+        selection_add=[('liwan_finance.action_report_cheque_voucher', 'LiwanOS Cheque Voucher')],
+        ondelete={'liwan_finance.action_report_cheque_voucher': 'set default'},
+    )
+
     liwan_descendant_company_count = fields.Integer(
         compute='_compute_liwan_descendant_company_count', store=True, recursive=True, copy=False,
     )

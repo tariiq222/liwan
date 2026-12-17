@@ -142,7 +142,7 @@ class LiwanFinanceActions(models.AbstractModel):
         locked = 'period_locked' if is_period_locked(entry.date, entry.journal_id, company=entry.company_id) else None
         offers = []
         # Generated FX entries are read-only evidence: their routes refuse every manual action.
-        if source_managed(entry) or entry.liwan_fx_role:
+        if entry.liwan_check_deposit_id or entry.liwan_bounced_payment_id or source_managed(entry) or entry.liwan_fx_role:
             return self._liwan_resolve(entry.company_id, [], write_block)
         if entry.state == 'draft':
             frozen = 'approval_frozen' if entry.liwan_approval_request_id else None
@@ -186,7 +186,10 @@ class LiwanFinanceActions(models.AbstractModel):
             ('allocate', 'finance.payments.manage', None) if posted and unallocated > 0 else None,
             ('unallocate', 'finance.payments.manage', None) if posted and allocated else None,
         ]
-        return self._liwan_resolve(payment.company_id, [offer for offer in offers if offer], write_block)
+        return self._liwan_resolve(payment.company_id, [
+            (action, capability, payment._liwan_cheque_action_block(action) or reason)
+            for action, capability, reason in filter(None, offers)
+        ], write_block)
 
     @api.model
     def _liwan_budget_actions(self, budget, write_block=UNSET):

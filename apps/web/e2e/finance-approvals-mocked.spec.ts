@@ -73,6 +73,7 @@ function me() {
 const DEFAULT_ROW = { segregation: 'off' as const, approval: 'off' as const, threshold: 0, process_id: null }
 const makeInitialSettings = (): FinanceSettings => ({
   modules: { assets: true, budgets: true, analytic: true, multi_currency: false, recurring: false, cheques: false, approvals: true },
+  cheques_postdated: 'off',
   statement_locked_lines: 'refuse_file',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
@@ -148,6 +149,7 @@ const makePayment = (): FinancePaymentDetail => ({
   id: 55,
   name: null,
   payment_type: 'outbound',
+  is_cheque: false,
   partner_type: 'supplier',
   state: 'draft',
   partner: { id: 2, name: 'مؤسسة التوريد' },

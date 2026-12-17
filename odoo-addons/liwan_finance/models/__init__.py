@@ -2,10 +2,12 @@
 from . import (
     access_service,
     account_asset,
+    account_check_deposit,
     account_journal,
     account_move,
     account_move_line,
     account_payment,
+    account_payment_cheque,
     action_service,
     ai_agent,
     ai_readiness,

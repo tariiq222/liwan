@@ -16,6 +16,7 @@ KEYS = (
     'finance_moves',
     'finance_move_lines',
     'finance_payments',
+    'finance_check_deposits',
     'finance_entry_templates',
     'finance_entry_template_lines',
     'finance_partners',
@@ -127,7 +128,7 @@ class TestFinanceTenantExport(TransactionCase):
         })
 
         datasets = assert_contribution(self, KEYS, required={
-            'finance_journals': ('id', 'name', 'code', 'type', 'company_id'),
+            'finance_journals': ('id', 'name', 'code', 'type', 'company_id', 'check_manual_sequencing'),
             'finance_accounts': ('id', 'code', 'name', 'account_type'),
             'finance_taxes': ('id', 'name', 'amount', 'type_tax_use', 'company_id'),
             'finance_fiscal_positions': ('id', 'name', 'company_id', 'auto_apply', 'active'),
@@ -136,8 +137,9 @@ class TestFinanceTenantExport(TransactionCase):
                 'auto_post', 'auto_post_until', 'auto_post_origin_id',
                 'liwan_recurring_author_id', 'liwan_recurring_anchor_date', 'liwan_hold_reason',
             ),
-            'finance_move_lines': ('id', 'move_id', 'account_id', 'debit', 'credit', 'balance'),
-            'finance_payments': ('id', 'name', 'amount', 'payment_type', 'company_id'),
+            'finance_move_lines': ('id', 'move_id', 'account_id', 'debit', 'credit', 'balance', 'check_deposit_id'),
+            'finance_payments': ('id', 'name', 'amount', 'payment_type', 'company_id', 'liwan_is_cheque', 'liwan_cheque_maturity_date'),
+            'finance_check_deposits': ('id', 'company_id', 'deposit_date', 'check_payment_ids'),
             'finance_entry_templates': ('id', 'name', 'company_id', 'journal_id', 'ref', 'active'),
             'finance_entry_template_lines': (
                 'id', 'template_id', 'sequence', 'name', 'account_id', 'type', 'python_code', 'move_line_type', 'company_id',
@@ -145,7 +147,7 @@ class TestFinanceTenantExport(TransactionCase):
             'finance_partners': ('id', 'name', 'vat', 'customer_rank', 'supplier_rank'),
             'finance_settings': (
                 'id', 'company_id', 'revision', 'module_assets', 'module_multi_currency',
-                'module_recurring', 'recurring_on_lock', 'fx_reversal', 'fx_revaluation_method',
+                'module_recurring', 'recurring_on_lock', 'cheques_postdated', 'fx_reversal', 'fx_revaluation_method',
             ),
             'finance_currency_rates': ('id', 'currency_id', 'company_id', 'rate'),
             'finance_fx_revaluations': ('id', 'date', 'method', 'reversal', 'company_id'),

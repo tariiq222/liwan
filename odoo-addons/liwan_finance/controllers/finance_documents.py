@@ -30,7 +30,7 @@ def _filename(invoice):
 
 def _render(report_ref, invoice):
     """The PDF bytes; a missing or failing wkhtmltopdf is the 503 ``pdf_unavailable``, any other error is untouched."""
-    reports = request.env['ir.actions.report']
+    reports = invoice.env['ir.actions.report']
     unavailable = ApiError(503, 'pdf_unavailable', 'the PDF engine is not available, try again later')
     try:
         return reports._render_qweb_pdf(report_ref, invoice.ids)[0]

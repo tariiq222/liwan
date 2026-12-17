@@ -38,6 +38,7 @@ class ControlledPayment(models.Model):
 
 
 def lock(records):
+    records = records.filtered('id')
     if not records:
         return
     try:
@@ -45,6 +46,7 @@ def lock(records):
     except LockError as exc:
         code = 'conflict'
         raise LiwanAccessRule(code, records.env._('This record is busy. Refresh and retry.'), status=409) from exc
+    records.invalidate_recordset()
 
 
 def lock_policies(company):
@@ -176,8 +178,10 @@ def _facts(doc):
     common = [doc.id, doc.company_id.id, doc.date, doc.journal_id.id, doc.currency_id.id, doc.partner_id.id,
               doc._liwan_posting_kind().name, getattr(doc, 'liwan_source_digest', False)]
     if doc._name == 'account.payment':
+        cheque = [doc.liwan_is_cheque, None if doc.check_manual_sequencing else doc.check_number,
+                  doc.liwan_cheque_number, doc.liwan_cheque_bank_name, doc.liwan_cheque_maturity_date] if doc.liwan_is_cheque else []
         return [*common, doc.amount, doc.payment_type, doc.partner_type, doc.memo, doc.partner_bank_id.id,
-                doc.payment_method_line_id.id, doc.destination_account_id.id, doc.outstanding_account_id.id,
+                doc.payment_method_line_id.id, doc.destination_account_id.id, doc.outstanding_account_id.id, *cheque,
                 doc.paired_internal_transfer_payment_id.id, doc.payment_token_id.id,
                 [(i.move_line_id.id, i.amount, i.residual, i.residual_currency, i.currency_id.id, i.fingerprint)
                  for i in doc.liwan_intent_ids], _facts(doc.move_id) if doc.move_id else None]

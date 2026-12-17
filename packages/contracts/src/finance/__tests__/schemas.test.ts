@@ -59,6 +59,7 @@ const LINE = {
 const PAYMENT = {
   id: 5,
   name: 'PBNK1/2026/00001',
+  is_cheque: false,
   payment_type: 'inbound',
   partner_type: 'customer',
   state: 'paid',
@@ -78,7 +79,11 @@ const PAYMENT = {
 const ACCOUNT = {
   id: 40, code: '400000', name: 'Product Sales', account_type: 'income', reconcile: false, currency: null, active: true,
 }
-const JOURNAL = { id: 1, name: 'Customer Invoices', code: 'INV', type: 'sale', currency: 'SAR', default_account: null, active: true }
+const JOURNAL = {
+  id: 1, name: 'Customer Invoices', code: 'INV', type: 'sale', currency: 'SAR', default_account: null, active: true,
+  bank_acc_number: null, bank_name: null, check_manual_sequencing: null, check_next_number: null,
+  inbound_payment_methods: [], outbound_payment_methods: [],
+}
 
 describe('draft document numbering', () => {
   it('accepts a null payment name', () => {

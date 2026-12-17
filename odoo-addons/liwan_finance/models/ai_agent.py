@@ -10,6 +10,7 @@ from odoo.addons.liwan_api.models.ai_tool_registry import (
     QUERY_SCHEMA,
     read_tool,
 )
+from odoo.addons.liwan_finance.models.account_payment_cheque import CHEQUE_STATES
 from odoo.addons.liwan_finance.models.finance_settings import CHOICE_KEYS, MODULE_KEYS
 
 OWNER = 'liwan_finance'
@@ -46,6 +47,15 @@ FINANCE_AI_TOOLS = (
         {'payment_type': {'type': 'string', 'enum': ['inbound', 'outbound']}, 'date_from': DATE_SCHEMA, 'date_to': DATE_SCHEMA, 'q': QUERY_SCHEMA, 'limit': PAGE_SCHEMA},
         {'payment_type': '$payment_type', 'date_from': '$date_from', 'date_to': '$date_to', 'q': '$q', 'limit': '$limit'},
         ['items[].id', 'items[].name', 'items[].payment_type', 'items[].state', 'items[].partner.name', 'items[].date', 'items[].currency', 'items[].amount', 'total'],
+    ),
+    read_tool(
+        OWNER, FEATURE, 'finance.list_cheques', 'finance.payments.read',
+        ('يعرض الشيكات الواردة والصادرة وحالة تسويتها', 'List incoming and outgoing cheques and their clearing status'),
+        '/api/v1/finance/cheques',
+        {'cheque_status': {'type': 'string', 'enum': list(CHEQUE_STATES)}, 'date_from': DATE_SCHEMA, 'date_to': DATE_SCHEMA, 'limit': PAGE_SCHEMA},
+        {'cheque_status': '$cheque_status', 'date_from': '$date_from', 'date_to': '$date_to', 'limit': '$limit'},
+        ['items[].id', 'items[].payment_type', 'items[].cheque_status', 'items[].date', 'items[].maturity_date',
+         'items[].currency', 'items[].amount', 'total'],
     ),
     read_tool(
         OWNER, FEATURE, 'finance.get_settings', 'finance.setup.read',

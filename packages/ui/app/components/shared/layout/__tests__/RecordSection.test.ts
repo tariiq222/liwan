@@ -53,6 +53,13 @@ describe('SharedRecordSection variants', () => {
     expect(html.indexOf('Add')).toBeLessThan(html.indexOf('BODY'))
   })
 
+  it('renders header descriptions with crisp toned typography for legibility in light and dark modes', async () => {
+    const html = await render({ variant: 'panel', description: 'Policy details' })
+    expect(html).toContain('text-sm leading-5 text-toned')
+    expect(html).not.toContain('text-muted')
+    expect(html).toContain('Policy details')
+  })
+
   it('a card with no title, description or actions draws no header row and no label', async () => {
     const html = await renderShared('RecordSection', { variant: 'panel' }, { default: () => h('p', 'BODY') })
     expect(html).not.toContain('<header')

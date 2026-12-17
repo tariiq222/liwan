@@ -49,6 +49,46 @@
       "schema": "FinancePaymentListSchema"
     },
     {
+      "name": "finance/cheque-list",
+      "addon": "liwan_finance",
+      "method": "GET",
+      "route": "/api/v1/finance/cheques",
+      "status": 200,
+      "schema": "FinanceChequeListSchema"
+    },
+    {
+      "name": "finance/cheque-detail",
+      "addon": "liwan_finance",
+      "method": "GET",
+      "route": "/api/v1/finance/cheques/{id}",
+      "status": 200,
+      "schema": "FinanceChequeDetailSchema"
+    },
+    {
+      "name": "finance/cheque-summary",
+      "addon": "liwan_finance",
+      "method": "GET",
+      "route": "/api/v1/finance/cheques/summary",
+      "status": 200,
+      "schema": "FinanceChequeSummarySchema"
+    },
+    {
+      "name": "finance/cheque-deposit-list",
+      "addon": "liwan_finance",
+      "method": "GET",
+      "route": "/api/v1/finance/cheques/deposits",
+      "status": 200,
+      "schema": "FinanceChequeDepositListSchema"
+    },
+    {
+      "name": "finance/cheque-deposit-detail",
+      "addon": "liwan_finance",
+      "method": "GET",
+      "route": "/api/v1/finance/cheques/deposits/{id}",
+      "status": 200,
+      "schema": "FinanceChequeDepositDetailSchema"
+    },
+    {
       "name": "finance/entry-list",
       "addon": "liwan_finance",
       "method": "GET",

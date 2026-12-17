@@ -470,7 +470,7 @@
       "self_grant_restricted_no_branch": "Company policy does not allow you to grant yourself this access. Ask another administrator to grant it."
     },
     "selfGrant": {
-      "title": "Granting access to yourself",
+      "title": "Self-granting access",
       "description": "Sets whether a user can give themselves roles or permissions beyond the system administrator set.",
       "restricted": "Restricted (recommended)",
       "restrictedHint": "A user cannot grant themselves permissions beyond the system administrator set. Another administrator grants them.",
