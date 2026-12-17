@@ -311,8 +311,10 @@ A bank journal's payment methods name a `payment_account_id`. The route enforces
 active account of the journal's company that is a current asset or current liability (or the journal's own default
 account), and reconcilable unless it is that default account; anything else is 422 `invalid` on `inbound_payment_methods`
 or `outbound_payment_methods`. While an unsettled cheque or a draft deposit depends on a cheque journal, changing the
-account of its cheque method (incoming `manual`, outgoing `check_printing`) or giving it its first bank account is 422
-`cheques_unsettled`.
+account of its cheque method, giving it its first bank account, changing its currency or archiving it is 422
+`cheques_unsettled`. The check follows the direction that changes: the incoming `manual` account and the first bank
+account look at incoming cheques and draft deposits, the outgoing `check_printing` account at outgoing cheques, and the
+currency and the archive at both.
 
 ## Taxes and payment terms
 

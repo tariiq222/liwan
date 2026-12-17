@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest'
 import {
   accountCreate, accountDraft, accountPatch, accountValid,
   assetProfileCreate, assetProfileDraft, assetProfilePatch, assetProfileValid,
-  journalCreate, journalDraft, journalErrors, journalPatch, journalValid,
+  journalCreate, journalDraft, journalErrors, journalFieldRefusal, journalMethodAccountAllowed, journalPatch, journalValid,
   newTermLine, percentTotal, priceIncludeEditable, taxCreate, taxDraft, taxPatch, taxValid,
   termCreate, termDraft, termPatch, termValid,
 } from '../recordForms'
@@ -206,7 +206,48 @@ describe('archive refusals', () => {
     expect(archiveErrorKey({ code: 'invalid', details: { reason: 'position_in_use' } })).toBe('financeRecords.errors.position_in_use')
     expect(archiveErrorKey({ code: 'invalid', details: { reason: 'invalid_tax_mapping' } })).toBe('financeRecords.errors.invalid_tax_mapping')
     expect(archiveErrorKey({ code: 'conflict' })).toBe('financeRecords.errors.conflict')
+    expect(archiveErrorKey({ status: 422, code: 'cheques_unsettled' })).toBe('financeRecords.errors.cheques_unsettled')
     expect(archiveErrorKey({ code: 'invalid' })).toBeNull()
     expect(archiveErrorKey(new Error('offline'))).toBeNull()
+  })
+})
+
+describe('the refusals of a journal save', () => {
+  const refused = (code: string, field: string | undefined, status = 422) => ({ status, code, field })
+  const key = (name: string) => `financeRecords.journals.form.errors.${name}`
+
+  it('words an unsettled-cheques refusal on the field it names', () => {
+    expect(journalFieldRefusal(refused('cheques_unsettled', 'bank_acc_number'))).toEqual({ field: 'bankAccNumber', key: key('bankAccountUnsettled') })
+    expect(journalFieldRefusal(refused('cheques_unsettled', 'currency'))).toEqual({ field: 'currency', key: key('currencyUnsettled') })
+    expect(journalFieldRefusal(refused('cheques_unsettled', 'inbound_payment_methods'))).toEqual({ field: 'inbound', key: key('methodUnsettled') })
+    expect(journalFieldRefusal(refused('cheques_unsettled', 'outbound_payment_methods'))).toEqual({ field: 'outbound', key: key('methodUnsettled') })
+  })
+
+  it('words an invalid refusal by its field and leaves the other fields to the server text', () => {
+    expect(journalFieldRefusal(refused('invalid', 'inbound_payment_methods'))).toEqual({ field: 'inbound', key: key('methodInvalid') })
+    expect(journalFieldRefusal(refused('invalid', 'outbound_payment_methods'))).toEqual({ field: 'outbound', key: key('methodInvalid') })
+    expect(journalFieldRefusal(refused('invalid', 'bank_acc_number'))).toEqual({ field: 'bankAccNumber', key: key('bankAccountInvalid') })
+    expect(journalFieldRefusal(refused('invalid', 'currency'))).toEqual({ field: 'currency', key: key('currencyInvalid') })
+    expect(journalFieldRefusal(refused('invalid', 'code'))).toBeNull()
+    expect(journalFieldRefusal(refused('invalid', undefined))).toBeNull()
+  })
+
+  it('ignores a refusal that is not a 422 of these codes', () => {
+    expect(journalFieldRefusal(refused('cheques_unsettled', 'currency', 0))).toBeNull()
+    expect(journalFieldRefusal(refused('forbidden', 'currency', 403))).toBeNull()
+    expect(journalFieldRefusal(new Error('offline'))).toBeNull()
+    expect(journalFieldRefusal(null)).toBeNull()
+  })
+
+  it('offers a payment method only the accounts the server accepts', () => {
+    const account = (id: number, account_type: FinanceAccount['account_type'], reconcile: boolean): FinanceAccount => ({ ...ACCOUNT, id, account_type, reconcile })
+    const allowed = journalMethodAccountAllowed({ ...JOURNAL, default_account: { id: 9, name: 'Bank' } })
+    expect(allowed(account(1, 'asset_current', true))).toBe(true)
+    expect(allowed(account(2, 'liability_current', true))).toBe(true)
+    expect(allowed(account(3, 'asset_current', false))).toBe(false)
+    expect(allowed(account(4, 'asset_receivable', true))).toBe(false)
+    expect(allowed(account(5, 'income', true))).toBe(false)
+    expect(allowed(account(9, 'asset_cash', false))).toBe(true)
+    expect(journalMethodAccountAllowed(undefined)(account(9, 'asset_cash', false))).toBe(false)
   })
 })

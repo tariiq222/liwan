@@ -136,11 +136,13 @@ class AccountPaymentCheque(models.Model):
             return 'cleared' if self.is_matched else 'in_hand'
         return 'cleared' if self.is_matched else 'issued'
 
-    def _liwan_has_open_cheques(self, company, *, postdated=False, journals=None):
+    def _liwan_has_open_cheques(self, company, *, postdated=False, journals=None, direction=None):
         domain = [('company_id', '=', company.id), ('liwan_is_cheque', '=', True), ('state', 'not in', ('canceled', 'rejected')),
                   ('liwan_cheque_bounced_move_id', '=', False)]
         if journals is not None:
             domain.append(('journal_id', 'in', journals.ids))
+        if direction:
+            domain.append(('payment_type', '=', direction))
         if postdated:
             domain.append(('liwan_cheque_maturity_date', '!=', False))
         return any(cheque._liwan_cheque_status() in UNSETTLED_CHEQUES for cheque in self.search(domain))

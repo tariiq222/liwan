@@ -9,8 +9,15 @@ vi.mock('@/utils/formFeedback', () => import('../../../../utils/formFeedback'))
 vi.mock('../../AccountPicker.vue', () => ({
   default: defineComponent({
     name: 'AccountPicker',
-    props: ['modelValue', 'id', 'ariaLabel', 'selectedLabel'],
-    setup: props => () => h('div', { id: props.id, 'data-account-picker': String(props.modelValue ?? '') }),
+    props: ['modelValue', 'id', 'ariaLabel', 'selectedLabel', 'allow'],
+    setup: props => () => h('div', {
+      id: props.id,
+      'data-account-picker': String(props.modelValue ?? ''),
+      'data-allows': props.allow ? [
+        { id: 1, account_type: 'asset_current', reconcile: true }, { id: 2, account_type: 'asset_current', reconcile: false },
+        { id: 3, account_type: 'asset_receivable', reconcile: true }, { id: 9, account_type: 'asset_cash', reconcile: false },
+      ].map(account => props.allow(account)).join() : 'any',
+    }),
   }),
 }))
 vi.mock('@/composables/useTenantSections', () => ({ useTenantSections: () => computed(() => sections.value) }))
@@ -85,5 +92,12 @@ describe('JournalEditor bank and cheque settings', () => {
     const sale = await render(SALE)
     expect(sale).not.toContain('finance-record-journal-bank-acc')
     expect(sale).not.toContain('finance-record-journal-check-manual')
+  })
+
+  it('limits the payment method pickers to what the server accepts, and leaves the default account picker open', async () => {
+    const html = await render(BANK)
+    const picker = (id: string) => html.match(new RegExp(`<div id="${id}"[^>]*data-allows="([^"]*)"`))?.[1]
+    expect(picker('finance-record-journal-in-manual')).toBe('true,false,false,true')
+    expect(picker('finance-record-journal-out-check_printing')).toBe('true,false,false,true')
   })
 })

@@ -276,6 +276,7 @@ const ARCHIVE_ERROR_KEYS: Readonly<Record<string, string>> = {
   invalid_tax_mapping: 'financeRecords.errors.invalid_tax_mapping',
   tax_setup_missing: 'financeRecords.errors.tax_setup_missing',
   conflict: 'financeRecords.errors.conflict',
+  cheques_unsettled: 'financeRecords.errors.cheques_unsettled',
 }
 
 /** The locale key of a refused setup-record operation (by `details.reason` first, then `code`), or null otherwise. */
@@ -288,4 +289,36 @@ export function archiveErrorKey(error: unknown): string | null {
   if (reason && Object.hasOwn(ARCHIVE_ERROR_KEYS, reason)) return ARCHIVE_ERROR_KEYS[reason]!
   const code = 'code' in error ? (error as { code: unknown }).code : undefined
   return typeof code === 'string' && Object.hasOwn(ARCHIVE_ERROR_KEYS, code) ? ARCHIVE_ERROR_KEYS[code]! : null
+}
+
+/** The journal form fields a refused save can name: the server's `field` of a bank journal's bank account, currency and payment methods. */
+export type JournalRefusalField = 'bankAccNumber' | 'currency' | 'inbound' | 'outbound'
+const JOURNAL_REFUSAL_FIELDS: Readonly<Record<string, JournalRefusalField>> = {
+  bank_acc_number: 'bankAccNumber',
+  currency: 'currency',
+  inbound_payment_methods: 'inbound',
+  outbound_payment_methods: 'outbound',
+}
+const JOURNAL_REFUSAL_KEYS: Readonly<Record<string, Readonly<Record<JournalRefusalField, string>>>> = {
+  cheques_unsettled: {
+    bankAccNumber: 'bankAccountUnsettled', currency: 'currencyUnsettled', inbound: 'methodUnsettled', outbound: 'methodUnsettled',
+  },
+  invalid: {
+    bankAccNumber: 'bankAccountInvalid', currency: 'currencyInvalid', inbound: 'methodInvalid', outbound: 'methodInvalid',
+  },
+}
+
+/** The field of the journal form a refused save is about and the locale key that words it, or null for any other refusal. */
+export function journalFieldRefusal(error: unknown): { field: JournalRefusalField; key: string } | null {
+  if (!error || typeof error !== 'object' || !('status' in error) || error.status !== 422) return null
+  const { code, field } = error as { code?: unknown; field?: unknown }
+  if (typeof code !== 'string' || typeof field !== 'string' || !Object.hasOwn(JOURNAL_REFUSAL_KEYS, code) || !Object.hasOwn(JOURNAL_REFUSAL_FIELDS, field)) return null
+  const target = JOURNAL_REFUSAL_FIELDS[field]!
+  return { field: target, key: `financeRecords.journals.form.errors.${JOURNAL_REFUSAL_KEYS[code]![target]}` }
+}
+
+/** The accounts a payment method of a journal may name, as the server enforces them: a current asset or liability that allows reconciliation, or the journal's own default account. */
+export function journalMethodAccountAllowed(journal: FinanceJournal | undefined): (account: FinanceAccount) => boolean {
+  return account => account.id === journal?.default_account?.id
+    || (account.reconcile && (account.account_type === 'asset_current' || account.account_type === 'liability_current'))
 }

@@ -75,11 +75,11 @@ def _require_method_account(journal, account_id, field):
         raise ApiError(422, 'invalid', 'the payment method account must allow reconciliation', field=field)
 
 
-def _require_no_cheque_dependents(journal, field):
-    if journal._liwan_has_cheque_dependents():
+def _require_no_cheque_dependents(journal, field=None, direction=None):
+    if journal._liwan_has_cheque_dependents(direction):
         raise ApiError(
             422, 'cheques_unsettled',
-            'settle the open cheques and draft deposits of this journal before changing its cheque accounts', field=field,
+            'settle the open cheques and draft deposits of this journal before changing it', field=field,
         )
 
 
@@ -95,7 +95,7 @@ def _apply_bank_fields(journal, parsed):
     if SEQUENCE_FIELDS.intersection(parsed) or 'check_printing' in parsed.get('outbound_payment_methods', {}):
         require_finance_module('cheques', journal.company_id)
     if not journal.bank_account_id and parsed.get('bank_acc_number'):
-        _require_no_cheque_dependents(journal, 'bank_acc_number')
+        _require_no_cheque_dependents(journal, 'bank_acc_number', 'inbound')
     sequence = {key: parsed[key] for key in SEQUENCE_FIELDS if key in parsed}
     if sequence:
         journal.write(sequence)
@@ -128,7 +128,7 @@ def _apply_bank_fields(journal, parsed):
             if account_id:
                 _require_method_account(journal, account_id, field)
             if _changes_cheque_method(journal, direction, lines, account_id):
-                _require_no_cheque_dependents(journal, field)
+                _require_no_cheque_dependents(journal, field, direction)
             lines.payment_account_id = account_id
 
 
@@ -177,6 +177,9 @@ class FinanceJournalController(http.Controller):
         values = _values(parsed, journal.company_id)
         if 'code' in values:
             _require_free_code(values['code'], journal.company_id, journal)
+        company_currency = journal.company_id.currency_id
+        if 'currency' in parsed and (journal.currency_id or company_currency).name != (parsed['currency'] or company_currency.name):
+            _require_no_cheque_dependents(journal, 'currency')
         if values:
             attempt(lambda: journal.write(values))
         attempt(lambda: _apply_bank_fields(journal, parsed))
@@ -193,6 +196,7 @@ class FinanceJournalController(http.Controller):
         drafts = request.env['account.move'].search_count([('journal_id', '=', journal.id), ('state', '=', 'draft')])
         if drafts:
             raise ApiError(422, 'journal_has_drafts', 'the journal still has draft entries: post or delete them first', details={'count': drafts})
+        _require_no_cheque_dependents(journal)
         attempt(journal.action_archive)
         request.env['liwan.finance.audit.event']._liwan_log('journal_archived', journal)
         return dump_journal(journal)
