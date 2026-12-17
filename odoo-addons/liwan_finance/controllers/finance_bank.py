@@ -254,7 +254,7 @@ def _match_items(line, items, rule=None):
     for item in items:
         currency, left = _left_to_settle(line)
         # the cap is skipped as well when what is left has passed the line's sign, which the conversions of an item in a
-        # third currency can leave by a cent; the line's amount is in the same (journal) currency
+        # third currency can leave by a cent; the line's amount always has the sign the leftover starts with
         if currency.is_zero(left) or (left > 0) != (line.amount > 0):
             raise ApiError(
                 422, 'invalid', f'the items before item {item.id} already settle the line: nothing is left for it',
