@@ -165,7 +165,7 @@ OPTIONAL_SERVICE_OOM_SCORE_ADJ = 800
 _SERVICE_LINE = re.compile(r'^  ([A-Za-z0-9_-]+):\s*$')
 _MEM_LIMIT_LINE = re.compile(r'^    mem_limit:\s*(\d+)([mg])\s*$')
 
-# A1.Flex shapes Oracle publishes. The production box is the Jeddah 4/24 one.
+# A1.Flex shapes Oracle publishes. The Jeddah 4/24 one was the production box and is the default profile until its host is retired.
 BOX_JEDDAH_A1 = 'VM.Standard.A1.Flex 4 OCPU / 24 GB (Jeddah, production)'
 
 
@@ -222,7 +222,13 @@ def fixed_container_limits() -> tuple[tuple[str, int], ...]:
 
 @dataclass(frozen=True)
 class Box:
-    """An application server: its name, ARM cores and memory in GiB."""
+    """An application server: its name, OCI OCPUs and memory in GiB.
+
+    ``ocpu`` is counted as OCI sells it. One A1 (Arm) OCPU is one vCPU; one x86 OCPU is two vCPUs (hyperthreads), so the
+    CPU worker formula reads an x86 box low. That is conservative and does not decide anything on the box the plan targets
+    today: the connection gate (``MAX_ODOO_CLIENT_CONNECTIONS``) stops a single Odoo instance at nine workers from four
+    OCPUs up, whichever way the cores are counted.
+    """
 
     name: str
     ocpu: int
@@ -231,9 +237,9 @@ class Box:
 
 BOX_JEDDAH_A1 = Box(name=BOX_JEDDAH_A1, ocpu=4, memory_gib=24)
 # Staging runs on a 2 OCPU / 12 GiB Arm host alongside Openship (`deploy/environments/README.md`).
-# The size at which one Odoo instance reaches its ceiling (nine workers): named by its size, not by a host.
-BOX_A1_4_32 = Box(name='VM.Standard.A1.Flex 4 OCPU / 32 GB', ocpu=4, memory_gib=32)
 BOX_STAGING_12G = Box(name='VM.Standard.A1.Flex 2 OCPU / 12 GB (staging)', ocpu=2, memory_gib=12)
+# The new production and staging hosts (the same shape, so staging behaves like production): x86_64, 12 vCPU, no swap.
+BOX_E5_6_48 = Box(name='VM.Standard.E5.Flex 6 OCPU / 48 GB (x86, production and staging)', ocpu=6, memory_gib=48)
 
 
 @dataclass(frozen=True)
@@ -312,7 +318,10 @@ class BoxProfile:
 BOX_PROFILE_KEY = 'LIWAN_BOX_PROFILE'
 DEFAULT_BOX_PROFILE = 'jeddah_a1'
 # Named box profiles selectable by `LIWAN_BOX_PROFILE` in an environment file.
-# Unset defaults to `jeddah_a1` (4 OCPU / 24 GiB). `staging_12g` is the 2 OCPU / 12 GiB host that also runs the Openship
+# Unset defaults to `jeddah_a1` (4 OCPU / 24 GiB). `e5_6ocpu_48g` is the x86 shape of the new production and staging hosts:
+# customer-facing, so it never over-commits, and the same plan on both. The Openship panel runs on the production host; its
+# total host use measured about 1 GiB before the stack starts, inside the plan's 2048 MiB operating-system line (the page
+# cache the panel and the stack grow into is not measured). `staging_12g` is the 2 OCPU / 12 GiB host that also runs the Openship
 # panel: it is not customer-facing, so it is over-committed by design, with 4 GiB of swap taking the difference (the
 # databases, the operating system and the reserve fit in RAM alone). Its Odoo is fixed at two workers and one cron thread.
 BOX_PROFILES: dict[str, BoxProfile] = {
@@ -321,9 +330,9 @@ BOX_PROFILES: dict[str, BoxProfile] = {
         box=BOX_JEDDAH_A1,
         assumptions=Assumptions(),
     ),
-    'a1_4ocpu_32g': BoxProfile(
-        name='a1_4ocpu_32g',
-        box=BOX_A1_4_32,
+    'e5_6ocpu_48g': BoxProfile(
+        name='e5_6ocpu_48g',
+        box=BOX_E5_6_48,
         assumptions=Assumptions(),
     ),
     'staging_12g': BoxProfile(
@@ -854,7 +863,7 @@ def build_parser():
     parser.add_argument('--profile', default=None,
                         help=f'named box profile ({", ".join(sorted(BOX_PROFILES))}); cannot be combined with --ocpu or --memory-gib')
     parser.add_argument('--ocpu', type=int, default=None,
-                        help=f'ARM cores of the application server (default {BOX_JEDDAH_A1.ocpu})')
+                        help=f'OCPUs of the application server (default {BOX_JEDDAH_A1.ocpu})')
     parser.add_argument('--memory-gib', type=int, default=None,
                         help=f'memory of the application server in GiB (default {BOX_JEDDAH_A1.memory_gib})')
     parser.add_argument('--tenants', type=int, default=Assumptions.tenants,

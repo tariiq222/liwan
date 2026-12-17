@@ -3,7 +3,8 @@
 
 `golden/<env>.json` is `docker compose config --format json` of the old five-file set with that environment's
 template (captured before the files were removed, in the commit that removed them). The one stack definition must render to the same document,
-except for the changes listed in `golden/deltas.json`. Nothing is started: compose only renders.
+except for the changes listed in `golden/deltas.json`: `shared` holds those both environments make (the one sizing profile, the
+same edge and every leaf of the stack that is the same on both), and each environment lists only what is its own. Nothing is started: compose only renders.
 The old files are gone, so a golden file changes only by hand, with the matching entry in `golden/deltas.json`.
 Both documents go through `compose_normalise.normalise` before the comparison, so a leaf the compose build itself decides
 to print or omit is not what the capture fixes.
@@ -41,13 +42,14 @@ def render(environment: str, extra_env: dict[str, str] | None = None) -> dict:
     return normalise(json.loads(done.stdout), ROOT)
 
 
-def apply_deltas(golden: dict, deltas: dict) -> dict:
-    """The golden document with the declared deltas applied: leaves set (value) or removed (null path list)."""
+def apply_deltas(golden: dict, *deltas: dict) -> dict:
+    """The golden document with the declared deltas applied in order: leaves set (value) or removed (path list)."""
     flat = flatten(golden)
-    for path, value in deltas.get('set', {}).items():
-        flat[path] = value
-    for path in deltas.get('remove', []):
-        del flat[path]
+    for delta in deltas:
+        for path, value in delta.get('set', {}).items():
+            flat[path] = value
+        for path in delta.get('remove', []):
+            del flat[path]
     return flat
 
 
@@ -76,7 +78,7 @@ class GoldenStack(unittest.TestCase):
         for environment in ENVIRONMENTS:
             with self.subTest(environment=environment):
                 expected = apply_deltas(normalise(json.loads((GOLDEN / f'{environment}.json').read_text(encoding='utf-8')), ROOT),
-                                        deltas[environment])
+                                        deltas['shared'], deltas[environment])
                 actual = flatten(render(environment))
                 self.assertEqual(sorted(set(expected) - set(actual)), [], 'leaves the golden has and the stack lacks')
                 self.assertEqual(sorted(set(actual) - set(expected)), [], 'leaves the stack has and the golden lacks')

@@ -248,13 +248,13 @@ class RenderedStack(unittest.TestCase):
         self.assertEqual(render.sizing_variables({})[key], '1')  # the production box: 3 workers
         self.assertEqual(render.sizing_variables({odoo_sizing.BOX_PROFILE_KEY: 'staging_12g',
                                                   render.pools.CAPACITY_KEY: '10'})[key], '1')  # 2 workers
-        nine = odoo_sizing.compute(odoo_sizing.BOX_A1_4_32, odoo_sizing.Assumptions())
+        nine = odoo_sizing.compute(odoo_sizing.Box('4/32', 4, 32), odoo_sizing.Assumptions())
         with mock.patch.object(render, 'sizing_plan', return_value=nine):
             self.assertEqual(render.sizing_variables({})[key], '4')
 
     def test_the_optional_containers_are_reserved_from_the_sizing_key_of_the_env_file(self):
         key = odoo_sizing.SIZING_SERVICES_KEY
-        base = {odoo_sizing.BOX_PROFILE_KEY: 'a1_4ocpu_32g', 'COMPOSE_PROFILES': 'tiktok,restore'}
+        base = {odoo_sizing.BOX_PROFILE_KEY: 'e5_6ocpu_48g', 'COMPOSE_PROFILES': 'tiktok,restore'}
         names = lambda env: {item['item'] for item in render.sizing_plan(env).memory_plan}
         # COMPOSE_PROFILES does not switch anything on for sizing: only the explicit key does.
         self.assertFalse({'tiktok-relay (plan limit)', 'restore-db (plan limit)'} & names(base))
