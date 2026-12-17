@@ -23,6 +23,7 @@ const SETTINGS = {
   fx_revaluation_method: 'open_items',
   fx_reversal: 'next_day',
   credit_limit_mode: 'off',
+  credit_open_cheques: 'count',
   account_default_credit_limit: 0,
   branch_policy: 'inherit_parent',
   payment_posting_mode: 'immediate',
@@ -221,5 +222,22 @@ describe('finance settings contract', () => {
     }
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, credit_limit_block: false })).toThrow()
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, credit: 100 })).toThrow()
+  })
+
+  it('validates credit_open_cheques on GET, PATCH and presets', () => {
+    for (const credit_open_cheques of ['count', 'ignore'] as const) {
+      const settings = { ...SETTINGS, credit_open_cheques }
+      expect(FinanceSettingsSchema.parse(settings)).toEqual(settings)
+      const patch = { revision: 2, credit_open_cheques }
+      expect(FinanceSettingsPatchSchema.parse(patch)).toEqual(patch)
+      const preset = { key: 'trading' as const, values: { credit_limit_mode: 'block' as const, credit_open_cheques }, matches: false }
+      expect(FinanceSettingsPresetListSchema.parse({ items: [preset], total: 1 }).items[0]).toEqual(preset)
+    }
+    for (const bad of [{ credit_open_cheques: 'yes' }, { credit_open_cheques: true }, { credit_open_cheques: null }, { credit_open_cheques: '' }]) {
+      expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, ...bad })).toThrow()
+      expect(() => FinanceSettingsPatchSchema.parse({ revision: 2, ...bad })).toThrow()
+    }
+    const { credit_open_cheques: _omitted, ...without } = SETTINGS
+    expect(() => FinanceSettingsSchema.parse(without)).toThrow()
   })
 })

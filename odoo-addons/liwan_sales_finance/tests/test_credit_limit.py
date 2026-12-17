@@ -11,6 +11,7 @@ from .common import ORDERS, SalesFinanceCase
 from .test_gateway_billing import GatewayBillingCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_finance.models import credit_limit as f_cl
+from odoo.addons.liwan_finance.models.account_payment_cheque import cheque_method
 from odoo.addons.liwan_sales.models.sale_order import ConfirmationHeld
 from odoo.addons.liwan_sales_finance.models import credit_limit as sf_cl
 
@@ -285,6 +286,50 @@ class TestSalesCreditLimit(SalesFinanceCase):
             sys_fin_order.with_user(sys_seller).with_company(self.fin).with_context(
                 allowed_company_ids=[self.fin.id, self.fin_branch.id],
             ).write({'state': 'sale', 'company_id': self.fin_branch.id})
+
+    def _paid_by_open_cheque(self, partner, amount):
+        """A posted invoice of ``amount`` that a received (not yet collected) cheque settles: the receivable is back to zero."""
+        self.env['liwan.finance.settings'].sudo()._liwan_ensure(self.fin).write({'module_cheques': True})
+        journal = self.env['account.journal'].with_company(self.fin)._liwan_setup_cheque_journal()
+        invoice = self.env['account.move'].with_company(self.fin).create({
+            'move_type': 'out_invoice', 'partner_id': partner.id, 'invoice_date': '2026-10-18',
+            'invoice_line_ids': [Command.create({'name': 'Owed', 'quantity': 1, 'price_unit': amount, 'tax_ids': [Command.clear()]})],
+        })
+        invoice.action_post()
+        cheque = self.env['account.payment'].with_company(self.fin).create({
+            'liwan_is_cheque': True, 'liwan_cheque_number': 'SF-1', 'liwan_cheque_bank_name': 'Drawer Bank', 'amount': amount,
+            'date': '2026-10-19', 'journal_id': journal.id, 'partner_id': partner.id, 'payment_type': 'inbound',
+            'partner_type': 'customer', 'payment_method_line_id': cheque_method(journal, 'inbound').id,
+        })
+        cheque.action_post()
+        lines = (invoice.line_ids | cheque.move_id.line_ids).filtered(lambda line: line.account_id.account_type == 'asset_receivable')
+        lines.reconcile()
+        self.assertEqual(partner.with_company(self.fin).credit, 0.0)
+        self.assertEqual(cheque._liwan_cheque_status(), 'in_hand')
+        return cheque
+
+    def test_open_cheque_keeps_the_order_in_exposure_in_block_and_warn_until_ignored(self):
+        cust = self._new_customer('Cheque Exposure Customer', credit_limit=100.0)
+        _set_company_credit_mode(self.env, self.fin, 'block', default_limit=0.0)
+        self._paid_by_open_cheque(cust, 100.0)
+        # The invoice is settled, yet 100 is owed until the bank pays the cheque: a new order of 100 exceeds the limit.
+        order = self._quote(self.seller, cust, price=100.0)
+        held = self.api_as(self.seller, 'POST', f'{ORDERS}/{order.id}/confirm', json={})
+        self.assertEqual((held.status_code, held.json()['code']), (422, 'credit_limit_exceeded'), held.text)
+        order.invalidate_recordset()
+        self.assertEqual(order.state, 'draft')
+        # Warn mode confirms with the action-only warning.
+        _set_company_credit_mode(self.env, self.fin, 'warn')
+        warned = self.api_as(self.seller, 'POST', f'{ORDERS}/{order.id}/confirm', json={})
+        self.assertEqual((warned.status_code, warned.json()['warnings']), (200, ['credit_limit_exceeded']), warned.text)
+        # Ignoring open cheques restores the stock exposure: an order of the same size passes in block mode.
+        _set_company_credit_mode(self.env, self.fin, 'block')
+        self.env['liwan.finance.settings'].sudo()._liwan_ensure(self.fin).write({'credit_open_cheques': 'ignore'})
+        self.env.invalidate_all()
+        cust2 = self._new_customer('Cheque Ignored Customer', credit_limit=100.0)
+        self._paid_by_open_cheque(cust2, 100.0)
+        free = self._quote(self.seller, cust2, price=100.0)
+        self.assertEqual(self.api_as(self.seller, 'POST', f'{ORDERS}/{free.id}/confirm', json={}).status_code, 200)
 
     def test_block_admission_touches_fence_without_bumping_revision(self):
         cust = self._new_customer('Fence Customer', credit_limit=500.0)

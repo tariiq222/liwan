@@ -12,6 +12,7 @@ from odoo.addons.liwan_api.controllers.common import (
 from odoo.addons.liwan_finance.models.credit_limit import (
     apply_partner_credit_limit,
     find_credit_limit_partner,
+    partner_open_cheque_amount,
 )
 from odoo.addons.liwan_finance.models.finance_settings import SETUP_MANAGE, SETUP_READ
 from odoo.addons.liwan_finance.serializers.credit_limit import (
@@ -21,6 +22,7 @@ from odoo.addons.liwan_finance.serializers.credit_limit import (
 
 PARTNERS_READ = 'finance.partners.read'
 PARTNERS_MANAGE = 'finance.partners.manage'
+PAYMENTS_READ = 'finance.payments.read'
 
 
 def _can_manage_partner_credit_limit():
@@ -30,6 +32,14 @@ def _can_manage_partner_credit_limit():
         and settings._liwan_holds(SETUP_MANAGE)
         and settings._liwan_can_manage(),
     )
+
+
+def _dump(partner, can_manage):
+    """The cheque amount is a payments fact: only a holder of ``finance.payments.read`` here sees it."""
+    company = request.env.company
+    holds_cheques = request.env['liwan.finance.settings']._liwan_holds(PAYMENTS_READ)
+    open_cheques = partner_open_cheque_amount(partner, company) if holds_cheques else None
+    return dump_partner_credit_limit(partner, company, can_manage, open_cheques)
 
 
 class FinanceCreditLimitsController(http.Controller):
@@ -46,7 +56,7 @@ class FinanceCreditLimitsController(http.Controller):
         _require_held_here(PARTNERS_READ)
         _require_held_here(SETUP_READ)
         partner = find_credit_limit_partner(request.env, partner_id)
-        return dump_partner_credit_limit(partner, request.env.company, _can_manage_partner_credit_limit())
+        return _dump(partner, _can_manage_partner_credit_limit())
 
     @http.route(
         '/api/v1/finance/partners/<int:partner_id>/credit-limit',
@@ -64,4 +74,4 @@ class FinanceCreditLimitsController(http.Controller):
         find_credit_limit_partner(request.env, partner_id)
         parsed = parse_partner_credit_limit_patch(payload, request.env.company)
         partner = apply_partner_credit_limit(request.env, partner_id, parsed)
-        return dump_partner_credit_limit(partner, request.env.company, True)
+        return _dump(partner, True)

@@ -1261,6 +1261,18 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   under `exempt_paid`) lives in `liwan_sales_finance`. Partner limit reads require `finance.partners.read` +
   `finance.setup.read` in the exact working company; edits require both manage grants here plus `finance.setup.manage`
   in the immediate parent and target only active shared or exact-company commercial parties.
+- **Open cheques stay in the exposure.** A received customer cheque lowers the receivable at once, so a post-dated one would
+  free credit the bank may never pay. With the company choice `credit_open_cheques` = `count` (default; `ignore` restores
+  the stock figure; same card, rights, branch copy, presets and audit as `credit_limit_mode`), the exposure adds the
+  customer's posted incoming cheques that are `in_hand` (also in a draft deposit) or `deposited` and not matched at the
+  bank, at the company amount their liquidity line booked (so a foreign-currency cheque counts at its booked rate and a
+  cheque that settles several invoices or leaves an unallocated part counts once, in full). A cleared cheque leaves it;
+  a bounced or cancelled one is not counted (its invoice is open again), and a draft cheque counts nothing. The scope is
+  the one of `credit`: the commercial party's cheques across the root company and its branches. One definition serves
+  every check: `account.move._build_credit_warning_message` (sales-order confirmation, invoice warnings) adds
+  `account.payment._liwan_open_cheque_amount` through `credit_limit.open_cheque_exposure`, which is zero while the
+  cheques section is off. `GET /partners/<id>/credit-limit` returns it as `open_cheque_amount` (company currency; `null`
+  without `finance.payments.read`; `0` under `ignore`).
 
 ## Fiscal positions and Saudi import VAT
 

@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import re
 
-from odoo import fields, models
+from odoo import api, fields, models
 from odoo.exceptions import AccessError
 
 from . import approval_control as control
@@ -11,6 +11,8 @@ CHECK_METHOD = 'check_printing'
 CHEQUE_NUMBER = re.compile(r'[0-9]{1,18}')
 CHEQUE_STATES = ('draft', 'in_hand', 'deposited', 'issued', 'cleared', 'bounced', 'canceled')
 UNSETTLED_CHEQUES = frozenset({'draft', 'in_hand', 'deposited', 'issued'})
+# An incoming cheque that settled its invoices but is not in the bank yet: it stays in the customer's credit exposure.
+OPEN_INCOMING_CHEQUES = frozenset({'in_hand', 'deposited'})
 LIVE_PAYMENT_STATES = ('in_process', 'paid')
 CHEQUE_BOUNCE = object()
 CHEQUE_PRINT = object()
@@ -135,6 +137,26 @@ class AccountPaymentCheque(models.Model):
                 return 'cleared' if deposit._liwan_cleared() else 'deposited'
             return 'cleared' if self.is_matched else 'in_hand'
         return 'cleared' if self.is_matched else 'issued'
+
+    @api.model
+    def _liwan_open_cheque_amount(self, partner, company):
+        """Company-currency amount of ``partner``'s incoming cheques that the bank has not collected yet.
+
+        A posted cheque is in hand, or in a deposit that is not matched at the bank, until it clears. Each one already
+        lowered the receivable, so this is what the receivable hides while the money is not in the bank. The scope is the
+        one of stock ``res.partner.credit``: the commercial party's receivable across the root company and its
+        branches. The amount is what the cheque booked on its liquidity line, at the rate of its own date. A draft
+        cheque settles nothing; a cleared one is collected; a bounced or cancelled one reopened its invoice already.
+        """
+        partner.ensure_one()
+        cheques = self.search([
+            ('company_id', 'child_of', company.root_id.id), ('liwan_is_cheque', '=', True), ('payment_type', '=', 'inbound'),
+            ('partner_type', '=', 'customer'), ('partner_id.commercial_partner_id', '=', partner.id),
+            ('destination_account_id.account_type', '=', 'asset_receivable'),
+            ('state', 'in', LIVE_PAYMENT_STATES), ('liwan_cheque_bounced_move_id', '=', False),
+        ])
+        uncollected = cheques.filtered(lambda cheque: cheque._liwan_cheque_status() in OPEN_INCOMING_CHEQUES)
+        return company.currency_id.round(sum(uncollected.mapped('amount_company_currency_signed'))) + 0.0
 
     def _liwan_has_open_cheques(self, company, *, postdated=False, journals=None, direction=None):
         domain = [('company_id', '=', company.id), ('liwan_is_cheque', '=', True), ('state', 'not in', ('canceled', 'rejected')),

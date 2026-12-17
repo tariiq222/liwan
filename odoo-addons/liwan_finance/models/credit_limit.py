@@ -22,6 +22,10 @@ CREDIT_LIMIT_MODE_VALUES = ('off', 'warn', 'block')
 CREDIT_LIMIT_MAX = 999_999_999_999.99
 CREDIT_LIMIT_WARNING = 'credit_limit_exceeded'
 CREDIT_LIMIT_KEYS = ('credit_limit_mode', 'account_default_credit_limit')
+CREDIT_OPEN_CHEQUES = (
+    ('count', 'Count open cheques'),
+    ('ignore', 'Ignore open cheques'),
+)
 
 
 class _InvoiceWarningCollector(NamedTuple):
@@ -40,6 +44,27 @@ def default_credit_limit(env, company):
     partner = env['res.partner'].with_company(company).with_context(allowed_company_ids=[company.id])
     amount = partner._fields['credit_limit'].get_company_dependent_fallback(partner) or 0.0
     return company.currency_id.round(amount) + 0.0
+
+
+def open_cheque_exposure(partner, company):
+    """Company-currency amount of ``partner``'s uncollected incoming cheques that count toward its credit exposure.
+
+    Zero while the cheques section is off or ``credit_open_cheques`` is ``ignore``. Run it on the elevated environment
+    of ``credit_verdict`` (``_scoped_elevated``): it adds no elevation of its own.
+    """
+    settings = partner.env['liwan.finance.settings']
+    if (
+        not settings._liwan_module_enabled('cheques', company)
+        or settings._liwan_choice('credit_open_cheques', company) != 'count'
+    ):
+        return 0.0
+    return partner.env['account.payment']._liwan_open_cheque_amount(partner, company)
+
+
+def partner_open_cheque_amount(partner, company):
+    """``open_cheque_exposure`` of a checked commercial party, for the partner credit page and the API."""
+    elevated_company = _scoped_elevated(company)
+    return open_cheque_exposure(elevated_company.env['res.partner'].browse(partner.id), elevated_company)
 
 
 def credit_limit_mode_for(company, settings_row):

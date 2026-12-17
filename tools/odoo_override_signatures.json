@@ -587,7 +587,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move.py",
-      "line": 40,
+      "line": 41,
       "class": "AccountPartialReconcile",
       "model": "account.partial.reconcile",
       "method": "_create_tax_cash_basis_moves",
@@ -606,7 +606,26 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move.py",
-      "line": 74,
+      "line": 71,
+      "class": "AccountMove",
+      "model": "account.move",
+      "method": "_build_credit_warning_message",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/account_move.py",
+          "line": 2014,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self, record, current_amount ~ 0.0, exclude_current ~ False, exclude_amount ~ 0.0",
+          "body_sha256": "3f513bacd39862fb"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/account_move.py",
+      "line": 88,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_reverse_moves",
@@ -634,7 +653,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move.py",
-      "line": 283,
+      "line": 297,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_post",
