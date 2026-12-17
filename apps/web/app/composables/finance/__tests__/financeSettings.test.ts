@@ -6,7 +6,9 @@ import type { FinanceSettings, FinanceSettingsPreset } from '@liwan/contracts'
 import { FinanceSettingsPatchSchema, FinanceSettingsPresetListSchema, FinanceSettingsSchema } from '@liwan/contracts'
 import { financePresetChanges, financePresetPatch, financeSectionsOf, financeSettingsKey, usePublishFinanceSections, useLoadFinanceSections, useSaveFinanceSettings } from '../useFinanceSettings'
 import { financeClosingKeys } from '../useFinanceClosing'
+import { financeEntryKeys } from '../useFinanceEntries'
 import { financeInvoiceKeys } from '../useFinanceInvoices'
+import { financeRecurringKeys } from '../useFinanceRecurring'
 import { useTenantSections } from '../../useTenantSections'
 
 const modules = { assets: true, budgets: false, analytic: false, multi_currency: false, recurring: false, cheques: false, approvals: false }
@@ -16,6 +18,8 @@ const settings: FinanceSettings = {
   statement_locked_lines: 'refuse_file',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
+  recurring_on_lock: 'refuse_notify',
+  scheduled_document_count: 0,
   payment_posting_mode: 'immediate',
   approved_invoice_max_age_days: null,
   policy: {
@@ -85,18 +89,20 @@ describe('finance settings', () => {
     expect(financeSettingsKey.slice(0, 1)).toEqual(['finance'])
   })
 
-  it.each([{ locked_depreciation: 'refuse' }, { locked_bill_date: 'refuse' }] as const)('accepts a revisioned patch of a single policy: %j', (change) => {
+  it.each([{ locked_depreciation: 'refuse' }, { locked_bill_date: 'refuse' }, { recurring_on_lock: 'next_open_day' }] as const)('accepts a revisioned patch of a single policy: %j', (change) => {
     const patch = { ...change, revision: settings.revision }
     expect(FinanceSettingsPatchSchema.parse(patch)).toEqual(patch)
   })
 
   it.each([
-    { change: { locked_depreciation: 'refuse' }, closingInvalidated: true, invoiceInvalidated: false },
-    { change: { locked_bill_date: 'refuse' }, closingInvalidated: false, invoiceInvalidated: true },
-    { change: { statement_locked_lines: 'import_open_lines' }, closingInvalidated: false, invoiceInvalidated: false },
-  ] as const)('caches $change and invalidates only the affected finance data', async ({ change, closingInvalidated, invoiceInvalidated }) => {
+    { change: { locked_depreciation: 'refuse' }, closingInvalidated: true, invoiceInvalidated: false, entryInvalidated: false, templatesInvalidated: false },
+    { change: { locked_bill_date: 'refuse' }, closingInvalidated: false, invoiceInvalidated: true, entryInvalidated: false, templatesInvalidated: false },
+    { change: { recurring_on_lock: 'next_open_day' }, closingInvalidated: false, invoiceInvalidated: true, entryInvalidated: true, templatesInvalidated: true },
+    { change: { modules: { recurring: true } }, closingInvalidated: false, invoiceInvalidated: true, entryInvalidated: true, templatesInvalidated: true },
+    { change: { statement_locked_lines: 'import_open_lines' }, closingInvalidated: false, invoiceInvalidated: false, entryInvalidated: false, templatesInvalidated: false },
+  ] as const)('caches $change and invalidates only the affected finance data', async ({ change, closingInvalidated, invoiceInvalidated, entryInvalidated, templatesInvalidated }) => {
     const patch = { ...change, revision: settings.revision }
-    const saved = { ...settings, ...patch, revision: 5 }
+    const saved = { ...settings, ...patch, modules: { ...settings.modules, ...('modules' in change ? change.modules : {}) }, revision: 5 }
     const api = vi.fn().mockResolvedValue(saved)
     const me = ref({ id: 7, company: { id: 3 } })
     vi.stubGlobal('useApi', () => ({ $api: api }))
@@ -108,6 +114,10 @@ describe('finance settings', () => {
     client.setQueryData(previewKey, { blockers: [] })
     const invoiceKey = financeInvoiceKeys.record(7)
     client.setQueryData(invoiceKey, { allowed_actions: ['post'] })
+    const entryKey = financeEntryKeys.record(9)
+    client.setQueryData(entryKey, { allowed_actions: ['post'] })
+    const templateKey = financeRecurringKeys.list({ limit: 25, offset: 0 })
+    client.setQueryData(templateKey, { items: [], total: 0 })
     const app = createSSRApp({
       async setup() {
         await useSaveFinanceSettings().mutateAsync(patch)
@@ -120,6 +130,8 @@ describe('finance settings', () => {
       expect(client.getQueryData([...financeSettingsKey, 'scope', '7:3:0'])).toEqual(saved)
       expect(client.getQueryState(previewKey)?.isInvalidated).toBe(closingInvalidated)
       expect(client.getQueryState(invoiceKey)?.isInvalidated).toBe(invoiceInvalidated)
+      expect(client.getQueryState(entryKey)?.isInvalidated).toBe(entryInvalidated)
+      expect(client.getQueryState(templateKey)?.isInvalidated).toBe(templatesInvalidated)
     } finally {
       client.clear()
     }

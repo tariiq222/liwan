@@ -266,7 +266,15 @@
         "budget_line_created": "Budget line added",
         "budget_line_changed": "Budget line changed",
         "budget_line_deleted": "Budget line deleted",
-        "budget_lines_distributed": "Budget line split across cost centers"
+        "budget_lines_distributed": "Budget line split across cost centers",
+        "schedule_set": "Posting schedule set",
+        "schedule_cleared": "Posting schedule stopped",
+        "scheduled_posted": "Scheduled document posted",
+        "recurring_held": "Scheduled document held",
+        "recurring_redated": "Scheduled document moved to first open date",
+        "entry_template_created": "Entry template created",
+        "entry_template_changed": "Entry template changed",
+        "entry_template_deleted": "Entry template deleted"
       },
       "records": {
         "invoice": "Invoice",
@@ -280,6 +288,7 @@
         "account_bank_statement": "Bank statement",
         "account_bank_statement_line": "Bank statement line",
         "account_journal": "Journal",
+        "account_move_template": "Entry template",
         "account_payment": "Payment",
         "account_payment_term": "Payment term",
         "account_tax": "Tax",

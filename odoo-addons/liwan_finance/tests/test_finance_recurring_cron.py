@@ -13,7 +13,7 @@ from .oca_common import LiwanFinanceOcaCase
 from .write_common import INVOICES, PASSWORD
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_core.models.protected_write import marked
-from odoo.addons.liwan_finance.models.posting_gate import PostingRefused
+from odoo.addons.liwan_finance.models.posting_gate import PostingKind, PostingRefused
 from odoo.addons.liwan_finance.models.recurring_schedule import _RECURRING, _SCHEDULE
 
 SETTINGS = '/api/v1/finance/settings'
@@ -78,6 +78,11 @@ class TestFinanceRecurringCron(RecurringCase):
         self.assertEqual(move.state, 'posted')
         self.assertGreater(move.date, day)
         self.assertEqual(self.copies(move).mapped('date'), [day + relativedelta(months=1)])
+        events = self.env['liwan.finance.audit.event'].search([('res_id', '=', move.id)], order='id')
+        self.assertIn('recurring_redated', events.mapped('action'))
+        redated = events.filtered(lambda row: row.action == 'recurring_redated')[:1]
+        self.assertEqual(redated.outcome, f'{day}>{move.date}')
+        self.assertIn('scheduled_posted', events.mapped('action'))
         self.run_cron()
         self.assertEqual(self.copies(move).mapped('date'), [day + relativedelta(months=n) for n in (1, 2)])
 
@@ -227,3 +232,186 @@ class TestFinanceRecurringCron(RecurringCase):
             self.run_cron()
             self.assertEqual((move.state, move.liwan_hold_reason), ('draft', reason))
             self.assertEqual(self.copies(move).auto_post, 'monthly')
+
+    def test_creator_cannot_use_cron_to_post_own_entry_under_creator_cannot_post(self):
+        self.configure(modules={'approvals': True}, policy={'entry': {'segregation': 'creator_cannot_post'}})
+        caps = ['finance.entries.read', 'finance.entries.manage', 'finance.entries.post']
+        creator = self.user_with('r1_creator', caps)
+        self.user_with('r1_other_poster', caps)
+        self.authenticate('r1_creator', PASSWORD)
+        created = self.api('POST', '/api/v1/finance/entries', json={
+            'journal_id': self._journal(self.company, 'general').id, 'date': str(self.today), 'ref': 'OWN-1',
+            'lines': [
+                {'account_id': self.account('101001').id, 'name': 'Rent', 'debit': 50},
+                {'account_id': self.account('500001').id, 'name': 'Rent', 'credit': 50},
+            ],
+        })
+        self.assertEqual(created.status_code, 201, created.text)
+        entry_id = created.json()['id']
+        self.assertEqual(self.api('PUT', f'/api/v1/finance/entries/{entry_id}/schedule',
+                                  json={'auto_post': 'monthly', 'until': None}).status_code, 200)
+        entry = self.env['account.move'].browse(entry_id)
+        self.assertEqual((entry.create_uid, entry.liwan_recurring_author_id), (creator, creator))
+        self.run_cron()
+        self.assertEqual((entry.state, entry.auto_post, entry.liwan_hold_reason), ('draft', 'no', 'poster_required'))
+        copy = self.copies(entry).ensure_one()
+        self.assertRefused(self.api('POST', f'/api/v1/finance/entries/{entry_id}/post', json={}), 403, 'segregation_violation')
+        self.authenticate('r1_other_poster', PASSWORD)
+        posted = self.api('POST', f'/api/v1/finance/entries/{entry_id}/post', json={})
+        self.assertEqual(posted.status_code, 200, posted.text)
+        self.assertEqual(posted.json()['state'], 'posted')
+        self.assertIsNone(posted.json()['schedule']['held'])
+        self.assertEqual(self.copies(entry), copy)
+
+    def test_frozen_future_drafts_pending_and_approved_are_never_mutated(self):
+        self.user_with('r1_future_checker', ['finance.approvals.review', 'finance.entries.read'])
+        revision = self.configure(modules={'approvals': True})['revision']
+        self.assertEqual(self.api('POST', '/api/v1/finance/approval-processes/entry/default', json={'revision': revision}).status_code, 201)
+        self.configure(policy={'entry': {'approval': 'always', 'segregation': 'off'}})
+        future = self.today + timedelta(days=30)
+        pending = self.draft_entry(future)
+        approved = self.draft_entry(future)
+        for move in (pending, approved):
+            path = f'/api/v1/finance/entries/{move.id}'
+            detail = self.api('GET', path).json()
+            submitted = self.api('POST', f'{path}/approval/submit', json={
+                'document_revision': detail['approval']['document_revision'],
+            })
+            self.assertEqual(submitted.status_code, 201, submitted.text)
+            if move == approved:
+                approval = submitted.json()['approval']
+                self.authenticate('r1_future_checker', PASSWORD)
+                self.assertEqual(self.api('POST', f'{path}/approval/approve', json={
+                    'request_id': approval['request_id'], 'revision': approval['revision'],
+                }).status_code, 200)
+                self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
+        for move in (pending, approved):
+            before = (move.state, move.auto_post, move.liwan_control_revision, move.liwan_approval_request_id.id, move.date)
+            with self.assertRaises(PostingRefused) as raised, self.env.cr.savepoint():
+                move._post(soft=True)
+            self.assertEqual(raised.exception.code, 'approval_frozen')
+            self.assertRefused(self.api('PUT', f'/api/v1/finance/entries/{move.id}/schedule',
+                                        json={'auto_post': 'monthly', 'until': None}), 422, 'approval_frozen')
+            self.assertEqual((move.state, move.auto_post, move.liwan_control_revision, move.liwan_approval_request_id.id, move.date), before)
+
+    def test_policy_less_posting_kind_posts_unattended_despite_approvals_and_disabled_recurring(self):
+        self.user_with('r1_fx_checker', ['finance.approvals.review', 'finance.entries.read'])
+        revision = self.configure(modules={'approvals': True, 'recurring': False})['revision']
+        self.assertEqual(self.api('POST', '/api/v1/finance/approval-processes/entry/default', json={'revision': revision}).status_code, 201)
+        self.configure(policy={'entry': {'approval': 'always', 'segregation': 'creator_cannot_post'}})
+        move_type = type(self.env['account.move'])
+        original_kinds = move_type._liwan_posting_kinds
+        original_kind = move_type._liwan_posting_kind
+        fx_kind = PostingKind('fx_revaluation')
+
+        def patched_kinds(model):
+            return {**original_kinds(model), 'fx_revaluation': fx_kind}
+
+        def patched_kind(record):
+            if record.ref == 'FX-REV-TEST':
+                return fx_kind
+            return original_kind(record)
+
+        with patch.object(move_type, '_liwan_posting_kinds', patched_kinds), patch.object(move_type, '_liwan_posting_kind', patched_kind):
+            entry = self.draft_entry(self.today, ref='FX-REV-TEST', auto_post='at_date')
+            self.run_cron()
+        self.assertEqual((entry.state, entry.liwan_hold_reason), ('posted', False))
+        events = self.env['liwan.finance.audit.event'].search([('res_id', '=', entry.id), ('action', '=', 'scheduled_posted')])
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events.outcome, f'author:{entry.liwan_recurring_author_id.id}')
+
+    def test_bound_entry_and_future_first_open_day_are_held_not_redated_and_held_stays_held(self):
+        self.user_with('r1_lock_checker', ['finance.approvals.review', 'finance.entries.read'])
+        revision = self.configure(modules={'approvals': True})['revision']
+        self.assertEqual(self.api('POST', '/api/v1/finance/approval-processes/entry/default', json={'revision': revision}).status_code, 201)
+        self.configure(policy={'entry': {'approval': 'always', 'segregation': 'off'}})
+        past = date(self.today.year - 1, 3, 15)
+        bound = self.draft_entry(past)
+        bound.with_user(self.manager).auto_post = 'monthly'
+        path = f'/api/v1/finance/entries/{bound.id}'
+        detail = self.api('GET', path).json()
+        approval = self.api('POST', f'{path}/approval/submit', json={
+            'document_revision': detail['approval']['document_revision'],
+        }).json()['approval']
+        self.authenticate('r1_lock_checker', PASSWORD)
+        self.assertEqual(self.api('POST', f'{path}/approval/approve', json={
+            'request_id': approval['request_id'], 'revision': approval['revision'],
+        }).status_code, 200)
+        self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
+        self.configure(recurring_on_lock='next_open_day')
+        self.force_lock(str(past))
+        self.run_cron()
+        self.assertEqual((bound.state, bound.date, bound.liwan_hold_reason), ('draft', past, 'period_locked'))
+        # When the lock covers today, CE's next open day is in the future: hold cleanly as period_locked, not posting_failed.
+        self.configure(modules={'approvals': False}, recurring_on_lock='next_open_day')
+        today_locked = self.draft_entry(self.today, auto_post='monthly')
+        self.force_lock(str(self.today))
+        self.run_cron()
+        self.assertEqual((today_locked.state, today_locked.date, today_locked.liwan_hold_reason), ('draft', self.today, 'period_locked'))
+        # Switching refuse_notify -> next_open_day never retroactively re-dates an already-held draft.
+        self.company.fiscalyear_lock_date = False
+        self.configure(recurring_on_lock='refuse_notify')
+        held = self.draft_entry(past, auto_post='at_date')
+        self.force_lock(str(past))
+        self.run_cron()
+        self.assertEqual((held.state, held.auto_post, held.liwan_hold_reason), ('draft', 'no', 'period_locked'))
+        self.configure(recurring_on_lock='next_open_day')
+        self.run_cron()
+        self.assertEqual((held.state, held.date, held.liwan_hold_reason), ('draft', past, 'period_locked'))
+
+    def test_recurring_on_lock_is_read_per_move_company_and_at_date_works_with_section_off(self):
+        branch = self.env['res.company'].create({'name': 'Recurring Lock Branch', 'parent_id': self.company.id})
+        settings = self.env['liwan.finance.settings']
+        settings._liwan_ensure(self.company).write({'recurring_on_lock': 'next_open_day', 'module_recurring': True})
+        settings._liwan_ensure(branch).write({'recurring_on_lock': 'refuse_notify', 'module_recurring': True})
+        past = date(self.today.year - 1, 4, 15)
+        parent_entry = self.draft_entry(past, auto_post='monthly')
+        branch_entry = self.env['account.move'].with_company(branch).create({
+            'move_type': 'entry', 'date': past, 'journal_id': self._journal(branch, 'general').id, 'auto_post': 'monthly',
+            'line_ids': [Command.create({'account_id': self.account(code).id, side: 10, 'name': 'Branch rent'})
+                         for code, side in [('101001', 'debit'), ('500001', 'credit')]],
+        })
+        self.force_lock(str(past), company=self.company)
+        self.run_cron()
+        self.assertEqual(parent_entry.state, 'posted')
+        self.assertGreater(parent_entry.date, past)
+        self.assertEqual((branch_entry.state, branch_entry.date, branch_entry.liwan_hold_reason), ('draft', past, 'period_locked'))
+        # at_date still posts unattended when modules.recurring is off.
+        self.company.fiscalyear_lock_date = False
+        self.configure(modules={'recurring': False})
+        once = self.draft_entry(self.today, auto_post='at_date')
+        self.run_cron()
+        self.assertEqual((once.state, once.liwan_hold_reason), ('posted', False))
+
+    def test_human_approval_posts_held_occurrence_and_busy_policy_lock_skips_cleanly(self):
+        self.user_with('r1_approver', ['finance.approvals.review', 'finance.entries.read'])
+        revision = self.configure(modules={'approvals': True})['revision']
+        self.assertEqual(self.api('POST', '/api/v1/finance/approval-processes/entry/default', json={'revision': revision}).status_code, 201)
+        self.configure(policy={'entry': {'approval': 'always', 'segregation': 'off'}})
+        entry = self.draft_entry(self.today)
+        entry.with_user(self.manager).auto_post = 'monthly'
+        # Busy policy lock skips the move without holding or breaking its schedule.
+        busy = LiwanAccessRule('conflict', 'busy', status=409)
+        with patch('odoo.addons.liwan_finance.models.approval_control.lock_policies', side_effect=busy):
+            self.run_cron()
+        self.assertEqual((entry.state, entry.auto_post, entry.liwan_hold_reason), ('draft', 'monthly', False))
+        self.assertFalse(self.copies(entry))
+        # Normal cron run holds for approval and continues the series.
+        self.run_cron()
+        self.assertEqual((entry.state, entry.auto_post, entry.liwan_hold_reason), ('draft', 'no', 'approval_required'))
+        copy = self.copies(entry).ensure_one()
+        path = f'/api/v1/finance/entries/{entry.id}'
+        detail = self.api('GET', path).json()
+        approval = self.api('POST', f'{path}/approval/submit', json={
+            'document_revision': detail['approval']['document_revision'],
+        }).json()['approval']
+        self.authenticate('r1_approver', PASSWORD)
+        self.assertEqual(self.api('POST', f'{path}/approval/approve', json={
+            'request_id': approval['request_id'], 'revision': approval['revision'],
+        }).status_code, 200)
+        self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
+        posted = self.api('POST', f'{path}/post', json={})
+        self.assertEqual(posted.status_code, 200, posted.text)
+        self.assertEqual(posted.json()['state'], 'posted')
+        self.assertIsNone(posted.json()['schedule']['held'])
+        self.assertEqual(self.copies(entry), copy)

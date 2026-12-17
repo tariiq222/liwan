@@ -61,6 +61,8 @@ class AccountMoveTemplate(models.Model):
             value = computed[line.sequence]
             if not math.isfinite(value) or abs(value) >= 10 ** 12:
                 raise PostingRefused(self.env._('The computed amount is too large.'), 'invalid', 'amounts')
+            if value < 0:
+                raise PostingRefused(self.env._('Computed amounts cannot be negative.'), 'invalid', 'amounts')
             totals.append({'debit': value if line.move_line_type == 'dr' else 0, 'credit': value if line.move_line_type == 'cr' else 0})
         require_balanced(totals, self.company_id)
         wizard = self.env['account.move.template.run'].with_context(overwrite={}).create({
@@ -75,5 +77,5 @@ class AccountMoveTemplate(models.Model):
             action = wizard.generate_move()
         move = self.env['account.move'].browse(action['res_id'])
         if not inputs and ref is not None:
-            move.ref = ref
+            move.ref = ref or False
         return move

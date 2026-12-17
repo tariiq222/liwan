@@ -25,7 +25,7 @@ describe('shared section hierarchy across applications', () => {
     const rows = menu.sections.flatMap(section => section.items)
     expect(rows.find(row => row.id === 'finance-sales')?.children?.map(child => child.to)).toEqual(['/finance/sales/invoices', '/finance/sales/credit-notes', '/finance/partners?kind=customer'])
     expect(rows.find(row => row.id === 'finance-purchases')?.children?.map(child => child.to)).toEqual(['/finance/purchases/bills', '/finance/purchases/refunds', '/finance/partners?kind=vendor'])
-    expect(rows.find(row => row.id === 'finance-accounting')?.children?.map(child => child.to)).toEqual(['/finance/accounting/entries', '/finance/accounting/accounts'])
+    expect(rows.find(row => row.id === 'finance-accounting')?.children?.map(child => child.to)).toEqual(['/finance/accounting/entries', '/finance/accounting/templates', '/finance/accounting/accounts'])
     expect(rows.find(row => row.id === 'finance-reports')?.children?.some(child => child.to === '/finance/reports/vat')).toBe(true)
     expect(rows.some(row => row.id === 'sales-invoices')).toBe(false)
   })

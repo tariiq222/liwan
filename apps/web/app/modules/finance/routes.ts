@@ -33,7 +33,7 @@ export function financeNavActive(path: string, target: string): boolean | undefi
   if (target.includes('?')) return false
   if (target === '/finance') return path === '/finance'
   if (['/finance/sales', '/finance/purchases', '/finance/payments', '/finance/partners', '/finance/accounting', '/finance/bank', '/finance/reports', '/finance/budgets', '/finance/assets'].includes(target)) return under(path, target)
-  if (['/finance/sales/invoices', '/finance/sales/credit-notes', '/finance/purchases/bills', '/finance/purchases/refunds', '/finance/accounting/entries', '/finance/bank/statements'].includes(target)) {
+  if (['/finance/sales/invoices', '/finance/sales/credit-notes', '/finance/purchases/bills', '/finance/purchases/refunds', '/finance/accounting/entries', '/finance/accounting/templates', '/finance/bank/statements'].includes(target)) {
     return under(path, target) && path !== `${target}/new`
   }
   return undefined

@@ -16,7 +16,7 @@ DOCUMENTS = {'entry': 'entry', 'in_invoice': 'vendor_bill', 'out_invoice': 'cust
 def notify_hold(move, detail):
     company = move.company_id
     family = 'entries' if move.move_type == 'entry' else 'invoices'
-    users = move.env['liwan.access.service']._liwan_users_with_capability(company, f'finance.{family}.post')
+    users = move.env['liwan.access.service'].with_company(company)._liwan_users_with_capability(company, f'finance.{family}.post')
     author = move.liwan_recurring_author_id
     if author.active and company in author.company_ids:
         users |= author
@@ -28,7 +28,7 @@ def notify_hold(move, detail):
                            document=title, date=move.date, reason=reasons[move.liwan_hold_reason])
         if detail and move.liwan_hold_reason == 'posting_failed':
             text = f'{text} {detail}'
-        move.env['liwan.notify.service']._liwan_deliver(
+        move.env['liwan.notify.service'].with_company(company)._liwan_deliver(
             MOVE, move.id, HELD, partner, text, key=f'{HELD}:{move.id}:{partner.id}', values={'subject': title}, replace=True,
         )
 

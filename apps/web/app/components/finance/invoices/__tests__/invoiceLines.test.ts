@@ -71,6 +71,7 @@ describe('draft validation', () => {
 })
 
 const NO_APPROVAL = { required: false, status: 'not_required' as const, frozen: false, request_id: null, revision: null, document_revision: 0, allowed_actions: [], blocked_actions: [], steps: null, events: null, cycle: null, process_revision: null }
+const NO_SCHEDULE = { auto_post: 'no' as const, until: null, origin_id: null, author: null, held: null }
 
 describe('editor state', () => {
   const record: FinanceInvoiceDetail = {
@@ -78,7 +79,7 @@ describe('editor state', () => {
     journal: { id: 1, name: 'Purchases' }, partner: { id: 5, name: 'Acme' },
     date: '2026-04-02', invoice_date: '2026-04-01', invoice_date_due: null, payment_term: null, ref: 'R1',
     currency: 'SAR', amount_untaxed: 30, amount_tax: 4.5, amount_total: 34.5, amount_residual: 34.5,
-    zatca: null, zatca_environment: null, debit_origin: null, credit_origin: null, approval: NO_APPROVAL, allowed_actions: [], blocked_actions: [],
+    zatca: null, zatca_environment: null, debit_origin: null, credit_origin: null, schedule: NO_SCHEDULE, approval: NO_APPROVAL, allowed_actions: [], blocked_actions: [],
     lines: [{ id: 1, name: 'Item', product: null, account: { id: 40, name: 'Purchases' }, quantity: 3, price_unit: 10, discount: 0, taxes: [{ id: 2, name: 'VAT' }], price_subtotal: 30, price_total: 34.5, analytic_distribution: [], asset_profile: null, asset: null }],
   }
 
@@ -198,7 +199,7 @@ describe('a product on a line', () => {
     const invoice: FinanceInvoiceDetail = {
       id: 1, name: '', move_type: 'out_invoice', state: 'draft', payment_state: 'not_paid', partner: { id: 5, name: 'P' }, journal: { id: 1, name: 'J' },
       date: '2026-04-01', invoice_date: null, invoice_date_due: null, payment_term: null, currency: 'SAR', amount_untaxed: 0, amount_tax: 0, amount_total: 0, amount_residual: 0, zatca_environment: null,
-      ref: '', debit_origin: null, credit_origin: null, zatca: null, approval: NO_APPROVAL, allowed_actions: [], blocked_actions: [],
+      ref: '', debit_origin: null, credit_origin: null, zatca: null, schedule: NO_SCHEDULE, approval: NO_APPROVAL, allowed_actions: [], blocked_actions: [],
       lines: [{
         id: 3, name: 'Audit', product: { id: 9, name: 'Audit' }, account: null, quantity: 1, price_unit: 100, discount: 0, taxes: [{ id: 2, name: 'VAT' }],
         price_subtotal: 100, price_total: 115, analytic_distribution: [], asset_profile: null, asset: null,

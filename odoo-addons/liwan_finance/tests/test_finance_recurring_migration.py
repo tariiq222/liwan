@@ -19,11 +19,23 @@ def migrate(cr, version):
 @tagged('post_install', '-at_install', 'liwan')
 class TestFinanceRecurringMigration(RecurringCase):
     def test_existing_schedules_are_preserved_on_upgrade_only(self):
+        self.user_with('r1_mig_checker', ['finance.approvals.review', 'finance.entries.read'])
+        revision = self.configure(modules={'approvals': True})['revision']
+        self.assertEqual(self.api('POST', '/api/v1/finance/approval-processes/entry/default', json={'revision': revision}).status_code, 201)
+        self.configure(policy={'entry': {'approval': 'always', 'segregation': 'off'}})
         periodic = self.draft_entry(auto_post='yearly')
         once = self.draft_entry(auto_post='at_date')
         unchanged = self.draft_entry()
         unchanged.with_user(self.manager).auto_post = 'monthly'
+        frozen = self.draft_entry(auto_post='monthly')
+        frozen_detail = self.api('GET', f'/api/v1/finance/entries/{frozen.id}').json()
+        self.assertEqual(self.api('POST', f'/api/v1/finance/entries/{frozen.id}/approval/submit', json={
+            'document_revision': frozen_detail['approval']['document_revision'],
+        }).status_code, 201)
+        frozen_rev = frozen.liwan_control_revision
         (periodic | once)._liwan_schedule_write({'liwan_recurring_author_id': False})
+        self.env.cr.execute('UPDATE account_move SET liwan_recurring_author_id = NULL WHERE id = %s', (frozen.id,))
+        self.env.invalidate_all()
         settings = self.env['liwan.finance.settings']._liwan_row(self.company)
         settings.write({'module_recurring': False})
         migrate(self.env.cr, False)
@@ -35,4 +47,6 @@ class TestFinanceRecurringMigration(RecurringCase):
             self.assertTrue(settings.module_recurring)
             self.assertEqual(once.liwan_recurring_author_id, once.create_uid)
             self.assertEqual(periodic.liwan_recurring_author_id, periodic.create_uid)
+            self.assertEqual(frozen.liwan_recurring_author_id, frozen.create_uid)
+            self.assertEqual(frozen.liwan_control_revision, frozen_rev)
             self.assertEqual(unchanged.liwan_recurring_author_id, self.manager)

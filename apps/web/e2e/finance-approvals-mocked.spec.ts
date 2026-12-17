@@ -76,6 +76,8 @@ const makeInitialSettings = (): FinanceSettings => ({
   statement_locked_lines: 'refuse_file',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
+  recurring_on_lock: 'refuse_notify',
+  scheduled_document_count: 0,
   payment_posting_mode: 'immediate',
   approved_invoice_max_age_days: null,
   policy: {
@@ -118,6 +120,7 @@ const makeInvoice = (): FinanceInvoiceDetail => ({
   credit_origin: null,
   zatca: null,
   lines: [{ id: 1, name: 'استشارات', product: null, account: { id: 40, name: 'إيرادات' }, quantity: 1, price_unit: 1000, discount: 0, taxes: [], price_subtotal: 1000, price_total: 1150, analytic_distribution: [], asset_profile: null, asset: null }],
+  schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null },
   approval: {
     required: true,
     status: 'not_submitted',

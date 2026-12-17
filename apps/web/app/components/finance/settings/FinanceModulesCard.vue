@@ -15,6 +15,7 @@ const busy = ref<FinanceModuleKey | null>(null)
 const refusal = ref<{ key: FinanceModuleKey; message: string } | null>(null)
 const message = ref('')
 const confirmingDisableApprovals = ref(false)
+const confirmingDisableRecurring = ref(false)
 
 const locked = computed(() => !hydrated.value || !props.canEdit || busy.value !== null)
 const refusedKey = (error: ApiError): FinanceModuleKey | null => {
@@ -30,6 +31,7 @@ async function applyToggle(key: FinanceModuleKey, value: boolean) {
   try {
     await save({ modules: { [key]: value }, revision: props.settings.revision })
     confirmingDisableApprovals.value = false
+    confirmingDisableRecurring.value = false
   } catch (error) {
     if (error instanceof ApiError && error.status === 409 && error.code === 'conflict') {
       message.value = t('app.settingsConflict')
@@ -48,6 +50,10 @@ async function toggle(key: FinanceModuleKey, value: boolean) {
   if (locked.value || props.settings.modules[key] === value) return
   if (key === 'approvals' && !value && props.settings.pending_approval_count > 0) {
     confirmingDisableApprovals.value = true
+    return
+  }
+  if (key === 'recurring' && !value && props.settings.scheduled_document_count > 0) {
+    confirmingDisableRecurring.value = true
     return
   }
   await applyToggle(key, value)
@@ -74,6 +80,19 @@ async function toggle(key: FinanceModuleKey, value: boolean) {
         data-testid="finance-approvals-disable-confirm"
         @confirm="applyToggle('approvals', false)"
         @cancel="confirmingDisableApprovals = false"
+      />
+      <SharedInlineConfirm
+        v-if="key === 'recurring' && confirmingDisableRecurring"
+        class="mt-3"
+        color="warning"
+        :title="t('finance.sections.recurringDisable.title')"
+        :description="t('finance.sections.recurringDisable.description', { count: settings.scheduled_document_count }, settings.scheduled_document_count)"
+        :confirm-label="t('finance.sections.recurringDisable.confirm')"
+        :pending="busy === 'recurring'"
+        :disabled="locked"
+        data-testid="finance-recurring-disable-confirm"
+        @confirm="applyToggle('recurring', false)"
+        @cancel="confirmingDisableRecurring = false"
       />
     </li>
   </SharedSettingsList>

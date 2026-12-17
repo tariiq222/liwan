@@ -266,7 +266,15 @@
         "budget_line_created": "إضافة سطر موازنة",
         "budget_line_changed": "تعديل سطر موازنة",
         "budget_line_deleted": "حذف سطر موازنة",
-        "budget_lines_distributed": "توزيع سطر موازنة على مراكز التكلفة"
+        "budget_lines_distributed": "توزيع سطر موازنة على مراكز التكلفة",
+        "schedule_set": "ضبط جدولة ترحيل",
+        "schedule_cleared": "إيقاف جدولة ترحيل",
+        "scheduled_posted": "ترحيل مستند مجدول",
+        "recurring_held": "تعليق مستند مجدول",
+        "recurring_redated": "نقل تاريخ مستند مجدول إلى أول يوم مفتوح",
+        "entry_template_created": "إنشاء قالب قيد",
+        "entry_template_changed": "تعديل قالب قيد",
+        "entry_template_deleted": "حذف قالب قيد"
       },
       "records": {
         "invoice": "فاتورة",
@@ -280,6 +288,7 @@
         "account_bank_statement": "كشف بنكي",
         "account_bank_statement_line": "سطر كشف بنكي",
         "account_journal": "يومية",
+        "account_move_template": "قالب قيد",
         "account_payment": "دفعة",
         "account_payment_term": "شرط دفع",
         "account_tax": "ضريبة",

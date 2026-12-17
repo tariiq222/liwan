@@ -166,7 +166,9 @@ class AccountMove(models.Model):
         tax = self._affect_tax_report()
         locked = is_period_locked(accounting_date(self), self.journal_id, tax, company=company)
         if self.move_type == 'out_invoice':
-            if locked or is_period_locked(self.date, self.journal_id, tax, company=company):
+            if locked or is_period_locked(self.date, self.journal_id, tax, company=company) or (
+                control.rewrite_date(self) and is_period_locked(control.posting_day(self), self.journal_id, tax, company=company)
+            ):
                 return 'hold', 'period_locked'
             if self.invoice_date != control.posting_day(self) and not control.rewrite_date(self):
                 return 'hold', 'invoice_date_past'
@@ -185,7 +187,7 @@ class AccountMove(models.Model):
             if (kind.name == 'entry' and not self.liwan_approval_request_id
                     and settings._liwan_choice('recurring_on_lock', company) == 'next_open_day'):
                 day = self._get_accounting_date(self.date, tax)
-                if not is_period_locked(day, self.journal_id, tax, company=company):
+                if day <= fields.Date.context_today(self) and not is_period_locked(day, self.journal_id, tax, company=company):
                     return 'post_anchored', day
             return 'hold', 'period_locked'
         return 'post', None
@@ -241,14 +243,20 @@ class AccountMove(models.Model):
     def _liwan_post_scheduled_batch(self):
         # Partition CE's actual selection, not another search: overdue copies must wait until the next run.
         batch = self.with_context(_liwan_scheduled=None)
+        today = fields.Date.context_today(self)
         posted = ready = batch.browse()
         try:
             with self.env.cr.savepoint():
                 for move in batch.sorted('id'):
-                    control.lock_policies(move.company_id)
-                    if not move.try_lock_for_update() or move.state != 'draft' or move.auto_post == 'no':
-                        continue
-                    control.lock_documents(move)
+                    try:
+                        control.lock_policies(move.company_id)
+                        if not move.try_lock_for_update() or move.state != 'draft' or move.auto_post == 'no' or move.date > today:
+                            continue
+                        control.lock_documents(move)
+                    except LiwanAccessRule as error:
+                        if error.code == 'conflict':
+                            continue
+                        raise
                     verdict, value = move._liwan_schedule_verdict()
                     if verdict == 'hold':
                         move._liwan_hold_schedule(value)
@@ -277,5 +285,10 @@ class AccountMove(models.Model):
                     move._liwan_hold_schedule(reason if verdict == 'hold' else 'posting_failed', detail)
             except Exception:
                 _logger.exception('Could not continue recurring document %s after a posting failure', move.id)
-                move._liwan_hold_schedule('posting_failed', detail, copy=False)
+                try:
+                    with self.env.cr.savepoint():
+                        move._liwan_hold_schedule('posting_failed', detail, copy=False)
+                except Exception:
+                    _logger.exception('Fallback hold failed for recurring document %s; marking held directly', move.id)
+                    move._liwan_schedule_write({'auto_post': 'no', _HOLD: 'posting_failed'})
         return True

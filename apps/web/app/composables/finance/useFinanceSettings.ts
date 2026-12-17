@@ -93,14 +93,16 @@ export function useSaveFinanceSettings() {
         || body.payment_posting_mode !== undefined
         || body.approved_invoice_max_age_days !== undefined
         || body.branch_policy !== undefined
+      const recurringChanged = body.modules?.recurring !== undefined || body.recurring_on_lock !== undefined
       await Promise.all([
         qc.invalidateQueries({ queryKey: financePresetsKey }),
         // The depreciation policy changes year-end blockers even before any assets are posted.
         ...(body.locked_depreciation !== undefined ? [qc.invalidateQueries({ queryKey: financeClosingKeys.all })] : []),
-        // The bill date policy or approval policies can change which actions cached drafts offer.
-        ...(body.locked_bill_date !== undefined || approvalChanged ? [qc.invalidateQueries({ queryKey: financeInvoiceKeys.all })] : []),
+        // The bill date, recurring or approval policies can change which actions cached drafts offer.
+        ...(body.locked_bill_date !== undefined || approvalChanged || recurringChanged ? [qc.invalidateQueries({ queryKey: financeInvoiceKeys.all })] : []),
+        ...(approvalChanged || recurringChanged ? [qc.invalidateQueries({ queryKey: financeEntryKeys.all })] : []),
+        ...(recurringChanged ? [qc.invalidateQueries({ queryKey: ['finance', 'entry-templates'] })] : []),
         ...(approvalChanged ? [
-          qc.invalidateQueries({ queryKey: financeEntryKeys.all }),
           qc.invalidateQueries({ queryKey: financePaymentKeys.all }),
           qc.invalidateQueries({ queryKey: ['finance', 'approvals'] }),
         ] : []),

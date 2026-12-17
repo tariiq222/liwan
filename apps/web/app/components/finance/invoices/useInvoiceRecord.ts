@@ -11,10 +11,12 @@ import {
   useFinanceZatcaSubmit,
   type FinanceInvoiceTransition,
 } from '@/composables/finance/useFinanceInvoices'
+import { recordChildTo } from '@/utils/recordListOrigin'
 import { offeredMenuItems, readFinanceActions } from '../financeActions'
 import { FINANCE_APPROVAL_STATUS_TONE } from '../approvalErrors'
 import { registerPaymentLink } from '../payments/paymentModel'
 import { financeErrorMessage } from '../financeErrors'
+import { scheduleStatusBadge } from '../schedule/scheduleModel'
 import { financeErrorKey, zatcaSubmissionFromDetails } from './invoiceErrors'
 import { INVOICE_KINDS, invoiceKindOf, invoiceRecordPath, invoiceTitle, reversedMoveType, type FinanceMoveType } from './invoiceKinds'
 import { INVOICE_STATE_TONE, PAYMENT_STATE_TONE, ZATCA_STATE_TONE } from './invoiceTones'
@@ -55,9 +57,11 @@ export function useInvoiceRecord(moveType: FinanceMoveType) {
   const tags = computed<PageHeaderTag[]>(() => {
     const record = invoice.value
     if (!record) return []
+    const sched = scheduleStatusBadge(record.schedule)
     return [
       statusTag({ tone: INVOICE_STATE_TONE[record.state], label: t(`financeDocuments.states.${record.state}`) }, 'finance-invoice-state'),
       ...(record.approval.status !== 'not_required' ? [statusTag({ tone: FINANCE_APPROVAL_STATUS_TONE[record.approval.status], label: t(`finance.approval.status.${record.approval.status}`) }, 'finance-invoice-approval-state')] : []),
+      ...(sched ? [statusTag({ tone: sched.tone, label: t(sched.labelKey) }, 'finance-invoice-schedule-state')] : []),
       ...(record.state === 'posted' ? [statusTag({ tone: PAYMENT_STATE_TONE[record.payment_state], label: t(`financeDocuments.paymentStates.${record.payment_state}`) }, 'finance-invoice-payment-state')] : []),
       ...(record.zatca ? [statusTag({ tone: ZATCA_STATE_TONE[record.zatca.submission.state], label: `${t('financeDocuments.zatca.short')}: ${t(`financeDocuments.zatcaStates.${record.zatca.submission.state}`)}` }, 'finance-invoice-zatca-state')] : []),
       ...(record.partner ? [{ label: record.partner.name, kind: 'person' as const, icon: 'i-lucide-user', testId: 'finance-invoice-partner' }] : []),
@@ -173,6 +177,13 @@ export function useInvoiceRecord(moveType: FinanceMoveType) {
     debitOriginTo: computed(() => invoice.value?.debit_origin ? { path: invoiceRecordPath(invoice.value.move_type, invoice.value.debit_origin.id), query: { returnTo: backTo.value } } : null),
     // The sales order this document was made from (the Sales bridge), coming back to this document.
     sourceOrderTo: computed(() => invoice.value?.source_order ? { path: `/sales/${invoice.value.source_order.id}`, query: { returnTo: route.path } } : null),
+    scheduleTo: computed(() => validId.value && (moveType === 'out_invoice' || moveType === 'in_invoice')
+      ? recordChildTo(`${invoiceRecordPath(moveType, id.value)}/schedule`, route.query, origins.value, route.hash)
+      : null),
+    scheduleOriginTo: computed(() => {
+      const originId = invoice.value?.schedule.origin_id
+      return originId && originId !== invoice.value?.id ? { path: invoiceRecordPath(invoice.value!.move_type, originId), query: { returnTo: backTo.value } } : null
+    }),
     posting: transition.isPending,
     removing: removal.isPending,
     creatingDebitNote: debitNote.isPending,

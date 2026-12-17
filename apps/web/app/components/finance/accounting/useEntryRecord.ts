@@ -7,12 +7,15 @@ import {
   useFinanceEntryTransition,
   type FinanceEntryTransition,
 } from '@/composables/finance/useFinanceEntries'
+import { recordChildTo } from '@/utils/recordListOrigin'
 import { financeErrorMessage } from '../financeErrors'
 import { FINANCE_APPROVAL_STATUS_TONE } from '../approvalErrors'
 import { offeredMenuItems, readFinanceActions } from '../financeActions'
+import { scheduleStatusBadge } from '../schedule/scheduleModel'
 import { entryErrorKey } from './entryErrors'
-import { ENTRIES_PATH, entryTitle } from './entryPaths'
+import { ENTRIES_PATH, entryRecordPath, entryTitle } from './entryPaths'
 import { ENTRY_STATE_TONE } from './entryTones'
+import { TEMPLATES_PATH } from '../templates/templateModel'
 
 export type EntryConfirmation = 'post' | 'reset' | 'unreconcile' | 'delete'
 
@@ -34,7 +37,7 @@ export function useEntryRecord() {
   const validId = computed(() => Number.isSafeInteger(id.value) && id.value > 0)
   const query = useFinanceEntry(computed(() => validId.value ? id.value : null))
   const entry = computed(() => query.data.value)
-  const backTo = computed(() => safeReturnTo(route.query.returnTo, ENTRIES_PATH, [ENTRIES_PATH]))
+  const backTo = computed(() => safeReturnTo(route.query.returnTo, ENTRIES_PATH, [ENTRIES_PATH, TEMPLATES_PATH]))
   const actions = computed(() => entry.value ? readFinanceActions(entry.value) : null)
   const title = computed(() => entry.value ? entryTitle(entry.value, t('financeAccounting.draftNumber')) : t('financeAccounting.entries.record'))
   const error = computed(() => query.error.value ?? (validId.value ? null : new ApiError(404, 'not_found', t('errors.generic'))))
@@ -42,9 +45,11 @@ export function useEntryRecord() {
   const tags = computed<PageHeaderTag[]>(() => {
     const record = entry.value
     if (!record) return []
+    const sched = scheduleStatusBadge(record.schedule)
     return [
       statusTag({ tone: ENTRY_STATE_TONE[record.state], label: t(`financeAccounting.states.${record.state}`) }, 'finance-entry-state'),
       ...(record.approval.status !== 'not_required' ? [statusTag({ tone: FINANCE_APPROVAL_STATUS_TONE[record.approval.status], label: t(`finance.approval.status.${record.approval.status}`) }, 'finance-entry-approval-state')] : []),
+      ...(sched ? [statusTag({ tone: sched.tone, label: t(sched.labelKey) }, 'finance-entry-schedule-state')] : []),
       { label: record.journal.name, kind: 'category', icon: 'i-lucide-book-open', testId: 'finance-entry-journal' },
     ]
   })
@@ -130,6 +135,11 @@ export function useEntryRecord() {
     editing,
     edit,
     backTo,
+    scheduleTo: computed(() => validId.value ? recordChildTo(`${entryRecordPath(id.value)}/schedule`, route.query, [ENTRIES_PATH], route.hash) : null),
+    scheduleOriginTo: computed(() => {
+      const originId = entry.value?.schedule.origin_id
+      return originId && originId !== entry.value?.id ? { path: entryRecordPath(originId), query: { returnTo: backTo.value } } : null
+    }),
     actionError,
     ask,
     applyConfirmation,

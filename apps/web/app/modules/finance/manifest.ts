@@ -1,6 +1,6 @@
 import { FinanceZatcaCertificateBellKindSchema } from '@liwan/contracts'
 import type { AppContextLink, AppIcon, AppManifest, AppSection } from '../types'
-import { financeBellHref, financeBellTitle } from './bell'
+import { FINANCE_RECURRING_HELD_BELL_KIND, financeBellHref, financeBellTitle, financeRecurringBellHref, financeRecurringBellTitle } from './bell'
 import { financeNavActive, financeSectionOf, invoiceRecordPath, type FinanceSection } from './routes'
 import { costCenterPicker } from './recordPicker'
 import { invoicesSearch, partnersSearch } from './search'
@@ -48,6 +48,7 @@ const SUB_LISTS: Partial<Record<FinanceSection, AppContextLink[]>> = {
   ],
   accounting: [
     { id: 'accounting-entries', labelKey: 'finance.nav.entries', icon: 'i-lucide-notebook-pen', to: '/finance/accounting/entries', capability: 'finance.entries.read', section: 'finance.nav.accounting' },
+    { id: 'accounting-templates', labelKey: 'finance.nav.entryTemplates', icon: 'i-lucide-file-spreadsheet', to: '/finance/accounting/templates', capability: 'finance.entries.read', section: 'finance.nav.accounting' },
     { id: 'accounting-accounts', labelKey: 'finance.nav.accounts', icon: 'i-lucide-list-tree', to: '/finance/accounting/accounts', capability: 'finance.accounts.read', section: 'finance.nav.accounting' },
   ],
   reports: [
@@ -69,14 +70,15 @@ const SUB_LISTS: Partial<Record<FinanceSection, AppContextLink[]>> = {
 
 // The optional sections a tenant switches in the finance settings. `01.finance-sections.global.ts` loads the switches from
 // `GET /finance/sections` into the tenant sections map (`finance.<module>`), and the access checks read them from there.
-// Budgets, assets and analytic accounting have screens; the other switches (multi-currency, recurring, cheques, approvals)
-// have none yet. Each key matches a module of the contract.
+// Budgets, assets, analytic accounting and recurring entries have screens; the other switches (multi-currency, cheques,
+// approvals) have none yet. Each key matches a module of the contract.
 const SETTINGS_TO = '/settings/apps/finance#modules'
 const MANAGE_SETTINGS = 'finance.setup.manage'
 const FINANCE_SECTIONS: AppSection[] = [
   { key: 'finance.budgets', labelKey: 'finance.nav.budgets', settingsTo: SETTINGS_TO, capability: MANAGE_SETTINGS },
   { key: 'finance.assets', labelKey: 'finance.nav.assets', settingsTo: SETTINGS_TO, capability: MANAGE_SETTINGS },
   { key: 'finance.analytic', labelKey: 'finance.nav.analyticSettings', settingsTo: SETTINGS_TO, capability: MANAGE_SETTINGS },
+  { key: 'finance.recurring', labelKey: 'finance.nav.entryTemplates', settingsTo: SETTINGS_TO, capability: MANAGE_SETTINGS },
 ]
 
 const manifest: AppManifest = {
@@ -132,7 +134,13 @@ const manifest: AppManifest = {
       { id: 'audit', labelKey: 'finance.settingsGroups.audit', parts: ['audit'] },
     ],
   },
-  bell: { capabilities: ['finance.zatca.read'], kinds: [{ kind: FinanceZatcaCertificateBellKindSchema.value, href: financeBellHref, title: financeBellTitle }] },
+  bell: {
+    capabilities: ['finance.zatca.read', 'finance.entries.read', 'finance.invoices.read'],
+    kinds: [
+      { kind: FinanceZatcaCertificateBellKindSchema.value, href: financeBellHref, title: financeBellTitle },
+      { kind: FINANCE_RECURRING_HELD_BELL_KIND, href: financeRecurringBellHref, title: financeRecurringBellTitle },
+    ],
+  },
   contextLinks: (path) => {
     const section = financeSectionOf(path)
     const create = CREATE[section]
@@ -152,13 +160,18 @@ const manifest: AppManifest = {
   routeCapabilities: [
     { pattern: /^\/finance\/partners\/(new|[^/]+\/edit)$/, capability: 'finance.partners.manage' },
     { pattern: /^\/finance\/partners(?:\/|$)/, capability: 'finance.partners.read' },
+    { pattern: /^\/finance\/sales\/invoices\/[^/]+\/schedule$/, capability: 'finance.invoices.post', section: 'finance.recurring' },
+    { pattern: /^\/finance\/purchases\/bills\/[^/]+\/schedule$/, capability: 'finance.invoices.post', section: 'finance.recurring' },
     { pattern: /^\/finance\/sales\/(invoices|credit-notes)\/(new|[^/]+\/edit)$/, capability: 'finance.invoices.manage' },
     { pattern: /^\/finance\/purchases\/(bills|refunds)\/(new|[^/]+\/edit)$/, capability: 'finance.invoices.manage' },
     { pattern: /^\/finance\/(sales|purchases)(?:\/|$)/, capability: 'finance.invoices.read' },
     { pattern: /^\/finance\/payments\/(new|transfer\/new|[^/]+\/edit)$/, capability: 'finance.payments.manage' },
     { pattern: /^\/finance\/payments(?:\/|$)/, capability: 'finance.payments.read' },
     { pattern: /^\/finance\/accounting\/entries\/new$/, capability: 'finance.entries.manage' },
+    { pattern: /^\/finance\/accounting\/entries\/[^/]+\/schedule$/, capability: 'finance.entries.post', section: 'finance.recurring' },
     { pattern: /^\/finance\/accounting\/entries(?:\/|$)/, capability: 'finance.entries.read' },
+    { pattern: /^\/finance\/accounting\/templates\/(?:new|[^/]+\/edit|[^/]+\/entries\/new)$/, capability: 'finance.entries.manage', section: 'finance.recurring' },
+    { pattern: /^\/finance\/accounting\/templates(?:\/|$)/, capability: 'finance.entries.read', section: 'finance.recurring' },
     { pattern: /^\/finance\/accounting\/accounts$/, capability: 'finance.accounts.read' },
     { pattern: /^\/finance\/bank\/statements\/new$/, capability: 'finance.bank.manage' },
     { pattern: /^\/finance\/bank\/statements\/[^/]+\/lines\/[^/]+$/, capability: 'finance.bank.manage' },
@@ -198,6 +211,7 @@ const manifest: AppManifest = {
     { id: 'finance.new-bill', labelKey: 'finance.nav.newBill', icon: 'i-lucide-shopping-cart', to: '/finance/purchases/bills/new', capability: 'finance.invoices.manage' },
     { id: 'finance.new-partner', labelKey: 'finance.nav.newPartner', icon: 'i-lucide-contact', to: '/finance/partners/new', capability: 'finance.partners.manage' },
     { id: 'finance.new-entry', labelKey: 'finance.nav.newEntry', icon: 'i-lucide-notebook-pen', to: '/finance/accounting/entries/new', capability: 'finance.entries.manage' },
+    { id: 'finance.new-entry-template', labelKey: 'finance.nav.newEntryTemplate', icon: 'i-lucide-file-spreadsheet', to: '/finance/accounting/templates/new', capability: 'finance.entries.manage' },
     { id: 'finance.new-budget', labelKey: 'finance.nav.newBudget', icon: 'i-lucide-target', to: '/finance/budgets/new', capability: 'finance.budgets.manage' },
     { id: 'finance.new-asset', labelKey: 'finance.nav.newAsset', icon: 'i-lucide-package', to: '/finance/assets/new', capability: 'finance.assets.manage' },
     { id: 'finance.new-statement', labelKey: 'finance.nav.newStatement', icon: 'i-lucide-building-2', to: '/finance/bank/statements/new', capability: 'finance.bank.manage' },

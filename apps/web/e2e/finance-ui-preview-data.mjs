@@ -22,9 +22,11 @@ const states = [{ id: 1, name: RIYADH.name, code: 'RD' }, { id: 2, name: MAKKAH.
 
 const SALES_JOURNAL = { id: 1, name: 'مبيعات العملاء' }
 const APPROVAL_SUMMARY = { required: false, status: 'not_required', frozen: false, request_id: null, revision: null, document_revision: 0, allowed_actions: [], blocked_actions: [] }
+const NO_SCHEDULE = { auto_post: 'no', until: null, origin_id: null, author: null, held: null }
 const draft = (id, move_type, partner, total) => ({
   id, name: null, move_type, state: 'draft', payment_state: 'not_paid', partner, journal: SALES_JOURNAL, date: '2026-10-01', invoice_date: null, invoice_date_due: null, payment_term: null,
   currency: 'SAR', amount_untaxed: total / 1.15, amount_tax: total - total / 1.15, amount_total: total, amount_residual: total, zatca_environment: null,
+  schedule: NO_SCHEDULE,
   approval: APPROVAL_SUMMARY,
 })
 const invoices = [
@@ -86,6 +88,8 @@ const financeSettings = {
   statement_locked_lines: 'refuse_file',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
+  recurring_on_lock: 'refuse_notify',
+  scheduled_document_count: 0,
   payment_posting_mode: 'immediate',
   approved_invoice_max_age_days: null,
   policy: {
