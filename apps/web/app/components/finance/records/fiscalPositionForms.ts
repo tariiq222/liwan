@@ -115,22 +115,49 @@ export function fiscalPositionDraftDirty(draft: FiscalPositionDraft, baseline: F
   return flat(draft) !== flat(baseline)
 }
 
-/** A fiscal position can only be modified from its owning company by a tax manager. */
+export interface FiscalPositionSession {
+  company: { id: number }
+  companies?: readonly { id: number }[]
+  is_root_company?: boolean
+}
+
+/**
+ * True when a visible fiscal position belongs to a strict ancestor company of the working session.
+ * A root company has no ancestors, so any other company visible from a root session is a child branch in scope;
+ * from a branch session, another visible company is an ancestor and read-only.
+ */
+export function isAncestorFiscalPosition(
+  position: Pick<FinanceFiscalPosition, 'company'>,
+  session: FiscalPositionSession | null | undefined,
+): boolean {
+  if (!session) return false
+  if (position.company.id === session.company.id) return false
+  return session.is_root_company !== true
+}
+
+/**
+ * A fiscal position can be edited by a tax manager when its owning company is in the session's manageable scope:
+ * the working company itself, or a child branch visible from an inherited root session whose membership the user holds.
+ * Ancestor positions viewed from a branch session stay read-only, matching backend `_require_manage_owner`.
+ */
 export function canEditFiscalPosition(
   position: Pick<FinanceFiscalPosition, 'company'>,
-  currentCompanyId: number | null | undefined,
+  session: FiscalPositionSession | null | undefined,
   canManage: boolean,
 ): boolean {
-  return canManage && currentCompanyId != null && position.company.id === currentCompanyId
+  if (!canManage || !session) return false
+  if (position.company.id === session.company.id) return true
+  if (session.is_root_company !== true) return false
+  return (session.companies ?? []).some(company => company.id === position.company.id)
 }
 
 /** Automatic/protected localization positions cannot be archived. */
 export function canArchiveFiscalPosition(
   position: Pick<FinanceFiscalPosition, 'company' | 'protected'>,
-  currentCompanyId: number | null | undefined,
+  session: FiscalPositionSession | null | undefined,
   canManage: boolean,
 ): boolean {
-  return canEditFiscalPosition(position, currentCompanyId, canManage) && !position.protected
+  return canEditFiscalPosition(position, session, canManage) && !position.protected
 }
 
 export function fiscalPositionErrorReason(error: unknown): string | null {

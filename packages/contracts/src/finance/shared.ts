@@ -26,6 +26,7 @@ export const financeApprovalBlockReasons = [
 
 export const financeTaxBlockReasons = [
   'purchase_nature_required', 'import_tax_mismatch', 'tax_setup_missing', 'fiscal_position_changed',
+  'invalid_tax_mapping',
 ] as const
 
 /**

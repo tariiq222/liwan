@@ -758,3 +758,191 @@ class TestFinanceImportVat(LiwanFinanceWriteCase):
             'lines': [{'name': 'New mapped service', 'quantity': 1, 'price_unit': 500, 'tax_ids': [self.sa_purchase_15.id]}],
         })
         self.assertEqual(new_draft['lines'][0]['taxes'], [{'id': dst2.id, 'name': dst2.name}])
+
+    def _new_sale_tax(self, name, amount=0.0):
+        account = self.env['account.account'].with_company(self.company).search([
+            ('company_ids', 'in', self.company.ids), ('account_type', '=', 'liability_current'),
+        ], limit=1)
+        tax = self.env['account.tax'].with_company(self.company).create({
+            'name': name, 'company_id': self.company.id, 'type_tax_use': 'sale',
+            'amount_type': 'percent', 'amount': amount,
+        })
+        tax.invoice_repartition_line_ids.filtered(lambda line: line.repartition_type == 'tax').account_id = account
+        tax.refund_repartition_line_ids.filtered(lambda line: line.repartition_type == 'tax').account_id = account
+        return tax
+
+    def test_blocked_actions_exposes_invalid_tax_mapping(self):
+        dst = self._new_sale_tax('Stripped Mapping Dest 0%')
+        position = self.api('POST', FPOS, json={
+            'name': 'Temporarily Mapped Pos',
+            'mappings': [{'source_tax_id': self.sa_sales_15.id, 'destination_tax_id': dst.id}],
+        }).json()
+        # A second position keeps ``dst`` scoped to a fiscal position so an empty position strips it.
+        self.api('POST', FPOS, json={
+            'name': 'Holder Pos',
+            'mappings': [{'source_tax_id': self.sa_sales_15.id, 'destination_tax_id': dst.id}],
+        })
+        buyer = self.api('POST', PARTNERS, json={
+            'name': 'Blocked Mapping Buyer', 'country_id': self.sa.id, 'fiscal_position_id': position['id'],
+        }).json()
+        draft = self.create_invoice({
+            'move_type': 'out_invoice', 'partner_id': buyer['id'], 'invoice_date': '2026-10-18',
+            'lines': [{'name': 'Mapped sale', 'quantity': 1, 'price_unit': 1000, 'tax_ids': [self.sa_sales_15.id]}],
+        })
+        self.assertEqual(draft['lines'][0]['taxes'][0]['id'], dst.id)
+        # Clearing all mappings leaves an empty fiscal position that strips the scoped destination tax on the draft.
+        latest_rev = self.api('GET', f'{FPOS}/{position["id"]}').json()['revision']
+        cleared = self.api('PATCH', f'{FPOS}/{position["id"]}', json={
+            'revision': latest_rev, 'mappings': [],
+        })
+        self.assertEqual(cleared.status_code, 200, cleared.text)
+        detail = self.api('GET', f'{INVOICES}/{draft["id"]}').json()
+        self.assertIn({'action': 'post', 'reason': 'invalid_tax_mapping'}, detail['blocked_actions'])
+        self._assert_reason(
+            self.api('POST', f'{INVOICES}/{draft["id"]}/post', json={}),
+            'invalid_tax_mapping', 'lines[0].tax_ids',
+        )
+
+    def test_lines_only_patch_updates_stale_fiscal_position_id(self):
+        buyer = self.api('POST', PARTNERS, json={'name': 'Stale FP Buyer', 'country_id': self.sa.id}).json()
+        draft = self.create_invoice({
+            'move_type': 'out_invoice', 'partner_id': buyer['id'], 'invoice_date': '2026-10-18',
+            'lines': [{'name': 'Initial sale', 'quantity': 1, 'price_unit': 1000, 'tax_ids': [self.sa_sales_15.id]}],
+        })
+        self.assertEqual(draft['fiscal_position']['id'], self.ksa.id)
+
+        dst = self._new_sale_tax('Override Zero 0%')
+        override_fp = self.api('POST', FPOS, json={
+            'name': 'Post-Draft Override FP',
+            'mappings': [{'source_tax_id': self.sa_sales_15.id, 'destination_tax_id': dst.id}],
+        }).json()
+        self.assertEqual(
+            self.api('PATCH', f'{PARTNERS}/{buyer["id"]}', json={'fiscal_position_id': override_fp['id']}).status_code,
+            200,
+        )
+        stale = self.api('GET', f'{INVOICES}/{draft["id"]}').json()
+        self.assertIn({'action': 'post', 'reason': 'fiscal_position_changed'}, stale['blocked_actions'])
+
+        # Lines-only PATCH (without partner_id) must persist the live fiscal_position_id and unblock posting.
+        patched = self.api('PATCH', f'{INVOICES}/{draft["id"]}', json={
+            'lines': [{'name': 'Reviewed sale', 'quantity': 1, 'price_unit': 1000, 'tax_ids': [self.sa_sales_15.id]}],
+        })
+        self.assertEqual(patched.status_code, 200, patched.text)
+        body = patched.json()
+        self.assertEqual(body['fiscal_position']['id'], override_fp['id'])
+        self.assertEqual(body['lines'][0]['taxes'], [{'id': dst.id, 'name': dst.name}])
+        self.assertEqual(body['blocked_actions'], [])
+        self.assertEqual(self.post_invoice(draft['id'])['state'], 'posted')
+
+        # Clearing an override back to no fiscal position (partner without country) also clears fiscal_position_id.
+        no_country = self.env['res.partner'].create({'name': 'No Country Clear FP', 'liwan_party': True})
+        self.assertEqual(
+            self.api('PATCH', f'{PARTNERS}/{no_country.id}', json={'fiscal_position_id': override_fp['id']}).status_code,
+            200,
+        )
+        draft2 = self.create_invoice({
+            'move_type': 'out_invoice', 'partner_id': no_country.id, 'invoice_date': '2026-10-18',
+            'lines': [{'name': 'Sale', 'quantity': 1, 'price_unit': 500, 'tax_ids': [self.sa_sales_15.id]}],
+        })
+        self.assertEqual(draft2['fiscal_position']['id'], override_fp['id'])
+        self.assertEqual(
+            self.api('PATCH', f'{PARTNERS}/{no_country.id}', json={'fiscal_position_id': None}).status_code,
+            200,
+        )
+        patched2 = self.api('PATCH', f'{INVOICES}/{draft2["id"]}', json={
+            'lines': [{'name': 'Sale reviewed', 'quantity': 1, 'price_unit': 500, 'tax_ids': [self.sa_sales_15.id]}],
+        })
+        self.assertEqual(patched2.status_code, 200, patched2.text)
+        self.assertIsNone(patched2.json()['fiscal_position'])
+        self.assertEqual(patched2.json()['lines'][0]['taxes'], [{'id': self.sa_sales_15.id, 'name': self.sa_sales_15.name}])
+
+    def test_preview_create_and_patch_match_journal_default_account_taxes(self):
+        revenue = self.env['account.account'].with_company(self.company).create({
+            'code': '409988', 'name': 'Default Taxed Revenue', 'account_type': 'income',
+            'company_ids': [Command.set(self.company.ids)],
+            'tax_ids': [Command.set(self.sa_sales_15.ids)],
+        })
+        journal = self.env['account.journal'].with_company(self.company).create({
+            'name': 'Taxed Default Sales', 'code': 'TDS1', 'type': 'sale',
+            'company_id': self.company.id, 'default_account_id': revenue.id,
+        })
+        domestic_buyer = self.api('POST', PARTNERS, json={'name': 'Default Tax Domestic', 'country_id': self.sa.id}).json()
+        for partner_id, expected_tax, expected_tax_amount, expected_total in (
+            (self.foreign_customer.id, self.sa_export_0, 0.0, 1000.0),
+            (domestic_buyer['id'], self.sa_sales_15, 150.0, 1150.0),
+        ):
+            with self.subTest(partner_id=partner_id):
+                preview = self.api('POST', PREVIEW, json={
+                    'move_type': 'out_invoice', 'partner_id': partner_id,
+                    'journal_id': journal.id, 'invoice_date': '2026-10-18',
+                    'lines': [{'price_unit': 1000, 'quantity': 1}],
+                })
+                self.assertEqual(preview.status_code, 200, preview.text)
+                pline = preview.json()['lines'][0]
+                self.assertEqual(pline['taxes'], [{'id': expected_tax.id, 'name': expected_tax.name}])
+                self.assertEqual((pline['untaxed'], pline['tax'], pline['total']), (1000.0, expected_tax_amount, expected_total))
+
+                created = self.create_invoice({
+                    'move_type': 'out_invoice', 'partner_id': partner_id,
+                    'journal_id': journal.id, 'invoice_date': '2026-10-18',
+                    'lines': [{'name': 'Free-text retainer', 'quantity': 1, 'price_unit': 1000}],
+                })
+                self.assertEqual(created['lines'][0]['taxes'], pline['taxes'])
+                self.assertEqual(
+                    (created['amount_untaxed'], created['amount_tax'], created['amount_total']),
+                    (pline['untaxed'], pline['tax'], pline['total']),
+                )
+
+                patch_preview = self.api('POST', PREVIEW, json={
+                    'invoice_id': created['id'], 'move_type': 'out_invoice', 'partner_id': partner_id,
+                    'invoice_date': '2026-10-18', 'lines': [{'price_unit': 2000, 'quantity': 1}],
+                })
+                self.assertEqual(patch_preview.status_code, 200, patch_preview.text)
+                patched = self.api('PATCH', f'{INVOICES}/{created["id"]}', json={
+                    'lines': [{'name': 'Free-text updated', 'quantity': 1, 'price_unit': 2000}],
+                })
+                self.assertEqual(patched.status_code, 200, patched.text)
+                pp = patch_preview.json()['lines'][0]
+                pbody = patched.json()
+                self.assertEqual(pbody['lines'][0]['taxes'], pp['taxes'])
+                self.assertEqual(
+                    (pbody['amount_untaxed'], pbody['amount_tax'], pbody['amount_total']),
+                    (pp['untaxed'], pp['tax'], pp['total']),
+                )
+
+    def test_draft_distinct_delivery_address_country_preserved_on_preview_and_patch(self):
+        sa_buyer = self.env['res.partner'].create({
+            'name': 'Riyadh HQ Buyer', 'country_id': self.sa.id, 'customer_rank': 1, 'liwan_party': True,
+        })
+        uk_delivery = self.env['res.partner'].create({
+            'name': 'London Warehouse', 'country_id': self.gb.id, 'liwan_party': True,
+        })
+        draft = self.env['account.move'].with_company(self.company).create({
+            'move_type': 'out_invoice',
+            'partner_id': sa_buyer.id,
+            'partner_shipping_id': uk_delivery.id,
+            'invoice_date': '2026-10-18',
+            'invoice_line_ids': [Command.create({
+                'name': 'Export shipment', 'quantity': 1, 'price_unit': 1000,
+                'tax_ids': [Command.set(self.sa_export_0.ids)],
+            })],
+        })
+        self.assertEqual(draft.fiscal_position_id, self.gcc)
+
+        preview = self.api('POST', PREVIEW, json={
+            'invoice_id': draft.id,
+            'move_type': 'out_invoice',
+            'partner_id': sa_buyer.id,
+            'invoice_date': '2026-10-18',
+            'lines': [{'price_unit': 500, 'quantity': 1, 'tax_ids': [self.sa_sales_15.id]}],
+        })
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(preview.json()['fiscal_position']['id'], self.gcc.id)
+        self.assertEqual(preview.json()['lines'][0]['taxes'], [{'id': self.sa_export_0.id, 'name': self.sa_export_0.name}])
+
+        patched = self.api('PATCH', f'{INVOICES}/{draft.id}', json={
+            'lines': [{'name': 'Updated export shipment', 'quantity': 1, 'price_unit': 500, 'tax_ids': [self.sa_sales_15.id]}],
+        })
+        self.assertEqual(patched.status_code, 200, patched.text)
+        self.assertEqual(patched.json()['fiscal_position']['id'], self.gcc.id)
+        self.assertEqual(patched.json()['lines'][0]['taxes'], [{'id': self.sa_export_0.id, 'name': self.sa_export_0.name}])

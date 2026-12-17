@@ -8,6 +8,7 @@ from .write_support import company_records
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
+    parse_positive_int,
     requires_feature,
 )
 from odoo.addons.liwan_finance.models.approval_control import lock
@@ -29,6 +30,22 @@ from odoo.addons.liwan_finance.serializers.tax import (
 
 def _company_taxes_domain():
     return [('company_id', 'in', request.env.companies.ids), ('type_tax_use', 'in', TAX_USES)]
+
+
+def _tax_list_domain(args):
+    include_ancestors = parse_choice(args.get('include_ancestors'), {'true', 'false'}, 'include_ancestors') == 'true'
+    companies = request.env.companies
+    if args.get('company_id'):
+        company_id = parse_positive_int(args['company_id'], 'company_id')
+        companies = companies.filtered(lambda company: company.id == company_id)
+        if not companies:
+            return [('id', '=', 0)]
+    # Strictly restrict ancestor widening to each scoped company's own parent chain (never sibling branches).
+    if include_ancestors:
+        company_domain = request.env['account.tax']._check_company_domain(companies)
+    else:
+        company_domain = [('company_id', 'in', companies.ids)]
+    return [*company_domain, ('type_tax_use', 'in', TAX_USES)]
 
 
 def _find_tax(tax_id):
@@ -122,7 +139,7 @@ class FinanceTaxController(http.Controller):
         require_capability('finance.taxes.read')
         args = request.httprequest.args
         archived = parse_choice(args.get('archived'), {'true', 'false'}, 'archived') == 'true'
-        domain = [*_company_taxes_domain(), ('active', '=', not archived)]
+        domain = [*_tax_list_domain(args), ('active', '=', not archived)]
         use = parse_choice(args.get('type_tax_use'), TAX_USES, 'type_tax_use')
         if use:
             domain.append(('type_tax_use', '=', use))

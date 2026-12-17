@@ -100,7 +100,10 @@ class LiwanFinanceAccessService(models.AbstractModel):
         """
         companies = super()._liwan_model_company_ids(model_name, operation)
         if (
-            model_name not in ('account.account', 'account.fiscal.position', 'account.tax', 'account.tax.repartition.line')
+            model_name not in (
+                'account.account', 'account.fiscal.position', 'account.tax',
+                'account.tax.group', 'account.tax.repartition.line',
+            )
             or operation != 'read'
             or not companies
         ):

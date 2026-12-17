@@ -19,7 +19,8 @@
       "purchase_nature_required": "Choose the purchase supply nature (imported goods, imported services or customs VAT) on cross-border vendor lines before posting.",
       "import_tax_mismatch": "A line tax conflicts with the required Saudi import VAT treatment or vendor country. Review and update the draft before posting.",
       "tax_setup_missing": "A required Saudi import VAT tax or a tax used on this draft is missing or archived. Review Taxes and update the draft.",
-      "fiscal_position_changed": "The partner fiscal position or its tax mappings changed since this draft was saved. Review and save the draft lines before posting."
+      "fiscal_position_changed": "The partner fiscal position or its tax mappings changed since this draft was saved. Review and save the draft lines before posting.",
+      "invalid_tax_mapping": "The fiscal position tax mapping is invalid or strips a required tax. Review the fiscal position and update the draft lines before posting."
     },
     "nav": {
       "overview": "Overview",

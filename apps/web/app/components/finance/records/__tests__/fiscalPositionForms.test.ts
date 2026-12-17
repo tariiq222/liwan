@@ -14,6 +14,7 @@ import {
   fiscalPositionMappingProblem,
   fiscalPositionPatch,
   fiscalPositionValid,
+  isAncestorFiscalPosition,
   newFiscalPositionMapping,
 } from '../fiscalPositionForms'
 
@@ -116,15 +117,47 @@ describe('fiscalPositionForms', () => {
     expect(fiscalPositionDraftDirty(a, b)).toBe(true)
   })
 
-  it('enforces owning-company edit and non-protected archive UI gates', () => {
-    expect(canEditFiscalPosition(MANUAL_POS, 1, true)).toBe(true)
-    expect(canEditFiscalPosition(MANUAL_POS, 2, true)).toBe(false)
-    expect(canEditFiscalPosition(MANUAL_POS, 1, false)).toBe(false)
-    expect(canEditFiscalPosition(PROTECTED_POS, 1, true)).toBe(true)
+  it('distinguishes manageable own/child-branch positions from ancestor read-only positions', () => {
+    const rootOnly = { company: { id: 1 }, companies: [{ id: 1 }], is_root_company: true }
+    const rootWithBranch = { company: { id: 1 }, companies: [{ id: 1 }, { id: 2 }], is_root_company: true }
+    const branchOnly = { company: { id: 2 }, companies: [{ id: 2 }], is_root_company: false }
+    const multiCompanyInBranch = { company: { id: 2 }, companies: [{ id: 1 }, { id: 2 }], is_root_company: false }
+    const branchManualPos = { ...MANUAL_POS, id: 4, company: { id: 2, name: 'الفرع' } }
+    const branchProtectedPos = { ...PROTECTED_POS, id: 5, company: { id: 2, name: 'الفرع' } }
 
-    expect(canArchiveFiscalPosition(MANUAL_POS, 1, true)).toBe(true)
-    expect(canArchiveFiscalPosition(PROTECTED_POS, 1, true)).toBe(false)
-    expect(canArchiveFiscalPosition(MANUAL_POS, 2, true)).toBe(false)
+    // Root session owns company 1 and has no ancestors: child branch positions in scope are editable, never mislabeled.
+    expect(isAncestorFiscalPosition(MANUAL_POS, rootOnly)).toBe(false)
+    expect(canEditFiscalPosition(MANUAL_POS, rootOnly, true)).toBe(true)
+    expect(canEditFiscalPosition(MANUAL_POS, rootOnly, false)).toBe(false)
+    expect(canEditFiscalPosition(PROTECTED_POS, rootOnly, true)).toBe(true)
+    expect(canArchiveFiscalPosition(MANUAL_POS, rootOnly, true)).toBe(true)
+    expect(canArchiveFiscalPosition(PROTECTED_POS, rootOnly, true)).toBe(false)
+
+    // Inherited parent manager working in root can edit and archive child branch positions.
+    expect(isAncestorFiscalPosition(branchManualPos, rootWithBranch)).toBe(false)
+    expect(canEditFiscalPosition(branchManualPos, rootWithBranch, true)).toBe(true)
+    expect(canArchiveFiscalPosition(branchManualPos, rootWithBranch, true)).toBe(true)
+    expect(canEditFiscalPosition(branchProtectedPos, rootWithBranch, true)).toBe(true)
+    expect(canArchiveFiscalPosition(branchProtectedPos, rootWithBranch, true)).toBe(false)
+    // Root manager without membership in an unrelated company stays fail-closed.
+    expect(canEditFiscalPosition(branchManualPos, rootOnly, true)).toBe(false)
+
+    // Branch-only manager sees root position as ancestor read-only and owns its own branch position.
+    expect(isAncestorFiscalPosition(MANUAL_POS, branchOnly)).toBe(true)
+    expect(canEditFiscalPosition(MANUAL_POS, branchOnly, true)).toBe(false)
+    expect(canArchiveFiscalPosition(MANUAL_POS, branchOnly, true)).toBe(false)
+    expect(isAncestorFiscalPosition(branchManualPos, branchOnly)).toBe(false)
+    expect(canEditFiscalPosition(branchManualPos, branchOnly, true)).toBe(true)
+    expect(canArchiveFiscalPosition(branchManualPos, branchOnly, true)).toBe(true)
+
+    // Multi-company manager switched into a branch session still sees root position as ancestor read-only.
+    expect(isAncestorFiscalPosition(MANUAL_POS, multiCompanyInBranch)).toBe(true)
+    expect(canEditFiscalPosition(MANUAL_POS, multiCompanyInBranch, true)).toBe(false)
+    expect(canArchiveFiscalPosition(MANUAL_POS, multiCompanyInBranch, true)).toBe(false)
+
+    // Unloaded session is never editable or ancestor-flagged.
+    expect(isAncestorFiscalPosition(MANUAL_POS, null)).toBe(false)
+    expect(canEditFiscalPosition(MANUAL_POS, null, true)).toBe(false)
   })
 
   it('extracts structured details.reason before falling back to code', () => {

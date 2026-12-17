@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  FinanceActionBlockReasonSchema,
   FinanceAuditActionSchema,
   FinanceFiscalPositionCreateSchema,
   FinanceFiscalPositionDetailSchema,
@@ -78,6 +79,12 @@ describe('fiscal position schemas', () => {
       'purchase_nature_required', 'import_tax_mismatch', 'tax_setup_missing', 'fiscal_position_changed',
     ]) {
       expect(FinanceFiscalPositionErrorReasonSchema.parse(reason)).toBe(reason)
+    }
+    for (const reason of [
+      'purchase_nature_required', 'import_tax_mismatch', 'tax_setup_missing',
+      'fiscal_position_changed', 'invalid_tax_mapping',
+    ]) {
+      expect(FinanceActionBlockReasonSchema.parse(reason)).toBe(reason)
     }
     for (const action of [
       'fiscal_position_created', 'fiscal_position_changed', 'fiscal_position_archived', 'fiscal_position_unarchived',

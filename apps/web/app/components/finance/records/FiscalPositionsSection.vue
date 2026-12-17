@@ -18,7 +18,6 @@ const { can } = useAccess()
 const { me } = useMe()
 const route = useRoute()
 const canManage = computed(() => can('finance.taxes.manage'))
-const currentCompanyId = computed(() => me.value?.company.id ?? null)
 const list = useRecordList<FinanceFiscalPosition>({
   fallbackPath: '/settings/apps/finance/fiscal-positions',
   background: () => props.background,
@@ -48,14 +47,14 @@ function actions(position: FinanceFiscalPosition): RowAction[] {
   const rows: RowAction[] = [
     { label: t('financeRecords.fiscalPositions.actions.view'), icon: 'i-lucide-eye', to: detailTo(position) },
   ]
-  if (canEditFiscalPosition(position, currentCompanyId.value, canManage.value)) {
+  if (canEditFiscalPosition(position, me.value, canManage.value)) {
     rows.push({
       label: t('financeRecords.actions.edit'),
       icon: 'i-lucide-pencil',
       to: { path: `/settings/apps/finance/fiscal-positions/${position.id}/edit`, query: returnToQuery(route.fullPath) },
     })
   }
-  if (canArchiveFiscalPosition(position, currentCompanyId.value, canManage.value)) {
+  if (canArchiveFiscalPosition(position, me.value, canManage.value)) {
     rows.push({
       label: t(`financeRecords.actions.${position.active ? 'archive' : 'unarchive'}`),
       icon: position.active ? 'i-lucide-archive' : 'i-lucide-archive-restore',

@@ -4,7 +4,11 @@ import type { FinanceFiscalPositionMapping } from '@liwan/contracts'
 import type { PageHeaderTag } from '@liwan/ui/app/utils/pageHeaderTag'
 import { returnToQuery, safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
 import RecordArchiveConfirm from '@/components/finance/records/RecordArchiveConfirm.vue'
-import { canArchiveFiscalPosition, canEditFiscalPosition } from '@/components/finance/records/fiscalPositionForms'
+import {
+  canArchiveFiscalPosition,
+  canEditFiscalPosition,
+  isAncestorFiscalPosition,
+} from '@/components/finance/records/fiscalPositionForms'
 import { useArchiveFiscalPosition, useFiscalPosition } from '@/composables/finance/useFiscalPositions'
 import { queryPositiveInt } from '@/utils/routeQuery'
 
@@ -16,7 +20,6 @@ const hydrated = useHydrated()
 const route = useRoute()
 const canRead = computed(() => can('finance.taxes.read'))
 const canManage = computed(() => can('finance.taxes.manage'))
-const currentCompanyId = computed(() => me.value?.company.id ?? null)
 const id = computed(() => queryPositiveInt(route.params.id))
 const query = useFiscalPosition(id, canRead)
 const position = computed(() => query.data.value)
@@ -28,9 +31,9 @@ const pageError = computed(() => {
   return query.error.value
 })
 
-const canEdit = computed(() => !!position.value && canEditFiscalPosition(position.value, currentCompanyId.value, canManage.value))
-const canArchive = computed(() => !!position.value && canArchiveFiscalPosition(position.value, currentCompanyId.value, canManage.value))
-const isAncestorOwned = computed(() => !!position.value && currentCompanyId.value !== null && position.value.company.id !== currentCompanyId.value)
+const canEdit = computed(() => !!position.value && canEditFiscalPosition(position.value, me.value, canManage.value))
+const canArchive = computed(() => !!position.value && canArchiveFiscalPosition(position.value, me.value, canManage.value))
+const isAncestorOwned = computed(() => !!position.value && isAncestorFiscalPosition(position.value, me.value))
 
 const tags = computed<PageHeaderTag[]>(() => {
   if (!position.value) return []

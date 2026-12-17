@@ -22,6 +22,7 @@ const props = defineProps<{ position?: FinanceFiscalPositionDetail }>()
 const emit = defineEmits<{ done: [id: number]; cancel: []; reload: [] }>()
 const { t } = useI18n()
 const { can } = useAccess()
+const { me } = useMe()
 const hydrated = useHydrated()
 const baseline = fiscalPositionDraft(props.position)
 const draft = reactive(fiscalPositionDraft(props.position))
@@ -35,18 +36,49 @@ const isProtected = computed(() => !!props.position?.protected)
 const mappingProblem = computed(() => fiscalPositionMappingProblem(draft.mappings))
 const valid = computed(() => fiscalPositionValid(draft))
 
-const taxesQuery = useSetupTaxes({ archived: 'false', limit: 100, offset: 0 }, () => can('finance.taxes.read'))
-const taxItems = computed(() => {
+const ownerCompanyId = computed(() => props.position?.company.id ?? me.value?.company.id)
+const sourceTaxesQuery = useSetupTaxes(
+  computed(() => ({
+    archived: 'false' as const,
+    include_ancestors: 'true',
+    ...(ownerCompanyId.value ? { company_id: ownerCompanyId.value } : {}),
+    limit: 100,
+    offset: 0,
+  })),
+  () => can('finance.taxes.read'),
+)
+const destinationTaxesQuery = useSetupTaxes(
+  computed(() => ({
+    archived: 'false' as const,
+    ...(ownerCompanyId.value ? { company_id: ownerCompanyId.value } : {}),
+    limit: 100,
+    offset: 0,
+  })),
+  () => can('finance.taxes.read'),
+)
+
+function buildTaxItems(
+  taxes: readonly { id: number; name: string; type_tax_use: 'sale' | 'purchase' }[] | undefined,
+  fallbackRefs: readonly { id: number; name: string }[],
+) {
   const byId = new Map<number, string>()
-  for (const tax of taxesQuery.data.value?.items ?? []) {
+  for (const tax of taxes ?? []) {
     byId.set(tax.id, `${tax.name} (${t(`financeRecords.taxes.uses.${tax.type_tax_use}`)})`)
   }
-  for (const edge of props.position?.mappings ?? []) {
-    if (!byId.has(edge.source.id)) byId.set(edge.source.id, edge.source.name)
-    if (!byId.has(edge.destination.id)) byId.set(edge.destination.id, edge.destination.name)
+  for (const refItem of fallbackRefs) {
+    if (!byId.has(refItem.id)) byId.set(refItem.id, refItem.name)
   }
   return [...byId].map(([id, label]) => ({ value: String(id), label }))
-})
+}
+
+const sourceTaxItems = computed(() => buildTaxItems(
+  sourceTaxesQuery.data.value?.items,
+  (props.position?.mappings ?? []).map(edge => edge.source),
+))
+const destinationTaxItems = computed(() => buildTaxItems(
+  destinationTaxesQuery.data.value?.items,
+  (props.position?.mappings ?? []).map(edge => edge.destination),
+))
 
 const failureReason = computed(() => fiscalPositionErrorReason(failure.value))
 const failureMessage = computed(() => {
@@ -176,9 +208,9 @@ async function submit() {
                 :id="`finance-fpos-source-${index}`"
                 class="w-full"
                 :model-value="row.sourceTaxId ? String(row.sourceTaxId) : undefined"
-                :items="taxItems"
+                :items="sourceTaxItems"
                 :placeholder="t('financeRecords.fiscalPositions.form.selectTax')"
-                :loading="taxesQuery.isLoading.value"
+                :loading="sourceTaxesQuery.isLoading.value"
                 :disabled="!hydrated || row.protected"
                 :data-testid="`finance-fpos-source-${index}`"
                 @update:model-value="value => pickTax(index, 'sourceTaxId', value)"
@@ -189,9 +221,9 @@ async function submit() {
                 :id="`finance-fpos-dest-${index}`"
                 class="w-full"
                 :model-value="row.destinationTaxId ? String(row.destinationTaxId) : undefined"
-                :items="taxItems"
+                :items="destinationTaxItems"
                 :placeholder="t('financeRecords.fiscalPositions.form.selectTax')"
-                :loading="taxesQuery.isLoading.value"
+                :loading="destinationTaxesQuery.isLoading.value"
                 :disabled="!hydrated || row.protected"
                 :data-testid="`finance-fpos-dest-${index}`"
                 @update:model-value="value => pickTax(index, 'destinationTaxId', value)"

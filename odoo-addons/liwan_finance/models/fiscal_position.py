@@ -65,11 +65,25 @@ def _fail(reason, message, field=None, extra=None):
     raise ApiError(422, 'invalid', message, field=field, details=details)
 
 
+def ancestor_company_ids(company):
+    """Ordered ancestor company ids from root to ``company`` via its readable ``parent_path``."""
+    if not company:
+        return ()
+    return tuple(int(part) for part in (company.parent_path or '').split('/') if part) or (company.id,)
+
+
 def resolve_template_record(env, company, key):
-    """Resolve an ``account.chart.template`` record for ``company`` (company-prefixed then parent) under caller ACL."""
+    """Resolve an ``account.chart.template`` record for ``company`` (company-prefixed then root) under caller ACL."""
     if not company:
         return None
-    record = env['account.chart.template'].with_company(company).ref(key, raise_if_not_found=False)
+    ancestors = ancestor_company_ids(company)
+    candidates = (company.id, ancestors[0]) if ancestors and ancestors[0] != company.id else (company.id,)
+    record = None
+    for cid in candidates:
+        xmlid = key if '.' in key else f'account.{cid}_{key}'
+        record = env.ref(xmlid, raise_if_not_found=False)
+        if record:
+            break
     if not record:
         return None
     record = record.with_env(env)
@@ -148,7 +162,7 @@ def verify_sa_import_goods_tax(env, company):
         not tax or not tax.active or tax.type_tax_use != 'purchase'
         or tax.tax_scope not in (False, 'consu')
         or tax.amount_type != 'percent' or not math.isclose(tax.amount, 0.0, abs_tol=1e-6)
-        or tax.company_id not in company.parent_ids
+        or tax.company_id.id not in ancestor_company_ids(company)
     ):
         return None
     for doc_type in ('invoice', 'refund'):
@@ -167,7 +181,7 @@ def verify_sa_customs_vat_tax(env, company):
         or tax.tax_scope not in (False, 'consu')
         or tax.amount_type != 'division' or not math.isclose(tax.amount, 100.0, abs_tol=1e-6)
         or not tax.price_include
-        or tax.company_id not in company.parent_ids
+        or tax.company_id.id not in ancestor_company_ids(company)
     ):
         return None
     for doc_type in ('invoice', 'refund'):
@@ -188,7 +202,7 @@ def verify_sa_rcp_service_tax(env, company):
         not tax or not tax.active or tax.type_tax_use != 'purchase'
         or tax.tax_scope not in (False, 'service')
         or tax.amount_type != 'percent' or not math.isclose(tax.amount, 15.0, abs_tol=1e-6)
-        or tax.company_id not in company.parent_ids
+        or tax.company_id.id not in ancestor_company_ids(company)
     ):
         return None
     for doc_type in ('invoice', 'refund'):
@@ -218,7 +232,7 @@ def verify_sa_exempt_or_zero_purchase_taxes(env, company):
         if (
             tax and tax.active and tax.type_tax_use == 'purchase'
             and tax.amount_type == 'percent' and math.isclose(tax.amount, 0.0, abs_tol=1e-6)
-            and tax.company_id in company.parent_ids
+            and tax.company_id.id in ancestor_company_ids(company)
             and tag in _repartition_tag_names(tax, 'invoice', 'base')
             and tag in _repartition_tag_names(tax, 'refund', 'base')
         ):
@@ -459,7 +473,7 @@ class AccountFiscalPosition(models.Model):
                 _fail('invalid_tax_mapping', env._('Archived taxes cannot be used in fiscal position mappings.'), field='mappings')
             if src.type_tax_use not in ('sale', 'purchase') or src.type_tax_use != dst.type_tax_use:
                 _fail('invalid_tax_mapping', env._('Source and destination taxes must share the same tax use.'), field='mappings')
-            if src.company_id not in company.parent_ids:
+            if src.company_id.id not in ancestor_company_ids(company):
                 _fail('invalid_tax_mapping', env._('Source tax does not belong to this company chart.'), field='mappings')
             if dst.company_id != company and (src_id, dst_id) not in protected_edges:
                 _fail('invalid_tax_mapping', env._('Destination tax must belong to the fiscal position company.'), field='mappings')
@@ -688,11 +702,18 @@ class AccountFiscalPosition(models.Model):
         return self.env['account.fiscal.position'].with_context(active_test=False).browse(pos.id)
 
     def _liwan_unarchive_fiscal_position(self, revision):
-        """Restore an archived fiscal position after revision CAS."""
+        """Restore an archived fiscal position after revision CAS and active-tax verification."""
         self.ensure_one()
         pos = self._liwan_lock_for_mutation()
         pos._liwan_check_revision(revision)
         if not pos.active:
+            preserved_dests = pos.tax_ids.with_context(active_test=False)
+            preserved_sources = preserved_dests.original_tax_ids.with_context(active_test=False)
+            if any(not tax.active for tax in (preserved_dests | preserved_sources)):
+                _fail(
+                    'tax_setup_missing',
+                    self.env._('Cannot restore this fiscal position while one of its mapped taxes is archived. Restore the archived tax first.'),
+                )
             pos.write({'active': True})
             self.env['liwan.finance.audit.event']._liwan_log(
                 'fiscal_position_unarchived', pos, fields_written={'active'}, outcome='active', company=pos.company_id,

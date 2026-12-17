@@ -88,7 +88,7 @@ const meta = {
     layout: 'padded',
     a11y: { test: 'error' },
     ...mswHandlers,
-    ...storyContext('apps/web/app/pages/settings/apps/finance/fiscal-positions/[id]/edit.vue:44', 'محرر الوضع الضريبي وتحويلات الضرائب في لوحة الإنشاء وصفحة التعديل.'),
+    ...storyContext('apps/web/app/pages/settings/apps/finance/fiscal-positions/[id]/edit.vue:47', 'محرر الوضع الضريبي وتحويلات الضرائب في لوحة الإنشاء وصفحة التعديل.'),
   },
   render: args => ({
     components: { FiscalPositionEditor },

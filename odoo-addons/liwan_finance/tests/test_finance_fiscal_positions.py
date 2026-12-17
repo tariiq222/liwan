@@ -742,3 +742,144 @@ class TestFinanceFiscalPositions(LiwanFinanceWriteCase):
             ]),
             events,
         )
+
+    def test_unarchive_refused_when_preserved_source_or_destination_tax_archived(self):
+        src = self._new_tax('Unarchive Guard Source 2%', 'sale', 2.0)
+        dst = self._new_tax('Unarchive Guard Dest 0%', 'sale', 0.0)
+        created = self._create_fpos(
+            'Unarchive Guard Position',
+            [{'source_tax_id': src.id, 'destination_tax_id': dst.id}],
+        )
+        archived = self.api('POST', f'{FPOS}/{created["id"]}/archive', json={'revision': created['revision']})
+        self.assertEqual(archived.status_code, 200, archived.text)
+        self.assertFalse(archived.json()['active'])
+
+        # Archiving the preserved destination tax blocks unarchive with 422 tax_setup_missing.
+        self.assertEqual(self.api('POST', f'{TAXES}/{dst.id}/archive', json={}).status_code, 200)
+        rev = self.api('GET', f'{FPOS}/{created["id"]}').json()['revision']
+        self._assert_reason(
+            self.api('POST', f'{FPOS}/{created["id"]}/unarchive', json={'revision': rev}),
+            'tax_setup_missing',
+        )
+        self.assertFalse(self.api('GET', f'{FPOS}/{created["id"]}').json()['active'])
+
+        # Restoring the destination tax and archiving the preserved source tax still blocks unarchive.
+        self.assertEqual(self.api('POST', f'{TAXES}/{dst.id}/unarchive', json={}).status_code, 200)
+        self.assertEqual(self.api('POST', f'{TAXES}/{src.id}/archive', json={}).status_code, 200)
+        rev = self.api('GET', f'{FPOS}/{created["id"]}').json()['revision']
+        self._assert_reason(
+            self.api('POST', f'{FPOS}/{created["id"]}/unarchive', json={'revision': rev}),
+            'tax_setup_missing',
+        )
+        self.assertFalse(self.api('GET', f'{FPOS}/{created["id"]}').json()['active'])
+
+        # Once both preserved taxes are active again, unarchive succeeds.
+        self.assertEqual(self.api('POST', f'{TAXES}/{src.id}/unarchive', json={}).status_code, 200)
+        rev = self.api('GET', f'{FPOS}/{created["id"]}').json()['revision']
+        restored = self.api('POST', f'{FPOS}/{created["id"]}/unarchive', json={'revision': rev})
+        self.assertEqual(restored.status_code, 200, restored.text)
+        self.assertTrue(restored.json()['active'])
+
+    def test_branch_tax_list_include_ancestors_and_company_filter(self):
+        branch_a = self.env['res.company'].create({
+            'name': 'Tax Picker Branch A', 'parent_id': self.company.id, 'country_id': self.sa.id,
+        })
+        branch_b = self.env['res.company'].create({
+            'name': 'Tax Picker Branch B', 'parent_id': self.company.id, 'country_id': self.sa.id,
+        })
+        shared_vat_account = self._vat_account(self.company)
+
+        def branch_tax(name, company):
+            tax = self.env['account.tax'].with_company(company).create({
+                'name': name, 'company_id': company.id, 'type_tax_use': 'sale', 'amount_type': 'percent', 'amount': 0.0,
+            })
+            tax.invoice_repartition_line_ids.filtered(lambda line: line.repartition_type == 'tax').account_id = shared_vat_account
+            tax.refund_repartition_line_ids.filtered(lambda line: line.repartition_type == 'tax').account_id = shared_vat_account
+            return tax
+
+        branch_a_dst = branch_tax('Branch A Export 0%', branch_a)
+        branch_b_tax = branch_tax('Branch B Private 0%', branch_b)
+
+        branch_user = new_test_user(
+            self.env, login='branch_only_tax_picker', password=PASSWORD, name='Branch Only Tax Picker',
+            groups='liwan_core.group_employee', company_id=branch_a.id, company_ids=[Command.set(branch_a.ids)],
+        )
+        finance_role = self.env.ref('liwan_finance.role_finance_manager')
+        self.env['liwan.access.service']._liwan_replace_assignments(branch_user, [{
+            'role_id': finance_role.id, 'company_id': branch_a.id,
+        }])
+        self.authenticate('branch_only_tax_picker', PASSWORD)
+
+        # Default tax list stays strictly scoped to the branch (destination tax picker).
+        own_res = self.api('GET', f'{TAXES}?limit=200')
+        self.assertEqual(own_res.status_code, 200, own_res.text)
+        own_ids = {item['id'] for item in own_res.json()['items']}
+        self.assertIn(branch_a_dst.id, own_ids)
+        self.assertNotIn(self.sa_sales_15.id, own_ids)
+        self.assertNotIn(branch_b_tax.id, own_ids)
+        self.assertNotIn(self.other_sale_vat.id, own_ids)
+
+        # include_ancestors=true returns branch + root domestic taxes, NEVER sibling branch or unrelated root taxes.
+        source_res = self.api('GET', f'{TAXES}?include_ancestors=true&limit=200')
+        self.assertEqual(source_res.status_code, 200, source_res.text)
+        source_ids = {item['id'] for item in source_res.json()['items']}
+        self.assertIn(branch_a_dst.id, source_ids)
+        self.assertIn(self.sa_sales_15.id, source_ids)
+        self.assertIn(self.purchase_vat.id, source_ids)
+        self.assertNotIn(branch_b_tax.id, source_ids)
+        self.assertNotIn(self.other_sale_vat.id, source_ids)
+
+        # Branch-only manager can map the ancestor Saudi domestic tax to its own branch destination tax.
+        created = self.api('POST', FPOS, json={
+            'name': 'Branch Mapped Position',
+            'mappings': [{'source_tax_id': self.sa_sales_15.id, 'destination_tax_id': branch_a_dst.id}],
+        })
+        self.assertEqual(created.status_code, 201, created.text)
+
+        # Foreign/sibling/ancestor company_id query filters disclose nothing; invalid boolean is 422.
+        for foreign_cid in (self.company.id, branch_b.id, self.other_company.id):
+            empty = self.api('GET', f'{TAXES}?company_id={foreign_cid}&include_ancestors=true')
+            self.assertEqual((empty.status_code, empty.json()), (200, {'items': [], 'total': 0}))
+        self.assertRefused(self.api('GET', f'{TAXES}?include_ancestors=yes'), 422, 'invalid', 'include_ancestors')
+
+        # Inherited parent manager editing a branch position gets branch-only destinations and branch+root sources.
+        parent_mgr = new_test_user(
+            self.env, login='parent_inherited_tax_picker', password=PASSWORD, name='Parent Inherited Tax Picker',
+            groups='liwan_core.group_employee', company_id=self.company.id,
+            company_ids=[Command.set((self.company | branch_a).ids)],
+        )
+        policy_admin = new_test_user(
+            self.env, login='tax_picker_policy_admin', password=PASSWORD, name='Tax Picker Policy Admin',
+            groups='liwan_core.group_employee', company_id=self.company.id,
+            company_ids=[Command.set((self.company | branch_a).ids)],
+        )
+        self.env['liwan.access.service']._liwan_replace_assignments(parent_mgr, [{
+            'role_id': finance_role.id, 'company_id': self.company.id,
+        }])
+        self.env['liwan.access.service']._liwan_replace_assignments(policy_admin, [{
+            'role_id': self.env.ref('liwan_core.role_system_admin').id, 'company_id': self.company.id,
+        }])
+        policy_service = self.env['liwan.access.service'].with_user(policy_admin).with_context(
+            allowed_company_ids=[self.company.id, branch_a.id],
+        )
+        policy = policy_service._liwan_branch_policy()
+        policy_service._liwan_update_branch_policy(
+            policy['version'], 'inherited', [{'id': branch_a.id, 'inherit': True, 'role_ids': [finance_role.id]}],
+        )
+        self.authenticate('parent_inherited_tax_picker', PASSWORD)
+        dest_branch_ids = {
+            item['id'] for item in self.api('GET', f'{TAXES}?company_id={branch_a.id}&limit=200').json()['items']
+        }
+        self.assertIn(branch_a_dst.id, dest_branch_ids)
+        self.assertNotIn(self.sa_sales_15.id, dest_branch_ids)
+        src_branch_ids = {
+            item['id'] for item in self.api('GET', f'{TAXES}?company_id={branch_a.id}&include_ancestors=true&limit=200').json()['items']
+        }
+        self.assertIn(branch_a_dst.id, src_branch_ids)
+        self.assertIn(self.sa_sales_15.id, src_branch_ids)
+        self.assertNotIn(branch_b_tax.id, src_branch_ids)
+        root_only_ids = {
+            item['id'] for item in self.api('GET', f'{TAXES}?company_id={self.company.id}&limit=200').json()['items']
+        }
+        self.assertIn(self.sa_sales_15.id, root_only_ids)
+        self.assertNotIn(branch_a_dst.id, root_only_ids)

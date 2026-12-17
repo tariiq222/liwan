@@ -146,6 +146,7 @@ describe('the action contract of a finance record', () => {
       'tenant_read_only', 'tenant_suspended', 'feature_not_included', 'period_locked',
       'has_payments', 'has_reconciliations', 'zatca_not_onboarded', 'has_posted_depreciation',
       'purchase_nature_required', 'import_tax_mismatch', 'tax_setup_missing', 'fiscal_position_changed',
+      'invalid_tax_mapping',
     ]) {
       expect(FinanceInvoiceDetailSchema.parse({ ...detail, allowed_actions: [], blocked_actions: [{ action: 'post', reason }] }).blocked_actions[0]?.reason).toBe(reason)
     }

@@ -77,10 +77,17 @@ def _tax_use(move_type):
     return 'sale' if move_type.startswith('out_') else 'purchase'
 
 
-def _default_journal(move_type):
-    """The journal Odoo picks for a new move of ``move_type`` in the current company."""
+def _effective_journal(parsed, move_type, company, draft=None):
+    """The journal a create, preview, or patch targets: explicit ``journal_id``, the draft's, or the company default."""
+    if 'journal_id' in parsed:
+        return company_records(
+            'account.journal', [parsed['journal_id']], 'journal_id',
+            [*request.env['account.journal']._check_company_domain(company), ('type', '=', _tax_use(move_type))],
+        )
+    if draft:
+        return draft.journal_id
     return request.env['account.journal'].search([
-        ('company_id', '=', request.env.company.id),
+        ('company_id', '=', company.id),
         ('type', '=', _tax_use(move_type)),
     ], limit=1)
 
@@ -198,7 +205,8 @@ def _lines_have_tax(lines, move_type, company):
 
 def _resolve_invoice_taxes(parsed, move_type, company, partner, *, draft=None, default_account=None):
     """Resolve effective line taxes and purchase nature via the single purchase_tax resolver."""
-    fpos = expected_fiscal_position(request.env, company, partner, move_type=move_type)
+    delivery = (draft.partner_shipping_id or None) if draft and draft.partner_id == partner else None
+    fpos = expected_fiscal_position(request.env, company, partner, delivery=delivery, move_type=move_type)
     tax_use = _tax_use(move_type)
     tax_domain = [*request.env['account.tax']._check_company_domain(company), ('type_tax_use', '=', tax_use)]
     account_domain = request.env['account.account']._check_company_domain(company)
@@ -243,7 +251,8 @@ def _validate_partner_only_patch(invoice, new_partner):
     if is_genuine_source_credit(invoice):
         return
     company = invoice.company_id
-    new_fpos = expected_fiscal_position(request.env, company, new_partner, move_type=invoice.move_type)
+    delivery = (invoice.partner_shipping_id or None) if invoice.partner_id == new_partner else None
+    new_fpos = expected_fiscal_position(request.env, company, new_partner, delivery=delivery, move_type=invoice.move_type)
     for index, line in enumerate(invoice.invoice_line_ids):
         if line.display_type != 'product':
             continue
@@ -482,18 +491,7 @@ class FinanceInvoiceController(http.Controller):
         partner = company_records(
             'res.partner', [parsed['partner_id']], 'partner_id', company_partners_domain(company),
         )
-        journal = None
-        if 'journal_id' in parsed:
-            journal = company_records(
-                'account.journal', [parsed['journal_id']], 'journal_id',
-                [*request.env['account.journal']._check_company_domain(company), ('type', '=', _tax_use(parsed['move_type']))],
-            )
-        elif draft:
-            journal = draft.journal_id
-        else:
-            journal = request.env['account.journal'].search([
-                ('company_id', '=', company.id), ('type', '=', _tax_use(parsed['move_type'])),
-            ], limit=1)
+        journal = _effective_journal(parsed, parsed['move_type'], company, draft=draft)
         resolve_line_products(parsed, parsed['move_type'], company, draft)
         currency, invoice_date = _effective_currency_and_day(draft, parsed)
         _require_invoice_conversion(currency, company, invoice_date, parsed['lines'])
@@ -537,8 +535,12 @@ class FinanceInvoiceController(http.Controller):
         partner = company_records(
             'res.partner', [parsed['partner_id']], 'partner_id', company_partners_domain(request.env.company),
         )
+        journal = _effective_journal(parsed, parsed['move_type'], request.env.company)
         resolve_line_products(parsed, parsed['move_type'], request.env.company)
-        _resolve_invoice_taxes(parsed, parsed['move_type'], request.env.company, partner)
+        _resolve_invoice_taxes(
+            parsed, parsed['move_type'], request.env.company, partner,
+            default_account=journal.default_account_id if journal else None,
+        )
         values = _move_values(parsed, parsed['move_type'], request.env.company)
         effective_currency = request.env['res.currency'].browse(
             values.get('currency_id', request.env.company.currency_id.id),
@@ -552,13 +554,12 @@ class FinanceInvoiceController(http.Controller):
         if 'journal_id' not in values:
             # The company's own journal, never stock's pick: a branch can also match its parent's journals, which it cannot read,
             # and a branch starts with none of its own.
-            default = _default_journal(parsed['move_type'])
-            if not default:
+            if not journal:
                 raise ApiError(422, 'no_journal', 'create a journal for this kind of document in the finance settings first', field='journal_id')
-            values['journal_id'] = default.id
+            values['journal_id'] = journal.id
         lock = {
             'day': values.get('invoice_date'),
-            'journal': request.env['account.journal'].browse(values['journal_id']),
+            'journal': journal,
             'has_tax': _lines_have_tax(parsed['lines'], parsed['move_type'], request.env.company),
             'company': request.env.company,
         }
@@ -594,11 +595,17 @@ class FinanceInvoiceController(http.Controller):
             )
             if 'partner_id' in parsed else invoice.partner_id
         )
+        resolved_fpos = None
         if 'lines' in parsed:
-            _resolve_invoice_taxes(parsed, invoice.move_type, invoice.company_id, target_partner, draft=invoice)
+            resolved_fpos = _resolve_invoice_taxes(
+                parsed, invoice.move_type, invoice.company_id, target_partner,
+                draft=invoice, default_account=invoice.journal_id.default_account_id or None,
+            )
         elif 'partner_id' in parsed:
             _validate_partner_only_patch(invoice, target_partner)
         values = _move_values(parsed, invoice.move_type, invoice.company_id, invoice.invoice_line_ids.mapped('analytic_distribution'))
+        if resolved_fpos is not None and not is_genuine_source_credit(invoice) and invoice.fiscal_position_id != resolved_fpos:
+            values['fiscal_position_id'] = resolved_fpos.id or False
         written = tuple(values)  # account.move.write adds is_manually_modified in place
         lock = {
             'day': values.get('invoice_date') or _lock_context(invoice)['day'],

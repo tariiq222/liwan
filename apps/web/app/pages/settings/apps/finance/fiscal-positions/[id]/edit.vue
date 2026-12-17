@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
 import FiscalPositionEditor from '@/components/finance/records/FiscalPositionEditor.vue'
-import { canEditFiscalPosition } from '@/components/finance/records/fiscalPositionForms'
+import { canEditFiscalPosition, isAncestorFiscalPosition } from '@/components/finance/records/fiscalPositionForms'
 import { useFiscalPosition } from '@/composables/finance/useFiscalPositions'
 import { queryPositiveInt } from '@/utils/routeQuery'
 
@@ -12,12 +12,12 @@ const { me } = useMe()
 const route = useRoute()
 const router = useRouter()
 const canManage = computed(() => can('finance.taxes.manage'))
-const currentCompanyId = computed(() => me.value?.company.id ?? null)
 const id = computed(() => queryPositiveInt(route.params.id))
 const query = useFiscalPosition(id, canManage)
 const recordPath = computed(() => id.value ? `${LIST_PATH}/${id.value}` : LIST_PATH)
 const backTo = computed(() => safeReturnTo(route.query.returnTo, recordPath.value, [LIST_PATH]))
-const canEditLoaded = computed(() => !!query.data.value && canEditFiscalPosition(query.data.value, currentCompanyId.value, canManage.value))
+const canEditLoaded = computed(() => !!query.data.value && canEditFiscalPosition(query.data.value, me.value, canManage.value))
+const isAncestorOwned = computed(() => !!query.data.value && isAncestorFiscalPosition(query.data.value, me.value))
 const editorEpoch = ref(0)
 async function reloadPosition() {
   await query.refetch()
@@ -39,7 +39,10 @@ async function reloadPosition() {
       :error="id === null ? { status: 404 } : query.error.value"
       @retry="query.refetch()"
     >
-      <SharedForbiddenState v-if="query.data.value && !canEditLoaded" :description="t('financeRecords.fiscalPositions.ancestorReadOnly')" />
+      <SharedForbiddenState
+        v-if="query.data.value && !canEditLoaded"
+        :description="t(isAncestorOwned ? 'financeRecords.fiscalPositions.ancestorReadOnly' : 'financeRecords.forbidden')"
+      />
       <SharedFormSection v-else-if="query.data.value" panel>
         <FiscalPositionEditor
           :key="`${query.data.value.id}-${editorEpoch}`"

@@ -195,6 +195,7 @@ const ARCHIVE_ERROR_KEYS: Readonly<Record<string, string>> = {
   shared_tax_mapping: 'financeRecords.errors.shared_tax_mapping',
   position_in_use: 'financeRecords.errors.position_in_use',
   invalid_tax_mapping: 'financeRecords.errors.invalid_tax_mapping',
+  tax_setup_missing: 'financeRecords.errors.tax_setup_missing',
   conflict: 'financeRecords.errors.conflict',
 }
 
