@@ -13,6 +13,7 @@ from .oca_common import LiwanFinanceOcaCase
 from .write_common import INVOICES, PASSWORD
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_core.models.protected_write import marked
+from odoo.addons.liwan_finance.models import approval_control
 from odoo.addons.liwan_finance.models.approval_control import unknown_creator
 from odoo.addons.liwan_finance.models.fiscal_position import (
     SA_TAX_RCP_15,
@@ -817,4 +818,35 @@ class TestFinanceRecurringCron(RecurringCase):
         lone = self.draft_entry(self.today + timedelta(days=10), auto_post='monthly')
         before = self.env['account.move'].search_count([])
         lone.unlink()
+        self.assertEqual(self.env['account.move'].search_count([]), before - 1)
+
+    def test_concurrent_removal_of_the_newest_occurrence_gets_a_clean_conflict(self):
+        origin, newest = self.newest_copy()
+        busy = LiwanAccessRule('conflict', 'busy', status=409)
+        original = approval_control.lock_documents
+
+        def locked(docs):
+            if newest in docs:
+                raise busy
+            return original(docs)
+
+        with patch.object(approval_control, 'lock_documents', locked):
+            self.assertRefused(self.api('DELETE', f'/api/v1/finance/entries/{newest.id}'), 409, 'conflict')
+        with patch.object(type(newest), '_copy_recurring_entries', side_effect=busy):
+            self.assertRefused(self.api('DELETE', f'/api/v1/finance/entries/{newest.id}'), 409, 'conflict')
+        self.assertTrue(newest.exists())
+        self.assertEqual(self.copies(origin), newest)
+
+    def test_removing_a_series_with_its_origin_creates_no_further_occurrence(self):
+        day = date(self.today.year - 1, 1, 31)
+        origin = self.draft_entry(day)
+        origin.with_user(self.manager).auto_post = 'monthly'
+        with patch.object(type(origin), '_liwan_require_postable', side_effect=UserError('Archival refusal')), \
+                patch.object(type(origin), '_copy_recurring_entries', side_effect=RuntimeError('copy failed')):
+            self.run_cron()
+        origin.with_user(self.manager).auto_post = 'monthly'
+        self.assertEqual((origin.auto_post_origin_id, self.copies(origin)), (origin, self.env['account.move']))
+        before = self.env['account.move'].search_count([])
+        deleted = self.api('DELETE', f'/api/v1/finance/entries/{origin.id}')
+        self.assertEqual(deleted.status_code, 204, deleted.text)
         self.assertEqual(self.env['account.move'].search_count([]), before - 1)

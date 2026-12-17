@@ -124,9 +124,11 @@ class AccountMove(models.Model):
             self.env['liwan.finance.audit.event']._liwan_log('schedule_cleared', self, fields_written=('auto_post',), outcome=outcome)
 
     def _liwan_newest_occurrences(self):
-        """The scheduled drafts of a running series with no later occurrence. A draft origin without one is not here."""
+        """The scheduled drafts of a running series with no later occurrence. Their origin is removed with them (this
+        includes an origin itself, with or without occurrences) or they belong to no series: nothing continues."""
         return self.filtered(lambda move: (
-            move.state == 'draft' and move.auto_post in PERIODIC and move.auto_post_origin_id and move._liwan_schedulable()
+            move.state == 'draft' and move.auto_post in PERIODIC and move.auto_post_origin_id
+            and move.auto_post_origin_id not in self and move._liwan_schedulable()
             and not self.search_count([
                 ('auto_post_origin_id', '=', move.auto_post_origin_id.id), ('date', '>', move.date), ('id', '!=', move.id),
             ], limit=1)
@@ -140,10 +142,13 @@ class AccountMove(models.Model):
                 day = move._apply_delta_recurring_entries(move.date, move.auto_post_origin_id.date, move.auto_post)
             if move.auto_post_until and day > move.auto_post_until:
                 continue  # the series ends with this occurrence anyway
+            control.lock_documents(move)  # a concurrent removal of the same draft gets 409 conflict
             try:
                 with self.env.cr.savepoint():
                     move._copy_recurring_entries()
             except UserError as error:
+                if isinstance(error, LiwanAccessRule) and error.code == 'conflict':
+                    raise
                 raise PostingRefused(self.env._('Stop the schedule before removing its latest occurrence.'),
                                      'schedule_stop_required', 'auto_post') from error
             following = self.search([('auto_post_origin_id', '=', move.auto_post_origin_id.id), ('date', '=', day)], limit=1)
