@@ -23,15 +23,15 @@ from deploy import odoo_sizing
 from deploy.stack import render as stack_render
 from deploy.stack.compose_normalise import flatten
 from deploy.test_edge_rate_limit import (
-    RESERVED_PROXY, SHARED_CADDYFILE, _adapt_shared_caddyfile, _probe_config, _probe_requests)
+    SHARED_CADDYFILE, _adapt_shared_caddyfile, _probe_config, _probe_requests)
 
 DEPLOY = Path(__file__).resolve().parents[1]
 ENVIRONMENTS = Path(__file__).resolve().parent
 TEMPLATES = {name: ENVIRONMENTS / f'{name}.env.example' for name in ('staging', 'production')}
-# The environment that sits behind an Openship edge; production decides its own edge at bring-up.
-EDGE_ENVIRONMENTS = ('staging',)
-# Hostname label of each edge environment's base domain (`<label>.example.test`).
-BASE_LABELS = {'staging': 'staging'}
+# Both environments sit behind an Openship edge that owns 80 and 443 on the host.
+EDGE_ENVIRONMENTS = ('staging', 'production')
+# Base domain of each environment in its template.
+BASE_HOSTS = {'staging': 'staging.example.test', 'production': 'example.test'}
 # The shared stack is the one definition, rendered from the env file; the control plane is its own compose set.
 STACK_TEMPLATE = 'stack/compose.yml'
 STACKS = {
@@ -40,11 +40,9 @@ STACKS = {
 }
 # Files the control-plane compose reads at render time (`env_file`); the test points them at empty files.
 RENDER_FILE_VARIABLES = ('LIWAN_CONTROL_ENV_FILE', 'LIWAN_CONTROL_MIGRATE_ENV_FILE', 'LIWAN_VENDOR_ADMIN_ENV_FILE')
-# Variables whose value may differ between environments: names, domains, secrets, host paths, networks, and
-# the edge in front of the stack (publish address and ports, the proxy Caddy trusts, who terminates TLS).
+# Variables whose value may differ between environments: names, domains, secrets, host paths and networks. The edge in front
+# of the stack (publish address and ports, the proxy Caddy trusts, who terminates TLS) is the same on both.
 VALUE_ALLOWLIST = frozenset({
-    'LIWAN_EDGE_BIND', 'LIWAN_EDGE_HTTP_PORT', 'LIWAN_EDGE_HTTPS_PORT', 'LIWAN_TRUSTED_PROXIES', 'LIWAN_AUTO_HTTPS',
-    'LIWAN_SITE_SCHEME',
     'DOMAIN', 'LIWAN_PROSPECT_HOST', 'NUXT_CUSTOMER_COMMERCIAL_PUBLIC_ORIGIN', 'LIWAN_RESTORE_DOMAIN',
     'DB_NAME', 'DB_PASSWORD', 'DB_ADMIN_PASSWORD', 'LIWAN_SHARED_PROXY_TOKEN',
     'LIWAN_SESSION_KEYS', 'CUSTOMER_COMMERCIAL_SERVICE_KEY', 'LIWAN_SHARED_ODOO_CONFIG',
@@ -270,15 +268,6 @@ class EnvironmentTemplates(unittest.TestCase):
                 self.assertEqual(f'{EDGE_GATEWAY}/32', environment['LIWAN_TRUSTED_PROXIES'])
                 self.assertEqual('off', environment['LIWAN_AUTO_HTTPS'])
 
-    @unittest.skipIf(shutil.which('docker') is None, 'docker CLI not installed: cannot render the compose set')
-    def test_production_trusts_no_proxy_until_it_sits_behind_one(self):
-        self.assertEqual('', self.values['production']['LIWAN_TRUSTED_PROXIES'])
-        with tempfile.TemporaryDirectory() as tmp:
-            environment = render('shared', TEMPLATES['production'], Path(tmp))['services']['proxy']['environment']
-        self.assertEqual(RESERVED_PROXY, environment['LIWAN_TRUSTED_PROXIES'])
-        self.assertEqual('ignore_loaded_certs', environment['LIWAN_AUTO_HTTPS'])
-
-
     def test_edge_environment_tenant_sites_are_plain_http_behind_the_edge(self):
         for name in EDGE_ENVIRONMENTS:
             with self.subTest(template=name):
@@ -290,12 +279,12 @@ class EnvironmentTemplates(unittest.TestCase):
     def test_edge_environment_caddyfile_trusts_only_the_edge_and_starts_no_certificate_issuance(self):
         for name in EDGE_ENVIRONMENTS:
             with self.subTest(template=name):
-                values, label = self.values[name], BASE_LABELS[name]
+                values, base = self.values[name], BASE_HOSTS[name]
                 adapted = _adapt_shared_caddyfile(
                     SHARED_CADDYFILE.read_text(encoding='utf-8'), domain=values['DOMAIN'].replace(',', ''),
                     env={variable: values[variable] for variable in ('LIWAN_TRUSTED_PROXIES', 'LIWAN_AUTO_HTTPS')})
                 servers = adapted['apps']['http']['servers']
-                self.assertEqual({f'{label}.example.test', f'*.{label}.example.test', '*.restore.invalid.invalid',
+                self.assertEqual({base, f'*.{base}', '*.restore.invalid.invalid',
                                   'hooks.example.test'},
                                  {host for server in servers.values() for route in server['routes']
                                   for host in route['match'][0]['host']})
@@ -322,12 +311,11 @@ class EnvironmentTemplates(unittest.TestCase):
                 self.assertEqual([[':80']], [server['listen'] for server in servers.values()])
 
     @unittest.skipIf(shutil.which('docker') is None, 'docker CLI not installed: cannot adapt the Caddyfile')
-    def test_production_sites_are_unchanged_by_the_scheme_variable(self):
-        production = self.values['production']
+    def test_sites_stay_on_tls_when_the_scheme_variable_is_unset_or_empty(self):
         text = SHARED_CADDYFILE.read_text(encoding='utf-8')
-        unset = _adapt_shared_caddyfile(text, domain=production['DOMAIN'].replace(',', ''))
-        empty = _adapt_shared_caddyfile(text, domain=production['DOMAIN'].replace(',', ''),
-                                        env={'LIWAN_SITE_SCHEME': '', 'LIWAN_AUTO_HTTPS': production['LIWAN_AUTO_HTTPS']})
+        unset = _adapt_shared_caddyfile(text, domain='example.test *.example.test')
+        empty = _adapt_shared_caddyfile(text, domain='example.test *.example.test',
+                                        env={'LIWAN_SITE_SCHEME': '', 'LIWAN_AUTO_HTTPS': 'ignore_loaded_certs'})
         self.assertEqual(unset['apps']['http']['servers'], {
             name: {**server, 'automatic_https': {'ignore_loaded_certificates': True}}
             for name, server in empty['apps']['http']['servers'].items()})

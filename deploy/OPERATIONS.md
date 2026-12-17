@@ -4,7 +4,7 @@ These tools are operator wrappers. They do not start, stop, restore, schedule,
 or delete services. Local success is not production assurance.
 
 Production sizing (Odoo workers, PostgreSQL connections, pgbouncer pools and the
-memory budget for the Jeddah 4 OCPU / 24 GB server) is computed, not typed:
+memory budget for the x86 6 OCPU / 48 GB server, `--profile e5_6ocpu_48g`) is computed, not typed:
 [operations/odoo-sizing.md](../docs/operations/odoo-sizing.md) records the
 arithmetic and `deploy/odoo_sizing.py` reproduces it (`--render odoo` prints the
 `[options]` lines, `--render json` prints the whole plan with its invariants).

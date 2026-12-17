@@ -24,6 +24,9 @@ from pathlib import Path
 from deploy import odoo_sizing
 from deploy.stack import render as stack_render
 
+# The size at which one Odoo instance reaches its ceiling (nine workers): named by its size, not by a host.
+BOX_A1_4_32 = odoo_sizing.Box(name='VM.Standard.A1.Flex 4 OCPU / 32 GB', ocpu=4, memory_gib=32)
+
 ROOT = Path(__file__).resolve().parents[1]
 AI_TENANT_STATE = ROOT / 'apps/ai-service/src/liwan_ai_service/tenant_state.py'
 SIZING_DOC = ROOT / 'docs/operations/odoo-sizing.md'
@@ -85,7 +88,7 @@ class TestBoxValidation(unittest.TestCase):
 class TestWorkerCountIsComputed(unittest.TestCase):
     def test_workers_follow_the_cpu_formula_when_memory_allows(self):
         # Odoo's documented formula is 2 * CPU + 1: a 4 OCPU / 32 GiB box holds all nine and serves every tenant.
-        sizing = odoo_sizing.compute(odoo_sizing.BOX_A1_4_32, odoo_sizing.Assumptions())
+        sizing = odoo_sizing.compute(BOX_A1_4_32, odoo_sizing.Assumptions())
         self.assertEqual(sizing.workers, 9)
         self.assertEqual(sizing.workers, 2 * 4 + 1)
         self.assertNotIn('workers_memory_cap', sizing.caps_applied)
@@ -99,7 +102,7 @@ class TestWorkerCountIsComputed(unittest.TestCase):
         self.assertNotIn('tenants_memory_cap', sizing.caps_applied)
 
     def test_nine_workers_need_about_four_ocpu_and_32_gib(self):
-        self.assertEqual(odoo_sizing.compute(odoo_sizing.BOX_A1_4_32, odoo_sizing.Assumptions()).workers, 9)
+        self.assertEqual(odoo_sizing.compute(BOX_A1_4_32, odoo_sizing.Assumptions()).workers, 9)
         self.assertLess(odoo_sizing.compute(odoo_sizing.Box('4/28', 4, 28), odoo_sizing.Assumptions()).workers, 9)
 
     def test_each_optional_profile_costs_workers_on_a_box_that_could_hold_more(self):
@@ -143,19 +146,21 @@ class TestWorkerCountIsComputed(unittest.TestCase):
             self.assertEqual(odoo_sizing.main(['--sizing-services', 'bogus']), 1)
         self.assertIn('bogus', error.getvalue())
 
-    def test_a_restore_slot_does_not_fit_the_production_box_and_fits_the_32_gib_one(self):
+    def test_a_restore_slot_does_not_fit_the_24_gib_box_and_fits_the_32_and_48_gib_ones(self):
         with self.assertRaises(odoo_sizing.SizingError):
             odoo_sizing.plan_for_profile(None, sizing_services='restore')
-        sizing = odoo_sizing.plan_for_profile('e5_6ocpu_48g', sizing_services='restore')
-        self.assertEqual((sizing.workers, sizing.tenants_served), (9, 40))
+        for sizing in (odoo_sizing.plan_for_profile('e5_6ocpu_48g', sizing_services='restore'),
+                       odoo_sizing.compute(BOX_A1_4_32, odoo_sizing.Assumptions(restore_slot=True))):
+            with self.subTest(box=sizing.box.name):
+                self.assertEqual((sizing.workers, sizing.tenants_served), (9, 40))
 
     def test_every_limit_of_the_service_table_must_be_positive(self):
         for service in odoo_sizing.PLAN_SERVICES:
             with self.subTest(service=service.name), self.assertRaisesRegex(odoo_sizing.SizingError, service.field):
-                odoo_sizing.compute(odoo_sizing.BOX_A1_4_32, odoo_sizing.Assumptions(**{service.field: 0}))
+                odoo_sizing.compute(BOX_A1_4_32, odoo_sizing.Assumptions(**{service.field: 0}))
 
     def test_the_report_lists_every_limit_and_optional_flag_of_the_table(self):
-        assumptions = odoo_sizing.compute(odoo_sizing.BOX_A1_4_32, odoo_sizing.Assumptions()).as_report()['assumptions']
+        assumptions = odoo_sizing.compute(BOX_A1_4_32, odoo_sizing.Assumptions()).as_report()['assumptions']
         for service in odoo_sizing.PLAN_SERVICES:
             self.assertIn(service.field, assumptions)
         for field in odoo_sizing.OPTIONAL_SERVICES.values():
@@ -182,7 +187,7 @@ class TestWorkerCountIsComputed(unittest.TestCase):
         slots = [item for item in sizing.memory_plan if 'one-off run slot' in str(item['item'])]
         self.assertEqual([item['mib'] for item in slots], [max(sizing.limit_memory_hard_mib, sizing.assumptions.ai_mib)])
         self.assertEqual(odoo_sizing.one_off_slot_mib(sizing.assumptions), 800)
-        without = odoo_sizing.compute(odoo_sizing.BOX_A1_4_32, odoo_sizing.Assumptions(one_off_slot=False))
+        without = odoo_sizing.compute(BOX_A1_4_32, odoo_sizing.Assumptions(one_off_slot=False))
         self.assertFalse([item for item in without.memory_plan if 'one-off run slot' in str(item['item'])])
 
     def test_a_bigger_box_gets_more_workers_and_a_smaller_one_fewer(self):
@@ -461,7 +466,7 @@ class TestValidatorBudgetMatches(unittest.TestCase):
     def setUp(self):
         self.validator = _validator()
         # The largest plan one Odoo instance may declare: nine workers, the shape the gate's ceilings were set from.
-        self.sizing = odoo_sizing.compute(odoo_sizing.BOX_A1_4_32, odoo_sizing.Assumptions())
+        self.sizing = odoo_sizing.compute(BOX_A1_4_32, odoo_sizing.Assumptions())
 
     def config(self, fragment):
         return (
@@ -864,7 +869,7 @@ def scale_rows():
         ('staging 2 / 12', odoo_sizing.compute(staging.box, replace(staging.assumptions, tenants=10))),
         ('4 / 28', odoo_sizing.compute(odoo_sizing.Box('4/28', 4, 28), odoo_sizing.Assumptions())),
         ('4 / 30', odoo_sizing.compute(odoo_sizing.Box('4/30', 4, 30), odoo_sizing.Assumptions())),
-        ('4 / 32', odoo_sizing.compute(odoo_sizing.BOX_A1_4_32, odoo_sizing.Assumptions())),
+        ('4 / 32', odoo_sizing.compute(BOX_A1_4_32, odoo_sizing.Assumptions())),
         ('e5 6 / 48', odoo_sizing.plan_for_profile('e5_6ocpu_48g')),
         ('16 / 96', odoo_sizing.compute(odoo_sizing.Box('16/96', 16, 96), odoo_sizing.Assumptions())),
     )

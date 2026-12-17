@@ -68,15 +68,13 @@ Two other env files stay separate, because the services read them directly: the 
   Staging uses the same profile as production, so it behaves like it. The old Arm staging host (12 GB, 4 GB of swap, also hosting
   the Openship panel and its edge) still runs `staging_12g`, over-committed by design within the swap and building no images
   (row A3.5 of [environment-bringup.md](../../docs/operations/environment-bringup.md)); that profile goes when the host is deleted.
-- Production binds every address on ports 80 and 443 and its own Caddy terminates TLS. Staging sits
-  behind the Openship edge on its own host: that edge owns 80 and 443, terminates TLS with a DNS-01 wildcard and forwards over HTTP to
+- Production and staging sit behind the Openship edge on their own host: that edge runs with host networking, owns 80 and 443,
+  terminates TLS (production: `liwanos.com` and `*.liwanos.com`) and forwards over HTTP to
   `127.0.0.1:18080`, where the stack's Caddy publishes on loopback only. Caddy believes the edge's `X-Forwarded-For`
   and nothing else (`LIWAN_TRUSTED_PROXIES`, the gateway of the pinned `edge` network), so every rate-limit zone still
   keys on the real client and a header the client sends cannot change it
   ([edge-rate-limit.md](../security/edge-rate-limit.md#shared-edge-behind-an-outer-edge)). The three `LIWAN_EDGE_*`
   variables stay required so a local acceptance stack can publish the same compose set on other ports.
-- Whether production also moves behind an edge is decided with its bring-up. Until then its template trusts no proxy
-  (an empty `LIWAN_TRUSTED_PROXIES` renders the reserved TEST-NET-1 address, which no peer has).
 - The owner cancelled the development server environment on 2026-11-21 (see
   [integration-rules.md](../../docs/agents/integration-rules.md)); staging and production are the only server environments.
   Bring-up: [environment-bringup.md](../../docs/operations/environment-bringup.md).
@@ -94,14 +92,14 @@ proof URL are release config keys (`/etc/liwan-release/<env>.env`), and
 | --- | --- | --- | --- | --- | --- |
 | `LIWAN_IMAGE_TAG` | Tag of the images the stack runs | the release tag served by that environment | the release tag | release | no |
 | `ODOO_COMMIT` | Pinned Odoo revision, from `deploy/odoo/ODOO_COMMIT` | same | same | release | no |
-| `LIWAN_EDGE_BIND` | Address the stack's Caddy publishes on, required; the release's ingress probe connects to it directly, never through DNS or an outer edge | `127.0.0.1` | `0.0.0.0` | fixed | yes |
-| `LIWAN_EDGE_HTTP_PORT` | Published HTTP port, required | `18080` | `80` | fixed | yes |
-| `LIWAN_EDGE_HTTPS_PORT` | Published HTTPS port, required | `18443` (loopback; nothing listens behind it) | `443` | fixed | yes |
+| `LIWAN_EDGE_BIND` | Address the stack's Caddy publishes on, required; the release's ingress probe connects to it directly, never through DNS or an outer edge | `127.0.0.1` | `127.0.0.1` | fixed | yes |
+| `LIWAN_EDGE_HTTP_PORT` | Published HTTP port, required | `18080` | `18080` | fixed | yes |
+| `LIWAN_EDGE_HTTPS_PORT` | Published HTTPS port, required | `18443` (loopback; nothing listens behind it) | `18443` (same) | fixed | yes |
 | `LIWAN_EDGE_SUBNET` | Subnet of the pinned `edge` network. Docker gives its gateway the first address, which `LIWAN_TRUSTED_PROXIES` must name as a `/32`. A second stack from this compose file on the same Docker host needs a different value, or the pools overlap and the network fails to create | `172.29.50.0/24` | `172.29.50.0/24` | fixed | no |
-| `LIWAN_TRUSTED_PROXIES` | Outer edge Caddy trusts for `X-Forwarded-For`, as the `edge` network gateway; empty trusts nothing | `172.29.50.1/32` | empty | fixed | yes |
-| `LIWAN_SITE_SCHEME` | Scheme prefix of the restore and relay site addresses (`DOMAIN` carries its own); `http://` puts them on :80 with the tenant sites | `http://` | empty (TLS, :443) | fixed | yes |
-| `LIWAN_AUTO_HTTPS` | Caddy `auto_https` mode; `off` when an outer edge terminates TLS | `off` | `ignore_loaded_certs` (no change) | fixed | yes |
-| `DOMAIN` | Site-address list of the tenant edge: base domain and wildcard (`http://` when an outer edge terminates TLS) | `http://<env>.<base>, http://*.<env>.<base>` | `<base>, *.<base>` | owner | yes |
+| `LIWAN_TRUSTED_PROXIES` | Outer edge Caddy trusts for `X-Forwarded-For`, as the `edge` network gateway; empty trusts nothing | `172.29.50.1/32` | `172.29.50.1/32` | fixed | yes |
+| `LIWAN_SITE_SCHEME` | Scheme prefix of the restore and relay site addresses (`DOMAIN` carries its own); `http://` puts them on :80 with the tenant sites | `http://` | `http://` | fixed | yes |
+| `LIWAN_AUTO_HTTPS` | Caddy `auto_https` mode; `off` when an outer edge terminates TLS | `off` | `off` | fixed | yes |
+| `DOMAIN` | Site-address list of the tenant edge: base domain and wildcard (`http://` when an outer edge terminates TLS) | `http://<env>.<base>, http://*.<env>.<base>` | `http://<base>, http://*.<base>` | owner | yes |
 | `LIWAN_PROSPECT_HOST` | Public sign-up and marketing host; also the Host and TLS name the release's ingress probe sends to the published listener ([release/README.md](../release/README.md), "The fence during a release") | `app.<env>.<base>` | `app.<base>` | owner | yes |
 | `NUXT_CUSTOMER_COMMERCIAL_PUBLIC_ORIGIN` | Public origin of that host | `https://app.<env>.<base>` | `https://app.<base>` | owner | yes |
 | `LIWAN_RESTORE_DOMAIN` | Base domain under which Caddy serves the restore sites `*.restore.<value>`; equal to the control plane's `domainSuffix`, so tenant hosts are `<slug>.<value>` (the workspace address chosen at signup, or `w<hex>` for a company the team creates) and restore hosts `r<hex>.restore.<value>` | `<env>.<base>` | `<base>` | owner | yes |

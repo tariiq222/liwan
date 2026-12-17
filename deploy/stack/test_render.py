@@ -248,7 +248,7 @@ class RenderedStack(unittest.TestCase):
         self.assertEqual(render.sizing_variables({})[key], '1')  # the production box: 3 workers
         self.assertEqual(render.sizing_variables({odoo_sizing.BOX_PROFILE_KEY: 'staging_12g',
                                                   render.pools.CAPACITY_KEY: '10'})[key], '1')  # 2 workers
-        nine = odoo_sizing.compute(odoo_sizing.BOX_A1_4_32, odoo_sizing.Assumptions())
+        nine = odoo_sizing.compute(odoo_sizing.Box('4/32', 4, 32), odoo_sizing.Assumptions())
         with mock.patch.object(render, 'sizing_plan', return_value=nine):
             self.assertEqual(render.sizing_variables({})[key], '4')
 

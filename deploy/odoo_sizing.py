@@ -237,8 +237,6 @@ class Box:
 
 BOX_JEDDAH_A1 = Box(name=BOX_JEDDAH_A1, ocpu=4, memory_gib=24)
 # Staging runs on a 2 OCPU / 12 GiB Arm host alongside Openship (`deploy/environments/README.md`).
-# The size at which one Odoo instance reaches its ceiling (nine workers): named by its size, not by a host.
-BOX_A1_4_32 = Box(name='VM.Standard.A1.Flex 4 OCPU / 32 GB', ocpu=4, memory_gib=32)
 BOX_STAGING_12G = Box(name='VM.Standard.A1.Flex 2 OCPU / 12 GB (staging)', ocpu=2, memory_gib=12)
 # The new production and staging hosts (the same shape, so staging behaves like production): x86_64, 12 vCPU, no swap.
 BOX_E5_6_48 = Box(name='VM.Standard.E5.Flex 6 OCPU / 48 GB (x86, production and staging)', ocpu=6, memory_gib=48)

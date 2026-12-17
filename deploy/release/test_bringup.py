@@ -51,7 +51,7 @@ SHARED_TEXT = (f'LIWAN_CONTROL_CONFIG_DIR={SRV}/control/config\nLIWAN_CONTROL_PR
                f'LIWAN_TENANT_REGISTRY_DIR={SRV}/state/registry\nLIWAN_AI_PLATFORM_DIR={SRV}/control/state/ai-platform\n'
                f'LIWAN_SHARED_COMPOSE_FILE={SRV}/shared.compose.json\nDB_PASSWORD=runtime-pass\nDB_ADMIN_PASSWORD=admin-pass\n'
                f'LIWAN_AI_USAGE_KEY={USAGE_KEY}\nLIWAN_TENANT_STORAGE_FILES_DIR={SRV}/control/tenant-storage\n'
-               f'LIWAN_RELEASE_PROOF_DIR={PROOF_DIR}\n' + REQUIRED_VALUES)
+               f'LIWAN_RELEASE_PROOF_DIR={PROOF_DIR}\nLIWAN_BOX_PROFILE=e5_6ocpu_48g\n' + REQUIRED_VALUES)
 CREDENTIAL_TEXT = f'LIWAN_GHCR_READ_USER=reader\nLIWAN_GHCR_READ_TOKEN={SECRET}\nLIWAN_GITHUB_READ_TOKEN={SECRET}\n'
 GIB = 1024 ** 3
 SS_HEADER = 'State Recv-Q Send-Q Local Address:Port Peer Address:Port'
@@ -131,7 +131,7 @@ class FakeHost:
         self.stdins: list[str | None] = []
         self.overrides: list = []  # (predicate(argv), (code, output)) answered before everything else
         self.disk: dict[str, tuple[int, int]] = {}
-        self.memory = (12 * GIB, 4 * GIB)
+        self.memory = (48 * GIB, 0)
         # The ids `groupadd`/`useradd` hand out, in the order they run: uid and gid are separate spaces.
         self.next_uid, self.next_gid = 990, 990
         self.scratches: list[str] = []  # the real directories a check was handed, in order
@@ -771,15 +771,14 @@ class ReportingTest(unittest.TestCase):
         self.assertEqual('FAILED', statuses(lines)['init-host'])
         self.assertIn('is not valid UTF-8 text', line_of(lines, 'init-host'))
 
-    def test_non_integer_size_keys_fail_without_echoing_the_value(self):
+    def test_an_unknown_box_profile_fails_the_size_items_without_echoing_the_value(self):
         host = seeded_host()
-        with_config(host, 'LIWAN_BRINGUP_MIN_MEMORY_MIB=12GB\nLIWAN_BRINGUP_MIN_SWAP_MIB=lots\n')
+        host.files[f'{SRV}/shared.env'] = regular(0o600, text=SHARED_TEXT + 'LIWAN_BOX_PROFILE=hunter2-bogus\n')
         _, lines = run(host)
         found = statuses(lines)
-        self.assertEqual(('FAILED', 'FAILED', 'ok'), (found['memory'], found['swap'], found['disk']))
-        self.assertIn('LIWAN_BRINGUP_MIN_MEMORY_MIB must be a whole number', line_of(lines, 'memory'))
-        self.assertNotIn('12GB', ' '.join(lines))
-        self.assertNotIn('lots', ' '.join(lines))
+        self.assertEqual(('FAILED', 'FAILED'), (found['memory'], found['swap']))
+        self.assertIn('LIWAN_BOX_PROFILE must be one of', line_of(lines, 'memory'))
+        self.assertNotIn('hunter2-bogus', ' '.join(lines))
 
     def test_each_line_is_flushed_when_its_item_finishes_and_a_crash_costs_one_item(self):
         out, seen = Recorder(), []
@@ -1205,17 +1204,19 @@ class ThresholdTest(unittest.TestCase):
         host.disk = {SRV: (100, 5)}
         self.assertEqual('MISSING', self.status(host, 'disk'))
 
-    def test_memory_and_swap_have_minimums_and_the_config_may_override_them(self):
-        host = seeded_host()
-        host.memory = (10 * GIB, 4 * GIB)
+    def test_memory_and_swap_minimums_come_from_the_box_profile_of_the_shared_env_file(self):
+        host = seeded_host()  # e5_6ocpu_48g: 48 GiB and no swap
+        host.memory = (47 * GIB, 0)
+        self.assertEqual(('ok', 'ok'), (self.status(host, 'memory'), self.status(host, 'swap')))
+        host.memory = (12 * GIB, 4 * GIB)  # a 12 GiB host naming the 48 GiB profile is refused
         self.assertEqual(('MISSING', 'ok'), (self.status(host, 'memory'), self.status(host, 'swap')))
+        host.files[f'{SRV}/shared.env'] = regular(0o600, text=SHARED_TEXT.replace('e5_6ocpu_48g', 'staging_12g'))
+        host.memory = (11 * GIB + 512, 4 * GIB)
+        self.assertEqual(('ok', 'ok'), (self.status(host, 'memory'), self.status(host, 'swap')))
         host.memory = (12 * GIB, 3 * GIB)
         self.assertEqual(('ok', 'MISSING'), (self.status(host, 'memory'), self.status(host, 'swap')))
         host.memory = (12 * GIB, 0)
         self.assertEqual('MISSING', self.status(host, 'swap'))
-        with_config(host, 'LIWAN_BRINGUP_MIN_SWAP_MIB=0\nLIWAN_BRINGUP_MIN_MEMORY_MIB=1000\n')
-        host.memory = (2 * GIB, 0)
-        self.assertEqual(('ok', 'ok'), (self.status(host, 'memory'), self.status(host, 'swap')))
 
 
 class CredentialProbeTest(unittest.TestCase):
