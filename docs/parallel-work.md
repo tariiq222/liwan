@@ -116,8 +116,8 @@ holds no lane and writes no product code:
 | 4. Verify and commit | orchestrator, `runner` | After each worker report, `git -C <main checkout> status --porcelain` is empty and `npm run wt -- check` passes; run the applicable checks; commit. |
 | 5. Test | `tester` (sensitive work) | Runs in the lane with its `.env.worktree` ports and scratch database. |
 | 6. Review | `reviewer` | Reads `git -C <lane> diff origin/main...<branch>`; confirmed findings are fixed first. |
-| 7. Publish | orchestrator | Push, open the PR as a draft, and mark it ready once review is clean, the tester passed on sensitive work and the local checks passed (automatic, per integration-rules.md); CI then runs. |
-| 8. Merge | the owner's words | After current-head `ci-result` is green, merge on the owner's explicit words, without `--delete-branch`: the lane is returned in step 9. |
+| 7. Publish | orchestrator | Push, open the PR as a draft, and mark it ready once review is clean, the tester passed on sensitive work and the local checks passed (automatic, per integration-rules.md), with auto-merge enabled under its conditions; CI then runs. |
+| 8. Merge | GitHub auto-merge | Merges once current-head `ci-result` is green, without `--delete-branch`: the lane is returned in step 9. |
 | 9. Close | orchestrator | `npm run wt -- done --orchestrator <id>`, then report. |
 
 | Command | What it does |
@@ -147,9 +147,8 @@ Rules:
    option of each tool stays off, and no tool-owned worktree (the Claude app's `worktrees` folder under
    `.claude` and the like) is created.
 3. **Free use of Git inside the lane.** On its own unpublished branch the orchestrator may use any git command
-   (stash, reset, rebase and amend included). Published history is never rewritten. Push, PR and ready follow
-   the review-gated flow in [integration-rules.md](agents/integration-rules.md#standing-authorization-owner-decision-2026-11-11);
-   a merge and an auto-merge still need the owner's explicit words.
+   (stash, reset, rebase and amend included). Published history is never rewritten. Push, PR, ready and auto-merge follow
+   the review-gated flow in [integration-rules.md](agents/integration-rules.md#standing-authorization-owner-decision-2026-11-11).
 4. **One schema writer per addon.** A schema change (version bump and migration) of one addon stays in one
    lane. `wt check` fails when two lanes both change the same `odoo-addons/<addon>/migrations/`.
 5. **Shared files.** `wt status` lists files changed in two occupied lanes at once. Report only: the
@@ -244,9 +243,8 @@ The per-branch route gate is `tools/route_gate_policy.py`, run inside `npm test`
 
 Use [integration-rules.md](agents/integration-rules.md) for delivery: one draft PR
 per independent task or agreed integration batch, opened after the independent review that
-precedes every push; the push, the PR and marking it ready are automatic after that
-review, and the protected merge needs the owner's explicit words after current-head `ci-result`
-is green and review of the actual combined diff. CI does not repair code, merge PRs or create tags. `wt status` compares ancestry with **local** `main`; when it is stale, compare
+precedes every push; the push, the PR, marking it ready and enabling auto-merge are automatic after that
+review of the actual combined diff, and GitHub merges once current-head `ci-result` is green. CI does not repair code, merge PRs or create tags. `wt status` compares ancestry with **local** `main`; when it is stale, compare
 with current remote `main` too. A merged head with dirty files still contains
 undelivered work. A child sharing its parent's head is dependent work, not a
 second independent delivery.
