@@ -64,12 +64,13 @@ describe('CompanyTaxCard: the options and the lock', () => {
     ])
   })
 
-  it('disables only the non-stored price mode once locked, without repeating per-option reasons', () => {
+  it('disables both price modes once locked, without repeating per-option reasons', () => {
     const { state } = run(LOCKED)
     const byValue = Object.fromEntries(state.priceModes.map((option: { value: string; disabled: boolean; disabledReason?: string }) => [option.value, option]))
     expect(byValue.added.disabled).toBe(true)
     expect(byValue.added.disabledReason).toBeUndefined()
-    expect(byValue.included.disabled).toBe(false)
+    expect(byValue.included.disabled).toBe(true)
+    expect(byValue.included.disabledReason).toBeUndefined()
     expect(state.registrationOptions.every((option: { disabled?: boolean }) => !option.disabled)).toBe(true)
   })
 })
@@ -137,6 +138,7 @@ const messages: Record<string, string> = {
   'settings.company.tax.priceMode.label': 'طريقة تسعير المنتجات بالضريبة',
   'settings.company.tax.priceMode.activeHint': 'يُطبَّق الآن على أسعار المنتجات',
   'settings.company.tax.priceMode.futureHint': 'يُحفظ الآن ويُطبَّق عند التسجيل لاحقًا',
+  'settings.company.tax.priceModeLockedHint': 'الاختيار المعتمد للمنشأة بعد أول قيد؛ يُطبّق تلقائيًا عند التسجيل في الضريبة',
   'settings.company.tax.lockNotice': 'لا يتغير بعد أول قيد',
   'settings.company.tax.lockedNotice': 'طريقة التسعير مثبَّتة بعد أول قيد، بينما يمكن تعديل التسجيل دائمًا',
   'settings.company.tax.changedFromRoot': 'تُغيَّر من الشركة الرئيسية', 'settings.company.vatManageHint': 'تحتاج صلاحية',
@@ -246,12 +248,19 @@ describe('CompanyTaxCard: the rendered choice', () => {
     card.app.unmount()
   })
 
-  it('disables only the non-stored price mode when locked and displays one clear locked notice', () => {
+  it('disables both price modes when locked, shows the locked hint even when unregistered, and displays one clear locked notice', async () => {
     const card = mount(LOCKED)
+    const priceRow = () => all(card.root).find(el => el.props['data-row-label'] === 'طريقة تسعير المنتجات بالضريبة')!
     const added = card.options('company-tax-price-mode').find(option => option.value === 'added')!
+    const included = card.options('company-tax-price-mode').find(option => option.value === 'included')!
     expect(added.disabled).toBe(true)
-    expect(card.options('company-tax-price-mode').find(option => option.value === 'included')!.disabled).toBe(false)
+    expect(included.disabled).toBe(true)
+    expect(included.checked).toBe(true)
+    expect(priceRow().props['data-row-description']).toBe('الاختيار المعتمد للمنشأة بعد أول قيد؛ يُطبّق تلقائيًا عند التسجيل في الضريبة')
     expect(card.options('company-tax-choice').every(option => !option.disabled)).toBe(true)
+    card.pick('company-tax-choice', 'unregistered')
+    await Vue.nextTick()
+    expect(priceRow().props['data-row-description']).toBe('الاختيار المعتمد للمنشأة بعد أول قيد؛ يُطبّق تلقائيًا عند التسجيل في الضريبة')
     expect(text(byTestId(card.root, 'company-tax-lock')!)).toBe('طريقة التسعير مثبَّتة بعد أول قيد، بينما يمكن تعديل التسجيل دائمًا')
     card.app.unmount()
   })

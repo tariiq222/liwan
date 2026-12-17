@@ -159,7 +159,7 @@ describe('account overview page', () => {
     expect(html).toContain('data-card-id="hr-leave"')
   })
 
-  it('renders the 4 everyday cards in a balanced 4-column desktop / 2x2 tablet grid and compacts empty read-only services with explicit per-service empty statuses', async () => {
+  it('renders the 4 everyday cards in a compact 4-column desktop grid and compacts empty read-only services in a 3-column desktop grid with explicit per-service empty statuses', async () => {
     const html = await renderOverview({
       cards: [
         { id: 'hr-profile', section: 'profile', to: '/account/profile', data: { value: 'ريم العنزي', caption: 'مديرة عمليات' } },
@@ -176,7 +176,7 @@ describe('account overview page', () => {
       ],
     })
     expect(html).toContain('data-testid="personal-primary-grid"')
-    expect(html).toContain('sm:grid-cols-2 xl:grid-cols-4')
+    expect(html).toContain('grid gap-(--liwan-gap-card) sm:grid-cols-2 xl:grid-cols-4')
     expect(html).toContain('data-card-id="hr-leave"')
     expect(html).toContain('data-card-id="operations-personal"')
     expect(html).toContain('data-card-id="hr-schedule"')
@@ -188,6 +188,7 @@ describe('account overview page', () => {
     expect(html).not.toContain('data-card-id="hr-warnings"')
 
     expect(html).toContain('data-testid="personal-other-services"')
+    expect(html).toContain('grid gap-3 sm:grid-cols-2 lg:grid-cols-3')
     expect(html).toContain('data-title="خدمات أخرى"')
     expect(html).toContain('data-description="لا توجد عناصر نشطة حاليًا — يمكنك فتح أي خدمة للاطلاع على تفاصيلها."')
     expect(html).toMatch(/data-testid="personal-quiet-hr-insurance"[^>]*>[\s\S]*?لا توجد وثيقة مسجّلة/)
@@ -290,6 +291,6 @@ describe('PersonalSummaryCard zero-value presentation', () => {
       data: { value: '0', rows: [] },
     })
     expect(html).toContain('flex h-full flex-col [&amp;&gt;div]:flex [&amp;&gt;div]:flex-1 [&amp;&gt;div]:flex-col')
-    expect(html).toContain('mt-auto flex flex-wrap items-center gap-2')
+    expect(html).toContain('mt-auto flex flex-wrap items-center justify-start gap-2 pt-1')
   })
 })

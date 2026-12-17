@@ -7,7 +7,7 @@ import { optionLocked, registrationChoice, taxDraft, taxErrorKey, taxUpdate, typ
 
 // The establishment's tax setup split into two non-overlapping choices: whether it is registered for VAT, and what the
 // price typed on a product means. Stock stores the price mode once and locks it after the first accounting entry, so the
-// card shows one clear notice and disables only the non-stored price mode once locked while registration stays changeable.
+// card shows one clear notice and disables both price mode options once locked while registration stays changeable.
 const props = defineProps<{ tax: CompanyTax; vatNumber?: string | null; reloadTax: () => Promise<CompanyTax> }>()
 const { t } = useI18n()
 const { can } = useAccess()
@@ -68,9 +68,12 @@ const priceModes = computed(() => (['included', 'added'] as const).map((mode: Co
   value: mode,
   label: t(`settings.company.tax.choices.${mode}.label`),
   description: t(`settings.company.tax.choices.${mode}.hint`),
-  disabled: optionLocked(props.tax, mode),
+  disabled: props.tax.locked || optionLocked(props.tax, mode),
 })))
-const priceModeHint = computed(() => t(draft.value.registered ? 'settings.company.tax.priceMode.activeHint' : 'settings.company.tax.priceMode.futureHint'))
+const priceModeHint = computed(() => {
+  if (props.tax.locked) return t('settings.company.tax.priceModeLockedHint')
+  return t(draft.value.registered ? 'settings.company.tax.priceMode.activeHint' : 'settings.company.tax.priceMode.futureHint')
+})
 
 function pickRegistration(value: string) {
   draft.value.registered = value === 'registered'

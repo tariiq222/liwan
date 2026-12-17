@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Branding } from '@liwan/contracts'
+import { avatarProps } from '@liwan/ui/app/utils/avatarTone'
 import { DEFAULT_COMPANY_COLOR } from '@/utils/liwanPalette'
 import { ApiError } from '@/composables/useApi'
 import { buildBrandingPatch, normalizeHex } from '@/composables/colorHex'
@@ -15,6 +16,7 @@ const PRESETS = [
 
 const props = defineProps<{
   branding: Branding
+  companyId?: number | null
   companyName?: string | null
   logoUrl?: string | null
 }>()
@@ -54,10 +56,10 @@ const previewPillDark = computed(() => {
   return (0.299 * r + 0.587 * g + 0.114 * b) > 165
 })
 const previewTitle = computed(() => props.companyName?.trim() || t('settings.branding.documentPreview.title'))
-const companyInitial = computed(() => {
-  const name = props.companyName?.trim()
-  return name ? (Array.from(name)[0]?.toUpperCase() ?? '') : ''
-})
+const previewAvatar = computed(() => ({
+  ...avatarProps(props.companyName?.trim() || previewTitle.value, props.companyId ?? 0),
+  ...(props.logoUrl ? { src: props.logoUrl } : {}),
+}))
 const isSelected = (color: string) => normalizeHex(draft.value.primary_color) === normalizeHex(color)
 
 // The four presets are one choice, so the group is a radiogroup: a colour that matches no preset (a typed hex) leaves every
@@ -130,23 +132,7 @@ function onPresetKey(event: KeyboardEvent, index: number) {
         <div class="space-y-3 p-4">
           <div class="flex items-center justify-between gap-3">
             <div class="flex min-w-0 items-center gap-2.5">
-              <img
-                v-if="props.logoUrl"
-                :src="props.logoUrl"
-                alt=""
-                class="size-9 shrink-0 rounded-tile border bg-default object-contain p-0.5"
-                :style="{ borderColor: swatchColor }"
-                data-testid="branding-preview-logo"
-              >
-              <span
-                v-else
-                class="inline-grid size-9 shrink-0 place-items-center rounded-tile text-sm font-bold text-white"
-                :style="{ backgroundColor: swatchColor, ...(previewPillDark ? { color: DEFAULT_COMPANY_COLOR } : {}) }"
-                data-testid="branding-preview-monogram"
-              >
-                <span v-if="companyInitial">{{ companyInitial }}</span>
-                <UIcon v-else name="i-lucide-building-2" class="size-4" />
-              </span>
+              <UAvatar v-bind="previewAvatar" size="sm" class="shrink-0" data-testid="branding-preview-avatar" />
               <div class="min-w-0">
                 <p class="truncate text-sm font-semibold text-highlighted">{{ previewTitle }}</p>
                 <p class="truncate text-xs text-muted">{{ t('settings.branding.documentPreview.caption') }}</p>

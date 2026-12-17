@@ -89,7 +89,7 @@ const identitySubtitle = computed(() => {
       <PersonalSummaryCard v-for="(card, index) in primaryCards" :key="card.entry.id" :entry="card.entry" :data="card.data" :pending="card.pending" :error="card.error" :action="card.action" :customize="customize" :first="index === 0" :last="index === primaryCards.length - 1" @retry="card.retry" @move="move(card.entry.id, $event)" />
     </div>
     <SharedRecordSection v-if="quietCards.length" variant="panel" :title="t('account.otherServices')" :description="t('account.otherServicesHint')" data-testid="personal-other-services">
-      <div class="grid gap-(--liwan-gap-card) sm:grid-cols-2 lg:grid-cols-3">
+      <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <NuxtLink
           v-for="card in quietCards"
           :key="card.entry.id"

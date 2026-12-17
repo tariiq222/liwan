@@ -8,6 +8,9 @@ import { canUseSetup, SETUP_PATH } from '@/composables/setup/setupSteps'
 const props = defineProps<{ profile: CompanyProfile }>()
 const { t } = useI18n()
 const { me } = useMe()
+const hydrated = useHydrated()
+const missingExpanded = ref(false)
+const missingId = useId()
 // The VAT number is a fact of the company only while it is registered for VAT.
 const facts = computed(() => [props.profile.company_registry, props.profile.vat_registered ? props.profile.vat : null].filter(Boolean).join(' · '))
 const avatar = computed(() => ({ ...avatarProps(props.profile.name, props.profile.id), ...(props.profile.logo_url ? { src: props.profile.logo_url } : {}) }))
@@ -54,16 +57,35 @@ const missingItems = computed(() => {
     <div class="mt-4 space-y-2" data-testid="company-completeness">
       <UProgress :model-value="percent" size="sm" :aria-label="t('settings.company.completeness', { done: profile.completeness.done, total: profile.completeness.total })" />
       <p class="text-sm text-muted">{{ t('settings.company.completeness', { done: profile.completeness.done, total: profile.completeness.total }) }}</p>
-      <div v-if="missingItems.length" class="flex flex-wrap items-center gap-1.5" data-testid="company-completeness-missing">
-        <span class="text-xs font-medium text-muted">{{ t('settings.company.missingFields') }}</span>
-        <a
-          v-for="item in missingItems"
-          :key="item.key"
-          :href="item.href"
-          class="inline-flex items-center rounded-inner border border-default bg-muted/60 px-2 py-0.5 text-xs font-medium text-toned transition-colors hover:border-accented hover:bg-muted hover:text-highlighted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none"
+      <div v-if="missingItems.length" class="space-y-2">
+        <button
+          type="button"
+          class="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-50 sm:hidden"
+          :aria-expanded="missingExpanded"
+          :aria-controls="missingId"
+          :disabled="!hydrated"
+          data-testid="company-completeness-toggle"
+          @click="missingExpanded = !missingExpanded"
         >
-          {{ item.label }}
-        </a>
+          <span>{{ missingExpanded ? t('settings.company.hideMissingFields') : t('settings.company.showMissingFields', { count: missingItems.length }, missingItems.length) }}</span>
+          <UIcon :name="missingExpanded ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" class="size-3.5 shrink-0" aria-hidden="true" />
+        </button>
+        <div
+          :id="missingId"
+          :class="missingExpanded ? 'flex' : 'hidden sm:flex'"
+          class="flex-wrap items-center gap-1.5"
+          data-testid="company-completeness-missing"
+        >
+          <span class="hidden text-xs font-medium text-muted sm:inline">{{ t('settings.company.missingFields') }}</span>
+          <a
+            v-for="item in missingItems"
+            :key="item.key"
+            :href="item.href"
+            class="inline-flex items-center rounded-inner border border-default bg-muted/60 px-2 py-0.5 text-xs font-medium text-toned transition-colors hover:border-accented hover:bg-muted hover:text-highlighted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none"
+          >
+            {{ item.label }}
+          </a>
+        </div>
       </div>
     </div>
   </SharedRecordSection>

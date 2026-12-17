@@ -115,9 +115,12 @@ function mountForm(hydrated = true) {
 }
 
 describe('PasswordForm', () => {
-  it('renders the password length hint visibly before submission without disabling the submit button for empty inputs', () => {
+  it('wraps the three password fields in a full-width 3-column grid and renders the password length hint visibly before submission', () => {
     const host = mountForm(true)
-    const newField = findNode(host, node => node.props['data-field'] === 'pw-new')!
+    const fieldsGrid = findNode(host, node => node.props['data-testid'] === 'pw-fields-grid')
+    expect(fieldsGrid).toBeTruthy()
+    expect(fieldsGrid?.props.class).toBe('grid gap-(--liwan-gap-card) md:grid-cols-3')
+    const newField = findNode(fieldsGrid!, node => node.props['data-field'] === 'pw-new')!
     const help = findNode(newField, node => node.props['data-slot'] === 'help')
     expect(help).toBeTruthy()
     expect(help?.props.class).toContain('text-xs text-toned')

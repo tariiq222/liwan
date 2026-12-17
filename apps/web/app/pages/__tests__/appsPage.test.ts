@@ -11,7 +11,13 @@ const SharedEmptyState = Vue.defineComponent({ inheritAttrs: false, props: { tit
 const SharedFilterBar = Vue.defineComponent({
   inheritAttrs: false,
   props: { activeCount: Number, inline: Boolean },
-  setup: (props, { attrs, slots }) => () => Vue.h('div', { ...attrs, 'data-active-count': String(props.activeCount ?? 0) }, [slots.search?.(), slots.actions?.()]),
+  setup: (props, { attrs, slots }) => () => Vue.h('div', { ...attrs, 'data-active-count': String(props.activeCount ?? 0) }, [
+    slots.scope?.(),
+    slots.search?.(),
+    slots.default?.(),
+    slots.view?.(),
+    slots.actions?.(),
+  ]),
 })
 const SharedSegmentedControl = Vue.defineComponent({
   inheritAttrs: false,
@@ -182,16 +188,18 @@ describe('apps page', () => {
     expect(failedHtml).toContain('تعذّر تحميل هذا القسم.')
   })
 
-  it('renders the inline search and All/Pinned filter toolbar and uses a compact 3-column desktop grid', async () => {
+  it('renders the All/Pinned filter first on RTL start beside a single-row flex search input and uses a compact 4-column desktop grid', async () => {
     const html = await renderShared(file, {}, {}, setup().opts)
     expect(html).toContain('data-testid="apps-toolbar"')
-    expect(html).toContain('data-testid="apps-search"')
-    expect(html).toContain('placeholder="ابحث عن تطبيق…"')
     expect(html).toContain('data-testid="apps-filter"')
     expect(html).toContain('data-option="all">الكل</button>')
     expect(html).toContain('data-option="pinned">المثبّتة</button>')
-    expect(html).toContain('grid gap-2.5 sm:grid-cols-2 sm:gap-(--liwan-gap-card) lg:grid-cols-3')
-    expect(html).not.toContain('xl:grid-cols-4')
+    expect(html).toContain('data-testid="apps-search"')
+    expect(html).toContain('data-shortcut-search')
+    expect(html).toContain('flex-1 min-w-0 sm:flex-none sm:w-72')
+    expect(html).toContain('placeholder="ابحث عن تطبيق…"')
+    expect(html.indexOf('data-testid="apps-filter"')).toBeLessThan(html.indexOf('data-testid="apps-search"'))
+    expect(html).toContain('grid gap-2 sm:grid-cols-2 sm:gap-(--liwan-gap-card) lg:grid-cols-3 xl:grid-cols-4')
   })
 
   it('hides the search/filter toolbar when there are no apps or available add-ons', async () => {

@@ -117,8 +117,8 @@ describe('SettingsMobileNav', () => {
     expect(html).toContain('flex min-w-0 max-w-full items-center gap-2')
     expect(html).not.toContain('overflow-x-auto')
 
-    // Primary trigger shows the active page icon, label, trailing chevron, and 44px touch target.
-    expect(html).toMatch(/<button[^>]*icon="i-lucide-building-2"[^>]*label="settings\.sections\.company\.title"[^>]*trailing-icon="i-lucide-chevron-down"[^>]*data-testid="settings-mobile-page-trigger"[^>]*min-h-11 w-full justify-between/)
+    // Primary trigger shows the active page icon, label, trailing chevron, and true 44px touch target.
+    expect(html).toMatch(/<button[^>]*color="neutral"[^>]*variant="outline"[^>]*icon="i-lucide-building-2"[^>]*label="settings\.sections\.company\.title"[^>]*trailing-icon="i-lucide-chevron-down"[^>]*data-testid="settings-mobile-page-trigger"[^>]*min-h-\[44px\] w-full justify-between/)
 
     // Group 0 holds core platform settings without a group label.
     const group0Match = html.match(/data-group-index="0">([\s\S]*?)<\/div><div role="group" data-group-index="1">/)
@@ -155,7 +155,7 @@ describe('SettingsMobileNav', () => {
 
   it('shows the in-page sections dropdown on the same row when the open page has two or more anchors', async () => {
     const html = await renderMobileNav({ identity: adminIdentity, path: '/settings/company', activePart: 'address' })
-    expect(html).toMatch(/<button[^>]*variant="soft"[^>]*icon="i-lucide-list"[^>]*label="settings\.sections\.company\.address"[^>]*trailing-icon="i-lucide-chevron-down"[^>]*data-testid="settings-mobile-anchors"[^>]*min-h-11[^>]*max-w-\[48%\] justify-between/)
+    expect(html).toMatch(/<button[^>]*color="neutral"[^>]*variant="outline"[^>]*icon="i-lucide-list"[^>]*label="settings\.sections\.company\.address"[^>]*trailing-icon="i-lucide-chevron-down"[^>]*data-testid="settings-mobile-anchors"[^>]*min-h-\[44px\][^>]*max-w-\[48%\] justify-between/)
 
     for (const part of ['profile', 'address', 'contact', 'tax', 'branding']) {
       expect(html).toContain(`data-testid="settings-mobile-anchor-${part}"`)

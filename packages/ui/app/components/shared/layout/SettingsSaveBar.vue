@@ -40,13 +40,10 @@ const announcement = computed(() => actionable.value ? summary.value : '')
     :data-testid="saved ? 'settings-saved-bar' : 'settings-save-bar'"
     data-slot="settings-save-bar"
   >
-    <div v-if="saved" class="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-      <p class="flex items-center gap-1.5 font-medium text-highlighted">
-        <UIcon name="i-lucide-circle-check" class="size-4 shrink-0 text-success" aria-hidden="true" />
-        <span>{{ t('app.allSaved') }}</span>
-      </p>
-      <p class="text-toned">{{ t('app.saveHint') }}</p>
-    </div>
+    <p v-if="saved" class="flex min-w-0 flex-1 items-center gap-1.5 text-sm font-medium text-highlighted">
+      <UIcon name="i-lucide-circle-check" class="size-4 shrink-0 text-success" aria-hidden="true" />
+      <span>{{ t('app.allSaved') }}</span>
+    </p>
     <p v-else class="text-sm">{{ summary }}</p>
     <UButton v-if="saved" type="button" color="neutral" variant="subtle" :label="t('app.saveChanges')" :disabled="true" data-testid="settings-saved-bar-save" />
     <div v-else class="flex items-center gap-2">

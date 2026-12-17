@@ -7,6 +7,7 @@ import { useNav } from '../../../composables/nav/shellModules'
 import { ApiError } from '../../../composables/useApi'
 import { useSettingsForm } from '../../../composables/settings/useSettingsForm'
 import { saveErrorMessage } from '../../../utils/formFeedback'
+import { COMMON_TIMEZONES, formatTimezoneLabel } from '../../../utils/timezones'
 import { MaintenancePreferencePatchSchema, MaintenanceBookingInputSchema, MaintenanceBookingPatchSchema, StorageInventorySchema, type MaintenanceSnapshot } from '@liwan/contracts'
 import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import { exportStateTone, isBranchIdentity } from '../../../utils/tenantExport'
@@ -42,15 +43,23 @@ const withSlots = Vue.defineComponent({ inheritAttrs: false, setup(_, { attrs, s
 const inlineConfirm = Vue.defineComponent({ emits: ['confirm', 'cancel'], setup(_, { emit }) { return () => Vue.h('button', { 'data-testid': 'maintenance-confirm-cancel', onClick: () => emit('confirm') }) } })
 const unsavedChanges = Vue.defineComponent({ props: ['dirty'], setup: props => () => Vue.h('div', { 'data-testid': 'unsaved-changes', 'data-dirty': props.dirty }) })
 // Surfaces the alert title as an attribute so tests read it from the rendered node.
-const alert = Vue.defineComponent({ inheritAttrs: false, props: ['title', 'description'], setup: (props, { attrs }) => () => Vue.h('div', { ...attrs, 'data-alert': props.title ?? '' }) })
+const alert = Vue.defineComponent({
+  inheritAttrs: false,
+  props: ['title', 'description'],
+  setup: (props, { attrs, slots }) => () => Vue.h('div', { ...attrs, 'data-alert': props.title ?? '' }, [
+    slots.description?.(),
+    slots.actions?.(),
+    slots.default?.(),
+  ]),
+})
 // The real card draws a form and footer; the stub shows the state the form hands it and lets a test press «Save changes».
 const settingsCard = Vue.defineComponent({
   inheritAttrs: false,
-  props: ['message', 'dirty', 'canEdit', 'defaultPending'],
+  props: ['message', 'dirty', 'canEdit', 'defaultPending', 'saveLabel'],
   emits: ['save'],
   setup(props, { emit, slots }) {
-    return () => Vue.h('section', { 'data-testid': 'maintenance-preference-card', 'data-message': props.message, 'data-dirty': props.dirty, 'data-can-edit': props.canEdit, 'data-default-pending': props.defaultPending }, [
-      slots.actions?.(),
+    return () => Vue.h('section', { 'data-testid': 'maintenance-preference-card', 'data-message': props.message, 'data-dirty': props.dirty, 'data-can-edit': props.canEdit, 'data-default-pending': props.defaultPending, 'data-save-label': props.saveLabel }, [
+      slots.actions ? Vue.h('div', { 'data-testid': 'maintenance-preference-actions' }, slots.actions()) : null,
       Vue.h('button', { 'data-testid': 'maintenance-preference-save', onClick: () => emit('save') }),
       slots.default?.(),
     ])
@@ -72,8 +81,8 @@ const editPageFile = resolve(import.meta.dirname, '../../../pages/settings/syste
 const snapshot = (): MaintenanceSnapshot => ({ preference: { id: 1, timezone: 'Asia/Riyadh', weekday: 4, startMinute: 120, durationMinutes: 60, revision: 1 }, releases: { items: [{ id: 2, releaseId: '19.0.2', deadlineAt: '2030-01-10T00:00:00Z', estimatedSeconds: 120, scope: 'tenant', status: 'supported', urgency: 'security', policy: 'Operator deadline' }], total: 1 }, bookings: { items: [{ id: 3, releaseId: 1, scheduledAt: '2030-01-01T00:00:00Z', timezone: 'Asia/Riyadh', durationMinutes: 60, status: 'scheduled', revision: 4 }], total: 1 } })
 const contracts = { MaintenancePreferencePatchSchema, MaintenanceBookingInputSchema, MaintenanceBookingPatchSchema, StorageInventorySchema }
 const options = (hydrated: Vue.Ref<boolean>, meTz?: string | null) => ({
-  modules: { '@liwan/contracts': contracts, '@/composables/settings/useSettingsForm': { useSettingsForm }, '@/composables/useApi': { ApiError }, '@/utils/formFeedback': { saveErrorMessage } },
-  globals: { useHydrated: () => hydrated, useId: () => '1', useMe: () => ({ me: Vue.ref(meTz === undefined ? { tz: 'Asia/Riyadh' } : { tz: meTz }) }) },
+  modules: { '@liwan/contracts': contracts, '@/composables/settings/useSettingsForm': { useSettingsForm }, '@/composables/useApi': { ApiError }, '@/utils/formFeedback': { saveErrorMessage }, '@/utils/timezones': { COMMON_TIMEZONES, formatTimezoneLabel } },
+  globals: { useI18n: () => ({ t: (key: string) => key, te: () => true, locale: Vue.ref('ar') }), useHydrated: () => hydrated, useId: () => '1', useMe: () => ({ me: Vue.ref(meTz === undefined ? { tz: 'Asia/Riyadh' } : { tz: meTz }) }) },
 })
 function harness(preference: MaintenanceSnapshot['preference'] | null = snapshot().preference, canEdit = true, meTz?: string | null) {
   const hydrated = Vue.ref(false)
@@ -247,10 +256,18 @@ describe('maintenance settings', () => {
     expect(h.props.savePreference).not.toHaveBeenCalled()
     h.app.unmount()
   })
-  it('starts clean when no window is saved yet, defaulting timezone to the user tz (or Asia/Riyadh) and allowing confirmation', async () => {
+  it('starts clean when no window is saved yet, registers with the unified save bar, and confirms defaults via the inline body alert', async () => {
     const fresh = harness(null, true, null); fresh.hydrated.value = true; await Vue.nextTick()
     expect(fresh.find('maintenance-preference-card')!.props['data-dirty']).toBe(false)
     expect(fresh.find('maintenance-preference-card')!.props['data-default-pending']).toBe(true)
+    expect(fresh.find('maintenance-preference-card')!.props['data-save-label']).toBeUndefined()
+    expect(fresh.find('maintenance-preference-actions')).toBeUndefined()
+    expect(fresh.find('maintenance-default-notice')).toBeDefined()
+    const confirmDefault = fresh.find('maintenance-preference-confirm-default')!
+    expect(confirmDefault).toBeDefined()
+    expect(confirmDefault.props.color).toBe('primary')
+    expect(confirmDefault.props.variant).toBe('link')
+    expect(confirmDefault.props.size).toBe('xs')
     const tzControl = fresh.find('maintenance-timezone')!
     expect(tzControl.props.modelValue).toBe('Asia/Riyadh')
     expect(tzControl.props['value-key']).toBe('value')
@@ -258,14 +275,33 @@ describe('maintenance settings', () => {
     expect(tzItems.find(item => item.value === 'Asia/Riyadh')?.label).toBe('settings.maintenance.timezones.riyadh (UTC+3)')
     expect(tzItems.find(item => item.value === 'UTC')?.label).toBe('settings.maintenance.timezones.utc (UTC)')
     expect(tzItems.find(item => item.value === 'Asia/Tokyo')?.label).toBe('Asia / Tokyo (UTC+9)')
-    fresh.props.savePreference.mockResolvedValueOnce({ id: 1, timezone: 'Asia/Riyadh', weekday: 4, startMinute: 120, durationMinutes: 60, revision: 1 } as never)
+    // Surface failure inside the card when confirming defaults fails.
     fresh.find('maintenance-preference-confirm-default')!.props.onClick(); await settle()
     expect(fresh.props.savePreference).toHaveBeenCalledWith({ timezone: 'Asia/Riyadh', weekday: 4, startMinute: 120, durationMinutes: 60, revision: 0 })
+    expect(fresh.find('maintenance-preference-card')!.props['data-message']).toBe('save failed')
+
+    fresh.props.savePreference.mockResolvedValueOnce({ id: 1, timezone: 'Asia/Riyadh', weekday: 4, startMinute: 120, durationMinutes: 60, revision: 1 } as never)
+    fresh.find('maintenance-preference-confirm-default')!.props.onClick(); await settle()
+    expect(fresh.props.savePreference).toHaveBeenLastCalledWith({ timezone: 'Asia/Riyadh', weekday: 4, startMinute: 120, durationMinutes: 60, revision: 0 })
+    expect(fresh.find('maintenance-preference-card')!.props['data-message']).toBe('')
+
+    // Editing a field hands saving over to the page save bar and hides the default-window prompt.
+    update(fresh, 'maintenance-timezone', 'Asia/Dubai'); await Vue.nextTick()
+    expect(fresh.find('maintenance-default-notice')).toBeUndefined()
+    expect(fresh.find('maintenance-preference-confirm-default')).toBeUndefined()
     fresh.app.unmount()
 
     const saved = harness(snapshot().preference, true, 'Asia/Riyadh'); saved.hydrated.value = true; await Vue.nextTick()
     expect(saved.find('maintenance-preference-card')!.props['data-default-pending']).toBe(false)
+    expect(saved.find('maintenance-preference-card')!.props['data-save-label']).toBeUndefined()
+    expect(saved.find('maintenance-default-notice')).toBeUndefined()
+    expect(saved.find('maintenance-preference-confirm-default')).toBeUndefined()
     saved.app.unmount()
+
+    const readOnlyFresh = harness(null, false, 'Asia/Riyadh'); readOnlyFresh.hydrated.value = true; await Vue.nextTick()
+    expect(readOnlyFresh.find('maintenance-default-notice')).toBeUndefined()
+    expect(readOnlyFresh.find('maintenance-preference-confirm-default')).toBeUndefined()
+    readOnlyFresh.app.unmount()
 
     const customTz = harness(null, true, 'Asia/Dubai'); customTz.hydrated.value = true; await Vue.nextTick()
     expect(customTz.find('maintenance-timezone')!.props.modelValue).toBe('Asia/Dubai')

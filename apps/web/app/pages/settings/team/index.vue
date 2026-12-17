@@ -40,6 +40,18 @@ const previewDescription = (shown: number, total: number | undefined) =>
 const usersDescription = computed(() => previewDescription(userRows.value.length, users.data.value?.total))
 const rolesDescription = computed(() => previewDescription(roleRows.value.length, roles.data.value?.total))
 const eventsDescription = computed(() => previewDescription(eventRows.value.length, events.data.value?.total))
+const usersSearchPlaceholder = computed(() => {
+  const total = users.data.value?.total
+  return total !== undefined && total > 0
+    ? t('settings.preview.searchUsersCount', { count: total }, total)
+    : t('access.users.filters.searchNameLogin')
+})
+const rolesSearchPlaceholder = computed(() => {
+  const total = roles.data.value?.total
+  return total !== undefined && total > 0
+    ? t('settings.preview.searchRolesCount', { count: total }, total)
+    : t('access.roles.filters.search')
+})
 </script>
 
 <template>
@@ -48,7 +60,7 @@ const eventsDescription = computed(() => previewDescription(eventRows.value.leng
     <SharedForbiddenState v-if="!parts.length" :description="t('access.forbidden')" />
     <template v-else>
       <section v-if="shows('users')" id="users" class="liwan-settings-anchor">
-        <SettingsPreviewCard v-model:search="usersQuery" :search-placeholder="t('access.users.filters.searchNameLogin')" search-test-id="team-users-search" :title="t('access.users.title')" :description="usersDescription" :all-label="t('settings.preview.allUsers')" all-to="/settings/team/users" test-id="team-users-preview">
+        <SettingsPreviewCard v-model:search="usersQuery" :search-placeholder="usersSearchPlaceholder" search-test-id="team-users-search" :title="t('access.users.title')" :description="usersDescription" :all-label="t('settings.preview.allUsers')" all-to="/settings/team/users" test-id="team-users-preview">
           <template v-if="can('access.users.grant')" #actions>
             <UButton to="/settings/team/users/new" size="sm" color="neutral" variant="outline" icon="i-lucide-plus" :label="t('access.users.grantAccount')" data-testid="team-user-new" />
           </template>
@@ -56,7 +68,7 @@ const eventsDescription = computed(() => previewDescription(eventRows.value.leng
         </SettingsPreviewCard>
       </section>
       <section v-if="shows('roles')" id="roles" class="liwan-settings-anchor">
-        <SettingsPreviewCard v-model:search="rolesQuery" :search-placeholder="t('access.roles.filters.search')" search-test-id="team-roles-search" :title="t('access.roles.title')" :description="rolesDescription" :all-label="t('settings.preview.allRoles')" all-to="/settings/team/roles" test-id="team-roles-preview">
+        <SettingsPreviewCard v-model:search="rolesQuery" :search-placeholder="rolesSearchPlaceholder" search-test-id="team-roles-search" :title="t('access.roles.title')" :description="rolesDescription" :all-label="t('settings.preview.allRoles')" all-to="/settings/team/roles" test-id="team-roles-preview">
           <template v-if="can('access.roles.manage')" #actions>
             <UButton to="/settings/team/roles/new" size="sm" color="neutral" variant="outline" icon="i-lucide-plus" :label="t('access.roles.create')" data-testid="team-role-new" />
           </template>

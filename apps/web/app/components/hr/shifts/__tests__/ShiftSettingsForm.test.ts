@@ -6,6 +6,7 @@ import ts from 'typescript'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../../../composables/useApi'
 import { useSettingsForm } from '../../../../composables/settings/useSettingsForm'
+import { formatTimezoneLabel } from '../../../../utils/timezones'
 
 // The shift reference is one SharedSettingsCard: its draft and revision come from useSettingsForm, and the card's `save`
 // (driven by the page's one save bar) runs the form's submit. It sends only the fields it changed, with the revision the
@@ -19,14 +20,21 @@ const code = ts.transpileModule(
   { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } },
 ).outputText
 
+const timezoneMessages: Record<string, string> = {
+  'settings.maintenance.timezones.riyadh': 'الرياض — السعودية',
+  'settings.maintenance.timezones.dubai': 'دبي — الإمارات',
+}
+
 function load(hydrated = true, canEdit = true) {
   const save = vi.fn(async () => ({ ...initial, day_reference: 'user' as const, revision: 1 }))
   const bindings = {
     _defineComponent: Vue.defineComponent, computed: Vue.computed, ref: Vue.ref, watch: Vue.watch,
-    useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(hydrated),
+    useI18n: () => ({ t: (key: string) => timezoneMessages[key] ?? key, te: (key: string) => key in timezoneMessages, locale: Vue.ref('ar') }),
+    useHydrated: () => Vue.ref(hydrated),
     usePatchHrShiftSettings: () => ({ mutateAsync: save, isPending: Vue.ref(false) }),
     useHrShiftSchedules: () => ({ data: Vue.ref(schedules) }),
     useSettingsForm,
+    formatTimezoneLabel,
   }
   const component = new Function(...Object.keys(bindings), code)(...Object.values(bindings))
   const reloadSettings = vi.fn(async () => ({ ...initial }))
@@ -147,5 +155,14 @@ describe('shift settings draft', () => {
   it('a reader without manage sees the fields disabled', () => {
     const { form } = load(true, false)
     expect(form.locked.value).toBe(true)
+  })
+
+  it('formats the company timezone with its localized label and UTC offset instead of a raw IANA key', () => {
+    const { form, props } = load()
+    expect(form.companyTimezoneLabel.value).toBe('الرياض — السعودية (UTC+3)')
+    props.settings = { ...initial, company_timezone: 'Asia/Dubai' }
+    expect(form.companyTimezoneLabel.value).toBe('دبي — الإمارات (UTC+4)')
+    props.settings = { ...initial, company_timezone: 'Asia/Tokyo' }
+    expect(form.companyTimezoneLabel.value).toBe('Asia / Tokyo (UTC+9)')
   })
 })

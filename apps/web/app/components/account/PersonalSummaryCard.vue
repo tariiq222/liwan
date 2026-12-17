@@ -63,7 +63,7 @@ const emptyStatus = computed(() => {
           </ul>
         </SharedPageState>
       </div>
-      <div class="mt-auto flex flex-wrap items-center gap-2">
+      <div class="mt-auto flex flex-wrap items-center justify-start gap-2 pt-1">
         <UButton v-if="action" :to="{ path: action.to, query: { returnTo: '/account' } }" :label="t(action.labelKey)" :icon="action.icon" :disabled="!hydrated" />
         <UButton :to="entry.to" color="neutral" variant="outline" :label="t('account.openSection', { name: t(entry.labelKey) })" :disabled="!hydrated" />
       </div>

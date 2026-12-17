@@ -60,6 +60,15 @@ describe('SettingsPreviewCard', () => {
     expect(customHtml).toContain('/settings/team/users/new')
     expect(customHtml).toContain('justify-start')
     expect(customHtml).not.toContain('justify-end')
+
+    const searchHtml = await renderShared(
+      previewCardFile,
+      { title: 'Users', allLabel: 'All users', allTo: '/settings/team/users', searchPlaceholder: 'Search by name or username across 12 users…', searchTestId: 'card-search' },
+      {},
+      { stubs: cardStubs },
+    )
+    expect(searchHtml).not.toContain('data-slot="actions"')
+    expect(searchHtml).toMatch(/class="border-b border-default px-\(--liwan-card-pad\) py-2\.5"[\s\S]*class="w-full max-w-sm"[\s\S]*placeholder="Search by name or username across 12 users…"[\s\S]*data-testid="card-search"/)
   })
 
   it('renders SettingsPreviewRow with a trailing directional chevron, text-sm toned secondary metadata, and inline protection lock tag', async () => {
@@ -85,7 +94,12 @@ describe('team settings overview page', () => {
     rolesData = { items: [{ id: 2, name: { ar: 'مدير', en: 'Admin' }, code: 'system_admin', description: null, built_in: true, active: true, protected: true, user_count: 3 }], total: 8 },
     eventsData = { items: [], total: 0 },
   } = {}) {
-    const messages = { 'settings.preview.latest': 'Latest records', 'settings.preview.latestOf': 'Latest {shown} of {total}' }
+    const messages = {
+      'settings.preview.latest': 'Latest records',
+      'settings.preview.latestOf': 'Latest {shown} of {total}',
+      'settings.preview.searchUsersCount': 'Search by name or username across {count} users…',
+      'settings.preview.searchRolesCount': 'Search by role name across {count} roles…',
+    }
     const PreviewCard = loadShared(previewCardFile, { messages })
     const query = (data: unknown) => ({ data: Vue.ref(data), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() })
     const userParams: Array<Vue.MaybeRefOrGetter<Record<string, unknown>>> = []
@@ -144,7 +158,15 @@ describe('team settings overview page', () => {
     expect(html).toContain('to="/settings/team/roles/new"')
     expect(html).toContain('data-testid="team-users-search"')
     expect(html).toContain('data-testid="team-roles-search"')
+    expect(html).toMatch(/id="users"[\s\S]*data-slot="actions">(?:<!--\[-->)?<a[^>]*data-testid="team-user-new"[^>]*><\/a>(?:<!--\]-->)?<\/div>(?:<!--\[-->)?<div class="border-b border-default px-\(--liwan-card-pad\) py-2\.5"[\s\S]*placeholder="Search by name or username across 12 users…"[\s\S]*data-testid="team-users-search"/)
+    expect(html).toMatch(/id="roles"[\s\S]*data-slot="actions">(?:<!--\[-->)?<a[^>]*data-testid="team-role-new"[^>]*><\/a>(?:<!--\]-->)?<\/div>(?:<!--\[-->)?<div class="border-b border-default px-\(--liwan-card-pad\) py-2\.5"[\s\S]*placeholder="Search by role name across 8 roles…"[\s\S]*data-testid="team-roles-search"/)
     expect(html).toMatch(/id="branches"[\s\S]*data-slot="actions"[\s\S]*data-testid="team-branches-configure"/)
+  })
+
+  it('falls back to generic search placeholders when totals are zero', async () => {
+    const html = await renderTeam({ usersData: { items: [], total: 0 }, rolesData: { items: [], total: 0 } })
+    expect(html).toMatch(/placeholder="access\.users\.filters\.searchNameLogin"[\s\S]*data-testid="team-users-search"/)
+    expect(html).toMatch(/placeholder="access\.roles\.filters\.search"[\s\S]*data-testid="team-roles-search"/)
   })
 
   it('hides create actions when the viewer lacks grant/manage capabilities', async () => {

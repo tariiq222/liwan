@@ -11,26 +11,28 @@ const messages = {
   'nav.projects': 'المشاريع',
   'launcher.open': 'فتح التطبيق',
   'launcher.openShort': 'فتح',
-  'launcher.pin': 'تثبيت في الشريط',
+  'launcher.pin': 'تثبيت في القائمة الجانبية',
   'launcher.pinShort': 'تثبيت',
-  'launcher.pinnedShort': 'مثبّت',
-  'launcher.unpinShort': 'إلغاء التثبيت',
-  'launcher.unpin': 'إزالة من الشريط',
+  'launcher.unpinShort': 'فك التثبيت',
+  'launcher.unpin': 'إزالة من القائمة الجانبية',
   'launcher.alwaysPinned': 'دائمًا في القائمة',
 }
 const render = (props: Record<string, unknown>) => renderShared(component, props, {}, { messages, stubs: { ...DEFAULT_STUBS, UTooltip, UButton } })
 
 describe('LauncherRow', () => {
-  it('stretches the title link across the card, renders a size-sm desktop open button, a mobile launch chevron, and clamps the description responsively', async () => {
+  it('makes opening the primary desktop affordance with a directional arrow, keeps a compact single-row mobile card with stretched link and launch chevron, and shows an unclipped 2-line description', async () => {
     const html = await render({ card: card(), description: 'وصف' })
     expect(html).toContain('المشاريع')
     expect(html).toContain('وصف')
-    expect(html).toContain('line-clamp-1')
-    expect(html).toContain('sm:line-clamp-2')
+    expect(html).toContain('line-clamp-2')
+    expect(html).not.toContain('line-clamp-1')
+    expect(html).toContain('text-xs leading-4 text-toned')
+    expect(html).toContain('sm:text-[0.8125rem] sm:leading-5')
+    expect(html).toContain('flex min-w-0 items-center gap-2.5 rounded-card bg-default px-3 py-2.5')
     expect(html).toContain('href="/projects"')
     expect(html).toContain('after:absolute after:inset-0')
     expect(html).toContain('relative z-10')
-    expect(html).toMatch(/size="sm"[^>]*color="neutral"[^>]*variant="outline"[^>]*class="relative z-10 hidden sm:inline-flex"[^>]*data-testid="launcher-open"[^>]*aria-label="فتح التطبيق: المشاريع"[^>]*>فتح</)
+    expect(html).toMatch(/size="sm"[^>]*color="neutral"[^>]*variant="outline"[^>]*trailing-icon="i-lucide-arrow-left"[^>]*static after:absolute after:inset-0[^>]*data-testid="launcher-open"[^>]*aria-label="فتح التطبيق: المشاريع"[^>]*>فتح</)
     expect(html).toMatch(/name="i-lucide-chevron-left"[^>]*ltr:rotate-180 sm:hidden[^>]*data-testid="launcher-mobile-chevron"/)
   })
 
@@ -38,38 +40,40 @@ describe('LauncherRow', () => {
     const html = await render({ card: card() })
     expect(html).toContain('data-app="projects"')
     expect(html).toContain('liwan-app-tile')
-    expect(html).toContain('size-10')
+    expect(html).toContain('size-9')
+    expect(html).toContain('sm:size-10')
   })
 
-  it('has a size-sm labelled pin toggle on both mobile and desktop distinguishing pinned vs unpinned, and disables until hydrated', async () => {
+  it('renders an unambiguous action-verb outline pin/unpin button with pin/pin-off icons and disables until hydrated', async () => {
     const free = await render({ card: card() })
-    expect(free).toContain('aria-label="تثبيت في الشريط: المشاريع"')
+    expect(free).toContain('aria-label="تثبيت في القائمة الجانبية: المشاريع"')
     expect(free).toMatch(/aria-pressed="false"/)
-    expect(free).toContain('size="sm"')
-    expect(free).toContain('min-h-10')
+    expect(free).toContain('size="xs"')
     expect(free).toContain('icon="i-lucide-pin"')
+    expect(free).not.toContain('i-lucide-pin-off')
     expect(free).toContain('color="neutral"')
     expect(free).toContain('variant="outline"')
-    expect(free).toMatch(/data-testid="launcher-pin"[^>]*><span>تثبيت<\/span>/)
+    expect(free).toContain('min-h-8 px-2')
+    expect(free).toMatch(/data-testid="launcher-pin"[^>]*>\s*تثبيت\s*</)
 
     const pinned = await render({ card: card(), pinned: true })
-    expect(pinned).toContain('aria-label="إزالة من الشريط: المشاريع"')
+    expect(pinned).toContain('aria-label="إزالة من القائمة الجانبية: المشاريع"')
     expect(pinned).toMatch(/aria-pressed="true"/)
-    expect(pinned).toContain('size="sm"')
+    expect(pinned).toContain('size="xs"')
     expect(pinned).toContain('icon="i-lucide-pin-off"')
-    expect(pinned).toContain('color="primary"')
-    expect(pinned).toContain('variant="soft"')
-    expect(pinned).toContain('ring-primary/30')
-    expect(pinned).toMatch(/data-testid="launcher-pin"[^>]*>(?:<!--\[-->)?<span class="sm:hidden">مثبّت<\/span><span class="hidden sm:inline">إلغاء التثبيت<\/span>/)
+    expect(pinned).not.toContain('إلغاء التثبيت')
+    expect(pinned).not.toContain('مثبّت')
+    expect(pinned).toContain('color="neutral"')
+    expect(pinned).toContain('variant="outline"')
+    expect(pinned).toMatch(/data-testid="launcher-pin"[^>]*>\s*فك التثبيت\s*</)
     expect(await render({ card: card(), pinPending: true })).toContain('disabled')
   })
 
-  it('shows plain muted always-in-sidebar text with a pin icon and mobile launch chevron instead of a badge or pin button for core apps', async () => {
+  it('shows plain muted always-in-sidebar text and mobile launch chevron instead of a badge or pin button for core apps', async () => {
     const html = await render({ card: card({ pinnable: false }) })
     expect(html).not.toContain('launcher-pin')
     expect(html).toContain('data-testid="launcher-always-pinned"')
-    expect(html).toMatch(/<span[^>]*text-muted[^>]*data-testid="launcher-always-pinned"/)
-    expect(html).toContain('name="i-lucide-pin"')
+    expect(html).toMatch(/<span[^>]*text-xs text-muted[^>]*data-testid="launcher-always-pinned"/)
     expect(html).toContain('دائمًا في القائمة')
     expect(html).toContain('data-testid="launcher-mobile-chevron"')
   })

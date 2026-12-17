@@ -74,6 +74,7 @@ const showNoMatches = computed(() => (
     <SharedPageHeader
       :title="t('launcher.title')" :description="t('launcher.subtitle')" icon="i-lucide-layout-grid"
     />
+
     <SharedFilterBar
       v-if="cards.length || availableAddons.length"
       inline
@@ -82,27 +83,26 @@ const showNoMatches = computed(() => (
       data-testid="apps-toolbar"
       @clear="clearFilters"
     >
-      <template #search>
-        <UInput
-          v-model="search"
-          icon="i-lucide-search"
-          class="max-w-sm"
-          :placeholder="t('launcher.searchPlaceholder')"
-          :aria-label="t('launcher.searchPlaceholder')"
-          :disabled="!hydrated"
-          data-testid="apps-search"
-        />
-      </template>
-      <template #actions>
+      <template #scope>
         <SharedSegmentedControl
           :model-value="filterMode"
           :items="filterItems"
           :label="t('launcher.filter.label')"
-          :disabled="!hydrated"
+          :disabled="!hydrated" class="shrink-0"
           data-testid="apps-filter"
           @update:model-value="filterMode = ($event === 'pinned' ? 'pinned' : 'all')"
         />
       </template>
+      <UInput
+        v-model="search"
+        data-shortcut-search
+        icon="i-lucide-search"
+        class="flex-1 min-w-0 sm:flex-none sm:w-72"
+        :placeholder="t('launcher.searchPlaceholder')"
+        :aria-label="t('launcher.searchPlaceholder')"
+        :disabled="!hydrated"
+        data-testid="apps-search"
+      />
     </SharedFilterBar>
     <SharedEmptyState v-if="!cards.length && !availableAddons.length && !addonsLoading && !addonsFailed" icon="i-lucide-layout-grid" bordered :title="t('home.empty')" data-testid="apps-empty" />
     <SharedEmptyState
@@ -118,7 +118,7 @@ const showNoMatches = computed(() => (
       </template>
     </SharedEmptyState>
     <HomeSection v-for="group in groups" :key="group.plan" mark="diamond" :title="t(`launcher.${group.plan}.title`)" :subtitle="t(`launcher.${group.plan}.subtitle`)" :data-testid="`apps-${group.plan}`">
-      <div class="grid gap-2.5 sm:grid-cols-2 sm:gap-(--liwan-gap-card) lg:grid-cols-3">
+      <div class="grid gap-2 sm:grid-cols-2 sm:gap-(--liwan-gap-card) lg:grid-cols-3 xl:grid-cols-4">
         <LauncherRow
           v-for="card in group.cards"
           :key="card.id"

@@ -2,7 +2,8 @@ import { resolve } from 'node:path'
 import * as Vue from 'vue'
 import { describe, expect, it } from 'vitest'
 import type { CompanyProfile } from '@liwan/contracts'
-import { DEFAULT_STUBS, renderShared } from '@liwan/ui/test/helpers/renderShared'
+import { DEFAULT_STUBS, loadShared, renderShared } from '@liwan/ui/test/helpers/renderShared'
+import { createHostNode, findNode, hostRenderer } from '@liwan/ui/test/helpers/hostRenderer'
 import * as setupSteps from '../../../composables/setup/setupSteps'
 
 const file = resolve(import.meta.dirname, '../CompanyHeaderCard.vue')
@@ -39,6 +40,8 @@ const messages = {
   'setup.reopenEntry': 'معالج الإعداد الأولي',
   'settings.company.completeness': 'أُكمل {done} من {total} من بيانات الشركة',
   'settings.company.missingFields': 'المتبقي لإكمال الملف:',
+  'settings.company.showMissingFields': 'عرض {count} حقول متبقية',
+  'settings.company.hideMissingFields': 'إخفاء الحقول المتبقية',
   'settings.company.name': 'اسم الشركة',
   'settings.company.logo': 'الشعار',
   'settings.company.country': 'الدولة',
@@ -108,5 +111,40 @@ describe('CompanyHeaderCard', () => {
       completeness: { done: 10, total: 10 },
     })
     expect(complete).not.toContain('company-completeness-missing')
+    expect(complete).not.toContain('company-completeness-toggle')
+  })
+
+  it('keeps missing-field chips always visible on desktop and toggles them behind a compact mobile button', async () => {
+    const html = await render({ vat_registered: false, vat: null })
+    expect(html).toContain('data-testid="company-completeness-toggle"')
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).toContain('sm:hidden')
+    expect(html).toContain('hidden sm:flex')
+
+    const hydrated = Vue.ref(false)
+    const Component = loadShared(file, {
+      messages,
+      globals: { useMe: () => ({ me: Vue.ref({ capabilities: ['settings.company.manage'], is_root_company: true }) }), useHydrated: () => hydrated },
+      modules: {
+        '@liwan/ui/app/utils/avatarTone': { avatarProps: () => ({}) },
+        '@/composables/setup/setupSteps': setupSteps,
+      },
+    })
+    const app = hostRenderer.createApp({ render: () => Vue.h(Component, { profile: fullProfile({ vat_registered: false, vat: null }) }) })
+    for (const [name, stub] of Object.entries({ ...DEFAULT_STUBS, UButton, UAvatar, UProgress, SharedRecordSection })) app.component(name, stub)
+    const root = createHostNode(); app.mount(root)
+    const toggle = () => findNode(root, n => n.props['data-testid'] === 'company-completeness-toggle')!
+    const chips = () => findNode(root, n => n.props['data-testid'] === 'company-completeness-missing')!
+
+    expect(toggle().props.disabled).toBe(true)
+    hydrated.value = true; await Vue.nextTick()
+    expect(toggle().props.disabled).toBe(false)
+    expect(toggle().props['aria-expanded']).toBe(false)
+    expect(chips().props.class).toContain('hidden sm:flex')
+
+    ;(toggle().props.onClick as () => void)(); await Vue.nextTick()
+    expect(toggle().props['aria-expanded']).toBe(true)
+    expect(chips().props.class).not.toContain('hidden')
+    app.unmount()
   })
 })

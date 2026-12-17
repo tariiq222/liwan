@@ -31,6 +31,7 @@ const messages = {
   'account.settings': 'إعدادات حسابي',
   'account.settingsDescription': 'حدّث كلمة المرور واختر المظهر واللغة وحجم الخط.',
   'account.identity': 'حسابي',
+  'account.name': 'الاسم',
   'account.mobile': 'رقم الجوال',
   'account.noMobile': 'لم يُضف بعد',
   'account.addMobile': 'إضافة رقم',
@@ -38,8 +39,8 @@ const messages = {
   'account.company': 'المنشأة',
   'account.preferences': 'تفضيلاتي',
   'account.preferencesHint': 'تُحفظ التفضيلات تلقائيًا فور اختيارها.',
+  'account.autoSaved': 'تُحفظ تلقائيًا',
   'account.passwordTitle': 'تغيير كلمة المرور',
-  'account.fontPreviewGlyph': 'أ',
   'account.sessionTitle': 'الجلسة الحالية',
   'account.sessionHint': 'أنهِ جلستك الحالية على هذا المتصفح.',
   'nav.language': 'اللغة',
@@ -66,7 +67,7 @@ function renderSettings(mobile: string | null = null) {
     },
     globals: {
       useToast: () => ({ add: vi.fn() }),
-      useMe: () => ({ me: Vue.ref({ id: 1, login: 'reem@example.com', mobile, company: { id: 1, name: 'شركة الأفق' } }) }),
+      useMe: () => ({ me: Vue.ref({ id: 1, name: 'ريم العنزي', login: 'reem@example.com', mobile, company: { id: 1, name: 'شركة الأفق' } }) }),
       useHydrated: () => Vue.ref(true),
       useAppearance: () => ({ mode: Vue.ref('light'), fontSize: Vue.ref('medium'), setMode: vi.fn(), setFontSize: vi.fn() }),
     },
@@ -80,24 +81,36 @@ function renderSettings(mobile: string | null = null) {
 }
 
 describe('account settings page', () => {
-  it('renders a 3-column identity card with a size-sm mobile action button, matches the 3-column preferences layout, and places logout inside a session card #actions slot', async () => {
+  it('renders a 4-column identity card with name and mobile action, an autosaved preferences card without a stray preview glyph, and a bodyful session card', async () => {
     const html = await renderSettings('+966501234567')
-    expect(html).toContain('data-testid="account-identity-card"')
-    expect(html).toContain('data-record-title="حسابي"')
-    expect(html).toContain('data-record-variant="panel"')
-    expect(html).toContain('reem@example.com')
-    expect(html).toContain('+966501234567')
-    expect(html).toContain('شركة الأفق')
-    expect(html).toMatch(/<a[^>]*color="neutral"[^>]*variant="outline"[^>]*size="sm"[^>]*label="تعديل الرقم"[^>]*href="\/account\/mobile"/)
-    expect(html.match(/md:grid-cols-3/g)?.length).toBeGreaterThanOrEqual(2)
-    expect(html).toContain('data-section-title="تفضيلاتي"')
-    expect(html).toContain('data-section-description="تُحفظ التفضيلات تلقائيًا فور اختيارها."')
+    const identityCard = html.match(/<section[^>]*data-testid="account-identity-card"[^>]*>[\s\S]*?<\/section>/)?.[0] ?? ''
+    expect(identityCard).toContain('data-record-title="حسابي"')
+    expect(identityCard).toContain('data-record-variant="panel"')
+    expect(identityCard).toContain('sm:grid-cols-2 lg:grid-cols-4')
+    expect(identityCard).toContain('ريم العنزي')
+    expect(identityCard).toContain('reem@example.com')
+    expect(identityCard).toContain('+966501234567')
+    expect(identityCard).toContain('شركة الأفق')
+    expect(identityCard).toMatch(/<a[^>]*color="neutral"[^>]*variant="outline"[^>]*size="sm"[^>]*label="تعديل الرقم"[^>]*href="\/account\/mobile"/)
+
+    const preferencesCard = html.match(/<section[^>]*data-testid="account-preferences-card"[^>]*>[\s\S]*?<\/section>/)?.[0] ?? ''
+    expect(preferencesCard).toContain('data-record-variant="panel"')
+    expect(preferencesCard).toContain('data-record-title="تفضيلاتي"')
+    expect(preferencesCard).toContain('data-record-description="تُحفظ التفضيلات تلقائيًا فور اختيارها."')
+    expect(preferencesCard).toContain('md:grid-cols-3')
+    expect(preferencesCard).toContain('data-testid="record-actions"')
+    expect(preferencesCard).toContain('data-testid="preferences-autosaved"')
+    expect(preferencesCard).toContain('label="تُحفظ تلقائيًا"')
+    expect(preferencesCard).toContain('icon="i-lucide-check"')
+    expect(preferencesCard).not.toContain('>أ<')
 
     const sessionCard = html.match(/<section[^>]*data-testid="account-session-card"[^>]*>[\s\S]*?<\/section>/)?.[0] ?? ''
     expect(sessionCard).toContain('data-record-variant="panel"')
     expect(sessionCard).toContain('data-record-title="الجلسة الحالية"')
-    expect(sessionCard).toContain('data-record-description="أنهِ جلستك الحالية على هذا المتصفح."')
-    expect(sessionCard).toContain('data-testid="record-actions"')
+    expect(sessionCard).not.toContain('[&amp;&gt;div]:hidden')
+    expect(sessionCard).not.toContain('data-testid="record-actions"')
+    expect(sessionCard).toContain('flex flex-wrap items-center justify-between gap-3')
+    expect(sessionCard).toContain('أنهِ جلستك الحالية على هذا المتصفح.')
     expect(sessionCard).toMatch(/<button[^>]*color="neutral"[^>]*variant="outline"[^>]*size="sm"[^>]*icon="i-lucide-log-out"[^>]*label="تسجيل الخروج"/)
     expect(html).not.toContain('justify-self-start')
   })

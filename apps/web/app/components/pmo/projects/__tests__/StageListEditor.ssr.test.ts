@@ -56,7 +56,7 @@ describe('StageListEditor SSR', () => {
       confirmDelete: () => {},
     }
     const app = createSSRApp(defineComponent({ setup: () => bindings, render }))
-    for (const name of ['UButton', 'UInput', 'USwitch', 'UIcon', 'VueDraggable']) app.component(name, Stub)
+    for (const name of ['UButton', 'UInput', 'USwitch', 'UIcon', 'UFormField', 'SharedSubCard', 'SharedInlineConfirm', 'VueDraggable']) app.component(name, Stub)
     app.component('UTooltip', defineComponent({
       props: ['text'],
       setup(props, { slots }) {
@@ -96,12 +96,19 @@ describe('StageListEditor SSR', () => {
     expect(html).toMatch(/data-tooltip-text="projects\.stages\.notEmpty:2"[\s\S]*data-testid="stage-delete"[^>]*disabled/)
   })
 
-  it('caps the stage list to max-w-3xl and isolates Home/End key chips as LTR kbd elements', async () => {
-    const html = await renderStages([{ id: 1, name: 'Empty', fold: false, task_count: 0 }])
+  it('keeps stage rows capped at max-w-3xl with a concise visible reorder hint and explicit fold state labels', async () => {
+    const html = await renderStages([
+      { id: 1, name: 'Open stage', fold: false, task_count: 0 },
+      { id: 2, name: 'Folded stage', fold: true, task_count: 0 },
+    ])
     expect(html).toContain('max-w-3xl')
-    expect(html).toContain('<kbd dir="ltr"')
-    expect(html).toContain('>Home</kbd>')
-    expect(html).toContain('>End</kbd>')
+    expect(html).toContain('<p id="stage-reorder-help" class="text-xs text-toned">projects.stages.reorderHelp</p>')
+    expect(html).not.toContain('sr-only')
+    expect(html).toContain('aria-describedby="stage-reorder-help"')
+    expect(html).toContain('title="projects.stages.reorderHint"')
+    expect(html).not.toContain('<kbd')
+    expect(html).toMatch(/text-xs font-medium text-toned[^>]*data-testid="stage-fold-state"[^>]*>\s*projects\.stages\.expanded\s*</)
+    expect(html).toMatch(/text-xs font-medium text-toned[^>]*data-testid="stage-fold-state"[^>]*>\s*projects\.stages\.folded\s*</)
   })
 
   it('caps the add-stage input width, shows a placeholder and uses a neutral outline button while empty', async () => {

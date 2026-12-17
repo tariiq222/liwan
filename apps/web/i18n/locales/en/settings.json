@@ -62,11 +62,13 @@
         "sampleType": "Tax invoice",
         "sampleAccent": "Applied to documents only"
       },
-      "managedIdentity": "Name and logo are on the Company profile page. Here is the company colour for documents and reports only, not the interface."
+      "managedIdentity": "Name and logo come from the “Profile” section above. Here is the company colour for documents and reports only, not the interface."
     },
     "company": {
       "completeness": "{done} of {total} company details completed",
       "missingFields": "Remaining to complete:",
+      "showMissingFields": "Show {count} remaining field | Show {count} remaining fields",
+      "hideMissingFields": "Hide remaining fields",
       "address": {
         "title": "National address",
         "hint": "This address appears on invoices and official documents."
@@ -106,8 +108,9 @@
         "title": "Establishment tax",
         "hint": "One choice for every branch of the establishment: whether it is registered for VAT, and what the price typed on a product means.",
         "changedFromRoot": "The establishment tax is changed from the main company only, not from a branch session.",
-        "lockNotice": "You cannot switch between \"price includes tax\" and \"tax added to the price\" after the establishment or any branch records its first accounting entry (an invoice, a payment or a bank line). VAT registration can always be changed.",
-        "lockedNotice": "Product price tax treatment is locked after the first accounting entry and cannot be changed. You can still change VAT registration status at any time.",
+        "lockNotice": "The selected product pricing treatment will lock after the first accounting entry and cannot be changed later.",
+        "lockedNotice": "Product price tax treatment is locked after the first accounting entry and cannot be changed, while you can change VAT registration status at any time.",
+        "priceModeLockedHint": "Locked pricing treatment after the first accounting entry; applies automatically whenever registered for VAT.",
         "saved": "The establishment tax was saved",
         "registration": {
           "label": "VAT registration status",
@@ -344,7 +347,8 @@
       "startTime": "Local start time",
       "duration": "Window duration (minutes)",
       "durationHint": "From 1 to 1440 minutes.",
-      "saveDefault": "Save default window",
+      "defaultNote": "The default window is ready and not yet saved. Edit any field to save or confirm it as is.",
+      "confirmDefault": "Confirm default window",
       "updatesAndBookings": "Updates & maintenance bookings",
       "releases": "Published updates",
       "noReleases": "No maintenance releases have been published.",
@@ -514,6 +518,8 @@
       "latest": "Latest records",
       "latestOf": "Latest {shown} of {total}",
       "clearSearch": "Clear search",
+      "searchUsersCount": "Search by name or username across {count} user… | Search by name or username across {count} users…",
+      "searchRolesCount": "Search by role name across {count} role… | Search by role name across {count} roles…",
       "allUsers": "All users",
       "allRoles": "All roles",
       "allAccessLog": "Full log",

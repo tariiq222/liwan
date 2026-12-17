@@ -103,7 +103,7 @@ describe('notifications page', () => {
     expect(html).toContain('data-description="التنبيهات والتحديثات المرتبطة بأعمالك."')
     expect(html).toContain('data-testid="notifications-empty-state"')
     expect(html).toContain('data-bordered="false"')
-    expect(html).toContain('border-0! border-none!')
+    expect(html).toContain('border-0! border-none! [&amp;_p]:text-balance')
     expect(html).toContain('data-title="لا توجد إشعارات"')
     expect(html).toContain('data-description="ستظهر هنا الإشارات والمهام الموكلة وتحديثات الطلبات فور وصولها."')
   })

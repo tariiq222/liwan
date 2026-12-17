@@ -183,7 +183,7 @@ async function retryNextPage() {
         <SharedEmptyState
           v-else
           icon="i-lucide-bell"
-          class="border-0! border-none!"
+          class="border-0! border-none! [&_p]:text-balance"
           :title="emptyText"
           :description="emptyDescription"
         >

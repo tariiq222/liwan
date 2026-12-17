@@ -109,7 +109,7 @@ const anchorMenuItems = computed<DropdownMenuItem[][]>(() => {
         :content="{ align: 'start', sideOffset: 6 }"
         :ui="{
           content: 'min-w-60 w-(--reka-dropdown-menu-trigger-width)',
-          item: 'min-h-11 items-center gap-2.5',
+          item: 'min-h-[44px] items-center gap-2.5',
           label: 'px-2 py-1.5 text-xs font-semibold text-muted',
         }"
       >
@@ -123,7 +123,7 @@ const anchorMenuItems = computed<DropdownMenuItem[][]>(() => {
           :disabled="!hydrated"
           :aria-label="`${t('nav.settings')}: ${currentPageLabel}`"
           data-testid="settings-mobile-page-trigger"
-          class="min-h-11 w-full justify-between px-3.5"
+          class="min-h-[44px] w-full justify-between px-3.5"
           :ui="{ label: 'min-w-0 flex-1 truncate text-start', trailingIcon: 'shrink-0 text-muted' }"
         />
         <template #item-trailing="{ active }">
@@ -139,20 +139,20 @@ const anchorMenuItems = computed<DropdownMenuItem[][]>(() => {
       :content="{ align: 'end', sideOffset: 6 }"
       :ui="{
         content: 'min-w-52',
-        item: 'min-h-11 items-center gap-2.5',
+        item: 'min-h-[44px] items-center gap-2.5',
       }"
     >
       <UButton
         type="button"
         color="neutral"
-        variant="soft"
+        variant="outline"
         icon="i-lucide-list"
         :label="activeAnchorLabel"
         trailing-icon="i-lucide-chevron-down"
         :disabled="!hydrated"
         :aria-label="`${t('app.sectionsNav')}: ${activeAnchorLabel}`"
         data-testid="settings-mobile-anchors"
-        class="min-h-11 min-w-0 shrink-0 max-w-[48%] justify-between px-3"
+        class="min-h-[44px] min-w-0 shrink-0 max-w-[48%] justify-between px-3"
         :ui="{ label: 'min-w-0 flex-1 truncate text-start', trailingIcon: 'shrink-0 text-muted' }"
       />
       <template #item-trailing="{ active }">

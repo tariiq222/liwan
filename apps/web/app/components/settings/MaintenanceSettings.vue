@@ -1,30 +1,13 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ApiError } from '@/composables/useApi'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
+import { saveErrorMessage } from '@/utils/formFeedback'
+import { COMMON_TIMEZONES, formatTimezoneLabel } from '@/utils/timezones'
 import {
   MaintenancePreferencePatchSchema,
   type MaintenanceBooking, type MaintenancePreference, type MaintenancePreferencePatch, type MaintenanceSnapshot,
 } from '@liwan/contracts'
-
-const COMMON_TIMEZONE_KEYS: Record<string, string> = {
-  'Asia/Riyadh': 'settings.maintenance.timezones.riyadh',
-  'Asia/Dubai': 'settings.maintenance.timezones.dubai',
-  'Asia/Kuwait': 'settings.maintenance.timezones.kuwait',
-  'Asia/Qatar': 'settings.maintenance.timezones.qatar',
-  'Asia/Bahrain': 'settings.maintenance.timezones.bahrain',
-  'Asia/Muscat': 'settings.maintenance.timezones.muscat',
-  'Asia/Baghdad': 'settings.maintenance.timezones.baghdad',
-  'Asia/Amman': 'settings.maintenance.timezones.amman',
-  'Asia/Beirut': 'settings.maintenance.timezones.beirut',
-  'Africa/Cairo': 'settings.maintenance.timezones.cairo',
-  'Africa/Casablanca': 'settings.maintenance.timezones.casablanca',
-  'Europe/Istanbul': 'settings.maintenance.timezones.istanbul',
-  'Europe/London': 'settings.maintenance.timezones.london',
-  'America/New_York': 'settings.maintenance.timezones.newYork',
-  UTC: 'settings.maintenance.timezones.utc',
-}
-const COMMON_TIMEZONES = Object.keys(COMMON_TIMEZONE_KEYS)
 
 const props = withDefaults(defineProps<{
   snapshot: MaintenanceSnapshot
@@ -34,7 +17,7 @@ const props = withDefaults(defineProps<{
   savePreference: (value: MaintenancePreferencePatch) => Promise<MaintenancePreference>
   updateBooking: (id: number, value: { status: 'cancelled'; revision: number }) => Promise<unknown>
 }>(), { canEdit: true })
-const { t, locale } = useI18n()
+const { t, te, locale } = useI18n()
 const { me } = useMe()
 const hydrated = useHydrated()
 const defaultTimezone = computed(() => me.value?.tz || 'Asia/Riyadh')
@@ -45,14 +28,21 @@ const readPreference = (value: MaintenancePreference | null): PreferenceDraft =>
   startMinute: value?.startMinute ?? 120,
   durationMinutes: value?.durationMinutes ?? 60,
 })
+function parsePreferencePatch(values: PreferenceDraft, revision: number): MaintenancePreferencePatch {
+  const parsed = MaintenancePreferencePatchSchema.safeParse({
+    timezone: values.timezone,
+    weekday: Number(values.weekday),
+    startMinute: Number(values.startMinute),
+    durationMinutes: Number(values.durationMinutes),
+    revision,
+  })
+  if (!parsed.success) throw new ApiError(422, 'invalid', t('settings.maintenance.invalid'))
+  return parsed.data
+}
 const { draft, state, save: savePreferenceDraft, revert, reload: reloadPreference } = useSettingsForm<MaintenancePreference | null, PreferenceDraft>({
   source: () => props.snapshot.preference,
   read: readPreference,
-  save: (values, latest) => {
-    const parsed = MaintenancePreferencePatchSchema.safeParse({ timezone: values.timezone, weekday: Number(values.weekday), startMinute: Number(values.startMinute), durationMinutes: Number(values.durationMinutes), revision: latest?.revision ?? 0 })
-    if (!parsed.success) throw new ApiError(422, 'invalid', t('settings.maintenance.invalid'))
-    return props.savePreference(parsed.data)
-  },
+  save: (values, latest) => props.savePreference(parsePreferencePatch(values, latest?.revision ?? 0)),
   reload: async () => (await props.reload()).preference,
 })
 const startTimeItems = computed(() => {
@@ -78,49 +68,27 @@ const startTimeItems = computed(() => {
 })
 // The saved window's zone formats the release deadlines; the draft only counts once it is saved.
 const timezone = computed(() => props.snapshot.preference?.timezone ?? defaultTimezone.value)
-const referenceDate = new Date()
-const utcOffsetCache = new Map<string, string | null>()
-function utcOffset(tz: string): string | null {
-  if (utcOffsetCache.has(tz)) return utcOffsetCache.get(tz) ?? null
-  let offset: string | null = null
-  if (tz === 'UTC') {
-    offset = 'UTC'
-  } else {
-    try {
-      const part = new Intl.DateTimeFormat('en-US', {
-        timeZone: tz,
-        timeZoneName: 'shortOffset',
-      }).formatToParts(referenceDate).find(entry => entry.type === 'timeZoneName')?.value
-      if (part === 'GMT' || part === 'UTC') offset = 'UTC+0'
-      else if (part) offset = part.replace(/^GMT/, 'UTC')
-    } catch {
-      offset = null
-    }
-  }
-  utcOffsetCache.set(tz, offset)
-  return offset
-}
-function formatTimezoneLabel(tz: string): string {
-  const offset = utcOffset(tz)
-  const key = COMMON_TIMEZONE_KEYS[tz]
-  if (key) {
-    const name = t(key)
-    return offset ? `${name} (${offset})` : name
-  }
-  const readable = tz.replace(/_/g, ' ').replace(/\//g, ' / ')
-  return offset ? `${readable} (${offset})` : readable
-}
+const timezoneLabel = (zone: string) => formatTimezoneLabel(zone, t, te, locale?.value)
 const timezoneItems = computed(() => {
-  void locale?.value
+  const activeLocale = locale?.value
   const intlZones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []
   const set = new Set<string>([...COMMON_TIMEZONES, ...intlZones])
   if (draft.value.timezone) set.add(draft.value.timezone)
-  return [...set].map(value => ({ value, label: formatTimezoneLabel(value) }))
+  return [...set].map(value => ({ value, label: formatTimezoneLabel(value, t, te, activeLocale) }))
 })
 const cancelTarget = ref<MaintenanceBooking | null>(null)
 const error = ref('')
 const busy = ref(false)
 const savingDefault = ref(false)
+const defaultError = ref('')
+watch(() => [props.snapshot.preference, state.value.dirty], () => {
+  defaultError.value = ''
+})
+const cardState = computed(() => ({
+  ...state.value,
+  saving: state.value.saving || savingDefault.value,
+  message: state.value.message || defaultError.value,
+}))
 const disabled = computed(() => !hydrated.value || !props.canEdit || busy.value || props.pending)
 const locked = computed(() => disabled.value || state.value.saving || state.value.reloading || savingDefault.value)
 const deadlinePassed = (item: { deadlineAt: string }) => new Date(item.deadlineAt).getTime() <= Date.now()
@@ -130,19 +98,29 @@ function message(cause: unknown) {
   return cause instanceof Error ? cause.message : t('errors.generic')
 }
 async function confirmDefaultPreference() {
-  if (locked.value || props.snapshot.preference || state.value.dirty) return
-  savingDefault.value = true; error.value = ''
+  if (locked.value || props.snapshot.preference) return
+  savingDefault.value = true
+  defaultError.value = ''
   try {
-    const parsed = MaintenancePreferencePatchSchema.safeParse({
-      timezone: draft.value.timezone,
-      weekday: Number(draft.value.weekday),
-      startMinute: Number(draft.value.startMinute),
-      durationMinutes: Number(draft.value.durationMinutes),
-      revision: 0,
-    })
-    if (!parsed.success) throw new ApiError(422, 'invalid', t('settings.maintenance.invalid'))
-    await props.savePreference(parsed.data)
-  } catch (cause) { error.value = message(cause) } finally { savingDefault.value = false }
+    await props.savePreference(parsePreferencePatch(draft.value, 0))
+  } catch (cause) {
+    defaultError.value = saveErrorMessage(cause, t('errors.generic'), t('errors.saveUncertain'))
+  } finally {
+    savingDefault.value = false
+  }
+}
+async function savePreferenceAction() {
+  if (locked.value) return
+  defaultError.value = ''
+  await savePreferenceDraft()
+}
+function revertPreference() {
+  defaultError.value = ''
+  revert()
+}
+async function reloadPreferenceAction() {
+  defaultError.value = ''
+  await reloadPreference()
 }
 async function cancelBooking() {
   if (disabled.value || !cancelTarget.value) return
@@ -160,25 +138,48 @@ function formatDate(value: string, zone = timezone.value) {
 <template>
   <div class="grid gap-(--liwan-gap-card)">
     <UAlert v-if="error" data-testid="maintenance-bookings-error" color="error" :title="error" />
-    <SharedSettingsCard id="maintenance" v-bind="state" data-testid="maintenance-preference-form" :title="t('settings.maintenance.preference')" :description="t('settings.maintenance.preferenceHint')" :can-edit="props.canEdit" :default-pending="!props.snapshot.preference" @save="savePreferenceDraft" @revert="revert" @reload="reloadPreference">
-      <template v-if="props.canEdit && !props.snapshot.preference && !state.dirty" #actions>
-        <UButton type="button" size="sm" color="neutral" variant="outline" :loading="savingDefault" :disabled="locked" data-testid="maintenance-preference-confirm-default" @click="confirmDefaultPreference">
-          {{ t('settings.maintenance.saveDefault') }}
-        </UButton>
-      </template>
-      <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
-        <UFormField :label="t('settings.maintenance.timezone')" name="timezone">
-          <USelectMenu v-model="draft.timezone" :items="timezoneItems" value-key="value" class="w-full" data-testid="maintenance-timezone" :disabled="locked" />
-        </UFormField>
-        <UFormField :label="t('settings.maintenance.weekday')" name="weekday">
-          <USelect v-model="draft.weekday" class="w-full" :items="weekdays" :disabled="locked" />
-        </UFormField>
-        <UFormField :label="t('settings.maintenance.startTime')" name="startTime">
-          <USelect v-model="draft.startMinute" class="w-full" :items="startTimeItems" data-testid="maintenance-start-time" :disabled="locked" />
-        </UFormField>
-        <UFormField :label="t('settings.maintenance.duration')" :help="t('settings.maintenance.durationHint')" name="duration">
-          <UInputNumber v-model="draft.durationMinutes" class="w-full" data-testid="maintenance-duration" :min="1" :max="1440" :step="1" :disabled="locked" />
-        </UFormField>
+    <SharedSettingsCard id="maintenance" v-bind="cardState" data-testid="maintenance-preference-form" :title="t('settings.maintenance.preference')" :description="t('settings.maintenance.preferenceHint')" :can-edit="props.canEdit" :default-pending="!props.snapshot.preference" @save="savePreferenceAction" @revert="revertPreference" @reload="reloadPreferenceAction">
+      <div class="grid gap-4">
+        <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
+          <UFormField :label="t('settings.maintenance.timezone')" name="timezone">
+            <USelectMenu v-model="draft.timezone" :items="timezoneItems" value-key="value" class="w-full" data-testid="maintenance-timezone" :disabled="locked" />
+          </UFormField>
+          <UFormField :label="t('settings.maintenance.weekday')" name="weekday">
+            <USelect v-model="draft.weekday" class="w-full" :items="weekdays" :disabled="locked" />
+          </UFormField>
+          <UFormField :label="t('settings.maintenance.startTime')" name="startTime">
+            <USelect v-model="draft.startMinute" class="w-full" :items="startTimeItems" data-testid="maintenance-start-time" :disabled="locked" />
+          </UFormField>
+          <UFormField :label="t('settings.maintenance.duration')" :help="t('settings.maintenance.durationHint')" name="duration">
+            <UInputNumber v-model="draft.durationMinutes" class="w-full" data-testid="maintenance-duration" :min="1" :max="1440" :step="1" :disabled="locked" />
+          </UFormField>
+        </div>
+        <UAlert
+          v-if="props.canEdit && !props.snapshot.preference && !state.dirty"
+          color="info"
+          variant="subtle"
+          icon="i-lucide-info"
+          data-testid="maintenance-default-notice"
+        >
+          <template #description>
+            <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              <span>{{ t('settings.maintenance.defaultNote') }}</span>
+              <UButton
+                type="button"
+                color="primary"
+                variant="link"
+                size="xs"
+                class="liwan-touch-target p-0"
+                data-testid="maintenance-preference-confirm-default"
+                :loading="savingDefault"
+                :disabled="locked"
+                @click="confirmDefaultPreference"
+              >
+                {{ t('settings.maintenance.confirmDefault') }}
+              </UButton>
+            </div>
+          </template>
+        </UAlert>
       </div>
     </SharedSettingsCard>
     <SharedRecordSection variant="panel" :title="t('settings.maintenance.updatesAndBookings')" data-testid="maintenance-updates-bookings">
@@ -198,7 +199,7 @@ function formatDate(value: string, zone = timezone.value) {
                 <SharedStatusBadge v-if="notice.urgency === 'security'" tone="warning" :label="t('settings.maintenance.security')" />
                 <SharedStatusBadge v-if="deadlinePassed(notice)" tone="destructive" :label="t('settings.maintenance.deadlinePassed')" />
               </div>
-              <p class="text-sm">{{ t('settings.maintenance.deadline', { date: formatDate(notice.deadlineAt), zone: formatTimezoneLabel(timezone) }) }}</p>
+              <p class="text-sm">{{ t('settings.maintenance.deadline', { date: formatDate(notice.deadlineAt), zone: timezoneLabel(timezone) }) }}</p>
               <p class="text-sm">{{ t('settings.maintenance.estimate', { seconds: notice.estimatedSeconds }) }}</p>
               <p class="whitespace-pre-wrap text-sm">{{ notice.policy }}</p>
               <p v-if="notice.scope !== 'tenant'" class="text-sm text-muted">{{ t('settings.maintenance.sharedScope') }}</p>
@@ -214,7 +215,7 @@ function formatDate(value: string, zone = timezone.value) {
                 <h4 class="font-semibold">{{ snapshot.releases.items.find(item => item.id === booking.releaseId)?.releaseId ?? booking.releaseId }}</h4>
                 <SharedStatusBadge tone="neutral" :label="t(`settings.maintenance.status.${booking.status}`)" />
               </div>
-              <p class="text-sm">{{ formatDate(booking.scheduledAt, booking.timezone) }} · {{ formatTimezoneLabel(booking.timezone) }}</p>
+              <p class="text-sm">{{ formatDate(booking.scheduledAt, booking.timezone) }} · {{ timezoneLabel(booking.timezone) }}</p>
               <p class="text-sm text-muted">{{ t('settings.maintenance.windowMinutes', { minutes: booking.durationMinutes }) }}</p>
               <div v-if="props.canEdit && booking.status === 'scheduled'" class="flex flex-wrap gap-2">
                 <UButton :to="`/settings/system/maintenance/${booking.id}/edit`" size="sm" color="neutral" variant="outline" :data-testid="`maintenance-edit-${booking.id}`">{{ t('settings.maintenance.editBooking') }}</UButton>

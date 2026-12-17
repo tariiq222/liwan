@@ -41,7 +41,7 @@ describe('SharedSettingsSaveBar', () => {
     const host = mountBar([card])
     const saved = byTestId(host, 'settings-saved-bar')!
     expect(findNode(saved, node => node.text === 'app.allSaved')).toBeTruthy()
-    expect(findNode(saved, node => node.text === 'app.saveHint')).toBeTruthy()
+    expect(findNode(saved, node => node.text === 'app.saveHint')).toBeUndefined()
     expect(byTestId(host, 'settings-saved-bar-save')!.props.disabled).toBe(true)
     expect(byTestId(host, 'settings-save-bar-revert')).toBeUndefined()
     expect(byTestId(host, 'settings-save-bar')).toBeUndefined()
