@@ -34,8 +34,8 @@ const UInput = Vue.defineComponent({
   inheritAttrs: false,
   props: { modelValue: { type: String, default: '' }, type: { type: String, default: 'text' }, disabled: Boolean, size: { type: String, default: '' } },
   emits: ['update:modelValue'],
-  setup: (props, { attrs, slots }) => () => Vue.h('div', { 'data-input-wrap': String(attrs['data-testid'] ?? '') }, [
-    Vue.h('input', { ...attrs, type: props.type, value: props.modelValue, disabled: props.disabled, 'data-size': props.size }),
+  setup: (props, { attrs, slots, emit }) => () => Vue.h('div', { 'data-input-wrap': String(attrs['data-testid'] ?? '') }, [
+    Vue.h('input', { ...attrs, type: props.type, value: props.modelValue, disabled: props.disabled, 'data-size': props.size, onInput: (event: { target: { value: string } }) => emit('update:modelValue', event.target.value) }),
     slots.trailing ? Vue.h('span', { 'data-slot': 'trailing' }, slots.trailing()) : null,
   ]),
 })
@@ -166,5 +166,25 @@ describe('PasswordForm', () => {
       expect(toggle().props['data-icon']).toBe('i-lucide-eye')
       expect(toggle().props['aria-pressed']).toBe(false)
     }
+  })
+
+  it('hides a revealed password again once a successful change clears the form', async () => {
+    const host = mountForm(true)
+    const input = (id: string) => findNode(host, node => node.props['data-testid'] === id)!
+    const toggle = (id: string) => findNode(host, node => node.props['data-testid'] === `${id}-toggle`)!
+    for (const [id, value] of [['pw-current', 'old-password'], ['pw-new', 'a-much-longer-password'], ['pw-confirm', 'a-much-longer-password']] as const) {
+      ;(input(id).props.onInput as (event: { target: { value: string } }) => void)({ target: { value } })
+    }
+    ;(toggle('pw-new').props.onClick as () => void)()
+    await Vue.nextTick()
+    expect(input('pw-new').props.type).toBe('text')
+
+    const form = findNode(host, node => node.props.novalidate !== undefined)!
+    await (form.props.onSubmit as () => Promise<void>)()
+    await Vue.nextTick()
+
+    expect(input('pw-new').props.type).toBe('password')
+    expect(toggle('pw-new').props['data-icon']).toBe('i-lucide-eye')
+    expect(input('pw-new').props.value).toBe('')
   })
 })

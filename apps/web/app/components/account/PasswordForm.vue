@@ -22,8 +22,11 @@ const fields = { current, next, confirm }
 const pending = computed(() => mutation.isPending.value)
 const disabled = computed(() => !hydrated.value || pending.value)
 
+// A new key remounts the three inputs, so a revealed password is hidden again together with its cleared value.
+const fieldsKey = ref(0)
 function clearSecrets() {
   clearPasswordRefs(fields)
+  fieldsKey.value += 1
 }
 
 function clearMessages() {
@@ -83,7 +86,7 @@ onBeforeUnmount(() => {
 
     <div class="grid gap-(--liwan-gap-card) md:grid-cols-3" data-testid="pw-fields-grid">
       <UFormField :label="t('account.currentPassword')" name="pw-current" required :error="currentError ?? undefined">
-        <AuthPasswordInput v-model="current" id="pw-current" test-id="pw-current" autocomplete="current-password" size="md" :disabled="disabled" />
+        <AuthPasswordInput v-model="current" :key="`pw-current-${fieldsKey}`" id="pw-current" test-id="pw-current" autocomplete="current-password" size="md" :disabled="disabled" />
         <template v-if="currentError" #error><span role="alert">{{ currentError }}</span></template>
       </UFormField>
 
@@ -95,12 +98,12 @@ onBeforeUnmount(() => {
         :ui="{ help: 'text-xs text-toned' }"
         :error="newError ?? undefined"
       >
-        <AuthPasswordInput v-model="next" id="pw-new" test-id="pw-new" autocomplete="new-password" size="md" :disabled="disabled" />
+        <AuthPasswordInput v-model="next" :key="`pw-new-${fieldsKey}`" id="pw-new" test-id="pw-new" autocomplete="new-password" size="md" :disabled="disabled" />
         <template v-if="newError" #error><span role="alert">{{ newError }}</span></template>
       </UFormField>
 
       <UFormField :label="t('account.confirmPassword')" name="pw-confirm" required :error="confirmError ?? undefined">
-        <AuthPasswordInput v-model="confirm" id="pw-confirm" test-id="pw-confirm" autocomplete="new-password" size="md" :disabled="disabled" />
+        <AuthPasswordInput v-model="confirm" :key="`pw-confirm-${fieldsKey}`" id="pw-confirm" test-id="pw-confirm" autocomplete="new-password" size="md" :disabled="disabled" />
         <template v-if="confirmError" #error><span role="alert">{{ confirmError }}</span></template>
       </UFormField>
     </div>

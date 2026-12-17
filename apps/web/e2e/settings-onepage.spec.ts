@@ -18,6 +18,22 @@ async function open(page: Page, path: string) {
 const cardTop = (page: Page, id: string) => page.evaluate((target) => document.getElementById(target)?.getBoundingClientRect().top ?? Number.NaN, id)
 const subListLink = (page: Page, id: string) => page.getByTestId('application-navigation').locator(`a[href="/settings/company#${id}"]`)
 
+// After a failed bulk save the page opens the tab of the failing card, shows the card with its alert inside the
+// viewport and moves focus into it, so the reader sees the error without hunting for the closed tab.
+async function expectFailedCardShown(page: Page, tab: string, cardId: string, message: string) {
+  await expect(page.getByTestId(`settings-tab-${tab}`)).toHaveAttribute('aria-current', 'page', { timeout: 15_000 })
+  const card = page.locator(`#${cardId}`)
+  await expect(card).toBeVisible()
+  const alert = card.getByRole('alert')
+  await expect(alert).toContainText(message)
+  await expect.poll(async () => {
+    const box = await alert.boundingBox()
+    const height = page.viewportSize()!.height
+    return box !== null && box.y >= 0 && box.y + box.height <= height
+  }, { timeout: 15_000 }).toBe(true)
+  await expect.poll(() => page.evaluate(id => document.getElementById(id)!.contains(document.activeElement), cardId), { timeout: 15_000 }).toBe(true)
+}
+
 test.describe('settings page of cards', () => {
   test.beforeEach(async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 800 })
@@ -154,6 +170,60 @@ test.describe('settings page of cards', () => {
       await expect(page.locator('#project-approval')).toBeVisible({ timeout: 15_000 })
       await expect.poll(async () => Math.abs((await cardTop(page, 'project-approval')) - 88), { timeout: 15_000 }).toBeLessThan(40)
       await expect.poll(() => new URL(page.url()).hash, { timeout: 15_000 }).toBe('#project-approval')
+    })
+
+    test('a failed save in a closed tab reopens it, shows and focuses the failing card, still saves the other card, and Revert clears the bar', async ({ page }) => {
+      const patches: Array<Record<string, unknown>> = []
+      await page.route('**/api/v1/settings/projects', async route => {
+        if (route.request().method() !== 'PATCH') return route.continue()
+        const body = route.request().postDataJSON() as Record<string, unknown>
+        patches.push(body)
+        if ('require_manager_on_create' in body) return route.fulfill({ status: 500, json: { code: 'internal', message: 'تعذّر حفظ إعدادات الإنشاء' } })
+        return route.continue()
+      })
+      await open(page, '/settings/apps/projects')
+      await page.getByRole('switch', { name: 'إلزام تعيين مدير للمشروع', exact: true }).click()
+      await page.getByTestId('settings-tab-governance').click()
+      await expect(page.getByTestId('settings-tab-governance')).toHaveAttribute('aria-current', 'page')
+      await expect(page.locator('#project-creation')).toBeHidden()
+      await page.getByTestId('settings-finance-readers').locator('button[aria-pressed="false"]').click()
+      await expect(page.getByTestId('settings-save-bar')).toContainText('2')
+
+      await page.getByTestId('settings-save-bar-save').click()
+
+      await expectFailedCardShown(page, 'basics', 'project-creation', 'تعذّر حفظ إعدادات الإنشاء')
+      expect(patches.some(body => !('require_manager_on_create' in body) && 'finance_readers' in body)).toBe(true)
+
+      await page.getByTestId('settings-save-bar-revert').click()
+      await expect(page.locator('#project-creation').getByRole('alert')).toHaveCount(0)
+      await expect(page.getByTestId('settings-save-bar')).toBeHidden()
+    })
+
+    test('a card that differs from its part still reopens its tab: a failed shifts save on HR opens the first tab, and the payroll save goes through', async ({ page }) => {
+      expect((await page.request.post('/api/v1/__mock/reset-payroll', { data: {} })).status()).toBe(200)
+      const patches: string[] = []
+      await page.route('**/api/v1/hr/**', async route => {
+        if (route.request().method() !== 'PATCH') return route.continue()
+        patches.push(new URL(route.request().url()).pathname)
+        if (route.request().url().endsWith('/api/v1/hr/shifts/settings')) return route.fulfill({ status: 500, json: { code: 'internal', message: 'تعذّر حفظ إعدادات الجدول' } })
+        return route.continue()
+      })
+      await open(page, '/settings/apps/hr?tab=leave')
+      await page.locator('#shift-day-reference').click()
+      await page.getByRole('option', { name: 'المنطقة الزمنية لكل مستخدم' }).click()
+      await page.getByTestId('settings-tab-payroll').click()
+      await expect(page.getByTestId('settings-tab-payroll')).toHaveAttribute('aria-current', 'page')
+      await expect(page.locator('#shift-reference')).toBeHidden()
+      await page.getByTestId('hr-payroll-divisor').click()
+      await page.getByRole('option', { name: '31' }).click()
+
+      await page.getByTestId('settings-save-bar-save').click()
+
+      await expectFailedCardShown(page, 'leave', 'shift-reference', 'تعذّر حفظ إعدادات الجدول')
+      expect(patches).toContain('/api/v1/hr/payroll/settings')
+      await page.getByTestId('settings-save-bar-revert').click()
+      await expect(page.locator('#shift-reference').getByRole('alert')).toHaveCount(0)
+      await expect(page.getByTestId('settings-save-bar')).toBeHidden()
     })
 
     test('a round trip through the catalogs keeps the spy working', async ({ page }) => {

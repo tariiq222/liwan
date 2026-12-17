@@ -28,7 +28,7 @@ const meta = {
   parameters: {
     layout: 'fullscreen',
     a11y: { test: 'error' },
-    ...storyContext('packages/ui/app/components/shared/layout/SettingsPage.vue:36', 'يعرض الشريط حالة الحفظ، وحين تنتظر بطاقة اعتماد إعدادها الافتراضي يعرض زر اعتماده، وعند تعديل بطاقة أو فشل حفظها يتيح حفظ كل التغييرات أو التراجع عنها. يظهر خطأ كل بطاقة داخلها.'),
+    ...storyContext('packages/ui/app/components/shared/layout/SettingsPage.vue:37', 'يعرض الشريط حالة الحفظ، وحين تنتظر بطاقة اعتماد إعدادها الافتراضي يعرض زر اعتماده، وعند تعديل بطاقة أو فشل حفظها يتيح حفظ كل التغييرات أو التراجع عنها. يظهر خطأ كل بطاقة داخلها.'),
   },
 } satisfies Meta<typeof SettingsSaveBar>
 export default meta
