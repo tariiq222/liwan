@@ -153,7 +153,7 @@ class TestFinanceBuiltinRoles(TransactionCase):
         self.assertEqual(set(role.permission_ids.mapped('key')), FINANCE_AUDITOR_PERMISSIONS)
         self.assertLessEqual(FINANCE_AUDITOR_PERMISSIONS, FINANCE_PERMISSIONS)
         self._assert_closed_under_dependencies(FINANCE_AUDITOR_PERMISSIONS)
-        self.assertEqual(len(FINANCE_AUDITOR_PERMISSIONS), 19)
+        self.assertEqual(len(FINANCE_AUDITOR_PERMISSIONS), 20)
         self.assertTrue(all(key.endswith('.read') for key in FINANCE_AUDITOR_PERMISSIONS))
 
 
@@ -208,6 +208,14 @@ class TestFinanceBuiltinRoleRoutes(LiwanFinanceWriteCase):
     def assertForbidden(self, method, route, body=None):
         result = self.api(method, route, json=body if body is not None else {})
         self.assertEqual((result.status_code, result.json().get('code')), (403, 'forbidden'), f'{method} {route}')
+
+    def test_currency_management_is_not_implicitly_granted(self):
+        for login, password in [(ACCOUNTANT_LOGIN, ACCOUNTANT_PASSWORD), (AUDITOR_LOGIN, AUDITOR_PASSWORD)]:
+            self.authenticate(login, password)
+            for route in ('currencies', 'fx-revaluations', 'fx-revaluations/preview?date=2025-01-01'):
+                self.assertEqual(self.api('GET', f'{FINANCE}/{route}').status_code, 200)
+            self.assertForbidden('POST', f'{FINANCE}/currencies/USD/rates')
+            self.assertForbidden('POST', f'{FINANCE}/fx-revaluations')
 
     def test_the_auditor_reads_every_area(self):
         self.authenticate(AUDITOR_LOGIN, AUDITOR_PASSWORD)

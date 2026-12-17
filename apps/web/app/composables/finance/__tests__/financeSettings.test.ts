@@ -7,6 +7,7 @@ import { FinanceSettingsPatchSchema, FinanceSettingsPresetListSchema, FinanceSet
 import { financePresetChanges, financePresetPatch, financeSectionsOf, financeSettingsKey, usePublishFinanceSections, useLoadFinanceSections, useSaveFinanceSettings } from '../useFinanceSettings'
 import { financeClosingKeys } from '../useFinanceClosing'
 import { financeEntryKeys } from '../useFinanceEntries'
+import { financeFxKeys } from '../useFinanceFxRevaluations'
 import { financeInvoiceKeys } from '../useFinanceInvoices'
 import { financeRecurringKeys } from '../useFinanceRecurring'
 import { financePartnerCreditLimitKeys } from '../useFinancePartnerCreditLimit'
@@ -21,6 +22,8 @@ const settings: FinanceSettings = {
   locked_bill_date: 'first_open_period',
   recurring_on_lock: 'refuse_notify',
   scheduled_document_count: 0,
+  fx_revaluation_method: 'open_items',
+  fx_reversal: 'next_day',
   payment_posting_mode: 'immediate',
   approved_invoice_max_age_days: null,
   policy: {
@@ -107,13 +110,15 @@ describe('finance settings', () => {
   })
 
   it.each([
-    { change: { locked_depreciation: 'refuse' }, closingInvalidated: true, invoiceInvalidated: false, entryInvalidated: false, templatesInvalidated: false, creditLimitInvalidated: false },
-    { change: { locked_bill_date: 'refuse' }, closingInvalidated: false, invoiceInvalidated: true, entryInvalidated: false, templatesInvalidated: false, creditLimitInvalidated: false },
-    { change: { recurring_on_lock: 'next_open_day' }, closingInvalidated: false, invoiceInvalidated: true, entryInvalidated: true, templatesInvalidated: true, creditLimitInvalidated: false },
-    { change: { modules: { recurring: true } }, closingInvalidated: false, invoiceInvalidated: true, entryInvalidated: true, templatesInvalidated: true, creditLimitInvalidated: false },
-    { change: { statement_locked_lines: 'import_open_lines' }, closingInvalidated: false, invoiceInvalidated: false, entryInvalidated: false, templatesInvalidated: false, creditLimitInvalidated: false },
-    { change: { credit_limit_mode: 'block', account_default_credit_limit: 5000 }, closingInvalidated: false, invoiceInvalidated: false, entryInvalidated: false, templatesInvalidated: false, creditLimitInvalidated: true },
-  ] as const)('caches $change and invalidates only the affected finance data', async ({ change, closingInvalidated, invoiceInvalidated, entryInvalidated, templatesInvalidated, creditLimitInvalidated }) => {
+    { change: { locked_depreciation: 'refuse' }, closingInvalidated: true, invoiceInvalidated: false, entryInvalidated: false, templatesInvalidated: false, fxInvalidated: false, creditLimitInvalidated: false },
+    { change: { locked_bill_date: 'refuse' }, closingInvalidated: false, invoiceInvalidated: true, entryInvalidated: false, templatesInvalidated: false, fxInvalidated: false, creditLimitInvalidated: false },
+    { change: { recurring_on_lock: 'next_open_day' }, closingInvalidated: false, invoiceInvalidated: true, entryInvalidated: true, templatesInvalidated: true, fxInvalidated: false, creditLimitInvalidated: false },
+    { change: { modules: { recurring: true } }, closingInvalidated: false, invoiceInvalidated: true, entryInvalidated: true, templatesInvalidated: true, fxInvalidated: false, creditLimitInvalidated: false },
+    { change: { statement_locked_lines: 'import_open_lines' }, closingInvalidated: false, invoiceInvalidated: false, entryInvalidated: false, templatesInvalidated: false, fxInvalidated: false, creditLimitInvalidated: false },
+    { change: { fx_revaluation_method: 'account_balances' }, closingInvalidated: false, invoiceInvalidated: false, entryInvalidated: false, templatesInvalidated: false, fxInvalidated: true, creditLimitInvalidated: false },
+    { change: { fx_reversal: 'none' }, closingInvalidated: false, invoiceInvalidated: false, entryInvalidated: false, templatesInvalidated: false, fxInvalidated: true, creditLimitInvalidated: false },
+    { change: { credit_limit_mode: 'block', account_default_credit_limit: 5000 }, closingInvalidated: false, invoiceInvalidated: false, entryInvalidated: false, templatesInvalidated: false, fxInvalidated: false, creditLimitInvalidated: true },
+  ] as const)('caches $change and invalidates only the affected finance data', async ({ change, closingInvalidated, invoiceInvalidated, entryInvalidated, templatesInvalidated, fxInvalidated, creditLimitInvalidated }) => {
     const patch = { ...change, revision: settings.revision }
     const saved = { ...settings, ...patch, modules: { ...settings.modules, ...('modules' in change ? change.modules : {}) }, revision: 5 }
     const api = vi.fn().mockResolvedValue(saved)
@@ -131,6 +136,8 @@ describe('finance settings', () => {
     client.setQueryData(entryKey, { allowed_actions: ['post'] })
     const templateKey = financeRecurringKeys.list({ limit: 25, offset: 0 })
     client.setQueryData(templateKey, { items: [], total: 0 })
+    const fxKey = financeFxKeys.preview('2026-01-31', { limit: 25, offset: 0 })
+    client.setQueryData(fxKey, { blockers: [] })
     const partnerLimitKey = financePartnerCreditLimitKeys.detail(13, { userId: 7, companyId: 3, epoch: 0 })
     client.setQueryData(partnerLimitKey, { partner_id: 13, can_manage: true })
     const app = createSSRApp({
@@ -147,6 +154,7 @@ describe('finance settings', () => {
       expect(client.getQueryState(invoiceKey)?.isInvalidated).toBe(invoiceInvalidated)
       expect(client.getQueryState(entryKey)?.isInvalidated).toBe(entryInvalidated)
       expect(client.getQueryState(templateKey)?.isInvalidated).toBe(templatesInvalidated)
+      expect(client.getQueryState(fxKey)?.isInvalidated).toBe(fxInvalidated)
       expect(client.getQueryState(partnerLimitKey)?.isInvalidated).toBe(creditLimitInvalidated)
     } finally {
       client.clear()

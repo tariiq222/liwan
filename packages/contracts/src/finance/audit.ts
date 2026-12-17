@@ -4,6 +4,8 @@ import { id, list } from './shared'
 export const FinanceAuditActionSchema = z.enum([
   'schedule_set', 'schedule_cleared', 'scheduled_posted', 'recurring_held', 'recurring_redated',
   'entry_template_created', 'entry_template_changed', 'entry_template_deleted',
+  'fx_rate_created', 'fx_rate_updated', 'fx_rate_deleted', 'fx_currency_activated', 'fx_currency_deactivated',
+  'fx_revaluation_posted', 'fx_revaluation_cancelled',
   'account_created', 'account_changed', 'account_archived', 'account_unarchived',
   'zakat_adjustment_added', 'zakat_adjustment_removed', 'zakat_reviewed', 'asset_profile_created', 'asset_profile_changed', 'asset_profile_archived', 'asset_profile_unarchived', 'asset_changed', 'asset_deleted', 'asset_disposed', 'bank_statement_imported', 'bank_statement_changed', 'bank_statement_deleted', 'bank_line_unreconciled', 'bank_statement_auto_reconciled', 'payment_created', 'payment_changed', 'payment_posted', 'payment_allocated', 'payment_unallocated',
   'payment_cancelled', 'payment_reset_to_draft', 'asset_created', 'asset_validated', 'asset_corrected', 'asset_reset_to_draft', 'asset_line_reversed', 'asset_depreciation_computed', 'bank_statement_created', 'bank_line_reconciled',
@@ -13,6 +15,7 @@ export const FinanceAuditActionSchema = z.enum([
   'entry_created', 'entry_changed', 'entry_deleted', 'entry_posted', 'entry_reset_to_draft', 'entry_unreconciled',
   'journal_created', 'journal_changed', 'journal_archived', 'journal_unarchived',
   'tax_created', 'tax_changed', 'tax_archived', 'tax_unarchived',
+  'fiscal_position_created', 'fiscal_position_changed', 'fiscal_position_archived', 'fiscal_position_unarchived',
   'payment_term_created', 'payment_term_changed', 'payment_term_archived', 'payment_term_unarchived',
   'company_written', 'lock_date_changed', 'hard_lock_set', 'fiscal_year_closed', 'zatca_onboarded', 'zatca_production_enabled', 'zatca_test_documents_acknowledged', 'zatca_submitted',
 ])

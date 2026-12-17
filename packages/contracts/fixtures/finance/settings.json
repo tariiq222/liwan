@@ -4,7 +4,9 @@
   "branch_policy": "inherit_parent",
   "can_manage": true,
   "credit_limit_mode": "off",
-  "effective_source_revision": 4294967297,
+  "effective_source_revision": 470298918913,
+  "fx_revaluation_method": "open_items",
+  "fx_reversal": "next_day",
   "locked_bill_date": "first_open_period",
   "locked_depreciation": "carry_forward",
   "modules": {

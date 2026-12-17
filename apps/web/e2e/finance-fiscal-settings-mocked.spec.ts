@@ -41,6 +41,7 @@ const SETUP = {
     fiscalyear_last_day: 31, fiscalyear_last_month: 12, fiscalyear_lock_date: '2025-12-31',
     tax_lock_date: null, sale_lock_date: null, purchase_lock_date: null, hard_lock_date: null,
     transfer_account: { id: 7, name: '100001 Liquidity Transfer' },
+    currency_exchange_journal: null, income_currency_exchange_account: null, expense_currency_exchange_account: null,
   },
   journals: { sale: 1, purchase: 1, bank: 1, cash: 1 },
   taxes: { sale_count: 4, purchase_count: 4, vat_15_present: true },
@@ -76,6 +77,8 @@ const INITIAL_SETTINGS: FinanceSettings = {
   locked_bill_date: 'first_open_period',
   recurring_on_lock: 'refuse_notify',
   scheduled_document_count: 0,
+  fx_revaluation_method: 'open_items',
+  fx_reversal: 'next_day',
   payment_posting_mode: 'immediate',
   approved_invoice_max_age_days: null,
   policy: {

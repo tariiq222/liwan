@@ -87,6 +87,13 @@ describe('the tax form', () => {
     expect(taxPatch(PURCHASE_TAX, draft)).toEqual({ name: 'VAT standard', amount: 5, price_include: true, tax_account_id: 8 })
     expect(taxPatch(PURCHASE_TAX, taxDraft(PURCHASE_TAX))).toBeNull()
   })
+  it('handles division taxes read-only on draft without sending division on create', () => {
+    const divisionTax: FinanceTax = { ...PURCHASE_TAX, id: 12, name: 'Customs VAT 100%', amount_type: 'division', amount: 100, price_include: true }
+    const draft = taxDraft(divisionTax)
+    expect(draft.amountType).toBe('division')
+    expect(FinanceTaxCreateSchema.parse(taxCreate(draft)).amount_type).toBe('percent')
+    expect(taxPatch(divisionTax, { ...draft, name: 'Customs VAT' })).toEqual({ name: 'Customs VAT' })
+  })
 })
 
 describe('the payment term form', () => {
@@ -143,9 +150,14 @@ describe('asset profile drafts', () => {
 })
 
 describe('archive refusals', () => {
-  it('words the draft entries of a journal and leaves other codes to the server text', async () => {
+  it('words known codes and details.reason values and leaves unknown ones to the server text', async () => {
     const { archiveErrorKey } = await import('../recordForms')
     expect(archiveErrorKey({ code: 'journal_has_drafts' })).toBe('financeRecords.errors.journal_has_drafts')
+    expect(archiveErrorKey({ code: 'invalid', details: { reason: 'protected_position' } })).toBe('financeRecords.errors.protected_position')
+    expect(archiveErrorKey({ code: 'invalid', details: { reason: 'shared_tax_mapping' } })).toBe('financeRecords.errors.shared_tax_mapping')
+    expect(archiveErrorKey({ code: 'invalid', details: { reason: 'position_in_use' } })).toBe('financeRecords.errors.position_in_use')
+    expect(archiveErrorKey({ code: 'invalid', details: { reason: 'invalid_tax_mapping' } })).toBe('financeRecords.errors.invalid_tax_mapping')
+    expect(archiveErrorKey({ code: 'conflict' })).toBe('financeRecords.errors.conflict')
     expect(archiveErrorKey({ code: 'invalid' })).toBeNull()
     expect(archiveErrorKey(new Error('offline'))).toBeNull()
   })

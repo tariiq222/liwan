@@ -31,7 +31,7 @@ const journals = [
 
 const line = (id, name, quantity, price, discount = 0, taxed = true) => {
   const subtotal = quantity * price * (1 - discount / 100)
-  return { id, name, product: null, account: { id: 40, name: 'إيرادات المبيعات' }, quantity, price_unit: price, discount, taxes: taxed ? [{ id: 1, name: 'ضريبة القيمة المضافة 15%' }] : [], price_subtotal: subtotal, price_total: taxed ? subtotal * 1.15 : subtotal, analytic_distribution: [], asset_profile: null, asset: null }
+  return { id, name, product: null, account: { id: 40, name: 'إيرادات المبيعات' }, quantity, price_unit: price, discount, taxes: taxed ? [{ id: 1, name: 'ضريبة القيمة المضافة 15%' }] : [], price_subtotal: subtotal, price_total: taxed ? subtotal * 1.15 : subtotal, analytic_distribution: [], asset_profile: null, asset: null, purchase_nature: null }
 }
 
 const submission = (state, extra = {}) => ({ state, mode: state === 'not_applicable' ? null : 'clearance', errors: [], warnings: [], qr_present: state === 'accepted', retry_count: 0, last_attempt_at: null, next_retry_at: null, environment: state === 'not_applicable' ? null : 'sandbox', ...extra })
@@ -65,6 +65,7 @@ function document(id, moveType, state, paymentState, partner, lines, extra = {})
     amount_residual: posted ? total - paid : total,
     zatca_environment: sale && posted ? 'sandbox' : null,
     ref: '',
+    fiscal_position: null,
     debit_origin: null,
     credit_origin: null,
     zatca: sale ? { qr_code: posted ? 'AQ==' : null, confirmation_datetime: posted ? '2026-09-15T07:00:00Z' : null, submission: submission(posted ? 'pending' : 'not_applicable') } : null,
@@ -104,7 +105,7 @@ Object.assign(financeDocuments[10].lines[0], { asset_profile: { id: 1, name: 'أ
 
 financeDocuments.push(document(18, 'in_invoice', 'cancel', 'not_paid', PRINT, [line(19, 'فاتورة موردة ملغاة', 1, 600)]))
 
-const summary = ({ lines: _lines, ref: _ref, debit_origin: _origin, credit_origin: _creditOrigin, zatca: _zatca, allowed_actions: _allowed, blocked_actions: _blocked, ...rest }) => rest
+const summary = ({ lines: _lines, ref: _ref, fiscal_position: _fiscalPosition, debit_origin: _origin, credit_origin: _creditOrigin, zatca: _zatca, allowed_actions: _allowed, blocked_actions: _blocked, ...rest }) => rest
 
 const PAID_STATES = ['in_payment', 'paid', 'partial']
 const RESEND_STATES = ['retry', 'rejected', 'blocked', 'unauthorized']

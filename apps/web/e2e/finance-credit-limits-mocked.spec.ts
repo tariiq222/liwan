@@ -8,7 +8,7 @@ import {
   FinancePartnerCreditLimitSchema,
   FinanceSettingsSchema,
   type FinanceInvoiceDetail,
-  type FinancePartner,
+  type FinancePartnerDetail,
   type FinancePartnerCreditLimit,
   type FinancePartnerCreditLimitPatch,
   type FinanceSettings,
@@ -36,7 +36,7 @@ type Mode = 'manager' | 'viewer' | 'partnersOnly'
 let mode: Mode = 'manager'
 
 const COMPANY = { id: 1, name: 'ليوان' }
-const PARTNER: FinancePartner = {
+const PARTNER: FinancePartnerDetail = {
   id: 1,
   name: 'شركة النخبة للتجارة',
   vat: '300123456700003',
@@ -49,6 +49,8 @@ const PARTNER: FinancePartner = {
   customer: true,
   vendor: false,
   active: true,
+  fiscal_position_override: null,
+  effective_fiscal_position: null,
 }
 
 const SETUP = {
@@ -60,6 +62,7 @@ const SETUP = {
   fiscal: {
     fiscalyear_last_day: 31, fiscalyear_last_month: 12, fiscalyear_lock_date: null,
     tax_lock_date: null, sale_lock_date: null, purchase_lock_date: null, hard_lock_date: null, transfer_account: null,
+    currency_exchange_journal: null, income_currency_exchange_account: null, expense_currency_exchange_account: null,
   },
   journals: { sale: 1, purchase: 1, bank: 1, cash: 1 },
   taxes: { sale_count: 4, purchase_count: 4, vat_15_present: true },
@@ -78,6 +81,8 @@ function makeSettings(overrides: Partial<FinanceSettings> = {}): FinanceSettings
     locked_bill_date: 'first_open_period',
     recurring_on_lock: 'refuse_notify',
     scheduled_document_count: 0,
+    fx_revaluation_method: 'open_items',
+    fx_reversal: 'next_day',
     payment_posting_mode: 'immediate',
     approved_invoice_max_age_days: null,
     policy: {
@@ -162,12 +167,13 @@ function makeInvoice(id: number, moveType: 'out_invoice' | 'out_refund'): Financ
     zatca_environment: null,
     schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null },
     ref: `REF-${id}`,
+    fiscal_position: null,
     debit_origin: null,
     credit_origin: null,
     zatca: null,
     lines: [{
       id: id * 10 + 1, name: 'استشارات', product: null, account: { id: 40, name: 'إيرادات' }, quantity: 1, price_unit: 1000,
-      discount: 0, taxes: [], price_subtotal: 1000, price_total: 1150, analytic_distribution: [], asset_profile: null, asset: null,
+      discount: 0, taxes: [], price_subtotal: 1000, price_total: 1150, analytic_distribution: [], asset_profile: null, asset: null, purchase_nature: null,
     }],
     approval: {
       required: false, status: 'not_required', frozen: false, request_id: null, revision: null, document_revision: 0,

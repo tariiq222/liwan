@@ -43,7 +43,9 @@
         "previous_year_open": "Earlier fiscal years are still open. Close them first.",
         "account_not_closable": "Some accounts are archived or in a foreign currency and hold a balance.",
         "no_retained_earnings_account": "The company has no retained earnings account.",
-        "no_general_journal": "The company has no miscellaneous journal."
+        "no_general_journal": "The company has no miscellaneous journal.",
+        "fx_reversal_pending": "Some currency revaluation reversals in the year aren’t posted yet (count: {count}). Post them first.",
+        "fx_revaluation_stale": "The inputs of posted currency revaluations in the year changed (count: {count}). Cancel and revalue them first."
       },
       "errors": {
         "already_closed": "This year is already closed.",
@@ -213,6 +215,13 @@
         "bank_statement_deleted": "Bank statement deleted",
         "bank_line_unreconciled": "Bank line unreconciled",
         "bank_statement_auto_reconciled": "Bank statement auto-reconciled",
+        "fx_rate_created": "Exchange rate added",
+        "fx_rate_updated": "Exchange rate changed",
+        "fx_rate_deleted": "Exchange rate deleted",
+        "fx_currency_activated": "Currency activated",
+        "fx_currency_deactivated": "Currency deactivated",
+        "fx_revaluation_posted": "Currency revaluation posted",
+        "fx_revaluation_cancelled": "Currency revaluation cancelled",
         "payment_created": "Payment created",
         "payment_changed": "Payment changed",
         "payment_posted": "Payment posted",
@@ -226,6 +235,10 @@
         "tax_changed": "Tax changed",
         "tax_archived": "Tax archived",
         "tax_unarchived": "Tax unarchived",
+        "fiscal_position_created": "Fiscal position created",
+        "fiscal_position_changed": "Fiscal position changed",
+        "fiscal_position_archived": "Fiscal position archived",
+        "fiscal_position_unarchived": "Fiscal position unarchived",
         "payment_term_created": "Payment term created",
         "payment_term_changed": "Payment term changed",
         "payment_term_archived": "Payment term archived",
@@ -287,6 +300,7 @@
         "account_asset_profile": "Depreciation profile",
         "account_bank_statement": "Bank statement",
         "account_bank_statement_line": "Bank statement line",
+        "account_fiscal_position": "Fiscal position",
         "account_journal": "Journal",
         "account_move_template": "Entry template",
         "account_payment": "Payment",
@@ -321,7 +335,9 @@
         "closed": "Closed",
         "retry": "Retry",
         "unauthorized": "Unauthorized",
-        "not_applicable": "Not applicable"
+        "not_applicable": "Not applicable",
+        "active": "Active",
+        "archived": "Archived"
       },
       "outcomeShapes": {
         "linesReconciled": "{lines} lines, {reconciled} reconciled",

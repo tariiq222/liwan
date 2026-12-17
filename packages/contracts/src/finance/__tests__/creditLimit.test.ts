@@ -38,6 +38,7 @@ const INVOICE_DETAIL = {
   schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null },
   approval: NO_APPROVAL_DETAIL,
   ref: '',
+  fiscal_position: null,
   debit_origin: null,
   credit_origin: null,
   zatca: null,

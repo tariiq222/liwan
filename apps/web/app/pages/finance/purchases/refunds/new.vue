@@ -15,7 +15,7 @@ const page = useInvoiceCreatePage('in_refund')
     <InvoiceList move-type="in_refund" background />
   </SharedListPage>
   <SharedCreatePanel size="wide" :title="page.title" :back-to="page.backTo">
-    <InvoiceForm v-if="page.allowed" move-type="in_refund" :back-to="page.backTo" @saved="page.saved" />
+    <InvoiceForm v-if="page.allowed" move-type="in_refund" :initial="page.initial" :back-to="page.backTo" @saved="page.saved" />
     <SharedForbiddenState v-else :description="t('financeDocuments.forbidden')" />
   </SharedCreatePanel>
 </template>

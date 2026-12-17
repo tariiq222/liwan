@@ -190,6 +190,20 @@
       "handler": "delete_line",
       "no_capability_reason": null
     },
+    "DELETE /api/v1/finance/currency-rates/{rate_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.currency.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "delete_rate",
+      "no_capability_reason": null
+    },
     "DELETE /api/v1/finance/entries/{entry_id}": {
       "addon": "liwan_finance",
       "auth": "user",
@@ -2560,6 +2574,34 @@
       "handler": "list_states",
       "no_capability_reason": null
     },
+    "GET /api/v1/finance/currencies": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.currency.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "currencies",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/currencies/{code}/rates": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.currency.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "rates",
+      "no_capability_reason": null
+    },
     "GET /api/v1/finance/entries": {
       "addon": "liwan_finance",
       "auth": "user",
@@ -2644,6 +2686,34 @@
       "handler": "get_entry_template",
       "no_capability_reason": null
     },
+    "GET /api/v1/finance/fiscal-positions": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.taxes.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "list_fiscal_positions",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/fiscal-positions/{position_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.taxes.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "get_fiscal_position",
+      "no_capability_reason": null
+    },
     "GET /api/v1/finance/fiscal-years": {
       "addon": "liwan_finance",
       "auth": "user",
@@ -2670,6 +2740,48 @@
         "finance.enabled"
       ],
       "handler": "get_closing_preview",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/fx-revaluations": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.currency.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "list_runs",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/fx-revaluations/preview": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.currency.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "preview_run",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/fx-revaluations/{run_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.currency.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "get_run",
       "no_capability_reason": null
     },
     "GET /api/v1/finance/invoices": {
@@ -8417,6 +8529,34 @@
       "handler": "patch_line",
       "no_capability_reason": null
     },
+    "PATCH /api/v1/finance/currencies/{code}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.currency.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "patch_currency",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/finance/currency-rates/{rate_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.currency.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "patch_rate",
+      "no_capability_reason": null
+    },
     "PATCH /api/v1/finance/entries/{entry_id}": {
       "addon": "liwan_finance",
       "auth": "user",
@@ -8443,6 +8583,20 @@
         "finance.enabled"
       ],
       "handler": "patch_entry_template",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/finance/fiscal-positions/{position_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.taxes.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "patch_fiscal_position",
       "no_capability_reason": null
     },
     "PATCH /api/v1/finance/invoices/{invoice_id}": {
@@ -11628,6 +11782,20 @@
       "handler": "reset_budget",
       "no_capability_reason": null
     },
+    "POST /api/v1/finance/currencies/{code}/rates": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.currency.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "create_rate",
+      "no_capability_reason": null
+    },
     "POST /api/v1/finance/entries": {
       "addon": "liwan_finance",
       "auth": "user",
@@ -11772,6 +11940,48 @@
       "handler": "generate_entry",
       "no_capability_reason": null
     },
+    "POST /api/v1/finance/fiscal-positions": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.taxes.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "create_fiscal_position",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/fiscal-positions/{position_id}/archive": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.taxes.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "archive_fiscal_position",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/fiscal-positions/{position_id}/unarchive": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.taxes.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "unarchive_fiscal_position",
+      "no_capability_reason": null
+    },
     "POST /api/v1/finance/fiscal-years/{year}/close": {
       "addon": "liwan_finance",
       "auth": "user",
@@ -11786,6 +11996,36 @@
       "handler": "close_fiscal_year",
       "no_capability_reason": null
     },
+    "POST /api/v1/finance/fx-revaluations": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.currency.manage",
+        "finance.entries.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "post_run",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/fx-revaluations/{run_id}/cancel": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.currency.manage",
+        "finance.entries.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "cancel_run",
+      "no_capability_reason": null
+    },
     "POST /api/v1/finance/invoices": {
       "addon": "liwan_finance",
       "auth": "user",
@@ -11798,6 +12038,20 @@
         "finance.enabled"
       ],
       "handler": "create_invoice",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/invoices/tax-preview": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.invoices.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "preview_invoice_taxes_route",
       "no_capability_reason": null
     },
     "POST /api/v1/finance/invoices/{invoice_id}/approval/approve": {

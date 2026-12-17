@@ -13,6 +13,29 @@ const partners = [
   { id: 4, name: 'خالد الشمري', vat: '', company_registry: '', street: '', city: '', state: null, country: null, is_company: false, customer: true, vendor: false, active: true },
   { id: 5, name: 'شركة الغروب القديمة', vat: '300111222300003', company_registry: '', street: '', city: 'الدمام', state: null, country: SAUDI, is_company: true, customer: false, vendor: true, active: false },
 ]
+const COMPANY = { id: 1, name: 'ليوان' }
+const fiscalPositions = [
+  {
+    id: 1, name: 'الداخل السعودي', active: true, company: COMPANY, auto_apply: true, protected: true, revision: 1,
+    mappings: [], member_taxes: [],
+  },
+  {
+    id: 2, name: 'التصدير والخارج', active: true, company: COMPANY, auto_apply: true, protected: true, revision: 1,
+    mappings: [{ source: { id: 1, name: 'ضريبة المبيعات 15%' }, destination: { id: 2, name: 'تصدير سلع 0%' }, protected: true }],
+    member_taxes: [],
+  },
+  {
+    id: 3, name: 'منطقة خاصة يدوية', active: true, company: COMPANY, auto_apply: false, protected: false, revision: 1,
+    mappings: [], member_taxes: [],
+  },
+]
+const fiscalPositionSummary = ({ mappings: _m, member_taxes: _t, ...rest }) => rest
+const partnerDetail = partner => ({
+  ...partner,
+  fiscal_position_override: null,
+  effective_fiscal_position: partner.country?.id === 1 ? { id: 1, name: fiscalPositions[0].name } : null,
+})
+
 const countries = [
   { id: 1, name: SAUDI.name, code: 'SA' },
   { id: 2, name: 'الإمارات العربية المتحدة', code: 'AE' },
@@ -39,7 +62,7 @@ const invoices = [
 const setup = {
   chart: { loaded: true, template: 'sa', accounts_count: 182 },
   company: { name: 'ليوان', vat: '300000000000003', company_registry: '', street: 'طريق الملك عبدالله', city: 'الرياض', state: RIYADH, country: SAUDI, currency: 'SAR', missing_fields: ['company_registry'] },
-  fiscal: { fiscalyear_last_day: 31, fiscalyear_last_month: 12, fiscalyear_lock_date: '2025-12-31', tax_lock_date: null, sale_lock_date: null, purchase_lock_date: null, hard_lock_date: null },
+  fiscal: { fiscalyear_last_day: 31, fiscalyear_last_month: 12, fiscalyear_lock_date: '2025-12-31', tax_lock_date: null, sale_lock_date: null, purchase_lock_date: null, hard_lock_date: null, transfer_account: null, currency_exchange_journal: null, income_currency_exchange_account: null, expense_currency_exchange_account: null },
   journals: { sale: 1, purchase: 1, bank: 1, cash: 1 },
   taxes: { sale_count: 4, purchase_count: 4, vat_15_present: true },
   zatca: { api_mode: 'sandbox', private_key_present: false, journals: [{ journal: SALES_JOURNAL, onboarded: false, state: 'not_started', expires_at: null, expiry_warning_days: null, renewable: false }], onboarded: false },
@@ -90,6 +113,8 @@ const financeSettings = {
   locked_bill_date: 'first_open_period',
   recurring_on_lock: 'refuse_notify',
   scheduled_document_count: 0,
+  fx_revaluation_method: 'open_items',
+  fx_reversal: 'next_day',
   payment_posting_mode: 'immediate',
   approved_invoice_max_age_days: null,
   policy: {
@@ -127,7 +152,17 @@ export function financePreviewData(path, url) {
     if (!partner) return null
     return { partner_id: partner.id, currency: 'SAR', credit_limit: 10000, use_partner_credit_limit: false, account_default_credit_limit: 10000, can_manage: false }
   }
-  if (route.startsWith('/api/v1/finance/partners/')) return byId(partners, route, '/api/v1/finance/partners')
+  if (route.startsWith('/api/v1/finance/partners/')) {
+    const found = byId(partners, route, '/api/v1/finance/partners')
+    return found && partnerDetail(found)
+  }
+  if (route === '/api/v1/finance/fiscal-positions') {
+    const archived = url.searchParams.get('archived') === 'true'
+    return page(fiscalPositions.filter(row => row.active !== archived && matches(row.name, q)).map(fiscalPositionSummary), url)
+  }
+  if (route.startsWith('/api/v1/finance/fiscal-positions/')) {
+    return byId(fiscalPositions, route, '/api/v1/finance/fiscal-positions')
+  }
   if (route === '/api/v1/finance/countries') return page(countries.filter(row => matches(`${row.name} ${row.code}`, q)), url)
   if (/^\/api\/v1\/finance\/countries\/\d+\/states$/.test(route)) return page(states, url)
   if (route === '/api/v1/finance/setup') return setup

@@ -43,6 +43,7 @@ const billWithDifferentDates: FinanceInvoiceDetail = {
   amount_residual: 100,
   zatca_environment: null,
   ref: '',
+  fiscal_position: null,
   debit_origin: null,
   credit_origin: null,
   zatca: null,
@@ -70,6 +71,7 @@ describe('InvoiceRecordAside', () => {
   it('passes accounting date (invoice.date) rather than invoice_date to FinanceScheduleSummary', async () => {
     vi.stubGlobal('computed', computed)
     vi.stubGlobal('useI18n', () => ({ t: (key: string) => key }))
+    vi.stubGlobal('useAccess', () => ({ can: () => true }))
 
     const record = {
       invoice: billWithDifferentDates,

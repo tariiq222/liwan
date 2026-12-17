@@ -52,6 +52,7 @@ const invoiceDetail = FinanceInvoiceDetailSchema.parse({
   amount_residual: 1150,
   zatca_environment: null,
   ref: '',
+  fiscal_position: null,
   debit_origin: null,
   credit_origin: null,
   zatca: null,

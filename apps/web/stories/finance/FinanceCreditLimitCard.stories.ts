@@ -14,6 +14,8 @@ const settings = FinanceSettingsSchema.parse({
   locked_bill_date: 'first_open_period',
   recurring_on_lock: 'refuse_notify',
   scheduled_document_count: 0,
+  fx_revaluation_method: 'open_items',
+  fx_reversal: 'next_day',
   payment_posting_mode: 'immediate',
   approved_invoice_max_age_days: null,
   policy: {
@@ -41,7 +43,7 @@ const meta = {
   parameters: {
     layout: 'padded',
     a11y: { test: 'error' },
-    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:153', 'بطاقة حدود الائتمان للعملاء في تبويب التحليل والائتمان والإقفال بإعدادات المالية: الوضع (إيقاف/تحذير/منع) والحد الافتراضي ونطاق الشركة والمستندات المتأثرة.'),
+    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:155', 'بطاقة حدود الائتمان للعملاء في تبويب التحليل والائتمان والإقفال بإعدادات المالية: الوضع (إيقاف/تحذير/منع) والحد الافتراضي ونطاق الشركة والمستندات المتأثرة.'),
   },
   render: args => ({
     components: { FinanceCreditLimitCard },

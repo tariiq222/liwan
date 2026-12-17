@@ -12,6 +12,7 @@ from odoo import api, models
 
 from .approval_control import canonical, post_block
 from .posting_source import source_managed
+from .purchase_tax import invoice_tax_post_block
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_finance.models.posting_gate import (
     accounting_date,
@@ -95,12 +96,13 @@ class LiwanFinanceActions(models.AbstractModel):
         offers = []
         if draft:
             onboarding = self._liwan_zatca_posting_block(invoice)
+            tax_block = invoice_tax_post_block(invoice)
             transition = 'approval_frozen' if invoice.liwan_approval_request_id else None
             offers += self._liwan_schedule_offers(invoice, 'invoices', transition)
             offers.append(('edit', 'finance.invoices.manage', transition))
             if not invoice._liwan_has_recurring_copies():
                 offers.append(('delete', 'finance.invoices.manage', transition))
-            offers.append(('post', 'finance.invoices.post', locked or post_block(invoice) or onboarding))
+            offers.append(('post', 'finance.invoices.post', locked or tax_block or post_block(invoice) or onboarding))
         elif not final:
             offers.append(('reset_to_draft', 'finance.invoices.post', transition))
         if invoice.state != 'cancel' and not final:
@@ -139,7 +141,8 @@ class LiwanFinanceActions(models.AbstractModel):
         write_block = self._liwan_write_block() if write_block is UNSET else write_block
         locked = 'period_locked' if is_period_locked(entry.date, entry.journal_id, company=entry.company_id) else None
         offers = []
-        if source_managed(entry):
+        # Generated FX entries are read-only evidence: their routes refuse every manual action.
+        if source_managed(entry) or entry.liwan_fx_role:
             return self._liwan_resolve(entry.company_id, [], write_block)
         if entry.state == 'draft':
             frozen = 'approval_frozen' if entry.liwan_approval_request_id else None

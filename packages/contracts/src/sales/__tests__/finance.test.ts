@@ -106,6 +106,7 @@ describe('the source order of a finance invoice', () => {
     id: 3, name: 'INV/2026/00001', move_type: 'out_invoice', state: 'draft', payment_state: 'not_paid', partner: { id: 4, name: 'مؤسسة النخيل' },
     journal: { id: 1, name: 'Sales' }, date: '2026-10-18', invoice_date: null, invoice_date_due: null, payment_term: null, currency: 'SAR',
     amount_untaxed: 100, amount_tax: 15, amount_total: 115, amount_residual: 115, zatca_environment: null, ref: '', debit_origin: null, credit_origin: null, zatca: null,
+    fiscal_position: null,
     lines: [], allowed_actions: [], blocked_actions: [],
     schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null },
     approval: { required: false, status: 'not_required', frozen: false, request_id: null, revision: null,

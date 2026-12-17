@@ -85,6 +85,8 @@ const makeInitialSettings = (): FinanceSettings => ({
   locked_bill_date: 'first_open_period',
   recurring_on_lock: 'refuse_notify',
   scheduled_document_count: 2,
+  fx_revaluation_method: 'open_items',
+  fx_reversal: 'next_day',
   credit_limit_mode: 'off',
   account_default_credit_limit: 0,
   payment_posting_mode: 'immediate',
@@ -196,6 +198,7 @@ const makeInvoices = (): Record<number, FinanceInvoiceDetail> => ({
     amount_residual: 1150,
     zatca_environment: null,
     ref: 'SUB-01',
+    fiscal_position: null,
     debit_origin: null,
     credit_origin: null,
     zatca: null,
@@ -203,7 +206,7 @@ const makeInvoices = (): Record<number, FinanceInvoiceDetail> => ({
     approval: NO_APPROVAL_DETAIL,
     allowed_actions: ['edit', 'delete', 'post', 'schedule', 'unschedule'],
     blocked_actions: [],
-    lines: [{ id: 1, name: 'اشتراك شهري', product: null, account: { id: 40, name: 'إيرادات' }, quantity: 1, price_unit: 1000, discount: 0, taxes: [], price_subtotal: 1000, price_total: 1150, analytic_distribution: [], asset_profile: null, asset: null }],
+    lines: [{ id: 1, name: 'اشتراك شهري', product: null, account: { id: 40, name: 'إيرادات' }, quantity: 1, price_unit: 1000, discount: 0, taxes: [], price_subtotal: 1000, price_total: 1150, analytic_distribution: [], asset_profile: null, asset: null, purchase_nature: null }],
   },
   61: {
     id: 61,
@@ -224,6 +227,7 @@ const makeInvoices = (): Record<number, FinanceInvoiceDetail> => ({
     amount_residual: 5750,
     zatca_environment: null,
     ref: '',
+    fiscal_position: null,
     debit_origin: null,
     credit_origin: null,
     zatca: null,
@@ -231,7 +235,7 @@ const makeInvoices = (): Record<number, FinanceInvoiceDetail> => ({
     approval: NO_APPROVAL_DETAIL,
     allowed_actions: ['edit', 'delete', 'post', 'schedule', 'unschedule'],
     blocked_actions: [],
-    lines: [{ id: 2, name: 'إيجار شهري', product: null, account: { id: 501, name: 'مصروف الإيجار' }, quantity: 1, price_unit: 5000, discount: 0, taxes: [], price_subtotal: 5000, price_total: 5750, analytic_distribution: [], asset_profile: null, asset: null }],
+    lines: [{ id: 2, name: 'إيجار شهري', product: null, account: { id: 501, name: 'مصروف الإيجار' }, quantity: 1, price_unit: 5000, discount: 0, taxes: [], price_subtotal: 5000, price_total: 5750, analytic_distribution: [], asset_profile: null, asset: null, purchase_nature: null }],
   },
 })
 

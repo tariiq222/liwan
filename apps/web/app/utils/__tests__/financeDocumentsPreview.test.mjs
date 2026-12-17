@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { FinanceInvoiceDetailSchema, FinanceInvoiceListSchema, FinanceJournalListSchema, FinancePartnerListSchema, FinancePaymentListSchema, FinanceSettingsSchema } from '@liwan/contracts'
+import { FinanceFiscalPositionDetailSchema, FinanceFiscalPositionListSchema, FinanceInvoiceDetailSchema, FinanceInvoiceListSchema, FinanceJournalListSchema, FinancePartnerDetailSchema, FinancePartnerListSchema, FinancePaymentListSchema, FinanceSettingsSchema } from '@liwan/contracts'
 import { moduleUiCapabilities, moduleUiPreviewData } from '../../../e2e/module-ui-preview-data.mjs'
 
 const at = (path, query = '') => new URL(`http://localhost${path}${query}`)
@@ -10,7 +10,8 @@ describe('the finance documents preview fixtures', () => {
     for (const [path, schema] of [
       ['/api/v1/finance/invoices', FinanceInvoiceListSchema], ['/api/v1/finance/invoices/2', FinanceInvoiceDetailSchema],
       ['/api/v1/finance/payments', FinancePaymentListSchema], ['/api/v1/finance/journals', FinanceJournalListSchema],
-      ['/api/v1/finance/partners', FinancePartnerListSchema],
+      ['/api/v1/finance/partners', FinancePartnerListSchema], ['/api/v1/finance/partners/1', FinancePartnerDetailSchema],
+      ['/api/v1/finance/fiscal-positions', FinanceFiscalPositionListSchema], ['/api/v1/finance/fiscal-positions/2', FinanceFiscalPositionDetailSchema],
       ['/api/v1/finance/settings', FinanceSettingsSchema],
     ]) expect(() => schema.parse(get(path)), path).not.toThrow()
     expect(get('/api/v1/finance/invoices/999')).toBeUndefined()

@@ -1,6 +1,6 @@
 {
   "allowed_actions": [],
-  "amount_total": 29937.5,
+  "amount_total": 0.0,
   "approval": {
     "allowed_actions": [],
     "blocked_actions": [],
@@ -17,220 +17,70 @@
   },
   "blocked_actions": [],
   "currency": "SAR",
-  "date": "2026-11-30",
+  "date": "2025-02-01",
   "id": 1,
   "journal": {
     "id": 2,
-    "name": "Tax Adjustments"
+    "name": "Exchange Difference"
   },
   "lines": [
     {
       "account": {
         "id": 4,
-        "name": "400003 Basic Salary"
+        "name": "102011 Accounts Receivable"
       },
-      "analytic_distribution": [
-        {
-          "account": {
-            "code": "RYD",
-            "id": 6,
-            "name": "Riyadh"
-          },
-          "percent": 100.0
-        }
-      ],
-      "credit": 0.0,
-      "debit": 10000.0,
+      "analytic_distribution": [],
+      "credit": 25.0,
+      "debit": 0.0,
       "id": 3,
-      "name": "Visibility Employee One",
+      "name": "Currency revaluation 2025-01-31",
       "partner": {
         "id": 5,
-        "name": "Visibility Employee One"
-      }
-    },
-    {
-      "account": {
-        "id": 8,
-        "name": "400004 Housing Allowance"
-      },
-      "analytic_distribution": [
-        {
-          "account": {
-            "code": "RYD",
-            "id": 6,
-            "name": "Riyadh"
-          },
-          "percent": 100.0
-        }
-      ],
-      "credit": 0.0,
-      "debit": 3500.0,
-      "id": 7,
-      "name": "Visibility Employee One",
-      "partner": {
-        "id": 5,
-        "name": "Visibility Employee One"
-      }
-    },
-    {
-      "account": {
-        "id": 10,
-        "name": "201003 Credit Notes to Customers"
-      },
-      "analytic_distribution": [],
-      "credit": 2687.5,
-      "debit": 0.0,
-      "id": 9,
-      "name": "Visibility Employee One",
-      "partner": {
-        "id": 5,
-        "name": "Visibility Employee One"
-      }
-    },
-    {
-      "account": {
-        "id": 12,
-        "name": "201002 Payables"
-      },
-      "analytic_distribution": [],
-      "credit": 12281.25,
-      "debit": 0.0,
-      "id": 11,
-      "name": "Visibility Employee One",
-      "partner": {
-        "id": 5,
-        "name": "Visibility Employee One"
-      }
-    },
-    {
-      "account": {
-        "id": 14,
-        "name": "400006 Leave Ticket"
-      },
-      "analytic_distribution": [
-        {
-          "account": {
-            "code": "RYD",
-            "id": 6,
-            "name": "Riyadh"
-          },
-          "percent": 100.0
-        }
-      ],
-      "credit": 0.0,
-      "debit": 1468.75,
-      "id": 13,
-      "name": "Visibility Employee One",
-      "partner": {
-        "id": 5,
-        "name": "Visibility Employee One"
+        "name": "Al Noor Trading"
       }
     },
     {
       "account": {
         "id": 4,
-        "name": "400003 Basic Salary"
-      },
-      "analytic_distribution": [
-        {
-          "account": {
-            "code": "RYD",
-            "id": 6,
-            "name": "Riyadh"
-          },
-          "percent": 100.0
-        }
-      ],
-      "credit": 0.0,
-      "debit": 10000.0,
-      "id": 15,
-      "name": "Visibility Employee Two",
-      "partner": {
-        "id": 16,
-        "name": "Visibility Employee Two"
-      }
-    },
-    {
-      "account": {
-        "id": 8,
-        "name": "400004 Housing Allowance"
-      },
-      "analytic_distribution": [
-        {
-          "account": {
-            "code": "RYD",
-            "id": 6,
-            "name": "Riyadh"
-          },
-          "percent": 100.0
-        }
-      ],
-      "credit": 0.0,
-      "debit": 3500.0,
-      "id": 17,
-      "name": "Visibility Employee Two",
-      "partner": {
-        "id": 16,
-        "name": "Visibility Employee Two"
-      }
-    },
-    {
-      "account": {
-        "id": 10,
-        "name": "201003 Credit Notes to Customers"
+        "name": "102011 Accounts Receivable"
       },
       "analytic_distribution": [],
-      "credit": 2687.5,
-      "debit": 0.0,
-      "id": 18,
-      "name": "Visibility Employee Two",
+      "credit": 0.0,
+      "debit": 10.0,
+      "id": 6,
+      "name": "Currency revaluation 2025-01-31",
       "partner": {
-        "id": 16,
-        "name": "Visibility Employee Two"
+        "id": 7,
+        "name": "Gulf Supplies"
       }
     },
     {
       "account": {
-        "id": 12,
-        "name": "201002 Payables"
+        "id": 9,
+        "name": "500011 Gain On Difference Of Exchange"
       },
       "analytic_distribution": [],
-      "credit": 12281.25,
-      "debit": 0.0,
-      "id": 19,
-      "name": "Visibility Employee Two",
-      "partner": {
-        "id": 16,
-        "name": "Visibility Employee Two"
-      }
+      "credit": 0.0,
+      "debit": 25.0,
+      "id": 8,
+      "name": "Currency revaluation 2025-01-31",
+      "partner": null
     },
     {
       "account": {
-        "id": 14,
-        "name": "400006 Leave Ticket"
+        "id": 11,
+        "name": "400053 Loss on Difference on Exchange"
       },
-      "analytic_distribution": [
-        {
-          "account": {
-            "code": "RYD",
-            "id": 6,
-            "name": "Riyadh"
-          },
-          "percent": 100.0
-        }
-      ],
-      "credit": 0.0,
-      "debit": 1468.75,
-      "id": 20,
-      "name": "Visibility Employee Two",
-      "partner": {
-        "id": 16,
-        "name": "Visibility Employee Two"
-      }
+      "analytic_distribution": [],
+      "credit": 10.0,
+      "debit": 0.0,
+      "id": 10,
+      "name": "Currency revaluation 2025-01-31",
+      "partner": null
     }
   ],
-  "name": "TA/2026/11/0001",
-  "ref": "2026-11",
+  "name": "EXCH/2025/02/0001",
+  "ref": "Currency revaluation 2025-01-31",
   "schedule": {
     "author": null,
     "auto_post": "no",

@@ -95,6 +95,10 @@ describe('finance manifest', () => {
     ['/settings/apps/finance/taxes', 'finance.taxes.read'],
     ['/settings/apps/finance/taxes/new', 'finance.taxes.manage'],
     ['/settings/apps/finance/taxes/4/edit', 'finance.taxes.manage'],
+    ['/settings/apps/finance/fiscal-positions', 'finance.taxes.read'],
+    ['/settings/apps/finance/fiscal-positions/new', 'finance.taxes.manage'],
+    ['/settings/apps/finance/fiscal-positions/4', 'finance.taxes.read'],
+    ['/settings/apps/finance/fiscal-positions/4/edit', 'finance.taxes.manage'],
     ['/settings/apps/finance/payment-terms', 'finance.payment_terms.read'],
     ['/settings/apps/finance/payment-terms/new', 'finance.payment_terms.manage'],
     ['/settings/apps/finance/payment-terms/7/edit', 'finance.payment_terms.manage'],
@@ -115,7 +119,7 @@ describe('finance manifest', () => {
     expect(canReachPath(reader, '/finance/partners/new')).toBe(false)
     expect(canReachPath(reader, '/finance/sales/invoices/new')).toBe(false)
     expect(canReachPath(reader, '/finance/payments/2')).toBe(true)
-    for (const slug of ['accounts', 'journals', 'taxes', 'payment-terms', 'asset-profiles']) {
+    for (const slug of ['accounts', 'journals', 'taxes', 'fiscal-positions', 'payment-terms', 'asset-profiles']) {
       expect(canReachPath(reader, `/settings/apps/finance/${slug}`), slug).toBe(true)
       expect(canReachPath(reader, `/settings/apps/finance/${slug}/new`), `${slug}/new`).toBe(false)
       expect(canReachPath(reader, `/settings/apps/finance/${slug}/1/edit`), `${slug}/edit`).toBe(false)

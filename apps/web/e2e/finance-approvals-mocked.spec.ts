@@ -78,6 +78,8 @@ const makeInitialSettings = (): FinanceSettings => ({
   locked_bill_date: 'first_open_period',
   recurring_on_lock: 'refuse_notify',
   scheduled_document_count: 0,
+  fx_revaluation_method: 'open_items',
+  fx_reversal: 'next_day',
   payment_posting_mode: 'immediate',
   approved_invoice_max_age_days: null,
   policy: {
@@ -118,10 +120,11 @@ const makeInvoice = (): FinanceInvoiceDetail => ({
   amount_residual: 1150,
   zatca_environment: null,
   ref: 'REF-41',
+  fiscal_position: null,
   debit_origin: null,
   credit_origin: null,
   zatca: null,
-  lines: [{ id: 1, name: 'استشارات', product: null, account: { id: 40, name: 'إيرادات' }, quantity: 1, price_unit: 1000, discount: 0, taxes: [], price_subtotal: 1000, price_total: 1150, analytic_distribution: [], asset_profile: null, asset: null }],
+  lines: [{ id: 1, name: 'استشارات', product: null, account: { id: 40, name: 'إيرادات' }, quantity: 1, price_unit: 1000, discount: 0, taxes: [], price_subtotal: 1000, price_total: 1150, analytic_distribution: [], asset_profile: null, asset: null, purchase_nature: null }],
   schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null },
   approval: {
     required: true,
@@ -184,7 +187,7 @@ let settingsPatches: FinanceSettingsPatch[] = []
 const SETUP = {
   chart: { loaded: true, template: 'sa', accounts_count: 180 },
   company: { name: COMPANY.name, vat: '300000000000003', company_registry: '1010101010', street: 'الملك فهد', city: 'الرياض', state: null, country: null, currency: 'SAR', missing_fields: [] },
-  fiscal: { fiscalyear_last_day: 31, fiscalyear_last_month: 12, fiscalyear_lock_date: null, tax_lock_date: null, sale_lock_date: null, purchase_lock_date: null, hard_lock_date: null, transfer_account: null },
+  fiscal: { fiscalyear_last_day: 31, fiscalyear_last_month: 12, fiscalyear_lock_date: null, tax_lock_date: null, sale_lock_date: null, purchase_lock_date: null, hard_lock_date: null, transfer_account: null, currency_exchange_journal: null, income_currency_exchange_account: null, expense_currency_exchange_account: null },
   journals: { sale: 1, purchase: 1, bank: 1, cash: 1 },
   taxes: { sale_count: 1, purchase_count: 1, vat_15_present: true },
   zatca: { api_mode: 'sandbox', private_key_present: false, journals: [], onboarded: false },

@@ -1,14 +1,15 @@
 {
   "allowed_actions": [
-    "edit",
-    "delete",
-    "post",
-    "cancel"
+    "reset_to_draft",
+    "cancel",
+    "pdf",
+    "debit_note",
+    "credit_note"
   ],
-  "amount_residual": 240.0,
-  "amount_tax": 0.0,
-  "amount_total": 240.0,
-  "amount_untaxed": 240.0,
+  "amount_residual": 1150.0,
+  "amount_tax": 150.0,
+  "amount_total": 1150.0,
+  "amount_untaxed": 1000.0,
   "approval": {
     "allowed_actions": [],
     "blocked_actions": [],
@@ -23,18 +24,14 @@
     "status": "not_required",
     "steps": null
   },
-  "blocked_actions": [
-    {
-      "action": "schedule",
-      "reason": "module_disabled"
-    }
-  ],
+  "blocked_actions": [],
   "credit_origin": null,
   "currency": "SAR",
-  "date": "2026-12-16",
+  "date": "2026-10-18",
   "debit_origin": null,
+  "fiscal_position": null,
   "id": 1,
-  "invoice_date": null,
+  "invoice_date": "2026-10-18",
   "invoice_date_due": "2026-12-16",
   "journal": {
     "id": 3,
@@ -43,56 +40,55 @@
   "lines": [
     {
       "account": {
-        "id": 6,
+        "id": 5,
         "name": "500001 Sales Account"
       },
-      "analytic_distribution": [],
+      "analytic_distribution": [
+        {
+          "account": {
+            "code": "RYD",
+            "id": 7,
+            "name": "Riyadh"
+          },
+          "percent": 60.0
+        },
+        {
+          "account": {
+            "code": "",
+            "id": 8,
+            "name": "Jeddah"
+          },
+          "percent": 40.0
+        }
+      ],
       "asset": null,
       "asset_profile": null,
       "discount": 0.0,
       "id": 4,
-      "name": "Invoiced service",
-      "price_subtotal": 200.0,
-      "price_total": 200.0,
-      "price_unit": 100.0,
-      "product": {
-        "id": 5,
-        "name": "Invoiced service"
-      },
-      "quantity": 2.0,
-      "taxes": []
-    },
-    {
-      "account": {
-        "id": 6,
-        "name": "500001 Sales Account"
-      },
-      "analytic_distribution": [],
-      "asset": null,
-      "asset_profile": null,
-      "discount": 0.0,
-      "id": 7,
-      "name": "Second service",
-      "price_subtotal": 40.0,
-      "price_total": 40.0,
-      "price_unit": 40.0,
-      "product": {
-        "id": 8,
-        "name": "Second service"
-      },
+      "name": "Consulting",
+      "price_subtotal": 1000.0,
+      "price_total": 1150.0,
+      "price_unit": 1000.0,
+      "product": null,
+      "purchase_nature": null,
       "quantity": 1.0,
-      "taxes": []
+      "taxes": [
+        {
+          "id": 6,
+          "name": "15%"
+        }
+      ]
     }
   ],
   "move_type": "out_invoice",
-  "name": null,
+  "name": "INV/2026/00002",
   "partner": {
     "id": 2,
-    "name": "Customer"
+    "name": "Al Noor Trading"
   },
   "payment_state": "not_paid",
   "payment_term": null,
-  "ref": "S00105",
+  "ref": "",
   "schedule": {
     "author": null,
     "auto_post": "no",
@@ -101,17 +97,17 @@
     "until": null
   },
   "source_order": null,
-  "state": "draft",
+  "state": "posted",
   "zatca": {
-    "confirmation_datetime": null,
-    "qr_code": null,
+    "confirmation_datetime": "2026-01-01T00:00:00Z",
+    "qr_code": "ARFGaW5hbmNlIENvbXBhbnkgQQIPMzAwMDAwMDAwMDAwMDAzAxMyMDI2LTEwLTE4VDIxOjMzOjEwBAcxMTUwLjAwBQYxNTAuMDA=",
     "submission": {
       "environment": null,
       "errors": [],
       "last_attempt_at": null,
       "mode": null,
       "next_retry_at": null,
-      "qr_present": false,
+      "qr_present": true,
       "retry_count": 0,
       "state": "not_applicable",
       "warnings": []

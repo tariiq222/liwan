@@ -14,6 +14,8 @@ const settings = FinanceSettingsSchema.parse({
   locked_bill_date: 'first_open_period',
   recurring_on_lock: 'refuse_notify',
   scheduled_document_count: 0,
+  fx_revaluation_method: 'open_items',
+  fx_reversal: 'next_day',
   payment_posting_mode: 'immediate',
   approved_invoice_max_age_days: null,
   policy: {
@@ -37,7 +39,7 @@ const settings = FinanceSettingsSchema.parse({
 
 const meta = {
   title: 'Finance/FinanceLockedPeriodCard', component: FinanceLockedPeriodCard,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:142', 'سياستا ترحيل الإهلاك ومستندات المشتريات عند قفل الفترة، في تبويب الأقسام بإعدادات المالية.') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:143', 'سياستا ترحيل الإهلاك ومستندات المشتريات عند قفل الفترة، في تبويب الأقسام بإعدادات المالية.') },
   render: args => ({
     components: { FinanceLockedPeriodCard },
     setup() {

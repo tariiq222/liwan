@@ -50,8 +50,8 @@ FINANCE_AI_TOOLS = (
     read_tool(
         OWNER, FEATURE, 'finance.get_settings', 'finance.setup.read',
         (
-            'يعرض أقسام المالية وسياسات الفترة المقفلة وإعدادات حد الائتمان والقيود المتكررة',
-            'Show Finance sections, locked-period policies, credit limit settings and recurring entry lock behavior',
+            'يعرض أقسام المالية المفعّلة لهذه الشركة وغير المفعّلة وسياسات الفترة المقفلة وإعدادات حد الائتمان وإعادة تقييم العملات والقيود المتكررة',
+            'Show Finance sections, locked-period policies, credit limit settings, FX revaluation method and reversal policy, and recurring entry lock behavior',
         ),
         '/api/v1/finance/settings', {}, {},
         [
@@ -59,6 +59,12 @@ FINANCE_AI_TOOLS = (
             'credit_limit_mode', 'account_default_credit_limit',
             'approved_invoice_max_age_days', 'policy', 'policy_inherited',
         ],
+    ),
+    read_tool(
+        OWNER, FEATURE, 'finance.list_fx_revaluations', 'finance.currency.read',
+        ('يعرض عمليات إعادة تقييم العملات وأرباحها وخسائرها', 'List currency revaluations with gains and losses'),
+        '/api/v1/finance/fx-revaluations', {'limit': PAGE_SCHEMA}, {'limit': '$limit'},
+        ['items[].id', 'items[].date', 'items[].state', 'items[].gain', 'items[].loss', 'items[].stale', 'total'],
     ),
 )
 

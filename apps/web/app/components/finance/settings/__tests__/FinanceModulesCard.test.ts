@@ -19,6 +19,8 @@ const baseSettings: FinanceSettings = {
   locked_bill_date: 'first_open_period',
   recurring_on_lock: 'refuse_notify',
   scheduled_document_count: 0,
+  fx_revaluation_method: 'open_items',
+  fx_reversal: 'next_day',
   credit_limit_mode: 'off',
   account_default_credit_limit: 0,
   payment_posting_mode: 'immediate',
