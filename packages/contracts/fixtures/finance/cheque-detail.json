@@ -1,9 +1,10 @@
 {
   "allowed_actions": [
-    "allocate"
+    "unallocate",
+    "bounce"
   ],
   "amount": 100.0,
-  "amount_in_words": "One Hundred Riyal",
+  "amount_in_words": "One Hundred Dollars",
   "approval": {
     "allowed_actions": [],
     "blocked_actions": [],
@@ -21,40 +22,41 @@
   "blocked_actions": [
     {
       "action": "cancel",
-      "reason": "cheque_already_cleared"
-    },
-    {
-      "action": "bounce",
-      "reason": "cheque_already_cleared"
+      "reason": "cheque_in_deposit"
     }
   ],
   "bounce_date": null,
   "bounce_reason": null,
   "bounced_move": null,
   "cheque_bank_name": "Drawer Bank",
-  "cheque_number": "ABC-01",
-  "cheque_status": "cleared",
-  "currency": "SAR",
+  "cheque_number": "USD-2",
+  "cheque_status": "deposited",
+  "currency": "USD",
   "date": "2026-10-19",
   "deposit": {
     "deposit_date": "2026-10-19",
-    "id": 4,
-    "name": "DEP014",
+    "id": 5,
+    "name": "DEP017",
     "state": "done"
   },
   "exchange_difference": 0.0,
   "id": 1,
   "intended_allocations": [],
-  "invoices": [],
+  "invoices": [
+    {
+      "id": 4,
+      "name": "INV/2026/00002"
+    }
+  ],
   "is_cheque": true,
   "is_sent": false,
   "journal": {
     "id": 3,
-    "name": "Checks Received"
+    "name": "USD cheques (USD)"
   },
   "maturity_date": null,
-  "memo": "",
-  "name": "PBNK2/2026/00001",
+  "memo": "INV/2026/00002",
+  "name": "PCQU/2026/00001",
   "partner": {
     "id": 2,
     "name": "Al Noor Trading"
@@ -62,5 +64,5 @@
   "partner_type": "customer",
   "payment_type": "inbound",
   "state": "paid",
-  "unallocated": 100.0
+  "unallocated": 0.0
 }
