@@ -11,6 +11,7 @@ from . import fx_basis as basis
 from .approval_control import lock
 from .finance_settings import CHOICES
 from .posting_gate import is_period_locked, locked_through, require_open_period
+from .setup_service import exchange_record
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_core.models.protected_write import marked
 
@@ -107,7 +108,7 @@ class FxRevaluation(models.Model):
             return [('fx_reversal_pending', 'Post pending currency reversals first.', {'count': len(pending)})]
         stale = 0
         for owner, owned in runs.grouped('company_id').items():
-            floor = locked_through(owner, owner.currency_exchange_journal_id)
+            floor = locked_through(owner, exchange_record(owner, 'currency_exchange_journal_id'))
             stale += sum(run._liwan_stale() for run in owned if not floor or run.date > floor)
         return [('fx_revaluation_stale', 'Recalculate stale currency revaluations first.', {'count': stale})] if stale else []
 
@@ -151,7 +152,7 @@ class FxRevaluation(models.Model):
         self.ensure_one()
         company = self.company_id
         return (self.state == 'posted' and can_manage(company) and self == self._liwan_latest(company)
-                and not is_period_locked(self.date, company.currency_exchange_journal_id, company=company))
+                and not is_period_locked(self.date, exchange_record(company, 'currency_exchange_journal_id'), company=company))
 
     def _liwan_cancel(self, revision, reason):
         self.ensure_one()
@@ -161,7 +162,7 @@ class FxRevaluation(models.Model):
         lock(self)
         if self.revision != revision or self.state != 'posted':
             raise ApiError(409, 'conflict', 'Revaluation already changed.')
-        require_open_period(self.date, company.currency_exchange_journal_id, company=company)
+        require_open_period(self.date, exchange_record(company, 'currency_exchange_journal_id'), company=company)
         if self != self._liwan_latest(company):
             raise ApiError(422, 'fx_revaluation_later_exists', 'Cancel the latest revaluation first.')
         with operation(self.env):
@@ -190,7 +191,10 @@ class FxRevaluation(models.Model):
                 'currency_id': line.currency_id.id, 'balance': amount, 'liwan_fx_line_id': line.id,
             })
             gain = amount > 0 if role == 'revaluation' else amount < 0
-            account = company.income_currency_exchange_account_id if gain else company.expense_currency_exchange_account_id
+            account = exchange_record(
+                company,
+                'income_currency_exchange_account_id' if gain else 'expense_currency_exchange_account_id',
+            )
             amounts[line.currency_id.id, account.id] -= amount
         for (currency_id, account_id), amount in amounts.items():
             lines.append({'account_id': account_id, 'currency_id': currency_id, 'balance': basis.money(company.currency_id, amount)})
@@ -213,7 +217,7 @@ class FxRevaluation(models.Model):
         label = self.env._('Currency revaluation %(date)s', date=self.date)
         move = model.create({
             'date': day, 'ref': label, 'company_id': self.company_id.id,
-            'journal_id': self.company_id.currency_exchange_journal_id.id, 'move_type': 'entry',
+            'journal_id': exchange_record(self.company_id, 'currency_exchange_journal_id').id, 'move_type': 'entry',
             'liwan_fx_role': role, 'liwan_fx_revaluation_id': self.id, 'liwan_fx_partial_id': partial.id if partial else False,
             'line_ids': [Command.create({**line, 'amount_currency': 0.0, 'analytic_distribution': False, 'name': label}) for line in lines],
         })

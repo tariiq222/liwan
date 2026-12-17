@@ -8,6 +8,7 @@ from . import fx_basis as basis
 from .approval_control import is_posting, lock
 from .fx_revaluation import FX, LINE, authorized, fence, operation
 from .posting_gate import PostingKind, PostingRefused
+from .setup_service import exchange_record
 
 MOVE_FIELDS = {'liwan_fx_role', 'liwan_fx_revaluation_id', 'liwan_fx_partial_id'}
 
@@ -38,7 +39,8 @@ def partials(items):
 
 
 def exchange_date(company, day):
-    return company.currency_exchange_journal_id.with_context(move_date=day).accounting_date
+    journal = exchange_record(company, 'currency_exchange_journal_id')
+    return journal.with_context(move_date=day).accounting_date if journal else day
 
 
 def sync_releases(items, *, replay=False, created=None):

@@ -8,6 +8,7 @@ from .write_common import INVOICES, PARTNERS, PAYMENTS, LiwanFinanceWriteCase
 ACCOUNTS = '/api/v1/finance/accounts'
 JOURNALS = '/api/v1/finance/journals'
 SETUP = '/api/v1/finance/setup'
+FX_PREVIEW = '/api/v1/finance/fx-revaluations/preview?date=2025-01-31'
 TRIAL_BALANCE = '/api/v1/finance/reports/trial-balance?date_from=2026-01-01&date_to=2026-12-31'
 BRANCH_LOGIN = 'finance_branch_manager'
 BRANCH_PASSWORD = 'finance_branch_pass_123'
@@ -143,3 +144,23 @@ class TestFinanceBranchChart(LiwanFinanceWriteCase):
         self.assertEqual(account.company_ids, self.branch)
         self.authenticate('finance_manager', 'finance_manager_pass_123')
         self.assertEqual(self.api('GET', f'{ACCOUNTS}/{account.id}').status_code, 404)
+
+    def test_branch_exchange_journal_provisioning_and_parent_journal_fallback(self):
+        # Fresh branch gets its own general journal as exchange journal before stock chart loading runs.
+        self.assertTrue(self.branch.chart_template)
+        self.assertEqual(self.branch.currency_exchange_journal_id.company_id, self.branch)
+        self.assertEqual(self.branch.currency_exchange_journal_id.type, 'general')
+        fresh_fiscal = self.get(SETUP)['fiscal']
+        self.assertEqual(fresh_fiscal['currency_exchange_journal']['id'], self.branch.currency_exchange_journal_id.id)
+        self.assertEqual(fresh_fiscal['income_currency_exchange_account']['id'], self.branch.income_currency_exchange_account_id.id)
+        self.assertEqual(fresh_fiscal['expense_currency_exchange_account']['id'], self.branch.expense_currency_exchange_account_id.id)
+
+        # Even if a branch's exchange journal points at its parent's journal, a branch-only manager never hits 403.
+        self.assertTrue(self.company.currency_exchange_journal_id)
+        self.branch.currency_exchange_journal_id = self.company.currency_exchange_journal_id
+        fallback_fiscal = self.get(SETUP)['fiscal']
+        self.assertIsNone(fallback_fiscal['currency_exchange_journal'])
+        preview = self.get(FX_PREVIEW)
+        self.assertEqual(preview['blockers'], [{
+            'code': 'exchange_config_missing', 'details': {'field': 'currency_exchange_journal_id'},
+        }])

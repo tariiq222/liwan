@@ -6,7 +6,7 @@ from collections import defaultdict
 
 from .fx_rate import effective_rates
 from .posting_gate import is_period_locked
-from .setup_service import EXCHANGE_FIELDS
+from .setup_service import EXCHANGE_FIELDS, exchange_record
 
 
 def fingerprint(values):
@@ -84,10 +84,10 @@ def outstanding(company, item_ids=None):
 
 def missing_config(company):
     for name in EXCHANGE_FIELDS:
-        record = company[name]
-        if not record or not record.active:
+        record = exchange_record(company, name)
+        if not record:
             return name
-        if name == 'currency_exchange_journal_id' and (record.company_id != company or record.type != 'general'):
+        if name == 'currency_exchange_journal_id' and record.type != 'general':
             return name
         if name == 'income_currency_exchange_account_id' and record.internal_group != 'income':
             return name
@@ -183,7 +183,7 @@ def preview(company, day, *, sources=None):
     latest = env['liwan.finance.fx.revaluation']._liwan_latest(company)
     if latest and latest.date >= day:
         blockers.append(('fx_revaluation_exists' if latest.date == day else 'fx_revaluation_later_exists', {}))
-    if is_period_locked(day, company.currency_exchange_journal_id, company=company):
+    if is_period_locked(day, exchange_record(company, 'currency_exchange_journal_id'), company=company):
         blockers.append(('period_locked', {'field': 'date'}))
     if field := missing_config(company):
         blockers.append(('exchange_config_missing', {'field': field}))

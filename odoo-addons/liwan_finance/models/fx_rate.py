@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Root-company quotations. Never use CE's future/1:1 fallback for a missing FX rate."""
 from .posting_gate import locked_through, period_locked
+from .setup_service import exchange_record
 from odoo.addons.liwan_api.controllers.common import ApiError
 
 
@@ -23,7 +24,7 @@ def require_foreign(company, currency):
 
 def require_rate_open(company, currency, day):
     require_foreign(company, currency)
-    floor = locked_through(company, company.currency_exchange_journal_id)
+    floor = locked_through(company, exchange_record(company, 'currency_exchange_journal_id'))
     if floor and day <= floor:
         raise period_locked(field='date')
 
