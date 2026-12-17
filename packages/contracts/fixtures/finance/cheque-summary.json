@@ -8,8 +8,13 @@
   },
   "statuses": {
     "bounced": {
-      "count": 0,
-      "totals": []
+      "count": 1,
+      "totals": [
+        {
+          "amount": 1000.0,
+          "currency": "SAR"
+        }
+      ]
     },
     "canceled": {
       "count": 0,
@@ -28,17 +33,17 @@
       "totals": []
     },
     "in_hand": {
-      "count": 2,
+      "count": 0,
+      "totals": []
+    },
+    "issued": {
+      "count": 1,
       "totals": [
         {
-          "amount": 200.0,
+          "amount": 100.0,
           "currency": "SAR"
         }
       ]
-    },
-    "issued": {
-      "count": 0,
-      "totals": []
     }
   }
 }

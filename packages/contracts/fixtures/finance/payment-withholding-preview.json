@@ -1,29 +1,33 @@
 {
-  "amount": 2000.0,
-  "blockers": [],
+  "amount": 1000.0,
+  "blockers": [
+    {
+      "code": "withholding_setup_missing",
+      "details": {
+        "full_amount": null,
+        "invoice_ids": [
+          7423
+        ],
+        "lines": {},
+        "partner_ids": [],
+        "setup": [
+          "tax_active"
+        ]
+      }
+    }
+  ],
   "currency": "SAR",
-  "net_amount": 1950.0,
+  "net_amount": 850.0,
   "withholding_lines": [
     {
-      "amount": 50.0,
+      "amount": 150.0,
       "base": 1000.0,
       "currency": "SAR",
       "kind": "D",
       "stage": "estimated",
       "tax": {
         "id": 1,
-        "name": "5% WH R D"
-      }
-    },
-    {
-      "amount": 52.63,
-      "base": 1000.0,
-      "currency": "SAR",
-      "kind": "G",
-      "stage": "estimated",
-      "tax": {
-        "id": 2,
-        "name": "5% WH R G"
+        "name": "15% WH R D"
       }
     }
   ]
