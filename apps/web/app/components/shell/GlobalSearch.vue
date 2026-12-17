@@ -5,8 +5,10 @@ import { useNav } from '@/composables/nav/shellModules'
 import { useShellModel } from '@/composables/useShellModel'
 import { useApplicationNavigation } from '@/composables/useApplicationNavigation'
 import {
-  commandItems, paletteNavigation, helpItems, paletteGroups, PALETTE_RESULT_LIMIT, visibleCommands, type PaletteItem,
+  commandItems, markCurrentPaletteGroups, paletteNavigation, helpItems, paletteGroups, PALETTE_RESULT_LIMIT, visibleCommands, type PaletteItem,
 } from '@/composables/nav/paletteModel'
+import { effectiveActivePart, liveHash } from '@/composables/nav/settingsScroll'
+import { useSettingsActivePart } from '@/composables/useSettingsScrollSpy'
 import { isApplePlatform } from '@liwan/ui/app/composables/shortcuts/keymap'
 import { useAppSearch } from '@/composables/useAppSearch'
 import { filterPaletteItems } from '@/composables/nav/paletteSearch'
@@ -19,8 +21,9 @@ import { clearNavigationFocus, offerNavigationFocus } from '@liwan/ui/app/compos
 // shortcut help as a second view of the same dialog. Keys are bound in useShellShortcuts.
 const { t, localeProperties } = useI18n()
 const appConfig = useAppConfig()
-const { identity: me, rail, pinned } = useShellModel()
+const { identity: me, rail, pinned, contextLinks } = useShellModel()
 const { item: application } = useApplicationNavigation()
+const activePart = useSettingsActivePart()
 const { can } = useAccess()
 const { $api } = useApi()
 const route = useRoute()
@@ -77,6 +80,15 @@ watch(open, isOpen => {
   navigatingFromPalette = false
   clearNavigationFocus()
 })
+const currentLocation = computed(() => {
+  const hash = open.value && hydrated.value ? liveHash(route.hash, typeof window !== 'undefined' ? window.location.hash : undefined) : ''
+  return {
+    path: route.path,
+    query: route.query,
+    hash,
+    activePart: effectiveActivePart(route.path, contextLinks.value, activePart.value, hash),
+  }
+})
 function toItem(item: PaletteItem): CommandPaletteItem {
   const { action, ...rest } = item
   return {
@@ -84,7 +96,7 @@ function toItem(item: PaletteItem): CommandPaletteItem {
     // The only filled row is the keyboard-selected one: a link to the page the person is on must not read as selected
     // (UCommandPalette fills the router's active link), so it is flagged `current` and shown with a trailing marker.
     active: false,
-    current: item.current ?? (!action && pathOf(item.to) === route.path),
+    current: !!item.current,
     onSelect(event: Event) {
       if (!action) {
         leavingFor = pathOf(item.to)
@@ -177,7 +189,7 @@ const liveGroups = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() => {
   if (!open.value) return []
   const visible = useNav(me.value)
   const shortcutsEntry: PaletteItem = { id: 'command:shortcuts', label: t('shortcuts.title'), icon: 'i-lucide-keyboard', kbds: ['?'], kbdsHidden: true, action: { kind: 'shortcuts' } }
-  return paletteGroups({
+  return markCurrentPaletteGroups(paletteGroups({
     view: view.value,
     term: trimmed.value,
     navigation: paletteNavigation(rail.value, pinned.value, visible, key => t(key), !!trimmed.value),
@@ -199,7 +211,7 @@ const liveGroups = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() => {
       actions: t('search.actions'), shortcuts: t('shortcuts.title'),
       loading: t('search.loading'), error: t('search.error'), loadMore: t('app.loadMore'),
     },
-  }).map((group): CommandPaletteGroup<CommandPaletteItem> => ({
+  }), currentLocation.value, application.value).map((group): CommandPaletteGroup<CommandPaletteItem> => ({
     ...group,
     items: group.items.map(toItem),
     ignoreFilter: true,

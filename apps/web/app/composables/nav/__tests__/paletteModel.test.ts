@@ -5,8 +5,9 @@ import { allNavItems, visibleShellModules, type NavItem, type ShellModuleDefinit
 import { railModel } from '../sidebarModel'
 import { pinnedApplications } from '../railPins'
 import {
-  commandItems, goKeyProblems, goKeyTargets, goToItems, helpItems, paletteGroups, paletteNavigation,
-  PALETTE_RESULT_LIMIT, PALETTE_SECTION_LIMIT, SHORTCUT_HELP, visibleCommands, type PaletteSearchSection,
+  commandItems, goKeyProblems, goKeyTargets, goToItems, helpItems, isCurrentPaletteTarget, markCurrentPaletteGroups,
+  paletteGroups, paletteNavigation, paletteTargetSpecificity, PALETTE_RESULT_LIMIT, PALETTE_SECTION_LIMIT,
+  SHORTCUT_HELP, visibleCommands, type PaletteGroup, type PaletteSearchSection,
 } from '../paletteModel'
 
 const FEATURES = ['pmo.enabled', 'meetings.enabled', 'hr.enabled', 'chat.enabled']
@@ -226,5 +227,256 @@ describe('paletteGroups', () => {
   it('the shortcuts view shows only the help', () => {
     expect(paletteGroups({ ...base, term: 'x', view: 'shortcuts', help: [{ id: 'help:x', label: 'x' }] }))
       .toEqual([{ id: 'shortcuts', label: 'Shortcuts', items: [{ id: 'help:x', label: 'x' }] }])
+  })
+})
+
+describe('isCurrentPaletteTarget', () => {
+  it('marks only the active sibling hash anchor via URL hash or scroll-spy activePart', () => {
+    const siblings = ['/settings/company#profile', '/settings/company#address', '/settings/company#contact']
+    expect(siblings.map(to => isCurrentPaletteTarget(to, { path: '/settings/company', hash: '#address' })))
+      .toEqual([false, true, false])
+    expect(siblings.map(to => isCurrentPaletteTarget(to, { path: '/settings/company', hash: '#profile', activePart: 'address' })))
+      .toEqual([false, true, false])
+    expect(siblings.map(to => isCurrentPaletteTarget(to, { path: '/settings/company', activePart: 'address' })))
+      .toEqual([false, true, false])
+  })
+
+  it('never matches a hash anchor when neither activePart nor hash matches', () => {
+    expect(isCurrentPaletteTarget('/settings/company#address', { path: '/settings/company' })).toBe(false)
+    expect(isCurrentPaletteTarget('/settings/company#address', { path: '/settings/company', hash: '', activePart: null })).toBe(false)
+    expect(isCurrentPaletteTarget('/settings/company#address', { path: '/settings/company', hash: '#contact', activePart: null })).toBe(false)
+  })
+
+  it('requires every query parameter specified by the destination to match', () => {
+    expect(isCurrentPaletteTarget('/settings/apps/hr?tab=leave#cancel', { path: '/settings/apps/hr', query: { tab: 'leave' }, hash: '#cancel' })).toBe(true)
+    expect(isCurrentPaletteTarget('/settings/apps/hr?tab=leave#cancel', { path: '/settings/apps/hr', query: { tab: 'payroll' }, hash: '#cancel' })).toBe(false)
+    expect(isCurrentPaletteTarget('/settings/apps/hr?tab=leave#cancel', { path: '/settings/apps/hr', query: { tab: 'leave' }, hash: '#other' })).toBe(false)
+    expect(isCurrentPaletteTarget('/people?status=active', { path: '/people', query: { status: 'active' } })).toBe(true)
+    expect(isCurrentPaletteTarget('/people?status=active', { path: '/people', query: { status: 'archived' } })).toBe(false)
+    expect(isCurrentPaletteTarget('/people?status=active', { path: '/people' })).toBe(false)
+    expect(isCurrentPaletteTarget({ path: '/tasks', query: { status: ['open', 'doing'] } }, { path: '/tasks', query: { status: ['open', 'doing'] } })).toBe(true)
+    expect(isCurrentPaletteTarget({ path: '/tasks', query: { status: ['open', 'doing'] } }, { path: '/tasks', query: { status: 'open' } })).toBe(false)
+  })
+
+  it('matches plain path destinations with trailing-slash normalization', () => {
+    expect(isCurrentPaletteTarget('/projects', { path: '/projects' })).toBe(true)
+    expect(isCurrentPaletteTarget('/projects', { path: '/projects/' })).toBe(true)
+    expect(isCurrentPaletteTarget('/projects/', { path: '/projects' })).toBe(true)
+    expect(isCurrentPaletteTarget('/', { path: '/' })).toBe(true)
+    expect(isCurrentPaletteTarget('/projects', { path: '/tasks' })).toBe(false)
+    expect(isCurrentPaletteTarget(undefined, { path: '/projects' })).toBe(false)
+  })
+
+  it('handles RouteLocationRaw objects and ignores returnTo query parameters', () => {
+    expect(isCurrentPaletteTarget({ path: '/projects/new', query: { returnTo: '/tasks?q=1' } }, { path: '/projects/new' })).toBe(true)
+    expect(isCurrentPaletteTarget({ path: '/projects/new', query: { returnTo: '/tasks' } }, { path: '/projects/new', query: { returnTo: '/projects' } })).toBe(true)
+    expect(isCurrentPaletteTarget({ path: '/settings/apps/hr', query: { tab: 'leave', returnTo: '/tasks' }, hash: '#cancel' }, { path: '/settings/apps/hr', query: { tab: 'leave' }, activePart: 'cancel' })).toBe(true)
+    expect(isCurrentPaletteTarget({ path: '/settings/apps/hr', query: { tab: 'leave', returnTo: '/tasks' }, hash: '#cancel' }, { path: '/settings/apps/hr', query: { tab: 'payroll' }, activePart: 'cancel' })).toBe(false)
+    expect(isCurrentPaletteTarget('/projects/new?returnTo=%2Ftasks', { path: '/projects/new' })).toBe(true)
+  })
+
+  it('resolves the effective tab for settings hash-only deep links', () => {
+    const deepLink = { path: '/settings/apps/hr', query: {}, hash: '#shifts' }
+    expect(isCurrentPaletteTarget('/settings/apps/hr?tab=leave#shifts', deepLink)).toBe(true)
+    expect(paletteTargetSpecificity('/settings/apps/hr?tab=leave#shifts', deepLink)).toBe(3)
+    expect(isCurrentPaletteTarget('/settings/apps/hr?tab=leave#leave', deepLink)).toBe(false)
+    expect(isCurrentPaletteTarget('/settings/apps/hr?tab=payroll#payroll', deepLink)).toBe(false)
+    expect(isCurrentPaletteTarget('/settings/apps/hr?tab=payroll#shifts', deepLink)).toBe(false)
+    // Hash also overrides a stale tab query, matching settingsActiveGroup.
+    expect(isCurrentPaletteTarget('/settings/apps/hr?tab=leave#shifts', { path: '/settings/apps/hr', query: { tab: 'payroll' }, hash: '#shifts' })).toBe(true)
+    expect(isCurrentPaletteTarget('/settings/apps/hr?tab=payroll#shifts', { path: '/settings/apps/hr', query: { tab: 'payroll' }, hash: '#shifts' })).toBe(false)
+  })
+})
+
+describe('markCurrentPaletteGroups', () => {
+  it('suppresses unfiltered siblings when a more specific filtered destination matches', () => {
+    const groups: PaletteGroup[] = [
+      {
+        id: 'pages',
+        label: 'Navigation',
+        items: [
+          { id: 'partners', label: 'Partners', to: '/finance/partners' },
+          { id: 'customers', label: 'Customers', to: '/finance/partners?kind=customer' },
+          { id: 'vendors', label: 'Vendors', to: '/finance/partners?kind=vendor' },
+          { id: 'projects', label: 'Projects', to: '/projects' },
+        ],
+      },
+    ]
+    const onCustomers = markCurrentPaletteGroups(groups, { path: '/finance/partners', query: { kind: 'customer' } })
+    expect(onCustomers[0]!.items.map(row => [row.id, row.current])).toEqual([
+      ['partners', false],
+      ['customers', true],
+      ['vendors', false],
+      ['projects', false],
+    ])
+
+    const onPartners = markCurrentPaletteGroups(groups, { path: '/finance/partners', query: {} })
+    expect(onPartners[0]!.items.map(row => [row.id, row.current])).toEqual([
+      ['partners', true],
+      ['customers', false],
+      ['vendors', false],
+      ['projects', false],
+    ])
+
+    // An unmatched query param on the route still marks the plain path when no more specific option matches.
+    const onBoard = markCurrentPaletteGroups(groups, { path: '/projects', query: { view: 'board' } })
+    expect(onBoard[0]!.items.map(row => [row.id, row.current])).toEqual([
+      ['partners', false],
+      ['customers', false],
+      ['vendors', false],
+      ['projects', true],
+    ])
+  })
+
+  it('lets active sidebar section entries suppress unfiltered siblings in other groups while keeping explicit flags', () => {
+    const groups: PaletteGroup[] = [
+      {
+        id: 'sections',
+        label: 'Finance',
+        items: [
+          { id: 'section:customers', label: 'Customers', to: '/finance/partners?kind=customer', current: true },
+          { id: 'section:partners', label: 'Partners', to: '/finance/partners', current: false },
+        ],
+      },
+      {
+        id: 'pages',
+        label: 'Navigation',
+        items: [
+          { id: 'goto:partners', label: 'Partners', to: '/finance/partners' },
+        ],
+      },
+    ]
+    const marked = markCurrentPaletteGroups(groups, { path: '/finance/partners', query: { kind: 'customer' } })
+    expect(marked[0]!.items.map(row => [row.id, row.current])).toEqual([
+      ['section:customers', true],
+      ['section:partners', false],
+    ])
+    expect(marked[1]!.items.map(row => [row.id, row.current])).toEqual([
+      ['goto:partners', false],
+    ])
+  })
+
+  it('suppresses unfiltered settings pages when an anchor or hash-only deep link matches', () => {
+    const groups: PaletteGroup[] = [
+      {
+        id: 'pages',
+        label: 'Settings',
+        items: [
+          { id: 'company', label: 'Company', to: '/settings/company' },
+          { id: 'company:profile', label: 'Profile', to: '/settings/company#profile' },
+          { id: 'company:address', label: 'Address', to: '/settings/company#address' },
+          { id: 'hr', label: 'HR', to: '/settings/apps/hr' },
+          { id: 'hr:leave', label: 'Leave', to: '/settings/apps/hr?tab=leave#leave' },
+          { id: 'hr:shifts', label: 'Shifts', to: '/settings/apps/hr?tab=leave#shifts' },
+          { id: 'hr:payroll', label: 'Payroll', to: '/settings/apps/hr?tab=payroll#payroll' },
+        ],
+      },
+    ]
+    const onAddress = markCurrentPaletteGroups(groups, { path: '/settings/company', hash: '#address' })
+    expect(onAddress[0]!.items.filter(row => row.current).map(row => row.id)).toEqual(['company:address'])
+
+    const onShifts = markCurrentPaletteGroups(groups, { path: '/settings/apps/hr', query: {}, hash: '#shifts' })
+    expect(onShifts[0]!.items.filter(row => row.current).map(row => row.id)).toEqual(['hr:shifts'])
+  })
+
+  it('keeps unfiltered siblings suppressed while searching even when paletteGroups hides the sections group', () => {
+    const application = {
+      id: 'finance',
+      testId: 'navigation-app-finance',
+      icon: 'i-lucide-landmark',
+      label: 'المالية',
+      to: '/finance',
+      active: true,
+      sections: [{
+        id: 'sales',
+        title: 'المبيعات',
+        items: [
+          { id: 'sales-customers', testId: 'context-sales-customers', icon: 'i-lucide-user-round', label: 'العملاء', to: '/finance/partners?kind=customer', active: true },
+          { id: 'finance-partners', testId: 'context-finance-partners', icon: 'i-lucide-contact', label: 'الشركاء', to: '/finance/partners', active: false },
+        ],
+      }],
+    }
+    const navigation: PaletteGroup[] = [{
+      id: 'pages',
+      label: 'Navigation',
+      items: [{ id: 'goto:/finance/partners', label: 'الشركاء', to: '/finance/partners' }],
+    }]
+    const current = { path: '/finance/partners', query: { kind: 'customer' } }
+
+    const idle = markCurrentPaletteGroups(paletteGroups({ ...base, term: '', navigation, application, search: [], actions: [] }), current, application)
+    expect(idle.flatMap(group => group.items).map(row => [row.id, row.current])).toEqual([
+      ['section:context-sales-customers', true],
+      ['section:context-finance-partners', false],
+      ['goto:/finance/partners', false],
+    ])
+
+    const searching = markCurrentPaletteGroups(paletteGroups({ ...base, term: 'العملاء', navigation, application, search: [], actions: [] }), current, application)
+    expect(searching.map(group => group.id)).toEqual(['pages'])
+    expect(searching[0]!.items.map(row => [row.id, row.current])).toEqual([
+      ['goto:/finance/partners', false],
+    ])
+  })
+
+  it('suppresses a generic active section row on the same path while preserving active parent sections on sub-routes', () => {
+    const hrSettingsApp = {
+      id: 'settings',
+      testId: 'navigation-app-settings',
+      icon: 'i-lucide-settings',
+      label: 'الإعدادات',
+      to: '/settings',
+      active: true,
+      sections: [{
+        id: 'apps',
+        title: 'التطبيقات',
+        items: [
+          { id: 'settings-hr', testId: 'context-link-settings-hr', icon: 'i-lucide-users', label: 'الموارد البشرية', to: '/settings/apps/hr', active: true },
+          { id: 'audit', testId: 'context-link-audit', icon: 'i-lucide-history', label: 'سجل الرواتب', to: '/settings/apps/hr/audit', active: false },
+        ],
+      }],
+    }
+    const navigation: PaletteGroup[] = [{
+      id: 'pages',
+      label: 'Navigation',
+      items: [
+        { id: 'goto:/settings/apps/hr?tab=leave#leave', label: 'إعدادات الإجازات', to: '/settings/apps/hr?tab=leave#leave' },
+        { id: 'goto:/settings/apps/hr?tab=leave#shifts', label: 'إعدادات الورديات', to: '/settings/apps/hr?tab=leave#shifts' },
+        { id: 'goto:/settings/apps/hr?tab=payroll#payroll', label: 'إعدادات الرواتب', to: '/settings/apps/hr?tab=payroll#payroll' },
+      ],
+    }]
+    const onShifts = markCurrentPaletteGroups(
+      paletteGroups({ ...base, term: '', navigation, application: hrSettingsApp, search: [], actions: [] }),
+      { path: '/settings/apps/hr', query: {}, hash: '#shifts' },
+      hrSettingsApp,
+    )
+    expect(onShifts.flatMap(group => group.items).filter(row => row.current).map(row => row.id))
+      .toEqual(['goto:/settings/apps/hr?tab=leave#shifts'])
+    expect(onShifts[0]!.items.find(row => row.id === 'section:context-link-settings-hr')?.current).toBe(false)
+
+    // Active parent section on a sub-route (/projects active while viewing /projects/42) stays current.
+    const projectsApp = {
+      id: 'projects',
+      testId: 'navigation-app-projects',
+      icon: 'i-lucide-folder-kanban',
+      label: 'المشاريع',
+      to: '/projects',
+      active: true,
+      sections: [{
+        id: 'main',
+        title: '',
+        items: [
+          { id: 'projects', testId: 'context-link-projects', icon: 'i-lucide-folder-kanban', label: 'المشاريع', to: '/projects', active: true },
+          { id: 'tasks', testId: 'context-link-tasks', icon: 'i-lucide-check-square', label: 'المهام', to: '/tasks', active: false },
+        ],
+      }],
+    }
+    const onProjectDetail = markCurrentPaletteGroups(
+      paletteGroups({ ...base, term: '', navigation: [{ id: 'apps', label: 'My apps', items: [{ id: 'app:projects', label: 'المشاريع', to: '/projects' }] }], application: projectsApp, search: [], actions: [] }),
+      { path: '/projects/42', query: {} },
+      projectsApp,
+    )
+    expect(onProjectDetail[0]!.items.map(row => [row.id, row.current])).toEqual([
+      ['section:context-link-projects', true],
+      ['section:context-link-tasks', false],
+    ])
   })
 })

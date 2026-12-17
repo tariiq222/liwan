@@ -1,10 +1,12 @@
 import type { RouteLocationRaw } from 'vue-router'
 // Relative imports: this module is unit-tested directly under plain vitest.
 import { canReach, canReachPath, type AccessIdentity } from '../../utils/accessPolicy'
+import { normalizedPath } from '../../utils/routePath'
 import { appCommands } from '../../modules/surfaces'
 import type { AppCommand, AppSearchRow } from '../../modules/types'
 import { CHORD_START_KEY } from '@liwan/ui/app/composables/shortcuts/keymap'
 import type { NavItem } from './shellModules'
+import { settingsActiveGroup, settingsPageForPath } from './settingsSections'
 import type { ShellRailModel } from './sidebarModel'
 import type { ShellNavigationItem, ShellNavigationLink, ShellRailItem } from '@liwan/ui/app/types/shell'
 
@@ -68,6 +70,155 @@ export interface PaletteSearchSection {
   hasNext: boolean
   /** The provider's translated `truncatedKey` when it capped its response, else null. */
   notice: string | null
+}
+
+/** Current route snapshot used to mark the palette's active destination. */
+export interface PaletteCurrentLocation {
+  path: string
+  query?: Record<string, unknown>
+  hash?: string
+  activePart?: string | null
+}
+
+function normalizeAnchor(hash: string | null | undefined): string {
+  const raw = (hash ?? '').replace(/^#/, '').trim()
+  if (!raw) return ''
+  try { return decodeURIComponent(raw) } catch { return raw }
+}
+
+function normalizeQueryValues(value: unknown): string[] | null {
+  if (value === undefined) return null
+  const entries = (Array.isArray(value) ? value : [value])
+    .filter(entry => entry !== undefined)
+    .map(entry => (entry === null ? '' : String(entry)))
+  return entries.length ? entries : null
+}
+
+function parsePaletteTarget(to: PaletteItem['to']): { path: string; query: Map<string, string[]>; hash: string } | null {
+  if (!to) return null
+  const rawPath = typeof to === 'string'
+    ? to
+    : (typeof to === 'object' && 'path' in to && typeof to.path === 'string' ? to.path : '')
+  if (!rawPath.trim()) return null
+
+  const hashIndex = rawPath.indexOf('#')
+  const embeddedHash = hashIndex >= 0 ? rawPath.slice(hashIndex + 1) : ''
+  const withoutHash = hashIndex >= 0 ? rawPath.slice(0, hashIndex) : rawPath
+  const queryIndex = withoutHash.indexOf('?')
+  const pathname = queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash
+  const embeddedQuery = queryIndex >= 0 ? withoutHash.slice(queryIndex + 1) : ''
+  if (!pathname.trim()) return null
+
+  const query = new Map<string, string[]>()
+  if (embeddedQuery) {
+    const params = new URLSearchParams(embeddedQuery)
+    for (const key of new Set(params.keys())) {
+      if (key === 'returnTo') continue
+      query.set(key, params.getAll(key))
+    }
+  }
+  if (typeof to === 'object' && 'query' in to && to.query && typeof to.query === 'object') {
+    for (const [key, value] of Object.entries(to.query)) {
+      if (key === 'returnTo') continue
+      const normalized = normalizeQueryValues(value)
+      if (normalized) query.set(key, normalized)
+    }
+  }
+  const objectHash = typeof to === 'object' && 'hash' in to && typeof to.hash === 'string' ? to.hash : ''
+  return {
+    path: normalizedPath(pathname),
+    query,
+    hash: normalizeAnchor(objectHash || embeddedHash),
+  }
+}
+
+function effectiveQueryValue(key: string, current: PaletteCurrentLocation, activeAnchor: string): unknown {
+  if (key === 'tab') {
+    const page = settingsPageForPath(current.path)
+    if (page?.groups?.length && normalizedPath(page.to) === normalizedPath(current.path)) {
+      const tab = settingsActiveGroup(page.groups, activeAnchor ? `#${activeAnchor}` : '', current.query?.tab)
+      if (tab !== null) return tab
+    }
+  }
+  return current.query?.[key]
+}
+
+/**
+ * How specifically a palette destination matches the current location: 0 when it does not match,
+ * else 1 for the normalized pathname plus 1 per matched query key (ignoring `returnTo`) and 1 for
+ * a matched `#hash` anchor. For grouped settings pages, the effective `tab` follows `settingsActiveGroup`.
+ */
+export function paletteTargetSpecificity(to: PaletteItem['to'], current: PaletteCurrentLocation): number {
+  const target = parsePaletteTarget(to)
+  if (!target || target.path !== normalizedPath(current.path)) return 0
+  const activeAnchor = normalizeAnchor(current.activePart) || normalizeAnchor(current.hash)
+  for (const [key, expected] of target.query) {
+    const actual = normalizeQueryValues(effectiveQueryValue(key, current, activeAnchor))
+    if (!actual || actual.length !== expected.length || expected.some((value, index) => actual[index] !== value)) return 0
+  }
+  if (target.hash && activeAnchor !== target.hash) return 0
+  return 1 + target.query.size + (target.hash ? 1 : 0)
+}
+
+/**
+ * Whether a palette destination matches the current location: normalized pathname, every query
+ * parameter specified by the destination (ignoring `returnTo`), and its `#hash` anchor when present.
+ */
+export function isCurrentPaletteTarget(to: PaletteItem['to'], current: PaletteCurrentLocation): boolean {
+  return paletteTargetSpecificity(to, current) > 0
+}
+
+/**
+ * Marks `current` across all palette groups, suppressing lower-specificity matches on the same
+ * normalized path whenever a more specific filtered or anchored destination matches it.
+ * Explicit `current: false` items stay false, and active sub-path section items stay true; active
+ * same-path section items contribute their specificity (even when `sections` is hidden during a
+ * search query) and yield when a strictly more specific destination on that same path matches.
+ */
+export function markCurrentPaletteGroups(
+  groups: PaletteGroup[],
+  current: PaletteCurrentLocation,
+  application?: ShellNavigationItem | null,
+): PaletteGroup[] {
+  const currentPath = normalizedPath(current.path)
+  const maxByPath = new Map<string, number>()
+
+  const itemSpecificity = (item: PaletteItem): { path: string; spec: number } | null => {
+    if (item.action) return null
+    const parsed = parsePaletteTarget(item.to)
+    if (!parsed) return null
+    if (item.current === false) return { path: parsed.path, spec: 0 }
+    const matched = paletteTargetSpecificity(item.to, current)
+    if (item.current === true) {
+      const explicit = parsed.path === currentPath ? 1 + parsed.query.size + (parsed.hash ? 1 : 0) : 0
+      return { path: parsed.path, spec: Math.max(matched, explicit) }
+    }
+    return { path: parsed.path, spec: matched }
+  }
+
+  const record = (item: PaletteItem) => {
+    const entry = itemSpecificity(item)
+    if (entry && entry.spec > (maxByPath.get(entry.path) ?? 0)) maxByPath.set(entry.path, entry.spec)
+  }
+
+  for (const group of groups) {
+    for (const item of group.items) record(item)
+  }
+  for (const item of application?.sections.flatMap(section => sectionItems(section.items)) ?? []) record(item)
+
+  return groups.map(group => ({
+    ...group,
+    items: group.items.map(item => {
+      if (item.action) return { ...item, current: false }
+      if (item.current === false) return item
+      const entry = itemSpecificity(item)
+      const best = entry ? (maxByPath.get(entry.path) ?? 0) : 0
+      if (item.current === true) {
+        return entry && entry.spec > 0 && best > entry.spec ? { ...item, current: false } : item
+      }
+      return { ...item, current: !!entry && entry.spec > 0 && entry.spec === best }
+    }),
+  }))
 }
 
 /** Every go key that is malformed, reserved or declared twice, as readable findings; empty when consistent. */
