@@ -265,8 +265,6 @@ class AccountMove(models.Model):
         for move in ready:
             control.check_post(move)
         with self.env.cr.savepoint(), control.posting(ready | (self - controlled)):
-            for move in scheduled:
-                move._liwan_remember_anchor()
             for move in ready.filtered(control.rewrite_date):
                 day = control.posting_day(move)
                 move.write({'invoice_date': day, 'date': day})

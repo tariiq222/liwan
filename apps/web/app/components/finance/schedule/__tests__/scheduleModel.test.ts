@@ -3,8 +3,8 @@ import { FinanceActionBlockReasonSchema, FinanceHoldReasonSchema, FinanceSchedul
 import ar from '../../../../../i18n/locales/ar/finance.json'
 import en from '../../../../../i18n/locales/en/finance.json'
 import { recordChildTo, recordParentTo } from '../../../../utils/recordListOrigin'
-import { ENTRIES_PATH, entryRecordPath } from '../../accounting/entryPaths'
-import { TEMPLATES_PATH } from '../../templates/templateModel'
+import { ENTRIES_PATH, entryOriginPaths, entryRecordPath } from '../../accounting/entryPaths'
+import { TEMPLATES_PATH, templateRecordPath } from '../../templates/templateModel'
 import {
   buildScheduleInput,
   hasScheduleDraftErrors,
@@ -95,10 +95,36 @@ describe('scheduleModel', () => {
     expect(ar.finance.recurring.holdNextStep.supplier_invoice_required).not.toContain('أعد جدولتها')
   })
 
-  it('preserves templates list origin when navigating to and from an entry schedule editor', () => {
-    const child = recordChildTo(`${entryRecordPath(99)}/schedule`, { returnTo: TEMPLATES_PATH }, [ENTRIES_PATH, TEMPLATES_PATH])
-    expect(child).toEqual({ path: '/finance/accounting/entries/99/schedule', query: { listOrigin: TEMPLATES_PATH } })
-    const parent = recordParentTo(entryRecordPath(99), { listOrigin: TEMPLATES_PATH }, [ENTRIES_PATH, TEMPLATES_PATH])
-    expect(parent).toEqual({ path: '/finance/accounting/entries/99', query: { returnTo: TEMPLATES_PATH } })
+  it('preserves templates list and template record origins while rejecting invalid template paths', () => {
+    const listChild = recordChildTo(`${entryRecordPath(99)}/schedule`, { returnTo: TEMPLATES_PATH }, entryOriginPaths(TEMPLATES_PATH))
+    expect(listChild).toEqual({ path: '/finance/accounting/entries/99/schedule', query: { listOrigin: TEMPLATES_PATH } })
+    const listParent = recordParentTo(entryRecordPath(99), { listOrigin: TEMPLATES_PATH }, entryOriginPaths(TEMPLATES_PATH))
+    expect(listParent).toEqual({ path: '/finance/accounting/entries/99', query: { returnTo: TEMPLATES_PATH } })
+
+    const tplPath = templateRecordPath(1)
+    const tplChild = recordChildTo(`${entryRecordPath(99)}/schedule`, { returnTo: tplPath }, entryOriginPaths(tplPath))
+    expect(tplChild).toEqual({ path: '/finance/accounting/entries/99/schedule', query: { listOrigin: tplPath } })
+    const tplParent = recordParentTo(entryRecordPath(99), { listOrigin: tplPath }, entryOriginPaths(tplPath))
+    expect(tplParent).toEqual({ path: '/finance/accounting/entries/99', query: { returnTo: tplPath } })
+
+    const tplWithQuery = `${tplPath}?tab=lines`
+    expect(recordChildTo(`${entryRecordPath(99)}/schedule`, { returnTo: tplWithQuery }, entryOriginPaths(tplWithQuery)))
+      .toEqual({ path: '/finance/accounting/entries/99/schedule', query: { listOrigin: tplWithQuery } })
+
+    for (const invalid of [
+      '/finance/accounting/templates/0',
+      '/finance/accounting/templates/-1',
+      '/finance/accounting/templates/1/edit',
+      '/finance/accounting/templates/1/',
+      '/finance/accounting/templates/abc',
+      '//evil.example/finance/accounting/templates/1',
+      '/finance/accounting/other/1',
+    ]) {
+      expect(entryOriginPaths(invalid)).toEqual([ENTRIES_PATH, TEMPLATES_PATH])
+      expect(recordChildTo(`${entryRecordPath(99)}/schedule`, { returnTo: invalid }, entryOriginPaths(invalid)))
+        .toEqual({ path: '/finance/accounting/entries/99/schedule', query: {} })
+      expect(recordParentTo(entryRecordPath(99), { listOrigin: invalid }, entryOriginPaths(invalid)))
+        .toEqual({ path: '/finance/accounting/entries/99', query: {} })
+    }
   })
 })

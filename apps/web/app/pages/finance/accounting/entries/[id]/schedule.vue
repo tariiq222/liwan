@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import FinanceScheduleForm from '@/components/finance/schedule/FinanceScheduleForm.vue'
-import { ENTRIES_PATH, entryRecordPath, entryTitle } from '@/components/finance/accounting/entryPaths'
-import { TEMPLATES_PATH } from '@/components/finance/templates/templateModel'
+import { ENTRIES_PATH, entryOriginPaths, entryRecordPath, entryTitle } from '@/components/finance/accounting/entryPaths'
 import { readFinanceActions } from '@/components/finance/financeActions'
 import { useFinanceEntry } from '@/composables/finance/useFinanceEntries'
 import { recordParentTo } from '@/utils/recordListOrigin'
@@ -18,9 +17,10 @@ const actions = computed(() => entry.value ? readFinanceActions(entry.value) : n
 const allowsSchedule = computed(() => Boolean(actions.value?.can('schedule')))
 const blockedReason = computed(() => actions.value?.blockedReason('schedule') ?? null)
 const title = computed(() => entry.value ? entryTitle(entry.value, t('financeAccounting.draftNumber')) : undefined)
+const listOrigin = computed(() => route.query.listOrigin ?? route.query.returnTo ?? null)
 const backTo = computed(() => validId.value ? recordParentTo(entryRecordPath(id.value), {
-  ...route.query, listOrigin: route.query.listOrigin ?? route.query.returnTo ?? null,
-}, [ENTRIES_PATH, TEMPLATES_PATH], route.hash) : ENTRIES_PATH)
+  ...route.query, listOrigin: listOrigin.value,
+}, entryOriginPaths(listOrigin.value), route.hash) : ENTRIES_PATH)
 const saved = () => navigateTo(backTo.value, { replace: true })
 </script>
 

@@ -87,7 +87,7 @@ class AccountMove(models.Model):
 
     def _liwan_prepare_schedule_write(self, vals):
         if _PROTECTED & vals.keys():
-            if not (self._liwan_schedule_metadata_write(vals) or is_marked_write(self, _SCHEDULE, {_HOLD, _ANCHOR, _AUTHOR}, vals)):
+            if not (self._liwan_schedule_metadata_write(vals) or is_marked_write(self, _SCHEDULE, {_HOLD, _AUTHOR}, vals)):
                 raise AccessError(self.env._('Schedule metadata is managed by Finance.'))
         if vals.get('auto_post', 'no') != 'no':
             control.lock_documents(self)
@@ -118,10 +118,9 @@ class AccountMove(models.Model):
         # CE sets the source's own origin and carries it to the new draft. Only this operation may do so.
         with marked(self.env, {_RECURRING: self.ids}):
             for move in self:
-                first = not move.auto_post_origin_id
                 origin_date = move.date
                 super(AccountMove, move)._copy_recurring_entries()
-                if first and move.auto_post_origin_id == move and not move.liwan_recurring_anchor_date:
+                if move.auto_post_origin_id == move and not move.liwan_recurring_anchor_date:
                     move.write({_ANCHOR: origin_date})
 
     def _get_fields_to_copy_recurring_entries(self, values):
@@ -191,9 +190,14 @@ class AccountMove(models.Model):
         elif self.move_type == 'in_invoice':
             if not self.currency_id.is_zero(self.amount_tax):
                 return 'hold', 'supplier_invoice_required'
-            if locked or target > fields.Date.context_today(self) or (target != self.date and self.liwan_approval_request_id):
+            date_locked = is_period_locked(self.date, self.journal_id, tax, company=company)
+            if locked or (date_locked and (
+                settings._liwan_choice('locked_bill_date', company) != 'first_open_period'
+                or target > fields.Date.context_today(self)
+                or self.liwan_approval_request_id
+            )):
                 return 'hold', 'period_locked'
-            if target != self.date:
+            if date_locked:
                 return 'post_anchored', None
         elif locked and not kind.system:
             if (kind.name == 'entry' and not self.liwan_approval_request_id
@@ -233,18 +237,12 @@ class AccountMove(models.Model):
             self._copy_recurring_entries()
         if day:
             self.write({'date': day})
-        posted = self.with_context(skip_recurring_copy=True, _liwan_anchor=_ANCHORED, _liwan_scheduled_date=old)._post()
+        posted = self.with_context(skip_recurring_copy=True, _liwan_anchor=_ANCHORED)._post()
         if self not in posted:
             raise PostingRefused(self.env._('Review the scheduled posting.'), 'period_locked')
         if self.date != old:
             self.env['liwan.finance.audit.event']._liwan_log('recurring_redated', self, outcome=f'{old}>{self.date}')
         return posted
-
-    def _liwan_remember_anchor(self):
-        # Inside the checked post, not a further exception to the approval freeze.
-        if (self.env.context.get('_liwan_anchor') is _ANCHORED and self.auto_post_origin_id == self
-                and not self.liwan_recurring_anchor_date):
-            self._liwan_schedule_write({_ANCHOR: self.env.context['_liwan_scheduled_date']})
 
     def _autopost_draft_entries(self, batch_size=100):
         return super(AccountMove, self.with_context(_liwan_scheduled=_SCHEDULED))._autopost_draft_entries(batch_size)

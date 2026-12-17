@@ -13,7 +13,7 @@ import { FINANCE_APPROVAL_STATUS_TONE } from '../approvalErrors'
 import { offeredMenuItems, readFinanceActions } from '../financeActions'
 import { scheduleStatusBadge } from '../schedule/scheduleModel'
 import { entryErrorKey } from './entryErrors'
-import { ENTRIES_PATH, entryRecordPath, entryTitle } from './entryPaths'
+import { ENTRIES_PATH, entryOriginPaths, entryRecordPath, entryTitle } from './entryPaths'
 import { ENTRY_STATE_TONE } from './entryTones'
 import { TEMPLATES_PATH } from '../templates/templateModel'
 
@@ -135,7 +135,7 @@ export function useEntryRecord() {
     editing,
     edit,
     backTo,
-    scheduleTo: computed(() => validId.value ? recordChildTo(`${entryRecordPath(id.value)}/schedule`, route.query, [ENTRIES_PATH, TEMPLATES_PATH], route.hash) : null),
+    scheduleTo: computed(() => validId.value ? recordChildTo(`${entryRecordPath(id.value)}/schedule`, route.query, entryOriginPaths(route.query.returnTo), route.hash) : null),
     scheduleOriginTo: computed(() => {
       const originId = entry.value?.schedule.origin_id
       return originId && originId !== entry.value?.id ? { path: entryRecordPath(originId), query: { returnTo: backTo.value } } : null

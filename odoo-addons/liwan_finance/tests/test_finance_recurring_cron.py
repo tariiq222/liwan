@@ -13,7 +13,12 @@ from .oca_common import LiwanFinanceOcaCase
 from .write_common import INVOICES, PASSWORD
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_core.models.protected_write import marked
-from odoo.addons.liwan_finance.models.posting_gate import PostingKind, PostingRefused
+from odoo.addons.liwan_finance.models.approval_control import unknown_creator
+from odoo.addons.liwan_finance.models.posting_gate import (
+    PostingKind,
+    PostingRefused,
+    accounting_date,
+)
 from odoo.addons.liwan_finance.models.recurring_schedule import _RECURRING, _SCHEDULE
 
 SETTINGS = '/api/v1/finance/settings'
@@ -547,3 +552,65 @@ class TestFinanceRecurringCron(RecurringCase):
         self.assertEqual(feb_copy.state, 'posted')
         copies = self.copies(origin)
         self.assertEqual(copies.mapped('date'), [feb_end, mar31])
+
+    def test_approved_untaxed_bill_with_past_date_posts_cleanly_when_no_period_locked(self):
+        self.company.fiscalyear_lock_date = False
+        self.user_with('r1_open_bill_checker', ['finance.approvals.review', 'finance.invoices.read'])
+        revision = self.configure(modules={'approvals': True})['revision']
+        self.assertEqual(self.api('POST', '/api/v1/finance/approval-processes/vendor_bill/default',
+                                  json={'revision': revision}).status_code, 201)
+        self.configure(policy={'vendor_bill': {'approval': 'always', 'segregation': 'off'}},
+                       locked_bill_date='first_open_period')
+        past = date(self.today.year - 1, 3, 15)
+        bill = self.env['account.move'].browse(self.create_invoice(self.bill_body(
+            invoice_date=str(past),
+            lines=[{'name': 'Untaxed open period', 'quantity': 1, 'price_unit': 60, 'tax_ids': []}],
+        ))['id'])
+        bill.write({'date': past})
+        self.assertEqual((bill.date, bill.invoice_date), (past, past))
+        self.assertNotEqual(accounting_date(bill), bill.date)
+        path = f'{INVOICES}/{bill.id}'
+        scheduled = self.api('PUT', f'{path}/schedule', json={'auto_post': 'monthly', 'until': None})
+        self.assertEqual(scheduled.status_code, 200, scheduled.text)
+        approval = self.api('POST', f'{path}/approval/submit', json={
+            'document_revision': scheduled.json()['approval']['document_revision'],
+        }).json()['approval']
+        self.authenticate('r1_open_bill_checker', PASSWORD)
+        self.assertEqual(self.api('POST', f'{path}/approval/approve', json={
+            'request_id': approval['request_id'], 'revision': approval['revision'],
+        }).status_code, 200)
+        self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
+        self.run_cron()
+        self.assertEqual((bill.state, bill.date, bill.invoice_date, bill.liwan_hold_reason),
+                         ('posted', past, past, False))
+        self.assertEqual(self.copies(bill).invoice_date, past + relativedelta(months=1))
+
+    def test_copy_from_superuser_created_or_scheduled_origin_blocked_by_unknown_creator(self):
+        self.configure(modules={'approvals': True}, policy={'entry': {'segregation': 'creator_cannot_post'}})
+        caps = ['finance.entries.read', 'finance.entries.manage', 'finance.entries.post']
+        scheduler = self.user_with('r1_root_sched', caps)
+        poster = self.user_with('r1_root_poster', caps)
+        root = self.env.ref('base.user_root')
+        # (a) Origin created by SUPERUSER_ID and scheduled by a human user.
+        root_created = self.draft_entry(self.today)
+        root_created.with_user(scheduler).auto_post = 'monthly'
+        self.assertEqual((root_created.create_uid, root_created.liwan_recurring_author_id), (root, scheduler))
+        # (b) Origin created by a human user and scheduled by SUPERUSER_ID.
+        root_scheduled = self.draft_entry(self.today).with_user(self.manager).copy({'date': self.today})
+        root_scheduled.with_user(root).auto_post = 'monthly'
+        self.assertEqual((root_scheduled.create_uid, root_scheduled.liwan_recurring_author_id), (self.manager, root))
+        self.assertTrue(unknown_creator(root_scheduled))
+        self.authenticate(poster.login, PASSWORD)
+        self.assertRefused(self.api('POST', f'/api/v1/finance/entries/{root_scheduled.id}/post', json={}),
+                           403, 'segregation_violation')
+        self.run_cron()
+        copy_from_root_creator = self.copies(root_created).ensure_one()
+        copy_from_root_scheduler = self.copies(root_scheduled).ensure_one()
+        self.assertEqual((copy_from_root_creator.auto_post_origin_id, copy_from_root_creator.liwan_recurring_author_id),
+                         (root_created, scheduler))
+        self.assertEqual((copy_from_root_scheduler.auto_post_origin_id, copy_from_root_scheduler.liwan_recurring_author_id),
+                         (root_scheduled, root))
+        for copy in (copy_from_root_creator, copy_from_root_scheduler):
+            self.assertTrue(unknown_creator(copy))
+            self.assertRefused(self.api('POST', f'/api/v1/finance/entries/{copy.id}/post', json={}),
+                               403, 'segregation_violation')

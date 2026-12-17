@@ -128,8 +128,13 @@ def unknown_creator(doc):
     if doc._name != 'account.move':
         return False
     if doc.auto_post_origin_id and doc.auto_post_origin_id != doc:
-        return not doc.auto_post_origin_id.create_uid or not doc.liwan_recurring_author_id
-    return _is_root(doc.create_uid.id)
+        return (
+            not doc.auto_post_origin_id.create_uid
+            or _is_root(doc.auto_post_origin_id.create_uid.id)
+            or not doc.liwan_recurring_author_id
+            or _is_root(doc.liwan_recurring_author_id.id)
+        )
+    return _is_root(doc.create_uid.id) or (bool(doc.liwan_recurring_author_id) and _is_root(doc.liwan_recurring_author_id.id))
 
 
 def exposure(doc):
