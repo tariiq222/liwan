@@ -279,8 +279,8 @@ function onAfterLeave() {
         </template>
         <template #item-leading="{ item, ui }">
           <ShellAppTile v-if="item.app" :app="item.app" :icon="item.icon" />
-          <UIcon v-else-if="item.loading" :name="appConfig.ui.icons.loading" :class="ui.itemLeadingIcon({ loading: true })" aria-hidden="true" />
-          <UIcon v-else-if="item.icon" :name="item.icon" :class="ui.itemLeadingIcon()" aria-hidden="true" />
+          <UIcon v-else-if="item.loading" :name="appConfig.ui.icons.loading" data-slot="itemLeadingIcon" :class="ui.itemLeadingIcon({ loading: true })" aria-hidden="true" />
+          <UIcon v-else-if="item.icon" :name="item.icon" data-slot="itemLeadingIcon" :class="ui.itemLeadingIcon()" aria-hidden="true" />
         </template>
         <template #item-trailing="{ item }">
           <span v-if="item.current" class="shrink-0 text-xs text-muted" data-testid="palette-current">{{ t('search.current') }}</span>

@@ -108,7 +108,7 @@ test.describe('Tasmim shell (desktop)', () => {
     await open(page, FRAME, 'locale:ar;appearance:light')
     const search = page.getByTestId('global-search-trigger')
     await expect(search).toBeEnabled()
-    await expect(search).toHaveAccessibleName('بحث')
+    await expect(search).toHaveAccessibleName('بحث في ليوان')
     // Every icon button of the capsule is 28px inside the 36px (40px * 0.9) bar tile (DESIGN.md, top bar).
     for (const [id, size] of [['notification-bell', 28]] as const) {
       const area = await box(page, id)
@@ -277,7 +277,8 @@ test.describe('Tasmim command palette', () => {
       await page.keyboard.press(chord)
       await expect(dialog(page)).toBeVisible()
       await expect(dialog(page).getByRole('textbox', { name: 'بحث', exact: true })).toBeFocused()
-      await expect(dialog(page).getByRole('option', { name: 'المشاريع', exact: true })).toBeVisible()
+      await expect(dialog(page).getByRole('group', { name: 'المشاريع', exact: true }).getByRole('option', { name: 'المشاريع', exact: true })).toBeVisible()
+      await expect(dialog(page).getByRole('group', { name: 'تطبيقاتي', exact: true }).getByRole('option', { name: 'المشاريع', exact: true })).toBeVisible()
       await page.keyboard.press(chord)
       await expect(dialog(page)).toBeHidden()
     })
