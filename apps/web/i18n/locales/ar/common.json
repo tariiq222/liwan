@@ -416,8 +416,6 @@
     "devicesForgetConfirm": "تأكيد إلغاء الأجهزة",
     "devicesForgetConfirmHint": "ستحتاج إلى رمز جديد عند الدخول من كل جهاز آخر.",
     "devicesForgetFailed": "تعذّر إلغاء الأجهزة.",
-    "currentDevice": "الجهاز الحالي",
-    "noOtherDevices": "لا توجد أجهزة أخرى مسجّلة.",
     "otherServices": "خدمات أخرى",
     "otherServicesHint": "لا توجد عناصر نشطة حاليًا — يمكنك فتح أي خدمة للاطلاع على تفاصيلها.",
     "emptyPay": "لا توجد قسائم راتب معتمدة بعد",
@@ -525,14 +523,6 @@
     "unpinShort": "فك التثبيت",
     "alwaysPinned": "دائمًا في القائمة",
     "unpin": "إزالة من القائمة الجانبية",
-    "searchPlaceholder": "ابحث عن تطبيق…",
-    "filter": {
-      "label": "تصفية التطبيقات",
-      "all": "الكل",
-      "pinned": "المثبّتة"
-    },
-    "noMatches": "لا توجد تطبيقات مطابقة",
-    "noMatchesHint": "جرّب عبارة بحث أخرى أو اعرض كل التطبيقات.",
     "apps": {
       "appointments": {
         "description": "حجوزات عملائك في تقويم واحد."

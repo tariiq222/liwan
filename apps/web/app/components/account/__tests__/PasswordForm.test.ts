@@ -5,6 +5,7 @@ import { DEFAULT_STUBS, loadShared } from '@liwan/ui/test/helpers/renderShared'
 import { createHostNode, findNode, hostRenderer } from '@liwan/ui/test/helpers/hostRenderer'
 
 const file = resolve(import.meta.dirname, '../PasswordForm.vue')
+const passwordInput = resolve(import.meta.dirname, '../../auth/PasswordInput.vue')
 
 // Mirrors Nuxt UI FormField's exact error-vs-help precedence so a permanently mounted `#error` slot
 // would fail this test by swallowing `:help` before submission.
@@ -31,9 +32,10 @@ const UFormField = Vue.defineComponent({
 
 const UInput = Vue.defineComponent({
   inheritAttrs: false,
-  props: { modelValue: { type: String, default: '' }, type: { type: String, default: 'text' }, disabled: Boolean },
+  props: { modelValue: { type: String, default: '' }, type: { type: String, default: 'text' }, disabled: Boolean, size: { type: String, default: '' } },
+  emits: ['update:modelValue'],
   setup: (props, { attrs, slots }) => () => Vue.h('div', { 'data-input-wrap': String(attrs['data-testid'] ?? '') }, [
-    Vue.h('input', { ...attrs, type: props.type, value: props.modelValue, disabled: props.disabled }),
+    Vue.h('input', { ...attrs, type: props.type, value: props.modelValue, disabled: props.disabled, 'data-size': props.size }),
     slots.trailing ? Vue.h('span', { 'data-slot': 'trailing' }, slots.trailing()) : null,
   ]),
 })
@@ -76,6 +78,7 @@ function mountForm(hydrated = true) {
       UFormField,
       UInput,
       UButton,
+      AuthPasswordInput: loadShared(passwordInput, { messages, stubs: { UInput, UButton }, globals: { useHydrated: () => Vue.ref(hydrated) } }),
       SharedFormActions: Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('div', slots.default?.()) }),
     },
     globals: {
@@ -145,16 +148,17 @@ describe('PasswordForm', () => {
       const toggle = () => findNode(host, node => node.props['data-testid'] === toggleId)!
 
       expect(input().props.type).toBe('password')
+      expect(input().props['data-size']).toBe('md')
       expect(toggle().props['data-icon']).toBe('i-lucide-eye')
       expect(toggle().props['aria-pressed']).toBe(false)
-      expect(toggle().props['aria-label']).toBe('إظهار كلمة المرور')
+      expect(findNode(toggle(), node => node.props.class === 'sr-only')?.text).toBe('إظهار كلمة المرور')
 
       ;(toggle().props.onClick as () => void)()
       await Vue.nextTick()
       expect(input().props.type).toBe('text')
       expect(toggle().props['data-icon']).toBe('i-lucide-eye-off')
       expect(toggle().props['aria-pressed']).toBe(true)
-      expect(toggle().props['aria-label']).toBe('إخفاء كلمة المرور')
+      expect(findNode(toggle(), node => node.props.class === 'sr-only')?.text).toBe('إخفاء كلمة المرور')
 
       ;(toggle().props.onClick as () => void)()
       await Vue.nextTick()

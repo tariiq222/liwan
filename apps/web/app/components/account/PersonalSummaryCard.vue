@@ -1,31 +1,12 @@
 <script setup lang="ts">
 import type { AppCommand, AppPersonalEntry, AppPersonalSummary } from '@/modules/types'
+import { personalEmptyStatusKey } from '@/utils/personalEmptyStatus'
 const props = defineProps<{ entry: AppPersonalEntry; data?: AppPersonalSummary; pending?: boolean; error?: unknown; action?: AppCommand | null; customize?: boolean; first?: boolean; last?: boolean }>()
 defineEmits<{ retry: []; move: [direction: -1 | 1] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const isZeroValue = computed(() => props.data?.value?.trim() === '0' && !props.data?.rows?.length)
-const emptyStatus = computed(() => {
-  if (!isZeroValue.value) return null
-  if (props.entry.section === 'pay') return t('account.emptyPay')
-  if (props.entry.section === 'requests') return t('account.emptyRequests')
-  switch (props.entry.id) {
-    case 'hr-insurance':
-      return t('account.emptyInsurance')
-    case 'hr-assets':
-      return t('account.emptyAssets')
-    case 'hr-documents':
-    case 'documents':
-      return t('account.emptyDocuments')
-    case 'hr-onboarding':
-      return t('account.emptyOnboarding')
-    case 'hr-warnings':
-      return t('account.emptyWarnings')
-  }
-  if (props.entry.section === 'assets') return t('account.emptyAssets')
-  if (props.entry.section === 'documents') return t('account.emptyDocuments')
-  return t('account.emptyService')
-})
+const emptyStatus = computed(() => (isZeroValue.value ? t(personalEmptyStatusKey(props.entry)) : null))
 </script>
 
 <template>

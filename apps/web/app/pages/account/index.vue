@@ -3,6 +3,7 @@ import PersonalSummaryCard from '@/components/account/PersonalSummaryCard.vue'
 import { usePersonalOverview } from '@/composables/usePersonalOverview'
 import { usePersonalOrder } from '@/composables/usePersonalOrder'
 import type { PersonalSection } from '@/modules/types'
+import { personalEmptyStatusKey } from '@/utils/personalEmptyStatus'
 
 const PRIMARY_SECTIONS = new Set<PersonalSection>(['leave', 'requests', 'schedule', 'pay'])
 
@@ -30,28 +31,9 @@ const primaryCards = computed(() => (customize.value ? orderedCards.value : orde
 const quietCards = computed(() => (customize.value ? [] : orderedCards.value.filter(card => !isPrimaryCard(card))))
 const primaryGridClass = computed(() => (!customize.value && primaryCards.value.length === 4 ? 'grid gap-(--liwan-gap-card) sm:grid-cols-2 xl:grid-cols-4' : 'liwan-card-grid'))
 
-function emptyServiceStatus(card: OverviewCard): string {
-  switch (card.entry.id) {
-    case 'hr-insurance':
-      return t('account.emptyInsurance')
-    case 'hr-assets':
-      return t('account.emptyAssets')
-    case 'hr-documents':
-    case 'documents':
-      return t('account.emptyDocuments')
-    case 'hr-onboarding':
-      return t('account.emptyOnboarding')
-    case 'hr-warnings':
-      return t('account.emptyWarnings')
-  }
-  if (card.entry.section === 'assets') return t('account.emptyAssets')
-  if (card.entry.section === 'documents') return t('account.emptyDocuments')
-  return t('account.emptyService')
-}
-
 function quietStatus(card: OverviewCard): string {
-  if (card.data?.value?.trim() === '0') return emptyServiceStatus(card)
-  return card.data?.caption?.trim() || emptyServiceStatus(card)
+  if (card.data?.value?.trim() === '0') return t(personalEmptyStatusKey(card.entry))
+  return card.data?.caption?.trim() || t(personalEmptyStatusKey(card.entry))
 }
 
 const identitySubtitle = computed(() => {

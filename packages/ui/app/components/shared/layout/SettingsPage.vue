@@ -3,11 +3,21 @@
  * The settings page shell (DESIGN.md §6): one content container, the page's cards in the default slot, and the one save
  * bar that drives every value card on the page (`useSettingsSave`). It shows save status at rest and actions after edits.
  * A long page (three or more `SharedSettingsSection`s) also shows a sticky in-page section navigation on the end side.
+ * When a save fails in a card on a tab that is not open (a tabbed page hides the other tabs' cards), the bar asks the
+ * page to reveal it: the card's id as the route hash opens its tab and scrolls to it, for every tabbed settings page.
  */
+import { nextTick } from 'vue'
 import { provideSettingsSave } from '../../../composables/useSettingsSave'
 import { provideSettingsNav } from '../../../composables/useSettingsNav'
 
-provideSettingsSave()
+const route = useRoute()
+const router = useRouter()
+async function reveal(id: string) {
+  if (document.getElementById(id)?.getClientRects().length) return
+  await router.push({ query: route.query, hash: `#${id}` })
+  await nextTick()
+}
+provideSettingsSave({ reveal })
 const sections = provideSettingsNav()
 const { t } = useI18n()
 </script>

@@ -7,12 +7,13 @@ import { storyContext } from '../support/context'
 
 // The page provides the registry and renders the bar after its cards; each SharedSettingsCard registers itself instead
 // of drawing a footer. Editing any input switches the saved status to page actions.
-function cards(count: number, state: 'edited' | 'failed' | 'saved') {
+function cards(count: number, state: 'edited' | 'failed' | 'saved' | 'default') {
   const titles = ['المتابعة', 'الظهور']
   return reactive(Array.from({ length: count }, (_, index) => ({
     id: `card-${index}`,
     title: titles[index] ?? `بطاقة ${index + 1}`,
-    dirty: state !== 'saved',
+    dirty: state === 'edited' || state === 'failed',
+    defaultPending: state === 'default',
     saving: false,
     reloading: false,
     conflict: false,
@@ -27,17 +28,17 @@ const meta = {
   parameters: {
     layout: 'fullscreen',
     a11y: { test: 'error' },
-    ...storyContext('packages/ui/app/components/shared/layout/SettingsPage.vue:26', 'يعرض الشريط حالة الحفظ، وعند تعديل بطاقة يتيح حفظ كل التغييرات أو التراجع عنها. يظهر خطأ كل بطاقة داخلها.'),
+    ...storyContext('packages/ui/app/components/shared/layout/SettingsPage.vue:36', 'يعرض الشريط حالة الحفظ، وحين تنتظر بطاقة اعتماد إعدادها الافتراضي يعرض زر اعتماده، وعند تعديل بطاقة أو فشل حفظها يتيح حفظ كل التغييرات أو التراجع عنها. يظهر خطأ كل بطاقة داخلها.'),
   },
 } satisfies Meta<typeof SettingsSaveBar>
 export default meta
 type Story = StoryObj<typeof meta>
 
-const page = (state: 'edited' | 'failed' | 'saved'): Story['render'] => () => ({
+const page = (state: 'edited' | 'failed' | 'saved' | 'default'): Story['render'] => () => ({
   components: { SettingsPage, SettingsCard },
   setup: () => ({
     cards: cards(2, state),
-    clear: (card: { dirty: boolean; message: string }) => { card.dirty = false; card.message = '' },
+    clear: (card: { dirty: boolean; defaultPending: boolean; message: string }) => { card.dirty = false; card.defaultPending = false; card.message = '' },
     revert: (card: { dirty: boolean; message: string }) => { card.dirty = false; card.message = '' },
   }),
   template: `<main class="liwan-shell-main"><SettingsPage>
@@ -52,5 +53,6 @@ const page = (state: 'edited' | 'failed' | 'saved'): Story['render'] => () => ({
 })
 
 export const Saved: Story = { name: 'كل التغييرات محفوظة', render: page('saved') }
+export const DefaultPending: Story = { name: 'إعداد افتراضي لم يُعتمد', render: page('default') }
 export const Edited: Story = { name: 'بطاقتان غير محفوظتين', render: page('edited') }
 export const SaveFailed: Story = { name: 'تعذّر حفظ بطاقة', render: page('failed') }

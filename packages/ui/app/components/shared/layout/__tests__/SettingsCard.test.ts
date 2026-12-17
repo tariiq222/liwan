@@ -144,6 +144,12 @@ describe('SharedSettingsCard', () => {
     expect(entry.revert).toBeTypeOf('function')
   })
 
+  it('tells the page whether the viewer may edit it, so a view-only card never counts toward the bar', async () => {
+    const page = pageRegistry()
+    await render({ canEdit: false }, page.registry)
+    expect(page.entries.get('followup')?.editable).toBe(false)
+  })
+
   it('keeps its own footer for an action card with a save label, even inside a settings page', async () => {
     const page = pageRegistry()
     const html = await render({ dirty: true, saveLabel: 'APPLY PRESET' }, page.registry)
@@ -182,20 +188,25 @@ describe('SharedSettingsCard focus after a failed save', () => {
     return page.entries.get('c')!
   }
 
-  it('moves focus to the first invalid control and centres it once a save fails', async () => {
+  it('saves without moving focus, so the page bar can focus the first failing card alone', async () => {
+    const control = makeControl()
+    await mountCard('NO', control).submit()
+    expect(control.focus).not.toHaveBeenCalled()
+  })
+
+  it('focuses the first invalid control and centres it when asked after a failed save', async () => {
     const control = makeControl()
     const entry = mountCard('NO', control)
-    expect(await entry.submit()).toBe(true)
+    await entry.submit()
+    expect(entry.focusFailure()).toBe(true)
     expect(control.focus).toHaveBeenCalledWith({ preventScroll: true })
     expect(control.scrollIntoView).toHaveBeenCalledWith({ block: 'center' })
   })
 
-  it('leaves focus alone when the bar says another card takes it, when the save succeeded, or when nothing is invalid', async () => {
-    const control = makeControl()
-    expect(await mountCard('NO', control).submit({ focus: false })).toBe(false)
-    expect(await mountCard('', control).submit()).toBe(false)
-    expect(await mountCard('NO', null).submit()).toBe(false)
-    expect(control.focus).not.toHaveBeenCalled()
+  it('has nothing to focus when no control is invalid and the failure alert is not drawn', async () => {
+    const entry = mountCard('', null)
+    await entry.submit()
+    expect(entry.focusFailure()).toBe(false)
   })
 })
 

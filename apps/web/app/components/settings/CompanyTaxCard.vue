@@ -3,7 +3,7 @@ import type { CompanyTax } from '@liwan/contracts'
 import { ApiError } from '@/composables/useApi'
 import { useSaveCompanyTax } from '@/composables/useCompanyTax'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
-import { optionLocked, registrationChoice, taxDraft, taxErrorKey, taxUpdate, type CompanyTaxDraft, type CompanyTaxPriceMode, type CompanyTaxRegistration } from '@/composables/companyTax'
+import { registrationChoice, taxDraft, taxErrorKey, taxUpdate, type CompanyTaxDraft, type CompanyTaxPriceMode, type CompanyTaxRegistration } from '@/composables/companyTax'
 
 // The establishment's tax setup split into two non-overlapping choices: whether it is registered for VAT, and what the
 // price typed on a product means. Stock stores the price mode once and locks it after the first accounting entry, so the
@@ -68,7 +68,7 @@ const priceModes = computed(() => (['included', 'added'] as const).map((mode: Co
   value: mode,
   label: t(`settings.company.tax.choices.${mode}.label`),
   description: t(`settings.company.tax.choices.${mode}.hint`),
-  disabled: props.tax.locked || optionLocked(props.tax, mode),
+  disabled: props.tax.locked,
   locked: props.tax.locked,
 })))
 const priceModeHint = computed(() => {

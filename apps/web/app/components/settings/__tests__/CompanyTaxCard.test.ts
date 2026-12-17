@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CompanyTax } from '@liwan/contracts'
 import { ApiError } from '../../../composables/useApi'
 import { useSettingsForm } from '../../../composables/settings/useSettingsForm'
-import { optionLocked, registrationChoice, taxDraft, taxErrorKey, taxUpdate } from '../../../composables/companyTax'
+import { registrationChoice, taxDraft, taxErrorKey, taxUpdate } from '../../../composables/companyTax'
 
 const TAX: CompanyTax = { registered: true, price_mode: 'included', choice: 'included', locked: false, can_change: true, is_root_session: true }
 const LOCKED: CompanyTax = { ...TAX, locked: true }
@@ -24,7 +24,7 @@ function run(tax: CompanyTax = TAX, vatNumber: string | null | undefined = '3000
   const draft = Vue.ref(taxDraft(tax))
   const base = {
     _defineComponent: Vue.defineComponent, ref: Vue.ref, computed: Vue.computed, reactive: Vue.reactive, watch: Vue.watch, ApiError,
-    optionLocked, registrationChoice, taxDraft, taxErrorKey, taxUpdate,
+    registrationChoice, taxDraft, taxErrorKey, taxUpdate,
     useI18n: () => ({ t: (key: string) => key }), useToast: () => ({ add: vi.fn() }), useHydrated: () => Vue.ref(true),
     useAccess: () => ({ can: () => false }),
     useSaveCompanyTax: () => ({ mutateAsync }),
@@ -154,7 +154,7 @@ const MODULES: Record<string, unknown> = {
   '@/composables/useApi': { ApiError },
   '@/composables/useCompanyTax': { useSaveCompanyTax: () => ({ mutateAsync: MODULES.mutateAsync as (patch: object) => Promise<CompanyTax> }) },
   '@/composables/settings/useSettingsForm': { useSettingsForm },
-  '@/composables/companyTax': { optionLocked, registrationChoice, taxDraft, taxErrorKey, taxUpdate },
+  '@/composables/companyTax': { registrationChoice, taxDraft, taxErrorKey, taxUpdate },
 }
 
 function loadCard(mutateAsync: (patch: object) => Promise<CompanyTax>, capabilities: string[]) {

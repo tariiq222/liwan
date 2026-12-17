@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { CompanyTaxPatchSchema, type CompanyTax } from '@liwan/contracts'
-import { optionLocked, registrationChoice, taxDraft, taxErrorKey, taxUpdate } from '../companyTax'
+import { registrationChoice, taxDraft, taxErrorKey, taxUpdate } from '../companyTax'
 
 const TAX: CompanyTax = { registered: true, price_mode: 'included', choice: 'included', locked: false, can_change: true, is_root_session: true }
-const LOCKED: CompanyTax = { ...TAX, locked: true }
 const UNREGISTERED: CompanyTax = { ...TAX, registered: false, choice: 'none' }
 
 describe('the tax draft', () => {
@@ -12,14 +11,6 @@ describe('the tax draft', () => {
     expect(taxDraft(UNREGISTERED)).toEqual({ registered: false, priceMode: 'included' })
     expect(registrationChoice(taxDraft(TAX))).toBe('registered')
     expect(registrationChoice(taxDraft(UNREGISTERED))).toBe('unregistered')
-  })
-})
-
-describe('optionLocked', () => {
-  it('locks only a different price mode once the establishment has a journal item', () => {
-    expect(optionLocked(LOCKED, 'added')).toBe(true)
-    expect(optionLocked(LOCKED, 'included')).toBe(false)
-    expect(optionLocked(TAX, 'added')).toBe(false)
   })
 })
 

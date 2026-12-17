@@ -29,3 +29,13 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 export const WithDisabledOption: Story = { name: 'خيارات مع سبب تعطيل' }
+export const Locked: Story = {
+  name: 'خيارات مقفلة',
+  args: {
+    options: [
+      { value: 'included', label: 'السعر شامل الضريبة', description: 'يبقى الخيار المحفوظ بعد أول قيد محاسبي.', locked: true },
+      { value: 'added', label: 'الضريبة تُضاف إلى السعر', description: 'لا يمكن تغييره بعد أول قيد محاسبي.', disabled: true, locked: true },
+    ],
+    modelValue: 'included',
+  },
+}

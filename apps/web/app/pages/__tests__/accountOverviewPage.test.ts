@@ -3,6 +3,7 @@ import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_STUBS, loadShared, renderShared } from '@liwan/ui/test/helpers/renderShared'
 import { createHostNode, findNode, hostRenderer, type HostNode } from '@liwan/ui/test/helpers/hostRenderer'
+import { personalEmptyStatusKey } from '../../utils/personalEmptyStatus'
 
 const file = resolve(import.meta.dirname, '../account/index.vue')
 const summaryCardFile = resolve(import.meta.dirname, '../../components/account/PersonalSummaryCard.vue')
@@ -118,6 +119,7 @@ function overviewOptions({
       useHydrated: () => Vue.ref(true),
     },
     modules: {
+      '@/utils/personalEmptyStatus': { personalEmptyStatusKey },
       '@/components/account/PersonalSummaryCard.vue': { __esModule: true, default: PersonalSummaryCard },
       '@/composables/usePersonalOverview': { usePersonalOverview: () => ({ cards: Vue.computed(() => mapped), attention: Vue.computed(() => []) }) },
       '@/composables/usePersonalOrder': {
@@ -273,6 +275,7 @@ describe('account overview page', () => {
 describe('PersonalSummaryCard zero-value presentation', () => {
   const renderCard = (props: Record<string, unknown>) => renderShared(summaryCardFile, props, {}, {
     messages,
+    modules: { '@/utils/personalEmptyStatus': { personalEmptyStatusKey } },
     stubs: {
       ...DEFAULT_STUBS,
       SharedRecordSection,

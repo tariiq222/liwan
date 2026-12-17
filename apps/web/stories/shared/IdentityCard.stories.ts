@@ -25,3 +25,10 @@ export const WithMarkupSubtitle: Story = {
     template: '<div class="max-w-xl bg-muted p-4"><IdentityCard :id="3" name="خالد العتيبي"><template #badge><StatusBadge size="sm" tone="neutral" label="مؤرشف" /></template><template #subtitle><bdi dir="ltr">khaled@example.com</bdi> · بلا موظف</template></IdentityCard></div>',
   }),
 }
+export const WithActions: Story = {
+  name: 'إجراءات في #actions',
+  render: () => ({
+    components: { IdentityCard, StatusBadge },
+    template: '<div class="max-w-xl bg-muted p-4"><IdentityCard :id="7" name="سارة القحطاني" subtitle="مهندسة برمجيات · التقنية"><template #badge><StatusBadge size="sm" tone="success" label="نشط" /></template><template #actions><UButton color="neutral" variant="outline" label="تعديل" /><UButton color="neutral" variant="outline" label="إعادة تعيين كلمة المرور" /></template></IdentityCard></div>',
+  }),
+}

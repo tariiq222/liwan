@@ -71,24 +71,25 @@ const exportTz = computed(() => me.value?.tz || 'Asia/Riyadh')
         <template #actions>
           <UButton to="/settings/system/storage" size="sm" color="neutral" variant="outline" data-testid="system-storage-open">{{ t('settings.storage.open') }}</UButton>
         </template>
-        <div v-if="storage.data.value" class="space-y-2.5" data-testid="system-storage-summary">
-          <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
-            <span v-if="storageSummary" class="font-medium text-highlighted">
-              {{ storageSummary.limit_mb === null
-                ? t('settings.storage.summaryUsedUnlimited', { used: formatBytes(storageSummary.used_bytes) })
-                : t('settings.storage.summaryUsedOfLimit', { used: formatBytes(storageSummary.used_bytes), limit: mib(storageSummary.limit_mb) }) }}
-            </span>
-            <span v-if="!storageSystemOnly" class="text-muted" data-testid="system-storage-files-count">
-              {{ storageCount > 0 ? t('settings.storage.summaryFiles', { count: storageCount }, storageCount) : t('settings.storage.summaryNoFiles') }}
-            </span>
+        <SharedPageState :loading="storage.isLoading.value" :error="storage.error.value" @retry="storage.refetch()">
+          <div v-if="storage.data.value" class="space-y-2.5" data-testid="system-storage-summary">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <span v-if="storageSummary" class="font-medium text-highlighted">
+                {{ storageSummary.limit_mb === null
+                  ? t('settings.storage.summaryUsedUnlimited', { used: formatBytes(storageSummary.used_bytes) })
+                  : t('settings.storage.summaryUsedOfLimit', { used: formatBytes(storageSummary.used_bytes), limit: mib(storageSummary.limit_mb) }) }}
+              </span>
+              <span v-if="!storageSystemOnly" class="text-muted" data-testid="system-storage-files-count">
+                {{ storageCount > 0 ? t('settings.storage.summaryFiles', { count: storageCount }, storageCount) : t('settings.storage.summaryNoFiles') }}
+              </span>
+            </div>
+            <p v-if="storageSystemOnly" class="text-xs text-muted" data-testid="system-storage-system-only">
+              {{ t('settings.storage.systemDataOnly') }}
+            </p>
+            <SharedProgress v-if="storageUsedPercent !== null" size="sm" :value="storageUsedPercent" :tone="storageTone" :label="t('settings.storage.used')" />
           </div>
-          <p v-if="storageSystemOnly" class="text-xs text-muted" data-testid="system-storage-system-only">
-            {{ t('settings.storage.systemDataOnly') }}
-          </p>
-          <SharedProgress v-if="storageUsedPercent !== null" size="sm" :value="storageUsedPercent" :tone="storageTone" :label="t('settings.storage.used')" />
-        </div>
-        <p v-else-if="storage.isLoading.value" class="text-sm text-muted">{{ t('app.loading') }}</p>
-        <p v-else class="text-sm text-muted">{{ t('settings.storage.companyScope') }}</p>
+          <p v-else class="text-sm text-muted">{{ t('settings.storage.companyScope') }}</p>
+        </SharedPageState>
       </SharedRecordSection>
       <SharedPageState v-if="shows('maintenance')" :loading="isLoading" :error="error" @retry="refetch()">
         <MaintenanceSettings v-if="data" :snapshot="data" :can-edit="canEditMaintenance" :reload="reloadSnapshot" :save-preference="value => preference.mutateAsync(value)" :update-booking="(id, value) => update.mutateAsync({ id, value })" />
@@ -97,12 +98,13 @@ const exportTz = computed(() => me.value?.tz || 'Asia/Riyadh')
         <template #actions>
           <UButton to="/settings/system/export" size="sm" color="neutral" variant="outline" data-testid="system-export-open">{{ t('settings.tenantExport.open') }}</UButton>
         </template>
-        <div v-if="latestExport" class="flex flex-wrap items-center gap-2 text-sm" data-testid="system-export-summary">
-          <SharedStatusBadge size="sm" :tone="exportStateTone(latestExport.state)" :label="t(`settings.tenantExport.states.${latestExport.state}`)" />
-          <span class="text-muted">{{ t('settings.tenantExport.latestAt', { date: formatDateTime(latestExport.finished_at ?? latestExport.requested_at, exportTz) || t('settings.tenantExport.noDate') }) }}</span>
-        </div>
-        <p v-else-if="tenantExports.isLoading.value" class="text-sm text-muted">{{ t('app.loading') }}</p>
-        <p v-else class="text-sm text-muted" data-testid="system-export-empty">{{ t('settings.tenantExport.summaryEmpty') }}</p>
+        <SharedPageState :loading="tenantExports.isLoading.value" :error="tenantExports.error.value" @retry="tenantExports.refetch()">
+          <div v-if="latestExport" class="flex flex-wrap items-center gap-2 text-sm" data-testid="system-export-summary">
+            <SharedStatusBadge size="sm" :tone="exportStateTone(latestExport.state)" :label="t(`settings.tenantExport.states.${latestExport.state}`)" />
+            <span class="text-muted">{{ t('settings.tenantExport.latestAt', { date: formatDateTime(latestExport.finished_at ?? latestExport.requested_at, exportTz) || t('settings.tenantExport.noDate') }) }}</span>
+          </div>
+          <p v-else class="text-sm text-muted" data-testid="system-export-empty">{{ t('settings.tenantExport.summaryEmpty') }}</p>
+        </SharedPageState>
       </SharedRecordSection>
     </template>
   </SharedSettingsPage>

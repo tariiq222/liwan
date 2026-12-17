@@ -7,7 +7,7 @@ import { formatTimezoneLabel } from '@/utils/timezones'
 // It saves with the revision the manager read: a save after someone else's answers 409, keeps the draft and locks the
 // card until the current settings are reloaded.
 const props = defineProps<{ settings: HrShiftSettings; canEdit: boolean; reloadSettings: () => Promise<HrShiftSettings> }>()
-const { t, te, locale } = useI18n()
+const { t, te } = useI18n()
 const hydrated = useHydrated()
 const { mutateAsync: saveSettings } = usePatchHrShiftSettings()
 const schedules = useHrShiftSchedules({ active: 'true', limit: 100, offset: 0 })
@@ -27,7 +27,7 @@ const { draft, state, save, revert, reload } = useSettingsForm<HrShiftSettings, 
   reload: () => props.reloadSettings(),
 })
 const locked = computed(() => !hydrated.value || !props.canEdit || state.value.saving || state.value.reloading || state.value.conflict)
-const companyTimezoneLabel = computed(() => formatTimezoneLabel(props.settings.company_timezone, t, te, locale?.value))
+const companyTimezoneLabel = computed(() => formatTimezoneLabel(props.settings.company_timezone, t, te))
 const items = computed(() => [
   { value: 'company', label: t('hr.shiftSettings.company') },
   { value: 'user', label: t('hr.shiftSettings.user') },

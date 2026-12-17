@@ -68,13 +68,12 @@ const startTimeItems = computed(() => {
 })
 // The saved window's zone formats the release deadlines; the draft only counts once it is saved.
 const timezone = computed(() => props.snapshot.preference?.timezone ?? defaultTimezone.value)
-const timezoneLabel = (zone: string) => formatTimezoneLabel(zone, t, te, locale?.value)
+const timezoneLabel = (zone: string) => formatTimezoneLabel(zone, t, te)
 const timezoneItems = computed(() => {
-  const activeLocale = locale?.value
   const intlZones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []
   const set = new Set<string>([...COMMON_TIMEZONES, ...intlZones])
   if (draft.value.timezone) set.add(draft.value.timezone)
-  return [...set].map(value => ({ value, label: formatTimezoneLabel(value, t, te, activeLocale) }))
+  return [...set].map(value => ({ value, label: formatTimezoneLabel(value, t, te) }))
 })
 const cancelTarget = ref<MaintenanceBooking | null>(null)
 const error = ref('')

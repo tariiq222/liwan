@@ -5,7 +5,7 @@ import { storyContext } from '../support/context'
 const meta = {
   title: 'Launcher/LauncherRow',
   component: LauncherRow,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/apps/index.vue:122', 'بطاقة تطبيق في «كل التطبيقات»: البلاطة والاسم وزر تثبيت هادئ في الزاوية ووصف من سطرين وزر فتح مؤطّر على سطح المكتب، وصف مضغوط على الجوال يفصل فيه خط رأسي بين زر التثبيت وسهم الانتقال.') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/apps/index.vue:39', 'بطاقة تطبيق في «كل التطبيقات»: البلاطة والاسم وزر تثبيت هادئ في الزاوية ووصف من سطرين وزر فتح مؤطّر على سطح المكتب، وصف مضغوط على الجوال يفصل فيه خط رأسي بين زر التثبيت وسهم الانتقال.') },
   args: {
     card: { id: 'projects', labelKey: 'nav.projects', icon: 'i-lucide-folder-kanban', to: '/projects', pinnable: true, category: 'team', plan: 'addon', surface: 'indigo', figures: [] },
     description: 'مساحة واحدة لمتابعة المشاريع وحالتها والخطوة التالية.',

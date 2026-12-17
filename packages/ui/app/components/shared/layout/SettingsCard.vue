@@ -44,10 +44,12 @@ const { t } = useI18n()
 const hydrated = useHydrated()
 const busy = computed(() => !hydrated.value || props.saving || props.reloading)
 // Resolves once the card's save handler returned and its `saving` state settled, so the next card starts afterwards.
-// A failed save then moves focus to the card's first invalid control, unless `focus` is false (the bar saving every card).
+// The card's own submit (Enter in a field, or its footer button) then moves focus to the failure; the page bar saves
+// without it and focuses only the first failing card, after revealing it.
+const registry = useSettingsSaveRegistry()
 const form = useTemplateRef<{ $el: ParentNode }>('form')
 const failure = useTemplateRef<{ $el: unknown }>('failure')
-async function runSave(options?: { focus?: boolean }) {
+async function save() {
   await props.onSave?.()
   if (props.saving) {
     await new Promise<void>((done) => {
@@ -60,7 +62,12 @@ async function runSave(options?: { focus?: boolean }) {
   }
   // The failure message and the field errors reach the DOM on the next render, so the control exists only after it.
   await nextTick()
-  if (options?.focus === false || !props.message) return false
+}
+async function submit() {
+  await save()
+  if (props.message) focusFailure()
+}
+function focusFailure(): boolean {
   if (focusFirstInvalidControl(form.value?.$el)) return true
   // A request failure marks no control invalid: the failure alert itself takes focus, so it is announced and in view.
   const alert = failure.value?.$el as HTMLElement | undefined
@@ -69,23 +76,25 @@ async function runSave(options?: { focus?: boolean }) {
   alert.scrollIntoView({ block: 'center' })
   return true
 }
-const registry = useSettingsSaveRegistry()
 // An action card with its own label owns its button and confirm, so it keeps its footer even inside a settings page.
 const managed = Boolean(registry) && !props.saveLabel
 const showingDefault = computed(() => props.canEdit && props.defaultPending && !props.dirty && !props.saving && !props.reloading && !props.conflict && !props.message && !props.reloadFailed)
 const saved = computed(() => managed && props.canEdit && !busy.value && !props.dirty && !props.defaultPending && !props.conflict && !props.message && !props.reloadFailed)
 const entry = reactive<SettingsSaveEntry>({
   id: props.id,
+  editable: props.canEdit,
   dirty: props.dirty,
   defaultPending: props.canEdit && props.defaultPending,
   saving: props.saving,
   conflict: props.conflict,
   failed: Boolean(props.message),
-  submit: runSave,
+  submit: save,
+  focusFailure,
   revert: () => emit('revert'),
 })
 if (managed && registry) onBeforeUnmount(registry.register(entry))
 watchEffect(() => {
+  entry.editable = props.canEdit
   entry.dirty = props.dirty
   entry.defaultPending = Boolean(props.canEdit && props.defaultPending)
   entry.saving = props.saving
@@ -95,7 +104,7 @@ watchEffect(() => {
 </script>
 
 <template>
-  <UForm ref="form" novalidate :state="{}" :loading-auto="false" class="liwan-form" method="post" data-slot="settings-card" @submit="runSave()">
+  <UForm ref="form" novalidate :state="{}" :loading-auto="false" class="liwan-form" method="post" data-slot="settings-card" @submit="submit()">
     <SharedUnsavedChanges :dirty="canEdit && (dirty || saving)" />
     <SharedRecordSection :id="id" variant="panel" class="liwan-settings-anchor" :title="title" :description="description">
       <template v-if="!canEdit || $slots.actions || (managed && dirty) || showingDefault || saved" #actions>

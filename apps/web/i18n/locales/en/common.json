@@ -416,8 +416,6 @@
     "devicesForgetConfirm": "Confirm forgetting the devices",
     "devicesForgetConfirmHint": "Every other device will need a new code to sign in.",
     "devicesForgetFailed": "The devices could not be revoked.",
-    "currentDevice": "Current device",
-    "noOtherDevices": "No other devices are registered.",
     "otherServices": "Other services",
     "otherServicesHint": "No active items right now — open any service to view its details.",
     "emptyPay": "No approved payslips yet",
@@ -525,14 +523,6 @@
     "unpinShort": "Unpin",
     "alwaysPinned": "Always in sidebar",
     "unpin": "Remove from sidebar",
-    "searchPlaceholder": "Search apps…",
-    "filter": {
-      "label": "Filter apps",
-      "all": "All",
-      "pinned": "Pinned"
-    },
-    "noMatches": "No matching apps",
-    "noMatchesHint": "Try another search term or view all apps.",
     "apps": {
       "appointments": {
         "description": "Customer bookings in one calendar."

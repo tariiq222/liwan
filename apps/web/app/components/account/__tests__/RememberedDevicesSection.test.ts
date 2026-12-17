@@ -9,8 +9,6 @@ const passthrough = Vue.defineComponent({ inheritAttrs: false, setup: (_, { attr
 function renderSection(items: Array<{ id: number; label: string; issued_at: string | null; expires_at: string | null; last_used_at: string | null }>) {
   return renderShared(file, {}, {}, {
     messages: {
-      'account.currentDevice': 'الجهاز الحالي',
-      'account.noOtherDevices': 'لا توجد أجهزة أخرى مسجّلة.',
       'account.devicesForgetAll': 'إلغاء كل الأجهزة الأخرى',
     },
     stubs: {
@@ -39,18 +37,13 @@ describe('RememberedDevicesSection', () => {
     const html = await renderSection([])
     expect(html).toContain('data-testid="account-devices-empty"')
     expect(html).not.toContain('data-testid="account-devices-forget"')
-    expect(html).not.toContain('data-testid="account-devices-only-one"')
   })
 
-  it('marks the sole remembered device as current and shows a quiet note instead of revoking others', async () => {
+  it('keeps revocation available for a single remembered device, which may be another browser', async () => {
     const html = await renderSection([{ id: 1, label: 'Safari · macOS', issued_at: '2026-11-01', expires_at: null, last_used_at: '2026-12-01' }])
     expect(html).toContain('data-testid="account-device"')
     expect(html).toContain('Safari · macOS')
-    expect(html).toContain('data-testid="account-device-current"')
-    expect(html).toContain('الجهاز الحالي')
-    expect(html).toContain('data-testid="account-devices-only-one"')
-    expect(html).toContain('لا توجد أجهزة أخرى مسجّلة.')
-    expect(html).not.toContain('data-testid="account-devices-forget"')
+    expect(html).toContain('data-testid="account-devices-forget"')
     expect(html).not.toContain('data-testid="account-devices-empty"')
   })
 
@@ -63,7 +56,5 @@ describe('RememberedDevicesSection', () => {
     expect(html).toContain('Chrome · iOS')
     expect(html).toContain('data-testid="account-devices-forget"')
     expect(html).toContain('justify-self-start')
-    expect(html).not.toContain('data-testid="account-device-current"')
-    expect(html).not.toContain('data-testid="account-devices-only-one"')
   })
 })

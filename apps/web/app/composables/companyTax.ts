@@ -20,14 +20,6 @@ export function registrationChoice(draft: CompanyTaxDraft): CompanyTaxRegistrati
   return draft.registered ? 'registered' : 'unregistered'
 }
 
-/**
- * Whether picking `mode` would change the price mode the establishment is locked to. Before the first accounting
- * entry nothing is locked; after it only the stored price mode stays open, while registration can always change.
- */
-export function optionLocked(tax: CompanyTax, mode: CompanyTaxPriceMode): boolean {
-  return tax.locked && mode !== tax.price_mode
-}
-
 /** The PATCH body: only the fields that changed, null when the draft holds the saved answer. */
 export function taxUpdate(saved: CompanyTax, draft: CompanyTaxDraft): CompanyTaxPatch | null {
   const patch: CompanyTaxPatch = {}

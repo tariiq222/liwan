@@ -13,7 +13,7 @@ const Bar = loadShared('SettingsSaveBar', { modules, messages })
 const BarBeforeHydration = loadShared('SettingsSaveBar', { modules, messages, hydrated: false })
 
 function entry(patch: Partial<SettingsSaveEntry> = {}): SettingsSaveEntry {
-  return reactive({ id: 'card', dirty: true, saving: false, conflict: false, failed: false, submit: vi.fn(async () => undefined), revert: vi.fn(), ...patch })
+  return reactive({ id: 'card', editable: true, dirty: true, saving: false, conflict: false, failed: false, submit: vi.fn(async () => undefined), focusFailure: vi.fn(() => true), revert: vi.fn(), ...patch })
 }
 
 /** Mounts the bar under a root that provides a settings page registry, as SharedSettingsPage does. */
@@ -36,6 +36,25 @@ function mountBar(entries: SettingsSaveEntry[], hydrated = true): HostNode {
 const byTestId = (host: HostNode, id: string) => findNode(host, node => node.props['data-testid'] === id)
 
 describe('SharedSettingsSaveBar', () => {
+  it('draws nothing for a view-only page: no saved status and no disabled save button', () => {
+    const host = mountBar([entry({ editable: false, dirty: false })])
+    expect(byTestId(host, 'settings-saved-bar')).toBeUndefined()
+    expect(byTestId(host, 'settings-saved-bar-save')).toBeUndefined()
+  })
+
+  it('keeps Revert working on a failed bar after the value was typed back or a default confirmation failed', async () => {
+    for (const patch of [{ dirty: false, failed: true }, { dirty: false, defaultPending: true, failed: true }]) {
+      const card = entry(patch)
+      const host = mountBar([card])
+      const revert = byTestId(host, 'settings-save-bar-revert')!
+      expect(revert.props.disabled).toBeFalsy()
+      const click = revert.props.onClick as () => void
+      click()
+      await nextTick()
+      expect(card.revert).toHaveBeenCalledTimes(1)
+    }
+  })
+
   it('shows a quiet status with a disabled save button until a card changes', async () => {
     const card = entry({ dirty: false })
     const host = mountBar([card])

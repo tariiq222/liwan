@@ -1,17 +1,17 @@
 import { describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, reactive } from 'vue'
 import { createHostNode, hostRenderer } from '../../../test/helpers/hostRenderer'
-import { focusFirstInvalidControl, provideSettingsSave, type SettingsSaveEntry, type SettingsSaveRegistry } from '../useSettingsSave'
+import { focusFirstInvalidControl, provideSettingsSave, type SettingsSaveEntry, type SettingsSaveOptions, type SettingsSaveRegistry } from '../useSettingsSave'
 
 const entry = (id: string, patch: Partial<SettingsSaveEntry> = {}): SettingsSaveEntry => reactive({
-  id, dirty: false, saving: false, conflict: false, failed: false, submit: vi.fn(async () => undefined), revert: vi.fn(), ...patch,
+  id, editable: true, dirty: false, saving: false, conflict: false, failed: false, submit: vi.fn(async () => undefined), focusFailure: vi.fn(() => true), revert: vi.fn(), ...patch,
 })
 
 /** `provide` needs a component instance, so the registry is provided from a throwaway root. */
-function withRegistry(): SettingsSaveRegistry {
+function withRegistry(options?: SettingsSaveOptions): SettingsSaveRegistry {
   let registry: SettingsSaveRegistry | undefined
   const Root = defineComponent({
-    setup() { registry = provideSettingsSave(); return () => h('i') },
+    setup() { registry = provideSettingsSave(options); return () => h('i') },
   })
   const app = hostRenderer.createApp(Root)
   app.mount(createHostNode())
@@ -115,6 +115,27 @@ describe('useSettingsSaveRegistry', () => {
     expect(registry.saving.value).toBe(false)
   })
 
+  it('counts only the cards the viewer may edit, so a view-only page has nothing to save', () => {
+    const registry = withRegistry()
+    registry.register(entry('viewer', { editable: false, dirty: true }))
+    expect(registry.total.value).toBe(0)
+    expect(registry.pending.value).toBe(0)
+    registry.register(entry('editor'))
+    expect(registry.total.value).toBe(1)
+  })
+
+  it('revertAll reverts a card that failed after its value was typed back, and a failed default confirmation', () => {
+    const registry = withRegistry()
+    const typedBack = entry('typedBack', { dirty: false, failed: true })
+    const failedDefault = entry('failedDefault', { dirty: false, defaultPending: true, failed: true })
+    for (const candidate of [typedBack, failedDefault]) registry.register(candidate)
+
+    registry.revertAll()
+
+    expect(typedBack.revert).toHaveBeenCalledTimes(1)
+    expect(failedDefault.revert).toHaveBeenCalledTimes(1)
+  })
+
   it('revertAll reverts every dirty card and nothing else', () => {
     const registry = withRegistry()
     const clean = entry('clean')
@@ -162,20 +183,36 @@ describe('focusFirstInvalidControl', () => {
   })
 })
 
-describe('saveAll focus', () => {
-  it('asks only the first card that focuses an invalid control to do so', async () => {
-    const registry = withRegistry()
-    const calls: Array<boolean | undefined> = []
-    const failing = (id: string, focuses: boolean) => entry(id, {
+describe('saveAll failure pointer', () => {
+  it('reveals and focuses only the first failing card, in page order, after every card has saved', async () => {
+    const order: string[] = []
+    const reveal = vi.fn(async (id: string) => { order.push(`reveal:${id}`) })
+    const registry = withRegistry({ reveal })
+    const failing = (id: string) => entry(id, {
       dirty: true,
-      failed: true,
-      submit: vi.fn(async (options?: { focus?: boolean }) => { calls.push(options?.focus); return focuses && options?.focus !== false }),
+      submit: vi.fn(async () => { order.push(`submit:${id}`) }),
+      focusFailure: vi.fn(() => { order.push(`focus:${id}`); return true }),
     })
-    registry.register(failing('a', false))
-    registry.register(failing('b', true))
-    registry.register(failing('c', true))
+    const ok = entry('ok', { dirty: true })
+    const a = failing('a')
+    const b = failing('b')
+    registry.register(ok)
+    registry.register(a)
+    registry.register(b)
+    a.failed = true
+    b.failed = true
     await registry.saveAll()
-    // `a` has no invalid control and is asked; `b` focuses; `c` is told not to.
-    expect(calls).toEqual([true, true, false])
+    expect(order).toEqual(['submit:a', 'submit:b', 'reveal:a', 'focus:a'])
+    expect(b.focusFailure).not.toHaveBeenCalled()
+  })
+
+  it('points nowhere when every card saved', async () => {
+    const reveal = vi.fn()
+    const registry = withRegistry({ reveal })
+    const card = entry('a', { dirty: true })
+    registry.register(card)
+    await registry.saveAll()
+    expect(reveal).not.toHaveBeenCalled()
+    expect(card.focusFailure).not.toHaveBeenCalled()
   })
 })

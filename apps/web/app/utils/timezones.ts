@@ -47,9 +47,7 @@ export function formatTimezoneLabel(
   zone: string,
   t: (key: string) => string,
   te?: (key: string) => boolean,
-  locale?: string,
 ): string {
-  void locale
   const trimmed = zone.trim()
   if (!trimmed) return ''
   const offset = utcOffset(trimmed)
