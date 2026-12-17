@@ -40,13 +40,16 @@ GitHub is the only system for source, CI, image build and release. The GitHub Ac
 to the private GHCR registry under `ghcr.io/tariiq222` and publishes the release document image
 `ghcr.io/tariiq222/liwan-release:<commit>`.
 
-A push to `main` builds and publishes nothing. A `release/**` tag builds the images for `linux/arm64` and `linux/amd64`
-on two native legs and publishes one document `liwan-release:<commit>` covering both, only when both legs pass; a failed
-leg leaves no document and no staging call. A valid document that exists is final, so a tag published before amd64 was
-added keeps its arm64-only document. A host requires only its own platform, so an amd64 host refuses an arm64-only
-release and needs a new tag on a new commit (the document is keyed by commit and final). The carrier image is always pulled and created with `--platform linux/arm64` (every carrier
-has it; it is a scratch image that is never run), so reading the document does not depend on the host's architecture. The command never reuses a local copy: it pulls the document fresh for the candidate
-commit on every run and removes the image afterwards.
+A push to `main` builds and publishes nothing. A `release/**` tag builds the images for `linux/amd64` only (every LiwanOS
+server is x86_64) in one native job and publishes the document `liwan-release:<commit>` only when that build passes; a
+failed build leaves no document and no staging call. A valid document that exists is final. Every document published so far
+covers `linux/arm64` alone; none covers `linux/amd64`, so an amd64 host refuses them, and such a commit is never rebuilt (the document is
+keyed by commit and final): it needs a new commit. A host requires only its own platform: an arm64 host refuses an
+amd64-only release and an amd64 host refuses an arm64-only one. Use one release tag per commit: the image tags are `<commit>`, so a
+second tag on the same commit could overwrite them. The carrier image is always pulled and created with
+`--platform linux/amd64` (a scratch image that is never run), so reading the document does not depend on the host's
+architecture. The carriers published before the build moved to amd64 are arm64-only and cannot be read this way. The command never reuses a local copy: it pulls the document fresh for the
+candidate commit on every run and removes the image afterwards.
 
 - staging: waits for the build that the release tag starts; the workflow's hook starts the job after it. The x86 staging host is stopped when unused (row A6.7 of the bring-up guide), so start it through OCI and wait until it answers before the release tag is pushed, because the hook calls it.
 - production: only the owner starts the job from Openship, with the tag named in the command. There is no hook.
@@ -58,7 +61,7 @@ commit on every run and removes the image afterwards.
 | `LIWAN_RELEASE_TAG_POLICY=highest` (staging) | the commit of the highest `release/19.0.X.Y.Z` tag (compared by version, not by text) |
 | `LIWAN_RELEASE_TAG_POLICY=explicit` (production) | the commit of the one tag given with `--tag release/19.0.X.Y.Z`; it never picks the highest tag itself |
 
-Every environment shares every rule below; its name and its tag policy come from its config file and shared env file, not from code. Both run on Arm.
+Every environment shares every rule below; its name and its tag policy come from its config file and shared env file, not from code. Both run on x86_64 (owner decision 2026-12-17).
 
 The production job command is `release.py run --environment production --tag <tag>`. Without `--tag` an `explicit` environment refuses
 with `RESULT: refused tag_required`; a tag that does not match `release/19.0.X.Y.Z` is refused as

@@ -3,7 +3,7 @@
 The Contabo host (`158.220.75.44`) now runs only Sentry, the registry that serves Sentry's images and an old Openship
 panel that manages Sentry only. Source, CI, image build and release live on GitHub only (owner decision 2026-11-21, see
 [integration-rules.md](../agents/integration-rules.md#from-task-branch-to-each-environment-owner-decision-2026-11-21)).
-LiwanOS has two server environments, staging and production, both on Oracle (arm64); the owner's machine is development.
+LiwanOS has two server environments, staging and production, both on Oracle (x86_64, owner decision 2026-12-17); the owner's machine is development.
 This page states what is installed on the Contabo host and what is still to be removed from it; it is not a release or
 deployment approval. The release command is in [`deploy/release/README.md`](../../deploy/release/README.md); this page
 does not repeat it.
@@ -23,10 +23,13 @@ could run code on it. Builds run on GitHub-hosted runners. No production credent
 ## Where Openship runs
 
 On 2026-11-21 Openship moved from this host to `liwanos-staging` (fresh install of Openship 1.0.1, compose mode,
-`openship.liwanos.com`, reserved public address). Its edge sits in front of the staging stack and routes to loopback
-`127.0.0.1:18080`. It holds the tracked project `staging.liwanos.com` (domains, certificates and the job hook only;
-never deploy or save it), the job `liwan-staging-release`, and the server record of `liwanos-prod`. On that host its
-CLI is `sudo -H openship --local ...`. The rows to install and wire it are in
+`openship.liwanos.com`, reserved public address). It now runs on `liwanos-prod-x86`, the production host (80.225.72.68;
+its edge owns 80 and 443 there, and in the panel "This Server" is production). The staging host is an SSH server entry
+in it, and the staging host still runs its own `openship-edge` container in front of the staging stack, which routes to
+loopback `127.0.0.1:18080` and which the panel manages over SSH, certificates included. The panel holds the tracked
+project `staging.liwanos.com` (domains, certificates and the job hook only; never deploy or save it) and the job
+`liwan-staging-release`; production's own release job does not exist yet. On the production host its CLI is
+`sudo -H openship --local ...`. The rows to install and wire it are in
 [environment-bringup.md](environment-bringup.md) (section A and the production sections).
 
 ## Removed on 2026-11-21
