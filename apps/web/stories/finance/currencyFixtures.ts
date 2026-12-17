@@ -118,6 +118,7 @@ export const fxCancelledRun = FxRevaluationDetailSchema.parse({
 
 export const fxSettings = FinanceSettingsSchema.parse({
   modules: { assets: true, budgets: true, analytic: true, multi_currency: true, recurring: false, cheques: false, approvals: false },
+  cheques_postdated: 'off',
   statement_locked_lines: 'refuse_file',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
