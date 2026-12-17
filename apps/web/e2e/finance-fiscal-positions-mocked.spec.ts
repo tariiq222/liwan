@@ -393,7 +393,7 @@ async function interceptApi(page: Page) {
           contentType: 'application/json',
           body: JSON.stringify({
             fiscal_position: { id: 10, name: 'مورد خارج المملكة' },
-            lines: [{ taxes: [{ id: 105, name: 'ضريبة استيراد بضائع 0%' }], untaxed: base, tax: 0, total: base }],
+            lines: [{ taxes: [{ id: 105, name: 'ضريبة استيراد بضائع 0%', withholding: null }], untaxed: base, tax: 0, total: base }],
             currency: 'SAR',
             withholding: NO_WITHHOLDING,
           }),
@@ -406,7 +406,7 @@ async function interceptApi(page: Page) {
           contentType: 'application/json',
           body: JSON.stringify({
             fiscal_position: { id: 10, name: 'مورد خارج المملكة' },
-            lines: [{ taxes: [{ id: 106, name: 'ضريبة جمارك استيراد 100%' }], untaxed: 0, tax: base, total: base }],
+            lines: [{ taxes: [{ id: 106, name: 'ضريبة جمارك استيراد 100%', withholding: null }], untaxed: 0, tax: base, total: base }],
             currency: 'SAR',
             withholding: NO_WITHHOLDING,
           }),
@@ -418,7 +418,7 @@ async function interceptApi(page: Page) {
         contentType: 'application/json',
         body: JSON.stringify({
           fiscal_position: { id: 10, name: 'مورد خارج المملكة' },
-          lines: [{ taxes: [{ id: 107, name: 'ضريبة خدمات مستوردة 15% (احتساب عكسي)' }], untaxed: base, tax: 0, total: base }],
+          lines: [{ taxes: [{ id: 107, name: 'ضريبة خدمات مستوردة 15% (احتساب عكسي)', withholding: null }], untaxed: base, tax: 0, total: base }],
           currency: 'SAR',
           withholding: NO_WITHHOLDING,
         }),
@@ -462,7 +462,7 @@ async function interceptApi(page: Page) {
           quantity: line.quantity ?? 1,
           price_unit: line.price_unit ?? 0,
           discount: line.discount ?? 0,
-          taxes: line.purchase_nature === 'goods' ? [{ id: 105, name: 'ضريبة استيراد بضائع 0%' }] : [{ id: 106, name: 'ضريبة جمارك استيراد 100%' }],
+          taxes: line.purchase_nature === 'goods' ? [{ id: 105, name: 'ضريبة استيراد بضائع 0%', withholding: null }] : [{ id: 106, name: 'ضريبة جمارك استيراد 100%', withholding: null }],
           price_subtotal: line.purchase_nature === 'customs_vat' ? 0 : total,
           price_total: total,
           analytic_distribution: [],

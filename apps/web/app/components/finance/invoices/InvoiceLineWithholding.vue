@@ -16,7 +16,10 @@ const props = defineProps<{
   canReadTaxes: boolean
   /** The server's refusal of this line's taxes, shown at the control. */
   error?: string
-  /** True while the options shown are from an older answer: the control stays in place and the line is marked busy. */
+  /**
+   * True while the answer the control waits for has not arrived: it stays in place, keeps keyboard focus and is marked
+   * `aria-disabled`, and input is ignored (a disabled control would drop focus while the user is on it).
+   */
   updating?: boolean
 }>()
 const emit = defineEmits<{ select: [option: FinanceInvoiceWithholdingOption | null] }>()
@@ -38,6 +41,7 @@ const categoryItems = computed(() => [
 ])
 
 function pickCategory(value: unknown) {
+  if (props.updating) return
   const next = value === NONE || !value ? null : value as FinanceWithholdingCategory
   category.value = next
   // The deducted tax is the default of a category; an unavailable one leaves the choice to the user.
@@ -58,7 +62,7 @@ const kindCards = computed(() => WITHHOLDING_KINDS.map((kind: FinanceWithholding
 }))
 
 function pickKind(value: string) {
-  if (!category.value) return
+  if (props.updating || !category.value) return
   emit('select', withholdingOption(props.options, category.value, value as FinanceWithholdingKind))
 }
 
@@ -86,6 +90,7 @@ const markMessage = computed(() => props.state === 'missing'
         :items="categoryItems"
         class="w-full"
         :disabled="disabled"
+        :aria-disabled="updating ? 'true' : undefined"
         :aria-label="t('sharedLines.aria', { number: index + 1, field: t('financeDocuments.withholding.category') })"
         :data-testid="`finance-line-withholding-category-${index}`"
         @update:model-value="pickCategory"

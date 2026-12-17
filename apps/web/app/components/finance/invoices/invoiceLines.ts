@@ -7,6 +7,7 @@ import type {
   FinanceInvoiceTaxPreviewLineInput,
   FinanceInvoiceTaxPreviewRequest,
   FinancePurchaseNature,
+  FinanceWithholdingKind,
 } from '@liwan/contracts'
 import type { FinanceMoveType } from './invoiceKinds'
 import { lineAmount, parseDecimal } from '../../shared/form/lineEditor'
@@ -28,6 +29,18 @@ export function offersProduct(moveType: FinanceMoveType): boolean {
   return moveType === 'out_invoice' || moveType === 'out_refund'
 }
 
+/** What the server says a tax of a line is: a withholding tax (`D` deducted, `G` company-borne) or plain VAT. */
+export type TaxKind = FinanceWithholdingKind | 'vat'
+/** The kind of a tax id, or undefined while it is not known: an unknown tax is never dropped by the editor. */
+export type TaxKindOf = (id: number) => TaxKind | undefined
+/** Why a withholding tax the user had chosen left a line; the line says so until it is chosen again. */
+export type LineNotice = 'vendor' | 'nature' | 'product' | 'defaults'
+
+/** The kind the server states for a tax of a line (`withholding` is null for any tax that is not a withholding tax). */
+export function taxKindOfTax(tax: { withholding: FinanceWithholdingKind | null }): TaxKind {
+  return tax.withholding ?? 'vat'
+}
+
 /** One line of the editor as typed: numbers stay strings until they are validated. */
 export interface InvoiceLineDraft {
   key: number
@@ -46,6 +59,14 @@ export interface InvoiceLineDraft {
   /** Explicit supply nature on vendor bills/refunds (`goods`, `service`, `customs_vat`); null when unset or domestic default. */
   purchaseNature: FinancePurchaseNature | null
   noTax: boolean
+  /** The kinds of the taxes the line was loaded with, so the editor never has to guess which of them is withholding. */
+  taxKinds: Record<number, TaxKind>
+  /** The line's taxes as they were when "No tax" went on, restored when it goes off. */
+  taxMemory?: { taxIds: number[] | null }
+  /** Withholding taxes to put back next to the VAT the server resolves for the line (it is not known yet). */
+  pendingWithholding?: number[]
+  /** A withholding tax the user chose was removed from the line for this reason. */
+  notice?: LineNotice
 }
 
 export interface InvoiceFormDraft {
@@ -64,7 +85,7 @@ export type InvoiceFormErrors = { partner: boolean; dueBeforeDate: boolean; line
 
 let nextKey = 1
 export function newLine(): InvoiceLineDraft {
-  return { key: nextKey++, name: '', quantity: '1', priceUnit: '', discount: '0', productId: null, productName: '', taxIds: null, accountId: null, assetProfileId: null, purchaseNature: null, noTax: false }
+  return { key: nextKey++, name: '', quantity: '1', priceUnit: '', discount: '0', productId: null, productName: '', taxIds: null, accountId: null, assetProfileId: null, purchaseNature: null, noTax: false, taxKinds: {} }
 }
 
 export function emptyInvoiceDraft(): InvoiceFormDraft {
@@ -72,6 +93,7 @@ export function emptyInvoiceDraft(): InvoiceFormDraft {
 }
 
 function lineFromRecord(line: FinanceInvoiceLine): InvoiceLineDraft {
+  const kinds = line.taxes.map(tax => [tax.id, taxKindOfTax(tax)] as const)
   return {
     key: nextKey++,
     name: line.name,
@@ -84,7 +106,9 @@ function lineFromRecord(line: FinanceInvoiceLine): InvoiceLineDraft {
     accountId: line.account?.id ?? null,
     assetProfileId: line.asset_profile?.id ?? null,
     purchaseNature: line.purchase_nature,
-    noTax: line.taxes.length === 0,
+    // "No tax" is about VAT: a line whose only taxes are withholding reopens as a no-VAT line that still carries them.
+    noTax: line.taxes.every(tax => tax.withholding !== null),
+    taxKinds: Object.fromEntries(kinds),
   }
 }
 
@@ -127,6 +151,23 @@ export function hasInvoiceErrors(errors: InvoiceFormErrors): boolean {
   return errors.partner || errors.dueBeforeDate || errors.lines.some(line => Object.keys(line).length > 0)
 }
 
+/** The ids of a line's taxes that are known to be withholding taxes. */
+export function withholdingTaxIds(line: Pick<InvoiceLineDraft, 'taxIds'>, kindOf: TaxKindOf): number[] {
+  return (line.taxIds ?? []).filter((id) => { const kind = kindOf(id); return kind === 'D' || kind === 'G' })
+}
+
+/**
+ * Hands a line's taxes back to the server's resolver and forgets what was remembered for "No tax". A withholding tax the
+ * user had chosen goes with them, so the line says why (`notice`) instead of losing it silently.
+ */
+export function handTaxesToServer(line: InvoiceLineDraft, reason: LineNotice, kindOf: TaxKindOf): void {
+  const hadWithholding = withholdingTaxIds(line, kindOf).length > 0 || (line.pendingWithholding?.length ?? 0) > 0
+  line.taxIds = null
+  delete line.taxMemory
+  delete line.pendingWithholding
+  if (hadWithholding) line.notice = reason
+}
+
 /**
  * Picking a product fills the label and the unit price as typed on it, and hands the taxes back to the server (the
  * product's own); the line stays editable. The pick's price is in the company currency: on a document in another
@@ -138,10 +179,11 @@ export function applyLineProduct(
   line: InvoiceLineDraft,
   product: { id: number; name: string; unit_price: number; currency: { name: string } } | null,
   invoiceCurrency: string | null,
+  kindOf: TaxKindOf,
 ): void {
   line.productId = product?.id ?? null
   line.productName = product?.name ?? ''
-  line.taxIds = null
+  handTaxesToServer(line, 'product', kindOf)
   line.noTax = false
   if (!product) return
   line.name = product.name
@@ -152,20 +194,22 @@ export function applyLineProduct(
  * Changing purchase nature hands tax resolution back to the server so stale domestic or prior-nature tax IDs
  * never conflict with the required Saudi import VAT treatment.
  */
-export function applyLinePurchaseNature(line: InvoiceLineDraft, nature: FinancePurchaseNature | null): void {
+export function applyLinePurchaseNature(line: InvoiceLineDraft, nature: FinancePurchaseNature | null, kindOf: TaxKindOf): void {
   line.purchaseNature = nature
-  line.taxIds = null
+  handTaxesToServer(line, 'nature', kindOf)
   if (nature !== null) line.noTax = false
 }
 
 /**
  * Changing the partner may change the effective fiscal position or domestic vs cross-border treatment, so
  * previously loaded line tax IDs are handed back to the server resolver while explicit "no tax" flags stay intact
- * (a withholding tax chosen for the old vendor is dropped on every line, as it was offered by that vendor's prompt).
+ * (a withholding tax chosen for the old vendor is dropped on every line, as it was offered by that vendor's prompt, and the
+ * line says so).
  */
-export function resetLineTaxesOnPartnerChange(lines: InvoiceLineDraft[]): void {
+export function resetLineTaxesOnPartnerChange(lines: InvoiceLineDraft[], kindOf: TaxKindOf): void {
   for (const line of lines) {
-    line.taxIds = line.noTax ? [] : null
+    handTaxesToServer(line, 'vendor', kindOf)
+    if (line.noTax) line.taxIds = []
   }
 }
 

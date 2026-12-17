@@ -126,6 +126,8 @@ const OPTIONS = [
   wht(211, 'استقطاع 15% إتاوات (مخصوم)', 'D', 'royalties', 15, true),
   wht(212, 'استقطاع 15% إتاوات (تتحمله الشركة)', 'G', 'royalties', 15, true),
 ]
+// The kind the server states for a tax of a line: the offered withholding taxes are D or G, every other tax is plain VAT (null).
+const kindOfTax = (id: number) => OPTIONS.find(option => option.tax.id === id)?.kind ?? null
 const TAX_NAMES = new Map<number, string>([[VAT.id, VAT.name], ...OPTIONS.map(option => [option.tax.id, option.tax.name] as [number, string])])
 
 const APPROVAL = {
@@ -166,7 +168,7 @@ function makeBill(id: number, over: { name: string | null; state: 'draft' | 'pos
 }
 
 const billLine = (id: number, name: string, nature: 'service' | 'goods', price: number, taxes: Array<{ id: number; name: string }>) => ({
-  id, name, product: null, account: { id: 50, name: 'مشتريات' }, quantity: 1, price_unit: price, discount: 0, taxes,
+  id, name, product: null, account: { id: 50, name: 'مشتريات' }, quantity: 1, price_unit: price, discount: 0, taxes: taxes.map(tax => ({ ...tax, withholding: kindOfTax(tax.id) })),
   price_subtotal: price, price_total: price, analytic_distribution: [], asset_profile: null, asset: null, purchase_nature: nature,
 })
 
@@ -350,7 +352,7 @@ function taxPreview(payload: { lines: Array<{ tax_ids?: number[]; purchase_natur
   return {
     body: {
       fiscal_position: null,
-      lines: lines.map(line => ({ taxes: line.ids.map(id => ({ id, name: TAX_NAMES.get(id) ?? `Tax ${id}` })), untaxed: line.price, tax: 0, total: line.price })),
+      lines: lines.map(line => ({ taxes: line.ids.map(id => ({ id, name: TAX_NAMES.get(id) ?? `Tax ${id}`, withholding: kindOfTax(id) })), untaxed: line.price, tax: 0, total: line.price })),
       currency: 'SAR',
       withholding: { mode: withholdingMode, applicable, options: applicable ? OPTIONS : [], missing_line_indexes: applicable ? missing : [] },
     },
@@ -758,6 +760,127 @@ test('FIN-646 while a new answer loads the editor shows no old total, tax, mark 
   // The goods line needs no withholding, so the fresh answer removes the control.
   await expect(lineBox(page, 0)).toHaveCount(0)
   await expect(page.getByTestId('finance-invoice-withholding-summary')).toHaveCount(0)
+})
+
+const noTaxSwitch = (page: Page) => page.getByRole('switch', { name: 'بدون ضريبة' }).first()
+const previewedTaxes = (page: Page) => page.getByTestId('finance-line-preview-taxes-0')
+const rejectBillSave = () => { rejectNextBillPatch = { status: 422, body: { code: 'invalid', message: 'stay on the form' } } }
+
+test('FIN-650 "No tax" can be switched back and brings the taxes of the line back with the chosen withholding', async ({ page }) => {
+  await openBillEditor(page)
+  await pickCategory(page, 0, /إتاوات/)
+  await expect(previewedTaxes(page)).toContainText(VAT.name)
+  await expect(previewedTaxes(page)).toContainText('استقطاع 15% إتاوات (مخصوم)')
+  await noTaxSwitch(page).click()
+  await expect(previewedTaxes(page)).not.toContainText(VAT.name)
+  await expect(previewedTaxes(page)).toContainText('استقطاع 15% إتاوات (مخصوم)')
+  await noTaxSwitch(page).click()
+  await expect(noTaxSwitch(page)).not.toBeChecked()
+  await expect(previewedTaxes(page)).toContainText(VAT.name)
+  await expect(previewedTaxes(page)).toContainText('استقطاع 15% إتاوات (مخصوم)')
+  rejectBillSave()
+  await page.getByTestId('finance-invoice-submit').click()
+  await expect.poll(() => billPatches.length).toBe(1)
+  expect(billPatches[0]?.lines[0]?.tax_ids).toEqual([107, 211])
+})
+
+test('FIN-651 with withholding off, and before any answer arrives, "No tax" still keeps the withholding the bill carries', async ({ page }) => {
+  withholdingMode = 'off'
+  bills[70] = makeBill(70, {
+    name: null, state: 'draft', residual: 1000, total: 1000,
+    lines: [billLine(701, 'استشارة هندسية', 'service', 1000, [VAT, OPTIONS[2]!.tax])],
+  })
+  // No answer ever arrives while the switch is used: what is kept comes from the kinds the saved bill states.
+  const held = holdUntilReleased()
+  holdTaxPreview = held.held
+  await openBillEditor(page)
+  await expect(lineBox(page, 0)).toHaveCount(0)
+  await noTaxSwitch(page).click()
+  rejectBillSave()
+  await page.getByTestId('finance-invoice-submit').click()
+  await expect.poll(() => billPatches.length).toBe(1)
+  expect(billPatches[0]?.lines[0]?.tax_ids).toEqual([211])
+  await noTaxSwitch(page).click()
+  rejectBillSave()
+  await page.getByTestId('finance-invoice-submit').click()
+  await expect.poll(() => billPatches.length).toBe(2)
+  expect(billPatches[1]?.lines[0]?.tax_ids).toEqual([107, 211])
+  held.release()
+})
+
+test('FIN-652 a saved line whose only tax is withholding reopens with "No tax" on, and switching it off lets the server resolve VAT beside it', async ({ page }) => {
+  bills[70] = makeBill(70, {
+    name: null, state: 'draft', residual: 1000, total: 1000,
+    lines: [billLine(701, 'استشارة هندسية', 'service', 1000, [OPTIONS[2]!.tax])],
+  })
+  await openBillEditor(page)
+  await expect(noTaxSwitch(page)).toBeChecked()
+  await expect(lineBox(page, 0)).toHaveAttribute('data-state', 'covered', { timeout: 15_000 })
+  await noTaxSwitch(page).click()
+  // The server resolves its default VAT for the line and the withholding the line kept is put back beside it.
+  await expect(previewedTaxes(page)).toContainText(VAT.name)
+  await expect(previewedTaxes(page)).toContainText('استقطاع 15% إتاوات (مخصوم)')
+  rejectBillSave()
+  await page.getByTestId('finance-invoice-submit').click()
+  await expect.poll(() => billPatches.length).toBe(1)
+  expect(billPatches[0]?.lines[0]?.tax_ids).toEqual([107, 211])
+})
+
+test('FIN-653 using the default taxes also switches "No tax" off and says a removed withholding was removed', async ({ page }) => {
+  await openBillEditor(page)
+  bills[70] = makeBill(70, {
+    name: null, state: 'draft', residual: 1000, total: 1000,
+    lines: [billLine(701, 'استشارة هندسية', 'service', 1000, [OPTIONS[2]!.tax, OPTIONS[3]!.tax])],
+  })
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.getByTestId('finance-invoice-edit').click()
+  await expect(noTaxSwitch(page)).toBeChecked()
+  await expect(page.getByTestId('finance-line-taxes-refused-0')).toBeVisible({ timeout: 15_000 })
+  await page.getByTestId('finance-line-taxes-reset-0').click()
+  await expect(noTaxSwitch(page)).not.toBeChecked()
+  await expect(page.getByTestId('finance-line-withholding-removed-0')).toContainText('أُزيلت ضريبة الاستقطاع')
+  await expect(lineBox(page, 0)).toHaveAttribute('data-state', 'missing', { timeout: 15_000 })
+  // The notice stays until dismissed or the withholding is chosen again.
+  await page.getByTestId('finance-line-withholding-removed-dismiss-0').click()
+  await expect(page.getByTestId('finance-line-withholding-removed-0')).toHaveCount(0)
+})
+
+test('FIN-654 a line already on the default taxes that the server refuses offers the setup remedy instead of a reset', async ({ page }) => {
+  await openBillEditor(page)
+  bills[70] = makeBill(70, {
+    name: null, state: 'draft', residual: 1000, total: 1000,
+    lines: [billLine(701, 'استشارة هندسية', 'service', 1000, [OPTIONS[2]!.tax, OPTIONS[3]!.tax])],
+  })
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.getByTestId('finance-invoice-edit').click()
+  await expect(page.getByTestId('finance-line-taxes-reset-0')).toBeVisible({ timeout: 15_000 })
+  // The reset itself meets a refusal: the line is on the default taxes now, so the fault is the tax setup, not the line.
+  refuseNextTaxPreview = { field: 'lines[0].tax_ids', reason: 'withholding_tax_invalid' }
+  await page.getByTestId('finance-line-taxes-reset-0').click()
+  await expect(page.getByTestId('finance-line-taxes-setup-0')).toHaveAttribute('href', /\/settings\/apps\/finance\/taxes/, { timeout: 15_000 })
+  await expect(page.getByTestId('finance-line-taxes-reset-0')).toHaveCount(0)
+  await expect(noTaxSwitch(page)).not.toBeChecked()
+})
+
+test('FIN-655 the control keeps keyboard focus and ignores input while the next answer loads', async ({ page }) => {
+  await openBillEditor(page)
+  await expect(lineBox(page, 0)).toBeVisible({ timeout: 15_000 })
+  const held = holdUntilReleased()
+  holdTaxPreview = held.held
+  await pickCategory(page, 0, /إتاوات/)
+  const category = page.getByTestId('finance-line-withholding-category-0')
+  await expect(lineBox(page, 0)).toHaveAttribute('aria-busy', 'true')
+  await expect(category).toBeFocused()
+  await expect(category).toHaveAttribute('aria-disabled', 'true')
+  await expect(category).not.toHaveAttribute('disabled', /.*/)
+  // Input in the meantime is ignored: the category still reads royalties after trying another one.
+  await category.click({ force: true })
+  await page.getByRole('option', { name: /الإيجار/ }).click()
+  await expect(category).toContainText('إتاوات')
+  held.release()
+  await expect(lineBox(page, 0)).not.toHaveAttribute('aria-busy', 'true')
+  await expect(category).not.toHaveAttribute('aria-disabled', 'true')
+  await expect(category).toContainText('إتاوات')
 })
 
 // --- Payment form -------------------------------------------------------------------------------------------------

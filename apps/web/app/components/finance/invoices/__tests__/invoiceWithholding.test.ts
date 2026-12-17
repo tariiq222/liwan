@@ -1,7 +1,7 @@
 import type { FinanceInvoiceWithholdingOption, FinanceInvoiceWithholdingPreview } from '@liwan/contracts'
 import { describe, expect, it } from 'vitest'
-import { buildLinePayload, lineTaxIds, newLine } from '../invoiceLines'
-import { applyLineWithholding, selectedWithholding, setLineNoTax, withholdingCategories, withholdingLineState, withholdingOption, withWithholdingTax } from '../invoiceWithholding'
+import { buildLinePayload, handTaxesToServer, lineTaxIds, newLine } from '../invoiceLines'
+import { applyLineWithholding, mergeResolvedVat, selectedWithholding, setLineNoTax, withholdingCategories, withholdingLineState, withholdingOption, withWithholdingTax } from '../invoiceWithholding'
 
 const option = (id: number, kind: 'D' | 'G', category: FinanceInvoiceWithholdingOption['category'], active = true): FinanceInvoiceWithholdingOption =>
   ({ tax: { id, name: `WHT ${id}` }, kind, category, rate: 5, active })
@@ -37,26 +37,67 @@ describe('invoice withholding helpers', () => {
   })
 })
 
+// What the server said about each tax: 7 and 8 are VAT, 11 to 22 are the offered withholding taxes.
+const KINDS: Record<number, 'D' | 'G' | 'vat'> = { 7: 'vat', 8: 'vat', 11: 'D', 12: 'G', 21: 'D', 22: 'G' }
+const kindOf = (id: number) => KINDS[id]
+const nothingKnown = () => undefined
+
 describe('withholding and the "No tax" switch', () => {
-  it('keeps the withholding tax when VAT is switched off, so the line still reads and sends it', () => {
+  it('keeps the withholding tax when VAT goes off, so the line still reads and sends it, even with no options known', () => {
     const line = { ...newLine(), taxIds: [7, 21], noTax: false }
-    setLineNoTax(line, true, OPTIONS)
-    expect(line).toMatchObject({ noTax: true, taxIds: [21] })
+    setLineNoTax(line, true, kindOf)
+    expect(line).toMatchObject({ noTax: true, taxIds: [21], taxMemory: { taxIds: [7, 21] } })
     expect(selectedWithholding(OPTIONS, lineTaxIds(line))?.tax.id).toBe(21)
     expect(buildLinePayload({ ...line, name: 'x', priceUnit: '1' }).tax_ids).toEqual([21])
   })
 
-  it('hands the taxes back to the server when VAT is switched on again', () => {
-    const line = { ...newLine(), taxIds: [21], noTax: true }
-    setLineNoTax(line, false, OPTIONS)
-    expect(line).toMatchObject({ noTax: false, taxIds: null })
-    expect(selectedWithholding(OPTIONS, lineTaxIds(line))).toBeNull()
+  it('restores the remembered taxes when VAT comes back, with the withholding the line carries by then', () => {
+    const line = { ...newLine(), taxIds: [7, 21], noTax: false }
+    setLineNoTax(line, true, kindOf)
+    applyLineWithholding(line, OPTIONS, OPTIONS[3]!, null)
+    expect(line.taxIds).toEqual([22])
+    setLineNoTax(line, false, kindOf)
+    expect(line).toMatchObject({ noTax: false, taxIds: [7, 22] })
+    expect(line.taxMemory).toBeUndefined()
   })
 
-  it('drops everything when no options are known and the line carries VAT only', () => {
+  it('survives an accidental on and off on a zero-rated sale line or a line with the default taxes', () => {
+    const zero = { ...newLine(), taxIds: [8], noTax: false }
+    setLineNoTax(zero, true, kindOf)
+    expect(zero.taxIds).toEqual([])
+    setLineNoTax(zero, false, kindOf)
+    expect(zero).toMatchObject({ noTax: false, taxIds: [8] })
+    const fresh = newLine()
+    setLineNoTax(fresh, true, nothingKnown)
+    setLineNoTax(fresh, false, nothingKnown)
+    expect(fresh).toMatchObject({ noTax: false, taxIds: null })
+    expect(fresh.pendingWithholding).toBeUndefined()
+  })
+
+  it('with nothing to restore lets the server resolve VAT and puts the chosen withholding back beside it', () => {
+    const line = { ...newLine(), taxIds: [21], noTax: true }
+    setLineNoTax(line, false, kindOf)
+    expect(line).toMatchObject({ noTax: false, taxIds: null, pendingWithholding: [21] })
+    // The server's default for the line arrives: its VAT and the withholding the line kept.
+    expect(mergeResolvedVat(line, [{ id: 7 }, { id: 11 }], kindOf)).toBe(true)
+    expect(line.taxIds).toEqual([7, 21])
+    expect(line.pendingWithholding).toBeUndefined()
+    expect(mergeResolvedVat(line, [{ id: 7 }], kindOf)).toBe(false)
+  })
+
+  it('never drops a tax whose kind is not known yet', () => {
+    const line = { ...newLine(), taxIds: [7, 21], noTax: false }
+    setLineNoTax(line, true, nothingKnown)
+    expect(line.taxIds).toEqual([7, 21])
+    setLineNoTax(line, false, nothingKnown)
+    expect(line.taxIds).toEqual([7, 21])
+  })
+
+  it('is a no-op when the switch is already in that position', () => {
     const line = { ...newLine(), taxIds: [7], noTax: false }
-    setLineNoTax(line, true, [])
-    expect(line).toMatchObject({ noTax: true, taxIds: [] })
+    setLineNoTax(line, false, kindOf)
+    expect(line).toMatchObject({ taxIds: [7], noTax: false })
+    expect(line.taxMemory).toBeUndefined()
   })
 
   it('picks a withholding on a "no tax" line without turning VAT back on, and choosing none returns to plain "no tax"', () => {
@@ -79,5 +120,29 @@ describe('withholding and the "No tax" switch', () => {
     expect(line.taxIds).toBeNull()
     expect(applyLineWithholding(line, OPTIONS, OPTIONS[2]!, [7])).toBe(true)
     expect(line.taxIds).toEqual([7, 21])
+  })
+
+  it('a new choice settles what the line was waiting to keep and clears the removed-notice', () => {
+    const line = { ...newLine(), taxIds: null, noTax: false, pendingWithholding: [21], notice: 'vendor' as const }
+    applyLineWithholding(line, OPTIONS, OPTIONS[3]!, [7])
+    expect(line).toMatchObject({ taxIds: [7, 22] })
+    expect(line.pendingWithholding).toBeUndefined()
+    expect(line.notice).toBeUndefined()
+  })
+})
+
+describe('taxes handed back to the server', () => {
+  it('says so on the line when a chosen withholding tax goes with them, and only then', () => {
+    const withTax = { ...newLine(), taxIds: [7, 21] }
+    handTaxesToServer(withTax, 'nature', kindOf)
+    expect(withTax).toMatchObject({ taxIds: null, notice: 'nature' })
+    const vatOnly = { ...newLine(), taxIds: [7] }
+    handTaxesToServer(vatOnly, 'nature', kindOf)
+    expect(vatOnly.notice).toBeUndefined()
+    const waiting = { ...newLine(), taxIds: null, pendingWithholding: [21], taxMemory: { taxIds: [7] } }
+    handTaxesToServer(waiting, 'defaults', kindOf)
+    expect(waiting).toMatchObject({ notice: 'defaults' })
+    expect(waiting.pendingWithholding).toBeUndefined()
+    expect(waiting.taxMemory).toBeUndefined()
   })
 })

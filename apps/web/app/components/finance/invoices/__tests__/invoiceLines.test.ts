@@ -99,13 +99,25 @@ describe('editor state', () => {
     currency: 'SAR', amount_untaxed: 30, amount_tax: 4.5, amount_total: 34.5, amount_residual: 34.5,
     fiscal_position: null,
     zatca: null, zatca_environment: null, debit_origin: null, credit_origin: null, approval: NO_APPROVAL, allowed_actions: [], blocked_actions: [],
-    lines: [{ id: 1, name: 'Item', product: null, account: { id: 40, name: 'Purchases' }, quantity: 3, price_unit: 10, discount: 0, taxes: [{ id: 2, name: 'VAT' }], price_subtotal: 30, price_total: 34.5, analytic_distribution: [], asset_profile: null, asset: null, purchase_nature: null }],
+    lines: [{ id: 1, name: 'Item', product: null, account: { id: 40, name: 'Purchases' }, quantity: 3, price_unit: 10, discount: 0, taxes: [{ id: 2, name: 'VAT', withholding: null }], price_subtotal: 30, price_total: 34.5, analytic_distribution: [], asset_profile: null, asset: null, purchase_nature: null }],
   }
 
   it('loads a record with its taxes and account so a patch keeps them', () => {
     const draft = invoiceDraftFromRecord(record)
     expect(draft).toMatchObject({ partnerId: 5, invoiceDate: '2026-04-01', invoiceDateDue: null, ref: 'R1' })
     expect(buildLinePayload(draft.lines[0]!)).toEqual({ name: 'Item', quantity: 3, price_unit: 10, discount: 0, tax_ids: [2], account_id: 40 })
+  })
+
+  it('reopens a line whose only tax is withholding as a no-VAT line that still carries it', () => {
+    const lineWith = (taxes: Array<{ id: number; name: string; withholding: 'D' | 'G' | null }>) => ({ ...record, lines: record.lines.map(line => ({ ...line, taxes })) })
+    const onlyWithholding = invoiceDraftFromRecord(lineWith([{ id: 21, name: 'WHT', withholding: 'D' }])).lines[0]!
+    expect(onlyWithholding).toMatchObject({ noTax: true, taxIds: [21], taxKinds: { 21: 'D' } })
+    expect(buildLinePayload(onlyWithholding).tax_ids).toEqual([21])
+    const both = invoiceDraftFromRecord(lineWith([{ id: 2, name: 'VAT', withholding: null }, { id: 21, name: 'WHT', withholding: 'G' }])).lines[0]!
+    expect(both).toMatchObject({ noTax: false, taxIds: [2, 21], taxKinds: { 2: 'vat', 21: 'G' } })
+    expect(invoiceDraftFromRecord(lineWith([])).lines[0]).toMatchObject({ noTax: true, taxIds: [] })
+    // A zero-rated VAT is still VAT: the line is taxed.
+    expect(invoiceDraftFromRecord(lineWith([{ id: 3, name: 'Zero 0%', withholding: null }])).lines[0]!.noTax).toBe(false)
   })
 
   it('keeps the asset profile of a bill line through the load and save round trip', () => {
@@ -169,6 +181,8 @@ describe('the asset profile of a line', () => {
   })
 })
 
+const unknownKind = () => undefined
+const kinds = (map: Record<number, 'D' | 'G' | 'vat'>) => (id: number) => map[id]
 const SAR = { name: 'SAR' }
 
 describe('a product on a line', () => {
@@ -178,7 +192,7 @@ describe('a product on a line', () => {
 
   it('picking fills the label and the unit price, hands the taxes back to the server and sends the product', () => {
     const line = { ...newLine(), name: 'old', priceUnit: '5', taxIds: [3], noTax: true }
-    applyLineProduct(line, { id: 9, name: 'Audit', unit_price: 120.5, currency: SAR }, null)
+    applyLineProduct(line, { id: 9, name: 'Audit', unit_price: 120.5, currency: SAR }, null, unknownKind)
     expect(line).toMatchObject({ productId: 9, productName: 'Audit', name: 'Audit', priceUnit: '120.5', taxIds: null, noTax: false })
     const payload = buildLinePayload(line)
     expect(payload).toMatchObject({ product_id: 9, name: 'Audit', price_unit: 120.5 })
@@ -187,10 +201,10 @@ describe('a product on a line', () => {
 
   it('a document in the pick currency copies the price, one in another currency leaves it for the server', () => {
     const same = newLine()
-    applyLineProduct(same, { id: 9, name: 'Audit', unit_price: 200, currency: SAR }, 'SAR')
+    applyLineProduct(same, { id: 9, name: 'Audit', unit_price: 200, currency: SAR }, 'SAR', unknownKind)
     expect(same.priceUnit).toBe('200')
     const foreign = newLine()
-    applyLineProduct(foreign, { id: 9, name: 'Audit', unit_price: 200, currency: SAR }, 'USD')
+    applyLineProduct(foreign, { id: 9, name: 'Audit', unit_price: 200, currency: SAR }, 'USD', unknownKind)
     expect(foreign).toMatchObject({ productId: 9, name: 'Audit', priceUnit: '' })
     const payload = buildLinePayload(foreign)
     expect(payload).toMatchObject({ product_id: 9, name: 'Audit' })
@@ -205,9 +219,9 @@ describe('a product on a line', () => {
 
   it('dropping the product keeps the label and price and returns the taxes to the plain-line default', () => {
     const line = { ...newLine(), name: 'Audit', priceUnit: '120', taxIds: [3], noTax: true }
-    applyLineProduct(line, { id: 9, name: 'Audit', unit_price: 120, currency: SAR }, null)
+    applyLineProduct(line, { id: 9, name: 'Audit', unit_price: 120, currency: SAR }, null, unknownKind)
     line.noTax = true
-    applyLineProduct(line, null, null)
+    applyLineProduct(line, null, null, unknownKind)
     expect(line).toMatchObject({ productId: null, productName: '', name: 'Audit', priceUnit: '120', taxIds: null, noTax: false })
     const payload = buildLinePayload(line)
     expect(payload).not.toHaveProperty('product_id')
@@ -220,7 +234,7 @@ describe('a product on a line', () => {
       date: '2026-04-01', invoice_date: null, invoice_date_due: null, payment_term: null, currency: 'SAR', amount_untaxed: 0, amount_tax: 0, amount_total: 0, amount_residual: 0, zatca_environment: null,
       ref: '', fiscal_position: null, debit_origin: null, credit_origin: null, zatca: null, approval: NO_APPROVAL, allowed_actions: [], blocked_actions: [],
       lines: [{
-        id: 3, name: 'Audit', product: { id: 9, name: 'Audit' }, account: null, quantity: 1, price_unit: 100, discount: 0, taxes: [{ id: 2, name: 'VAT' }],
+        id: 3, name: 'Audit', product: { id: 9, name: 'Audit' }, account: null, quantity: 1, price_unit: 100, discount: 0, taxes: [{ id: 2, name: 'VAT', withholding: null }],
         price_subtotal: 100, price_total: 115, analytic_distribution: [], asset_profile: null, asset: null, purchase_nature: null,
       }],
     }
@@ -293,7 +307,7 @@ describe('purchase nature and live tax preview payload', () => {
 
   it('clears stale taxIds and noTax when purchaseNature changes, and clears non-noTax taxIds on partner change', () => {
     const line = { ...newLine(), name: 'Cloud SaaS', priceUnit: '1000', taxIds: [2], noTax: true }
-    applyLinePurchaseNature(line, 'service')
+    applyLinePurchaseNature(line, 'service', unknownKind)
     expect(line).toMatchObject({ purchaseNature: 'service', taxIds: null, noTax: false })
     expect(buildLinePayload(line)).toMatchObject({ purchase_nature: 'service' })
     expect(buildLinePayload(line)).not.toHaveProperty('tax_ids')
@@ -302,14 +316,14 @@ describe('purchase nature and live tax preview payload', () => {
       { ...newLine(), taxIds: [2], noTax: false },
       { ...newLine(), taxIds: [], noTax: true },
     ]
-    resetLineTaxesOnPartnerChange(lines)
+    resetLineTaxesOnPartnerChange(lines, unknownKind)
     expect(lines[0]!.taxIds).toBeNull()
     expect(lines[1]!.noTax).toBe(true)
   })
 
   it('drops a withholding tax kept on a "no tax" line when the vendor changes', () => {
     const line = { ...newLine(), taxIds: [211], noTax: true }
-    resetLineTaxesOnPartnerChange([line])
+    resetLineTaxesOnPartnerChange([line], kinds({ 211: 'D' }))
     expect(line).toMatchObject({ noTax: true, taxIds: [] })
     expect(buildLinePayload(line).tax_ids).toEqual([])
   })

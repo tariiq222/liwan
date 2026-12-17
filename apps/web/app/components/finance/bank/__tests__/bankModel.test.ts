@@ -38,6 +38,7 @@ describe('bank error codes', () => {
   it('explains the reconciliation refusals and leaves the rest to the server message', () => {
     expect(bankErrorKey('not_balanced')).toBe('financeBank.errors.notBalanced')
     expect(bankErrorKey('invalid_state')).toBe('financeBank.errors.invalidState')
+    expect(bankErrorKey('withholding_required')).toBe('financeBank.errors.withholdingRequired')
     expect(bankErrorKey('withholding_bill_first')).toBe('financeBank.errors.withholdingBillFirst')
     expect(bankErrorKey('withholding_registration_required')).toBe('financeBank.errors.withholdingRegistrationRequired')
     expect(bankErrorKey('boom')).toBeNull()

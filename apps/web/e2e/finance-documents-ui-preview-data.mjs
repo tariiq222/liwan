@@ -31,7 +31,7 @@ const journals = [
 
 const line = (id, name, quantity, price, discount = 0, taxed = true) => {
   const subtotal = quantity * price * (1 - discount / 100)
-  return { id, name, product: null, account: { id: 40, name: 'إيرادات المبيعات' }, quantity, price_unit: price, discount, taxes: taxed ? [{ id: 1, name: 'ضريبة القيمة المضافة 15%' }] : [], price_subtotal: subtotal, price_total: taxed ? subtotal * 1.15 : subtotal, analytic_distribution: [], asset_profile: null, asset: null, purchase_nature: null }
+  return { id, name, product: null, account: { id: 40, name: 'إيرادات المبيعات' }, quantity, price_unit: price, discount, taxes: taxed ? [{ id: 1, name: 'ضريبة القيمة المضافة 15%', withholding: null }] : [], price_subtotal: subtotal, price_total: taxed ? subtotal * 1.15 : subtotal, analytic_distribution: [], asset_profile: null, asset: null, purchase_nature: null }
 }
 
 const submission = (state, extra = {}) => ({ state, mode: state === 'not_applicable' ? null : 'clearance', errors: [], warnings: [], qr_present: state === 'accepted', retry_count: 0, last_attempt_at: null, next_retry_at: null, environment: state === 'not_applicable' ? null : 'sandbox', ...extra })

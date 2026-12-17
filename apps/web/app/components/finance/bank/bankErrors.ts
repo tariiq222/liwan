@@ -8,6 +8,7 @@ const CODE_KEYS = {
   balance_mismatch: 'balanceMismatch',
   account_mismatch: 'accountMismatch',
   has_reconciliations: 'hasReconciliations',
+  withholding_required: 'withholdingRequired',
   withholding_bill_first: 'withholdingBillFirst',
   withholding_registration_required: 'withholdingRegistrationRequired',
 } as const

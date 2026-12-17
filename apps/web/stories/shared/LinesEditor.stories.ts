@@ -27,7 +27,7 @@ const filled = () => [
 const meta = {
   title: 'Shared/LinesEditor',
   component: LinesEditor,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/finance/invoices/InvoiceForm.vue:365', 'محرر بنود المستندات المشترك: فواتير المالية وعروض أسعار المبيعات. بطاقة لكل بند بوصف وكمية وسعر وخصم ومبلغ، مع إضافة وحذف وترتيب اختياري ومنتج اختياري أو إلزامي وإجماليات.'), ...serve },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/finance/invoices/InvoiceForm.vue:394', 'محرر بنود المستندات المشترك: فواتير المالية وعروض أسعار المبيعات. بطاقة لكل بند بوصف وكمية وسعر وخصم ومبلغ، مع إضافة وحذف وترتيب اختياري ومنتج اختياري أو إلزامي وإجماليات.'), ...serve },
   args: {
     modelValue: filled(),
     idPrefix: 'story-line',

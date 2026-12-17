@@ -10,7 +10,7 @@ afterEach(() => { scopes.splice(0).forEach(scope => scope.stop()); vi.unstubAllG
 const request = (price: number, partner = 9): FinanceInvoiceTaxPreviewRequest => ({ move_type: 'in_invoice', partner_id: partner, lines: [{ quantity: 1, price_unit: price, discount: 0 }] })
 const answer = (price: number): FinanceInvoiceTaxPreview => ({
   fiscal_position: null, currency: 'SAR',
-  lines: [{ taxes: [{ id: 1, name: 'VAT' }], untaxed: price, tax: 0, total: price }],
+  lines: [{ taxes: [{ id: 1, name: 'VAT', withholding: null }], untaxed: price, tax: 0, total: price }],
   withholding: { mode: 'suggest', applicable: true, options: [], missing_line_indexes: [] },
 })
 

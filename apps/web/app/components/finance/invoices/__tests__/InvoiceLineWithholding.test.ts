@@ -68,4 +68,13 @@ describe('InvoiceLineWithholding', () => {
   it('shows the refusal of the line taxes at the control', async () => {
     expect(await render({ error: 'two taxes' })).toContain('data-error="two taxes"')
   })
+
+  it('marks the control aria-disabled, not disabled, while the next answer loads so it keeps keyboard focus', async () => {
+    const busy = await render({ updating: true })
+    expect(busy).toContain('aria-disabled="true"')
+    expect(busy).toContain('aria-busy="true"')
+    const idle = await render({})
+    expect(idle).not.toContain('aria-disabled')
+    expect(idle).not.toContain('aria-busy')
+  })
 })

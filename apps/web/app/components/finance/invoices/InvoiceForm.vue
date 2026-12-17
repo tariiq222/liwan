@@ -16,7 +16,9 @@ import {
   estimateInvoiceTotals,
   hasInvoiceErrors,
   invoiceDraftDirty,
+  handTaxesToServer,
   lineTaxIds,
+  taxKindOfTax,
   newLine,
   offersAssetProfile,
   offersProduct,
@@ -24,12 +26,13 @@ import {
   resetLineTaxesOnPartnerChange,
   validateInvoiceDraft,
   type InvoiceFormDraft,
+  type TaxKind,
 } from './invoiceLines'
 import { formatAmount } from './formatAmount'
 import { lineAmount } from '@/components/shared/form/lineEditor'
 import PartnerPicker from './PartnerPicker.vue'
 import InvoiceLineWithholding from './InvoiceLineWithholding.vue'
-import { applyLineWithholding, selectedWithholding, setLineNoTax } from './invoiceWithholding'
+import { applyLineWithholding, mergeResolvedVat, selectedWithholding, setLineNoTax } from './invoiceWithholding'
 import { financeErrorMessage } from '../financeErrors'
 import { financeErrorKey } from './invoiceErrors'
 import { useCreateFinanceInvoice, useFinanceInvoiceTaxPreview, usePatchFinanceInvoice } from '@/composables/finance/useFinanceInvoices'
@@ -107,15 +110,23 @@ const errors = computed(() => validateInvoiceDraft(draft))
 const shown = computed(() => attempted.value ? errors.value : null)
 const subtotal = computed(() => draft.lines.reduce((sum, line) => sum + lineAmount(line), 0))
 
+// What the server says each tax is (withholding or VAT): from the loaded lines, the offered options and every resolved answer.
+// The "No tax" switch keeps a withholding tax and drops only what is known to be VAT, so it must never guess.
+const taxKinds = reactive(new Map<number, TaxKind>(baseline.lines.flatMap(line => Object.entries(line.taxKinds).map(([id, kind]) => [Number(id), kind] as const))))
+const kindOf = (id: number) => taxKinds.get(id)
+
 watch(() => draft.partnerId, (next, prev) => {
-  if (prev !== undefined && next !== prev) resetLineTaxesOnPartnerChange(draft.lines)
+  if (prev !== undefined && next !== prev) resetLineTaxesOnPartnerChange(draft.lines, kindOf)
 })
 
 function pickPurchaseNature(index: number, value: unknown) {
   const line = draft.lines[index]
   if (!line) return
   const nature = value === NO_NATURE || !value ? null : (String(value) as FinancePurchaseNature)
-  applyLinePurchaseNature(line, nature)
+  applyLinePurchaseNature(line, nature, kindOf)
+}
+function pickProduct(index: number, product: Parameters<typeof applyLineProduct>[1]) {
+  applyLineProduct(draft.lines[index]!, product, draft.currency, kindOf)
 }
 
 const previewRequest = computed(() => buildTaxPreviewRequest(props.moveType, draft, props.recordId))
@@ -144,12 +155,26 @@ const withholdingPrompt = computed(() => livePreview.value?.withholding ?? null)
 const { scope: setupScope } = useFinanceSetupScope()
 const promptKey = computed(() => `${setupScope.value ? financeSetupScopeToken(setupScope.value) : 'none'}:${props.moveType}:${draft.partnerId ?? 0}`)
 const prompt = useInvoiceWithholdingPrompt({ fresh: withholdingPrompt, key: promptKey, lines: () => draft.lines })
+watch(() => prompt.control.value?.options, (options) => {
+  for (const option of options ?? []) taxKinds.set(option.tax.id, option.kind)
+}, { immediate: true })
+// Every answer for the request on screen teaches the kinds of the taxes it resolved, and settles a withholding tax a line
+// was waiting to keep beside the VAT the server just resolved for it.
+watch(livePreview, (answer) => {
+  if (!answer) return
+  answer.lines.forEach((resolved, index) => {
+    for (const tax of resolved.taxes) taxKinds.set(tax.id, taxKindOfTax(tax))
+    const line = draft.lines[index]
+    if (line) mergeResolvedVat(line, resolved.taxes, kindOf)
+  })
+}, { immediate: true })
 const canReadTaxes = computed(() => can('finance.taxes.read'))
 // The control is usable on a fresh answer, or when the last request was refused (the user must be able to correct the line from
 // the options last shown); never while an older answer merely holds it in place. A line whose taxes the server has not
-// resolved for this request cannot be written blind either.
+// resolved for this request cannot be written blind either. While it is not usable the control keeps keyboard focus and
+// ignores input (aria-disabled), because a disabled control would drop focus in the middle of the user's keystrokes.
 const lineTaxesKnown = (line: InvoiceFormDraft['lines'][number], index: number) => lineTaxIds(line) !== null || !!livePreview.value?.lines[index]
-const withholdingUsable = (line: InvoiceFormDraft['lines'][number], index: number) => lineTaxesKnown(line, index) && (!prompt.stale.value || previewError.value !== null)
+const withholdingBusy = (line: InvoiceFormDraft['lines'][number], index: number) => !(lineTaxesKnown(line, index) && (!prompt.stale.value || previewError.value !== null))
 function pickWithholding(index: number, option: FinanceInvoiceWithholdingOption | null) {
   const line = draft.lines[index]
   const options = prompt.control.value?.options
@@ -157,12 +182,16 @@ function pickWithholding(index: number, option: FinanceInvoiceWithholdingOption 
   // Without the taxes the server resolved for this very request, its own default stays; the choice is not written blind.
   applyLineWithholding(line, options, option, livePreview.value?.lines[index]?.taxes.map(tax => tax.id) ?? null)
 }
-// A first answer refused with no options to show has no control: the line's taxes go back to the server's default instead.
+// A refused first answer with no options to show has no control: the line's taxes go back to the server's default instead,
+// which also switches "No tax" off (the line says if a withholding tax went with them).
 function resetLineTaxes(index: number) {
   const line = draft.lines[index]
   if (!line) return
-  line.taxIds = line.noTax ? [] : null
+  handTaxesToServer(line, 'defaults', kindOf)
+  line.noTax = false
 }
+const usesDefaultTaxes = (line: InvoiceFormDraft['lines'][number]) => line.taxIds === null && !line.noTax
+const dismissNotice = (index: number) => { delete draft.lines[index]?.notice }
 
 const hasGoodsImport = computed(() => showPurchaseNature.value && draft.lines.some(line => line.purchaseNature === 'goods'))
 const hasCustomsVat = computed(() => showPurchaseNature.value && draft.lines.some(line => line.purchaseNature === 'customs_vat'))
@@ -376,11 +405,11 @@ async function submit() {
             :totals="lineTotals"
             :totals-note="totalsNote"
             :disabled="!hydrated || pending"
-            @pick="(index, product) => applyLineProduct(draft.lines[index]!, product, draft.currency)"
+            @pick="pickProduct"
           >
             <template #tax="{ line, index, disabled }">
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <USwitch :model-value="line.noTax" :label="t('financeDocuments.form.noTax')" :disabled="disabled" @update:model-value="value => setLineNoTax(draft.lines[index]!, value, prompt.control.value?.options ?? [])" />
+                <USwitch :model-value="line.noTax" :label="t('financeDocuments.form.noTax')" :disabled="disabled" @update:model-value="value => setLineNoTax(draft.lines[index]!, value, kindOf)" />
                 <div v-if="livePreview?.lines[index]" class="flex flex-wrap items-center gap-1.5" :data-testid="`finance-line-preview-taxes-${index}`">
                   <span class="text-xs text-muted">{{ t('financeDocuments.taxPreview.resolvedTaxes') }}:</span>
                   <SharedStatusBadge
@@ -400,6 +429,18 @@ async function submit() {
               </div>
             </template>
             <template v-if="showPurchaseNature || showAssetProfile" #extra="{ line, index, disabled, patch: patchLine }">
+              <UAlert
+                v-if="line.notice"
+                color="warning"
+                variant="subtle"
+                icon="i-lucide-info"
+                :title="t(`financeDocuments.withholding.removed.${line.notice}`)"
+                :data-testid="`finance-line-withholding-removed-${index}`"
+              >
+                <template #actions>
+                  <UButton type="button" color="neutral" variant="outline" size="lg" :label="t('financeDocuments.withholding.removedDismiss')" :data-testid="`finance-line-withholding-removed-dismiss-${index}`" @click="dismissNotice(index)" />
+                </template>
+              </UAlert>
               <InvoiceLineWithholding
                 v-if="prompt.control.value && prompt.state(line, index)"
                 :options="prompt.control.value.options"
@@ -407,8 +448,8 @@ async function submit() {
                 :state="prompt.state(line, index)!"
                 :selected="selectedWithholding(prompt.control.value.options, lineTaxIds(line))"
                 :index="index"
-                :disabled="disabled || !withholdingUsable(line, index)"
-                :updating="prompt.stale.value"
+                :disabled="disabled"
+                :updating="withholdingBusy(line, index)"
                 :can-read-taxes="canReadTaxes"
                 :error="linePreviewError(index, 'tax_ids')"
                 @select="option => pickWithholding(index, option)"
@@ -423,7 +464,9 @@ async function submit() {
                 :data-testid="`finance-line-taxes-refused-${index}`"
               >
                 <template #actions>
-                  <UButton type="button" color="neutral" variant="outline" size="lg" icon="i-lucide-rotate-ccw" :disabled="disabled" :label="t('financeDocuments.withholding.resetTaxes')" :data-testid="`finance-line-taxes-reset-${index}`" @click="resetLineTaxes(index)" />
+                  <UButton v-if="!usesDefaultTaxes(line)" type="button" color="neutral" variant="outline" size="lg" icon="i-lucide-rotate-ccw" :disabled="disabled" :label="t('financeDocuments.withholding.resetTaxes')" :data-testid="`finance-line-taxes-reset-${index}`" @click="resetLineTaxes(index)" />
+                  <UButton v-else-if="canReadTaxes" color="neutral" variant="outline" size="lg" icon="i-lucide-percent" to="/settings/apps/finance/taxes" :label="t('financeDocuments.taxPreview.openTaxes')" :data-testid="`finance-line-taxes-setup-${index}`" />
+                  <p v-else class="text-sm" :data-testid="`finance-line-taxes-ask-${index}`">{{ t('financeDocuments.withholding.refusedAskTaxManager') }}</p>
                 </template>
               </UAlert>
               <div class="liwan-auto-grid">

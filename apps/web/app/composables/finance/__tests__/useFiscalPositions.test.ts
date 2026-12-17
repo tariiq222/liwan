@@ -95,7 +95,7 @@ describe('useFiscalPositions', () => {
   it('calls POST /invoices/tax-preview with the scoped payload and parses strict preview schema', async () => {
     const preview = FinanceInvoiceTaxPreviewSchema.parse({
       fiscal_position: { id: 2, name: 'التصدير والخارج' },
-      lines: [{ taxes: [{ id: 30, name: 'Import Goods 0% (8B)' }], untaxed: 1000, tax: 0, total: 1000 }],
+      lines: [{ taxes: [{ id: 30, name: 'Import Goods 0% (8B)', withholding: null }], untaxed: 1000, tax: 0, total: 1000 }],
       currency: 'SAR',
       withholding: { mode: 'suggest', applicable: false, options: [], missing_line_indexes: [] },
     })
