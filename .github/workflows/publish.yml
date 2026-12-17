@@ -1,13 +1,16 @@
 name: publish
 
-# Builds the production images for linux/arm64 and publishes the release document of a release tag to the private GitHub
-# container registry (ghcr.io/tariiq222); it deploys nothing itself, it only tells an environment that a commit is ready.
+# Builds the production images for linux/arm64 and linux/amd64 and publishes the release document of a release tag to the
+# private GitHub container registry (ghcr.io/tariiq222); it deploys nothing itself, it only tells an environment that a
+# commit is ready.
 #
 # It runs for a release/19.0.X.Y.Z tag only; a push to main starts no publish run. For a tag whose commit is in main it builds
-# the nine images for linux/arm64 on an arm64 runner (staging and production are arm64; nothing is emulated), scans them
-# with deploy/ci/image.sh (a fixable CRITICAL or HIGH finding stops the run), pushes them, writes liwan-release:<commit> covering linux/arm64 and tells staging. A tag whose
-# document already covers linux/arm64 rebuilds nothing and only tells staging again. Nothing here targets a live customer
-# environment.
+# the nine images once per platform, each on a runner of that architecture (arm64 on ubuntu-24.04-arm, amd64 on
+# ubuntu-24.04; nothing is emulated), scans them with deploy/ci/image.sh (a fixable CRITICAL or HIGH finding stops the
+# run) and pushes them under <commit>-arm64 and <commit>-amd64. Only when both legs succeeded does the release job write
+# liwan-release:<commit> covering both platforms and tell staging; a failed leg leaves no release document and no staging
+# call. A tag whose commit already has a valid release document rebuilds nothing, leaves the document as it is and only
+# tells staging again (deploy/ci/publish.sh, `check`). Nothing here targets a live customer environment.
 #
 # Runners are GitHub-hosted only (the repository is public). The registry is written with the
 # workflow token (packages: write on the jobs that push); no registry secret is stored.
@@ -69,10 +72,23 @@ jobs:
         if: always()
         run: docker logout ghcr.io > /dev/null 2>&1 || true
 
-  build-arm64:
+  build:
+    # One leg per platform, each native on a runner of its own architecture; publish.sh takes the platform from the
+    # machine. A failed leg does not cancel the other (nothing half-built is left running), and the release job below
+    # needs every leg. The legs share nothing: no cache, no artifact, no job-level concurrency group, and the registry
+    # tags are <commit>-<arch>.
     needs: plan
     if: needs.plan.outputs.state == 'build'
-    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: arm64
+            runner: ubuntu-24.04-arm
+          - platform: amd64
+            runner: ubuntu-24.04
+    name: build-${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     permissions:
       contents: read
@@ -113,9 +129,9 @@ jobs:
           docker logout ghcr.io >/dev/null 2>&1 || true
 
   release:
-    # Joins what the arm64 job pushed and writes the release document.
-    needs: [plan, build-arm64]
-    if: ${{ !cancelled() && needs.plan.outputs.state == 'build' && needs.build-arm64.result == 'success' }}
+    # Joins what the build legs pushed and writes the release document, only when every leg succeeded.
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.outputs.state == 'build' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:

@@ -47,7 +47,7 @@ RELEASE_MANIFEST_IMAGE = {'odoo': 'liwan-odoo', 'web': 'liwan-web', 'guard': 'li
 
 
 def document(commit, platforms=('linux/amd64', 'linux/arm64')):
-    first = {'linux/amd64': AMD64, 'linux/arm64': ARM64}[platforms[0]]
+    first = ARM64 if 'linux/arm64' in platforms else AMD64  # as merge writes it: the arm64 digest whenever arm64 is listed
     images = {reference: f'{REGISTRY}/{reference}@{first}' for reference in REFERENCES}
     return {'schemaVersion': 1, 'commit': commit,
             'release': {'releaseId': f'r{commit[:12]}', 'liwanCommit': commit, 'odooCommit': 'd' * 40,
@@ -505,6 +505,10 @@ class FakeRunner:
         case = self.case
         if argv[1] == 'pull' and 'liwan-release' in argv[-1] and not case.published:
             return 1, 'manifest unknown'
+        if argv[1] in ('pull', 'create') and '--platform' in argv and 'liwan-release' in ' '.join(argv):
+            wanted = argv[argv.index('--platform') + 1]  # the carrier is an arm64-only scratch image
+            if wanted not in case.carrier_platforms:
+                return 1, f'no matching manifest for {wanted}'
         if argv[1] == 'pull' and case.pull_failures.get(argv[-1], 0) > 0:
             case.pull_failures[argv[-1]] -= 1
             return 1, 'connection reset by peer'
@@ -659,6 +663,7 @@ class ReleaseTest(unittest.TestCase):
         seed_stack(self.paths.releases / OLD)
         self.paths.current.symlink_to(self.paths.releases / OLD)
         self.tags, self.ancestor, self.published, self.fetched = {'release/19.0.1.0.7': NEW}, True, True, True
+        self.carrier_platforms = ('linux/arm64',)  # every carrier image ever published
         self.annotated = set()
         self.on_main = True
         self.fail_health, self.fail_upgrade_of = False, None
@@ -829,8 +834,9 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(listing[-2:], ['https://github.com/tariiq222/liwan.git', 'refs/tags/release/*'])
         docker = [call for call in self.runner.calls if call[0] == 'docker'][:6]
         self.assertEqual(docker[0], ['docker', 'login', 'ghcr.io', '--username', USER, '--password-stdin'])
-        self.assertEqual(docker[1], ['docker', 'pull', '--quiet', f'{REGISTRY}/liwan-release:{NEW}'])
-        self.assertEqual(docker[2], ['docker', 'create', f'{REGISTRY}/liwan-release:{NEW}', '/release.json'])
+        self.assertEqual(docker[1], ['docker', 'pull', '--quiet', '--platform', 'linux/arm64', f'{REGISTRY}/liwan-release:{NEW}'])
+        self.assertEqual(docker[2], ['docker', 'create', '--platform', 'linux/arm64', f'{REGISTRY}/liwan-release:{NEW}',
+                                     '/release.json'])
         self.assertEqual(docker[3][:2], ['docker', 'cp'])
         self.assertEqual(docker[4], ['docker', 'rm', 'container-1'])
 
@@ -846,6 +852,27 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.main(), release.EXIT_REFUSED)
         self.assertEqual(self.result(), 'refused document_not_published')
         self.assertFalse(self.compose_stops())
+
+    def test_missing_carrier_on_an_amd64_host_is_not_published(self):
+        self.machine = 'x86_64'
+        self.published = False
+        self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused document_not_published')
+        self.assertIn('cannot be pulled', self.log_stream.getvalue())
+        self.assertFalse(self.product_pulls() or self.compose_stops() or self.worker_mutations())
+
+    def test_the_carrier_is_read_as_arm64_on_every_host(self):
+        for machine in ('x86_64', 'aarch64'):
+            with self.subTest(machine=machine):
+                self.machine = machine
+                self.runner.calls.clear()
+                self.assertEqual(self.main(), release.EXIT_OK)
+                carrier = [call for call in self.runner.calls if call[:2] in (['docker', 'pull'], ['docker', 'create'])
+                           and any('liwan-release' in word for word in call)]
+                self.assertEqual(len(carrier), 2)
+                for call in carrier:
+                    self.assertEqual(call[call.index('--platform') + 1], 'linux/arm64')
+                self.serve(OLD)
 
     def test_document_for_another_commit_is_refused(self):
         self.document = document(OLD)
@@ -938,14 +965,30 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(self.main(), release.EXIT_OK)
                 self.serve(OLD)
 
-    def test_production_refuses_a_document_without_arm64_even_on_an_amd64_host(self):
+    def test_an_amd64_server_pulls_the_amd64_digests_of_a_dual_document(self):
+        self.machine = 'x86_64'
+        self.document = document(NEW, platforms=('linux/arm64', 'linux/amd64'))
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.product_pulls(), [f'{REGISTRY}/{name}@{AMD64}' for name in REFERENCES])
+
+    def test_an_amd64_server_refuses_an_arm64_only_document_before_any_change(self):
+        self.machine = 'x86_64'  # the arm64-only carrier is still readable here; the document is what is refused
+        self.document = document(NEW, platforms=('linux/arm64',))
+        self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused document_invalid')
+        self.assertIn('has no linux/amd64 image', self.log_stream.getvalue())
+        self.assertFalse(self.product_pulls() or self.compose_stops() or self.worker_mutations())
+        self.assertFalse((self.state / 'run.json').exists())
+
+    def test_production_refuses_an_arm64_only_document_on_an_amd64_host(self):
+        self.machine = 'x86_64'
         self.use_production(OLD, [1, 0, 6])
         self.tags = {'release/19.0.1.0.7': NEW}
-        self.document = document(NEW, platforms=('linux/amd64',))
+        self.document = document(NEW, platforms=('linux/arm64',))
         self.assertEqual(self.main('run', '--environment', 'production', '--tag', self.tag), release.EXIT_REFUSED)
         self.assertEqual(self.result(), 'refused document_invalid')
-        self.assertIn('has no linux/arm64 image', self.log_stream.getvalue())
-        self.assertFalse(self.compose_stops())
+        self.assertIn('has no linux/amd64 image', self.log_stream.getvalue())
+        self.assertFalse(self.product_pulls() or self.compose_stops())
 
     def use_environment(self, environment, commit, version):
         self.pool = release.pools.plan({}, environment, self.paths.state_root).paths('default')
@@ -1001,7 +1044,7 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(self.served(), NEW)
                 listing = next(call for call in self.runner.calls if 'ls-remote' in call)
                 self.assertEqual(listing[-2:], ['refs/tags/release/19.0.1.0.7', 'refs/tags/release/19.0.1.0.7^{}'])
-                self.assertIn(['docker', 'pull', '--quiet', f'{REGISTRY}/liwan-release:{NEW}'], self.runner.calls)
+                self.assertIn(['docker', 'pull', '--quiet', '--platform', 'linux/arm64', f'{REGISTRY}/liwan-release:{NEW}'], self.runner.calls)
 
     def test_staging_resolves_an_annotated_tag_to_its_commit(self):
         self.use_environment('staging', OLD, [1, 0, 6])
@@ -1055,14 +1098,12 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.served(), NEW)
         self.assertEqual(json.loads((self.state / 'served.json').read_text())['version'], [1, 0, 10])
 
-    def test_staging_refuses_a_document_without_arm64_even_on_an_amd64_host(self):
+    def test_staging_amd64_host_accepts_a_dual_document(self):
+        self.machine = 'x86_64'
         self.use_environment('staging', OLD, [1, 0, 6])
         self.tags = {'release/19.0.1.0.7': NEW}
-        self.document = document(NEW, platforms=('linux/amd64',))
-        self.assertEqual(self.main('run', '--environment', 'staging'), release.EXIT_REFUSED)
-        self.assertEqual(self.result(), 'refused document_invalid')
-        self.assertIn('has no linux/arm64 image', self.log_stream.getvalue())
-        self.assertFalse(self.compose_stops())
+        self.assertEqual(self.main('run', '--environment', 'staging'), release.EXIT_OK)
+        self.assertEqual(self.product_pulls(), [f'{REGISTRY}/{name}@{AMD64}' for name in REFERENCES])
 
     def test_an_arm64_server_refuses_an_amd64_only_document(self):
         self.machine = 'aarch64'
@@ -1079,7 +1120,7 @@ class ReleaseTest(unittest.TestCase):
             self.runner.calls.clear()
             self.assertEqual(self.main(), release.EXIT_OK)
             image = f'{REGISTRY}/liwan-release:{NEW}'
-            self.assertIn(['docker', 'pull', '--quiet', image], self.runner.calls)
+            self.assertIn(['docker', 'pull', '--quiet', '--platform', 'linux/arm64', image], self.runner.calls)
             self.assertIn(['docker', 'rmi', image], self.runner.calls)
             self.serve(OLD)
 

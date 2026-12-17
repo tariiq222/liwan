@@ -428,8 +428,7 @@ database at run time, not the application code, and it does not allowlist anythi
 runs the same stage on `main`, so an advisory published against an unchanged base image fails there before a release. The stage also
 writes a CycloneDX SBOM (packages and licenses, from the pinned Trivy) for each image into `LIWAN_SBOM_DIR`; both the `ci` image
 job and the `image-scan` workflow upload them as the `image-sbom` artifact (30 days), and a generator error fails the stage.
-This stage publishes nothing. The `publish` workflow (`.github/workflows/publish.yml`, `deploy/ci/publish.sh`) runs on `release/**` tags only, never on pull requests or pushes to `main`. It builds and gates the images for linux/arm64 on an arm64 runner (staging and production are arm64; no amd64 image is built or published), and pushes the
-images and the per-commit release document to private GHCR; `deploy/image_pins.py` fails on a broken pin
+This stage publishes nothing. The `publish` workflow (`.github/workflows/publish.yml`, `deploy/ci/publish.sh`) runs on `release/**` tags only, never on pull requests or pushes to `main`. It builds and gates the images for linux/arm64 and linux/amd64 on two native legs (an arm64 and an x86_64 runner); each leg pushes its own `<commit>-<arch>` image tags after its own scan passes, and only when both legs have passed are the joined `<commit>` tags and the per-commit release document pushed to private GHCR; `deploy/image_pins.py` fails on a broken pin
 or a mistyped image name (owned images have the `released` status and no digest in the repository). A change under
 `apps/web`, `apps/vendor-admin`, `apps/ai-service`, `packages/ui`, `packages/commercial-ui` or
 `packages/commercial-contracts` selects the `image` stage on the push to `main` because those images build from them. Mock browser tests and RTL stories cover their listed flows, not every possible
