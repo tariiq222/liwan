@@ -43,11 +43,13 @@
     },
     "lineStates": {
       "reconciled": "Reconciled",
+      "proposed": "Proposed",
       "open": "To reconcile"
     },
     "summary": {
       "reconciled": "Reconciled lines",
-      "open": "Lines to reconcile"
+      "open": "Lines to reconcile",
+      "openOtherCurrency": "Partly reconciled lines in another currency (not in the total)"
     },
     "record": {
       "computedEnd": "Computed closing balance",
@@ -103,8 +105,8 @@
       "exact": "Exact match",
       "summary": "Reconciliation summary",
       "selected": "{count} entry selected | {count} entries selected",
-      "difference": "Remaining difference",
-      "writeOffHint": "A difference remains after the selected entries. Choose an account to take it and complete the reconciliation.",
+      "difference": "Left for an account or rule",
+      "writeOffHint": "An amount remains after the selected entries. Choose an account or a rule to take it and complete the reconciliation.",
       "writeOffAccount": "Difference account",
       "accountPlaceholder": "Search for an account",
       "writeOffLabel": "Difference entry label (optional)",
@@ -114,7 +116,32 @@
       "doneHint": "No action is needed on this line.",
       "selectProposal": "Select entry {entry}",
       "reviewHintNoSelection": "Select at least one open entry or choose a difference account to reconcile.",
-      "reviewHintWriteOff": "Choose a difference account above before reviewing."
+      "reviewHintWriteOff": "Choose a difference account above before reviewing.",
+      "itemCurrency": "Left in the entry currency",
+      "exchangeDifference": "Estimated exchange difference",
+      "exchangeHint": "In the company currency; positive is a gain and negative a loss. The exchange entry is posted when you reconcile.",
+      "writeOffMode": "Book the difference",
+      "modes": {
+        "account": "On an account",
+        "rule": "With a rule"
+      },
+      "rule": "Rule",
+      "rulePlaceholder": "Choose a rule",
+      "noRules": "There are no active, complete rules.",
+      "ruleHint": "The rule books everything left of the line, with its entries and taxes.",
+      "reviewHintRule": "Choose the rule above before reviewing.",
+      "residualIn": "Remaining ({currency})",
+      "rulesTruncated": "Only the first rules are listed. Type to search the rest.",
+      "rulesLoading": "Loading the rules…",
+      "rulesError": "The rules could not be loaded.",
+      "rulesRetry": "Try again",
+      "differenceCompany": "Left in {currency}",
+      "itemStaysOpen": "{entry} stays open for {amount}",
+      "previewing": "The server is working out what the selected entries settle…",
+      "notClearing": "The current choice does not settle the line. Change the entries, the account or the rule.",
+      "itemAfterSettled": "The entries ticked before this one already settle the whole line, so nothing is left for it. Untick it or tick it first.",
+      "itemRefused": "Nothing of the line is left for this entry",
+      "accountOnlyHint": "What is left is in the company currency only, which no rule can settle, so choose an account."
     },
     "import": {
       "link": "Import a file",
@@ -170,8 +197,11 @@
       "check": "Match automatically",
       "found": "{matched} line can be matched with certainty; {review} need a person | {matched} lines can be matched with certainty; {review} need a person",
       "applied": "{matched} line matched; {review} left for review | {matched} lines matched; {review} left for review",
-      "failed": "{count} line was refused and left open | {count} lines were refused and left open",
-      "apply": "Match {count} line | Match {count} lines"
+      "failed": "{count} line was not settled: its period may be locked, or the matching time of the request ran out. Run the matching again; a line that stays here is in a locked period. | {count} lines were not settled: their periods may be locked, or the matching time of the request ran out. Run the matching again; lines that stay here are in a locked period.",
+      "apply": "Apply to {count} line | Apply to {count} lines",
+      "proposedFound": "{count} proposal from the rules is waiting for your confirmation | {count} proposals from the rules are waiting for your confirmation",
+      "proposedApplied": "{count} proposal was saved for review | {count} proposals were saved for review",
+      "unbalanced": "{count} line fits a rule that does not clear its amount | {count} lines fit a rule that does not clear their amounts"
     },
     "undo": {
       "action": "Undo match",
@@ -187,7 +217,14 @@
       "duplicateLines": "The journal already holds some of these lines. Skip them or remove them from the file.",
       "balanceMismatch": "The opening balance plus the lines is not the closing balance.",
       "hasReconciliations": "Some lines are reconciled. Undo their matches first, then delete the statement.",
-      "accountMismatch": "The bank account in the file is not the journal's account."
+      "accountMismatch": "The bank account in the file is not the journal's account.",
+      "rulesDisabled": "This company matches with certain matches only, so rule proposals cannot be confirmed. Turn review on in the finance settings.",
+      "ruleInactive": "The proposed rule is archived or has no account, so its proposal cannot be confirmed.",
+      "conflict": "The proposal changed since it was read. Refresh the page and review it again.",
+      "exchangeConfigMissing": "The exchange journal and accounts of the company are not set up. Complete them in the fiscal setup and try again.",
+      "moduleDisabled": "The multi-currency section is off in this company.",
+      "timeSpent": "The time the request has for matching rules ran out. Run it again for the rest.",
+      "proposalStale": "Some proposals no longer exist (their rule was edited or archived). The list was refreshed; review it and try again."
     },
     "edit": {
       "action": "Correct",
@@ -197,6 +234,59 @@
       "action": "Delete statement",
       "confirm": "Delete the statement \"{name}\"?",
       "hint": "Its lines are removed with it. A statement with a reconciled line cannot be deleted: undo those matches first."
+    },
+    "foreign": {
+      "line": "Foreign-currency amount"
+    },
+    "proposal": {
+      "byRule": "Rule: {rule}",
+      "title": "Proposal from a reconciliation rule",
+      "hint": "The rule books these entries once you confirm. Nothing is booked before that.",
+      "rule": "Rule",
+      "columns": {
+        "account": "Account",
+        "label": "Label",
+        "amount": "Amount",
+        "companyAmount": "In company currency",
+        "taxes": "Taxes",
+        "analytic": "Cost centers",
+        "side": "Side"
+      },
+      "total": "Net booked (debits minus credits)",
+      "unbalanced": "The rule does not clear the whole amount of the line, so it cannot be confirmed.",
+      "actions": {
+        "confirm": "Confirm",
+        "reject": "Reject",
+        "confirmFor": "Confirm the proposal for {label}",
+        "rejectFor": "Reject the proposal for {label}"
+      },
+      "confirm": {
+        "title": "Confirm the proposal and reconcile the line?",
+        "hint": "The entries of the rule are created and reconciled as soon as you confirm.",
+        "titleFor": "Confirm the rule \"{rule}\" for \"{label}\" ({amount}) and reconcile the line?"
+      },
+      "reject": {
+        "title": "Reject the proposal?",
+        "hint": "This rule is not proposed on this line again, and the line stays open.",
+        "reason": "Reason (optional)",
+        "titleFor": "Reject the rule \"{rule}\" for \"{label}\" ({amount})?"
+      },
+      "batch": {
+        "action": "Confirm {count} proposal | Confirm {count} proposals",
+        "title": "Confirm all pending proposals?",
+        "hint": "Each line is reconciled with its proposal. Any that cannot be confirmed stay pending and their reasons are listed here.",
+        "done": "{count} proposal confirmed | {count} proposals confirmed",
+        "failedTitle": "{count} proposal could not be confirmed | {count} proposals could not be confirmed",
+        "failure": "{line}: {message}",
+        "titlePartial": "Confirm {count} of the {total} pending proposals?",
+        "rest": "{rest} more stay pending: one request takes at most {count}. Confirm again for the rest.",
+        "unbalanced": "{count} not included: its rule no longer clears the line. Open the line to review it."
+      },
+      "sides": {
+        "debit": "Debit",
+        "credit": "Credit"
+      },
+      "notComputed": "This proposal does not settle the line now: either the time to work it out ran out, so reload the page, or the rule no longer proposes for this line, so settle it another way."
     }
   }
 }

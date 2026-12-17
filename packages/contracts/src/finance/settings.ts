@@ -44,6 +44,14 @@ export const FinanceLockedDepreciationSchema = z.enum(['carry_forward', 'refuse'
  * the document (company scope; future postings only; sale documents are always refused).
  */
 export const FinanceLockedBillDateSchema = z.enum(['first_open_period', 'refuse'])
+
+/**
+ * What the automatic matching of a bank statement does (company scope; future matching only): `certain_only` reconciles
+ * the lines with exactly one certain open item, `rules_with_review` also proposes the reconciliation rules on the lines
+ * no open item settles, each proposal waiting for a person. Switching to `rules_with_review` turns every rule that would
+ * reconcile by itself into a manual one; switching back removes the pending proposals and keeps the rules.
+ */
+export const FinanceAutoMatchScopeSchema = z.enum(['certain_only', 'rules_with_review'])
 export const FinanceRecurringOnLockSchema = z.enum(['refuse_notify', 'next_open_day'])
 export const FinanceFxRevaluationMethodSchema = z.enum(['open_items', 'account_balances'])
 export const FinanceFxReversalSchema = z.enum(['next_day', 'none'])
@@ -133,6 +141,7 @@ export const FinanceSettingsSchema = FinanceApprovalSettingsSchema.extend({
   statement_locked_lines: FinanceStatementLockedLinesSchema,
   locked_depreciation: FinanceLockedDepreciationSchema,
   locked_bill_date: FinanceLockedBillDateSchema,
+  auto_match_scope: FinanceAutoMatchScopeSchema,
   recurring_on_lock: FinanceRecurringOnLockSchema,
   cheques_postdated: FinanceChequesPostdatedSchema,
   scheduled_document_count: z.number().int().nonnegative(),
@@ -152,6 +161,7 @@ const settingsChanges = z.object({
   statement_locked_lines: FinanceStatementLockedLinesSchema.optional(),
   locked_depreciation: FinanceLockedDepreciationSchema.optional(),
   locked_bill_date: FinanceLockedBillDateSchema.optional(),
+  auto_match_scope: FinanceAutoMatchScopeSchema.optional(),
   recurring_on_lock: FinanceRecurringOnLockSchema.optional(),
   cheques_postdated: FinanceChequesPostdatedSchema.optional(),
   fx_revaluation_method: FinanceFxRevaluationMethodSchema.optional(),
@@ -242,6 +252,7 @@ export type FinanceLockedBillDate = z.infer<typeof FinanceLockedBillDateSchema>
 export type FinanceRecurringOnLock = z.infer<typeof FinanceRecurringOnLockSchema>
 export type FinanceChequesPostdated = z.infer<typeof FinanceChequesPostdatedSchema>
 export type FinanceFxRevaluationMethod = z.infer<typeof FinanceFxRevaluationMethodSchema>
+export type FinanceAutoMatchScope = z.infer<typeof FinanceAutoMatchScopeSchema>
 export type FinanceFxReversal = z.infer<typeof FinanceFxReversalSchema>
 export type FinanceCreditLimitMode = z.infer<typeof FinanceCreditLimitModeSchema>
 export type FinanceCreditOpenCheques = z.infer<typeof FinanceCreditOpenChequesSchema>

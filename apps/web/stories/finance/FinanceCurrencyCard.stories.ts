@@ -39,7 +39,7 @@ const meta = {
     layout: 'padded',
     a11y: { test: 'error' },
     ...serve(fxSettings),
-    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:146', 'سياسات إعادة تقييم العملات الأجنبية وروابط أسعار الصرف وعمليات إعادة التقييم وحسابات فروق العملة، في تبويب الأقسام بإعدادات المالية.'),
+    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:148', 'سياسات إعادة تقييم العملات الأجنبية وروابط أسعار الصرف وعمليات إعادة التقييم وحسابات فروق العملة، في تبويب الأقسام بإعدادات المالية.'),
   },
   args: { settings: fxSettings, canEdit: true, reloadSettings: async () => fxSettings },
   render: args => ({

@@ -89,7 +89,8 @@
       "cashFlow": "Cash flow",
       "vatReturn": "VAT return",
       "fxRevaluations": "Currency revaluation",
-      "currenciesSettings": "Currencies and rates"
+      "currenciesSettings": "Currencies and rates",
+      "reconcileModelsSettings": "Bank reconciliation rules"
     },
     "kpi": {
       "label": "Finance figures",
@@ -526,6 +527,27 @@
           "rates": "Exchange rates",
           "runs": "Revaluations",
           "accounts": "Exchange accounts"
+        }
+      },
+      "autoMatchScope": {
+        "title": "Automatic bank matching",
+        "hint": "What automatic matching does with the lines of a bank statement. It applies to future matching only.",
+        "label": "Matching scope",
+        "options": {
+          "certain_only": "Certain matches only",
+          "certain_onlyHint": "Only lines with exactly one certain open entry are matched; no rules are proposed.",
+          "rules_with_review": "Propose rules for review",
+          "rules_with_reviewHint": "Reconciliation rules are proposed on lines no open entry settles, and each proposal waits for a person. Switching turns every rule that would match by itself into a manual one."
+        },
+        "confirm": {
+          "title": "Go back to certain matches only?",
+          "description": "Pending proposals are removed and the rules stay as they are. No reconciled line is touched.",
+          "action": "Go back"
+        },
+        "links": {
+          "label": "Reconciliation rules",
+          "hint": "The rules proposed on lines while review is on.",
+          "rules": "Open the rules"
         }
       }
     },

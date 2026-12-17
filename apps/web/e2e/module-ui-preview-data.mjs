@@ -482,7 +482,7 @@ export function moduleUiPreviewData(path, url) {
   if (normalizedPath.startsWith('/api/v1/hr/')) return hrPreviewData(normalizedPath, parsedUrl)
   if (/^\/api\/v1\/finance\/(invoices|payments|journals)(\/|$)/.test(normalizedPath)) return financeDocumentsPreviewData(normalizedPath, parsedUrl)
   if (/^\/api\/v1\/finance\/(entries|accounts)(\/|$)/.test(normalizedPath)) return financeAccountingPreviewData(normalizedPath, parsedUrl)
-  if (/^\/api\/v1\/finance\/bank-statement(s|-lines)(\/|$)/.test(normalizedPath)) return financeBankPreviewData(normalizedPath, parsedUrl)
+  if (/^\/api\/v1\/finance\/(bank-statement(s|-lines)|reconcile-models)(\/|$)/.test(normalizedPath)) return financeBankPreviewData(normalizedPath, parsedUrl)
   if (/^\/api\/v1\/finance\/reports\/(trial-balance|general-ledger|partner-statement|vat|withholding|profit-loss|balance-sheet|zakat-base|cash-flow)$/.test(normalizedPath)) return financeReportsPreviewData(normalizedPath, parsedUrl)
   if (/^\/api\/v1\/finance\/(budgets(\/|$)|reports\/budget-vs-actual$)/.test(normalizedPath)) return financeBudgetsPreviewData(normalizedPath, parsedUrl)
   if (/^\/api\/v1\/finance\/(assets|asset-profiles)(\/|$)/.test(normalizedPath)) return financeAssetsPreviewData(normalizedPath, parsedUrl)

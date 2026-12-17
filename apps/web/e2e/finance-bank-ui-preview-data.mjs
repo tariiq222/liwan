@@ -1,5 +1,6 @@
 // Finance bank for the isolated mock (MODULE_UI_PREVIEW=1): statements of the bank journal with reconciled and open
-// lines, and the open items proposed for each open line. Reads only: the mock has no finance write routes. The statements
+// lines (one with a reconciliation rule's proposal), the open items proposed for each open line, and the bank
+// reconciliation rules. Reads only: the mock has no finance write routes. The statements
 // list honours the filters the Odoo controller supports (journal_id, date_from, date_to, limit, offset), and `total` is
 // the filtered count, so the KPI strip's limit=1 requests report real totals.
 const CURRENCY = 'SAR'
@@ -55,10 +56,49 @@ const statementSpecs = [
   ] },
 ]
 
+const FEE_ACCOUNT = { id: 31, name: '540001 رسوم بنكية' }
+const VAT_ACCOUNT = { id: 32, name: '240001 ضريبة المدخلات' }
+const VAT_15 = { id: 5, name: 'ضريبة القيمة المضافة 15%' }
+
+// The reconciliation rules; the first is proposed on the open bank fee line (the proposal is computed from the rule).
+const rules = [
+  {
+    id: 1, name: 'رسوم بنكية', active: true, sequence: 10, configured: true, match_journals: [BANK], match_partners: [],
+    match_amount: 'lower', match_amount_min: 0, match_amount_max: -1, match_label: 'contains', match_label_param: 'رسوم',
+    lines: [{ id: 11, sequence: 10, account: FEE_ACCOUNT, partner: null, label: 'رسوم بنكية', amount_type: 'percentage', amount_string: '100.0', taxes: [VAT_15], analytic_distribution: [] }],
+  },
+  {
+    id: 2, name: 'فوائد بنكية', active: true, sequence: 20, configured: true, match_journals: [], match_partners: [],
+    match_amount: 'greater', match_amount_min: 0, match_amount_max: 0, match_label: 'contains', match_label_param: 'فوائد',
+    lines: [{ id: 21, sequence: 10, account: { id: 33, name: '420002 إيرادات فوائد' }, partner: null, label: '', amount_type: 'percentage', amount_string: '100.0', taxes: [], analytic_distribution: [] }],
+  },
+  {
+    id: 3, name: 'عمولة تحويل (ناقصة)', active: true, sequence: 30, configured: false, match_journals: [], match_partners: [PRINT],
+    match_amount: null, match_amount_min: 0, match_amount_max: 0, match_label: null, match_label_param: '',
+    lines: [{ id: 31, sequence: 10, account: null, partner: null, label: '', amount_type: 'fixed', amount_string: '5.0', taxes: [], analytic_distribution: [] }],
+  },
+  {
+    id: 4, name: 'رسوم قديمة', active: false, sequence: 40, configured: true, match_journals: [], match_partners: [],
+    match_amount: null, match_amount_min: 0, match_amount_max: 0, match_label: 'contains', match_label_param: 'رسوم تحويل',
+    lines: [{ id: 41, sequence: 10, account: FEE_ACCOUNT, partner: null, label: '', amount_type: 'percentage', amount_string: '100.0', taxes: [], analytic_distribution: [] }],
+  },
+]
+
+// A bank fee leaves the account (a credit of 45.50 on the bank), so the rule books the other side: debits, positive like journal items.
+const feeProposal = {
+  id: 501, state: 'pending', rule: { id: 1, name: 'رسوم بنكية' }, total: 45.5, company_total: 45.5, balanced: true,
+  lines: [
+    { account: FEE_ACCOUNT, partner: null, label: 'رسوم بنكية', amount: 39.57, company_amount: 39.57, taxes: [VAT_15], analytic_distribution: [] },
+    { account: VAT_ACCOUNT, partner: null, label: 'ضريبة القيمة المضافة 15%', amount: 5.93, company_amount: 5.93, taxes: [], analytic_distribution: [] },
+  ],
+}
+
 let nextLineId = 100
 const statements = statementSpecs.map((spec, index) => {
   const lines = spec.lines.map(([date, paymentRef, partner, amount, reconciled]) => ({
-    id: nextLineId++, date, payment_ref: paymentRef, partner, amount, is_reconciled: reconciled, amount_residual: reconciled ? 0 : amount,
+    id: nextLineId++, date, payment_ref: paymentRef, partner, amount, foreign_currency: null, amount_currency: null,
+    is_reconciled: reconciled, amount_residual: reconciled ? 0 : amount,
+    proposal: !reconciled && paymentRef === 'رسوم بنكية' && index === 0 ? feeProposal : null,
   }))
   const end = Math.round((spec.start + lines.reduce((sum, line) => sum + line.amount, 0)) * 100) / 100
   return {
@@ -77,7 +117,7 @@ const statements = statementSpecs.map((spec, index) => {
 
 const summary = ({ lines: _lines, ...rest }) => rest
 
-const item = (id, date, entry, label, partner, account, amount, exact) => ({ id, date, entry, label, partner, account, amount_residual: amount, exact })
+const item = (id, date, entry, label, partner, account, amount, exact) => ({ id, date, entry, label, partner, account, amount_residual: amount, currency: CURRENCY, amount_residual_currency: amount, amount_residual_line_currency: amount, estimated_exchange_difference: 0, exact })
 
 // Open items by the direction of the line: money in clears receivables, money out clears payables.
 const openIn = [
@@ -120,8 +160,16 @@ const recordId = (route, base) => {
   return /^\d+$/.test(rest) ? Number(rest) : NaN
 }
 
+function filterRules(url) {
+  const archived = url.searchParams.get('archived') === 'true'
+  const q = (url.searchParams.get('q') ?? '').trim()
+  return rules.filter(rule => rule.active !== archived && (!q || rule.name.includes(q)))
+}
+
 export function financeBankPreviewData(path, url) {
   const route = String(path || '/').replace(/\/+$/, '') || '/'
+  if (route === '/api/v1/finance/reconcile-models') return page(filterRules(url), url)
+  if (route.startsWith('/api/v1/finance/reconcile-models/')) return rules.find(rule => rule.id === recordId(route, '/api/v1/finance/reconcile-models'))
   if (route === '/api/v1/finance/bank-statements') return page(filterStatements(url).map(summary), url)
   if (route.startsWith('/api/v1/finance/bank-statements/')) return statements.find(item => item.id === recordId(route, '/api/v1/finance/bank-statements'))
   const proposals = route.match(/^\/api\/v1\/finance\/bank-statement-lines\/(\d+)\/reconcile-proposals$/)

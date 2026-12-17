@@ -133,13 +133,14 @@ const manifest: AppManifest = {
       { id: 'fiscal-positions', labelKey: 'finance.nav.fiscalPositionsSettings', icon: 'i-lucide-arrow-left-right', capability: 'finance.taxes.read', to: '/settings/apps/finance/fiscal-positions' },
       { id: 'payment-terms', labelKey: 'finance.nav.paymentTermsSettings', icon: 'i-lucide-calendar-clock', capability: 'finance.payment_terms.read', to: '/settings/apps/finance/payment-terms' },
       { id: 'asset-profiles', labelKey: 'finance.nav.assetProfilesSettings', icon: 'i-lucide-layers', capability: 'finance.assets.read', to: '/settings/apps/finance/asset-profiles' },
+      { id: 'reconcile-models', labelKey: 'finance.nav.reconcileModelsSettings', icon: 'i-lucide-split', capability: 'finance.bank.read', to: '/settings/apps/finance/reconcile-models' },
       { id: 'analytic', labelKey: 'finance.nav.analyticSettings', icon: 'i-lucide-chart-pie', capability: 'finance.analytic.read', section: 'finance.analytic' },
       { id: 'credit-limits', labelKey: 'finance.settings.creditLimits.title', icon: 'i-lucide-gauge', capability: 'finance.setup.read' },
       { id: 'closing', labelKey: 'finance.nav.closing', icon: 'i-lucide-calendar-check', capability: 'finance.closing.read' },
       { id: 'zatca', labelKey: 'finance.nav.zatca', icon: 'i-lucide-qr-code', capability: 'finance.zatca.read' },
       { id: 'audit', labelKey: 'finance.nav.audit', icon: 'i-lucide-history', capability: 'finance.audit.read', within: '/settings/apps/finance/audit' },
     ],
-    // The page's tabs; the account, journal, tax, payment-term and asset-profile lists have pages of their own and stay
+    // The page's tabs; the account, journal, tax, payment-term, asset-profile and reconciliation-rule lists have pages of their own and stay
     // in the sidebar.
     groups: [
       { id: 'setup', labelKey: 'finance.settingsGroups.setup', parts: ['setup'] },
@@ -216,6 +217,8 @@ const manifest: AppManifest = {
     { pattern: /^\/settings\/apps\/finance\/payment-terms\/(new|[^/]+\/edit)$/, capability: 'finance.payment_terms.manage' },
     { pattern: /^\/settings\/apps\/finance\/asset-profiles\/(new|[^/]+\/edit)$/, capability: 'finance.assets.manage', section: 'finance.assets' },
     { pattern: /^\/settings\/apps\/finance\/asset-profiles(?:\/|$)/, capability: 'finance.assets.read', section: 'finance.assets' },
+    { pattern: /^\/settings\/apps\/finance\/reconcile-models\/(new|[^/]+\/edit)$/, capability: 'finance.bank.manage' },
+    { pattern: /^\/settings\/apps\/finance\/reconcile-models(?:\/|$)/, capability: 'finance.bank.read' },
     { pattern: /^\/settings\/apps\/finance\/analytic-(?:plans|accounts)\/(new|[^/]+\/edit)$/, capability: 'finance.analytic.manage', section: 'finance.analytic' },
     { pattern: /^\/settings\/apps\/finance\/analytic-(?:plans|accounts)(?:\/|$)/, capability: 'finance.analytic.read', section: 'finance.analytic' },
     { pattern: /^\/settings\/apps\/finance\/currencies\/[A-Z]{3}\/rates\/(?:new|[^/]+\/edit)$/, capability: 'finance.currency.manage', section: 'finance.multi_currency' },
