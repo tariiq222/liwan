@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from odoo import Command
 from odoo.exceptions import AccessError
-from odoo.tests import tagged
+from odoo.tests import new_test_user, tagged
 
 from .common import ORDERS, SalesFinanceCase
 from .test_gateway_billing import GatewayBillingCase
@@ -169,7 +169,7 @@ class TestSalesCreditLimit(SalesFinanceCase):
                 default_company_id=self.fin.id, default_state='sale',
             ).create({'partner_id': cust.id})
 
-        # Same bypass prevention for a non-su user who belongs to both companies.
+        # Multi-company seller with sales role in both parent and branch.
         multi_seller = self.member('cl1_multi_seller', self.fin, 'liwan_sales.role_sales_agent')
         multi_seller.write({'company_ids': [Command.link(self.fin_branch.id)]})
         self.env['liwan.access.assignment'].create({
@@ -177,16 +177,19 @@ class TestSalesCreditLimit(SalesFinanceCase):
             'role_id': self.env.ref('liwan_sales.role_sales_agent').id,
             'company_id': self.fin_branch.id,
         })
-        with self.assertRaises(ConfirmationHeld):
-            self.env['sale.order'].with_user(multi_seller).with_company(self.fin_branch).with_context(
-                allowed_company_ids=[self.fin_branch.id, self.fin.id],
-                default_company_id=self.fin.id,
-            ).create({'partner_id': cust.id, 'state': 'sale'})
+        multi_branch_order = self._quote(multi_seller, cust, price=60.0, company=self.fin_branch)
+
+        # Branch-only seller who holds membership-only (no sales grant) in blocking parent fin.
+        branch_only_seller = self.member('cl1_branch_only_seller', self.fin_branch, 'liwan_sales.role_sales_agent')
+        branch_only_seller.write({'company_ids': [Command.link(self.fin.id)]})
+        own_branch_order = self._quote(branch_only_seller, cust, price=60.0, company=self.fin_branch)
+        self.assertTrue(own_branch_order.with_user(branch_only_seller).with_company(self.fin_branch).has_access('write'))
 
         fin_order = self._quote(self.seller, cust, price=60.0, company=self.fin)
         branch_order = self._quote(self.branch_biller, cust, price=60.0, company=self.fin_branch)
 
-        # Unauthorized caller (no sale.order create/write ACL) and foreign-company caller get AccessError,
+        # Unauthorized caller (no sale.order create/write ACL), foreign-company caller, unscoped cross-company
+        # caller, and membership-only caller without sales grant in target company all get AccessError,
         # never ConfirmationHeld (422), and elevated is_credit_limit_blocking is not even invoked.
         denied_calls = (
             ('outsider_create', lambda: self.env['sale.order'].with_user(self.outsider).with_company(self.fin).create({
@@ -206,6 +209,31 @@ class TestSalesCreditLimit(SalesFinanceCase):
             ('foreign_write_recompany', lambda: branch_order.with_user(self.branch_biller).write({
                 'state': 'sale', 'company_id': self.fin.id,
             })),
+            ('membership_only_create_in_fin', lambda: self.env['sale.order'].with_user(branch_only_seller).with_company(self.fin).create({
+                'partner_id': cust.id, 'company_id': self.fin.id, 'state': 'sale',
+            })),
+            ('membership_only_create_default_ctx', lambda: self.env['sale.order'].with_user(branch_only_seller).with_company(
+                self.fin_branch,
+            ).with_context(
+                allowed_company_ids=[self.fin_branch.id, self.fin.id],
+                default_company_id=self.fin.id,
+            ).create({'partner_id': cust.id, 'state': 'sale'})),
+            ('membership_only_write_recompany', lambda: own_branch_order.with_user(branch_only_seller).with_company(
+                self.fin_branch,
+            ).with_context(
+                allowed_company_ids=[self.fin_branch.id, self.fin.id],
+            ).write({'state': 'sale', 'company_id': self.fin.id})),
+            ('unscoped_multi_seller_create', lambda: self.env['sale.order'].with_user(multi_seller).with_company(
+                self.fin_branch,
+            ).with_context(
+                allowed_company_ids=[self.fin_branch.id, self.fin.id],
+                default_company_id=self.fin.id,
+            ).create({'partner_id': cust.id, 'state': 'sale'})),
+            ('unscoped_multi_seller_write_recompany', lambda: multi_branch_order.with_user(multi_seller).with_company(
+                self.fin_branch,
+            ).with_context(
+                allowed_company_ids=[self.fin_branch.id, self.fin.id],
+            ).write({'state': 'sale', 'company_id': self.fin.id})),
         )
         with patch.object(sf_cl, 'is_credit_limit_blocking', wraps=sf_cl.is_credit_limit_blocking) as blocking_spy:
             for label, action in denied_calls:
@@ -214,6 +242,49 @@ class TestSalesCreditLimit(SalesFinanceCase):
                         action()
                     self.assertNotIsInstance(ctx.exception, ConfirmationHeld)
         blocking_spy.assert_not_called()
+
+        # Authorized non-su default_company_id callers (parent-scoped liwan_capability_scope and base.group_system)
+        # still hit ConfirmationHeld when targeting a blocking branch from an off-mode parent company.
+        _set_company_credit_mode(self.env, self.fin, 'off', default_limit=0.0)
+        _set_company_credit_mode(self.env, self.fin_branch, 'block', default_limit=0.0)
+        parent_scope = ((('sales.read',), 'all'),)
+        multi_fin_order = self._quote(multi_seller, cust, price=60.0, company=self.fin)
+
+        with self.assertRaises(ConfirmationHeld):
+            self.env['sale.order'].with_user(multi_seller).with_company(self.fin).with_context(
+                allowed_company_ids=[self.fin.id, self.fin_branch.id],
+                liwan_capability_scope=parent_scope,
+                default_company_id=self.fin_branch.id,
+            ).create({'partner_id': cust.id, 'state': 'sale'})
+        with self.assertRaises(ConfirmationHeld):
+            self.env['sale.order'].with_user(multi_seller).with_company(self.fin).with_context(
+                allowed_company_ids=[self.fin.id, self.fin_branch.id],
+                liwan_capability_scope=parent_scope,
+                default_company_id=self.fin_branch.id,
+                default_state='sale',
+            ).create({'partner_id': cust.id})
+        with self.assertRaises(ConfirmationHeld):
+            multi_fin_order.with_user(multi_seller).with_company(self.fin).with_context(
+                allowed_company_ids=[self.fin.id, self.fin_branch.id],
+                liwan_capability_scope=parent_scope,
+            ).write({'state': 'sale', 'company_id': self.fin_branch.id})
+
+        sys_seller = new_test_user(
+            self.env, login='cl1_sys_seller', password='x', name='CL1 Sys Seller',
+            groups='base.group_system,sales_team.group_sale_salesman',
+            company_id=self.fin.id,
+            company_ids=[Command.set((self.fin | self.fin_branch).ids)],
+        )
+        sys_fin_order = self._quote(sys_seller, cust, price=60.0, company=self.fin)
+        with self.assertRaises(ConfirmationHeld):
+            self.env['sale.order'].with_user(sys_seller).with_company(self.fin).with_context(
+                allowed_company_ids=[self.fin.id, self.fin_branch.id],
+                default_company_id=self.fin_branch.id,
+            ).create({'partner_id': cust.id, 'state': 'sale'})
+        with self.assertRaises(ConfirmationHeld):
+            sys_fin_order.with_user(sys_seller).with_company(self.fin).with_context(
+                allowed_company_ids=[self.fin.id, self.fin_branch.id],
+            ).write({'state': 'sale', 'company_id': self.fin_branch.id})
 
     def test_block_admission_touches_fence_without_bumping_revision(self):
         cust = self._new_customer('Fence Customer', credit_limit=500.0)

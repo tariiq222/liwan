@@ -56,7 +56,7 @@ RECORD_ROUTES = {
 }
 
 
-EXPECTED_GET_RECORD_ROUTES = 26
+EXPECTED_GET_RECORD_ROUTES = 27
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -345,6 +345,22 @@ class TestFinanceCompanyIsolation(CompanyIsolationCase):
                 partner = self.recs[tag]['partner']
                 self.assert_hidden_every_way(f'/api/v1/finance/partners/{partner.id}/bank-accounts', partner.id)
 
+    def test_partner_credit_limit_follows_the_exact_working_company(self):
+        """Credit limits are configured per exact working company: only own and shared parties are visible."""
+        credit_limit_matrix = (
+            ('p', ('p', 'shared'), ('p1', 'p2', 'c')),
+            ('p1', ('p1', 'shared'), ('p', 'p2', 'c')),
+            ('c', ('c', 'shared'), ('p', 'p1', 'p2')),
+        )
+        for current, visible, hidden in credit_limit_matrix:
+            self.env_in(self.by_tag[current])
+            for tag in visible:
+                partner = self.shared_partner if tag == 'shared' else self.recs[tag]['partner']
+                self.assertVisible(f'/api/v1/finance/partners/{partner.id}/credit-limit')
+            for tag in hidden:
+                partner = self.recs[tag]['partner']
+                self.assert_hidden_every_way(f'/api/v1/finance/partners/{partner.id}/credit-limit', partner.id)
+
     def test_discovery_covers_every_get_record_route(self):
         assert_isolation_discovery(self, 'liwan_finance', EXPECTED_GET_RECORD_ROUTES)
 
@@ -368,6 +384,7 @@ cover_isolation_routes((
     '/api/v1/finance/accounts/<int:account_id>',
     '/api/v1/finance/partners/<int:partner_id>',
     '/api/v1/finance/partners/<int:partner_id>/bank-accounts',
+    '/api/v1/finance/partners/<int:partner_id>/credit-limit',
     '/api/v1/finance/bank-statement-lines/<int:line_id>/reconcile-proposals',
     '/api/v1/finance/invoices/<int:invoice_id>/pdf',
 ), source='liwan_finance/tests/test_company_isolation.py')

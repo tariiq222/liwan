@@ -83,6 +83,11 @@ class SaleOrderCreditLimit(models.Model):
                     return False
         return self.currency_id.compare_amounts(self._liwan_net_received(), self.amount_total) >= 0
 
+    def _liwan_scoped_sale_company_ids(self, operation):
+        if self.env.su or self.env.user.has_group('base.group_system'):
+            return None
+        return set(self.env['liwan.access.service']._liwan_model_company_ids('sale.order', operation))
+
     @api.model_create_multi
     def create(self, vals_list):
         if vals_list and self._liwan_credit_bridge_active():
@@ -91,10 +96,15 @@ class SaleOrderCreditLimit(models.Model):
             if confirmed:
                 self.browse().check_access('create')
                 default_company_id = self.default_get(['company_id']).get('company_id') or self.env.company.id
-                for vals in confirmed:
-                    company = self.env['res.company'].browse(vals.get('company_id') or default_company_id)
-                    if not self.env.su and (not company or company not in self.env.companies):
-                        raise AccessError(self.env._('Access denied for company.'))
+                scoped_ids = self._liwan_scoped_sale_company_ids('create')
+                companies = [self.env['res.company'].browse(vals.get('company_id') or default_company_id) for vals in confirmed]
+                if not self.env.su and any(
+                    not company or company not in self.env.companies
+                    or (scoped_ids is not None and company.id not in scoped_ids)
+                    for company in companies
+                ):
+                    raise AccessError(self.env._('Access denied for company.'))
+                for company in companies:
                     if company.exists() and is_credit_limit_blocking(company):
                         raise ConfirmationHeld(CREDIT_LIMIT_WARNING, BLOCKED_MSG)
         return super().create(vals_list)
@@ -103,7 +113,11 @@ class SaleOrderCreditLimit(models.Model):
         if self and vals.get('state') == CONFIRMED and self._liwan_credit_bridge_active() and not _checked_confirm_active(self):
             self.check_access('write')
             target_company = self.env['res.company'].browse(vals['company_id']) if vals.get('company_id') else self.env['res.company']
-            if not self.env.su and ((self.company_id | target_company) - self.env.companies):
+            scoped_ids = self._liwan_scoped_sale_company_ids('write') if target_company else None
+            if not self.env.su and (
+                ((self.company_id | target_company) - self.env.companies)
+                or (scoped_ids is not None and target_company.id not in scoped_ids)
+            ):
                 raise AccessError(self.env._('Access denied for company.'))
             for order in self.filtered(lambda o: o.state != CONFIRMED):
                 company = target_company or order.company_id
