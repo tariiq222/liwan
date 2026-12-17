@@ -31,6 +31,7 @@ describe('formatters', () => {
     expect(formatRatio(0.256, 'en')).toBe('25.6%')
     expect(formatRatio(null, 'en')).toBe('—')
     expect(formatAmount(12.5, 'USD', 'en')).toBe('$12.50')
+    expect(formatAmount(43.35, 'USD', 'ar')).toBe('\u2066$43.35\u2069')
     expect(formatAmount(12.5, null, 'en')).toBe('12.5')
     expect(formatAmount(null, 'USD', 'en')).toBe('—')
     expect(shareOf(1, 4)).toBe(0.25)

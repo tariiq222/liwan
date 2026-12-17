@@ -15,11 +15,14 @@ const props = withDefaults(defineProps<{
   class?: HTMLAttributes["class"]
   color?: string
   x?: number | Date
+  locale?: string
 }>(), {
   payload: () => ({}),
   config: () => ({}),
   indicator: "dot",
 })
+
+const numberFormatter = computed(() => new Intl.NumberFormat(props.locale || (typeof document !== "undefined" ? document.documentElement.lang || undefined : undefined)))
 
 const payload = computed(() => {
   return Object.entries(props.payload).map(([key, value]) => {
@@ -83,7 +86,7 @@ const tooltipLabel = computed(() => {
               </span>
             </div>
             <span v-if="value !== undefined && value !== null" class="text-highlighted font-medium tabular-nums">
-              {{ typeof value === 'number' ? value.toLocaleString() : value }}
+              {{ typeof value === 'number' ? numberFormatter.format(value) : value }}
             </span>
           </div>
         </div>

@@ -62,8 +62,10 @@ function updatedAt(value: string | null | undefined) {
 <template>
   <SharedRecordSection id="project-dashboard-recent" variant="list" :title="t('projects.dashboard.attention.title')" :description="t('projects.dashboard.attention.description')">
     <template #actions>
-      <SharedSegmentedControl v-model="view" :items="tabs" :label="t('projects.dashboard.attention.tabsLabel')" data-testid="project-dashboard-attention-tabs" />
-      <UButton color="neutral" variant="outline" size="sm" :to="{ path: '/projects', query: projectListQuery }" :label="t('projects.dashboard.allProjects')" />
+      <div class="flex max-w-full flex-col items-start gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+        <SharedSegmentedControl v-model="view" size="sm" :items="tabs" :label="t('projects.dashboard.attention.tabsLabel')" class="max-w-full flex-wrap" data-testid="project-dashboard-attention-tabs" />
+        <UButton color="neutral" variant="outline" size="sm" :to="{ path: '/projects', query: projectListQuery }" :label="t('projects.dashboard.allProjects')" />
+      </div>
     </template>
     <SharedDataTable bare :rows="[...rows]" :columns="columns" :row-key="row => row.project.id" :empty-text="emptyText" :caption="t('projects.dashboard.attention.title')">
       <template #record-cell="{ row }"><RecordNumber :value="row.original.project.id" /></template>

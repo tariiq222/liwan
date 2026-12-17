@@ -42,9 +42,12 @@ const costUnknown = computed(() => !!data.value && data.value.totals.cost === nu
       </div>
     </template>
 
+    <template v-if="!report.error.value" #metrics>
+      <SharedKpiStrip class="col-span-full" :tiles="tiles" :loading="!hydrated || !data" :skeleton-count="4" :label="t('inbox.reports.costs.kpiLabel')" data-testid="inbox-cost-kpis" />
+    </template>
+
     <SharedErrorState v-if="report.error.value" class="col-span-full" data-testid="inbox-reports-error" :error="report.error.value" :title="t('inbox.reports.error')" @retry="report.refetch()" />
     <template v-else>
-      <SharedKpiStrip class="col-span-full" :tiles="tiles" :loading="!hydrated || !data" :skeleton-count="4" :label="t('inbox.reports.costs.kpiLabel')" data-testid="inbox-cost-kpis" />
       <SharedLoadingSkeleton v-if="!data" variant="cards" :count="3" class="col-span-full" />
       <template v-else>
         <UAlert v-if="costUnknown" class="col-span-full" color="info" variant="subtle" icon="i-lucide-info" :title="t('inbox.reports.costs.noCost')" data-testid="inbox-cost-unknown" />

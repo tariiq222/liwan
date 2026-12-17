@@ -29,7 +29,7 @@ const chartId = computed(() => `chart-${props.id || uniqueId.replace(/:/g, "")}`
     data-slot="chart"
     :data-chart="chartId"
     :class="[
-      `[&_.tick_text]:!fill-muted-foreground [&_.tick_line]:!stroke-border/50 flex min-h-0 flex-col justify-center text-xs [&_[data-vis-xy-container]]:w-full [&_[data-vis-single-container]]:w-full h-full w-full `,
+      `[&_.tick_text]:!fill-[var(--ui-text-muted)] [&_.tick_line]:!stroke-[var(--ui-border)] flex min-h-0 flex-col justify-center text-xs [&_[data-vis-xy-container]]:w-full [&_[data-vis-single-container]]:w-full h-full w-full `,
       props.class,
     ]"
     :style="{

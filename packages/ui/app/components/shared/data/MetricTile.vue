@@ -48,8 +48,8 @@ const appTile = computed(() => compact.value && props.tone === 'neutral' && !pro
 
 <template>
   <UCard
-    :class="{ 'liwan-lift relative': props.to, 'h-full': compact, 'ring-2 ring-primary bg-primary/[0.03]': props.active }"
-    :ui="{ body: compact ? 'flex h-full w-full min-w-0 flex-col justify-between gap-2 px-(--liwan-card-pad-dense) py-3.5 sm:px-(--liwan-card-pad-dense) sm:py-3.5' : 'flex items-start gap-4 p-5 sm:p-5' }"
+    :class="{ 'liwan-lift relative': props.to, 'h-full': compact, '!border-primary bg-primary/[0.04]': props.active }"
+    :ui="{ body: compact ? 'flex h-full w-full min-w-0 flex-col gap-2 px-(--liwan-card-pad-dense) py-3.5 sm:px-(--liwan-card-pad-dense) sm:py-3.5' : 'flex items-start gap-4 p-(--liwan-card-pad) sm:p-(--liwan-card-pad)' }"
     data-testid="metric-tile"
     :data-density="props.density"
     :data-tone="props.tone"
@@ -57,9 +57,9 @@ const appTile = computed(() => compact.value && props.tone === 'neutral' && !pro
     :data-active="props.active ? 'true' : undefined"
   >
     <template v-if="compact">
-      <div class="flex h-full w-full min-w-0 flex-col justify-between gap-2">
-        <div class="flex min-w-0 items-center justify-between gap-3">
-          <p class="min-w-0 text-(length:--liwan-fs-small-label)/5 text-muted">{{ props.label }}</p>
+      <div class="flex h-full w-full min-w-0 flex-col gap-2">
+        <div class="flex min-w-0 items-center justify-between gap-3 sm:min-h-8">
+          <p class="min-w-0 text-xs font-semibold leading-5 text-toned">{{ props.label }}</p>
           <span
             v-if="props.icon"
             class="hidden shrink-0 items-center justify-center sm:flex"
@@ -80,8 +80,10 @@ const appTile = computed(() => compact.value && props.tone === 'neutral' && !pro
           </p>
           <p v-if="props.hint && props.progress === undefined" class="min-w-0 truncate text-xs text-muted">{{ props.hint }}</p>
         </div>
-        <p v-if="props.hint && props.progress !== undefined" class="truncate text-xs text-muted">{{ props.hint }}</p>
-        <SharedProgress v-if="props.progress !== undefined" class="mt-0.5" :value="props.progress" :tone="PROGRESS_TONE[props.tone]" :label="props.label" data-slot="metric-progress" />
+        <div v-if="props.progress !== undefined" class="mt-auto flex flex-col gap-1 pt-0.5">
+          <p v-if="props.hint" class="truncate text-xs text-muted">{{ props.hint }}</p>
+          <SharedProgress :value="props.progress" :tone="PROGRESS_TONE[props.tone]" :label="props.label" data-slot="metric-progress" />
+        </div>
         <slot />
       </div>
     </template>

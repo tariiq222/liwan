@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import type { ProjectEvm } from '@liwan/contracts'
-import { formatMoney } from '@/utils/projectFinance'
-import { formatIndex, indexBadgeTone, indexTone } from './evm'
+import { formatEvmMoney, formatIndex, indexBadgeTone, indexTone } from './evm'
 
 // CPI and SPI as headline tiles (colour bands), then the amounts and the forecasts. A null figure reads "not enough data".
 const props = defineProps<{ evm: ProjectEvm }>()
 const { t, locale } = useI18n()
 const unknown = computed(() => t('projects.evm.notEnough'))
-const money = (value: number | null) => value === null || !props.evm.currency ? unknown.value : formatMoney(value, props.evm.currency)
+const money = (value: number | null) => value === null || !props.evm.currency ? unknown.value : formatEvmMoney(value, props.evm.currency)
 const rows = computed(() => [
   ['bac', props.evm.bac], ['pv', props.evm.pv], ['ev', props.evm.ev], ['ac', props.evm.ac], ['sv', props.evm.sv], ['cv', props.evm.cv],
   ['eac', props.evm.eac], ['etc', props.evm.etc], ['vac', props.evm.vac], ['tcpi', props.evm.tcpi],
@@ -17,7 +16,7 @@ const isIndex = (key: string) => key === 'tcpi'
 
 <template>
   <div class="space-y-(--liwan-gap-card)">
-    <div class="liwan-auto-grid gap-(--liwan-gap-card)">
+    <div class="grid grid-cols-1 gap-(--liwan-gap-card) sm:grid-cols-2">
       <SharedMetricTile
         v-for="[key, icon, value] in ([['spi', 'i-lucide-calendar-clock', evm.spi], ['cpi', 'i-lucide-wallet', evm.cpi]] as const)"
         :key="key"
@@ -34,10 +33,19 @@ const isIndex = (key: string) => key === 'tcpi'
         <SharedStatusBadge v-if="value !== null" class="mt-1 w-fit" size="sm" :tone="indexBadgeTone(value)" :label="t(`projects.evm.bands.${indexTone(value)}`)" />
       </SharedMetricTile>
     </div>
-    <SharedPropertiesPanel data-testid="evm-figures">
-      <SharedPropertyRow v-for="[key, value] in rows" :key="key" :label="t(`projects.evm.figures.${key}`)">
-        <span dir="ltr" class="tabular-nums" :data-testid="`evm-${key}`">{{ isIndex(key) ? formatIndex(value, unknown, locale) : money(value) }}</span>
-      </SharedPropertyRow>
-    </SharedPropertiesPanel>
+    <SharedRecordSection variant="panel" data-testid="evm-figures">
+      <dl class="grid grid-cols-1 gap-x-8 divide-y divide-default lg:grid-cols-2 lg:divide-y-0">
+        <div
+          v-for="[key, value] in rows"
+          :key="key"
+          class="flex items-baseline justify-between gap-4 py-2.5 text-sm lg:border-b lg:border-default lg:[&:nth-last-child(-n+2)]:border-b-0"
+        >
+          <dt class="min-w-0 text-muted">{{ t(`projects.evm.figures.${key}`) }}</dt>
+          <dd class="shrink-0 font-medium text-highlighted">
+            <span dir="ltr" class="tabular-nums" :data-testid="`evm-${key}`">{{ isIndex(key) ? formatIndex(value, unknown, locale) : money(value) }}</span>
+          </dd>
+        </div>
+      </dl>
+    </SharedRecordSection>
   </div>
 </template>

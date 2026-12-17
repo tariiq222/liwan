@@ -24,7 +24,7 @@
 @media (min-width: 640px) and (max-width: 1279px) {
   .liwan-kpi-grid:has(> :nth-child(4):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-:is(.liwan-auto-grid, .liwan-card-grid, .liwan-form) > :is(.liwan-span-full, [data-span="full"]) { grid-column: 1 / -1; }
+:is(.liwan-auto-grid, .liwan-card-grid, .liwan-form, [data-template="dashboard-charts"]) > :is(.liwan-span-full, [data-span="full"]) { grid-column: 1 / -1; }
 :is(.liwan-auto-grid, .liwan-form) > :has(textarea, [contenteditable="true"], table, .liwan-auto-grid) { grid-column: 1 / -1; }
 /* In a form and a form section only stacked fields tile; a section, a hint, an alert, a list, the footer or a horizontal switch row owns its row. */
 :is(.liwan-field-grid, .liwan-form) > :not([data-slot="root"][data-orientation="vertical"]) { grid-column: 1 / -1; }

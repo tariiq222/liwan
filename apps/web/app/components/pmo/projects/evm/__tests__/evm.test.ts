@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ProjectEvm } from '@liwan/contracts'
-import { evmLineChart, formatIndex, indexBadgeTone, indexTone } from '../evm'
+import { evmLineChart, formatEvmMoney, formatIndex, indexBadgeTone, indexTone } from '../evm'
 
 describe('earned value presentation', () => {
   it('colours the index bands: below 0.9 danger, 0.9 to under 1 warning, 1 or more success', () => {
@@ -18,6 +18,14 @@ describe('earned value presentation', () => {
     expect(formatIndex(0.7, 'n/a')).toBe('0.70')
     expect(formatIndex(1.08, 'n/a')).toBe('1.08')
     expect(formatIndex(null, 'n/a')).toBe('n/a')
+  })
+
+  it('formats EVM money with thousands separators and a proper minus sign', () => {
+    const sar = { symbol: 'ر.س', decimal_places: 2 }
+    expect(formatEvmMoney(120000, sar)).toBe('120,000.00 ر.س')
+    expect(formatEvmMoney(-18000, sar)).toBe('−18,000.00 ر.س')
+    expect(formatEvmMoney(-0, sar)).toBe('0.00 ر.س')
+    expect(formatEvmMoney(42000, null)).toBe('42,000.00')
   })
 
   it('builds a line chart with today\'s earned value and actual cost as markers, clamped into the plotted span', () => {

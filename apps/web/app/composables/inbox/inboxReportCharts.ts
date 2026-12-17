@@ -36,7 +36,9 @@ export function formatRatio(ratio: number | null, locale?: string): string {
 /** A Meta amount: in the billing currency when known, else as a plain number. Meta reports no cost on some accounts (null). */
 export function formatAmount(value: number | null, currency: string | null, locale?: string): string {
   if (value === null) return DASH
-  return new Intl.NumberFormat(locale, currency ? { style: 'currency', currency } : { maximumFractionDigits: 2 }).format(value)
+  const text = new Intl.NumberFormat('en-US', currency ? { style: 'currency', currency } : { maximumFractionDigits: 2 }).format(value)
+  // Keep symbol-before-digits currency strings (e.g. `$43.35`) isolated LTR in Arabic so bidi never flips `$` or `US$`.
+  return locale?.startsWith('ar') ? `\u2066${text}\u2069` : text
 }
 
 // ---------------------------------------------------------------- change against the previous period

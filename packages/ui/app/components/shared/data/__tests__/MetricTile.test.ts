@@ -27,7 +27,9 @@ describe('SharedMetricTile', () => {
   it('compact stacks label + 32px chip on the top row over the figure with dense vertical padding', async () => {
     const html = await render({ density: 'compact', tone: 'success', hint: 'Confirmed' })
     expect(html).toContain('data-density="compact"')
-    expect(html).toContain('flex h-full w-full min-w-0 flex-col justify-between gap-2')
+    expect(html).toContain('flex h-full w-full min-w-0 flex-col gap-2')
+    expect(html).not.toContain('flex-col justify-between')
+    expect(html).toContain('text-xs font-semibold leading-5 text-toned')
     expect(html).toContain('hidden shrink-0 items-center justify-center sm:flex')
     expect(html).toContain('size-8')
     expect(html).toContain('rounded-control')
@@ -101,7 +103,8 @@ describe('SharedMetricTile', () => {
   it('marks an active tile with a primary border, data-active, and aria-current', async () => {
     const html = await render({ density: 'compact', to: '/meetings?state=draft', active: true })
     expect(html).toContain('data-active="true"')
-    expect(html).toContain('ring-2 ring-primary')
+    expect(html).toContain('!border-primary')
+    expect(html).not.toContain('ring-2')
     expect(html).toContain('aria-current="true"')
     const inactive = await render({ density: 'compact', to: '/meetings?state=draft', active: false })
     expect(inactive).not.toContain('data-active="true"')

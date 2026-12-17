@@ -20,6 +20,20 @@ export function formatIndex(value: number | null, unknown: string, locale = 'en'
   return value === null ? unknown : new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)
 }
 
+/** An EVM monetary amount with thousands separators and typographic minus (`−`) for negative variances. */
+export function formatEvmMoney(
+  value: number,
+  currency: { symbol: string; decimal_places: number } | null | undefined,
+): string {
+  const places = Math.max(currency?.decimal_places ?? 2, 0)
+  const formatted = new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: places,
+    maximumFractionDigits: places,
+  }).format(Math.abs(value))
+  const signed = value < 0 ? `\u2212${formatted}` : formatted
+  return currency?.symbol ? `${signed} ${currency.symbol}` : signed
+}
+
 /** Whole days since the epoch for an ISO calendar date, so the time axis is linear and free of time zones. */
 export const dayNumber = (date: string): number => Math.round(Date.parse(`${date}T00:00:00Z`) / 86_400_000)
 
