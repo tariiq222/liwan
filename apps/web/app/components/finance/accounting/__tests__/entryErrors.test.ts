@@ -6,6 +6,7 @@ describe('entry errors', () => {
     expect(entryErrorKey('unbalanced')).toBe('financeAccounting.errors.unbalanced')
     expect(entryErrorKey('has_reconciliations')).toBe('financeAccounting.errors.hasReconciliations')
     expect(entryErrorKey('asset_linked_entry')).toBe('financeAccounting.errors.assetLinkedEntry')
+    expect(entryErrorKey('schedule_stop_required')).toBe('financeAccounting.errors.scheduleStopRequired')
     expect(entryErrorKey('nope')).toBeNull()
   })
 })

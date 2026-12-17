@@ -46,10 +46,10 @@ const INTEGRATIONS: SettingsPage = {
   ],
 }
 const SYSTEM: SettingsPage = {
-  id: 'system', labelKey: 'settings.sections.system.title', icon: 'i-lucide-shield-check', to: '/settings/system', within: '/settings/system',
+  id: 'system', labelKey: 'settings.sections.system.title', icon: 'i-lucide-server', to: '/settings/system', within: '/settings/system',
   parts: [
-    { id: 'maintenance', labelKey: 'settings.maintenance.title', icon: 'i-lucide-calendar-clock', capability: 'settings.maintenance.manage' },
     { id: 'storage', labelKey: 'settings.storage.title', icon: 'i-lucide-hard-drive', capability: 'settings.company.manage', within: '/settings/system/storage' },
+    { id: 'maintenance', labelKey: 'settings.maintenance.title', icon: 'i-lucide-calendar-clock', capability: 'settings.maintenance.manage' },
     // The export belongs to the root company: a branch session never sees the entry (`rootOnly`) and a direct link shows why.
     { id: 'export', labelKey: 'settings.tenantExport.title', icon: 'i-lucide-archive', capability: 'tenant.export', within: '/settings/system/export', rootOnly: true },
   ],
@@ -72,9 +72,9 @@ export function appSettingsPages(): SettingsPage[] {
   return activeManifests().flatMap(manifest => (manifest.settings ? [{ ...manifest.settings, within: manifest.settings.to, group: APPS_GROUP }] : []))
 }
 
-/** The settings pages in their fixed order: company, team, the applications, integrations, system, billing. */
+/** The settings pages in their fixed order: company, team, system, integrations, billing, then the applications. */
 export function settingsPages(): SettingsPage[] {
-  return [COMPANY, TEAM, ...appSettingsPages(), INTEGRATIONS, SYSTEM, BILLING]
+  return [COMPANY, TEAM, SYSTEM, INTEGRATIONS, BILLING, ...appSettingsPages()]
 }
 
 const pathnameOf = (path: string) => path.split(/[?#]/, 1)[0] ?? path

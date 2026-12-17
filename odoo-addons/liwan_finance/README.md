@@ -17,6 +17,11 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 | `GET /payments` | `finance.payments.read` |
 | `POST /payments`, `/payments/standalone`, `/payments/transfer` (201); `PATCH /payments/<id>`, `POST /payments/<id>/cancel`, `/reset-to-draft`, `/allocate`, `/unallocate` | `finance.payments.manage`; immediate creation and cancelling or resetting a booked payment also require `finance.payments.post` |
 | `POST /payments/<id>/post` | `finance.payments.post` |
+| `GET /cheques`, `/cheques/summary`, `/cheques/<id>`, `/cheques/<id>/pdf`, `/cheques/deposits`, `/cheques/deposits/eligible`, `/cheques/deposits/<id>[/pdf]` | `finance.payments.read`, cheques enabled |
+| `POST /cheques` (201), `PATCH /cheques/<id>`, `POST /cheques/<id>/mark-printed`, `POST /cheques/deposits` (201), `PATCH/DELETE /cheques/deposits/<id>` | `finance.payments.manage`; immediate creation also requires `finance.payments.post` |
+| `POST /cheques/<id>/{post,bounce}`, `POST /cheques/deposits/<id>/{validate,reset-to-draft}` | `finance.payments.post` |
+| `POST /cheques/<id>/{cancel,reset-to-draft}` | `finance.payments.manage` for drafts; `finance.payments.post` for booked cheques |
+| `POST /cheques/setup-journal` | `finance.journals.manage` and `finance.accounts.manage` |
 | `GET /{invoices,entries,payments}/<id>/approval`, `POST …/approval/submit`, `…/withdraw` | Matching read; submit and withdraw require manage. Only the requester or a setup manager may withdraw, with a reason. |
 | `POST /{invoices,entries,payments}/<id>/approval/approve`, `…/reject` | Current reviewer with matching read and `finance.approvals.review` |
 | `GET /approval-processes/<kind>`, `GET …/editor`, `GET …/editor/resolvers`, `POST …/default`, `PATCH …/editor`, `DELETE …/<process_id>` | `finance.setup.read` for binding; `finance.setup.manage` in the governing company for editing |
@@ -83,6 +88,26 @@ Two more built-in roles (sets defined once in `models/access_service.py`):
   receivable, payable and liquidity). It does not post invoices or journal entries, close years, change setup or onboard ZATCA,
   and cannot manage budgets, assets or cost centers, or read the audit trail or zakat.
 - `finance_auditor` (مدقق): the twenty `.read` capabilities, listed literally and nothing that changes data.
+
+## Cheques
+
+`modules.cheques` opens the section for each company. It cannot be closed while an unsettled cheque or an unmatched
+deposit exists. `cheques_postdated` defaults to `off`; enabling it permits a maturity date later than the payment date,
+not deposit before that maturity. A company cannot turn off postdating while it has unsettled postdated cheques.
+
+Cheques use standard `account.payment` accounting and approval. Incoming cheques use an unlinked bank journal's manual
+inbound method and a separate, reconcilable Checks-in-Hand account. Outgoing cheques use the Community check-printing
+method and its outstanding account. Deposits use OCA's posted journal entry; clearing follows reconciliation, not the
+invoice's paid state. A returned cheque creates a separate reversal, reopens the invoice, and leaves other cheques in
+its deposit intact. Deposit and return journal entries follow the Payments posting permission and the period lock.
+The PDF routes only render documents; `mark-printed` assigns a pre-printed number and records printing explicitly.
+
+An incoming cheque must be in the currency of its journal (the company's when the journal has none), because a deposit
+takes one currency only: otherwise 422 `journal_currency_mismatch` on `journal_id`, at creation, when the cheque's
+journal or currency changes and when it posts. Bouncing, cancelling or unallocating a settlement made at another rate
+than its document reverses the exchange-difference entry as the system `exchange_difference` kind, so the Payments
+posting permission is enough and entry segregation or approval does not apply to it; an ordinary manual entry still needs
+the entries right.
 
 ## Record actions (`allowed_actions`, `blocked_actions`)
 
@@ -281,6 +306,15 @@ create/write ACL rows on `account.journal` and no `sudo()`. `POST {name, code, t
 a `bank` or `cash` journal must name its `default_account_id` (an account of the company, made through the accounts
 routes), so the journals route never creates an account. The type is chosen at creation and `PATCH` refuses it. The
 code is unique per company (422 `invalid` on `code`). Odoo refuses to archive a journal that holds draft entries.
+
+A bank journal's payment methods name a `payment_account_id`. The route enforces what stock offers in its view only: an
+active account of the journal's company that is a current asset or current liability (or the journal's own default
+account), and reconcilable unless it is that default account; anything else is 422 `invalid` on `inbound_payment_methods`
+or `outbound_payment_methods`. While an unsettled cheque or a draft deposit depends on a cheque journal, changing the
+account of its cheque method, giving it its first bank account, changing its currency or archiving it is 422
+`cheques_unsettled`. The check follows the direction that changes: the incoming `manual` account and the first bank
+account look at incoming cheques and draft deposits, the outgoing `check_printing` account at outgoing cheques, and the
+currency and the archive at both.
 
 ## Taxes and payment terms
 
@@ -643,6 +677,29 @@ on every entries route, reads included. Entries are in the company currency: a r
   `remove_move_reconcile`, 422 `invalid_state` when there is none, lock dates mapped like the reset). An entry date in a closed period is 422 `period_locked` (field `date`) on create, `PATCH`
   and `post`, refused up front because Odoo would silently move the date when posting; a refused reset maps to the same code.
 
+## Schedules and entry templates
+
+`PUT /entries/{id}/schedule` or `/invoices/{id}/schedule` sets `auto_post` (`at_date`, `monthly`, `quarterly`,
+`yearly`) and `until` (null, or an inclusive end date for periodic schedules). The document must be an unfrozen
+draft manual entry, vendor bill or customer invoice. The caller needs the family's posting permission in that
+company. `DELETE` on the same path needs manage permission and stops future automation even on a frozen draft.
+Both return the document detail. Lists accept `schedule=scheduled` or `schedule=held`; each row and detail includes
+the schedule, author, series origin and any hold reason.
+
+Odoo's auto-post cron selects the due drafts. Each occurrence must pass the live author, entitlement, approval,
+segregation and posting checks. The origin creator and scheduler, not the last poster, count as creators of a
+copy. A refusal leaves a draft with a reason, an audit event and a bell notification for authorized recipients.
+The next occurrence keeps the original calendar, including across a date adjustment. Catch-up after an outage is
+one occurrence per series per cron selection. A held draft can be reviewed and posted manually without a second copy.
+Taxed bills need human confirmation of the supplier invoice. Untaxed bills follow `locked_bill_date`. A sale in
+a locked period stays held. An earlier issue date requires human review unless the invoice policy sets it at post.
+
+`GET /entry-templates` and `GET /entry-templates/{id}` require entry read permission. Entry managers may create,
+patch (replace all lines together) and delete templates. Computed lines use numbers, earlier `L<sequence>` references,
+parentheses and `+ - * /` only. `POST /entry-templates/{id}/entries` takes `date`, one amount per input sequence,
+optional `partner_id`, `ref` and `schedule` (requires posting rights). OCA `account_move_template` generates a
+balanced draft; the template itself never runs on a timer. Both POST routes accept `Idempotency-Key`.
+
 ## Cost centers (analytic accounting)
 
 Cost centers are stock `analytic` plans (`account.analytic.plan`) and accounts (`account.analytic.account`);
@@ -758,9 +815,13 @@ from its parent, on its first write.
 | `budgets` | on | allowed; the data stays and `models/budget_guard.py` keeps guarding it |
 | `analytic` | on | allowed; the data stays, and a draft keeps saving the distribution its lines already hold |
 | `multi_currency` | on | refused (422 `foreign_currency_items_open`) while a posted, unreconciled item of a reconcilable account is in a foreign currency, (422 `foreign_currency_drafts`) while a draft document is in a foreign currency, (422 `foreign_currency_journals`) while an active journal carries a foreign currency, and (422 `foreign_currency_accounts`) while an active account does; a foreign-currency sales order cannot be invoiced while it is off (403 `module_disabled`, and its invoicing hints say false) |
-| `recurring`, `cheques` | off | stored, editable and returned; no route is gated by them |
+| `recurring` | off | stops the company's periodic draft schedules and disables templates; keeps drafts, templates, holds and `at_date` posts; switching on does not restart schedules |
+| `cheques` | off | stored, editable and returned; no route is gated by it |
 | `approvals` | off | closes pending requests and releases approved drafts in this company, preserving evidence. Review and segregation stop; payment mode, invoice dating and statutory locks remain. |
 
+- `recurring_on_lock` (company scope, copied on branch creation) defaults to `refuse_notify`: hold locked entries.
+  `next_open_day` uses Odoo's first open accounting date for an unbound entry only. The scheduler checks the setting
+  when the document is due. `scheduled_document_count` counts periodic drafts for settings managers only.
 - `statement_locked_lines` (company scope, default `refuse_file`; a branch copies its parent's value) is what a bank
   statement import does with lines dated inside a locked period, for future imports only. `refuse_file` refuses the whole
   file (422 `period_locked` on `lines[i].date` of the first locked line, `details.rows` naming the file rows of all of
@@ -1328,3 +1389,24 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   `finance.setup.read` in the exact working company; edits require both manage grants here plus `finance.setup.manage`
   in the immediate parent and target only active shared or exact-company commercial parties.
 
+## Fiscal positions and Saudi import VAT
+
+- `GET /fiscal-positions[?q=&archived=&limit=&offset=]` and `GET /fiscal-positions/<id>` (`finance.taxes.read`), plus
+  `POST /fiscal-positions`, `PATCH /fiscal-positions/<id>` and `POST /fiscal-positions/<id>/archive|unarchive`
+  (`finance.taxes.manage`, owning company only; never delete). Automatic `l10n_sa` fiscal positions (`ksa`, `gcc`) stay
+  active and immutable in their detection criteria; CE computes `account.move.fiscal_position_id` natively.
+- Partner overrides use stock company-dependent `res.partner.property_account_position_id` through `POST /partners` and
+  `PATCH /partners/<id>` (`fiscal_position_id`, requiring both `finance.partners.manage` and `finance.taxes.manage`,
+  commercial party only). `GET /partners/<id>` exposes `fiscal_position_override` and `effective_fiscal_position` under
+  `finance.taxes.read` (null otherwise).
+- Vendor bills and vendor refunds carry nullable `purchase_nature` (`goods`, `service`, `customs_vat`) on lines and
+  `fiscal_position` on invoice detail, with non-persisting `POST /invoices/tax-preview` (`finance.invoices.manage`)
+  sharing the same resolver as draft save and model posting.
+- Worked Saudi import goods example (SAR 1,000): supplier bill (`purchase_nature='goods'`) uses
+  `sa_import_tax_paid_15_paid_to_customs` (0%): box `sa_8` base +1,000, payable 1,000. Separate actual customs VAT bill
+  (`purchase_nature='customs_vat'`, even for a domestic collector) uses `sa_import_tax_paid_15_paid_to_customs_vat`
+  (100% division, included) on the actual VAT paid (e.g. 150): box `sa_8` tax +150, debit `101060` +150, zero additional
+  taxable base.
+- Worked Saudi import services example (SAR 1,000): supplier bill (`purchase_nature='service'`) uses `sa_rcp_tax_15`:
+  box `sa_9` base +1,000, box `sa_9` tax has both posted legs (`104043` +150 and `201017` -150, net 0), payable 1,000.
+  Refunds reverse signs.

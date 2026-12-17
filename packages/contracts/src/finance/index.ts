@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import { FinanceAnalyticShareSchema } from './analytic'
 import { FinanceApprovalDetailSchema, FinanceApprovalSummarySchema } from './approvals'
+import { FinancePurchaseNatureSchema } from './fiscal-positions'
+import { FinanceScheduleSchema } from './recurring'
 import { currency, day, FinanceActionBlockReasonSchema, FinanceRefSchema, financeActions, id, list, money, PATCH_MESSAGE, requirePatchField, text } from './shared'
 import { FinanceZatcaModeSchema } from './setup'
 import { FinanceZatcaSubmissionSchema } from './zatca'
@@ -16,6 +18,7 @@ export const FinancePaymentStateSchema = z.enum([
 ])
 
 export const FinanceInvoiceActionSchema = z.enum([
+  'schedule', 'unschedule',
   'edit', 'delete', 'post', 'reset_to_draft', 'cancel', 'debit_note', 'credit_note', 'register_payment', 'pdf', 'zatca_submit', 'zatca_retry',
 ])
 
@@ -41,6 +44,7 @@ export const FinanceInvoiceSchema = z.object({
   amount_residual: z.number(),
   /** The ZATCA environment the document was created in; a sandbox or simulation one is a test document. Null for a document with no ZATCA submission. */
   zatca_environment: FinanceZatcaModeSchema.nullable(),
+  schedule: FinanceScheduleSchema,
   approval: FinanceApprovalSummarySchema,
 }).strict()
 
@@ -60,6 +64,8 @@ export const FinanceInvoiceLineSchema = z.object({
   /** The asset profile and the asset a vendor-bill line capitalises into; null for a caller who cannot read fixed assets. */
   asset_profile: FinanceRefSchema.nullable(),
   asset: FinanceRefSchema.nullable(),
+  /** Explicit purchase nature for vendor bills/refunds (`goods`, `service`, `customs_vat`); null when unset or on sale documents. */
+  purchase_nature: FinancePurchaseNatureSchema.nullable(),
 }).strict()
 
 /** ZATCA facts of a Saudi sale document; the QR payload is base64 TLV, null until the document is posted. */
@@ -75,6 +81,8 @@ export const FinanceSourceOrderSchema = z.object({ id, number: z.string().min(1)
 export const FinanceInvoiceDetailSchema = FinanceInvoiceSchema.extend({
   approval: FinanceApprovalDetailSchema,
   ref: z.string(),
+  /** Fiscal position applied on the document; null when none applies. */
+  fiscal_position: FinanceRefSchema.nullable(),
   /** The sales order it was made from; present only with the sales bridge, null for a caller who cannot read that order. */
   source_order: FinanceSourceOrderSchema.nullable().optional(),
   debit_origin: FinanceRefSchema.nullable(),
@@ -107,6 +115,13 @@ export const FinanceAccountSchema = z.object({
   active: z.boolean(),
 }).strict()
 
+export const FinanceJournalPaymentMethodSchema = z.object({
+  id,
+  code: z.string().min(1),
+  name: z.string(),
+  payment_account: FinanceRefSchema.nullable(),
+}).strict()
+
 export const FinanceJournalSchema = z.object({
   id,
   name: z.string(),
@@ -114,6 +129,12 @@ export const FinanceJournalSchema = z.object({
   type: z.enum(['sale', 'purchase', 'cash', 'bank', 'credit', 'general']),
   currency,
   default_account: FinanceRefSchema.nullable(),
+  bank_acc_number: z.string().nullable(),
+  bank_name: z.string().nullable(),
+  check_manual_sequencing: z.boolean().nullable(),
+  check_next_number: z.string().nullable(),
+  inbound_payment_methods: z.array(FinanceJournalPaymentMethodSchema),
+  outbound_payment_methods: z.array(FinanceJournalPaymentMethodSchema),
   active: z.boolean(),
 }).strict()
 
@@ -121,7 +142,7 @@ export const FinanceTaxSchema = z.object({
   id,
   name: z.string(),
   type_tax_use: z.enum(['sale', 'purchase']),
-  amount_type: z.enum(['percent', 'fixed']),
+  amount_type: z.enum(['percent', 'fixed', 'division']),
   amount: z.number(),
   /** The computed answer: a sale tax follows the company's price mode, a purchase tax its own stored answer. */
   price_include: z.boolean(),
@@ -192,6 +213,19 @@ export const FinanceAccountPatchSchema = FinanceAccountCreateSchema.partial().st
   .refine(requirePatchField, PATCH_MESSAGE)
 
 const JournalTypeSchema = z.enum(['sale', 'purchase', 'cash', 'bank', 'credit', 'general'])
+const journalMethodAccounts = z.array(z.object({
+  code: z.string().min(1),
+  payment_account_id: id.nullable(),
+}).strict()).refine(methods => new Set(methods.map(method => method.code)).size === methods.length, 'Payment methods must be unique')
+
+const journalBankFields = {
+  bank_acc_number: text.trim().min(1).nullable().optional(),
+  bank_name: z.string().trim().min(1).max(120).nullable().optional(),
+  check_manual_sequencing: z.boolean().optional(),
+  check_next_number: z.string().regex(/^[0-9]{1,18}$/).refine(number => Number(number) >= 1 && Number(number) <= 2147483647).optional(),
+  inbound_payment_methods: journalMethodAccounts.optional(),
+  outbound_payment_methods: journalMethodAccounts.optional(),
+}
 
 /** POST /finance/journals (`finance.journals.manage`). A bank or cash journal names its default account. */
 export const FinanceJournalCreateSchema = z.object({
@@ -200,6 +234,7 @@ export const FinanceJournalCreateSchema = z.object({
   type: JournalTypeSchema,
   currency: currencyCode.optional(),
   default_account_id: id.optional(),
+  ...journalBankFields,
 }).strict().refine(
   body => !['bank', 'cash'].includes(body.type) || body.default_account_id !== undefined,
   'a bank or cash journal needs default_account_id',
@@ -211,6 +246,7 @@ export const FinanceJournalPatchSchema = z.object({
   code: text.min(1).optional(),
   currency: currencyCode.optional(),
   default_account_id: id.optional(),
+  ...journalBankFields,
 }).strict().refine(requirePatchField, PATCH_MESSAGE)
 
 /**
@@ -287,10 +323,13 @@ export * from './audit'
 export * from './bell'
 export * from './bank'
 export * from './budgets'
+export * from './cheques'
 export * from './closing'
 export * from './creditLimit'
 export * from './currency'
+export * from './fiscal-positions'
 export * from './journal-entries'
+export * from './recurring'
 export * from './lookups'
 export * from './partners'
 export * from './payments'

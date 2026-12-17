@@ -51,6 +51,7 @@ describe('audit record and outcome text', () => {
     expect(auditRecordKey({ action: 'invoice_posted', res_model: 'account.move' })).toBe('invoice')
     expect(auditRecordKey({ action: 'entry_posted', res_model: 'account.move' })).toBe('entry')
     expect(auditRecordKey({ action: 'zakat_reviewed', res_model: 'liwan.finance.zakat.review' })).toBe('liwan_finance_zakat_review')
+    expect(auditRecordKey({ action: 'fiscal_position_changed', res_model: 'account.fiscal.position' })).toBe('account_fiscal_position')
     expect(auditRecordKey({ action: 'zakat_reviewed', res_model: 'something.else' })).toBe('other')
   })
 
@@ -68,7 +69,7 @@ describe('audit record and outcome text', () => {
 
   it('has a label for every kind of record and every outcome shape in both locales', () => {
     for (const audit of [ar.financeGovernance.audit, en.financeGovernance.audit]) {
-      const keys = ['invoice', 'entry', 'move', 'other', 'res_partner', 'mis_budget_by_account', 'account_bank_statement']
+      const keys = ['invoice', 'entry', 'move', 'other', 'res_partner', 'account_fiscal_position', 'mis_budget_by_account', 'account_bank_statement']
       for (const key of keys) expect(audit.records).toHaveProperty(key)
       for (const key of ['linesReconciled', 'lines', 'entries', 'statement', 'soldFor', 'zakatBase', 'zakatAdjustment', 'yearClosed', 'lockChange', 'lockNone', 'testDocuments']) expect(audit.outcomeShapes).toHaveProperty(key)
     }

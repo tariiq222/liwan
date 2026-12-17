@@ -1,0 +1,41 @@
+{
+  "items": [
+    {
+      "active": true,
+      "auto_apply": true,
+      "company": {
+        "id": 2,
+        "name": "Finance Company A"
+      },
+      "id": 1,
+      "name": "Saudi Arabia",
+      "protected": true,
+      "revision": 80813526502554
+    },
+    {
+      "active": true,
+      "auto_apply": true,
+      "company": {
+        "id": 2,
+        "name": "Finance Company A"
+      },
+      "id": 3,
+      "name": "Non-Saudi Arabia",
+      "protected": true,
+      "revision": 119785507611860
+    },
+    {
+      "active": true,
+      "auto_apply": false,
+      "company": {
+        "id": 2,
+        "name": "Finance Company A"
+      },
+      "id": 4,
+      "name": "Partner Manual Pos",
+      "protected": false,
+      "revision": 195492660319597
+    }
+  ],
+  "total": 3
+}

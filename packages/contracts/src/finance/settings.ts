@@ -52,8 +52,12 @@ export const FinanceLockedBillDateSchema = z.enum(['first_open_period', 'refuse'
  * reconcile by itself into a manual one; switching back removes the pending proposals and keeps the rules.
  */
 export const FinanceAutoMatchScopeSchema = z.enum(['certain_only', 'rules_with_review'])
+export const FinanceRecurringOnLockSchema = z.enum(['refuse_notify', 'next_open_day'])
 export const FinanceFxRevaluationMethodSchema = z.enum(['open_items', 'account_balances'])
 export const FinanceFxReversalSchema = z.enum(['next_day', 'none'])
+
+/** Whether the company accepts cheque dates later than the payment date. */
+export const FinanceChequesPostdatedSchema = z.enum(['off', 'on'])
 
 /**
  * Customer credit limit enforcement for the exact company (`off` disabled, `warn` warn on SO confirm & customer invoice
@@ -130,6 +134,9 @@ export const FinanceSettingsSchema = FinanceApprovalSettingsSchema.extend({
   locked_depreciation: FinanceLockedDepreciationSchema,
   locked_bill_date: FinanceLockedBillDateSchema,
   auto_match_scope: FinanceAutoMatchScopeSchema,
+  recurring_on_lock: FinanceRecurringOnLockSchema,
+  cheques_postdated: FinanceChequesPostdatedSchema,
+  scheduled_document_count: z.number().int().nonnegative(),
   fx_revaluation_method: FinanceFxRevaluationMethodSchema,
   fx_reversal: FinanceFxReversalSchema,
   credit_limit_mode: FinanceCreditLimitModeSchema,
@@ -146,6 +153,8 @@ const settingsChanges = z.object({
   locked_depreciation: FinanceLockedDepreciationSchema.optional(),
   locked_bill_date: FinanceLockedBillDateSchema.optional(),
   auto_match_scope: FinanceAutoMatchScopeSchema.optional(),
+  recurring_on_lock: FinanceRecurringOnLockSchema.optional(),
+  cheques_postdated: FinanceChequesPostdatedSchema.optional(),
   fx_revaluation_method: FinanceFxRevaluationMethodSchema.optional(),
   fx_reversal: FinanceFxReversalSchema.optional(),
   credit_limit_mode: FinanceCreditLimitModeSchema.optional(),
@@ -175,6 +184,9 @@ export const FinanceSettingsPatchSchema = settingsChanges.extend({
     issue(['confirm_own'], 'Confirming a switch requires branch_policy to be own')
   }
   // Only refuse contradictions visible in this partial body. The server validates the merged company and branch policies.
+  if (patch.modules?.cheques === false && patch.cheques_postdated === 'on') {
+    issue(['cheques_postdated'], 'Enable the cheques module to accept postdated cheques')
+  }
   for (const kind of FinancePostingKindSchema.options) {
     const policy = patch.policy?.[kind]
     if (!policy) continue
@@ -206,6 +218,7 @@ export const FinanceSettingsPresetSchema = z.object({
   key: FinanceSettingsPresetKeySchema,
   values: z.object({
     modules: modules.pick({ cheques: true, multi_currency: true }).partial().strict().optional(),
+    cheques_postdated: FinanceChequesPostdatedSchema.optional(),
     credit_limit_mode: FinanceCreditLimitModeSchema.optional(),
     policy: z.object({
       vendor_bill: z.object({ segregation: z.enum(['off', 'creator_cannot_post']) }).strict(),
@@ -225,6 +238,8 @@ export type FinanceSections = z.infer<typeof FinanceSectionsSchema>
 export type FinanceStatementLockedLines = z.infer<typeof FinanceStatementLockedLinesSchema>
 export type FinanceLockedDepreciation = z.infer<typeof FinanceLockedDepreciationSchema>
 export type FinanceLockedBillDate = z.infer<typeof FinanceLockedBillDateSchema>
+export type FinanceRecurringOnLock = z.infer<typeof FinanceRecurringOnLockSchema>
+export type FinanceChequesPostdated = z.infer<typeof FinanceChequesPostdatedSchema>
 export type FinanceFxRevaluationMethod = z.infer<typeof FinanceFxRevaluationMethodSchema>
 export type FinanceAutoMatchScope = z.infer<typeof FinanceAutoMatchScopeSchema>
 export type FinanceFxReversal = z.infer<typeof FinanceFxReversalSchema>

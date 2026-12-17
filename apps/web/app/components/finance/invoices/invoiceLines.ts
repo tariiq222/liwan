@@ -1,6 +1,22 @@
-import type { FinanceInvoiceCreate, FinanceInvoiceDetail, FinanceInvoiceLine, FinanceInvoiceLineInput, FinanceInvoicePatch } from '@liwan/contracts'
+import type {
+  FinanceInvoiceCreate,
+  FinanceInvoiceDetail,
+  FinanceInvoiceLine,
+  FinanceInvoiceLineInput,
+  FinanceInvoicePatch,
+  FinanceInvoiceTaxPreviewLineInput,
+  FinanceInvoiceTaxPreviewRequest,
+  FinancePurchaseNature,
+} from '@liwan/contracts'
 import type { FinanceMoveType } from './invoiceKinds'
 import { lineAmount, parseDecimal } from '../../shared/form/lineEditor'
+
+export const PURCHASE_NATURES: readonly FinancePurchaseNature[] = ['goods', 'service', 'customs_vat']
+
+/** Only a vendor bill or vendor refund line carries an explicit purchase supply nature. */
+export function offersPurchaseNature(moveType: FinanceMoveType): boolean {
+  return moveType === 'in_invoice' || moveType === 'in_refund'
+}
 
 /** Only a vendor bill line can capitalise into an asset, and only for a caller who manages fixed assets while the assets section is on. */
 export function offersAssetProfile(moveType: FinanceMoveType, canManageAssets: boolean, assetsSectionOn: boolean): boolean {
@@ -27,6 +43,8 @@ export interface InvoiceLineDraft {
   accountId: number | null
   /** The asset profile a vendor-bill line capitalises into; kept as loaded so an edit never drops it. */
   assetProfileId: number | null
+  /** Explicit supply nature on vendor bills/refunds (`goods`, `service`, `customs_vat`); null when unset or domestic default. */
+  purchaseNature: FinancePurchaseNature | null
   noTax: boolean
 }
 
@@ -46,7 +64,7 @@ export type InvoiceFormErrors = { partner: boolean; dueBeforeDate: boolean; line
 
 let nextKey = 1
 export function newLine(): InvoiceLineDraft {
-  return { key: nextKey++, name: '', quantity: '1', priceUnit: '', discount: '0', productId: null, productName: '', taxIds: null, accountId: null, assetProfileId: null, noTax: false }
+  return { key: nextKey++, name: '', quantity: '1', priceUnit: '', discount: '0', productId: null, productName: '', taxIds: null, accountId: null, assetProfileId: null, purchaseNature: null, noTax: false }
 }
 
 export function emptyInvoiceDraft(): InvoiceFormDraft {
@@ -65,6 +83,7 @@ function lineFromRecord(line: FinanceInvoiceLine): InvoiceLineDraft {
     taxIds: line.taxes.map(tax => tax.id),
     accountId: line.account?.id ?? null,
     assetProfileId: line.asset_profile?.id ?? null,
+    purchaseNature: line.purchase_nature,
     noTax: line.taxes.length === 0,
   }
 }
@@ -129,6 +148,26 @@ export function applyLineProduct(
   line.priceUnit = invoiceCurrency && invoiceCurrency !== product.currency.name ? '' : String(product.unit_price)
 }
 
+/**
+ * Changing purchase nature hands tax resolution back to the server so stale domestic or prior-nature tax IDs
+ * never conflict with the required Saudi import VAT treatment.
+ */
+export function applyLinePurchaseNature(line: InvoiceLineDraft, nature: FinancePurchaseNature | null): void {
+  line.purchaseNature = nature
+  line.taxIds = null
+  if (nature !== null) line.noTax = false
+}
+
+/**
+ * Changing the partner may change the effective fiscal position or domestic vs cross-border treatment, so
+ * previously loaded line tax IDs are handed back to the server resolver while explicit "no tax" flags stay intact.
+ */
+export function resetLineTaxesOnPartnerChange(lines: InvoiceLineDraft[]): void {
+  for (const line of lines) {
+    if (!line.noTax) line.taxIds = null
+  }
+}
+
 /** The body of one line: an explicit empty tax list means "no tax", an absent one means the product's or the account's default. */
 export function buildLinePayload(line: InvoiceLineDraft): FinanceInvoiceLineInput {
   const taxIds = line.noTax ? [] : line.taxIds
@@ -141,6 +180,49 @@ export function buildLinePayload(line: InvoiceLineDraft): FinanceInvoiceLineInpu
     ...(taxIds ? { tax_ids: taxIds } : {}),
     ...(line.accountId ? { account_id: line.accountId } : {}),
     ...(line.assetProfileId ? { asset_profile_id: line.assetProfileId } : {}),
+    ...(line.purchaseNature ? { purchase_nature: line.purchaseNature } : {}),
+  }
+}
+
+/**
+ * Builds a strict request for `POST /api/v1/finance/invoices/tax-preview` once a partner and parseable line
+ * figures are present; returns null while the form lacks the minimum inputs required by the preview contract.
+ */
+export function buildTaxPreviewRequest(
+  moveType: FinanceMoveType,
+  draft: InvoiceFormDraft,
+  recordId?: number,
+): FinanceInvoiceTaxPreviewRequest | null {
+  if (!draft.partnerId || !draft.lines.length) return null
+  const previewLines: FinanceInvoiceTaxPreviewLineInput[] = []
+  for (const line of draft.lines) {
+    const quantity = parseDecimal(line.quantity)
+    const discount = parseDecimal(line.discount)
+    const priceBlank = line.priceUnit.trim() === ''
+    const price = parseDecimal(line.priceUnit)
+    if (!Number.isFinite(quantity) || quantity < 0) return null
+    if (!Number.isFinite(discount) || discount < 0 || discount > 100) return null
+    if (!line.productId && (!Number.isFinite(price) || priceBlank)) return null
+    if (line.productId && !priceBlank && !Number.isFinite(price)) return null
+    const taxIds = line.noTax ? [] : line.taxIds
+    previewLines.push({
+      ...(line.name.trim() ? { name: line.name.trim() } : {}),
+      quantity,
+      ...(line.productId && priceBlank ? {} : { price_unit: price }),
+      discount,
+      ...(line.productId ? { product_id: line.productId } : {}),
+      ...(taxIds ? { tax_ids: taxIds } : {}),
+      ...(line.accountId ? { account_id: line.accountId } : {}),
+      ...(offersPurchaseNature(moveType) && line.purchaseNature ? { purchase_nature: line.purchaseNature } : {}),
+    })
+  }
+  return {
+    ...(recordId ? { invoice_id: recordId } : {}),
+    move_type: moveType,
+    partner_id: draft.partnerId,
+    ...(draft.invoiceDate ? { invoice_date: draft.invoiceDate } : {}),
+    ...(draft.currency ? { currency: draft.currency } : {}),
+    lines: previewLines,
   }
 }
 
@@ -168,7 +250,7 @@ export function buildInvoicePatch(draft: InvoiceFormDraft): FinanceInvoicePatch 
 export interface InvoiceTaxEstimateInput {
   id: number
   amount: number
-  amount_type: 'percent' | 'fixed'
+  amount_type: 'percent' | 'fixed' | 'division'
   price_include: boolean
   active: boolean
   type_tax_use: 'sale' | 'purchase'
@@ -188,10 +270,11 @@ export interface InvoiceTotalsEstimate {
  * fixed, or mixed-mode tax (or needs a default tax when none is loaded) so the form never displays a wrong figure.
  */
 export function estimateInvoiceTotals(
-  lines: readonly Pick<InvoiceLineDraft, 'quantity' | 'priceUnit' | 'discount' | 'noTax' | 'taxIds'>[],
+  lines: readonly (Pick<InvoiceLineDraft, 'quantity' | 'priceUnit' | 'discount' | 'noTax' | 'taxIds'> & { purchaseNature?: FinancePurchaseNature | null })[],
   taxes: readonly InvoiceTaxEstimateInput[],
   taxUse: 'sale' | 'purchase',
 ): InvoiceTotalsEstimate | null {
+  if (lines.some(line => line.purchaseNature)) return null
   const taxById = new Map(taxes.map(tax => [tax.id, tax]))
   const defaultTax = taxes.find(tax => tax.active && tax.type_tax_use === taxUse && tax.amount_type === 'percent' && tax.amount > 0) ?? null
 

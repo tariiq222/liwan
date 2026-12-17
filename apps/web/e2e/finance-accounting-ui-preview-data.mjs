@@ -51,6 +51,7 @@ const line = (id, [account, partner, name, debit, credit]) => ({ id, account: ac
 
 const APPROVAL_SUMMARY = { required: false, status: 'not_required', frozen: false, request_id: null, revision: null, document_revision: 0, allowed_actions: [], blocked_actions: [] }
 const APPROVAL_DETAIL = { ...APPROVAL_SUMMARY, steps: null, events: null, cycle: null, process_revision: null }
+const NO_SCHEDULE = { auto_post: 'no', until: null, origin_id: null, author: null, held: null }
 
 function entry(id, state, date, ref, lines, name = undefined) {
   return {
@@ -62,6 +63,7 @@ function entry(id, state, date, ref, lines, name = undefined) {
     journal: MISC,
     currency: CURRENCY,
     amount_total: lines.reduce((sum, item) => sum + item[3], 0),
+    schedule: NO_SCHEDULE,
     approval: APPROVAL_SUMMARY,
     lines: lines.map((item, index) => line(id * 10 + index + 1, item)),
   }
@@ -100,7 +102,9 @@ function inPeriod(day, url) {
 function filterEntries(url) {
   const { searchParams } = url
   const journal = Number(searchParams.get('journal_id') ?? 0)
+  const sched = searchParams.get('schedule')
   return financeEntries.filter(item => (!searchParams.get('state') || item.state === searchParams.get('state'))
+    && (!sched || (sched === 'held' ? Boolean(item.schedule.held) : item.schedule.auto_post !== 'no'))
     && (!journal || item.journal.id === journal)
     && inPeriod(item.date, url)
     && (matches(item.name, searchParams.get('q')) || matches(item.ref, searchParams.get('q'))))

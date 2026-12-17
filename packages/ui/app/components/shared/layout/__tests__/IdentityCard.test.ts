@@ -43,5 +43,16 @@ describe('SharedIdentityCard', () => {
   it('omits the sub-line when there is neither text nor slot', async () => {
     const html = await renderShared('IdentityCard', { id: 1, name: 'Sara' }, {}, { stubs, modules })
     expect(html).not.toContain('text-sm text-muted')
+    expect(html).not.toContain('sm:ms-auto')
+  })
+
+  it('keeps avatar and text in a basis-56 group and places #actions on the end edge from sm up', async () => {
+    const html = await renderShared('IdentityCard', { id: 1, name: 'Sara' }, {
+      actions: () => h('button', { type: 'button' }, 'Edit'),
+    }, { stubs, modules })
+    expect(html).toContain('flex min-w-0 flex-1 basis-56 items-center gap-4')
+    expect(html).toContain('flex-wrap')
+    expect(html).toContain('sm:ms-auto')
+    expect(html).toContain('<button type="button">Edit</button>')
   })
 })

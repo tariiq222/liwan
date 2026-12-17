@@ -9,15 +9,16 @@ const page = (id: string) => settingsPages().find(candidate => candidate.id === 
 const part = (pageId: string, partId: string) => page(pageId).parts.find(candidate => candidate.id === partId)!
 
 describe('settings pages', () => {
-  it('are the foundation pages around one page per application, in a fixed order', () => {
-    expect(settingsPages().map(candidate => candidate.id)).toEqual(['company', 'team', 'projects', 'meetings', 'chat', 'hr', 'finance', 'ai', 'operations', 'appointments', 'crm', 'sales', 'customers', 'products', 'inbox', 'helpdesk', 'telephony', 'payments', 'integrations', 'system', 'billing'])
-    expect(settingsPages().map(candidate => candidate.group)).toEqual([undefined, undefined, 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', undefined, undefined, undefined])
+  it('lists all core foundation pages first before the applications, in a fixed order', () => {
+    expect(settingsPages().map(candidate => candidate.id)).toEqual(['company', 'team', 'system', 'integrations', 'billing', 'projects', 'meetings', 'chat', 'hr', 'finance', 'ai', 'operations', 'appointments', 'crm', 'sales', 'customers', 'products', 'inbox', 'helpdesk', 'telephony', 'payments'])
+    expect(settingsPages().map(candidate => candidate.group)).toEqual([undefined, undefined, undefined, undefined, undefined, 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title', 'settings.sections.apps.title'])
   })
   it('hold the cards of company and system as parts of one page', () => {
     expect(page('company').to).toBe('/settings/company')
     expect(page('company').parts.map(part => part.id)).toEqual(['profile', 'address', 'contact', 'tax', 'branding'])
     expect(page('system').to).toBe('/settings/system')
-    expect(page('system').parts.map(part => part.id)).toEqual(['maintenance', 'storage', 'export'])
+    expect(page('system').icon).toBe('i-lucide-server')
+    expect(page('system').parts.map(part => part.id)).toEqual(['storage', 'maintenance', 'export'])
     expect(page('integrations').to).toBe('/settings/integrations')
     expect(page('integrations').parts.map(part => [part.id, part.capability])).toEqual([['connections', 'integrations.read'], ['providers', 'integrations.manage'], ['communications', 'integrations.read']])
     expect(page('company').parts.every(part => part.to === undefined)).toBe(true)
@@ -54,8 +55,13 @@ describe('settings pages', () => {
     expect(page('meetings').parts.map(part => [part.id, part.capability])).toEqual([['schedule', 'meetings.settings.manage']])
     expect(page('chat').parts.map(part => [part.id, part.capability])).toEqual([['messages', 'chat.settings.manage']])
     expect(page('hr').parts.map(part => [part.id, part.capability])).toEqual([['leave', 'hr.leave.config'], ['payroll', 'hr.payroll.read'], ['audit', 'hr.payroll.audit.read'], ['shifts', 'hr.shifts.manage'], ['warnings', 'hr.warnings.manage'], ['insurance', 'hr.insurance.manage'], ['branch-access', 'hr.employees.manage']])
-    expect(page('projects').parts.map(part => part.id)).toEqual(['project-creation', 'project-defaults', 'project-reminders', 'catalogs'])
-    expect(page('finance').parts.map(part => [part.id, part.to, part.within])).toEqual([['setup', undefined, undefined], ['modules', undefined, undefined], ['approvals', undefined, undefined], ['presets', undefined, undefined], ['currency', undefined, undefined], ['currencies', '/settings/apps/finance/currencies', undefined], ['accounts', '/settings/apps/finance/accounts', undefined], ['journals', '/settings/apps/finance/journals', undefined], ['taxes', '/settings/apps/finance/taxes', undefined], ['payment-terms', '/settings/apps/finance/payment-terms', undefined], ['asset-profiles', '/settings/apps/finance/asset-profiles', undefined], ['reconcile-models', '/settings/apps/finance/reconcile-models', undefined], ['analytic', undefined, undefined], ['credit-limits', undefined, undefined], ['closing', undefined, undefined], ['zatca', undefined, undefined], ['audit', undefined, '/settings/apps/finance/audit']])
+    expect(page('projects').parts.map(part => part.id)).toEqual(['project-creation', 'project-defaults', 'project-tools', 'project-approval', 'project-finance', 'project-change-categories', 'project-reminders', 'project-extensions', 'catalogs'])
+    expect(page('projects').groups).toEqual([
+      { id: 'basics', labelKey: 'settings.projects.groups.basics', parts: ['project-creation', 'project-defaults'] },
+      { id: 'governance', labelKey: 'settings.projects.groups.governance', parts: ['project-tools', 'project-approval', 'project-finance', 'project-change-categories'] },
+      { id: 'reminders', labelKey: 'settings.projects.groups.reminders', parts: ['project-reminders', 'project-extensions', 'catalogs'] },
+    ])
+    expect(page('finance').parts.map(part => [part.id, part.to, part.within])).toEqual([['setup', undefined, undefined], ['modules', undefined, undefined], ['approvals', undefined, undefined], ['presets', undefined, undefined], ['currency', undefined, undefined], ['currencies', '/settings/apps/finance/currencies', undefined], ['accounts', '/settings/apps/finance/accounts', undefined], ['journals', '/settings/apps/finance/journals', undefined], ['taxes', '/settings/apps/finance/taxes', undefined], ['fiscal-positions', '/settings/apps/finance/fiscal-positions', undefined], ['payment-terms', '/settings/apps/finance/payment-terms', undefined], ['asset-profiles', '/settings/apps/finance/asset-profiles', undefined], ['reconcile-models', '/settings/apps/finance/reconcile-models', undefined], ['analytic', undefined, undefined], ['credit-limits', undefined, undefined], ['closing', undefined, undefined], ['zatca', undefined, undefined], ['audit', undefined, '/settings/apps/finance/audit']])
     const pilot: AppManifest = {
       id: 'pilot', feature: 'pilot.enabled', routePrefixes: ['/pilot'], rail: [{ id: 'pilot', labelKey: 'nav.pilot', icon: 'i-lucide-handshake', to: '/pilot', order: 90 }], nav: [],
       settings: { id: 'pilot', labelKey: 'nav.pilot', icon: 'i-lucide-handshake', to: '/settings/apps/pilot', parts: [{ id: 'pipeline', labelKey: 'pilot.settings', icon: 'i-lucide-handshake', capability: 'pilot.settings.manage' }] },
@@ -91,6 +97,7 @@ describe('settings pages', () => {
     expect(settingsPartTarget(page('crm'), part('crm', 'preset'))).toEqual({ path: '/settings/apps/crm', hash: '#preset' })
     expect(settingsPartPath(page('crm'), part('crm', 'terms'))).toBe('/settings/apps/crm?tab=basics#terms')
     expect(settingsPartPath(page('crm'), part('crm', 'preset'))).toBe('/settings/apps/crm#preset')
+    expect(settingsPartPath(page('projects'), part('projects', 'project-tools'))).toBe('/settings/apps/projects?tab=governance#project-tools')
     // A part with its own page or full list keeps its own target, whatever its group.
     expect(settingsPartPath(page('crm'), { ...part('crm', 'terms'), to: '/settings/apps/crm/terms' })).toBe('/settings/apps/crm/terms')
     expect(settingsPartTarget(page('crm'), { ...part('crm', 'terms'), to: '/settings/apps/crm/terms' })).toBe('/settings/apps/crm/terms')

@@ -64,6 +64,7 @@ async function renderPasswordForm(overrides: Record<string, unknown>) {
   app.component('UForm', UForm)
   app.component('UFormField', UFormField)
   app.component('UInput', UInput)
+  app.component('AuthPasswordInput', defineComponent({ inheritAttrs: false, setup(_, { attrs }) { return () => h(UInput, attrs) } }))
   app.component('UAlert', UAlert)
   app.component('UButton', UButton)
   app.component('SharedFormActions', defineComponent({ setup(_, { slots }) { return () => h('div', slots.default?.()) } }))

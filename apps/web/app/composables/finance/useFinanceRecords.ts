@@ -79,11 +79,13 @@ function useWrite<T, I>(resource: SetupResource, request: (input: I) => (path: s
       return $api(path, { method, ...(body === undefined ? {} : { body }), schema })
     },
     // Pickers elsewhere read the same lists (accounts, journals, taxes), so every finance query that names the resource refreshes.
+    // Bank journal changes also affect cheque readiness, sequencing, and deposit journal choices.
     onSuccess: () => Promise.all([
       qc.invalidateQueries({ queryKey: financeRecordKeys.resource(resource) }),
       qc.invalidateQueries({ queryKey: ['finance', resource === 'payment-terms' ? 'paymentTerms' : resource] }),
       // Archiving a rule removes its pending proposals from the statements.
       ...(resource === 'reconcile-models' ? [qc.invalidateQueries({ queryKey: financeBankKeys.all })] : []),
+      ...(resource === 'journals' ? [qc.invalidateQueries({ queryKey: ['finance', 'cheques'] })] : []),
     ]),
   })
 }

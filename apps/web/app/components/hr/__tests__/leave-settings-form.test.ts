@@ -4,6 +4,7 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as Vue from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_STUBS, loadShared, renderShared } from '@liwan/ui/test/helpers/renderShared'
 import { ApiError } from '../../../composables/useApi'
 import { useSettingsForm } from '../../../composables/settings/useSettingsForm'
 
@@ -43,14 +44,50 @@ function load({
 beforeEach(() => { vi.stubGlobal('useI18n', () => ({ t: (key: string) => key })) })
 
 describe('leave policy draft', () => {
-  it('offers all three policies and saves the draft with the revision it read', async () => {
+  it('offers all three policies as option cards with hints and saves the draft with the revision it read', async () => {
     const { form, save } = load()
-    expect(form.items.value.map((item: { value: string }) => item.value)).toEqual(['manager_approval', 'direct_employee', 'manager_only'])
+    expect(form.options.value).toEqual([
+      { value: 'manager_approval', label: 'hr.leaveSettings.managerApproval', description: 'hr.leaveSettings.managerApprovalHint' },
+      { value: 'direct_employee', label: 'hr.leaveSettings.directEmployee', description: 'hr.leaveSettings.directEmployeeHint' },
+      { value: 'manager_only', label: 'hr.leaveSettings.managerOnly', description: 'hr.leaveSettings.managerOnlyHint' },
+    ])
     form.draft.value.cancellation_policy = 'manager_only'
     expect(form.state.value.dirty).toBe(true)
     await form.submit()
     expect(save).toHaveBeenCalledWith({ cancellation_policy: 'manager_only', revision: 0 })
     expect(form.state.value.dirty).toBe(false)
+  })
+
+  it('renders the policies as a radio group inside SharedOptionCards instead of a select with bare paragraphs', async () => {
+    const hydrated = Vue.ref(true)
+    const OptionCards = loadShared(resolve(import.meta.dirname, '../../../../../../packages/ui/app/components/shared/form/OptionCards.vue'), {
+      globals: { useHydrated: () => hydrated, useId: () => 'leave-policy-group' },
+    })
+    const passthrough = Vue.defineComponent({ inheritAttrs: false, setup(_, { attrs, slots }) { return () => Vue.h('div', attrs, slots.default?.()) } })
+    const html = await renderShared(
+      filename,
+      { settings: settings(), canEdit: true, reloadSettings: async () => settings() },
+      {},
+      {
+        modules: { '@/composables/settings/useSettingsForm': { useSettingsForm } },
+        globals: {
+          useHydrated: () => hydrated,
+          useSaveHrLeaveSettings: () => ({ mutateAsync: vi.fn(), isPending: Vue.ref(false) }),
+        },
+        stubs: {
+          ...DEFAULT_STUBS,
+          SharedSettingsCard: passthrough,
+          SharedSettingRow: passthrough,
+          SharedOptionCards: OptionCards,
+        },
+      },
+    )
+    expect(html).toContain('role="radiogroup"')
+    expect(html).toContain('type="radio"')
+    expect(html).toContain('hr.leaveSettings.managerApprovalHint')
+    expect(html).toContain('hr.leaveSettings.directEmployeeHint')
+    expect(html).toContain('hr.leaveSettings.managerOnlyHint')
+    expect(html).not.toContain('<select')
   })
 
   it('keeps the draft, locks on a 409 and saves again only after an explicit reload', async () => {

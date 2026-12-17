@@ -3,7 +3,7 @@ import type { FinanceAccount, FinanceTax } from '@liwan/contracts'
 import { saveErrorMessage } from '@/utils/formFeedback'
 import AccountPicker from '../AccountPicker.vue'
 import { useCreateSetupTax, usePatchSetupTax } from '@/composables/finance/useFinanceRecords'
-import { priceIncludeEditable, taxCreate, taxDraft, taxPatch, taxValid } from './recordForms'
+import { archiveErrorKey, priceIncludeEditable, taxCreate, taxDraft, taxPatch, taxValid } from './recordForms'
 
 // The form of the taxes: a new sale or purchase tax, or an existing one. Once journal items use a tax only its name can
 // change: its kind, rate, price-include setting and tax account are what the posted entries were computed with. The price
@@ -26,7 +26,14 @@ const locked = computed(() => !!props.tax?.used)
 const canEditPriceInclude = computed(() => priceIncludeEditable(props.tax, draft))
 const fixedAtCreation = computed(() => !!props.tax)
 const useItems = computed(() => (['sale', 'purchase'] as const).map(value => ({ value, label: t(`financeRecords.taxes.uses.${value}`) })))
-const typeItems = computed(() => (['percent', 'fixed'] as const).map(value => ({ value, label: t(`financeRecords.taxes.amountTypes.${value}`) })))
+const typeItems = computed(() => {
+  const values = props.tax?.amount_type === 'division' ? (['percent', 'fixed', 'division'] as const) : (['percent', 'fixed'] as const)
+  return values.map(value => ({ value, label: t(`financeRecords.taxes.amountTypes.${value}`) }))
+})
+const failureText = computed(() => {
+  const key = archiveErrorKey(failure.value)
+  return key ? t(key) : saveErrorMessage(failure.value, t('errors.generic'), t('errors.saveUncertain'))
+})
 // The tax amount is booked on a balance sheet account of its own, never on a receivable or payable one.
 const taxAccount = (account: FinanceAccount) => !['asset_receivable', 'liability_payable', 'off_balance'].includes(account.account_type)
 
@@ -50,7 +57,7 @@ async function submit() {
 <template>
   <SharedUnsavedChanges :dirty="dirty" />
   <UForm :state="draft" class="liwan-form" method="post" :loading-auto="false" novalidate data-testid="finance-record-tax-form" @submit="submit">
-    <UAlert v-if="failure" role="alert" color="error" variant="subtle" :title="t('financeRecords.saveError')" :description="saveErrorMessage(failure, t('errors.generic'), t('errors.saveUncertain'))" />
+    <UAlert v-if="failure" role="alert" color="error" variant="subtle" :title="t('financeRecords.saveError')" :description="failureText" />
     <UAlert v-if="locked" color="info" variant="subtle" icon="i-lucide-lock" :description="t('financeRecords.taxes.lockedNote')" />
     <div class="liwan-auto-grid">
       <UFormField :label="t('financeRecords.taxes.form.name')" name="finance-record-tax-name" required>
@@ -62,7 +69,7 @@ async function submit() {
       <UFormField :label="t('financeRecords.taxes.form.amountType')" name="finance-record-tax-type" required>
         <USelect id="finance-record-tax-type" v-model="draft.amountType" class="w-full" :items="typeItems" :disabled="!hydrated || fixedAtCreation" />
       </UFormField>
-      <UFormField :label="t(draft.amountType === 'percent' ? 'financeRecords.taxes.form.rate' : 'financeRecords.taxes.form.amount')" name="finance-record-tax-amount" required>
+      <UFormField :label="t(draft.amountType === 'fixed' ? 'financeRecords.taxes.form.amount' : 'financeRecords.taxes.form.rate')" name="finance-record-tax-amount" required>
         <UInputNumber id="finance-record-tax-amount" v-model="draft.amount" class="w-full" :min="0" :disabled="!hydrated || locked" />
       </UFormField>
       <UFormField :label="t('financeRecords.taxes.form.taxAccount')" name="finance-record-tax-account" :help="t('financeRecords.taxes.form.taxAccountHelp')" required>

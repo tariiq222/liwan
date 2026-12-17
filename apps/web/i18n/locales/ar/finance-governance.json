@@ -235,6 +235,10 @@
         "tax_changed": "تعديل ضريبة",
         "tax_archived": "أرشفة ضريبة",
         "tax_unarchived": "إلغاء أرشفة ضريبة",
+        "fiscal_position_created": "إنشاء وضع ضريبي",
+        "fiscal_position_changed": "تعديل وضع ضريبي",
+        "fiscal_position_archived": "أرشفة وضع ضريبي",
+        "fiscal_position_unarchived": "إلغاء أرشفة وضع ضريبي",
         "payment_term_created": "إنشاء شرط دفع",
         "payment_term_changed": "تعديل شرط دفع",
         "payment_term_archived": "أرشفة شرط دفع",
@@ -275,7 +279,16 @@
         "budget_line_created": "إضافة سطر موازنة",
         "budget_line_changed": "تعديل سطر موازنة",
         "budget_line_deleted": "حذف سطر موازنة",
-        "budget_lines_distributed": "توزيع سطر موازنة على مراكز التكلفة"
+        "budget_lines_distributed": "توزيع سطر موازنة على مراكز التكلفة",
+        "schedule_set": "ضبط جدولة ترحيل",
+        "schedule_cleared": "إيقاف جدولة ترحيل",
+        "scheduled_posted": "ترحيل مستند مجدول",
+        "recurring_held": "تعليق مستند مجدول",
+        "recurring_skipped": "تخطي مستند مجدول وإنشاء التالي",
+        "recurring_redated": "نقل تاريخ مستند مجدول إلى أول يوم مفتوح",
+        "entry_template_created": "إنشاء قالب قيد",
+        "entry_template_changed": "تعديل قالب قيد",
+        "entry_template_deleted": "حذف قالب قيد"
       },
       "records": {
         "invoice": "فاتورة",
@@ -288,7 +301,9 @@
         "account_asset_profile": "ملف إهلاك",
         "account_bank_statement": "كشف بنكي",
         "account_bank_statement_line": "سطر كشف بنكي",
+        "account_fiscal_position": "وضع ضريبي",
         "account_journal": "يومية",
+        "account_move_template": "قالب قيد",
         "account_payment": "دفعة",
         "account_payment_term": "شرط دفع",
         "account_tax": "ضريبة",
@@ -321,7 +336,9 @@
         "closed": "مقفلة",
         "retry": "إعادة المحاولة",
         "unauthorized": "غير مصرّح",
-        "not_applicable": "لا ينطبق"
+        "not_applicable": "لا ينطبق",
+        "active": "نشط",
+        "archived": "مؤرشف"
       },
       "outcomeShapes": {
         "linesReconciled": "{lines} سطر، {reconciled} منها مسوّاة",

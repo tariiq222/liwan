@@ -15,7 +15,11 @@ import {
 } from '../transferModel'
 
 const draft = (overrides: Partial<TransferDraft> = {}): TransferDraft => ({ fromJournalId: 1, toJournalId: 2, amount: '250.50', paymentDate: '2026-11-01', memo: '', ...overrides })
-const journal = (id: number, type: FinanceJournal['type']): FinanceJournal => ({ id, name: `J${id}`, code: `J${id}`, type, currency: 'SAR', default_account: null, active: true })
+const journal = (id: number, type: FinanceJournal['type']): FinanceJournal => ({
+  id, name: `J${id}`, code: `J${id}`, type, currency: 'SAR', default_account: null, active: true,
+  bank_acc_number: null, bank_name: null, check_manual_sequencing: null, check_next_number: null,
+  inbound_payment_methods: [], outbound_payment_methods: [],
+})
 
 describe('the transfer draft', () => {
   it('is valid with two different journals, an amount and a date', () => {

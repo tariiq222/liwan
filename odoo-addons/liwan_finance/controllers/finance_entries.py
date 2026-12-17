@@ -9,6 +9,8 @@ from .common import (
     list_page,
     parse_choice,
     require_capability,
+    require_finance_module,
+    schedule_domain,
     state_summary,
 )
 from .finance_partners import company_partners_domain
@@ -46,6 +48,8 @@ def manual_entries_domain():
         ('company_id', 'in', request.env.companies.ids),
         ('move_type', '=', 'entry'),
         ('origin_payment_id', '=', False),
+        ('liwan_check_deposit_id', '=', False),
+        ('liwan_bounced_payment_id', '=', False),
         ('statement_line_id', '=', False),
         ('tax_cash_basis_origin_move_id', '=', False),
         ('tax_cash_basis_rec_id', '=', False),
@@ -64,8 +68,19 @@ def _find_entry(entry_id):
     return entry
 
 
-def _line_command(line, index, company, stored):
-    values = {key: line[key] for key in ('name', 'debit', 'credit')}
+def _find_readable_entry(entry_id):
+    cheque_entry = request.env['account.move'].search([
+        ('id', '=', entry_id), ('company_id', 'in', request.env.companies.ids), ('move_type', '=', 'entry'),
+        '|', ('liwan_check_deposit_id', '!=', False), ('liwan_bounced_payment_id', '!=', False),
+    ], limit=1)
+    if cheque_entry:
+        require_finance_module('cheques', cheque_entry.company_id)
+        return cheque_entry
+    return _find_entry(entry_id)
+
+
+def line_references(line, index, company, stored):
+    values = {}
     values['account_id'] = company_records(
         'account.account', [line['account_id']], f'lines[{index}].account_id',
         request.env['account.account']._check_company_domain(company),
@@ -78,7 +93,12 @@ def _line_command(line, index, company, stored):
         values['analytic_distribution'] = distribution_values(
             line['analytic_distribution'], f'lines[{index}].analytic_distribution', company=company, stored=stored,
         )
-    return Command.create(values)
+    return values
+
+
+def _line_command(line, index, company, stored):
+    values = {key: line[key] for key in ('name', 'debit', 'credit')}
+    return Command.create({**values, **line_references(line, index, company, stored)})
 
 
 def _entry_values(parsed, company, stored=()):
@@ -118,7 +138,7 @@ def _require_no_reconciliations(entry):
 
 
 def _entries_domain(args, *, include_state=True):
-    domain = manual_entries_domain() + filter_domain(args, 'date')
+    domain = manual_entries_domain() + filter_domain(args, 'date') + schedule_domain(args)
     state = parse_choice(args.get('state'), request.env['account.move']._fields['state'].get_values(request.env), 'state')
     if state and include_state:
         domain.append(('state', '=', state))
@@ -153,7 +173,7 @@ class FinanceEntryController(http.Controller):
     @requires_feature('finance.enabled', operation='read')
     def get_entry(self, entry_id):
         require_capability('finance.entries.read')
-        return dump_entry_detail(_find_entry(entry_id))
+        return dump_entry_detail(_find_readable_entry(entry_id))
 
     @http.route('/api/v1/finance/entries', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler

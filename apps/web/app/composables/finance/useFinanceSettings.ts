@@ -6,6 +6,7 @@ import {
   FinanceSectionsSchema,
   FinanceSettingsPresetListSchema,
   FinanceSettingsSchema,
+  type FinanceChequesPostdated,
   type FinanceCreditLimitMode,
   type FinanceModuleKey,
   type FinanceModules,
@@ -23,6 +24,7 @@ import { financeFxKeys } from './useFinanceFxRevaluations'
 import { financeInvoiceKeys } from './useFinanceInvoices'
 import { financePartnerCreditLimitKeys } from './useFinancePartnerCreditLimit'
 import { financePaymentKeys } from './useFinancePayments'
+import { financeRecordKeys } from './useFinanceRecords'
 import { hasFeature } from '../../modules/registry'
 import { useFinanceSetupScope } from './useFinanceSetup'
 import { EXPECTED_COMPANY_HEADER } from '../useApi'
@@ -97,17 +99,28 @@ export function useSaveFinanceSettings() {
         || body.payment_posting_mode !== undefined
         || body.approved_invoice_max_age_days !== undefined
         || body.branch_policy !== undefined
+      const recurringChanged = body.modules?.recurring !== undefined || body.recurring_on_lock !== undefined
+      const chequesModuleChanged = body.modules?.cheques !== undefined
+      const chequesChanged = body.cheques_postdated !== undefined || chequesModuleChanged
       const creditLimitChanged = body.credit_limit_mode !== undefined || body.account_default_credit_limit !== undefined
       await Promise.all([
         qc.invalidateQueries({ queryKey: financePresetsKey }),
+        // A cheques or approval switch changes which cheque actions, approval state and postdated forms the pages offer.
+        ...(chequesChanged || approvalChanged ? [qc.invalidateQueries({ queryKey: ['finance', 'cheques'] })] : []),
+        // Toggling the cheques section shows or hides check sequencing and check_printing methods on bank journals.
+        ...(chequesModuleChanged ? [
+          qc.invalidateQueries({ queryKey: ['finance', 'journals'] }),
+          qc.invalidateQueries({ queryKey: financeRecordKeys.resource('journals') }),
+        ] : []),
         // The depreciation policy changes year-end blockers even before any assets are posted.
         ...(body.locked_depreciation !== undefined ? [qc.invalidateQueries({ queryKey: financeClosingKeys.all })] : []),
         // A revaluation policy change alters what a preview would post and its digest.
         ...(body.fx_revaluation_method !== undefined || body.fx_reversal !== undefined ? [qc.invalidateQueries({ queryKey: financeFxKeys.all })] : []),
-        // The bill date policy or approval policies can change which actions cached drafts offer.
-        ...(body.locked_bill_date !== undefined || approvalChanged ? [qc.invalidateQueries({ queryKey: financeInvoiceKeys.all })] : []),
+        // The bill date, recurring or approval policies can change which actions cached drafts offer.
+        ...(body.locked_bill_date !== undefined || approvalChanged || recurringChanged ? [qc.invalidateQueries({ queryKey: financeInvoiceKeys.all })] : []),
+        ...(approvalChanged || recurringChanged ? [qc.invalidateQueries({ queryKey: financeEntryKeys.all })] : []),
+        ...(recurringChanged ? [qc.invalidateQueries({ queryKey: ['finance', 'entry-templates'] })] : []),
         ...(approvalChanged ? [
-          qc.invalidateQueries({ queryKey: financeEntryKeys.all }),
           qc.invalidateQueries({ queryKey: financePaymentKeys.all }),
           qc.invalidateQueries({ queryKey: ['finance', 'approvals'] }),
         ] : []),
@@ -122,18 +135,21 @@ export function useSaveFinanceSettings() {
 
 export type FinancePresetChange =
   | { kind: 'module'; key: FinanceModuleKey; from: boolean; to: boolean }
+  | { kind: 'cheques_postdated'; key: 'cheques_postdated'; from: FinanceChequesPostdated; to: FinanceChequesPostdated }
   | { kind: 'vendor_bill_segregation'; key: 'vendor_bill_segregation'; from: FinanceSegregationMode; to: 'off' | 'creator_cannot_post' }
   | { kind: 'credit_limit_mode'; key: 'credit_limit_mode'; from: FinanceCreditLimitMode; to: FinanceCreditLimitMode }
 
-/** What applying a preset writes: its module switches, credit-limit mode and (when editable locally) vendor bill segregation, at the screen's revision. */
+/** What applying a preset writes: its module switches, post-dated cheques, credit-limit mode and (when editable locally) vendor bill segregation, at the screen's revision. */
 export function financePresetPatch(preset: FinanceSettingsPreset, settings: FinanceSettings): FinanceSettingsPatch {
   const modules = preset.values.modules && Object.keys(preset.values.modules).length ? preset.values.modules : undefined
+  const postdated = preset.values.cheques_postdated
   const creditLimitMode = preset.values.credit_limit_mode
   const policy = !settings.policy_read_only && !settings.policy_inherited && preset.values.policy?.vendor_bill
     ? { vendor_bill: { segregation: preset.values.policy.vendor_bill.segregation } }
     : undefined
   return {
     ...(modules ? { modules } : {}),
+    ...(postdated ? { cheques_postdated: postdated } : {}),
     ...(creditLimitMode !== undefined ? { credit_limit_mode: creditLimitMode } : {}),
     ...(policy ? { policy } : {}),
     revision: settings.revision,
@@ -147,6 +163,10 @@ export function financePresetChanges(preset: FinanceSettingsPreset, settings: Fi
     const to = preset.values.modules?.[key as keyof NonNullable<FinanceSettingsPreset['values']['modules']>]
     return to === undefined || to === settings.modules[key] ? [] : [{ kind: 'module', key, from: settings.modules[key], to }]
   })
+  const targetPostdated = preset.values.cheques_postdated
+  const postdatedChange: FinancePresetChange[] = targetPostdated !== undefined && targetPostdated !== settings.cheques_postdated
+    ? [{ kind: 'cheques_postdated', key: 'cheques_postdated', from: settings.cheques_postdated, to: targetPostdated }]
+    : []
   const targetCreditLimitMode = preset.values.credit_limit_mode
   const creditLimitChange: FinancePresetChange[] = targetCreditLimitMode !== undefined && targetCreditLimitMode !== settings.credit_limit_mode
     ? [{ kind: 'credit_limit_mode', key: 'credit_limit_mode', from: settings.credit_limit_mode, to: targetCreditLimitMode }]
@@ -160,7 +180,7 @@ export function financePresetChanges(preset: FinanceSettingsPreset, settings: Fi
   )
     ? [{ kind: 'vendor_bill_segregation', key: 'vendor_bill_segregation', from: settings.policy.vendor_bill.segregation, to: targetSegregation }]
     : []
-  return [...moduleChanges, ...creditLimitChange, ...segregationChange]
+  return [...moduleChanges, ...postdatedChange, ...creditLimitChange, ...segregationChange]
 }
 
 type SessionIdentity = { id: number; company: { id: number }; capabilities: readonly string[]; entitlements?: Record<string, boolean | number | null> }

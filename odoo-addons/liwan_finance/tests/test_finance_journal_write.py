@@ -4,7 +4,8 @@ from odoo.tests import tagged
 from .write_common import PASSWORD, LiwanFinanceWriteCase
 
 JOURNALS = '/api/v1/finance/journals'
-JOURNAL_KEYS = {'id', 'name', 'code', 'type', 'currency', 'default_account', 'active'}
+JOURNAL_KEYS = {'id', 'name', 'code', 'type', 'currency', 'default_account', 'active', 'bank_acc_number', 'bank_name',
+                'check_manual_sequencing', 'check_next_number', 'inbound_payment_methods', 'outbound_payment_methods'}
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -35,6 +36,38 @@ class TestFinanceJournalWrite(LiwanFinanceWriteCase):
         account = self.liquidity_account()
         journal = self.create_journal(**body, default_account_id=account.id)
         self.assertEqual(journal['default_account']['id'], account.id)
+
+    def test_journal_manager_configures_bank_and_cheque_method_without_accounting_manager(self):
+        path = f'{JOURNALS}/{self.bank.id}'
+        sequence = {'check_manual_sequencing': True, 'check_next_number': '00678'}
+        self.assertRefused(self.api('PATCH', path, json=sequence), 403, 'module_disabled')
+        self.env['liwan.finance.settings']._liwan_ensure(self.company).module_cheques = True
+        account = self.env.ref(f'account.{self.company.id}_account_journal_payment_credit_account_id')
+        user = self.user_with('cheque_journal_manager', ['finance.journals.manage', 'finance.journals.read'])
+        self.authenticate(user.login, PASSWORD)
+        result = self.api('PATCH', path, json={
+            'bank_acc_number': '2087411111', 'bank_name': 'Company bank', **sequence,
+            'outbound_payment_methods': [{'code': 'check_printing', 'payment_account_id': account.id}],
+        })
+        self.assertEqual(result.status_code, 200, result.text)
+        body = result.json()
+        self.assertEqual((body['bank_acc_number'], body['bank_name'], body['check_next_number']), ('2087411111', 'Company bank', '00678'))
+        self.assertEqual(next(line for line in body['outbound_payment_methods'] if line['code'] == 'check_printing')['payment_account']['id'], account.id)
+
+    def test_archived_bank_account_number_is_refused_without_wiping_existing_link(self):
+        path = f'{JOURNALS}/{self.bank.id}'
+        linked = self.api('PATCH', path, json={'bank_acc_number': '2087411111', 'bank_name': 'Original bank'})
+        self.assertEqual(linked.status_code, 200, linked.text)
+        self.env['res.partner.bank'].create({
+            'acc_number': '2087499999', 'partner_id': self.company.partner_id.id,
+            'company_id': self.company.id, 'active': False,
+        })
+        refused = self.api('PATCH', path, json={'bank_acc_number': '2087499999', 'bank_name': 'Archived bank'})
+        self.assertRefused(refused, 422, 'invalid', 'bank_acc_number')
+        self.bank.invalidate_recordset(['bank_account_id', 'bank_acc_number'])
+        self.assertEqual(self.bank.bank_acc_number, '2087411111')
+        current = self.api('GET', path).json()
+        self.assertEqual((current['bank_acc_number'], current['bank_name']), ('2087411111', 'Original bank'))
 
     def test_the_default_account_must_be_of_this_company(self):
         foreign = self.env['account.account'].search([('company_ids', 'in', self.other_company.ids)], limit=1)
@@ -113,3 +146,36 @@ class TestFinanceJournalWrite(LiwanFinanceWriteCase):
         self.user_with('journals_writer', ['finance.journals.manage', 'finance.journals.read'])
         self.authenticate('journals_writer', PASSWORD)
         self.assertEqual(self.api('POST', JOURNALS, json=body).status_code, 201)
+
+    def method_account(self, account_type, code, *, reconcile=True, company=None, active=True):
+        company = company or self.company
+        return self.env['account.account'].create({
+            'code': code, 'name': f'Method {code}', 'account_type': account_type, 'reconcile': reconcile,
+            'company_ids': [(6, 0, company.ids)], 'active': active,
+        })
+
+    def set_method_account(self, account):
+        body = {'inbound_payment_methods': [{'code': 'manual', 'payment_account_id': account.id}]}
+        return self.api('PATCH', f'{JOURNALS}/{self.bank.id}', json=body)
+
+    def test_a_payment_method_account_must_be_one_stock_would_offer(self):
+        for account_type, code, options in (
+            ('asset_receivable', '101801', {}),
+            ('income', '101802', {}),
+            ('asset_current', '101803', {'active': False}),
+            ('asset_current', '101804', {'company': self.other_company}),
+        ):
+            with self.subTest(code=code):
+                self.assertRefused(self.set_method_account(self.method_account(account_type, code, **options)),
+                                   422, 'invalid', 'inbound_payment_methods')
+        unreconcilable = self.method_account('asset_current', '101805', reconcile=False)
+        self.assertRefused(self.set_method_account(unreconcilable), 422, 'invalid', 'inbound_payment_methods')
+
+    def test_a_current_account_and_the_journal_default_account_are_accepted(self):
+        for account in (self.method_account('asset_current', '101806'), self.method_account('liability_current', '101807'),
+                        self.bank.default_account_id):
+            with self.subTest(account=account.code):
+                result = self.set_method_account(account)
+                self.assertEqual(result.status_code, 200, result.text)
+                line = next(row for row in result.json()['inbound_payment_methods'] if row['code'] == 'manual')
+                self.assertEqual(line['payment_account']['id'], account.id)

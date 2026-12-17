@@ -1,0 +1,39 @@
+{
+  "id": 1,
+  "journal": {
+    "id": 2,
+    "name": "Tax Adjustments"
+  },
+  "lines": [
+    {
+      "account": {
+        "id": 4,
+        "name": "101001 Bank"
+      },
+      "analytic_distribution": [],
+      "direction": "debit",
+      "formula": "50",
+      "id": 3,
+      "kind": "computed",
+      "name": "Rent",
+      "partner": null,
+      "sequence": 1
+    },
+    {
+      "account": {
+        "id": 6,
+        "name": "500001 Sales Account"
+      },
+      "analytic_distribution": [],
+      "direction": "credit",
+      "formula": "L1 / 2 + L1 / 2",
+      "id": 5,
+      "kind": "computed",
+      "name": "Payable",
+      "partner": null,
+      "sequence": 2
+    }
+  ],
+  "name": "Monthly rent",
+  "ref": "RENT"
+}

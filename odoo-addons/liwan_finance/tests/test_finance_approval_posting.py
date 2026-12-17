@@ -99,22 +99,25 @@ class TestFinanceApprovalPosting(LiwanFinanceWriteCase):
             move.with_user(clerk)._post(soft=True)
         self.configure(modules={'approvals': True}, policy={'vendor_bill': {'segregation': 'creator_cannot_post'}})
         self.assertEqual(move.create_uid, self.manager)
-        for actor in (self.manager, clerk):
-            with self.subTest(user=actor.login):
-                with self.assertRaises(AccessError), self.env.cr.savepoint():
-                    move.with_user(actor)._post(soft=True)
-                with self.assertRaises(AccessError), self.env.cr.savepoint():
-                    move.with_user(actor).write({'auto_post': 'at_date'})
-                self.assertEqual((move.state, move.auto_post), ('draft', 'no'))
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            move.with_user(clerk).write({'auto_post': 'at_date'})
+        move.with_user(self.manager)._post(soft=True)
+        self.assertEqual((move.state, move.auto_post, move.liwan_recurring_author_id), ('draft', 'at_date', self.manager))
+        with patch.object(fields.Date, 'context_today', return_value=day), patch.object(type(self.env['ir.cron']), '_commit_progress'):
+            self.env['account.move']._autopost_draft_entries()
+        self.assertEqual((move.state, move.liwan_hold_reason), ('draft', 'poster_required'))
 
     def test_cron_cannot_post_a_schedule_that_predates_segregation(self):
         draft = self.create_invoice(self.bill_body(invoice_date=str(fields.Date.today())))
         move = self.env['account.move'].browse(draft['id'])
         move.with_user(self.manager).auto_post = 'at_date'
         self.configure(modules={'approvals': True}, policy={'vendor_bill': {'segregation': 'creator_cannot_post'}})
-        with self.assertRaises(AccessError), self.env.cr.savepoint():
+        with self.assertRaises(PostingRefused) as refused, self.env.cr.savepoint():
             move._post(soft=True)
-        self.assertEqual(move.state, 'draft')
+        self.assertEqual(refused.exception.code, 'poster_required')
+        with patch.object(type(self.env['ir.cron']), '_commit_progress'):
+            self.env['account.move']._autopost_draft_entries()
+        self.assertEqual((move.state, move.liwan_hold_reason), ('draft', 'poster_required'))
 
     def test_approved_draft_is_frozen_at_line_and_document_level_even_during_reparent(self):
         self.enable_review()

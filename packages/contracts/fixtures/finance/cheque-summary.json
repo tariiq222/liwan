@@ -1,0 +1,44 @@
+{
+  "maturing_soon_count": 0,
+  "postdated_open_count": 0,
+  "setup": {
+    "deposit_ready": true,
+    "incoming_ready": true,
+    "outgoing_ready": true
+  },
+  "statuses": {
+    "bounced": {
+      "count": 0,
+      "totals": []
+    },
+    "canceled": {
+      "count": 0,
+      "totals": []
+    },
+    "cleared": {
+      "count": 0,
+      "totals": []
+    },
+    "deposited": {
+      "count": 0,
+      "totals": []
+    },
+    "draft": {
+      "count": 0,
+      "totals": []
+    },
+    "in_hand": {
+      "count": 2,
+      "totals": [
+        {
+          "amount": 200.0,
+          "currency": "SAR"
+        }
+      ]
+    },
+    "issued": {
+      "count": 0,
+      "totals": []
+    }
+  }
+}

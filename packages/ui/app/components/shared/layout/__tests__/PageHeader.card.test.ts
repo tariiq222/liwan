@@ -4,7 +4,7 @@ import { renderShared, type SharedRenderOptions } from '../../../../../test/help
 
 // The open header (DESIGN.md §3): no card, the 48px tile comes from the application the shell published, the tags follow the title,
 // the tagline sits under it, the actions close the row on the inline end and the tabs sit on the divider.
-function options(app: { icon: string; id?: string; tagline?: string } | null = null): SharedRenderOptions {
+function options(app: { icon: string; id?: string; tileAppId?: string; label?: string; to?: string; tagline?: string; hideMobileRootTrail?: boolean } | null = null): SharedRenderOptions {
   return {
     globals: {
       usePageHeader: vi.fn(),
@@ -24,6 +24,13 @@ describe('SharedPageHeader open header', () => {
     expect(html).toContain('data-app="meetings"')
     expect(html).not.toContain('bg-primary/10')
     expect(html.indexOf('page-header-chip')).toBeLessThan(html.indexOf('الاجتماعات'))
+  })
+
+  it('paints the 48px tile with tileAppId when it differs from id, and aligns the eyebrow inside the title stack', async () => {
+    const html = clean(await renderShared('PageHeader', { title: 'الموارد البشرية', icon: 'i-lucide-users' }, {}, options({ icon: 'i-lucide-settings', id: 'settings', tileAppId: 'hr', label: 'الإعدادات', to: '/settings' })))
+    expect(html).toContain('data-app="hr"')
+    expect(html.indexOf('data-slot="page-header-chip"')).toBeLessThan(html.indexOf('data-testid="page-header-trail"'))
+    expect(html.indexOf('data-testid="page-header-trail"')).toBeLessThan(html.indexOf('<h1'))
   })
 
   it('draws no chip outside a shell, and lets `icon` replace the published icon', async () => {

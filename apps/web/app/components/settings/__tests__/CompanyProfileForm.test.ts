@@ -29,14 +29,14 @@ const transpile = (source: string) => ts.transpileModule(source, {
 
 // The card's script, compiled and run with the settings-form composable stubbed to hand back its options, so the save
 // step runs exactly as the card wires it.
-function run(capabilities: string[], profile: CompanyProfile = PROFILE, taxOwnsVat = false) {
+function run(capabilities: string[], profile: CompanyProfile = PROFILE, taxOwnsVat = false, section: 'profile' | 'address' | 'contact' = 'profile') {
   const script = compileScript(descriptor, { id: 'CompanyProfileForm' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
   const mutateAsync = vi.fn(async (patch: object) => ({ ...profile, ...patch }))
   let options: { save: (draft: Record<string, unknown>, latest: CompanyProfile) => Promise<CompanyProfile> } | undefined
   const draft = Vue.ref<Record<string, unknown>>({})
   const base = {
-    _defineComponent: Vue.defineComponent, useId: nextId, ref: Vue.ref, computed: Vue.computed, ApiError, CompanyExtensionField: {}, companyPatch, profileToForm, SECTION_FIELDS, sectionExtensions, vatNumberMissing,
+    _defineComponent: Vue.defineComponent, useId: nextId, ref: Vue.ref, computed: Vue.computed, ApiError, avatarProps: () => ({}), CompanyExtensionField: {}, companyPatch, profileToForm, SECTION_FIELDS, sectionExtensions, vatNumberMissing,
     useI18n: () => ({ t: (key: string) => key }), useToast: () => ({ add: vi.fn() }), useHydrated: () => Vue.ref(true),
     useAccess: () => ({ can: (capability: string) => capabilities.includes(capability) }),
     useCompanyProfile: () => ({ refetch: vi.fn() }), useUpdateCompany: () => ({ mutateAsync }), useUploadCompanyLogo: () => ({ isPending: Vue.ref(false), mutateAsync: vi.fn() }),
@@ -46,7 +46,7 @@ function run(capabilities: string[], profile: CompanyProfile = PROFILE, taxOwnsV
   }
   const component = new Function(...Object.keys(base), transpile(script))(...Object.values(base))
   const scope = Vue.effectScope()
-  const state = Vue.proxyRefs(scope.run(() => component.setup({ profile, section: 'profile', taxOwnsVat }, { expose: () => {}, emit: () => {} })))
+  const state = Vue.proxyRefs(scope.run(() => component.setup({ profile, section, taxOwnsVat }, { expose: () => {}, emit: () => {} })))
   return { state, mutateAsync, save: (values: Record<string, unknown>) => options!.save({ ...profileToForm(profile), ...values }, profile), stop: () => scope.stop() }
 }
 
@@ -56,7 +56,7 @@ function runWithRealForm(profile: CompanyProfile, taxOwnsVat: boolean, capabilit
   const script = compileScript(descriptor, { id: 'CompanyProfileForm' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
   const base = {
-    _defineComponent: Vue.defineComponent, useId: nextId, ref: Vue.ref, computed: Vue.computed, ApiError, CompanyExtensionField: {}, companyPatch, profileToForm, SECTION_FIELDS, sectionExtensions, vatNumberMissing,
+    _defineComponent: Vue.defineComponent, useId: nextId, ref: Vue.ref, computed: Vue.computed, ApiError, avatarProps: () => ({}), CompanyExtensionField: {}, companyPatch, profileToForm, SECTION_FIELDS, sectionExtensions, vatNumberMissing,
     useI18n: () => ({ t: (key: string) => key }), useToast: () => ({ add: vi.fn() }), useHydrated: () => Vue.ref(true),
     useAccess: () => ({ can: (capability: string) => capabilities.includes(capability) }),
     useCompanyProfile: () => ({ refetch: vi.fn() }), useUpdateCompany: () => ({ mutateAsync: vi.fn(async (patch: object) => ({ ...profile, ...patch })) }), useUploadCompanyLogo: () => ({ isPending: Vue.ref(false), mutateAsync: vi.fn() }),
@@ -70,8 +70,8 @@ function runWithRealForm(profile: CompanyProfile, taxOwnsVat: boolean, capabilit
 }
 
 // The card's template with named stubs that record their props, so a test reads the form's controls as rendered.
-async function renderControls(capabilities: string[], profile: CompanyProfile = PROFILE, taxOwnsVat = false, section = 'profile', allSlots = false) {
-  const card = run(capabilities, profile, taxOwnsVat)
+async function renderControls(capabilities: string[], profile: CompanyProfile = PROFILE, taxOwnsVat = false, section: 'profile' | 'address' | 'contact' = 'profile', allSlots = false) {
+  const card = run(capabilities, profile, taxOwnsVat, section)
   const props = { profile, section, taxOwnsVat }
   const compiled = compileTemplate({
     source: descriptor.template!.content, filename, id: 'CompanyProfileForm', compilerOptions: { mode: 'function', expressionPlugins: ['typescript'] },
@@ -283,7 +283,21 @@ describe('CompanyProfileForm: hints, required and help as rendered', () => {
   it('names the country help button and describes the country input by the hidden explanation', async () => {
     const nodes = await renderControls(caps, PROFILE, false, 'address', true)
     expect(props(nodes, 'UButton', 'company-country-help')).toMatchObject({ 'aria-label': 'app.fieldHelp: settings.company.country' })
-    const describedBy = props(nodes, 'UInput', 'company-country')?.['aria-describedby'] as string
+    const countryInput = props(nodes, 'UInput', 'company-country')
+    expect(countryInput).toMatchObject({ icon: 'i-lucide-lock' })
+    const describedBy = countryInput?.['aria-describedby'] as string
     expect(nodes.html).toContain(`<span id="${describedBy}" class="hidden">settings.company.countryFixed</span>`)
+  })
+
+  it('aligns the profile logo row to the start side with a preview avatar and matches sidebar titles', async () => {
+    const profileNodes = await renderControls(caps, PROFILE, false, 'profile')
+    expect(profileNodes.find(node => node.name === 'SharedSettingsCard')?.props).toMatchObject({ title: 'settings.sections.company.profile' })
+    expect(profileNodes.find(node => node.name === 'SharedSettingRow')?.props).toHaveProperty('stacked')
+    expect(props(profileNodes, 'UAvatar', 'company-logo-preview')).toBeDefined()
+    expect(profileNodes.html).toContain('items-start')
+    expect(profileNodes.html).not.toContain('items-end')
+
+    const contactNodes = await renderControls(caps, PROFILE, false, 'contact')
+    expect(contactNodes.find(node => node.name === 'SharedSettingsCard')?.props).toMatchObject({ title: 'settings.sections.company.contact' })
   })
 })

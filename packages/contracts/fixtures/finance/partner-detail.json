@@ -7,6 +7,11 @@
     "name": "Saudi Arabia"
   },
   "customer": false,
+  "effective_fiscal_position": {
+    "id": 3,
+    "name": "Saudi Arabia"
+  },
+  "fiscal_position_override": null,
   "id": 1,
   "is_company": false,
   "name": "Riyadh Builders",

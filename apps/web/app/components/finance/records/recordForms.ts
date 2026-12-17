@@ -43,28 +43,107 @@ export function accountPatch(account: FinanceAccount, draft: AccountDraft): Fina
   })
 }
 
-export interface JournalDraft { name: string; code: string; type: FinanceJournal['type']; currency: string; defaultAccountId: number | null }
+export interface JournalMethodDraft { code: string; name: string; paymentAccountId: number | null; paymentAccountName: string | null }
+
+export interface JournalDraft {
+  name: string
+  code: string
+  type: FinanceJournal['type']
+  currency: string
+  defaultAccountId: number | null
+  bankAccNumber: string
+  bankName: string
+  checkManualSequencing: boolean
+  checkNextNumber: string
+  inboundMethods: JournalMethodDraft[]
+  outboundMethods: JournalMethodDraft[]
+}
 
 export const LIQUIDITY_JOURNAL_TYPES: readonly FinanceJournal['type'][] = ['bank', 'cash']
 export const JOURNAL_TYPES: readonly FinanceJournal['type'][] = ['sale', 'purchase', 'bank', 'cash', 'general']
+export const CHEQUE_NEXT_NUMBER = /^[0-9]{1,18}$/
+
+const methodDrafts = (methods: FinanceJournal['inbound_payment_methods']): JournalMethodDraft[] =>
+  methods.map(method => ({ code: method.code, name: method.name, paymentAccountId: method.payment_account?.id ?? null, paymentAccountName: method.payment_account?.name ?? null }))
 
 export function journalDraft(journal?: FinanceJournal): JournalDraft {
-  return { name: journal?.name ?? '', code: journal?.code ?? '', type: journal?.type ?? 'sale', currency: '', defaultAccountId: journal?.default_account?.id ?? null }
+  return {
+    name: journal?.name ?? '',
+    code: journal?.code ?? '',
+    type: journal?.type ?? 'sale',
+    currency: '',
+    defaultAccountId: journal?.default_account?.id ?? null,
+    bankAccNumber: journal?.bank_acc_number ?? '',
+    bankName: journal?.bank_name ?? '',
+    checkManualSequencing: journal?.check_manual_sequencing ?? false,
+    checkNextNumber: journal?.check_next_number ?? '',
+    inboundMethods: methodDrafts(journal?.inbound_payment_methods ?? []),
+    outboundMethods: methodDrafts(journal?.outbound_payment_methods ?? []),
+  }
 }
+
+export interface JournalErrors { bankAccNumber?: 'required'; checkNextNumber?: 'format' }
+
+/** The bank and cheque answers the form refuses before sending: a bank name needs an account number, and the next cheque number has range rules. */
+export function journalErrors(draft: JournalDraft): JournalErrors {
+  if (draft.type !== 'bank') return {}
+  const number = trim(draft.checkNextNumber)
+  return {
+    ...(!trim(draft.bankAccNumber) && trim(draft.bankName) ? { bankAccNumber: 'required' as const } : {}),
+    ...(number && !(CHEQUE_NEXT_NUMBER.test(number) && Number(number) >= 1 && Number(number) <= 2147483647) ? { checkNextNumber: 'format' as const } : {}),
+  }
+}
+
 export const journalValid = (draft: JournalDraft) =>
   trim(draft.name) !== '' && trim(draft.code) !== '' && (!LIQUIDITY_JOURNAL_TYPES.includes(draft.type) || draft.defaultAccountId !== null)
+  && Object.keys(journalErrors(draft)).length === 0
+
+/** The bank fields of a new journal: the account number and name, and the check sequencing when the cheques section is open. */
+function journalBankCreate(draft: JournalDraft): Pick<FinanceJournalCreate, 'bank_acc_number' | 'bank_name' | 'check_manual_sequencing' | 'check_next_number'> {
+  if (draft.type !== 'bank') return {}
+  const number = trim(draft.bankAccNumber)
+  const name = trim(draft.bankName)
+  const nextNumber = trim(draft.checkNextNumber)
+  return {
+    ...(number ? { bank_acc_number: number } : {}),
+    ...(name ? { bank_name: name } : {}),
+    ...(draft.checkManualSequencing ? { check_manual_sequencing: true } : {}),
+    ...(nextNumber ? { check_next_number: nextNumber } : {}),
+  }
+}
+
 export function journalCreate(draft: JournalDraft): FinanceJournalCreate {
   return {
     name: trim(draft.name), code: trim(draft.code), type: draft.type,
     ...(trim(draft.currency) ? { currency: trim(draft.currency).toUpperCase() } : {}),
     ...(draft.defaultAccountId !== null ? { default_account_id: draft.defaultAccountId } : {}),
+    ...journalBankCreate(draft),
   }
 }
+
+/** The payment methods whose account changed, as the full list of that direction (the server updates each named method line). */
+function journalMethodPatch(draft: readonly JournalMethodDraft[], current: FinanceJournal['inbound_payment_methods']): FinanceJournalPatch['inbound_payment_methods'] {
+  if (!draft.some((method, index) => method.paymentAccountId !== (current[index]?.payment_account?.id ?? null))) return undefined
+  return draft.map(method => ({ code: method.code, payment_account_id: method.paymentAccountId }))
+}
+
 export function journalPatch(journal: FinanceJournal, draft: JournalDraft): FinanceJournalPatch | null {
+  const bank = journal.type === 'bank'
+  const number = trim(draft.bankAccNumber)
+  const name = trim(draft.bankName)
+  const nextNumber = trim(draft.checkNextNumber)
+  const inbound = bank ? journalMethodPatch(draft.inboundMethods, journal.inbound_payment_methods) : undefined
+  const outbound = bank ? journalMethodPatch(draft.outboundMethods, journal.outbound_payment_methods) : undefined
   return changes<FinanceJournalPatch>({
     ...(trim(draft.name) !== journal.name ? { name: trim(draft.name) } : {}),
     ...(trim(draft.code) !== journal.code ? { code: trim(draft.code) } : {}),
     ...(draft.defaultAccountId !== null && draft.defaultAccountId !== journal.default_account?.id ? { default_account_id: draft.defaultAccountId } : {}),
+    ...(bank && number !== (journal.bank_acc_number ?? '') ? { bank_acc_number: number || null } : {}),
+    ...(bank && name !== (journal.bank_name ?? '') ? { bank_name: name || null } : {}),
+    ...(bank && draft.checkManualSequencing !== (journal.check_manual_sequencing ?? false) ? { check_manual_sequencing: draft.checkManualSequencing } : {}),
+    ...(bank && nextNumber && nextNumber !== (journal.check_next_number ?? '') ? { check_next_number: nextNumber } : {}),
+    ...(inbound ? { inbound_payment_methods: inbound } : {}),
+    ...(outbound ? { outbound_payment_methods: outbound } : {}),
   })
 }
 
@@ -83,7 +162,7 @@ export const priceIncludeEditable = (tax: FinanceTax | undefined, draft: Pick<Ta
 /** A new purchase tax is added to the price unless the accountant says otherwise; a sale tax never carries the field. */
 export function taxCreate(draft: TaxDraft): FinanceTaxCreate {
   return {
-    name: trim(draft.name), type_tax_use: draft.use, amount_type: draft.amountType, amount: draft.amount ?? 0,
+    name: trim(draft.name), type_tax_use: draft.use, amount_type: draft.amountType === 'fixed' ? 'fixed' : 'percent', amount: draft.amount ?? 0,
     ...(draft.use === 'purchase' ? { price_include: draft.priceInclude } : {}),
     tax_account_id: draft.taxAccountId ?? 0,
   }
@@ -188,13 +267,58 @@ export function assetProfilePatch(profile: FinanceAssetProfile, draft: AssetProf
   })
 }
 
-/** The refusals an archive can get that this app words itself; any other code shows the server's own text. */
+/** The refusals an archive or setup-record save can get that this app words itself; any other code shows the server's own text. */
 const ARCHIVE_ERROR_KEYS: Readonly<Record<string, string>> = {
   journal_has_drafts: 'financeRecords.errors.journal_has_drafts',
+  protected_position: 'financeRecords.errors.protected_position',
+  shared_tax_mapping: 'financeRecords.errors.shared_tax_mapping',
+  position_in_use: 'financeRecords.errors.position_in_use',
+  invalid_tax_mapping: 'financeRecords.errors.invalid_tax_mapping',
+  tax_setup_missing: 'financeRecords.errors.tax_setup_missing',
+  conflict: 'financeRecords.errors.conflict',
+  cheques_unsettled: 'financeRecords.errors.cheques_unsettled',
 }
 
-/** The locale key of a refused archive, or null when the app has no wording for its code. */
+/** The locale key of a refused setup-record operation (by `details.reason` first, then `code`), or null otherwise. */
 export function archiveErrorKey(error: unknown): string | null {
-  const code = error && typeof error === 'object' && 'code' in error ? (error as { code: unknown }).code : undefined
+  if (!error || typeof error !== 'object') return null
+  const details = 'details' in error && error.details && typeof error.details === 'object'
+    ? (error.details as Record<string, unknown>)
+    : undefined
+  const reason = typeof details?.reason === 'string' ? details.reason : undefined
+  if (reason && Object.hasOwn(ARCHIVE_ERROR_KEYS, reason)) return ARCHIVE_ERROR_KEYS[reason]!
+  const code = 'code' in error ? (error as { code: unknown }).code : undefined
   return typeof code === 'string' && Object.hasOwn(ARCHIVE_ERROR_KEYS, code) ? ARCHIVE_ERROR_KEYS[code]! : null
+}
+
+/** The journal form fields a refused save can name: the server's `field` of a bank journal's bank account, currency and payment methods. */
+export type JournalRefusalField = 'bankAccNumber' | 'currency' | 'inbound' | 'outbound'
+const JOURNAL_REFUSAL_FIELDS: Readonly<Record<string, JournalRefusalField>> = {
+  bank_acc_number: 'bankAccNumber',
+  currency: 'currency',
+  inbound_payment_methods: 'inbound',
+  outbound_payment_methods: 'outbound',
+}
+const JOURNAL_REFUSAL_KEYS: Readonly<Record<string, Readonly<Record<JournalRefusalField, string>>>> = {
+  cheques_unsettled: {
+    bankAccNumber: 'bankAccountUnsettled', currency: 'currencyUnsettled', inbound: 'methodUnsettled', outbound: 'methodUnsettled',
+  },
+  invalid: {
+    bankAccNumber: 'bankAccountInvalid', currency: 'currencyInvalid', inbound: 'methodInvalid', outbound: 'methodInvalid',
+  },
+}
+
+/** The field of the journal form a refused save is about and the locale key that words it, or null for any other refusal. */
+export function journalFieldRefusal(error: unknown): { field: JournalRefusalField; key: string } | null {
+  if (!error || typeof error !== 'object' || !('status' in error) || error.status !== 422) return null
+  const { code, field } = error as { code?: unknown; field?: unknown }
+  if (typeof code !== 'string' || typeof field !== 'string' || !Object.hasOwn(JOURNAL_REFUSAL_KEYS, code) || !Object.hasOwn(JOURNAL_REFUSAL_FIELDS, field)) return null
+  const target = JOURNAL_REFUSAL_FIELDS[field]!
+  return { field: target, key: `financeRecords.journals.form.errors.${JOURNAL_REFUSAL_KEYS[code]![target]}` }
+}
+
+/** The accounts a payment method of a journal may name, as the server enforces them: a current asset or liability that allows reconciliation, or the journal's own default account. */
+export function journalMethodAccountAllowed(journal: FinanceJournal | undefined): (account: FinanceAccount) => boolean {
+  return account => account.id === journal?.default_account?.id
+    || (account.reconcile && (account.account_type === 'asset_current' || account.account_type === 'liability_current'))
 }

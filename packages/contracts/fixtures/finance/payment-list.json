@@ -31,6 +31,7 @@
           "name": "INV/2026/00004"
         }
       ],
+      "is_cheque": false,
       "journal": {
         "id": 3,
         "name": "Bank"
@@ -77,6 +78,7 @@
           "name": "INV/2026/00001"
         }
       ],
+      "is_cheque": false,
       "journal": {
         "id": 3,
         "name": "Bank"

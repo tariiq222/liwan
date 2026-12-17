@@ -1,5 +1,6 @@
 {
   "integrations": {
+    "description": "Company connections to external services and communication channels.",
     "title": "Integrations",
     "separator": ", ",
     "provider": {

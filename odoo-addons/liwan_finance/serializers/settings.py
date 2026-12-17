@@ -68,6 +68,9 @@ def dump_settings(settings, modules, choices, revision, can_manage):
         'account_default_credit_limit': default_credit_limit(env, env.company),
         **_controls(env, effective),
         'pending_approval_count': pending,
+        'scheduled_document_count': current.env['account.move'].search_count(
+            current._liwan_periodic_domain(),
+        ) if current and can_manage else 0,
         'policy_source': {'id': source.id, 'name': source.name},
         'policy_inherited': inherited,
         'policy_read_only': inherited or not can_manage,
@@ -82,7 +85,7 @@ def dump_presets(settings):
     """The sector presets: each as the values it would write and whether the settings already hold all of them."""
     items = []
     for key, preset in SECTOR_PRESETS.items():
-        values = {k: v for k, v in preset.items() if k != 'policy'} if settings['policy_read_only'] else preset
+        values = {name: value for name, value in preset.items() if name != 'policy'} if settings['policy_read_only'] else preset
         items.append({'key': key, 'values': values, 'matches': preset_matches(values, settings)})
     return {'items': items, 'total': len(items)}
 

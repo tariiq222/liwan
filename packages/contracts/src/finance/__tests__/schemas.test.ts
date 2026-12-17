@@ -37,6 +37,7 @@ const INVOICE = {
   amount_total: 1150,
   amount_residual: 1150,
   zatca_environment: null,
+  schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null },
   approval: NO_APPROVAL,
 }
 const LINE = {
@@ -53,10 +54,12 @@ const LINE = {
   analytic_distribution: [],
   asset_profile: null,
   asset: null,
+  purchase_nature: null,
 }
 const PAYMENT = {
   id: 5,
   name: 'PBNK1/2026/00001',
+  is_cheque: false,
   payment_type: 'inbound',
   partner_type: 'customer',
   state: 'paid',
@@ -76,7 +79,11 @@ const PAYMENT = {
 const ACCOUNT = {
   id: 40, code: '400000', name: 'Product Sales', account_type: 'income', reconcile: false, currency: null, active: true,
 }
-const JOURNAL = { id: 1, name: 'Customer Invoices', code: 'INV', type: 'sale', currency: 'SAR', default_account: null, active: true }
+const JOURNAL = {
+  id: 1, name: 'Customer Invoices', code: 'INV', type: 'sale', currency: 'SAR', default_account: null, active: true,
+  bank_acc_number: null, bank_name: null, check_manual_sequencing: null, check_next_number: null,
+  inbound_payment_methods: [], outbound_payment_methods: [],
+}
 
 describe('draft document numbering', () => {
   it('accepts a null payment name', () => {
@@ -119,7 +126,7 @@ describe('finance schemas', () => {
 })
 
 describe('the action contract of a finance record', () => {
-  const detail = { ...INVOICE, approval: NO_APPROVAL_DETAIL, ref: '', debit_origin: null, credit_origin: null, zatca: null, lines: [LINE] }
+  const detail = { ...INVOICE, approval: NO_APPROVAL_DETAIL, ref: '', fiscal_position: null, debit_origin: null, credit_origin: null, zatca: null, lines: [LINE] }
 
   it('carries what the server allows and why it blocks the rest', () => {
     const body = {
@@ -144,6 +151,8 @@ describe('the action contract of a finance record', () => {
     for (const reason of [
       'tenant_read_only', 'tenant_suspended', 'feature_not_included', 'period_locked',
       'has_payments', 'has_reconciliations', 'zatca_not_onboarded', 'has_posted_depreciation',
+      'purchase_nature_required', 'import_tax_mismatch', 'tax_setup_missing', 'fiscal_position_changed',
+      'invalid_tax_mapping',
     ]) {
       expect(FinanceInvoiceDetailSchema.parse({ ...detail, allowed_actions: [], blocked_actions: [{ action: 'post', reason }] }).blocked_actions[0]?.reason).toBe(reason)
     }
@@ -152,7 +161,7 @@ describe('the action contract of a finance record', () => {
 
 describe('FinanceInvoiceDetailSchema', () => {
   it('adds the reference, the debit origin, the ZATCA block and the lines to the list shape', () => {
-    const detail = { ...INVOICE, approval: NO_APPROVAL_DETAIL, ref: 'PO-1', debit_origin: null, credit_origin: null, zatca: null, lines: [LINE], allowed_actions: ['pdf'], blocked_actions: [] }
+    const detail = { ...INVOICE, approval: NO_APPROVAL_DETAIL, ref: 'PO-1', fiscal_position: null, debit_origin: null, credit_origin: null, zatca: null, lines: [LINE], allowed_actions: ['pdf'], blocked_actions: [] }
     expect(FinanceInvoiceDetailSchema.parse(detail)).toEqual(detail)
     const note = { ...detail, debit_origin: { id: 3, name: 'INV/2026/0003' } }
     expect(FinanceInvoiceDetailSchema.parse(note)).toEqual(note)
@@ -167,7 +176,7 @@ describe('FinanceInvoiceDetailSchema', () => {
   })
 
   it('carries the ZATCA block of a Saudi sale document and is strict about it', () => {
-    const detail = { ...INVOICE, approval: NO_APPROVAL_DETAIL, ref: '', debit_origin: null, credit_origin: null, lines: [LINE], allowed_actions: [], blocked_actions: [] }
+    const detail = { ...INVOICE, approval: NO_APPROVAL_DETAIL, ref: '', fiscal_position: null, debit_origin: null, credit_origin: null, lines: [LINE], allowed_actions: [], blocked_actions: [] }
     const submission = { state: 'accepted', mode: 'clearance', errors: [], warnings: [], qr_present: true, retry_count: 0, last_attempt_at: null, next_retry_at: null, environment: 'preprod' }
     const zatca = { qr_code: 'AQ==', confirmation_datetime: '2026-10-18T09:30:00Z', submission }
     expect(FinanceInvoiceDetailSchema.parse({ ...detail, zatca })).toEqual({ ...detail, zatca })

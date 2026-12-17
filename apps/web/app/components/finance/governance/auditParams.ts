@@ -58,7 +58,7 @@ export function formatAuditTime(iso: string, locale: string): string {
 
 const MODEL_RECORDS = [
   'account.account', 'account.analytic.account', 'account.analytic.plan', 'account.asset', 'account.asset.profile', 'account.bank.statement',
-  'account.bank.statement.line', 'account.journal', 'account.payment', 'account.payment.term', 'account.tax', 'liwan.finance.zakat.adjustment',
+  'account.bank.statement.line', 'account.fiscal.position', 'account.journal', 'account.move.template', 'account.payment', 'account.payment.term', 'account.tax', 'liwan.finance.zakat.adjustment',
   'liwan.finance.zakat.review', 'mis.budget.by.account', 'res.company', 'res.partner',
 ] as const
 

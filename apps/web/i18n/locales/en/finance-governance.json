@@ -235,6 +235,10 @@
         "tax_changed": "Tax changed",
         "tax_archived": "Tax archived",
         "tax_unarchived": "Tax unarchived",
+        "fiscal_position_created": "Fiscal position created",
+        "fiscal_position_changed": "Fiscal position changed",
+        "fiscal_position_archived": "Fiscal position archived",
+        "fiscal_position_unarchived": "Fiscal position unarchived",
         "payment_term_created": "Payment term created",
         "payment_term_changed": "Payment term changed",
         "payment_term_archived": "Payment term archived",
@@ -275,7 +279,16 @@
         "budget_line_created": "Budget line added",
         "budget_line_changed": "Budget line changed",
         "budget_line_deleted": "Budget line deleted",
-        "budget_lines_distributed": "Budget line split across cost centers"
+        "budget_lines_distributed": "Budget line split across cost centers",
+        "schedule_set": "Posting schedule set",
+        "schedule_cleared": "Posting schedule stopped",
+        "scheduled_posted": "Scheduled document posted",
+        "recurring_held": "Scheduled document held",
+        "recurring_skipped": "Skipped a scheduled document and created the next one",
+        "recurring_redated": "Scheduled document moved to first open date",
+        "entry_template_created": "Entry template created",
+        "entry_template_changed": "Entry template changed",
+        "entry_template_deleted": "Entry template deleted"
       },
       "records": {
         "invoice": "Invoice",
@@ -288,7 +301,9 @@
         "account_asset_profile": "Depreciation profile",
         "account_bank_statement": "Bank statement",
         "account_bank_statement_line": "Bank statement line",
+        "account_fiscal_position": "Fiscal position",
         "account_journal": "Journal",
+        "account_move_template": "Entry template",
         "account_payment": "Payment",
         "account_payment_term": "Payment term",
         "account_tax": "Tax",
@@ -321,7 +336,9 @@
         "closed": "Closed",
         "retry": "Retry",
         "unauthorized": "Unauthorized",
-        "not_applicable": "Not applicable"
+        "not_applicable": "Not applicable",
+        "active": "Active",
+        "archived": "Archived"
       },
       "outcomeShapes": {
         "linesReconciled": "{lines} lines, {reconciled} reconciled",

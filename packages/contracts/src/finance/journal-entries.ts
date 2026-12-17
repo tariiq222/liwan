@@ -1,9 +1,10 @@
 import { z } from 'zod'
 import { FinanceAnalyticDistributionInputSchema, FinanceAnalyticShareSchema } from './analytic'
 import { FinanceApprovalDetailSchema, FinanceApprovalSummarySchema } from './approvals'
+import { FinanceScheduleSchema } from './recurring'
 import { currency, day, FinanceRefSchema, financeActions, id, list, money, PATCH_MESSAGE, requirePatchField, text } from './shared'
 
-export const JournalEntryActionSchema = z.enum(['edit', 'delete', 'post', 'reset_to_draft', 'unreconcile'])
+export const JournalEntryActionSchema = z.enum(['edit', 'delete', 'post', 'reset_to_draft', 'unreconcile', 'schedule', 'unschedule'])
 
 export const JournalEntrySchema = z.object({
   id,
@@ -16,6 +17,7 @@ export const JournalEntrySchema = z.object({
   currency,
   amount_total: z.number(),
   approval: FinanceApprovalSummarySchema,
+  schedule: FinanceScheduleSchema,
 }).strict()
 
 export const JournalEntryLineSchema = z.object({

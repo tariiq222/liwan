@@ -21,6 +21,13 @@
       },
       "name": null,
       "ref": "",
+      "schedule": {
+        "author": null,
+        "auto_post": "no",
+        "held": null,
+        "origin_id": null,
+        "until": null
+      },
       "state": "draft"
     },
     {
@@ -44,6 +51,13 @@
       },
       "name": null,
       "ref": "ADJ-1",
+      "schedule": {
+        "author": null,
+        "auto_post": "no",
+        "held": null,
+        "origin_id": null,
+        "until": null
+      },
       "state": "draft"
     },
     {
@@ -67,6 +81,13 @@
       },
       "name": "TA/2026/10/0002",
       "ref": "ADJ-1",
+      "schedule": {
+        "author": null,
+        "auto_post": "no",
+        "held": null,
+        "origin_id": null,
+        "until": null
+      },
       "state": "posted"
     },
     {
@@ -90,6 +111,13 @@
       },
       "name": "TA/2026/10/0001",
       "ref": "ADJ-1",
+      "schedule": {
+        "author": null,
+        "auto_post": "no",
+        "held": null,
+        "origin_id": null,
+        "until": null
+      },
       "state": "posted"
     }
   ],

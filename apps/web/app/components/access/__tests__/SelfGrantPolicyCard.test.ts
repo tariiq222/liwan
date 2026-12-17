@@ -10,10 +10,10 @@ const policy = (self_grant: 'restricted' | 'allowed') => ({ self_grant, version:
 // The real card draws the footer; the stub shows what the form hands it and lets a test press «Save».
 const card = Vue.defineComponent({
   inheritAttrs: false,
-  props: ['id', 'dirty', 'canEdit'],
+  props: ['id', 'dirty', 'canEdit', 'saveLabel'],
   emits: ['save'],
   setup(props, { emit, slots }) {
-    return () => Vue.h('section', { 'data-card': props.id, 'data-dirty': props.dirty, 'data-can-edit': props.canEdit }, [
+    return () => Vue.h('section', { 'data-card': props.id, 'data-dirty': props.dirty, 'data-can-edit': props.canEdit, 'data-save-label': props.saveLabel }, [
       Vue.h('button', { 'data-save': props.id, onClick: () => emit('save') }), slots.default?.(),
     ])
   },
@@ -55,6 +55,7 @@ describe('self-grant policy card', () => {
     expect(view.options().props['data-selected']).toBe('restricted')
     expect(view.item('allowed')).toBeTruthy()
     expect(view.card().props['data-can-edit']).toBe(true)
+    expect(view.card().props['data-save-label']).toBeUndefined()
     expect(view.options().props['data-disabled']).toBe(false)
     view.app.unmount()
   })

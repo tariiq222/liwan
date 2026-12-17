@@ -1,18 +1,26 @@
 <script setup lang="ts">
 import type { RouteLocationRaw } from 'vue-router'
+import { refDebounced } from '@vueuse/core'
+import type { FinancePurchaseNature } from '@liwan/contracts'
 import { focusFormField, type ErrorSummaryItem } from '@liwan/ui/app/utils/formErrors'
+import { ApiError } from '@/composables/useApi'
 import { INVOICE_KINDS, type FinanceMoveType } from './invoiceKinds'
 import {
+  PURCHASE_NATURES,
   applyLineProduct,
+  applyLinePurchaseNature,
   buildInvoiceCreate,
   buildInvoicePatch,
+  buildTaxPreviewRequest,
   emptyInvoiceDraft,
   estimateInvoiceTotals,
   hasInvoiceErrors,
   invoiceDraftDirty,
+  newLine,
   offersAssetProfile,
   offersProduct,
-  newLine,
+  offersPurchaseNature,
+  resetLineTaxesOnPartnerChange,
   validateInvoiceDraft,
   type InvoiceFormDraft,
 } from './invoiceLines'
@@ -21,13 +29,13 @@ import { lineAmount } from '@/components/shared/form/lineEditor'
 import PartnerPicker from './PartnerPicker.vue'
 import { financeErrorMessage } from '../financeErrors'
 import { financeErrorKey } from './invoiceErrors'
-import { useCreateFinanceInvoice, usePatchFinanceInvoice } from '@/composables/finance/useFinanceInvoices'
+import { useCreateFinanceInvoice, useFinanceInvoiceTaxPreview, usePatchFinanceInvoice } from '@/composables/finance/useFinanceInvoices'
 import { useSetupPaymentTerms, useSetupTaxes } from '@/composables/finance/useFinanceRecords'
 import { useFinanceAssetProfiles } from '@/composables/finance/useFinanceAssets'
 
 // The editor of a document: the create panel (a new draft) and the record page's edit mode (the draft's header and
-// lines; the lines sent replace the draft's lines). Numbers stay as typed until validated; taxes follow the account's
-// defaults unless a line says "no tax".
+// lines; the lines sent replace the draft's lines). Live tax resolution runs against `POST /invoices/tax-preview` so
+// fiscal positions and Saudi import VAT treatment appear before saving while the server remains the authority on save.
 const props = defineProps<{
   moveType: FinanceMoveType
   backTo: RouteLocationRaw
@@ -70,6 +78,14 @@ const profileItems = computed(() => [
   ...(profiles.data.value?.items ?? []).map(profile => ({ value: String(profile.id), label: profile.name })),
 ])
 
+// A vendor bill or vendor refund line carries an explicit supply nature for cross-border import VAT / customs vouchers.
+const showPurchaseNature = computed(() => offersPurchaseNature(props.moveType))
+const NO_NATURE = 'none'
+const natureItems = computed(() => [
+  { value: NO_NATURE, label: t('financeDocuments.purchaseNature.none') },
+  ...PURCHASE_NATURES.map(value => ({ value, label: t(`financeDocuments.purchaseNature.${value}`) })),
+])
+
 // A customer invoice or credit note line may name a product of the products service; a vendor bill line may not.
 const showProduct = computed(() => offersProduct(props.moveType))
 
@@ -84,7 +100,45 @@ const dirty = computed(() => !saved.value && invoiceDraftDirty(draft, baseline))
 const errors = computed(() => validateInvoiceDraft(draft))
 const shown = computed(() => attempted.value ? errors.value : null)
 const subtotal = computed(() => draft.lines.reduce((sum, line) => sum + lineAmount(line), 0))
-const taxEstimate = computed(() => taxes.data.value ? estimateInvoiceTotals(draft.lines, taxes.data.value.items, taxUse.value) : null)
+
+watch(() => draft.partnerId, (next, prev) => {
+  if (prev !== undefined && next !== prev) resetLineTaxesOnPartnerChange(draft.lines)
+})
+
+function pickPurchaseNature(index: number, value: unknown) {
+  const line = draft.lines[index]
+  if (!line) return
+  const nature = value === NO_NATURE || !value ? null : (String(value) as FinancePurchaseNature)
+  applyLinePurchaseNature(line, nature)
+}
+
+const previewRequest = computed(() => buildTaxPreviewRequest(props.moveType, draft, props.recordId))
+const debouncedPreviewRequest = refDebounced(previewRequest, 250)
+const taxPreview = useFinanceInvoiceTaxPreview(debouncedPreviewRequest, () => hydrated.value && can('finance.invoices.manage'))
+const livePreview = computed(() => {
+  const data = taxPreview.data.value
+  return data && data.lines.length === draft.lines.length ? data : null
+})
+const previewError = computed(() => taxPreview.error.value ?? null)
+const previewErrorMessage = computed(() => previewError.value ? financeErrorMessage(previewError.value, financeErrorKey, t) : '')
+const previewErrorReason = computed(() => (previewError.value instanceof ApiError && typeof previewError.value.details?.reason === 'string'
+  ? previewError.value.details.reason
+  : null))
+const previewErrorField = computed(() => (previewError.value instanceof ApiError ? previewError.value.field ?? null : null))
+
+function linePreviewError(index: number, fieldName: 'purchase_nature' | 'tax_ids'): string | undefined {
+  if (previewErrorField.value === `lines[${index}].${fieldName}`) return previewErrorMessage.value
+  return undefined
+}
+
+const hasGoodsImport = computed(() => showPurchaseNature.value && draft.lines.some(line => line.purchaseNature === 'goods'))
+const hasCustomsVat = computed(() => showPurchaseNature.value && draft.lines.some(line => line.purchaseNature === 'customs_vat'))
+const hasServiceImport = computed(() => showPurchaseNature.value && draft.lines.some(line => line.purchaseNature === 'service'))
+
+const taxEstimate = computed(() => {
+  if (livePreview.value || previewError.value) return null
+  return taxes.data.value ? estimateInvoiceTotals(draft.lines, taxes.data.value.items, taxUse.value) : null
+})
 
 const summaryErrors = computed<ErrorSummaryItem[]>(() => {
   if (!shown.value) return []
@@ -107,13 +161,27 @@ const lineMessages = computed(() => (shown.value?.lines ?? []).map(lineErr => ({
   ...(lineErr.priceUnit ? { priceUnit: t('financeDocuments.form.priceInvalid') } : {}),
   ...(lineErr.discount ? { discount: t('financeDocuments.form.discountInvalid') } : {}),
 })))
-const lineTotals = computed(() => [
-  { id: 'subtotal', label: t('financeDocuments.form.subtotal'), amount: taxEstimate.value ? taxEstimate.value.untaxed : subtotal.value },
-  ...(taxEstimate.value ? [
-    { id: 'tax', label: taxEstimate.value.rate !== null ? t('financeDocuments.form.estimatedTax', { rate: taxEstimate.value.rate }) : t('financeDocuments.form.estimatedTaxPlain'), amount: taxEstimate.value.tax },
-    { id: 'total', label: t('financeDocuments.form.estimatedTotal'), amount: taxEstimate.value.total, strong: true },
-  ] : []),
-])
+
+const lineTotals = computed(() => {
+  if (livePreview.value) {
+    const untaxed = livePreview.value.lines.reduce((sum, item) => sum + item.untaxed, 0)
+    const tax = livePreview.value.lines.reduce((sum, item) => sum + item.tax, 0)
+    const total = livePreview.value.lines.reduce((sum, item) => sum + item.total, 0)
+    return [
+      { id: 'subtotal', label: t('financeDocuments.form.subtotal'), amount: untaxed },
+      { id: 'tax', label: t('financeDocuments.record.tax'), amount: tax },
+      { id: 'total', label: t('financeDocuments.record.total'), amount: total, strong: true },
+    ]
+  }
+  return [
+    { id: 'subtotal', label: t('financeDocuments.form.subtotal'), amount: taxEstimate.value ? taxEstimate.value.untaxed : subtotal.value },
+    ...(taxEstimate.value ? [
+      { id: 'tax', label: taxEstimate.value.rate !== null ? t('financeDocuments.form.estimatedTax', { rate: taxEstimate.value.rate }) : t('financeDocuments.form.estimatedTaxPlain'), amount: taxEstimate.value.tax },
+      { id: 'total', label: t('financeDocuments.form.estimatedTotal'), amount: taxEstimate.value.total, strong: true },
+    ] : []),
+  ]
+})
+const totalsNote = computed(() => livePreview.value ? t('financeDocuments.taxPreview.serverComputedNote') : t('financeDocuments.form.taxAtSave'))
 const lineActions = computed(() => [{ kind: 'line', label: t('financeDocuments.form.addLine') }])
 
 async function submit() {
@@ -177,31 +245,144 @@ async function submit() {
       </SharedFormSection>
 
       <SharedFormSection panel :title="t('financeDocuments.form.lines')" :description="t('financeDocuments.form.linesHint')">
-        <SharedLinesEditor
-          v-model="draft.lines"
-          id-prefix="finance-line"
-          :product-mode="showProduct ? 'optional' : 'none'"
-          :product-hint="t('financeDocuments.form.productHint')"
-          :price-placeholder="t('financeDocuments.form.priceFromProduct')"
-          :errors="lineMessages"
-          :add-actions="lineActions"
-          :create-line="newLine"
-          :min-lines="1"
-          :format="formatAmount"
-          :totals="lineTotals"
-          :totals-note="t('financeDocuments.form.taxAtSave')"
-          :disabled="!hydrated || pending"
-          @pick="(index, product) => applyLineProduct(draft.lines[index]!, product, draft.currency)"
-        >
-          <template #tax="{ line, disabled, patch: patchLine }">
-            <USwitch :model-value="line.noTax" :label="t('financeDocuments.form.noTax')" :disabled="disabled" @update:model-value="value => patchLine({ noTax: value })" />
-          </template>
-          <template v-if="showAssetProfile" #extra="{ line, index, disabled, patch: patchLine }">
-            <UFormField :label="t('financeDocuments.form.assetProfile')" :name="`finance-line-asset-profile-${index}`" :description="t('financeDocuments.form.assetProfileHint')">
-              <USelect :model-value="line.assetProfileId ? String(line.assetProfileId) : NO_PROFILE" :items="profileItems" class="w-full" :loading="profiles.isLoading.value" :disabled="disabled" :aria-label="t('sharedLines.aria', { number: index + 1, field: t('financeDocuments.form.assetProfile') })" :data-testid="`finance-line-asset-profile-${index}`" @update:model-value="value => patchLine({ assetProfileId: value === NO_PROFILE ? null : Number(value) })" />
-            </UFormField>
-          </template>
-        </SharedLinesEditor>
+        <div class="grid gap-3">
+          <div
+            v-if="livePreview"
+            class="flex flex-wrap items-center justify-between gap-2 rounded-control bg-elevated/40 px-3 py-2 text-sm"
+            data-testid="finance-invoice-preview-fpos"
+          >
+            <span class="flex items-center gap-2 text-muted">
+              <UIcon name="i-lucide-arrow-left-right" class="size-4 shrink-0" aria-hidden="true" />
+              <span>{{ t('financeDocuments.taxPreview.fiscalPosition') }}:</span>
+              <strong class="font-medium text-highlighted">{{ livePreview.fiscal_position?.name ?? t('financeDocuments.taxPreview.noFiscalPosition') }}</strong>
+            </span>
+            <span v-if="taxPreview.isFetching.value" class="text-xs text-muted">{{ t('financeDocuments.taxPreview.loading') }}</span>
+          </div>
+
+          <UAlert
+            v-if="previewError"
+            color="warning"
+            variant="subtle"
+            icon="i-lucide-triangle-alert"
+            :title="t('financeDocuments.taxPreview.errorTitle')"
+            :description="previewErrorMessage"
+            data-testid="finance-invoice-tax-preview-error"
+          >
+            <template v-if="(previewErrorField === 'partner_id' && draft.partnerId && can('finance.partners.manage')) || (previewErrorReason === 'tax_setup_missing' && can('finance.taxes.read'))" #actions>
+              <UButton
+                v-if="previewErrorField === 'partner_id' && draft.partnerId && can('finance.partners.manage')"
+                color="neutral"
+                variant="outline"
+                size="sm"
+                icon="i-lucide-contact"
+                :to="`/finance/partners/${draft.partnerId}/edit`"
+                :label="t('financeDocuments.taxPreview.fixPartnerCountry')"
+                data-testid="finance-tax-preview-fix-partner"
+              />
+              <UButton
+                v-if="previewErrorReason === 'tax_setup_missing' && can('finance.taxes.read')"
+                color="neutral"
+                variant="outline"
+                size="sm"
+                icon="i-lucide-percent"
+                to="/settings/apps/finance/taxes"
+                :label="t('financeDocuments.taxPreview.openTaxes')"
+                data-testid="finance-tax-preview-open-taxes"
+              />
+            </template>
+          </UAlert>
+
+          <UAlert
+            v-if="hasGoodsImport"
+            color="info"
+            variant="subtle"
+            icon="i-lucide-ship"
+            :title="t('financeDocuments.importGuidance.goodsTitle')"
+            :description="t('financeDocuments.importGuidance.goodsBody')"
+            data-testid="finance-import-goods-guidance"
+          />
+          <UAlert
+            v-if="hasCustomsVat"
+            color="info"
+            variant="subtle"
+            icon="i-lucide-receipt"
+            :title="t('financeDocuments.importGuidance.customsVatTitle')"
+            :description="t('financeDocuments.importGuidance.customsVatBody')"
+            data-testid="finance-customs-vat-guidance"
+          />
+          <UAlert
+            v-if="hasServiceImport"
+            color="info"
+            variant="subtle"
+            icon="i-lucide-repeat"
+            :title="t('financeDocuments.importGuidance.serviceTitle')"
+            :description="t('financeDocuments.importGuidance.serviceBody')"
+            data-testid="finance-import-service-guidance"
+          />
+
+          <SharedLinesEditor
+            v-model="draft.lines"
+            id-prefix="finance-line"
+            :product-mode="showProduct ? 'optional' : 'none'"
+            :product-hint="t('financeDocuments.form.productHint')"
+            :price-placeholder="t('financeDocuments.form.priceFromProduct')"
+            :errors="lineMessages"
+            :add-actions="lineActions"
+            :create-line="newLine"
+            :min-lines="1"
+            :format="formatAmount"
+            :totals="lineTotals"
+            :totals-note="totalsNote"
+            :disabled="!hydrated || pending"
+            @pick="(index, product) => applyLineProduct(draft.lines[index]!, product, draft.currency)"
+          >
+            <template #tax="{ line, index, disabled, patch: patchLine }">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <USwitch :model-value="line.noTax" :label="t('financeDocuments.form.noTax')" :disabled="disabled" @update:model-value="value => patchLine({ noTax: value })" />
+                <div v-if="livePreview?.lines[index]" class="flex flex-wrap items-center gap-1.5" :data-testid="`finance-line-preview-taxes-${index}`">
+                  <span class="text-xs text-muted">{{ t('financeDocuments.taxPreview.resolvedTaxes') }}:</span>
+                  <SharedStatusBadge
+                    v-for="tax in livePreview.lines[index]!.taxes"
+                    :key="tax.id"
+                    size="sm"
+                    tone="info"
+                    :label="tax.name"
+                  />
+                  <SharedStatusBadge
+                    v-if="!livePreview.lines[index]!.taxes.length"
+                    size="sm"
+                    tone="neutral"
+                    :label="t('financeDocuments.taxPreview.noTaxes')"
+                  />
+                </div>
+              </div>
+            </template>
+            <template v-if="showPurchaseNature || showAssetProfile" #extra="{ line, index, disabled, patch: patchLine }">
+              <div class="liwan-auto-grid">
+                <UFormField
+                  v-if="showPurchaseNature"
+                  :label="t('financeDocuments.purchaseNature.label')"
+                  :description="t('financeDocuments.purchaseNature.hint')"
+                  :name="`finance-line-purchase-nature-${index}`"
+                  :error="linePreviewError(index, 'purchase_nature')"
+                >
+                  <USelect
+                    :model-value="line.purchaseNature ?? NO_NATURE"
+                    :items="natureItems"
+                    class="w-full"
+                    :disabled="disabled"
+                    :aria-label="t('sharedLines.aria', { number: index + 1, field: t('financeDocuments.purchaseNature.label') })"
+                    :data-testid="`finance-line-purchase-nature-${index}`"
+                    @update:model-value="value => pickPurchaseNature(index, value)"
+                  />
+                </UFormField>
+                <UFormField v-if="showAssetProfile" :label="t('financeDocuments.form.assetProfile')" :name="`finance-line-asset-profile-${index}`" :description="t('financeDocuments.form.assetProfileHint')">
+                  <USelect :model-value="line.assetProfileId ? String(line.assetProfileId) : NO_PROFILE" :items="profileItems" class="w-full" :loading="profiles.isLoading.value" :disabled="disabled" :aria-label="t('sharedLines.aria', { number: index + 1, field: t('financeDocuments.form.assetProfile') })" :data-testid="`finance-line-asset-profile-${index}`" @update:model-value="value => patchLine({ assetProfileId: value === NO_PROFILE ? null : Number(value) })" />
+                </UFormField>
+              </div>
+            </template>
+          </SharedLinesEditor>
+        </div>
       </SharedFormSection>
 
       <SharedFormActions>
