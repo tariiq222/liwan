@@ -34,14 +34,22 @@ export default defineAppConfig({
         { size: 'md', square: true, class: 'min-w-(--liwan-control-h) justify-center' },
         { size: 'lg', square: true, class: 'min-w-(--liwan-control-h-lg) justify-center' },
         { size: 'xl', square: true, class: 'min-w-(--liwan-control-h-xl) justify-center' },
-        { color: 'primary', variant: 'solid', class: 'bg-(--primary-solid) text-(--primary-solid-foreground) shadow-[0_6px_14px_-6px_color-mix(in_srgb,var(--primary-solid)_45%,transparent)] hover:bg-(--primary-solid-hover) hover:text-(--primary-solid-hover-foreground) hover:shadow-[0_10px_20px_-8px_color-mix(in_srgb,var(--primary-solid)_50%,transparent)] active:bg-(--primary-solid-active) active:text-(--primary-solid-active-foreground) disabled:bg-(--primary-solid) aria-disabled:bg-(--primary-solid) dark:hover:brightness-110' },
+        { color: 'primary', variant: 'solid', class: 'bg-(--primary-solid) text-(--primary-solid-foreground) hover:bg-(--primary-solid-hover) hover:text-(--primary-solid-hover-foreground) active:bg-(--primary-solid-active) active:text-(--primary-solid-active-foreground) disabled:bg-(--primary-solid) aria-disabled:bg-(--primary-solid) dark:hover:brightness-110' },
       ],
     },
-    input: { slots: { base: 'rounded-control bg-default' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border)' }, size: { sm: { base: 'rounded-control' }, md: { base: 'min-h-(--liwan-control-h)' }, lg: { base: 'min-h-(--liwan-control-h-lg)' }, xl: { base: 'min-h-(--liwan-control-h-xl)' } } } },
-    inputNumber: { slots: { base: 'rounded-control bg-default' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border)' }, size: { sm: 'rounded-control', md: 'min-h-(--liwan-control-h)', lg: 'min-h-(--liwan-control-h-lg)', xl: 'min-h-(--liwan-control-h-xl)' } } },
+    input: { slots: { base: 'rounded-control bg-default read-only:bg-elevated/70 disabled:bg-elevated/60 read-only:text-default disabled:text-toned' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border)' }, size: { sm: { base: 'rounded-control' }, md: { base: 'min-h-(--liwan-control-h) max-md:min-h-[44px]' }, lg: { base: 'min-h-(--liwan-control-h-lg)' }, xl: { base: 'min-h-(--liwan-control-h-xl)' } } } },
+    inputNumber: { slots: { base: 'rounded-control bg-default read-only:bg-elevated/70 disabled:bg-elevated/60 read-only:text-default disabled:text-toned' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border)' }, size: { sm: 'rounded-control', md: 'min-h-(--liwan-control-h) max-md:min-h-[44px]', lg: 'min-h-(--liwan-control-h-lg)', xl: 'min-h-(--liwan-control-h-xl)' } } },
     textarea: { slots: { base: 'rounded-control bg-default' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border)' } } },
-    select: { slots: { base: 'rounded-control bg-default', content: 'z-[var(--liwan-ui-z-menu)] rounded-control shadow-lg ring ring-default' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border)' }, size: { sm: { base: 'rounded-control' }, md: { base: 'min-h-(--liwan-control-h)' }, lg: { base: 'min-h-(--liwan-control-h-lg)' }, xl: { base: 'min-h-(--liwan-control-h-xl)' } } } },
-    selectMenu: { slots: { base: 'rounded-control bg-default', content: 'z-[var(--liwan-ui-z-menu)] rounded-control shadow-lg ring ring-default' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border)' }, size: { sm: { base: 'rounded-control' }, md: { base: 'min-h-(--liwan-control-h)' }, lg: { base: 'min-h-(--liwan-control-h-lg)' }, xl: { base: 'min-h-(--liwan-control-h-xl)' } } } },
+    select: { slots: { base: 'rounded-control bg-default disabled:bg-elevated/60 disabled:text-toned', content: 'z-[var(--liwan-ui-z-menu)] rounded-control shadow-lg ring ring-default' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border) disabled:bg-elevated/60' }, size: { sm: { base: 'rounded-control' }, md: { base: 'min-h-(--liwan-control-h) max-md:min-h-[44px]' }, lg: { base: 'min-h-(--liwan-control-h-lg)' }, xl: { base: 'min-h-(--liwan-control-h-xl)' } } } },
+    selectMenu: { slots: { base: 'rounded-control bg-default disabled:bg-elevated/60 disabled:text-toned', content: 'z-[var(--liwan-ui-z-menu)] rounded-control shadow-lg ring ring-default' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border) disabled:bg-elevated/60' }, size: { sm: { base: 'rounded-control' }, md: { base: 'min-h-(--liwan-control-h) max-md:min-h-[44px]' }, lg: { base: 'min-h-(--liwan-control-h-lg)' }, xl: { base: 'min-h-(--liwan-control-h-xl)' } } } },
+    // Unchecked toggle tracks carry a distinct mid-grey fill and inset border so OFF never blends into the thumb
+    // at full-page resolution, while the thumb carries a crisp subtle ring in both light and dark modes.
+    switch: {
+      slots: {
+        base: 'data-[state=unchecked]:bg-stone-400/65 dark:data-[state=unchecked]:bg-stone-600 ring-1 ring-inset ring-(--ui-text-muted)/60 data-[state=checked]:ring-transparent',
+        thumb: 'ring-1 ring-black/15 dark:ring-black/35',
+      },
+    },
     // Checkboxes keep a crisp rounded square (`rounded-tile`, 28% of the side) with a clear 1.5px border
     // (>= 3:1 non-text contrast in both modes) and an unclipped check icon sized cleanly inside the box.
     checkbox: {
@@ -85,7 +93,7 @@ export default defineAppConfig({
     // The brand fills the bar in both modes (--ui-primary is the readable brand tone); a finished bar keeps the primary (SharedProgress keeps the tone colour on the success, warning and danger tones).
     // Bar heights are the --liwan-progress-* tokens (sm 6px, md 8px); the fill animates over 300ms, off under reduced motion.
     progress: { slots: { base: 'bg-(color:--ui-border-muted)', indicator: 'duration-(--liwan-motion-panel) motion-reduce:transition-none' }, compoundVariants: [{ orientation: 'horizontal', size: 'sm', class: { base: 'h-(--liwan-progress-sm) rounded-[2px]', indicator: 'rounded-[2px]' } }, { orientation: 'horizontal', size: 'md', class: { base: 'h-(--liwan-progress-md) rounded-[3px]', indicator: 'rounded-[3px]' } }] },
-    avatar: { slots: { root: 'ring-2 ring-bg' } },
+    avatar: { slots: { root: 'ring-2 ring-bg', fallback: 'text-[0.86em] leading-none font-semibold' } },
     tabs: { slots: { list: 'rounded-control', indicator: 'rounded-inner', trigger: 'rounded-inner', content: 'rounded-control' } },
 
     // Floating layers carry the only shadows.

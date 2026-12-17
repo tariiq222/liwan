@@ -40,7 +40,7 @@ const bordered = computed(() => props.variant === 'panel' || props.variant === '
     >
       <div class="min-w-0">
         <h2 v-if="props.title" :id="headingId" :class="['liwan-sadu-diamond-mark', card ? 'text-sm font-semibold text-highlighted' : 'font-display text-xl font-bold tracking-tight text-highlighted']">{{ props.title }}</h2>
-        <p v-if="props.description" class="text-sm text-muted" :class="{ 'mt-1': props.title }">{{ props.description }}</p>
+        <p v-if="props.description" class="text-sm leading-5 text-toned" :class="{ 'mt-1': props.title }">{{ props.description }}</p>
       </div>
       <div v-if="$slots.actions" class="flex shrink-0 flex-wrap items-center gap-2"><slot name="actions" /></div>
     </header>

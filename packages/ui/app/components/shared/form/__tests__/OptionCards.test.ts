@@ -15,6 +15,7 @@ describe('SharedOptionCards', () => {
     expect(html.match(/type="radio"/g)).toHaveLength(3)
     for (const option of options) expect(html).toContain(option.label)
     expect(html).toContain('تُغلق المشاريع مباشرة.')
+    expect(html).toContain('text-sm leading-6 text-toned')
   })
 
   it('marks only the chosen card selected and checks only its radio', async () => {
@@ -29,5 +30,16 @@ describe('SharedOptionCards', () => {
     expect(html.match(/disabled/g)?.length).toBeGreaterThanOrEqual(1)
     const before = await renderShared('OptionCards', { modelValue: 'none', options, label: 'x' }, {}, { hydrated: false })
     expect(before.match(/data-disabled="true"/g)).toHaveLength(3)
+  })
+
+  it('renders a lock icon beside the label only when option.locked is true', async () => {
+    const withLock = [
+      { value: 'standard', label: 'قياسي', description: 'مفعل بشكل دائم.', disabled: true, locked: true },
+      { value: 'custom', label: 'مخصص', description: 'خيار بديل.' },
+    ]
+    const html = await renderShared('OptionCards', { modelValue: 'standard', options: withLock, label: 'x' }, {}, { hydrated: true })
+    expect(html.match(/data-slot="option-lock"/g)).toHaveLength(1)
+    expect(html).toContain('name="i-lucide-lock"')
+    expect(html).toContain('aria-hidden="true"')
   })
 })

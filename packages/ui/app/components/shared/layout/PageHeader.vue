@@ -71,6 +71,14 @@ const trail = computed<HeaderTrailStep[]>(() => {
   const nearest = ancestors.at(-1)
   return nearest?.label === back.label ? [...ancestors.slice(0, -1), back] : [...ancestors, back]
 })
+// Suppress a redundant single eyebrow on phones: an unlinked single label, or the root of a module that already
+// renders its own mobile nav bar directly under the mobile top bar. Keep linked back breadcrumbs (e.g. /account/settings) visible.
+const hideTrailOnMobile = computed(() => {
+  if (trail.value.length !== 1) return false
+  const step = trail.value[0]
+  if (!step?.to) return true
+  return Boolean(!props.backTo && !props.trail && pageApp.value?.hideMobileRootTrail && step.label === pageApp.value.label && step.to === pageApp.value.to)
+})
 </script>
 
 <template>
@@ -82,27 +90,31 @@ const trail = computed<HeaderTrailStep[]>(() => {
     :class="props.hideTitle ? 'flex flex-wrap items-center justify-end gap-3' : ['grid gap-3 border-b border-default', $slots.tabs ? 'pb-0' : 'pb-4']"
   >
     <template v-if="!props.hideTitle">
-      <div v-if="trail.length || $slots.back" class="flex min-w-0 items-center gap-x-2 text-(length:--liwan-fs-small-label)/5 text-muted">
-        <!-- A long trail at the large text size wraps instead of widening the page. -->
-        <nav data-testid="page-header-trail" :aria-label="$t('nav.breadcrumb')" class="flex min-w-0 flex-wrap items-center gap-x-1.5">
-          <slot name="back">
-            <template v-for="(step, index) in trail" :key="step.label">
-              <UIcon v-if="index" name="i-lucide-chevron-left" aria-hidden="true" class="size-3.5 text-dimmed ltr:rotate-180" />
-              <UButton v-if="step.to" :to="step.to" :data-testid="step.testId" color="neutral" variant="link" size="xs" class="p-0 font-medium text-muted hover:text-highlighted focus-visible:ring-2 focus-visible:ring-primary">{{ step.label }}</UButton>
-              <span v-else class="text-dimmed">{{ step.label }}</span>
-            </template>
-          </slot>
-        </nav>
-      </div>
       <div data-slot="page-header-row" class="flex flex-wrap items-center gap-x-5 gap-y-3">
         <span
           v-if="chip"
           data-slot="page-header-chip"
           aria-hidden="true"
           class="liwan-app-tile liwan-app-tile-lg grid shrink-0 place-items-center"
-          :data-app="pageApp?.id"
+          :data-app="pageApp?.tileAppId ?? pageApp?.id"
         ><UIcon :name="chip" class="size-[46%]!" /></span>
         <div class="min-w-0 flex-1 basis-60">
+          <div
+            v-if="trail.length || $slots.back"
+            class="mb-1 flex min-w-0 items-center gap-x-2 text-(length:--liwan-fs-small-label)/5 text-muted"
+            :class="!$slots.back && hideTrailOnMobile ? 'max-md:hidden' : undefined"
+          >
+            <!-- A long trail at the large text size wraps instead of widening the page. -->
+            <nav data-testid="page-header-trail" :aria-label="$t('nav.breadcrumb')" class="flex min-w-0 flex-wrap items-center gap-x-1.5">
+              <slot name="back">
+                <template v-for="(step, index) in trail" :key="step.label">
+                  <UIcon v-if="index" name="i-lucide-chevron-left" aria-hidden="true" class="size-3.5 text-dimmed ltr:rotate-180" />
+                  <UButton v-if="step.to" :to="step.to" :data-testid="step.testId" color="neutral" variant="link" size="xs" class="p-0 font-medium text-muted hover:text-highlighted focus-visible:ring-2 focus-visible:ring-primary">{{ step.label }}</UButton>
+                  <span v-else class="text-dimmed">{{ step.label }}</span>
+                </template>
+              </slot>
+            </nav>
+          </div>
           <!-- The tags sit beside the title when they fit; otherwise the whole group wraps under it. The title keeps its own line(s) and never shrinks to a word per line. -->
           <div class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-2">
             <component :is="demoted ? 'h2' : 'h1'" :class="titleClass" class="max-w-full min-w-0"><slot name="title">{{ props.title }}</slot></component>
