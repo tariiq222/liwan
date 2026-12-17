@@ -502,16 +502,17 @@ class AccountAssetLine(models.Model):
         """
         self.ensure_one()
         move = self.move_id
-        move_reversal = self.env['account.move.reversal'].with_company(self.company_id).with_context(
-            active_model='account.move', active_ids=move.ids, active_id=move.id,
-        ).create({
-            'date': reversal_date,
-            'reason': reason or False,
-            'journal_id': move.journal_id.id,
-        })
-        reversal = move_reversal.with_context(allow_asset=True).reverse_moves()
-        reverse_move = self.env['account.move'].browse(reversal['res_id'])
-        reverse_move.filtered(lambda entry: entry.state == 'draft').action_post()
+        with marked(self.env, {'liwan.finance.depreciating': self.asset_id.ids}):
+            move_reversal = self.env['account.move.reversal'].with_company(self.company_id).with_context(
+                active_model='account.move', active_ids=move.ids, active_id=move.id,
+            ).create({
+                'date': reversal_date,
+                'reason': reason or False,
+                'journal_id': move.journal_id.id,
+            })
+            reversal = move_reversal.with_context(allow_asset=True).reverse_moves()
+            reverse_move = self.env['account.move'].browse(reversal['res_id'])
+            reverse_move.filtered(lambda entry: entry.state == 'draft').action_post()
         self.with_context(unlink_from_asset=True).update_asset_line_after_unlink_move()
         return reverse_move
 
