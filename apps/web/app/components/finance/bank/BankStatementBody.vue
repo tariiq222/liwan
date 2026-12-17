@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { TableColumn } from '@nuxt/ui'
 import type { FinanceBankLine } from '@liwan/contracts'
+import { isolateLtr } from '@liwan/ui/app/utils/formatDate'
 import { useDeleteFinanceBankStatement, useUnreconcileFinanceBankLine } from '@/composables/finance/useFinanceBank'
 import { financeErrorMessage } from '../financeErrors'
 import { formatAmount } from '../invoices/formatAmount'
@@ -62,7 +63,7 @@ const showDecide = (line: FinanceBankLine) => canReconcile.value && !line.is_rec
 // The question names the line, its amount and the rule, so the answer to one line is never mistaken for the next one's.
 const decisionParams = computed(() => {
   const line = decisions.deciding?.line
-  return { label: line?.payment_ref ?? '', amount: `${formatAmount(line?.amount ?? 0)} ${statement.value?.currency ?? ''}`.trim(), rule: line?.proposal?.rule.name ?? '' }
+  return { label: line?.payment_ref ?? '', amount: `${isolateLtr(formatAmount(line?.amount ?? 0))} ${statement.value?.currency ?? ''}`.trim(), rule: line?.proposal?.rule.name ?? '' }
 })
 const hasOpenLines = computed(() => !!statement.value?.lines.some(line => !line.is_reconciled))
 const showUndo = (line: FinanceBankLine) => canReconcile.value && line.is_reconciled

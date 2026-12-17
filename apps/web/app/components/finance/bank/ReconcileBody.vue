@@ -8,11 +8,11 @@ import { canWriteOffTo, inOtherCurrency, toggleSelected } from './reconcileModel
 import type { BankReconcileState } from './useBankReconcilePage'
 
 // The main column of a line's reconciliation page: the line, the open items to tick (the exact-amount ones are
-// marked), the difference that remains with the account that takes it, and the inline confirmation. A line that is
-// already reconciled shows a note and no action. A rule's proposal on the line comes first, to confirm or reject. Everything that
-// is added or subtracted is in the currency the line was paid in, and each amount shows its own currency: an item in another
-// currency also shows what is left of it in its own currency and the exchange difference reconciling it would book (the server
-// gives both; the browser converts nothing). The leftover is booked on an account or by a reconciliation rule.
+// marked), the server's preview of what the ticked items settle and leave, the account or rule that takes a leftover, and the
+// inline confirmation. A line that is already reconciled shows a note and no action. A rule's proposal on the line comes first,
+// to confirm or reject. Each amount shows its own currency: an item in another currency also shows what is left of it in its own
+// currency and the exchange difference reconciling it would book. Every figure comes from the server; the browser converts and
+// caps nothing. An account or rule is asked for only when the preview leaves something, in the line's currency or the company's.
 const props = defineProps<{ page: BankReconcileState }>()
 const { t } = useI18n()
 const dash = computed(() => t('app.notAvailable'))
@@ -22,6 +22,20 @@ const foreignItems = computed(() => props.page.proposals.some(item => inOtherCur
 const modeItems = computed(() => (['account', 'rule'] as const).map(value => ({ value, label: t(`financeBank.reconcile.modes.${value}`) })))
 const ruleItems = computed(() => props.page.rules.map(rule => ({ value: rule.id, label: rule.name })))
 const rulesHelp = computed(() => t(props.page.rulesTruncated ? 'financeBank.reconcile.rulesTruncated' : ruleItems.value.length ? 'financeBank.reconcile.ruleHint' : 'financeBank.reconcile.noRules'))
+const entryOf = (id: number) => {
+  const item = props.page.proposals.find(proposal => proposal.id === id)
+  return item?.entry ?? item?.label ?? dash.value
+}
+// Why the review button waits: nothing chosen, a leftover without its account or rule, or a choice the server says does not clear.
+const reviewHint = computed(() => {
+  const page = props.page
+  if (page.balanced || page.previewing || page.previewError) return ''
+  if (!page.body) {
+    if (!page.selected.length || !page.leftover) return 'financeBank.reconcile.reviewHintNoSelection'
+    return page.writeOff.mode === 'rule' ? 'financeBank.reconcile.reviewHintRule' : 'financeBank.reconcile.reviewHintWriteOff'
+  }
+  return 'financeBank.reconcile.notClearing'
+})
 const columns = computed<TableColumn<FinanceReconcileProposal>[]>(() => [
   { id: 'date', header: t('financeBank.columns.date') },
   { id: 'entry', header: t('financeBank.reconcile.entry') },
@@ -109,10 +123,20 @@ const columns = computed<TableColumn<FinanceReconcileProposal>[]>(() => [
           <dl class="grid gap-2 text-sm">
             <div class="flex items-center justify-between gap-3"><dt class="text-muted">{{ t('financeBank.columns.residual') }}</dt><dd><Money :amount="page.line.amount_residual" :currency="page.currency" /></dd></div>
             <div class="flex items-center justify-between gap-3"><dt class="text-muted">{{ t('financeBank.reconcile.selected', { count: page.selected.length }, page.selected.length) }}</dt><dd data-testid="finance-bank-selected-total"><Money :amount="page.selectedSum" :currency="page.currency" /></dd></div>
-            <div class="flex items-center justify-between gap-3 font-semibold text-highlighted"><dt>{{ t(page.estimated ? 'financeBank.reconcile.differenceEstimate' : 'financeBank.reconcile.difference') }}</dt><dd data-testid="finance-bank-difference-total"><Money :amount="page.difference" :currency="page.currency" /></dd></div>
+            <div class="flex items-center justify-between gap-3 font-semibold text-highlighted"><dt>{{ t('financeBank.reconcile.difference') }}</dt><dd data-testid="finance-bank-difference-total"><Money :amount="page.difference" :currency="page.currency" /></dd></div>
+            <div v-if="page.companyDifference !== null && page.companyCurrency !== page.currency" class="flex items-center justify-between gap-3 text-highlighted"><dt>{{ t('financeBank.reconcile.differenceCompany', { currency: page.companyCurrency }) }}</dt><dd data-testid="finance-bank-difference-company"><Money :amount="page.companyDifference" :currency="page.companyCurrency" /></dd></div>
           </dl>
-          <p v-if="page.estimated" class="text-xs text-muted" data-testid="finance-bank-difference-estimate">{{ t('financeBank.reconcile.differenceEstimateHint') }}</p>
-          <div v-if="!page.balanced" class="grid gap-4" data-testid="finance-bank-writeoff">
+          <ul v-if="page.openItems.length" class="grid gap-1 text-xs text-muted" data-testid="finance-bank-items-open">
+            <li v-for="item in page.openItems" :key="item.id" :data-testid="`finance-bank-item-open-${item.id}`">
+              <i18n-t keypath="financeBank.reconcile.itemStaysOpen" tag="span">
+                <template #entry><bdi>{{ entryOf(item.id) }}</bdi></template>
+                <template #amount><Money :amount="item.open_residual" :currency="item.currency" /></template>
+              </i18n-t>
+            </li>
+          </ul>
+          <p v-if="page.previewing" class="text-xs text-muted" role="status" data-testid="finance-bank-reconcile-previewing">{{ t('financeBank.reconcile.previewing') }}</p>
+          <UAlert v-if="page.previewError" role="alert" color="error" variant="subtle" :title="page.previewError" data-testid="finance-bank-reconcile-preview-error" />
+          <div v-if="page.leftover" class="grid gap-4" data-testid="finance-bank-writeoff">
             <UAlert color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="t('financeBank.reconcile.writeOffHint')" />
             <UFormField :label="t('financeBank.reconcile.writeOffMode')" name="finance-bank-writeoff-mode">
               <USelect id="finance-bank-writeoff-mode" v-model="page.writeOff.mode" class="w-full" :items="modeItems" :disabled="!page.hydrated || page.pending" data-testid="finance-bank-writeoff-mode" />
@@ -149,12 +173,10 @@ const columns = computed<TableColumn<FinanceReconcileProposal>[]>(() => [
               </UFormField>
             </template>
           </div>
-          <SharedInlineConfirm v-if="page.confirming" :title="t('financeBank.reconcile.confirm')" :description="t('financeBank.reconcile.confirmHint')" :confirm-label="t('financeBank.reconcile.action')" color="primary" :pending="page.pending" :disabled="!page.hydrated || !page.body" @confirm="page.submit()" @cancel="page.confirming = false" />
+          <SharedInlineConfirm v-if="page.confirming" :title="t('financeBank.reconcile.confirm')" :description="t('financeBank.reconcile.confirmHint')" :confirm-label="t('financeBank.reconcile.action')" color="primary" :pending="page.pending" :disabled="!page.hydrated || !page.balanced" @confirm="page.submit()" @cancel="page.confirming = false" />
           <div v-else class="flex flex-wrap items-center justify-between gap-3">
-            <p v-if="!page.body" class="text-xs text-muted" data-testid="finance-bank-reconcile-hint">
-              {{ t(!page.balanced && page.selected.length ? (page.writeOff.mode === 'rule' ? 'financeBank.reconcile.reviewHintRule' : 'financeBank.reconcile.reviewHintWriteOff') : 'financeBank.reconcile.reviewHintNoSelection') }}
-            </p>
-            <UButton class="ms-auto" color="primary" icon="i-lucide-link" :disabled="!page.hydrated || !page.body" :label="t('financeBank.reconcile.review')" data-testid="finance-bank-reconcile-review" @click="page.confirming = true" />
+            <p v-if="reviewHint" class="text-xs text-muted" data-testid="finance-bank-reconcile-hint">{{ t(reviewHint) }}</p>
+            <UButton class="ms-auto" color="primary" icon="i-lucide-link" :disabled="!page.hydrated || !page.balanced" :label="t('financeBank.reconcile.review')" data-testid="finance-bank-reconcile-review" @click="page.confirming = true" />
           </div>
         </div>
       </SharedRecordSection>

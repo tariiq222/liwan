@@ -179,6 +179,52 @@ def dump_reconcile_proposals(candidates, statement_line):
     return mask_guarded_lines(candidates, lambda item: dump_reconcile_proposal(item, statement_line, amounts), 'label')
 
 
+def _suspense_of(data):
+    """The suspense line of OCA reconcile lines: what they leave over, signed against the statement line; None when none."""
+    return next((entry for entry in data if entry['kind'] == 'suspense'), None)
+
+
+def _cleared(line, entries):
+    """``(transaction currency, company currency)`` that ``entries`` (OCA reconcile lines of one item) clear of ``line``,
+    in the line's sign, counted the way OCA's suspense line counts them (its own ``_recompute_suspense_line``)."""
+    if not entries:
+        return 0.0, 0.0
+    suspense = _suspense_of(line._recompute_suspense_line([dict(entry) for entry in entries], 0, False)['data'])
+    return (suspense['currency_amount'], suspense['amount']) if suspense else (0.0, 0.0)
+
+
+def dump_reconcile_preview(line, items):
+    """What the reconciliation of ``line`` OCA holds now (its ``reconcile_data_info`` after ``items`` were added, in their
+    order) settles: per item, what it clears of the line (``settled``, in the line's transaction currency, and
+    ``settled_company``), what stays open of it in its own currency (``open_residual``) and the exchange gain (positive) or
+    loss it books in the company currency; and what is left of the line for an account or a rule (``left``,
+    ``left_company``), all in the line's sign."""
+    currency = line_amounts(line)[0]
+    company_currency = line.company_id.currency_id
+    data = line.reconcile_data_info['data']
+    answer_items = []
+    for item in items:
+        entries = [entry for entry in data if item.id in entry.get('counterpart_line_ids', [])]
+        exchange = [entry for entry in data if entry.get('is_exchange_counterpart') and entry.get('original_exchange_line_id') == item.id]
+        settled, settled_company = _cleared(line, entries)
+        answer_items.append({
+            'id': item.id,
+            'currency': item.currency_id.name,
+            'settled': currency.round(settled) + 0.0,
+            'settled_company': company_currency.round(settled_company) + 0.0,
+            'open_residual': item.currency_id.round(item.amount_residual_currency + sum(entry['currency_amount'] for entry in entries)) + 0.0,
+            'exchange_difference': company_currency.round(-sum(entry['amount'] for entry in exchange)) + 0.0,
+        })
+    suspense = _suspense_of(data)
+    return {
+        'currency': currency.name,
+        'company_currency': company_currency.name,
+        'items': answer_items,
+        'left': currency.round(-suspense['currency_amount']) + 0.0 if suspense else 0.0,
+        'left_company': company_currency.round(-suspense['amount']) + 0.0 if suspense else 0.0,
+    }
+
+
 def _parse_statement_line(item, index):
     prefix = f'lines[{index}].'
     if not isinstance(item, dict):

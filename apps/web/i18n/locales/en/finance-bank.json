@@ -105,8 +105,8 @@
       "exact": "Exact match",
       "summary": "Reconciliation summary",
       "selected": "{count} entry selected | {count} entries selected",
-      "difference": "Remaining difference",
-      "writeOffHint": "A difference remains after the selected entries. Choose an account to take it and complete the reconciliation.",
+      "difference": "Left for an account or rule",
+      "writeOffHint": "An amount remains after the selected entries. Choose an account or a rule to take it and complete the reconciliation.",
       "writeOffAccount": "Difference account",
       "accountPlaceholder": "Search for an account",
       "writeOffLabel": "Difference entry label (optional)",
@@ -135,8 +135,10 @@
       "rulesLoading": "Loading the rules…",
       "rulesError": "The rules could not be loaded.",
       "rulesRetry": "Try again",
-      "differenceEstimate": "Remaining difference (estimate)",
-      "differenceEstimateHint": "Items in other currencies are valued by the server one by one, so with several of them this difference is an estimate. The exact amount is settled when you reconcile."
+      "differenceCompany": "Left in {currency}",
+      "itemStaysOpen": "{entry} stays open for {amount}",
+      "previewing": "The server is working out what the selected entries settle…",
+      "notClearing": "The current choice does not settle the line. Change the entries, the account or the rule."
     },
     "import": {
       "link": "Import a file",
@@ -281,7 +283,7 @@
         "debit": "Debit",
         "credit": "Credit"
       },
-      "notComputed": "The proposal could not be worked out in time. Reload the page, or confirm it again, to try once more."
+      "notComputed": "This proposal does not settle the line now: either the time to work it out ran out, so reload the page, or the rule no longer proposes for this line, so settle it another way."
     }
   }
 }

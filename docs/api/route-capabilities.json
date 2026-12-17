@@ -11852,6 +11852,20 @@
       "handler": "reconcile",
       "no_capability_reason": null
     },
+    "POST /api/v1/finance/bank-statement-lines/{line_id}/reconcile-preview": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.bank.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "reconcile_preview",
+      "no_capability_reason": null
+    },
     "POST /api/v1/finance/bank-statement-lines/{line_id}/unreconcile": {
       "addon": "liwan_finance",
       "auth": "user",

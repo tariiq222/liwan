@@ -2,6 +2,7 @@ import {
   FinanceBankAutoReconcileSchema,
   FinanceBankImportResultSchema,
   FinanceBankProposalsBatchConfirmResultSchema,
+  FinanceBankReconcilePreviewSchema,
   FinanceBankReconcileSchema,
   FinanceBankStatementCreateSchema,
   FinanceBankStatementDetailSchema,
@@ -118,5 +119,16 @@ describe('finance bank schemas', () => {
     expect(() => FinanceBankReconcileSchema.parse({ reconcile_model_id: 3, account_id: 9 })).toThrow()
     expect(() => FinanceBankReconcileSchema.parse({ reconcile_model_id: 3, label: 'x' })).toThrow()
     expect(() => FinanceBankReconcileSchema.parse({ reconcile_model_id: null })).toThrow()
+  })
+
+  it('a reconcile preview gives each item its share in both currencies and what is left of the line', () => {
+    const preview = {
+      currency: 'USD', company_currency: 'SAR',
+      items: [{ id: 40, currency: 'SAR', settled: 100, settled_company: 410, open_residual: 0, exchange_difference: 0 }],
+      left: 0, left_company: 10, balanced: false,
+    }
+    expect(FinanceBankReconcilePreviewSchema.parse(preview)).toEqual(preview)
+    expect(() => FinanceBankReconcilePreviewSchema.parse({ ...preview, items: [{ ...preview.items[0], extra: 1 }] })).toThrow()
+    expect(() => FinanceBankReconcilePreviewSchema.parse({ ...preview, balanced: undefined })).toThrow()
   })
 })

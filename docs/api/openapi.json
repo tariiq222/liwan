@@ -31514,6 +31514,76 @@
         ],
         "type": "object"
       },
+      "FinanceBankReconcilePreviewSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "balanced": {
+            "type": "boolean"
+          },
+          "company_currency": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "currency": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "currency": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "exchange_difference": {
+                  "type": "number"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "open_residual": {
+                  "type": "number"
+                },
+                "settled": {
+                  "type": "number"
+                },
+                "settled_company": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "id",
+                "currency",
+                "settled",
+                "settled_company",
+                "open_residual",
+                "exchange_difference"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "left": {
+            "type": "number"
+          },
+          "left_company": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "currency",
+          "company_currency",
+          "items",
+          "left",
+          "left_company",
+          "balanced"
+        ],
+        "type": "object"
+      },
       "FinanceBankReconcileSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -162004,6 +162074,59 @@
           ],
           "feature_operation": "write",
           "handler": "reconcile",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/bank-statement-lines/{line_id}/reconcile-preview": {
+      "post": {
+        "operationId": "liwan_finance.FinanceBankController.reconcile_preview.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "line_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "What ``reconcile`` with the same body would book, writing nothing: what each item settles of the line and",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceBankController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "reconcile_preview",
           "readonly": false,
           "route_type": "json2"
         }

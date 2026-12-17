@@ -8,6 +8,7 @@ import {
   FinanceBankImportReadSchema,
   FinanceBankLineSchema,
   FinanceBankProposalsBatchConfirmResultSchema,
+  FinanceBankReconcilePreviewSchema,
   FinanceBankStatementDetailSchema,
   FinanceBankStatementListSchema,
   FinanceJournalListSchema,
@@ -29,6 +30,7 @@ export const financeBankKeys = {
   list: (params: BankListParams) => ['finance', 'bank', 'list', params] as const,
   record: (id: number) => ['finance', 'bank', 'record', id] as const,
   proposals: (lineId: number) => ['finance', 'bank', 'proposals', lineId] as const,
+  preview: (lineId: number, body: FinanceBankReconcile | null) => ['finance', 'bank', 'preview', lineId, body] as const,
   journals: ['finance', 'bank', 'journals'] as const,
 }
 
@@ -61,6 +63,20 @@ export function useFinanceReconcileProposals(lineId: MaybeRefOrGetter<number | n
     queryKey: computed(() => financeBankKeys.proposals(toValue(lineId) ?? 0)),
     enabled: computed(() => !!toValue(lineId) && toValue(enabled)),
     queryFn: () => $api(`/api/v1/finance/bank-statement-lines/${toValue(lineId)}/reconcile-proposals`, { query: { limit: PROPOSALS_LIMIT }, schema: FinanceReconcileProposalListSchema }),
+  })
+}
+
+/**
+ * What reconciling the line with `body` would book, as the server computes it with the booking's own code (it writes nothing).
+ * One answer per body: an answer is never shown for another body, and every bank write refreshes it.
+ */
+export function useFinanceReconcilePreview(lineId: MaybeRefOrGetter<number | null>, body: MaybeRefOrGetter<FinanceBankReconcile | null>, enabled: MaybeRefOrGetter<boolean> = true) {
+  const { $api } = useApi()
+  return useQuery({
+    queryKey: computed(() => financeBankKeys.preview(toValue(lineId) ?? 0, toValue(body))),
+    enabled: computed(() => !!toValue(lineId) && !!toValue(body) && toValue(enabled)),
+    retry: false,
+    queryFn: () => $api(`/api/v1/finance/bank-statement-lines/${toValue(lineId)}/reconcile-preview`, { method: 'POST', body: toValue(body)!, schema: FinanceBankReconcilePreviewSchema }),
   })
 }
 

@@ -164,27 +164,27 @@ async function submit() {
             <UButton v-if="draft.lines.length > 1" type="button" color="neutral" variant="ghost" size="sm" class="pointer-coarse:min-h-11" icon="i-lucide-trash-2" :disabled="!hydrated || pending" :label="t('financeRecords.reconcileModels.form.removeLine', { number: index + 1 })" :aria-label="t('financeRecords.reconcileModels.form.removeLine', { number: index + 1 })" @click="removeLine(line.key)" />
           </legend>
           <div class="liwan-auto-grid">
-            <UFormField :label="t('financeRecords.reconcileModels.form.account')" :name="`finance-record-reconcile-model-account-${index}`" :error="fieldError(`finance-record-reconcile-model-account-${index}`)" required>
-              <AccountPicker :id="`finance-record-reconcile-model-account-${index}`" v-model="line.accountId" :selected-label="lineAccountName(line)" :allow="canBookRuleLineTo" :aria-label="t('financeRecords.reconcileModels.form.account')" :invalid="!!fieldError(`finance-record-reconcile-model-account-${index}`)" :disabled="!hydrated || pending" />
+            <UFormField :label="t('financeRecords.reconcileModels.form.account')" :name="ruleLineFieldName('account_id', index)" :error="fieldError(ruleLineFieldName('account_id', index))" required>
+              <AccountPicker :id="ruleLineFieldName('account_id', index)" v-model="line.accountId" :selected-label="lineAccountName(line)" :allow="canBookRuleLineTo" :aria-label="t('financeRecords.reconcileModels.form.account')" :invalid="!!fieldError(ruleLineFieldName('account_id', index))" :disabled="!hydrated || pending" />
             </UFormField>
-            <UFormField :label="t('financeRecords.reconcileModels.form.amountType')" :name="`finance-record-reconcile-model-type-${index}`" :error="fieldError(`finance-record-reconcile-model-type-${index}`)" required>
-              <USelect :id="`finance-record-reconcile-model-type-${index}`" v-model="line.amountType" class="w-full" :items="amountTypeItems" :disabled="!hydrated || pending" />
+            <UFormField :label="t('financeRecords.reconcileModels.form.amountType')" :name="ruleLineFieldName('amount_type', index)" :error="fieldError(ruleLineFieldName('amount_type', index))" required>
+              <USelect :id="ruleLineFieldName('amount_type', index)" v-model="line.amountType" class="w-full" :items="amountTypeItems" :disabled="!hydrated || pending" />
             </UFormField>
-            <UFormField :label="t('financeRecords.reconcileModels.form.amountString')" :name="`finance-record-reconcile-model-value-${index}`" :error="fieldError(`finance-record-reconcile-model-value-${index}`)" :help="t(`financeRecords.reconcileModels.amountStringHints.${line.amountType}`)" required>
-              <UInput :id="`finance-record-reconcile-model-value-${index}`" v-model="line.amountString" dir="ltr" class="w-full tabular-nums" maxlength="255" :disabled="!hydrated || pending" />
+            <UFormField :label="t('financeRecords.reconcileModels.form.amountString')" :name="ruleLineFieldName('amount_string', index)" :error="fieldError(ruleLineFieldName('amount_string', index))" :help="t(`financeRecords.reconcileModels.amountStringHints.${line.amountType}`)" required>
+              <UInput :id="ruleLineFieldName('amount_string', index)" v-model="line.amountString" dir="ltr" class="w-full tabular-nums" maxlength="255" :disabled="!hydrated || pending" />
             </UFormField>
-            <UFormField :label="t('financeRecords.reconcileModels.form.label')" :name="`finance-record-reconcile-model-line-label-${index}`" :error="fieldError(`finance-record-reconcile-model-line-label-${index}`)">
-              <UInput :id="`finance-record-reconcile-model-line-label-${index}`" v-model="line.label" class="w-full" maxlength="255" :disabled="!hydrated || pending" />
+            <UFormField :label="t('financeRecords.reconcileModels.form.label')" :name="ruleLineFieldName('label', index)" :error="fieldError(ruleLineFieldName('label', index))">
+              <UInput :id="ruleLineFieldName('label', index)" v-model="line.label" class="w-full" maxlength="255" :disabled="!hydrated || pending" />
             </UFormField>
-            <UFormField :label="t('financeRecords.reconcileModels.form.partner')" :name="`finance-record-reconcile-model-partner-${index}`" :error="fieldError(`finance-record-reconcile-model-partner-${index}`)" :help="t('financeRecords.reconcileModels.form.partnerHelp')">
+            <UFormField :label="t('financeRecords.reconcileModels.form.partner')" :name="ruleLineFieldName('partner_id', index)" :error="fieldError(ruleLineFieldName('partner_id', index))" :help="t('financeRecords.reconcileModels.form.partnerHelp')">
               <span class="flex items-center gap-2">
-                <PartnerPicker :id="`finance-record-reconcile-model-partner-${index}`" :model-value="line.partner?.id ?? null" kind="any" :known="line.partner" :disabled="!hydrated || pending" :invalid="!!fieldError(`finance-record-reconcile-model-partner-${index}`)" :aria-label="t('financeRecords.reconcileModels.form.partner')" :placeholder="t('financeRecords.reconcileModels.form.partnerPlaceholder')" @choose="value => { line.partner = value }" />
+                <PartnerPicker :id="ruleLineFieldName('partner_id', index)" :model-value="line.partner?.id ?? null" kind="any" :known="line.partner" :disabled="!hydrated || pending" :invalid="!!fieldError(ruleLineFieldName('partner_id', index))" :aria-label="t('financeRecords.reconcileModels.form.partner')" :placeholder="t('financeRecords.reconcileModels.form.partnerPlaceholder')" @choose="value => { line.partner = value }" />
                 <UButton v-if="line.partner" type="button" color="neutral" variant="ghost" size="sm" class="pointer-coarse:min-h-11" icon="i-lucide-x" :disabled="!hydrated || pending" :aria-label="t('financeRecords.reconcileModels.form.clearPartner', { number: index + 1 })" :data-testid="`finance-record-reconcile-model-partner-clear-${index}`" @click="line.partner = null" />
               </span>
             </UFormField>
-            <UFormField :label="t('financeRecords.reconcileModels.form.taxes')" :name="`finance-record-reconcile-model-taxes-${index}`" :error="fieldError(`finance-record-reconcile-model-taxes-${index}`)">
+            <UFormField :label="t('financeRecords.reconcileModels.form.taxes')" :name="ruleLineFieldName('tax_ids', index)" :error="fieldError(ruleLineFieldName('tax_ids', index))">
               <USelectMenu
-                :id="`finance-record-reconcile-model-taxes-${index}`"
+                :id="ruleLineFieldName('tax_ids', index)"
                 :model-value="line.taxes.map(tax => tax.id)"
                 :items="taxItemsFor(line)"
                 value-key="value"

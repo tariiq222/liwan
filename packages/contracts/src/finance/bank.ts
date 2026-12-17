@@ -57,9 +57,8 @@ export const FinanceReconcileProposalSchema = z.object({
   /**
    * What is left of the item in the currency of the line (its `foreign_currency`, else the statement's `currency`), counted
    * as the booking counts it: `amount_residual_currency` when the item is in that currency, else `amount_residual`
-   * converted into it at the line's date. Same sign as the item; the items to match are summed in this figure and the sum
-   * is taken from the line's `amount_residual`. It is not capped at what is left of the line, so it is exact only for the
-   * first item chosen.
+   * converted into it at the line's date. Same sign as the item. It is not capped at what is left of the line: what a
+   * choice of items settles is the reconcile preview's answer.
    */
   amount_residual_line_currency: z.number(),
   /** The gain (positive) or loss in the company currency of settling the item with the line at the bank's rate; 0 outside a foreign currency or for an item not in the currency of the line. */
@@ -113,6 +112,32 @@ export const FinanceBankReconcileSchema = z.object({
   (value) => value.reconcile_model_id == null || (value.account_id == null && value.label === undefined),
   { message: 'reconcile_model_id excludes account_id and label' },
 )
+
+/**
+ * POST /bank-statement-lines/{id}/reconcile-preview, with a reconcile body: what that reconciliation would book, computed by the
+ * booking's own code and written nowhere. The items settle in the order of `move_line_ids`: each is capped at what the ones
+ * before it leave of the line. Every figure is in the line's sign: `settled`/`left` in `currency` (the one the line was paid
+ * in), `settled_company`/`left_company` in `company_currency`. `left`/`left_company` is what the items leave for an account
+ * or a rule: both can be nonzero apart, as when the bank's rate differs from the table's. `balanced` says whether the body,
+ * as sent, clears the line (the reconcile call books it); the refusals are the reconcile call's.
+ */
+export const FinanceBankReconcilePreviewSchema = z.object({
+  currency,
+  company_currency: currency,
+  items: z.array(z.object({
+    id,
+    /** The item's currency and what stays open of it in that currency, signed like the item. */
+    currency,
+    settled: z.number(),
+    settled_company: z.number(),
+    open_residual: z.number(),
+    /** The gain (positive) or loss in the company currency the booking records for the item. */
+    exchange_difference: z.number(),
+  }).strict()),
+  left: z.number(),
+  left_company: z.number(),
+  balanced: z.boolean(),
+}).strict()
 
 /** The statement file formats the import reads; a request that names none gets the one the file shows (CSV when it shows none). */
 export const FinanceBankImportFormatSchema = z.enum(['csv', 'ofx', 'camt'])
@@ -246,6 +271,7 @@ export type FinanceBankStatementDetail = z.infer<typeof FinanceBankStatementDeta
 export type FinanceReconcileProposal = z.infer<typeof FinanceReconcileProposalSchema>
 export type FinanceBankStatementCreate = z.infer<typeof FinanceBankStatementCreateSchema>
 export type FinanceBankReconcile = z.infer<typeof FinanceBankReconcileSchema>
+export type FinanceBankReconcilePreview = z.infer<typeof FinanceBankReconcilePreviewSchema>
 export type FinanceBankImportMapping = z.infer<typeof FinanceBankImportMappingSchema>
 export type FinanceBankStatementPatch = z.infer<typeof FinanceBankStatementPatchSchema>
 export type FinanceBankImport = z.infer<typeof FinanceBankImportSchema>

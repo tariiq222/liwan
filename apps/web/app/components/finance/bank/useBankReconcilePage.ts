@@ -1,19 +1,20 @@
 import { refDebounced } from '@vueuse/core'
 import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
 import { ApiError } from '@/composables/useApi'
-import { useConfirmFinanceBankProposal, useFinanceBankStatement, useFinanceReconcileProposals, useReconcileFinanceBankLine, useRejectFinanceBankProposal } from '@/composables/finance/useFinanceBank'
+import { useConfirmFinanceBankProposal, useFinanceBankStatement, useFinanceReconcilePreview, useFinanceReconcileProposals, useReconcileFinanceBankLine, useRejectFinanceBankProposal } from '@/composables/finance/useFinanceBank'
 import { useSetupReconcileModels } from '@/composables/finance/useFinanceRecords'
 import { financeErrorMessage } from '../financeErrors'
 import { bankErrorKey, proposalErrorKey } from './bankErrors'
-import { BANK_STATEMENTS_PATH, sameMoney, statementPath } from './bankModel'
-import { buildReconcileBody, inOtherCurrency, lineCurrency, remainingDifference, selectedTotal, type WriteOffMode } from './reconcileModel'
+import { BANK_STATEMENTS_PATH, statementPath } from './bankModel'
+import { buildReconcileBody, itemsLeftOpen, leavesSomething, lineCurrency, matchBody, settledTotal, type WriteOffMode } from './reconcileModel'
 
 const RULES_LIMIT = 100
 
 /**
  * The state of one statement line's reconciliation page: the line (read from its statement), the open items it can be
- * matched with, the ticked items, the difference that remains and the account that takes it. Reconciling waits for the
- * server's answer and returns to the statement; a refusal is shown inline in the caller's language. A rule's proposal on the
+ * matched with, the ticked items, and the server's preview of what they settle, what stays open of each and what is left of
+ * the line for an account or a rule (the page computes none of it). Reconciling is offered only with a preview of exactly the
+ * body it sends that clears the line; it waits for the server's answer and returns to the statement; a refusal is shown inline in the caller's language. A rule's proposal on the
  * line is confirmed (the line is reconciled, back to the statement) or rejected (the line stays open) from the same page.
  */
 export function useBankReconcilePage() {
@@ -66,19 +67,31 @@ export function useBankReconcilePage() {
   const deciding = ref<'confirm' | 'reject' | null>(null)
   const rejectReason = ref('')
 
-  // Every amount of the page that is added or subtracted is in this currency, the one the line was paid in.
+  // The line's own figures and the preview's `left`/`settled` are in this currency, the one the line was paid in.
   const currency = computed(() => line.value && statement.value ? lineCurrency(line.value, statement.value) : '')
-  // The server values each item in the line currency on its own and does not cap it at what is left of the line, so the figure is
-  // exact for the first item only: with several items in other currencies the page says its difference is an estimate.
-  const estimated = computed(() => selected.value.length > 1 && proposals.value.some(item => selected.value.includes(item.id) && inOtherCurrency(item, currency.value)))
-  const selectedSum = computed(() => selectedTotal(proposals.value, selected.value))
-  const difference = computed(() => remainingDifference(line.value?.amount_residual ?? 0, selectedSum.value))
-  const balanced = computed(() => sameMoney(difference.value, 0))
-  const body = computed(() => buildReconcileBody(selected.value, difference.value, writeOff))
+  const previewsOn = computed(() => open.value && allowed.value)
+  // What the ticked items settle, in the order they were ticked. Without items the whole line is left.
+  const matched = useFinanceReconcilePreview(lineId, computed(() => matchBody(selected.value)), previewsOn)
+  const matchedAnswer = computed(() => selected.value.length ? matched.data.value ?? null : null)
+  const leftover = computed(() => selected.value.length ? (matchedAnswer.value ? leavesSomething(matchedAnswer.value) : null) : true)
+  const selectedSum = computed(() => matchedAnswer.value ? settledTotal(matchedAnswer.value) : 0)
+  const difference = computed(() => matchedAnswer.value ? matchedAnswer.value.left : (line.value?.amount_residual ?? 0))
+  const companyDifference = computed(() => matchedAnswer.value?.left_company ?? null)
+  const companyCurrency = computed(() => matchedAnswer.value?.company_currency ?? '')
+  const openItems = computed(() => matchedAnswer.value ? itemsLeftOpen(matchedAnswer.value) : [])
+  const body = computed(() => leftover.value === null ? null : buildReconcileBody(selected.value, leftover.value, writeOff))
+  // The answer for exactly the body that would be sent: the button waits for it and needs it to clear the line.
+  const chosen = useFinanceReconcilePreview(lineId, body, previewsOn)
+  const previewing = computed(() => (!!matchBody(selected.value) && matched.isFetching.value) || (!!body.value && chosen.isFetching.value))
+  const previewError = computed(() => {
+    const cause = (selected.value.length ? matched.error.value : null) ?? (body.value ? chosen.error.value : null)
+    return cause ? financeErrorMessage(cause, bankErrorKey, t) : ''
+  })
+  const balanced = computed(() => !!body.value && !!chosen.data.value?.balanced && !chosen.isFetching.value)
   const pending = computed(() => reconcile.isPending.value || confirmProposal.isPending.value || rejectProposal.isPending.value)
 
   async function submit() {
-    if (!hydrated.value || pending.value || !body.value) return
+    if (!hydrated.value || pending.value || !body.value || !balanced.value) return
     actionError.value = ''
     try {
       await reconcile.mutateAsync({ lineId: lineId.value, body: body.value })
@@ -139,7 +152,12 @@ export function useBankReconcilePage() {
     selected,
     selectedSum,
     difference,
-    estimated,
+    companyDifference,
+    companyCurrency,
+    openItems,
+    leftover,
+    previewing,
+    previewError,
     balanced,
     writeOff,
     body,

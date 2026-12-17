@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from time import monotonic
 
 from odoo import Command, fields
+from odoo.fields import Domain
 from odoo.tools import html2plaintext
 
 from .safe_regex import compile_safe, search
@@ -37,6 +38,13 @@ GROUP = re.compile(r'[0-9]{3}')
 
 class MatchTimeSpentError(Exception):
     """The request has used its ``MATCH_SECONDS`` of rule matching."""
+
+
+class HiddenTaxesError(Exception):
+    """The rule books taxes the caller may not read: computed without them it would book no tax line, so it books nothing."""
+
+
+HIDDEN_TAXES_MESSAGE = 'the rule books taxes you may not read'
 
 
 class MatchBudget:
@@ -162,6 +170,7 @@ class Rule:
     patterns: dict
     budget: MatchBudget
     shares: dict = field(default_factory=dict)
+    hidden_taxes: bool = False
 
     @property
     def id(self):
@@ -173,7 +182,7 @@ class Rule:
 
     @property
     def has_tax(self):
-        return bool(self.record.line_ids.tax_ids)
+        return self.hidden_taxes or bool(self.record.line_ids.tax_ids)
 
     def usable_in(self, currency):
         """Whether the rule may book a line in ``currency``.
@@ -213,6 +222,15 @@ def _texts(line):
     return [text for text in (line.payment_ref, html2plaintext(line.narration) if line.narration else '') if text]
 
 
+def _hides_taxes(record):
+    """Whether a line of ``record`` carries a tax the caller may not read (reading ``tax_ids`` leaves such a tax out).
+
+    ``any!`` tests the relation without the record rules of the taxes and tells only that one exists, never which."""
+    readable = record.line_ids.tax_ids
+    hidden = Domain('model_id', '=', record.id) & Domain('tax_ids', 'any!', Domain('id', 'not in', readable.ids))
+    return bool(record.env['account.reconcile.model.line'].search_count(hidden, limit=1))
+
+
 def compile_rule(record, budget):
     """The loaded form of ``record`` (one rule) for a request that spends ``budget``, with its analytic shares read once."""
     lines = record.line_ids
@@ -225,6 +243,7 @@ def compile_rule(record, budget):
         patterns={line.id: compile_safe(line.amount_string) for line in lines if line.amount_type == 'regex'},
         budget=budget,
         shares=distribution_shares(lines),
+        hidden_taxes=_hides_taxes(record),
     )
 
 
@@ -286,8 +305,11 @@ def compute_lines(line, rule, residual, residual_company, fiscal_positions):
     taxes included, and each amount reaches the company currency at the rate ``residual_company / residual``, the one the
     bank applied; when the lines clear the transaction the rounding of the company currency is settled on the largest
     one, so both currencies clear together. A rule that reads an amount from the label and cannot read it without guessing
-    books nothing for the line. ``MatchTimeSpentError`` when the budget of ``rule`` is spent before a pattern runs.
+    books nothing for the line. ``MatchTimeSpentError`` when the budget of ``rule`` is spent before a pattern runs,
+    ``HiddenTaxesError`` when the rule carries a tax the caller may not read.
     """
+    if rule.hidden_taxes:
+        raise HiddenTaxesError
     currency, line_amount, _company_amount = line_amounts(line)
     company_currency = line.company_id.currency_id
     texts = _texts(line)
@@ -352,7 +374,7 @@ def first_match(line, rules, rejected_rule_ids, fiscal_positions):
 
     Rules are tried in order; one the caller already rejected for this line is skipped, and so is one whose fixed amounts
     are not in the line's currency. ``MatchTimeSpentError`` when the budget of the rules is spent before the next rule or
-    the next pattern is tried.
+    the next pattern is tried, ``HiddenTaxesError`` when the first rule that fits carries a tax the caller may not read.
     """
     currency, amount, company_amount = line_amounts(line)
     for rule in rules:
@@ -409,12 +431,13 @@ class Previews:
 
     def of(self, line, record):
         """``(rule, computation)`` of the rule ``record`` for the open statement line ``line``; a rule that cannot propose,
-        or whose patterns find the time of the request spent, books nothing and clears nothing."""
+        whose patterns find the time of the request spent or that carries a tax the caller may not read books nothing
+        and clears nothing."""
         rule = self.rule(record)
         if not rule:
             return record, no_booking()
         _currency, amount, company_amount = line_amounts(line)
         try:
             return rule, compute_lines(line, rule, -amount, -company_amount, self.fiscal_positions)
-        except MatchTimeSpentError:
+        except (MatchTimeSpentError, HiddenTaxesError):
             return rule, no_booking(rule.has_tax)

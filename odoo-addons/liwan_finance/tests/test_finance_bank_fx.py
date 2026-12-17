@@ -275,3 +275,121 @@ class TestFinanceBankFx(FxRevaluationCase):
         result = self.api('POST', f'{BANK_LINES}/{line_id}/proposal/confirm', json={'proposal_id': proposed['proposal_id']})
         self.assertRefused(result, 409, 'conflict')
         self.assertFalse(self.env['account.bank.statement.line'].browse(line_id).is_reconciled)
+
+    # --- the preview: what the booking will settle, from the booking's own code -------------------------
+
+    def reconcile_preview(self, line_id, **body):
+        result = self.api('POST', f'{BANK_LINES}/{line_id}/reconcile-preview', json=body)
+        self.assertEqual(result.status_code, 200, result.text)
+        return result.json()
+
+    def book(self, line_id, **body):
+        result = self.api('POST', f'{BANK_LINES}/{line_id}/reconcile', json=body)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertTrue(result.json()['is_reconciled'])
+
+    def settled(self, answer):
+        """``{item id: (settled, settled_company, open_residual)}`` of a preview."""
+        return {item['id']: (item['settled'], item['settled_company'], item['open_residual']) for item in answer['items']}
+
+    def write_off(self, line_id):
+        """The balance the leftover of a booked line put on the fees account."""
+        items = self.env['account.bank.statement.line'].browse(line_id).move_id.line_ids
+        return self.company.currency_id.round(sum(items.filtered(lambda item: item.account_id == self.fees).mapped('balance'))) + 0.0
+
+    def receipt(self, amount=100):
+        body = self.statement([{'date': PAID, 'payment_ref': 'SAR receipt', 'partner_id': self.partner.id, 'amount': amount}])
+        return body['lines'][0]['id']
+
+    def residuals(self, *items):
+        self.env.invalidate_all()
+        return [item.amount_residual_currency for item in items]
+
+    def test_an_item_larger_than_the_line_settles_the_line_and_stays_open_for_the_rest(self):
+        sar = self.company.currency_id
+        item = self.entry(150, 150, OPENED, currency=sar)
+        line_id = self.receipt()
+        before = self.env['account.bank.statement.line'].browse(line_id).reconcile_data
+        answer = self.reconcile_preview(line_id, move_line_ids=item.ids)
+        self.assertEqual((answer['currency'], answer['company_currency']), ('SAR', 'SAR'))
+        self.assertEqual(self.settled(answer), {item.id: (100, 100, 50)})
+        self.assertEqual((answer['left'], answer['left_company'], answer['balanced']), (0, 0, True))
+        # an account sent with nothing left over is not used, as the booking does not use it
+        self.assertTrue(self.reconcile_preview(line_id, move_line_ids=item.ids, account_id=self.fees.id)['balanced'])
+        # a rule has nothing to book: the preview refuses it as the booking does
+        rule = self.rule(match_label_param='nothing')
+        refused = self.api('POST', f'{BANK_LINES}/{line_id}/reconcile-preview', json={'move_line_ids': item.ids, 'reconcile_model_id': rule['id']})
+        self.assertRefused(refused, 422, 'invalid', 'reconcile_model_id')
+        # the preview wrote nothing
+        line = self.env['account.bank.statement.line'].browse(line_id)
+        self.env.invalidate_all()
+        self.assertEqual((line.is_reconciled, line.reconcile_data, self.residuals(item)), (False, before, [150]))
+        self.book(line_id, move_line_ids=item.ids, account_id=self.fees.id)
+        self.assertEqual((self.residuals(item), self.write_off(line_id)), ([50], 0))
+
+    def test_items_settle_in_the_order_given_and_the_last_one_keeps_what_the_line_cannot_take(self):
+        sar = self.company.currency_id
+        first, second = self.entry(96, 96, OPENED, currency=sar), self.entry(40, 40, OPENED, currency=sar)
+        line_id = self.receipt()
+        answer = self.reconcile_preview(line_id, move_line_ids=[first.id, second.id])
+        self.assertEqual(self.settled(answer), {first.id: (96, 96, 0), second.id: (4, 4, 36)})
+        self.assertEqual((answer['left'], answer['left_company'], answer['balanced']), (0, 0, True))
+        self.assertEqual([item['id'] for item in answer['items']], [first.id, second.id])
+        reverse = self.reconcile_preview(line_id, move_line_ids=[second.id, first.id])
+        self.assertEqual(self.settled(reverse), {second.id: (40, 40, 0), first.id: (60, 60, 36)})
+        self.book(line_id, move_line_ids=[first.id, second.id])
+        self.assertEqual(self.residuals(first, second), [0, 36])
+
+    def test_an_item_in_the_company_currency_leaves_what_the_bank_rate_adds_in_the_company_currency_only(self):
+        # 100 USD that the bank turned into 420 SAR, against a 410 SAR item: at the table rate of 4.10 nothing is left in
+        # USD, but 10 SAR are, and the booking refuses the line until an account takes them
+        item = self.entry(410, 410, OPENED, currency=self.company.currency_id)
+        line_id = self.statement([self.usd_line()])['lines'][0]['id']
+        answer = self.reconcile_preview(line_id, move_line_ids=item.ids)
+        self.assertEqual((answer['currency'], answer['company_currency']), ('USD', 'SAR'))
+        self.assertEqual(self.settled(answer), {item.id: (100, 410, 0)})
+        self.assertEqual((answer['left'], answer['left_company'], answer['balanced']), (0, 10, False))
+        refused = self.api('POST', f'{BANK_LINES}/{line_id}/reconcile', json={'move_line_ids': item.ids})
+        self.assertRefused(refused, 422, 'not_balanced')
+        self.assertTrue(self.reconcile_preview(line_id, move_line_ids=item.ids, account_id=self.fees.id)['balanced'])
+        self.book(line_id, move_line_ids=item.ids, account_id=self.fees.id)
+        self.assertEqual((self.residuals(item), self.write_off(line_id)), ([0], -10))
+
+    def test_a_usd_journal_caps_a_larger_usd_item_and_the_booking_agrees(self):
+        item = self.entry(150, 600, OPENED)
+        line = {'date': PAID, 'payment_ref': 'USD journal receipt', 'partner_id': self.partner.id, 'amount': 100}
+        line_id = self.statement([line], journal=self.usd_journal())['lines'][0]['id']
+        answer = self.reconcile_preview(line_id, move_line_ids=item.ids)
+        self.assertEqual((answer['currency'], answer['company_currency']), ('USD', 'SAR'))
+        [preview] = answer['items']
+        self.assertEqual((preview['settled'], preview['open_residual'], answer['left'], answer['balanced']), (100, 50, 0, True))
+        self.assertEqual(answer['left_company'], 0)
+        self.book(line_id, move_line_ids=item.ids)
+        self.assertEqual(self.residuals(item), [50])
+
+    def test_an_item_in_a_third_currency_is_previewed_as_the_booking_counts_it(self):
+        eur = self.env.ref('base.EUR')
+        eur.active = True
+        item = self.entry(50, 225, OPENED, currency=eur)
+        line_id = self.statement([self.usd_line()])['lines'][0]['id']
+        answer = self.reconcile_preview(line_id, move_line_ids=item.ids)
+        [preview] = answer['items']
+        self.assertEqual((preview['currency'], preview['settled'], preview['open_residual']), ('EUR', 54.88, 0))
+        # what the item clears and the exchange difference it books leave the rest of the line in both currencies
+        self.assertAlmostEqual(answer['left'], 100 - 54.88, places=2)
+        self.assertAlmostEqual(answer['left_company'], 420 - preview['settled_company'] - preview['exchange_difference'], places=2)
+        self.assertFalse(answer['balanced'])
+        chosen = self.reconcile_preview(line_id, move_line_ids=item.ids, account_id=self.fees.id)
+        self.assertEqual((chosen['left'], chosen['left_company'], chosen['balanced']), (answer['left'], answer['left_company'], True))
+        self.book(line_id, move_line_ids=item.ids, account_id=self.fees.id)
+        self.assertEqual((self.residuals(item), self.write_off(line_id)), ([0], -answer['left_company']))
+
+    def test_an_item_in_the_line_currency_shows_the_exchange_difference_the_booking_books(self):
+        item = self.entry(100, 375, OPENED)
+        line_id = self.statement([self.usd_line()])['lines'][0]['id']
+        answer = self.reconcile_preview(line_id, move_line_ids=item.ids)
+        [preview] = answer['items']
+        self.assertEqual((preview['settled'], preview['settled_company'], preview['exchange_difference']), (100, 375, 45))
+        self.assertEqual((answer['left'], answer['left_company'], answer['balanced']), (0, 0, True))
+        self.book(line_id, move_line_ids=item.ids)
+        self.assertEqual(self.exchange_result(), -preview['exchange_difference'])

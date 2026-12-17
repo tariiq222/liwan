@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import re
 from collections import defaultdict
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 
 from psycopg2 import IntegrityError
 
@@ -24,6 +24,8 @@ from odoo.addons.liwan_api.controllers.common import (
 )
 from odoo.addons.liwan_finance.models.approval_control import lock
 from odoo.addons.liwan_finance.models.bank_rule_engine import (
+    HIDDEN_TAXES_MESSAGE,
+    HiddenTaxesError,
     MatchBudget,
     MatchTimeSpentError,
     compile_rule,
@@ -45,6 +47,7 @@ from odoo.addons.liwan_finance.serializers.bank import (
     dump_bank_lines,
     dump_bank_statement_detail,
     dump_bank_statements,
+    dump_reconcile_preview,
     dump_reconcile_proposals,
     dump_rule_booking,
     parse_proposal_confirm,
@@ -195,8 +198,9 @@ def _within_match_time():
 def _book_rule(line, rule):
     """Books what the matched items leave over (the suspense line) with the lines of ``rule``; it must clear the line.
 
-    422 ``invalid`` on ``reconcile_model_id`` when the rule's fixed amounts are not in the line's currency, 503
-    ``time_spent`` when the time of the request for the patterns of the rule is spent."""
+    422 ``invalid`` on ``reconcile_model_id`` when the rule's fixed amounts are not in the line's currency, 403
+    ``forbidden`` on that field when the rule carries a tax the caller may not read (booked without it, the line would
+    lose its VAT), 503 ``time_spent`` when the time of the request for the patterns of the rule is spent."""
     if not rule.usable_in(line_amounts(line)[0]):
         message = 'the rule books fixed amounts that are not in the currency of the line'
         raise ApiError(422, 'invalid', message, field='reconcile_model_id')
@@ -205,7 +209,10 @@ def _book_rule(line, rule):
     if not suspense:
         raise ApiError(422, 'invalid', 'the items leave nothing for the rule to book', field='reconcile_model_id')
     with _within_match_time():
-        computation = compute_lines(line, rule, suspense['currency_amount'], suspense['amount'], {})
+        try:
+            computation = compute_lines(line, rule, suspense['currency_amount'], suspense['amount'], {})
+        except HiddenTaxesError:
+            raise ApiError(403, 'forbidden', HIDDEN_TAXES_MESSAGE, field='reconcile_model_id') from None
     if not computation.balanced:
         _refuse_not_balanced('reconcile_model_id')
     kept = [item for item in data['data'] if item['kind'] != 'suspense']
@@ -217,24 +224,51 @@ def _book_rule(line, rule):
         _refuse_not_balanced('reconcile_model_id')
 
 
-def _reconcile_line(line, items, account=None, label=None, rule=None):
-    """Matches ``line`` with ``items``; what they leave over is booked on ``account`` or with the lines of ``rule``.
+def _match_items(line, items, rule=None):
+    """Puts ``items`` in the reconciliation of ``line``, in their order: OCA caps each at what the earlier ones leave of the
+    line and leaves the rest over (its suspense line).
 
-    422 ``not_balanced`` when it does not clear, 422 ``period_locked`` when a lock date covers the line (the tax lock too
-    when the rule books a tax).
+    422 ``period_locked`` when a lock date covers the line (the tax lock too when the rule books a tax).
     """
     _require_fx_ready(line, items)
     require_open_period(line.date, line.journal_id, has_tax=bool(rule and rule.has_tax), company=line.company_id)
     line.reconcile_data_info = line._default_reconcile_data()
     for item in items:
         line._add_account_move_line(item)
+
+
+def _book_leftover(line, account=None, label=None, rule=None):
+    """Books what the matched items leave over on ``account`` or with the lines of ``rule``; nothing without either."""
     if rule:
         _book_rule(line, rule)
     elif account:
         _suspense_to_account(line, account, label)
+
+
+def _reconcile_line(line, items, account=None, label=None, rule=None):
+    """Matches ``line`` with ``items``; what they leave over is booked on ``account`` or with the lines of ``rule``.
+
+    422 ``not_balanced`` when it does not clear, 422 ``period_locked`` when a lock date covers the line (the tax lock too
+    when the rule books a tax).
+    """
+    _match_items(line, items, rule)
+    _book_leftover(line, account, label, rule)
     if not line.reconcile_data_info.get('can_reconcile'):
         _refuse_not_balanced()
     line.reconcile_bank_line()
+
+
+def _preview_line(line, items, account=None, label=None, rule=None):
+    """What reconciling ``line`` with ``items`` (and ``account`` or ``rule``) would book, computed by the steps of
+    ``_reconcile_line`` inside a savepoint that is always rolled back: nothing it computes stays behind.
+
+    The refusals are the booking's, except that a choice that does not clear the line is ``balanced`` false, not 422.
+    """
+    with closing(request.env.cr.savepoint()):
+        _match_items(line, items, rule)
+        answer = dump_reconcile_preview(line, items)
+        _book_leftover(line, account, label, rule)
+        return {**answer, 'balanced': bool(line.reconcile_data_info.get('can_reconcile'))}
 
 
 def _clear_pending(lines):
@@ -345,6 +379,10 @@ def _plan_chunk(chunk, rules, fiscal_positions, pending, rejected):
             else:
                 problems[line.id] = ('failed', {'candidates': [], 'message': TIME_SPENT_MESSAGE})
             continue
+        except HiddenTaxesError:
+            problems[line.id] = ('failed', {'candidates': [], 'message': HIDDEN_TAXES_MESSAGE})
+            stale |= current or Proposal
+            continue
         if not hit:
             stale |= current or Proposal
             continue
@@ -394,8 +432,8 @@ def _propose_rules(lines, apply):
     """``(proposed, problems, kept)`` for the open ``lines`` of one company no certain item settles.
 
     ``proposed`` has an entry per line a rule fits and clears; ``problems`` maps a line id to ``(reason, extra)`` for a line
-    whose rule does not clear it (``rule_unbalanced``), lies in a locked period or was not reached before the matching
-    time of the request ran out (``failed``, with the message); ``kept`` holds the ids of the lines not reached that already
+    whose rule does not clear it (``rule_unbalanced``), lies in a locked period, was not reached before the matching
+    time of the request ran out or whose rule carries a tax the caller may not read (``failed``, with the message); ``kept`` holds the ids of the lines not reached that already
     have a pending proposal, which stays as it is. With ``apply`` the proposals are written, a line keeping at most one
     pending proposal and never getting a rule it already rejected again.
 
@@ -460,7 +498,8 @@ def _confirm_proposal(line, proposal_id, budget):
     The line is locked before the proposal, as everywhere. 422 ``rules_disabled`` when the company no longer matches with
     review, ``invalid_state`` for a reconciled line, ``rule_inactive`` for a rule archived, left without an account, with
     a pattern outside the safe subset, whose fixed amounts are not in the line's currency or whose conditions no longer
-    fit the line, ``period_locked`` and ``not_balanced`` as for any reconciliation, 503 ``time_spent`` when the patterns of
+    fit the line, ``period_locked`` and ``not_balanced`` as for any reconciliation, 403 ``forbidden`` for a rule that carries
+    a tax the caller may not read, 503 ``time_spent`` when the patterns of
     the rule find the ``budget`` of the request spent; the failed attempt leaves nothing behind.
     """
     if request.env['liwan.finance.settings']._liwan_choice('auto_match_scope', line.company_id) != RULES_WITH_REVIEW:
@@ -485,6 +524,37 @@ def _confirm_proposal(line, proposal_id, budget):
         )
         proposal._liwan_decide('confirmed')
         request.env['liwan.finance.audit.event']._liwan_log('bank_proposal_confirmed', line)
+
+
+def _reconcile_request(line_id, payload):
+    """``(line, items, account, label, rule)`` of a reconcile body for an open line of the current companies, the items in
+    the order the body names them.
+
+    422 ``invalid_state`` for a reconciled line, ``invalid`` on the field that names an item, an account or a rule that
+    may not be used.
+    """
+    line = _find_statement_line(line_id)
+    parsed = parse_reconcile(payload)
+    if line.is_reconciled:
+        raise ApiError(422, 'invalid_state', 'the statement line is already reconciled')
+    ids = parsed['move_line_ids']
+    # the engine settles the items in turn, so they keep the body's order, not the order of the search
+    items = company_records('account.move.line', ids, 'move_line_ids', _open_items_domain(line)).browse(ids)
+    account = rule = None
+    if 'account_id' in parsed:
+        account = company_records(
+            'account.account', [parsed['account_id']], 'account_id',
+            [*request.env['account.account']._check_company_domain(line.company_id), ('account_type', 'not in', LEFTOVER_EXCLUDED_TYPES)],
+        )
+    if 'reconcile_model_id' in parsed:
+        record = company_records(
+            'account.reconcile.model', [parsed['reconcile_model_id']], 'reconcile_model_id',
+            [('company_id', '=', line.company_id.id), ('active', '=', True)],
+        )
+        if not record._liwan_is_configured():
+            raise ApiError(422, 'invalid', 'the rule has a line without an account or a pattern that is not supported', field='reconcile_model_id')
+        rule = compile_rule(record, MatchBudget())
+    return line, items, account, parsed.get('label'), rule
 
 
 class FinanceBankController(http.Controller):
@@ -560,33 +630,32 @@ class FinanceBankController(http.Controller):
         rule of the company that books the leftover whole (422 ``not_balanced`` when its lines do not clear it).
         """
         require_capability('finance.bank.manage')
-        line = _find_statement_line(line_id)
-        parsed = parse_reconcile(payload)
-        if line.is_reconciled:
-            raise ApiError(422, 'invalid_state', 'the statement line is already reconciled')
-        items = company_records('account.move.line', parsed['move_line_ids'], 'move_line_ids', _open_items_domain(line))
-        account = rule = None
-        if 'account_id' in parsed:
-            account = company_records(
-                'account.account', [parsed['account_id']], 'account_id',
-                [*request.env['account.account']._check_company_domain(line.company_id), ('account_type', 'not in', LEFTOVER_EXCLUDED_TYPES)],
-            )
-        if 'reconcile_model_id' in parsed:
-            record = company_records(
-                'account.reconcile.model', [parsed['reconcile_model_id']], 'reconcile_model_id',
-                [('company_id', '=', line.company_id.id), ('active', '=', True)],
-            )
-            if not record._liwan_is_configured():
-                raise ApiError(422, 'invalid', 'the rule has a line without an account or a pattern that is not supported', field='reconcile_model_id')
-            rule = compile_rule(record, MatchBudget())
-
+        line, items, account, label, rule = _reconcile_request(line_id, payload)
         attempt(
-            lambda: _reconcile_line(line, items, account, parsed.get('label'), rule),
+            lambda: _reconcile_line(line, items, account, label, rule),
             day=line.date, journal=line.journal_id, has_tax=bool(rule and rule.has_tax), company=line.company_id,
         )
         _clear_pending(line)
         request.env['liwan.finance.audit.event']._liwan_log('bank_line_reconciled', line)
         return dump_bank_line(line)
+
+    @http.route(
+        '/api/v1/finance/bank-statement-lines/<int:line_id>/reconcile-preview',
+        type='json2', auth='user', methods=['POST'], readonly=False,
+    )
+    @api_handler
+    @requires_feature('finance.enabled', operation='write')
+    def reconcile_preview(self, line_id, **payload):
+        """What ``reconcile`` with the same body would book, writing nothing: what each item settles of the line and
+        what stays open of it, what the items leave over for an account or a rule (in the line's currency and in the
+        company's), and whether the body clears the line (``balanced``). Same rights, scope and refusals as ``reconcile``,
+        except that a body that does not clear the line is answered with ``balanced`` false."""
+        require_capability('finance.bank.manage')
+        line, items, account, label, rule = _reconcile_request(line_id, payload)
+        return attempt(
+            lambda: _preview_line(line, items, account, label, rule),
+            day=line.date, journal=line.journal_id, has_tax=bool(rule and rule.has_tax), company=line.company_id,
+        )
 
     @http.route(
         '/api/v1/finance/bank-statement-lines/<int:line_id>/proposal/confirm',

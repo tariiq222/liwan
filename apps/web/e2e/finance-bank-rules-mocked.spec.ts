@@ -9,12 +9,15 @@ import {
   FinanceBankProposalConfirmSchema,
   FinanceBankProposalRejectSchema,
   FinanceBankProposalsBatchConfirmSchema,
+  FinanceBankReconcilePreviewSchema,
   FinanceBankReconcileSchema,
   FinanceReconcileModelCreateSchema,
   FinanceReconcileModelPatchSchema,
   FinanceSettingsPatchSchema,
   type FinanceBankAutoReconcile,
   type FinanceBankLine,
+  type FinanceBankReconcile,
+  type FinanceBankReconcilePreview,
   type FinanceBankRuleProposal,
   type FinanceBankStatementDetail,
   type FinanceReconcileModel,
@@ -28,8 +31,9 @@ import {
 // 3. Statement: dry run then apply of the automatic matching, confirm, reject and confirm all with a per-line failure.
 // 4. Line page: the proposal card (reject with a reason), a foreign-currency line with its exchange difference, and a rule that
 //    books the leftover.
-// 5. Currencies: a SAR journal with a USD line and a USD invoice, a USD journal with SAR, USD and third-currency items. Every amount of
-//    the sums is in the currency of the line and labelled with its own; the mocks answer what the server answers.
+// 5. Currencies: a SAR journal with a USD line and a USD invoice, a USD journal with SAR, USD and third-currency items, and a bank rate
+//    that leaves money in the company currency only. What the items settle, what stays open of the last one and what is left come
+//    from the server's preview, asked in the order the items were ticked; the mocks answer what the server answers.
 // 6. Stale and capped decisions, the question that names its line, the rule form's own checks and the server's refusals by field, and the
 //    read-only user (FIN-593) with direct links.
 // 7. 390px: no sideways scroll on the rules list, the statement and the line page.
@@ -192,6 +196,7 @@ let writes: Array<{ path: string; body: unknown }> = []
 let staleDecisions = false
 let ruleRefusal: { field: string } | null = null
 let statementReads = 0
+let previews: FinanceBankReconcile[] = []
 
 function bankLine(line: (typeof LINES)[number]): FinanceBankLine {
   const proposalId = PROPOSAL_IDS[line.id]!
@@ -218,10 +223,41 @@ const usdItem = (id: number, entry: string, currency: string, company: number, o
   currency, amount_residual: company, amount_residual_currency: own, amount_residual_line_currency: inLine, estimated_exchange_difference: 0, exact: false,
 })
 const USD_ITEMS = [usdItem(911, 'BILL/SAR', 'SAR', 375, 375, 100), usdItem(912, 'BILL/EUR', 'EUR', 360, 90, 96), usdItem(913, 'INV/USD', 'USD', 150, 40, 40)]
+// 100 USD the bank turned into 420 SAR, against a 410 SAR bill: nothing is left in USD at the table rate, 10 SAR are.
+const RATE_LINE_ID = 22
+const RATE_ITEMS = [usdItem(914, 'BILL/RATE', 'SAR', 410, 410, 100)]
 const usdStatement = (): FinanceBankStatementDetail => ({
-  id: 2, name: 'BNK2/2026/0001', date: '2026-09-30', journal: { id: 4, name: 'بنك الدولار' }, currency: 'USD', balance_start: 0, balance_end: 100, balance_end_real: 100, lines_count: 1,
-  lines: [{ id: USD_LINE_ID, date: '2026-09-29', payment_ref: 'تحويل وارد بالدولار', partner: null, amount: 100, foreign_currency: null, amount_currency: null, is_reconciled: false, amount_residual: 100, proposal: null }],
+  id: 2, name: 'BNK2/2026/0001', date: '2026-09-30', journal: { id: 4, name: 'بنك الدولار' }, currency: 'USD', balance_start: 0, balance_end: 200, balance_end_real: 200, lines_count: 2,
+  lines: [
+    { id: USD_LINE_ID, date: '2026-09-29', payment_ref: 'تحويل وارد بالدولار', partner: null, amount: 100, foreign_currency: null, amount_currency: null, is_reconciled: false, amount_residual: 100, proposal: null },
+    { id: RATE_LINE_ID, date: '2026-09-29', payment_ref: 'تحويل بسعر البنك', partner: null, amount: 100, foreign_currency: null, amount_currency: null, is_reconciled: false, amount_residual: 100, proposal: null },
+  ],
 })
+
+// What the reconcile preview answers for each line: its residual in its own currency and in SAR, and its open items.
+const PREVIEW_LINES: Record<number, { currency: string; residual: number; company: number; items: typeof USD_ITEMS }> = {
+  [FOREIGN_LINE_ID]: { currency: 'USD', residual: 100, company: 375, items: [FOREIGN_ITEM] },
+  [USD_LINE_ID]: { currency: 'USD', residual: 100, company: 375, items: USD_ITEMS },
+  [RATE_LINE_ID]: { currency: 'USD', residual: 100, company: 420, items: RATE_ITEMS },
+}
+const cents = (value: number) => Math.round(value * 100) / 100
+
+/** The server's preview: the items settle in the order given, each capped at what the ones before it leave of the line. */
+function previewFor(lineId: number, body: FinanceBankReconcile): FinanceBankReconcilePreview {
+  const setup = PREVIEW_LINES[lineId]!
+  let rest = setup.residual
+  const items = (body.move_line_ids ?? []).map((id) => {
+    const item = setup.items.find(candidate => candidate.id === id)!
+    const settled = Math.min(rest, item.amount_residual_line_currency)
+    rest = cents(rest - settled)
+    const share = settled / item.amount_residual_line_currency
+    return { id, currency: item.currency, settled, settled_company: cents(item.amount_residual * share), open_residual: cents(item.amount_residual_currency * (1 - share)), exchange_difference: 0 }
+  })
+  const left = rest
+  const leftCompany = cents(setup.company - items.reduce((sum, item) => sum + item.settled_company, 0))
+  const chosen = body.account_id != null || body.reconcile_model_id != null
+  return FinanceBankReconcilePreviewSchema.parse({ currency: setup.currency, company_currency: 'SAR', items, left, left_company: leftCompany, balanced: chosen || (left === 0 && leftCompany === 0) })
+}
 
 // A statement with 260 pending proposals and one whose rule no longer clears its line: the batch takes 200 and says so.
 const MANY = 260
@@ -271,6 +307,7 @@ function jsonFor(urlStr: string): unknown {
   }
   if (path === `/api/v1/finance/bank-statement-lines/${FOREIGN_LINE_ID}/reconcile-proposals`) return { items: [FOREIGN_ITEM], total: 1 }
   if (path === `/api/v1/finance/bank-statement-lines/${USD_LINE_ID}/reconcile-proposals`) return { items: USD_ITEMS, total: USD_ITEMS.length }
+  if (path === `/api/v1/finance/bank-statement-lines/${RATE_LINE_ID}/reconcile-proposals`) return { items: RATE_ITEMS, total: RATE_ITEMS.length }
   if (path.startsWith('/api/v1/')) return { items: [], total: 0 }
   return null
 }
@@ -383,6 +420,12 @@ async function interceptApi(page: Page) {
         failed: proposal_ids.includes(603) ? [{ proposal_id: 603, line_id: 13, code: 'period_locked', message: 'locked' }] : [],
       })
     }
+    const preview = path.match(/^\/api\/v1\/finance\/bank-statement-lines\/(\d+)\/reconcile-preview$/)
+    if (req.method() === 'POST' && preview) {
+      const parsed = FinanceBankReconcileSchema.parse(body())
+      previews.push(parsed)
+      return json(200, previewFor(Number(preview[1]), parsed))
+    }
     const reconcile = path.match(/^\/api\/v1\/finance\/bank-statement-lines\/(\d+)\/reconcile$/)
     if (req.method() === 'POST' && reconcile) {
       const parsed = FinanceBankReconcileSchema.parse(body())
@@ -451,6 +494,7 @@ test.describe('Finance B1 bank reconciliation rules (mocked)', () => {
     staleDecisions = false
     ruleRefusal = null
     statementReads = 0
+    previews = []
     CAPS = MANAGER_CAPS
   })
 
@@ -620,7 +664,7 @@ test.describe('Finance B1 bank reconciliation rules (mocked)', () => {
     expect(writes.at(-1)!.body).toEqual({ reconcile_model_id: 1 })
   })
 
-  test('adds up a USD journal line only in USD: SAR, USD and third-currency items each show their own currency', async ({ page }) => {
+  test('shows what USD-journal items settle as the server says, and what stays open of the last one', async ({ page }) => {
     await interceptApi(page)
     await page.goto(`${baseUrl}/finance/bank/statements/2/lines/${USD_LINE_ID}`)
     await expect(page.getByTestId('finance-bank-reconcile-line')).toContainText(/100\.00\s*USD/)
@@ -636,12 +680,37 @@ test.describe('Finance B1 bank reconciliation rules (mocked)', () => {
     await expect(page.getByTestId('finance-bank-selected-total')).toHaveText(/^\s*96\.00\s*USD\s*$/)
     await expect(page.getByTestId('finance-bank-difference-total')).toHaveText(/^\s*4\.00\s*USD\s*$/)
     await expect(page.getByTestId('finance-bank-writeoff')).toBeVisible()
-    await expect(page.getByTestId('finance-bank-difference-estimate')).toHaveCount(0)
+    await expect(page.getByTestId('finance-bank-reconcile-review')).toBeDisabled()
+    // 96 and then 40 against 100: the second item takes the 4 left and stays open for 36; nothing is left to write off.
     await page.getByRole('row').filter({ hasText: 'INV/USD' }).getByRole('checkbox').click()
-    await expect(page.getByTestId('finance-bank-selected-total')).toHaveText(/^\s*136\.00\s*USD\s*$/)
-    await expect(page.getByTestId('finance-bank-difference-total')).toHaveText(/^\s*-36\.00\s*USD\s*$/)
-    // Several items, one in another currency: the server values them one by one, so the page calls its figure an estimate.
-    await expect(page.getByTestId('finance-bank-difference-estimate')).toBeVisible()
+    await expect(page.getByTestId('finance-bank-selected-total')).toHaveText(/^\s*100\.00\s*USD\s*$/)
+    await expect(page.getByTestId('finance-bank-difference-total')).toHaveText(/^\s*0\.00\s*USD\s*$/)
+    await expect(page.getByTestId('finance-bank-item-open-913')).toContainText(/36\.00\s*USD/)
+    await expect(page.getByTestId('finance-bank-writeoff')).toHaveCount(0)
+    expect(previews.at(-1)).toEqual({ move_line_ids: [912, 913] })
+    await page.getByTestId('finance-bank-reconcile-review').click()
+    await page.getByTestId('inline-confirm-action').click()
+    await expect.poll(() => writesTo('/reconcile').length).toBe(1)
+    expect(writes.at(-1)!.body).toEqual({ move_line_ids: [912, 913] })
+  })
+
+  test('asks for an account when the bank rate leaves money in the company currency only, and books with that answer', async ({ page }) => {
+    await interceptApi(page)
+    await page.goto(`${baseUrl}/finance/bank/statements/2/lines/${RATE_LINE_ID}`)
+    await page.getByRole('row').filter({ hasText: 'BILL/RATE' }).getByRole('checkbox').click()
+    await expect(page.getByTestId('finance-bank-difference-total')).toHaveText(/^\s*0\.00\s*USD\s*$/)
+    await expect(page.getByTestId('finance-bank-difference-company')).toContainText(/10\.00\s*SAR/)
+    await expect(page.getByTestId('finance-bank-writeoff')).toBeVisible()
+    await expect(page.getByTestId('finance-bank-reconcile-review')).toBeDisabled()
+    await page.locator('#finance-bank-writeoff-account').click()
+    await page.getByRole('option', { name: '540002 عمولات' }).click()
+    await expect(page.getByTestId('finance-bank-reconcile-review')).toBeEnabled()
+    // the button opened on the server's answer for exactly the body it sends
+    expect(previews).toContainEqual({ move_line_ids: [914], account_id: 42 })
+    await page.getByTestId('finance-bank-reconcile-review').click()
+    await page.getByTestId('inline-confirm-action').click()
+    await expect.poll(() => writesTo('/reconcile').length).toBe(1)
+    expect(writes.at(-1)!.body).toEqual({ move_line_ids: [914], account_id: 42 })
   })
 
   test('offers only the accounts a rule may book, and checks the priority and the amount pattern before saving', async ({ page }) => {

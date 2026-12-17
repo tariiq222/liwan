@@ -10,7 +10,7 @@ from uuid import uuid4
 from odoo import SUPERUSER_ID, Command, api
 from odoo.models import Model
 from odoo.service import model as service_model
-from odoo.tests import TransactionCase, tagged
+from odoo.tests import TransactionCase, new_test_user, tagged
 
 from .common import MANAGER_LOGIN, MANAGER_PASSWORD
 from .oca_common import BANK, BANK_LINES, LiwanFinanceOcaCase
@@ -814,6 +814,122 @@ class TestFinanceBankRules(LiwanFinanceOcaCase):
         })
         self.assertEqual(statement.line_ids.mapped('is_reconciled'), [False, False])
         self.assertEqual(self.receivable(invoice).amount_residual, 115)
+
+    # --- the preview of a reconciliation --------------------------------------------------------------
+
+    def test_the_preview_needs_bank_manage_and_a_line_of_the_company(self):
+        invoice = self.sale(self.partner, 100, '2026-11-30')
+        _statement, lines = self.statement(lines=[
+            {'date': '2026-10-28', 'payment_ref': 'Receipt', 'partner_id': self.partner.id, 'amount': 115},
+        ])
+        body = {'move_line_ids': self.receivable(invoice).ids}
+        path = f'{BANK_LINES}/{lines["Receipt"]}/reconcile-preview'
+        answer = self.api('POST', path, json=body)
+        self.assertEqual(answer.status_code, 200, answer.text)
+        self.assertEqual((answer.json()['left'], answer.json()['balanced']), (0, True))
+        foreign = self.env['account.bank.statement'].with_company(self.other_company).create({
+            'date': '2026-10-31', 'line_ids': [Command.create({'journal_id': self.other_bank.id, 'date': '2026-10-31', 'payment_ref': 'x', 'amount': 115})],
+        })
+        self.assertRefused(self.api('POST', f'{BANK_LINES}/{foreign.line_ids.id}/reconcile-preview', json=body), 404, 'not_found')
+        self.assertRefused(self.api('POST', path, json={'move_line_ids': [999999]}), 422, 'invalid', 'move_line_ids')
+        self.user_with('preview_reader', ['finance.bank.read'])
+        self.authenticate('preview_reader', PASSWORD)
+        self.assertRefused(self.api('POST', path, json=body), 403, 'forbidden')
+        self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
+
+    # --- a branch user with bank rights only, and taxes they may not read -------------------------------
+
+    def branch_with_taxed_rule(self):
+        """A branch that matches with review, a rule of 100% with the root's VAT included in it, a statement with two
+        115 fee lines, and a user of the branch who holds the bank keys only (signed in)."""
+        branch = self.env['res.company'].create({
+            'name': 'Bank Rules Branch', 'parent_id': self.company.id, 'country_id': self.company.country_id.id,
+            'currency_id': self.company.currency_id.id,
+        })
+        self._unlink_zatca(branch)
+        self.env['liwan.finance.settings']._liwan_ensure(branch).auto_match_scope = 'rules_with_review'
+        self.env['account.reconcile.model'].with_company(branch).create({
+            'name': 'Branch VAT fees', 'company_id': branch.id, 'match_label': 'contains', 'match_label_param': 'vatfee',
+            'line_ids': [Command.create({
+                'account_id': self.fees.id, 'amount_type': 'percentage', 'amount_string': '100',
+                'tax_ids': [Command.set(self.vat_included.ids)],
+            })],
+        })
+        user = new_test_user(
+            self.env, login='bank_branch_only', password=PASSWORD, name='Bank branch only',
+            groups='liwan_core.group_employee', company_id=branch.id, company_ids=[Command.set(branch.ids)],
+        )
+        role = self.env['liwan.access.role'].with_company(branch).create({
+            'key': 'bank_branch_only', 'name_ar': 'بنك الفرع', 'name_en': 'Branch bank', 'type': 'custom',
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([
+                ('key', 'in', ['finance.bank.read', 'finance.bank.manage']),
+            ]).ids)],
+        })
+        self.env['liwan.access.service']._liwan_replace_assignments(user, [{'role_id': role.id, 'company_id': branch.id}])
+        journal = self.env['account.journal'].search([('company_id', '=', branch.id), ('type', '=', 'bank')], limit=1)
+        self.authenticate('bank_branch_only', PASSWORD)
+        lines = [
+            {'date': '2026-10-27', 'payment_ref': 'Branch vatfee one', 'amount': -115},
+            {'date': '2026-10-27', 'payment_ref': 'Branch vatfee two', 'amount': -115},
+        ]
+        result = self.api('POST', BANK, json={'journal_id': journal.id, 'date': '2026-10-31', 'balance_start': 0, 'balance_end_real': -230, 'lines': lines})
+        self.assertEqual(result.status_code, 201, result.text)
+        detail = result.json()
+        return detail, {line['payment_ref']: line['id'] for line in detail['lines']}
+
+    def vat_booked(self, line_id):
+        items = self.env['account.bank.statement.line'].browse(line_id).move_id.line_ids
+        return [(item.balance, item.tax_line_id) for item in items.filtered('tax_line_id')]
+
+    def test_a_branch_user_with_bank_rights_only_previews_proposes_and_books_the_vat_of_a_rule_of_the_root(self):
+        statement, lines = self.branch_with_taxed_rule()
+        one, two = lines['Branch vatfee one'], lines['Branch vatfee two']
+        plan = self.auto(statement['id'], apply=True)
+        self.assertEqual([[item['amount'] for item in proposed['lines']] for proposed in plan['proposed']], [[100, 15], [100, 15]])
+        detail = self.api('GET', f'{BANK}/{statement["id"]}').json()
+        self.assertEqual([[item['amount'] for item in line['proposal']['lines']] for line in detail['lines']], [[100, 15], [100, 15]])
+        rule_id = plan['proposed'][0]['rule']['id']
+        preview = self.api('POST', f'{BANK_LINES}/{two}/reconcile-preview', json={'reconcile_model_id': rule_id})
+        self.assertEqual((preview.status_code, preview.json()['balanced'], preview.json()['left']), (200, True, -115), preview.text)
+        proposal_id = next(item['proposal_id'] for item in plan['proposed'] if item['line_id'] == one)
+        self.assertEqual(self.confirm(one, proposal_id).status_code, 200)
+        self.assertEqual(self.vat_booked(one), [(15, self.vat_included)])
+        manual = self.api('POST', f'{BANK_LINES}/{two}/reconcile', json={'reconcile_model_id': rule_id})
+        self.assertEqual(manual.status_code, 200, manual.text)
+        self.assertEqual(self.vat_booked(two), [(15, self.vat_included)])
+        self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
+
+    def forget_access(self):
+        """Drops the record rules and branch reads already computed, so the next request computes them again."""
+        self.env.registry.clear_cache()
+        self.env['liwan.access.service']._liwan_clear_branch_cache()
+
+    def test_a_rule_whose_taxes_the_caller_may_not_read_is_refused_and_never_booked_without_them(self):
+        statement, lines = self.branch_with_taxed_rule()
+        one, two = lines['Branch vatfee one'], lines['Branch vatfee two']
+        plan = self.auto(statement['id'], apply=True)
+        rule_id = plan['proposed'][0]['rule']['id']
+        proposal_id = next(item['proposal_id'] for item in plan['proposed'] if item['line_id'] == one)
+        service = type(self.env['liwan.access.service'])
+        with patch.object(service, '_liwan_shared_setup_reader_company_ids', lambda _self, _companies: ()):
+            self.forget_access()
+            detail = self.api('GET', f'{BANK}/{statement["id"]}').json()
+            shown = {line['id']: line['proposal'] for line in detail['lines']}
+            self.assertEqual((shown[one]['balanced'], shown[one]['lines']), (False, []))
+            self.assertRefused(self.confirm(one, proposal_id), 403, 'forbidden', 'reconcile_model_id')
+            for path in ('reconcile', 'reconcile-preview'):
+                with self.subTest(path=path):
+                    refused = self.api('POST', f'{BANK_LINES}/{two}/{path}', json={'reconcile_model_id': rule_id})
+                    self.assertRefused(refused, 403, 'forbidden', 'reconcile_model_id')
+            again = self.auto(statement['id'], apply=True)
+            self.assertEqual(again['proposed'], [])
+            self.assertEqual(
+                {item['line_id']: (item['reason'], item['message']) for item in again['review']},
+                {one: ('failed', bank_rule_engine.HIDDEN_TAXES_MESSAGE), two: ('failed', bank_rule_engine.HIDDEN_TAXES_MESSAGE)},
+            )
+        self.forget_access()
+        self.assertEqual(self.env['account.bank.statement.line'].browse([one, two]).mapped('is_reconciled'), [False, False])
+        self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
 
 
 class RuleRaceRequest:
