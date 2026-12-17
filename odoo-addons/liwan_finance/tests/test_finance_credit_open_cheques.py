@@ -340,6 +340,84 @@ class TestFinanceCreditOpenCheques(ChequeCase):
         self._settle(invoice, unallocated)
         self.assertEqual(self._open(), 200.0)  # 50 USD of the 100 USD cheque at the booked 4 SAR per USD
 
+    # --- the amount is what left the customer's credit, whatever the rate and the partner ---
+
+    def _usd_cheque_journal(self, code):
+        usd = self.env.ref('base.USD')
+        usd.active = True
+        account = self.env['account.account'].create({
+            'code': f'1020{code}', 'name': f'USD exact {code}', 'account_type': 'asset_current', 'reconcile': True,
+            'company_ids': [Command.set(self.company.ids)],
+        })
+        journal = self.env['account.journal'].with_company(self.company).create({
+            'name': f'USD cheques {code}', 'code': f'X{code}', 'type': 'bank', 'currency_id': usd.id, 'company_id': self.company.id,
+        })
+        cheque_method(journal, 'inbound').payment_account_id = account
+        return usd, journal
+
+    def _set_rate(self, usd, day, sar_per_usd):
+        rate = self.env['res.currency.rate'].search([('name', '=', day), ('currency_id', '=', usd.id), ('company_id', '=', self.company.id)])
+        values = {'name': day, 'rate': 1 / sar_per_usd, 'currency_id': usd.id, 'company_id': self.company.id}
+        rate.write(values) if rate else rate.create(values)
+
+    def _assert_exact_then_bounce(self, cheque, before, partner):
+        """Credit plus the added amount is the credit before the cheque, and a bounce gives that credit back."""
+        self.assertAlmostEqual(self._credit(partner) + self._open(partner), before, places=2)
+        self.return_cheque({'id': cheque['id'] if isinstance(cheque, dict) else cheque.id})
+        self.assertEqual(self._open(partner), 0.0)
+        self.assertAlmostEqual(self._credit(partner), before, places=2)
+
+    def _foreign_case(self, code, cheque_rate, paid):
+        usd, journal = self._usd_cheque_journal(code)
+        self._set_rate(usd, '2026-10-18', 4.0)
+        self._set_rate(usd, DAY, cheque_rate)
+        partner = self.env['res.partner'].create({'name': f'Rate {code} {cheque_rate}', 'liwan_party': True})
+        invoice = self._invoice(partner, 100, currency_id=usd.id, invoice_date='2026-10-18')
+        before = self._credit(partner)
+        self.assertEqual(before, 400.0)
+        cheque = self._cheque_for(invoice, journal=journal, amount=paid)
+        self.assertEqual(self.env['account.payment'].browse(cheque['id']).currency_id, usd)
+        return cheque, before, partner
+
+    def test_a_higher_cheque_rate_adds_back_only_what_the_invoice_gave_up(self):
+        cheque, before, partner = self._foreign_case('81', 4.2, 100)
+        self.assertEqual(self._credit(partner), 0.0)
+        self.assertEqual(self._open(partner), 400.0)  # the 420 booked for the cheque includes 20 of exchange difference
+        self._assert_exact_then_bounce(cheque, before, partner)
+
+    def test_a_lower_cheque_rate_adds_back_the_invoice_part_closed_by_the_exchange_entry(self):
+        cheque, before, partner = self._foreign_case('82', 3.8, 100)
+        self.assertEqual(self._credit(partner), 0.0)
+        self.assertEqual(self._open(partner), 400.0)  # 380 reconciled plus 20 the exchange entry closed on the invoice
+        self._assert_exact_then_bounce(cheque, before, partner)
+
+    def test_a_partly_paid_foreign_invoice_is_exact_at_a_higher_and_a_lower_rate(self):
+        for code, rate in (('83', 4.2), ('84', 3.8)):
+            cheque, before, partner = self._foreign_case(code, rate, 40)
+            self.assertEqual(self._credit(partner), 240.0)
+            self.assertEqual(self._open(partner), 160.0)
+            self._assert_exact_then_bounce(cheque, before, partner)
+
+    def test_a_contacts_cheque_against_the_contacts_own_debit_adds_nothing(self):
+        contact = self.env['res.partner'].create({'name': 'Customer Contact Own Debit', 'parent_id': self.customer.id})
+        self._invoice(amount=200)
+        # An invoice is booked on the commercial party; a manual entry keeps the contact on its receivable line.
+        receivable = self.customer.with_company(self.company).property_account_receivable_id
+        income = self.env['account.account'].search([('account_type', '=', 'income'), ('company_ids', 'in', self.company.id)], limit=1)
+        contact_debit = self.env['account.move'].with_company(self.company).create({
+            'move_type': 'entry', 'date': '2026-10-18', 'line_ids': [
+                Command.create({'account_id': receivable.id, 'partner_id': contact.id, 'debit': 300, 'name': 'contact debit'}),
+                Command.create({'account_id': income.id, 'credit': 300, 'name': 'contact debit'}),
+            ],
+        })
+        contact_debit.action_post()
+        before = self._credit()
+        self.assertEqual(before, 200.0)
+        cheque = self._model_cheque(contact, 500, self.company, self.receiving, number='D-1')
+        self._settle(contact_debit, cheque)
+        self.assertEqual(self._open(), 0.0)  # nothing the customer owed was settled
+        self._assert_exact_then_bounce(cheque, before, self.customer)
+
     # --- cleared history, partial bank matching ---
 
     def test_cleared_history_is_not_loaded_again_and_again(self):

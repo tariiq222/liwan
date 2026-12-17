@@ -159,14 +159,20 @@ class AccountPaymentCheque(models.Model):
         """Company-currency amount that ``partner``'s uncollected incoming cheques took out of its receivable (``credit``).
 
         A posted cheque is in hand, or in a deposit that is not matched at the bank, until it clears. Stock
-        ``res.partner.credit`` sums the open residual of the receivable lines whose partner is the customer itself, so a
-        cheque lowered it by the part it reconciled with invoices (discounts and write-offs included, as the invoices
-        were closed by that amount) plus its own open residual (an unallocated credit) only when its line belongs to the
-        customer and not to a contact. That exact amount is added back, so exposure is what it was before the cheque
-        and a contact's unallocated cheque is not counted twice. The scope is that of ``credit``: the commercial party's
-        receivable across the root company and its branches, at the booked company amounts. A draft cheque settles
-        nothing; a cleared one is collected; a bounced or cancelled one reopened its invoices already. A cheque counts
-        only while the cheques section of its own company is on.
+        ``res.partner.credit`` sums the open residual of the receivable lines whose partner is the customer itself, so
+        a cheque lowered it by exactly two things, and that amount is added back so exposure is what it was before:
+
+        * what it reconciled against the customer's own lines, as the partial reconciliations' company amounts. A line
+          of another partner (a contact's invoice) and an exchange-difference entry never lowered it and are skipped.
+          When a lower cheque rate makes stock put the difference entry on the invoice side, that entry closed a
+          further part of the invoice, so its partials with the invoice lines are added; a higher rate puts it on the
+          cheque line, which is the part skipped above. Discounts and write-offs count as the invoices were closed by them;
+        * its own open residual (an unallocated credit), only when its line belongs to the customer and not to a contact.
+
+        The sum is what a bounce reopens. The scope is that of ``credit``: the commercial party's receivable across the
+        root company and its branches, at the booked company amounts. A draft cheque settles nothing; a cleared one is
+        collected; a bounced or cancelled one reopened its invoices already. A cheque counts only while the cheques
+        section of its own company is on.
         """
         partner.ensure_one()
         settings = self.env['liwan.finance.settings']
@@ -175,13 +181,27 @@ class AccountPaymentCheque(models.Model):
         counted = cheques.filtered(
             lambda row: sections[row.company_id.id] and row._liwan_cheque_status() in OPEN_INCOMING_CHEQUES,
         )
-        # One read of the cheques' receivable lines: stock `credit` counts a line's open residual only for its own partner.
+        # One read of the cheques' receivable lines and their partials: the number of queries does not grow with the cheques.
         lines = self.env['account.move.line'].search([
             ('payment_id', 'in', counted.ids), ('account_id.account_type', '=', 'asset_receivable'),
         ])
-        reconciled = sum(line.balance - line.amount_residual for line in lines)
+        partials = lines.matched_debit_ids | lines.matched_credit_ids
+        exchange_moves = partials.exchange_move_id
+        # A cheque line is a credit: the other end of each of its partials is the line it settled.
+        settled = {partial: partial.debit_move_id for partial in partials if partial.credit_move_id in lines}
+        own = {
+            partial: line for partial, line in settled.items()
+            if line.partner_id == partner and line.move_id not in exchange_moves
+        }
+        reconciled = sum(partial.amount for partial in own)
+        own_lines = self.env['account.move.line'].union(*own.values())
+        exchange_lines = exchange_moves.line_ids
+        exchange_partials = (own_lines.matched_debit_ids | own_lines.matched_credit_ids).filtered(
+            lambda partial: partial.credit_move_id in exchange_lines and partial.debit_move_id in own_lines,
+        )
+        reconciled += sum(partial.amount for partial in exchange_partials)
         open_residual = sum(line.amount_residual for line in lines if line.partner_id == partner)
-        return company.currency_id.round(-(reconciled + open_residual)) + 0.0
+        return company.currency_id.round(reconciled - open_residual) + 0.0
 
     def _liwan_has_open_cheques(self, company, *, postdated=False, journals=None, direction=None):
         domain = [('company_id', '=', company.id), ('liwan_is_cheque', '=', True), ('state', 'not in', ('canceled', 'rejected')),
