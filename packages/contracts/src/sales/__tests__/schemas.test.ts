@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   SalesOrderAssignSchema,
+  SalesOrderConfirmSchema,
   SalesOrderCreateSchema,
   SalesOrderLineInputSchema,
   SalesOrderListSchema,
@@ -63,6 +64,20 @@ describe('SalesOrderSchema', () => {
     expect(SalesOrderListSchema.parse({ items: [ITEM], total: 1 }).total).toBe(1)
     expect(() => SalesOrderListSchema.parse({ items: [ORDER], total: 1 })).toThrow()
     expect(() => SalesOrderListSchema.parse({ items: [], total: -1 })).toThrow()
+  })
+
+  it('requires action-only warnings on SalesOrderConfirmSchema and refuses them on SalesOrderSchema', () => {
+    expect(SalesOrderConfirmSchema.parse({ ...ORDER, state: 'confirmed', warnings: [] }).warnings).toEqual([])
+    expect(SalesOrderConfirmSchema.parse({ ...ORDER, state: 'confirmed', warnings: ['credit_limit_exceeded'] }).warnings).toEqual([
+      'credit_limit_exceeded',
+    ])
+    expect(() => SalesOrderConfirmSchema.parse({ ...ORDER, state: 'confirmed' })).toThrow()
+    expect(() => SalesOrderConfirmSchema.parse({ ...ORDER, state: 'confirmed', warnings: ['unknown_warning'] })).toThrow()
+    expect(() => SalesOrderConfirmSchema.parse({ ...ORDER, state: 'confirmed', warnings: ['credit_limit_exceeded', 'credit_limit_exceeded'] })).toThrow()
+    expect(() => SalesOrderConfirmSchema.parse({ ...ORDER, state: 'confirmed', warnings: [], credit_limit: 1000 })).toThrow()
+    expect(() => SalesOrderConfirmSchema.parse({ ...ORDER, state: 'confirmed', warnings: [], partner_credit_warning: 'over' })).toThrow()
+    expect(() => SalesOrderSchema.parse({ ...ORDER, warnings: [] })).toThrow()
+    expect(() => SalesOrderSchema.parse({ ...ORDER, warnings: ['credit_limit_exceeded'] })).toThrow()
   })
 })
 

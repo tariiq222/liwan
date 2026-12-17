@@ -13,6 +13,7 @@ from . import (
     finance_budgets,
     finance_cash_flow,
     finance_closing,
+    finance_credit_limits,
     finance_credit_notes,
     finance_currency,
     finance_debit_notes,

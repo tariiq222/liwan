@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { SalesOrderListSchema, SalesOrderSchema, SalesOrderShareLinkSchema, SalesSettingsSchema } from '@liwan/contracts'
+import { SalesOrderConfirmSchema, SalesOrderListSchema, SalesOrderSchema, SalesOrderShareLinkSchema, SalesSettingsSchema } from '@liwan/contracts'
 
 // vue-query is replaced by the options each composable hands it, so the request each one sends can be read and run.
 const setQueryData = vi.fn()
@@ -54,7 +54,9 @@ describe('sales writes', () => {
     await as(useUpdateSalesOrder()).mutationFn({ id: 7, patch: { terms: 'x' } })
     expect($api).toHaveBeenLastCalledWith('/api/v1/sales/orders/7', { method: 'PATCH', body: { terms: 'x' }, schema: SalesOrderSchema })
     await as(useSalesTransition()).mutationFn({ id: 7, transition: 'confirm' })
-    expect($api).toHaveBeenLastCalledWith('/api/v1/sales/orders/7/confirm', { method: 'POST', schema: SalesOrderSchema })
+    expect($api).toHaveBeenLastCalledWith('/api/v1/sales/orders/7/confirm', { method: 'POST', schema: SalesOrderConfirmSchema })
+    await as(useSalesTransition()).mutationFn({ id: 7, transition: 'cancel' })
+    expect($api).toHaveBeenLastCalledWith('/api/v1/sales/orders/7/cancel', { method: 'POST', schema: SalesOrderSchema })
     await as(useAssignSalesOrder()).mutationFn({ id: 7, salespersonId: 8 })
     expect($api).toHaveBeenLastCalledWith('/api/v1/sales/orders/7/assign', { method: 'POST', body: { salesperson_id: 8 }, schema: SalesOrderSchema })
     await as(useRefundSalesOrder()).mutationFn({ id: 7, refund: { amount: 38, reference: '  RF-1 ' } })
@@ -88,6 +90,24 @@ describe('sales writes', () => {
     expect(predicate({ queryKey: ['sales', 'list', {}] })).toBe(true)
     expect(predicate({ queryKey: ['sales', 'order', 7] })).toBe(false)
     expect(predicate({ queryKey: ['sales', 'settings', {}] })).toBe(false)
+  })
+
+  it('strips confirmation warnings before caching the order, and removes them from a stored record', async () => {
+    const answer = { id: 7, number: 'S00007', state: 'confirmed', warnings: ['credit_limit_exceeded'] }
+    const result = await as(useSalesTransition()).onSuccess(answer)
+    expect(result).toBeUndefined()
+    const cached = setQueryData.mock.calls[0]![1] as Record<string, unknown>
+    expect(cached).toMatchObject({ id: 7, number: 'S00007', state: 'confirmed' })
+    expect(cached).not.toHaveProperty('warnings')
+  })
+
+  it('answers a confirmation with its warnings and other moves with none', async () => {
+    $api.mockResolvedValueOnce({ id: 7, number: 'S00007', state: 'confirmed', warnings: ['credit_limit_exceeded'] })
+    const confirmed = await as(useSalesTransition()).mutationFn({ id: 7, transition: 'confirm' }) as { warnings: string[] }
+    expect(confirmed.warnings).toEqual(['credit_limit_exceeded'])
+    $api.mockResolvedValueOnce({ id: 7, number: 'S00007', state: 'cancelled' })
+    const cancelled = await as(useSalesTransition()).mutationFn({ id: 7, transition: 'cancel' }) as { warnings: string[] }
+    expect(cancelled.warnings).toEqual([])
   })
 
   it('refetches the record after a refused write on it, so its actions follow the server', async () => {

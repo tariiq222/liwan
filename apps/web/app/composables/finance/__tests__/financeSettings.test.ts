@@ -8,6 +8,7 @@ import { financePresetChanges, financePresetPatch, financeSectionsOf, financeSet
 import { financeClosingKeys } from '../useFinanceClosing'
 import { financeFxKeys } from '../useFinanceFxRevaluations'
 import { financeInvoiceKeys } from '../useFinanceInvoices'
+import { financePartnerCreditLimitKeys } from '../useFinancePartnerCreditLimit'
 import { useTenantSections } from '../../useTenantSections'
 
 const modules = { assets: true, budgets: false, analytic: false, multi_currency: false, recurring: false, cheques: false, approvals: false }
@@ -34,6 +35,8 @@ const settings: FinanceSettings = {
   effective_source_revision: 4,
   own_policy: null,
   pending_approval_count: 0,
+  credit_limit_mode: 'off',
+  account_default_credit_limit: 0,
   can_manage: true,
   revision: 4,
 }
@@ -41,6 +44,7 @@ const trading: FinanceSettingsPreset = {
   key: 'trading',
   values: {
     modules: { cheques: true, multi_currency: true },
+    credit_limit_mode: 'block',
     policy: { vendor_bill: { segregation: 'creator_cannot_post' } },
   },
   matches: false,
@@ -63,6 +67,7 @@ describe('finance settings', () => {
   it('applies a preset as its own values including vendor bill segregation at the revision the screen holds', () => {
     expect(financePresetPatch(trading, settings)).toEqual({
       modules: { cheques: true, multi_currency: true },
+      credit_limit_mode: 'block',
       policy: { vendor_bill: { segregation: 'creator_cannot_post' } },
       revision: 4,
       effective_source_revision: 4,
@@ -70,6 +75,7 @@ describe('finance settings', () => {
     const inherited = { ...settings, policy_inherited: true, policy_read_only: true }
     expect(financePresetPatch(trading, inherited)).toEqual({
       modules: { cheques: true, multi_currency: true },
+      credit_limit_mode: 'block',
       revision: 4,
       effective_source_revision: 4,
     })
@@ -79,9 +85,15 @@ describe('finance settings', () => {
     expect(financePresetChanges(trading, settings)).toEqual([
       { kind: 'module', key: 'multi_currency', from: false, to: true },
       { kind: 'module', key: 'cheques', from: false, to: true },
+      { kind: 'credit_limit_mode', key: 'credit_limit_mode', from: 'off', to: 'block' },
       { kind: 'vendor_bill_segregation', key: 'vendor_bill_segregation', from: 'off', to: 'creator_cannot_post' },
     ])
     expect(financePresetChanges({ ...trading, values: { modules: { cheques: false } } }, settings)).toEqual([])
+    // A mode already held is not listed again; contracting warns where trading blocks.
+    expect(financePresetChanges({ ...trading, values: { credit_limit_mode: 'block' } }, { ...settings, credit_limit_mode: 'block' })).toEqual([])
+    expect(financePresetChanges({ ...trading, values: { credit_limit_mode: 'warn' } }, { ...settings, credit_limit_mode: 'off' })).toEqual([
+      { kind: 'credit_limit_mode', key: 'credit_limit_mode', from: 'off', to: 'warn' },
+    ])
   })
 
   it('keeps the settings cache under the finance prefix the write invalidations reach', () => {
@@ -94,12 +106,13 @@ describe('finance settings', () => {
   })
 
   it.each([
-    { change: { locked_depreciation: 'refuse' }, closingInvalidated: true, invoiceInvalidated: false, fxInvalidated: false },
-    { change: { locked_bill_date: 'refuse' }, closingInvalidated: false, invoiceInvalidated: true, fxInvalidated: false },
-    { change: { statement_locked_lines: 'import_open_lines' }, closingInvalidated: false, invoiceInvalidated: false, fxInvalidated: false },
-    { change: { fx_revaluation_method: 'account_balances' }, closingInvalidated: false, invoiceInvalidated: false, fxInvalidated: true },
-    { change: { fx_reversal: 'none' }, closingInvalidated: false, invoiceInvalidated: false, fxInvalidated: true },
-  ] as const)('caches $change and invalidates only the affected finance data', async ({ change, closingInvalidated, invoiceInvalidated, fxInvalidated }) => {
+    { change: { locked_depreciation: 'refuse' }, closingInvalidated: true, invoiceInvalidated: false, fxInvalidated: false, creditLimitInvalidated: false },
+    { change: { locked_bill_date: 'refuse' }, closingInvalidated: false, invoiceInvalidated: true, fxInvalidated: false, creditLimitInvalidated: false },
+    { change: { statement_locked_lines: 'import_open_lines' }, closingInvalidated: false, invoiceInvalidated: false, fxInvalidated: false, creditLimitInvalidated: false },
+    { change: { fx_revaluation_method: 'account_balances' }, closingInvalidated: false, invoiceInvalidated: false, fxInvalidated: true, creditLimitInvalidated: false },
+    { change: { fx_reversal: 'none' }, closingInvalidated: false, invoiceInvalidated: false, fxInvalidated: true, creditLimitInvalidated: false },
+    { change: { credit_limit_mode: 'block', account_default_credit_limit: 5000 }, closingInvalidated: false, invoiceInvalidated: false, fxInvalidated: false, creditLimitInvalidated: true },
+  ] as const)('caches $change and invalidates only the affected finance data', async ({ change, closingInvalidated, invoiceInvalidated, fxInvalidated, creditLimitInvalidated }) => {
     const patch = { ...change, revision: settings.revision }
     const saved = { ...settings, ...patch, revision: 5 }
     const api = vi.fn().mockResolvedValue(saved)
@@ -115,6 +128,8 @@ describe('finance settings', () => {
     client.setQueryData(invoiceKey, { allowed_actions: ['post'] })
     const fxKey = financeFxKeys.preview('2026-01-31', { limit: 25, offset: 0 })
     client.setQueryData(fxKey, { blockers: [] })
+    const partnerLimitKey = financePartnerCreditLimitKeys.detail(13, { userId: 7, companyId: 3, epoch: 0 })
+    client.setQueryData(partnerLimitKey, { partner_id: 13, can_manage: true })
     const app = createSSRApp({
       async setup() {
         await useSaveFinanceSettings().mutateAsync(patch)
@@ -128,6 +143,7 @@ describe('finance settings', () => {
       expect(client.getQueryState(previewKey)?.isInvalidated).toBe(closingInvalidated)
       expect(client.getQueryState(invoiceKey)?.isInvalidated).toBe(invoiceInvalidated)
       expect(client.getQueryState(fxKey)?.isInvalidated).toBe(fxInvalidated)
+      expect(client.getQueryState(partnerLimitKey)?.isInvalidated).toBe(creditLimitInvalidated)
     } finally {
       client.clear()
     }

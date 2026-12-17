@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { FinanceCreditLimitAmountSchema } from './creditLimit'
 import { FinanceRefSchema, id, PATCH_MESSAGE, revision } from './shared'
 
 /**
@@ -45,6 +46,12 @@ export const FinanceLockedDepreciationSchema = z.enum(['carry_forward', 'refuse'
 export const FinanceLockedBillDateSchema = z.enum(['first_open_period', 'refuse'])
 export const FinanceFxRevaluationMethodSchema = z.enum(['open_items', 'account_balances'])
 export const FinanceFxReversalSchema = z.enum(['next_day', 'none'])
+
+/**
+ * Customer credit limit enforcement for the exact company (`off` disabled, `warn` warn on SO confirm & customer invoice
+ * post, `block` refuse SO confirm & warn on customer invoice post; credit notes are excluded).
+ */
+export const FinanceCreditLimitModeSchema = z.enum(['off', 'warn', 'block'])
 
 export const FinancePostingKindSchema = z.enum(['customer_invoice', 'vendor_bill', 'payment', 'entry', 'payroll_entry', 'salary_payment'])
 export const FinanceSegregationModeSchema = z.enum(['off', 'creator_cannot_post', 'create_approve_post'])
@@ -116,6 +123,8 @@ export const FinanceSettingsSchema = FinanceApprovalSettingsSchema.extend({
   locked_bill_date: FinanceLockedBillDateSchema,
   fx_revaluation_method: FinanceFxRevaluationMethodSchema,
   fx_reversal: FinanceFxReversalSchema,
+  credit_limit_mode: FinanceCreditLimitModeSchema,
+  account_default_credit_limit: FinanceCreditLimitAmountSchema,
   can_manage: z.boolean(),
   revision: z.number().int().positive(),
 }).strict()
@@ -129,6 +138,8 @@ const settingsChanges = z.object({
   locked_bill_date: FinanceLockedBillDateSchema.optional(),
   fx_revaluation_method: FinanceFxRevaluationMethodSchema.optional(),
   fx_reversal: FinanceFxReversalSchema.optional(),
+  credit_limit_mode: FinanceCreditLimitModeSchema.optional(),
+  account_default_credit_limit: FinanceCreditLimitAmountSchema.optional(),
   branch_policy: FinanceBranchPolicySchema.optional(),
   payment_posting_mode: FinancePaymentPostingModeSchema.optional(),
   approved_invoice_max_age_days: inheritableSettings.shape.approved_invoice_max_age_days.optional(),
@@ -185,6 +196,7 @@ export const FinanceSettingsPresetSchema = z.object({
   key: FinanceSettingsPresetKeySchema,
   values: z.object({
     modules: modules.pick({ cheques: true, multi_currency: true }).partial().strict().optional(),
+    credit_limit_mode: FinanceCreditLimitModeSchema.optional(),
     policy: z.object({
       vendor_bill: z.object({ segregation: z.enum(['off', 'creator_cannot_post']) }).strict(),
     }).strict().optional(),
@@ -205,6 +217,7 @@ export type FinanceLockedDepreciation = z.infer<typeof FinanceLockedDepreciation
 export type FinanceLockedBillDate = z.infer<typeof FinanceLockedBillDateSchema>
 export type FinanceFxRevaluationMethod = z.infer<typeof FinanceFxRevaluationMethodSchema>
 export type FinanceFxReversal = z.infer<typeof FinanceFxReversalSchema>
+export type FinanceCreditLimitMode = z.infer<typeof FinanceCreditLimitModeSchema>
 export type FinancePostingKind = z.infer<typeof FinancePostingKindSchema>
 export type FinanceSegregationMode = z.infer<typeof FinanceSegregationModeSchema>
 export type FinanceApprovalMode = z.infer<typeof FinanceApprovalModeSchema>

@@ -2840,6 +2840,21 @@
       "handler": "list_bank_accounts",
       "no_capability_reason": null
     },
+    "GET /api/v1/finance/partners/{partner_id}/credit-limit": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.partners.read",
+        "finance.setup.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "get_partner_credit_limit",
+      "no_capability_reason": null
+    },
     "GET /api/v1/finance/payment-terms": {
       "addon": "liwan_finance",
       "auth": "user",
@@ -8512,6 +8527,21 @@
         "finance.enabled"
       ],
       "handler": "patch_bank_account",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/finance/partners/{partner_id}/credit-limit": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.partners.manage",
+        "finance.setup.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "patch_partner_credit_limit",
       "no_capability_reason": null
     },
     "PATCH /api/v1/finance/payment-terms/{term_id}": {

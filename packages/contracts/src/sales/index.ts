@@ -120,6 +120,11 @@ export const SalesOrderSchema = z.object({
   invoicing: SalesOrderInvoicingSchema.nullable().optional(),
 }).strict()
 
+/** `POST /sales/orders/{id}/confirm`: full order detail plus action-only warnings (never cached on GET/list/public). */
+export const SalesOrderConfirmSchema = SalesOrderSchema.extend({
+  warnings: z.array(z.literal('credit_limit_exceeded')).max(1),
+}).strict()
+
 export const SalesOrderListSchema = z.object({
   items: z.array(SalesOrderListItemSchema),
   total: z.number().int().nonnegative(),
@@ -336,6 +341,7 @@ export type SalesOrderLine = z.infer<typeof SalesOrderLineSchema>
 export type SalesOrderActions = z.infer<typeof SalesOrderActionsSchema>
 export type SalesOrderListItem = z.infer<typeof SalesOrderListItemSchema>
 export type SalesOrder = z.infer<typeof SalesOrderSchema>
+export type SalesOrderConfirm = z.infer<typeof SalesOrderConfirmSchema>
 export type SalesOrderList = z.infer<typeof SalesOrderListSchema>
 export type SalesOrderLineInput = z.infer<typeof SalesOrderLineInputSchema>
 export type SalesOrderCreate = z.infer<typeof SalesOrderCreateSchema>

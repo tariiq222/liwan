@@ -190,6 +190,43 @@
         "unarchiveHint": "The account returns to new choices and can be used in payments again.",
         "archiveAria": "Archive account {name}",
         "unarchiveAria": "Restore account {name}"
+      },
+      "creditLimit": {
+        "title": "Credit limit",
+        "hint": "The maximum outstanding balance allowed for this customer. Saved limits belong to this company only and are re-evaluated on the next order confirmation or invoice posting.",
+        "current": "Configured limit",
+        "companyDefault": "Company default limit",
+        "usesDefault": "Follows the company default",
+        "custom": "Custom limit",
+        "edit": "Edit credit limit",
+        "editAria": "Edit the credit limit of {name}",
+        "editorTitle": "Edit credit limit",
+        "editorHint": "Follow the company default limit or set a custom limit. The change applies to future checks and never edits existing documents.",
+        "currencyNote": "Amounts are in the company currency: {currency}.",
+        "modeLabel": "Limit applied to this customer",
+        "defaultOption": "Follow the company default ({amount} {currency})",
+        "defaultOptionHint": "Changes automatically when the default limit changes in Finance settings.",
+        "customOption": "Set a custom limit",
+        "customOptionHint": "A value different from the default; zero exempts the customer from a positive default.",
+        "amountLabel": "Custom credit limit",
+        "amountHint": "Enter a non-negative amount in the company currency. Zero means no ceiling (not cash-only).",
+        "amountPlaceholder": "0",
+        "save": "Save credit limit",
+        "conflictTitle": "The credit limit or default changed since the page opened",
+        "conflictBody": "The latest customer limit and company default are loaded. Review the values and save again if needed.",
+        "reload": "Reload current values",
+        "viewOnly": "View only: editing the credit limit needs both partner management and finance setup management.",
+        "errors": {
+          "required": "Enter an amount; use 0 for no ceiling.",
+          "invalid": "Enter a valid non-negative amount. Use 0 for no ceiling.",
+          "tooLarge": "The amount is above the allowed maximum.",
+          "sameAsDefault": "A custom limit must differ from the company default. Choose «Follow the company default» instead.",
+          "amountInvalid": "The amount is not valid. It must be non-negative, match the currency precision and differ from the company default.",
+          "conflict": "The credit limit or default changed since the page opened. Reload the latest values and try again.",
+          "forbidden": "You may not edit this customer's credit limit.",
+          "notFound": "The partner does not exist or is not eligible for a credit limit.",
+          "reloadFailed": "The latest values could not be loaded. Try again."
+        }
       }
     },
     "setup": {
@@ -309,7 +346,7 @@
     },
     "settingsGroups": {
       "setup": "Setup",
-      "accounting": "Analytics and closing",
+      "accounting": "Analytics, credit and closing",
       "zatca": "E-invoicing",
       "audit": "Audit log",
       "label": "Finance settings sections",
@@ -388,13 +425,13 @@
       },
       "presets": {
         "title": "Section presets by sector",
-        "hint": "A preset sets several sections at once. Choose one to see what would change; nothing is written until you confirm.",
+        "hint": "A preset sets several sections and customer credit limits at once. Choose one to see what would change; nothing is written until you confirm.",
         "apply": "Apply preset",
         "current": "Current",
         "nothingToChange": "The sections already match this preset.",
-        "preview": "Sections that would change: {count}",
+        "preview": "Changes: {count}",
         "confirmTitle": "Apply the «{name}» preset?",
-        "confirmBody": "Only the sections listed change. The data of switched-off sections is kept.",
+        "confirmBody": "Only the listed section switches and customer credit limits change. The data of switched-off sections is kept.",
         "services": "Services",
         "servicesHint": "Service and consulting companies.",
         "trading": "Trading",
@@ -404,7 +441,8 @@
         "import_distribution": "Import and distribution",
         "import_distributionHint": "Importing in several currencies, and distribution.",
         "vendorBillSegregation": "Vendor bill segregation of duties",
-        "segregationInheritedNote": "Vendor bill segregation policy is inherited from {company}, so this preset applies module switches only.",
+        "creditLimitMode": "Customer credit limits",
+        "segregationInheritedNote": "Vendor bill segregation policy is inherited from {company}, so this preset applies only the module switches and customer credit limits.",
         "approvalsHintOff": "To enable approval workflows after applying a preset, turn on the Approvals section below and create a default process.",
         "approvalsHintOn": "You can create the default vendor bill approval process directly or customize policies below.",
         "createDefaultProcess": "Create default vendor bill process",
@@ -446,6 +484,37 @@
       }
     },
     "settings": {
+      "creditLimits": {
+        "title": "Customer credit limits",
+        "hint": "Control the credit-limit check on sales-order confirmation and customer invoice posting. Per-customer limits are set on each partner's page.",
+        "mode": {
+          "label": "What happens when the limit is exceeded",
+          "hint": "Applies to this company only and is evaluated on every later order confirmation and invoice posting, including existing drafts.",
+          "options": {
+            "off": "Off",
+            "offHint": "No credit-limit check on order confirmation or invoice posting. Saved limits stay as they are.",
+            "warn": "Warn only",
+            "warnHint": "The order confirms and the invoice posts, then a non-blocking warning shows on the record after success.",
+            "block": "Block order confirmation",
+            "blockHint": "Confirming a sales order above the limit is refused. Customer invoice posting is never blocked and only shows a warning."
+          }
+        },
+        "default": {
+          "label": "Company default credit limit",
+          "hint": "Applies to customers that follow the default. Zero means no credit ceiling (not cash-only)."
+        },
+        "scopeNoteTitle": "Scope",
+        "scopeNote": "This setting belongs to this company only; an independent branch has its own, and a new branch starts with a copy of the parent's setting and then owns it. The check counts the customer's receivables with the company and its branches, not this branch alone.",
+        "documentsNoteTitle": "Affected documents",
+        "documentsNote": "The setting never edits existing documents or blocks sending quotations. Only «Block» refuses order confirmation, and customer invoice posting is never blocked. Credit notes are outside the credit check.",
+        "readOnly": "View only: editing credit limits needs the finance setup management right in the current company and its parent.",
+        "errors": {
+          "modeInvalid": "Choose one of the available handling modes.",
+          "amountRequired": "Enter an amount; use 0 for no ceiling.",
+          "amountInvalid": "Enter a valid non-negative amount at the currency precision. Use 0 for no ceiling.",
+          "amountTooLarge": "The amount is above the allowed maximum."
+        }
+      },
       "approvals": {
         "title": "Approval and segregation policies",
         "hint": "Configure segregation of duties and approval rules per document kind, along with payment posting mode and approved invoice age limits.",

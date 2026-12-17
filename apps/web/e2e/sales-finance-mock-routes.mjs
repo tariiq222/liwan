@@ -161,7 +161,8 @@ export function handleSalesFinance(req, path, json) {
     if (found.invoice.state !== 'draft') json(422, { code: 'not_draft', message: 'the record must be in the draft state' })
     else {
       Object.assign(found.invoice, { state: 'posted', number: `INV/2026/${String(found.invoice.id).padStart(5, '0')}` })
-      json(200, financeDetail(found))
+      // Posting carries the action-only warnings array; the record read stays plain.
+      json(200, { ...financeDetail(found), warnings: [] })
     }
   } else return false
   return true
