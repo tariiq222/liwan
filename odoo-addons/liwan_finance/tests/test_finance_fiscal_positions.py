@@ -951,3 +951,60 @@ class TestFinanceFiscalPositions(LiwanFinanceWriteCase):
         root_detail = self.api('GET', f'{FPOS}/{root_manual["id"]}')
         self.assertEqual(root_detail.status_code, 200, root_detail.text)
         self.assertEqual(root_detail.json()['company'], {'id': self.company.id, 'name': self.company.name})
+
+    def test_branch_reads_the_roots_chart_setup_only_with_a_finance_capability_that_needs_it(self):
+        """A branch user reads the root's taxes, tax groups, repartition lines and fiscal positions only where they hold a
+        finance capability whose routes read them; stock opens those models to every internal user, so any other branch
+        staff keeps the core fence. The accounts of the shared chart follow the core fence for everyone."""
+        branch = self.env['res.company'].create({
+            'name': 'Chart Setup Branch', 'parent_id': self.company.id, 'country_id': self.sa.id,
+        })
+        journals_only = self.env['liwan.access.role'].with_company(branch)._liwan_access_create({
+            'key': 'finance_branch_journals_only', 'name_ar': 'قارئ دفاتر الفرع',
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([
+                ('key', '=', 'finance.journals.read'),
+            ]).ids)],
+        })
+        roles = {
+            'manager': self.env.ref('liwan_finance.role_finance_manager'),
+            'accountant': self.env.ref('liwan_finance.role_finance_accountant'),
+            'auditor': self.env.ref('liwan_finance.role_finance_auditor'),
+            'journals_only': journals_only,
+            'staff': None,
+        }
+        users = {}
+        for key, role in roles.items():
+            users[key] = new_test_user(
+                self.env, login=f'chart_setup_{key}', password=PASSWORD, name=f'Chart Setup {key}',
+                groups='liwan_core.group_employee', company_id=branch.id, company_ids=[Command.set(branch.ids)],
+            )
+            if role:
+                self.env['liwan.access.service']._liwan_replace_assignments(users[key], [
+                    {'role_id': role.id, 'company_id': branch.id},
+                ])
+        root_records = {
+            'account.tax': self.sa_sales_15,
+            'account.tax.group': self.sa_sales_15.tax_group_id,
+            'account.tax.repartition.line': self.sa_sales_15.invoice_repartition_line_ids[:1],
+            'account.fiscal.position': self.ksa,
+        }
+        root_account = self._vat_account(self.company)
+        for key in ('manager', 'accountant', 'auditor', 'journals_only', 'staff'):
+            holds = key in ('manager', 'accountant', 'auditor')
+            user = users[key]
+            self.env.invalidate_all()
+            service = self.env['liwan.access.service'].with_user(user).with_company(branch)
+            for model_name, record in root_records.items():
+                self.assertTrue(record, model_name)
+                companies = service._liwan_model_company_ids(model_name, 'read')
+                self.assertIn(branch.id, companies, (key, model_name))
+                self.assertEqual(self.company.id in companies, holds, (key, model_name))
+                # A write never widens, whatever the capability.
+                self.assertNotIn(self.company.id, service._liwan_model_company_ids(model_name, 'write'), (key, model_name))
+                visible = self.env[model_name].with_user(user).with_company(branch).search([('id', '=', record.id)])
+                self.assertEqual(bool(visible), holds, (key, model_name))
+            # The chart accounts are not narrowed: they follow the core fence for every branch user.
+            self.assertIn(self.company.id, service._liwan_model_company_ids('account.account', 'read'), key)
+            self.assertTrue(
+                self.env['account.account'].with_user(user).with_company(branch).search([('id', '=', root_account.id)]), key,
+            )
