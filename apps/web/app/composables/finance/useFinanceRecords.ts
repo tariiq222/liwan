@@ -8,6 +8,8 @@ import {
   FinanceAccountListSchema,
   FinanceAccountSchema,
   FinanceJournalListSchema,
+  FinanceReconcileModelListSchema,
+  FinanceReconcileModelSchema,
   FinanceJournalSchema,
   FinancePaymentTermListSchema,
   FinancePaymentTermSchema,
@@ -17,6 +19,8 @@ import {
   type FinanceAssetProfilePatch,
   type FinanceAccountCreate,
   type FinanceAccountPatch,
+  type FinanceReconcileModelCreate,
+  type FinanceReconcileModelPatch,
   type FinanceJournalCreate,
   type FinanceJournalPatch,
   type FinancePaymentTermCreate,
@@ -25,10 +29,11 @@ import {
   type FinanceTaxPatch,
 } from '@liwan/contracts'
 import type { RecordParams } from '@/components/finance/records/recordParams'
+import { financeBankKeys } from './useFinanceBank'
 
-// The setup records of a company: accounts, journals, taxes, payment terms and asset profiles. Each has a list (with an archived switch), a create,
+// The setup records of a company: accounts, journals, taxes, payment terms, asset profiles and bank reconciliation rules. Each has a list (with an archived switch), a create,
 // a patch and an archive/unarchive; a write waits for the server and the lists refresh from the answer.
-export type SetupResource = 'accounts' | 'journals' | 'taxes' | 'payment-terms' | 'asset-profiles'
+export type SetupResource = 'accounts' | 'journals' | 'taxes' | 'payment-terms' | 'asset-profiles' | 'reconcile-models'
 
 const PATHS: Record<SetupResource, string> = {
   accounts: '/api/v1/finance/accounts',
@@ -36,6 +41,7 @@ const PATHS: Record<SetupResource, string> = {
   taxes: '/api/v1/finance/taxes',
   'payment-terms': '/api/v1/finance/payment-terms',
   'asset-profiles': '/api/v1/finance/asset-profiles',
+  'reconcile-models': '/api/v1/finance/reconcile-models',
 }
 
 export const financeRecordKeys = {
@@ -76,6 +82,8 @@ function useWrite<T, I>(resource: SetupResource, request: (input: I) => (path: s
     onSuccess: () => Promise.all([
       qc.invalidateQueries({ queryKey: financeRecordKeys.resource(resource) }),
       qc.invalidateQueries({ queryKey: ['finance', resource === 'payment-terms' ? 'paymentTerms' : resource] }),
+      // Archiving a rule removes its pending proposals from the statements.
+      ...(resource === 'reconcile-models' ? [qc.invalidateQueries({ queryKey: financeBankKeys.all })] : []),
     ]),
   })
 }
@@ -113,3 +121,9 @@ export const useSetupAssetProfile = (id: MaybeRefOrGetter<number | null>, enable
 export const useCreateSetupAssetProfile = () => useWrite('asset-profiles', create<FinanceAssetProfileCreate>(), FinanceAssetProfileSchema)
 export const usePatchSetupAssetProfile = () => useWrite('asset-profiles', patch<FinanceAssetProfilePatch>(), FinanceAssetProfileSchema)
 export const useArchiveSetupAssetProfile = () => useWrite('asset-profiles', archive(), FinanceAssetProfileSchema)
+
+export const useSetupReconcileModels = (params: MaybeRefOrGetter<RecordParams>, enabled: MaybeRefOrGetter<boolean> = true) => useList('reconcile-models', FinanceReconcileModelListSchema, params, enabled)
+export const useSetupReconcileModel = (id: MaybeRefOrGetter<number | null>, enabled: MaybeRefOrGetter<boolean> = true) => useItem('reconcile-models', FinanceReconcileModelSchema, id, enabled)
+export const useCreateSetupReconcileModel = () => useWrite('reconcile-models', create<FinanceReconcileModelCreate>(), FinanceReconcileModelSchema)
+export const usePatchSetupReconcileModel = () => useWrite('reconcile-models', patch<FinanceReconcileModelPatch>(), FinanceReconcileModelSchema)
+export const useArchiveSetupReconcileModel = () => useWrite('reconcile-models', archive(), FinanceReconcileModelSchema)

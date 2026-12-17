@@ -8,6 +8,12 @@ const CODE_KEYS = {
   balance_mismatch: 'balanceMismatch',
   account_mismatch: 'accountMismatch',
   has_reconciliations: 'hasReconciliations',
+  rules_disabled: 'rulesDisabled',
+  rule_inactive: 'ruleInactive',
+  conflict: 'conflict',
+  exchange_config_missing: 'exchangeConfigMissing',
+  module_disabled: 'moduleDisabled',
+  rule_unbalanced: 'ruleUnbalanced',
 } as const
 
 export function bankErrorKey(code: string): string | null {

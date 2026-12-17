@@ -14,6 +14,7 @@ const activePolicy = {
 const activeSettings = FinanceSettingsSchema.parse({
   modules: { assets: true, budgets: true, analytic: true, multi_currency: false, recurring: false, cheques: false, approvals: true },
   statement_locked_lines: 'refuse_file',
+  auto_match_scope: 'certain_only',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
   fx_revaluation_method: 'open_items',
@@ -81,7 +82,7 @@ const meta = {
   parameters: {
     layout: 'padded',
     a11y: { test: 'error' },
-    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:141', 'بطاقة سياسات الموافقات وفصل المهام لكل نوع مستند في تبويب الأقسام بإعدادات المالية.'),
+    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:142', 'بطاقة سياسات الموافقات وفصل المهام لكل نوع مستند في تبويب الأقسام بإعدادات المالية.'),
     ...handlers,
   },
   args: {

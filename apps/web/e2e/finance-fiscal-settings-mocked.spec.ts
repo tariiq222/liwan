@@ -73,6 +73,7 @@ const DEFAULT_POLICY_ROW = { segregation: 'off' as const, approval: 'off' as con
 const INITIAL_SETTINGS: FinanceSettings = {
   modules: SECTION_MODULES,
   statement_locked_lines: 'refuse_file',
+  auto_match_scope: 'certain_only',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
   fx_revaluation_method: 'open_items',

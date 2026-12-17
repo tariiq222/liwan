@@ -7,11 +7,15 @@ import {
   FinanceBankImportResultSchema,
   FinanceBankImportReadSchema,
   FinanceBankLineSchema,
+  FinanceBankProposalsBatchConfirmResultSchema,
   FinanceBankStatementDetailSchema,
   FinanceBankStatementListSchema,
   FinanceJournalListSchema,
   FinanceReconcileProposalListSchema,
   type FinanceBankImport,
+  type FinanceBankProposalConfirm,
+  type FinanceBankProposalReject,
+  type FinanceBankProposalsBatchConfirm,
   type FinanceBankReconcile,
   type FinanceBankStatementPatch,
   type FinanceBankStatementCreate,
@@ -123,6 +127,27 @@ export function useAutoReconcileFinanceBankStatement() {
   const { $api } = useApi()
   return useBankWrite(({ id, apply }: { id: number; apply: boolean }) =>
     $api(`/api/v1/finance/bank-statements/${id}/auto-reconcile`, { method: 'POST', body: { apply }, schema: FinanceBankAutoReconcileSchema }))
+}
+
+/** Books the rule proposed for a line and reconciles it; the answer is the line as it is now. */
+export function useConfirmFinanceBankProposal() {
+  const { $api } = useApi()
+  return useBankWrite(({ lineId, body }: { lineId: number; body: FinanceBankProposalConfirm }) =>
+    $api(`/api/v1/finance/bank-statement-lines/${lineId}/proposal/confirm`, { method: 'POST', body, schema: FinanceBankLineSchema }))
+}
+
+/** Turns a proposal down: the rule is not proposed on that line again and the line stays open. */
+export function useRejectFinanceBankProposal() {
+  const { $api } = useApi()
+  return useBankWrite(({ lineId, body }: { lineId: number; body: FinanceBankProposalReject }) =>
+    $api(`/api/v1/finance/bank-statement-lines/${lineId}/proposal/reject`, { method: 'POST', body, schema: FinanceBankLineSchema }))
+}
+
+/** Confirms up to 200 proposals of a statement, each in its own step: the answer names the lines booked and each refusal. */
+export function useConfirmFinanceBankProposals() {
+  const { $api } = useApi()
+  return useBankWrite(({ id, body }: { id: number; body: FinanceBankProposalsBatchConfirm }) =>
+    $api(`/api/v1/finance/bank-statements/${id}/proposals/confirm`, { method: 'POST', body, schema: FinanceBankProposalsBatchConfirmResultSchema }))
 }
 
 /** Corrects the name and the balances of a statement; the lines are not edited here. */

@@ -3,9 +3,11 @@ import type { FinanceBankAutoReconcile } from '@liwan/contracts'
 import { useAutoReconcileFinanceBankStatement } from '@/composables/finance/useFinanceBank'
 import { financeErrorMessage } from '../financeErrors'
 import { bankErrorKey } from './bankErrors'
+import { autoMatchCounts } from './bankModel'
 
-// Matches a statement's open lines that have exactly one certain item. The first press only reports what would happen;
-// writing needs the second, explicit one. Ambiguous and unmatched lines are left to a person, never guessed.
+// Matches a statement's open lines that have exactly one certain item, and, when the company matches with review, proposes the
+// reconciliation rules on the lines no item settles. The first press only reports what would happen; writing needs the second,
+// explicit one, and a proposal is only saved for a person to confirm. Ambiguous and unmatched lines are left to a person, never guessed.
 const props = defineProps<{ statementId: number }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
@@ -22,8 +24,8 @@ async function run(apply: boolean) {
     error.value = financeErrorMessage(cause, bankErrorKey, t)
   }
 }
-const failed = computed(() => result.value?.review.filter(item => item.reason === 'failed') ?? [])
-const toReview = computed(() => result.value?.review.filter(item => item.reason !== 'failed').length ?? 0)
+const counts = computed(() => result.value ? autoMatchCounts(result.value) : null)
+const actionable = computed(() => (counts.value?.matched ?? 0) + (counts.value?.proposed ?? 0))
 </script>
 
 <template>
@@ -33,16 +35,20 @@ const toReview = computed(() => result.value?.review.filter(item => item.reason 
       <UAlert
         :color="result.applied ? 'success' : 'info'"
         variant="subtle"
-        :title="t(result.applied ? 'financeBank.auto.applied' : 'financeBank.auto.found', { matched: result.matched.length, review: toReview }, result.matched.length)"
+        :title="t(result.applied ? 'financeBank.auto.applied' : 'financeBank.auto.found', { matched: counts!.matched, review: counts!.review }, counts!.matched)"
         data-testid="finance-bank-auto-result"
       >
-        <template v-if="failed.length" #description>{{ t('financeBank.auto.failed', { count: failed.length }, failed.length) }}</template>
+        <template v-if="counts!.proposed || counts!.unbalanced || counts!.failed" #description>
+          <p v-if="counts!.proposed" data-testid="finance-bank-auto-proposed">{{ t(result.applied ? 'financeBank.auto.proposedApplied' : 'financeBank.auto.proposedFound', { count: counts!.proposed }, counts!.proposed) }}</p>
+          <p v-if="counts!.unbalanced" data-testid="finance-bank-auto-unbalanced">{{ t('financeBank.auto.unbalanced', { count: counts!.unbalanced }, counts!.unbalanced) }}</p>
+          <p v-if="counts!.failed">{{ t('financeBank.auto.failed', { count: counts!.failed }, counts!.failed) }}</p>
+        </template>
       </UAlert>
     </template>
     <div class="flex flex-wrap items-center gap-2">
       <UButton v-if="!result || result.applied" color="neutral" variant="outline" icon="i-lucide-wand-sparkles" :disabled="!hydrated" :loading="call.isPending.value" :label="t('financeBank.auto.check')" data-testid="finance-bank-auto-check" @click="run(false)" />
       <template v-else>
-        <UButton color="primary" :disabled="!hydrated || !result.matched.length" :loading="call.isPending.value" :label="t('financeBank.auto.apply', { count: result.matched.length }, result.matched.length)" data-testid="finance-bank-auto-apply" @click="run(true)" />
+        <UButton color="primary" :disabled="!hydrated || !actionable" :loading="call.isPending.value" :label="t('financeBank.auto.apply', { count: actionable }, actionable)" data-testid="finance-bank-auto-apply" @click="run(true)" />
         <UButton color="neutral" variant="outline" :disabled="call.isPending.value" :label="t('app.cancel')" @click="result = null" />
       </template>
     </div>

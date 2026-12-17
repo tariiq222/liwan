@@ -3,17 +3,23 @@ import type { TableColumn } from '@nuxt/ui'
 import type { FinanceReconcileProposal } from '@liwan/contracts'
 import Money from '../invoices/Money.vue'
 import AccountPicker from '../AccountPicker.vue'
+import BankRuleProposalCard from './BankRuleProposalCard.vue'
 import { canWriteOffTo, toggleSelected } from './reconcileModel'
 import type { BankReconcileState } from './useBankReconcilePage'
 
 // The main column of a line's reconciliation page: the line, the open items to tick (the exact-amount ones are
 // marked), the difference that remains with the account that takes it, and the inline confirmation. A line that is
-// already reconciled shows a note and no action.
-defineProps<{ page: BankReconcileState }>()
+// already reconciled shows a note and no action. A rule's proposal on the line comes first, to confirm or reject. An open item in
+// another currency shows what is left in its own currency and the exchange difference reconciling it would book. The leftover is
+// booked on an account or by a reconciliation rule.
+const props = defineProps<{ page: BankReconcileState }>()
 const { t } = useI18n()
 const dash = computed(() => t('app.notAvailable'))
 
 const end = { class: { th: 'text-end', td: 'text-end' } }
+const foreignItems = computed(() => props.page.proposals.some(item => item.currency !== props.page.statement?.currency || item.estimated_exchange_difference !== 0))
+const modeItems = computed(() => (['account', 'rule'] as const).map(value => ({ value, label: t(`financeBank.reconcile.modes.${value}`) })))
+const ruleItems = computed(() => props.page.rules.map(rule => ({ value: rule.id, label: rule.name })))
 const columns = computed<TableColumn<FinanceReconcileProposal>[]>(() => [
   { id: 'date', header: t('financeBank.columns.date') },
   { id: 'entry', header: t('financeBank.reconcile.entry') },
@@ -21,6 +27,7 @@ const columns = computed<TableColumn<FinanceReconcileProposal>[]>(() => [
   { id: 'partner', header: t('financeBank.columns.partner') },
   { id: 'account', header: t('financeBank.reconcile.account') },
   { id: 'amount_residual', header: t('financeBank.columns.residual'), meta: end },
+  ...(foreignItems.value ? [{ id: 'currency_residual', header: t('financeBank.reconcile.itemCurrency'), meta: end }] : []),
 ])
 </script>
 
@@ -32,6 +39,7 @@ const columns = computed<TableColumn<FinanceReconcileProposal>[]>(() => [
         <div class="flex items-center justify-between gap-3"><dt class="text-muted">{{ t('financeBank.columns.label') }}</dt><dd class="font-semibold text-highlighted">{{ page.line.payment_ref }}</dd></div>
         <div class="flex items-center justify-between gap-3"><dt class="text-muted">{{ t('financeBank.columns.partner') }}</dt><dd>{{ page.line.partner?.name ?? dash }}</dd></div>
         <div class="flex items-center justify-between gap-3"><dt class="text-muted">{{ t('financeBank.columns.amount') }}</dt><dd><Money :amount="page.line.amount" :currency="page.statement.currency" /></dd></div>
+        <div v-if="page.line.foreign_currency && page.line.amount_currency !== null" class="flex items-center justify-between gap-3"><dt class="text-muted">{{ t('financeBank.foreign.line') }}</dt><dd data-testid="finance-bank-foreign-amount"><Money :amount="page.line.amount_currency" :currency="page.line.foreign_currency" /></dd></div>
         <div class="flex items-center justify-between gap-3"><dt class="text-muted">{{ t('financeBank.columns.residual') }}</dt><dd class="font-semibold text-highlighted"><Money :amount="page.line.amount_residual" :currency="page.statement.currency" /></dd></div>
       </dl>
     </SharedRecordSection>
@@ -40,6 +48,7 @@ const columns = computed<TableColumn<FinanceReconcileProposal>[]>(() => [
 
     <template v-else>
       <UAlert v-if="page.actionError" role="alert" color="error" variant="subtle" :title="page.actionError" data-testid="finance-bank-reconcile-error" />
+      <BankRuleProposalCard v-if="page.proposal" :page="page" :proposal="page.proposal" />
 
       <SharedRecordSection variant="list" :title="t('financeBank.reconcile.proposals')" :description="t('financeBank.reconcile.proposalsHint')" data-testid="finance-bank-proposals">
         <SharedPageState empty-icon="i-lucide-landmark" :loading="page.proposalsQuery.isLoading" :error="page.proposalsQuery.error" :empty="!page.proposalsQuery.isLoading && !page.proposals.length" :empty-text="t('financeBank.reconcile.noProposals')" @retry="page.proposalsQuery.refetch">
@@ -56,6 +65,12 @@ const columns = computed<TableColumn<FinanceReconcileProposal>[]>(() => [
               <template #partner-cell="{ row }">{{ row.original.partner?.name ?? dash }}</template>
               <template #account-cell="{ row }">{{ row.original.account.name }}</template>
               <template #amount_residual-cell="{ row }"><Money :amount="row.original.amount_residual" :currency="page.statement.currency" /></template>
+              <template #currency_residual-cell="{ row }">
+                <span class="flex flex-col items-end">
+                  <Money :amount="row.original.amount_residual_currency" :currency="row.original.currency" />
+                  <span class="text-xs text-muted" :data-testid="`finance-bank-exchange-${row.original.id}`">{{ t('financeBank.reconcile.exchangeDifference') }}: <Money :amount="row.original.estimated_exchange_difference" /></span>
+                </span>
+              </template>
               <template #mobile-row="{ row }">
                 <div class="flex min-w-0 items-start gap-3">
                 <UCheckbox
@@ -73,6 +88,10 @@ const columns = computed<TableColumn<FinanceReconcileProposal>[]>(() => [
                   </span>
                   <span class="truncate text-sm text-muted">{{ row.partner?.name ?? dash }} · {{ row.account.name }}</span>
                   <Money :amount="row.amount_residual" :currency="page.statement.currency" />
+                  <span v-if="row.currency !== page.statement.currency || row.estimated_exchange_difference !== 0" class="grid gap-0.5 text-sm text-muted">
+                    <span>{{ t('financeBank.reconcile.itemCurrency') }}: <Money :amount="row.amount_residual_currency" :currency="row.currency" /></span>
+                    <span>{{ t('financeBank.reconcile.exchangeDifference') }}: <Money :amount="row.estimated_exchange_difference" /></span>
+                  </span>
                 </div>
                 </div>
               </template>
@@ -90,17 +109,27 @@ const columns = computed<TableColumn<FinanceReconcileProposal>[]>(() => [
           </dl>
           <div v-if="!page.balanced" class="grid gap-4" data-testid="finance-bank-writeoff">
             <UAlert color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="t('financeBank.reconcile.writeOffHint')" />
-            <UFormField :label="t('financeBank.reconcile.writeOffAccount')" name="finance-bank-writeoff-account" required>
-              <AccountPicker id="finance-bank-writeoff-account" v-model="page.writeOff.accountId" :allow="canWriteOffTo" :placeholder="t('financeBank.reconcile.accountPlaceholder')" :disabled="!page.hydrated || page.pending" />
+            <UFormField :label="t('financeBank.reconcile.writeOffMode')" name="finance-bank-writeoff-mode">
+              <USelect id="finance-bank-writeoff-mode" v-model="page.writeOff.mode" class="w-full" :items="modeItems" :disabled="!page.hydrated || page.pending" data-testid="finance-bank-writeoff-mode" />
             </UFormField>
-            <UFormField :label="t('financeBank.reconcile.writeOffLabel')" name="finance-bank-writeoff-label">
-              <UInput id="finance-bank-writeoff-label" v-model="page.writeOff.label" class="w-full" maxlength="255" :disabled="!page.hydrated || page.pending" />
-            </UFormField>
+            <template v-if="page.writeOff.mode === 'rule'">
+              <UFormField :label="t('financeBank.reconcile.rule')" name="finance-bank-writeoff-rule" :help="ruleItems.length ? t('financeBank.reconcile.ruleHint') : t('financeBank.reconcile.noRules')" required>
+                <USelect id="finance-bank-writeoff-rule" :model-value="page.writeOff.ruleId ?? undefined" @update:model-value="value => { page.writeOff.ruleId = (value as number | undefined) ?? null }" class="w-full" :items="ruleItems" :placeholder="t('financeBank.reconcile.rulePlaceholder')" :disabled="!page.hydrated || page.pending || !ruleItems.length" data-testid="finance-bank-writeoff-rule" />
+              </UFormField>
+            </template>
+            <template v-else>
+              <UFormField :label="t('financeBank.reconcile.writeOffAccount')" name="finance-bank-writeoff-account" required>
+                <AccountPicker id="finance-bank-writeoff-account" v-model="page.writeOff.accountId" :allow="canWriteOffTo" :placeholder="t('financeBank.reconcile.accountPlaceholder')" :disabled="!page.hydrated || page.pending" />
+              </UFormField>
+              <UFormField :label="t('financeBank.reconcile.writeOffLabel')" name="finance-bank-writeoff-label">
+                <UInput id="finance-bank-writeoff-label" v-model="page.writeOff.label" class="w-full" maxlength="255" :disabled="!page.hydrated || page.pending" />
+              </UFormField>
+            </template>
           </div>
           <SharedInlineConfirm v-if="page.confirming" :title="t('financeBank.reconcile.confirm')" :description="t('financeBank.reconcile.confirmHint')" :confirm-label="t('financeBank.reconcile.action')" color="primary" :pending="page.pending" :disabled="!page.hydrated || !page.body" @confirm="page.submit()" @cancel="page.confirming = false" />
           <div v-else class="flex flex-wrap items-center justify-between gap-3">
             <p v-if="!page.body" class="text-xs text-muted" data-testid="finance-bank-reconcile-hint">
-              {{ t(!page.balanced && page.selected.length ? 'financeBank.reconcile.reviewHintWriteOff' : 'financeBank.reconcile.reviewHintNoSelection') }}
+              {{ t(!page.balanced && page.selected.length ? (page.writeOff.mode === 'rule' ? 'financeBank.reconcile.reviewHintRule' : 'financeBank.reconcile.reviewHintWriteOff') : 'financeBank.reconcile.reviewHintNoSelection') }}
             </p>
             <UButton class="ms-auto" color="primary" icon="i-lucide-link" :disabled="!page.hydrated || !page.body" :label="t('financeBank.reconcile.review')" data-testid="finance-bank-reconcile-review" @click="page.confirming = true" />
           </div>

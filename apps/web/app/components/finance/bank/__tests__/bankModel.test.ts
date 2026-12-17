@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { bankErrorKey } from '../bankErrors'
-import { hasEndDifference, lineState, reconcilePath, roundMoney, sameMoney, statementPath, statementSummary } from '../bankModel'
+import type { FinanceBankAutoReconcile, FinanceBankRuleProposal } from '@liwan/contracts'
+import { autoMatchCounts, BATCH_CONFIRM_LIMIT, hasEndDifference, lineState, pendingProposals, reconcilePath, roundMoney, sameMoney, statementPath, statementSummary } from '../bankModel'
 
-const line = (id: number, amount: number, reconciled: boolean) => ({ id, date: '2026-09-01', payment_ref: 'x', partner: null, amount, is_reconciled: reconciled, amount_residual: reconciled ? 0 : amount })
+const line = (id: number, amount: number, reconciled: boolean) => ({ id, date: '2026-09-01', payment_ref: 'x', partner: null, amount, foreign_currency: null, amount_currency: null, is_reconciled: reconciled, amount_residual: reconciled ? 0 : amount, proposal: null })
 
 describe('bank money', () => {
   it('compares to the cent', () => {
@@ -39,5 +40,54 @@ describe('bank error codes', () => {
     expect(bankErrorKey('not_balanced')).toBe('financeBank.errors.notBalanced')
     expect(bankErrorKey('invalid_state')).toBe('financeBank.errors.invalidState')
     expect(bankErrorKey('boom')).toBeNull()
+  })
+
+  it.each([
+    ['rules_disabled', 'rulesDisabled'],
+    ['rule_inactive', 'ruleInactive'],
+    ['invalid_state', 'invalidState'],
+    ['conflict', 'conflict'],
+    ['period_locked', 'periodLocked'],
+    ['not_balanced', 'notBalanced'],
+    ['exchange_config_missing', 'exchangeConfigMissing'],
+    ['module_disabled', 'moduleDisabled'],
+    ['rule_unbalanced', 'ruleUnbalanced'],
+  ])('words the %s refusal', (code, key) => {
+    expect(bankErrorKey(code)).toBe(`financeBank.errors.${key}`)
+  })
+})
+
+const proposal: FinanceBankRuleProposal = { id: 5, state: 'pending', rule: { id: 2, name: 'رسوم' }, lines: [], total: 10, company_total: 10, balanced: true }
+
+describe('a line a rule proposed', () => {
+  it('is proposed until it is reconciled', () => {
+    expect(lineState({ is_reconciled: false, proposal })).toBe('proposed')
+    expect(lineState({ is_reconciled: true, proposal })).toBe('reconciled')
+    expect(lineState({ is_reconciled: false, proposal: null })).toBe('open')
+  })
+
+  it('lists the pending proposals of the open lines', () => {
+    const lines = [{ ...line(1, 5, false), proposal }, line(2, 5, false), { ...line(3, 5, true), proposal }]
+    expect(pendingProposals(lines).map(item => item.line.id)).toEqual([1])
+    expect(BATCH_CONFIRM_LIMIT).toBe(200)
+  })
+})
+
+describe('the figures of an automatic matching', () => {
+  const booking = { rule: { id: 2, name: 'رسوم' }, lines: [], total: 1, company_total: 1, balanced: true }
+  it('counts what was matched, proposed and left to a person', () => {
+    const result: FinanceBankAutoReconcile = {
+      applied: false,
+      scope: 'rules_with_review',
+      matched: [{ line_id: 1, move_line_id: 9, entry: 'INV/1' }],
+      proposed: [{ ...booking, line_id: 2, proposal_id: null }, { ...booking, line_id: 3, proposal_id: null }],
+      review: [
+        { line_id: 4, reason: 'ambiguous', candidates: [1, 2] },
+        { line_id: 5, reason: 'no_match', candidates: [] },
+        { line_id: 6, reason: 'rule_unbalanced', candidates: [] },
+        { line_id: 7, reason: 'failed', candidates: [], message: 'locked' },
+      ],
+    }
+    expect(autoMatchCounts(result)).toEqual({ matched: 1, proposed: 2, review: 3, unbalanced: 1, failed: 1 })
   })
 })

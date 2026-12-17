@@ -17,6 +17,7 @@ const defaultRow = { segregation: 'off' as const, approval: 'off' as const, thre
 const settings: FinanceSettings = {
   modules: { assets: true, budgets: true, analytic: true, multi_currency: true, recurring: false, cheques: false, approvals: false },
   statement_locked_lines: 'refuse_file',
+  auto_match_scope: 'certain_only',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
   fx_revaluation_method: 'open_items',

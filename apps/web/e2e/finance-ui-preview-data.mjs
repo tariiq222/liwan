@@ -84,6 +84,7 @@ const DEFAULT_POLICY_ROW = { segregation: 'off', approval: 'off', threshold: 0, 
 const financeSettings = {
   modules: { assets: true, budgets: true, analytic: true, multi_currency: true, recurring: true, cheques: true, approvals: true },
   statement_locked_lines: 'refuse_file',
+  auto_match_scope: 'certain_only',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
   fx_revaluation_method: 'open_items',

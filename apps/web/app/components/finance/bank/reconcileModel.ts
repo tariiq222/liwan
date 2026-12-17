@@ -20,22 +20,29 @@ export function selectedTotal(proposals: readonly Pick<FinanceReconcileProposal,
 /** What stays uncleared: the line's residual less the ticked items. */
 export const remainingDifference = (lineResidual: number, selected: number) => roundMoney(lineResidual - selected)
 
+export type WriteOffMode = 'account' | 'rule'
+
+/** What books the difference: an account (with an optional label) or a reconciliation rule that clears all of it. */
 export interface WriteOff {
+  mode: WriteOffMode
   accountId: number | null
   label: string
+  ruleId: number | null
 }
 
 /**
- * The reconcile body: the ticked items, and, only while a difference remains, the account that takes it with its
- * optional label. Null when the contract would refuse it (nothing chosen, or a difference without an account).
+ * The reconcile body: the ticked items, and, only while a difference remains, what books it: the account with its optional
+ * label, or the rule. Null when the contract would refuse it (nothing chosen, or a difference without an account or rule).
  */
 export function buildReconcileBody(selected: readonly number[], difference: number, writeOff: WriteOff): FinanceBankReconcile | null {
   const writing = !sameMoney(difference, 0)
-  if (writing && !writeOff.accountId) return null
+  const byRule = writeOff.mode === 'rule'
+  if (writing && !(byRule ? writeOff.ruleId : writeOff.accountId)) return null
   const label = writeOff.label.trim()
   const parsed = FinanceBankReconcileSchema.safeParse({
     ...(selected.length ? { move_line_ids: [...selected] } : {}),
-    ...(writing ? { account_id: writeOff.accountId, ...(label ? { label } : {}) } : {}),
+    ...(writing && byRule ? { reconcile_model_id: writeOff.ruleId } : {}),
+    ...(writing && !byRule ? { account_id: writeOff.accountId, ...(label ? { label } : {}) } : {}),
   })
   return parsed.success ? parsed.data : null
 }
