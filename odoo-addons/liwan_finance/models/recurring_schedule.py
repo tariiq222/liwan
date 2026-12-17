@@ -36,6 +36,7 @@ HOLD_REASONS = [
     ('invoice_date_past', 'Check the invoice issue date.'), ('zatca_not_onboarded', 'Complete ZATCA onboarding.'),
     ('supplier_invoice_required', 'Check the supplier tax invoice.'), ('feature_not_included', 'Finance is unavailable.'),
     ('module_disabled', 'Recurring entries are disabled.'), ('posting_failed', 'Automatic posting failed.'),
+    ('missing_exchange_rate', 'Enter the exchange rate for the document date.'),
 ]
 
 
@@ -95,10 +96,18 @@ class AccountMove(models.Model):
                 control.check_schedule(move, vals['auto_post'])
             # Changing the interval of a running series must not replace its accountable author.
             starting = self.filtered(lambda move: move.auto_post == 'no')
-            if starting:
-                starting._liwan_schedule_write({_AUTHOR: self.env.uid})
+            system = starting.filtered(lambda move: move._liwan_system_scheduled())
+            if starting - system:
+                (starting - system)._liwan_schedule_write({_AUTHOR: self.env.uid})
+            if system:
+                system._liwan_schedule_write({_AUTHOR: self.env.ref('base.user_root').id})
             return {**vals, _HOLD: False}
         return vals
+
+    def _liwan_system_scheduled(self):
+        """Whether the system, not the user whose action led to it, schedules this document (an addon adds its own)."""
+        self.ensure_one()
+        return False
 
     def _liwan_schedule_write(self, values):
         with marked(self.env, {_SCHEDULE: self.ids}):
@@ -113,6 +122,22 @@ class AccountMove(models.Model):
         if self.auto_post != 'no':
             self._liwan_schedule_write({'auto_post': 'no'})
             self.env['liwan.finance.audit.event']._liwan_log('schedule_cleared', self, fields_written=('auto_post',), outcome=outcome)
+
+    def _liwan_kept_series(self):
+        return self.filtered(lambda move: move.auto_post_origin_id and move._liwan_schedulable())
+
+    def _unlink_next_draft_auto_post_moves(self):
+        # CE deletes the next draft of the series when an occurrence is reset. That draft may be held, frozen under an
+        # approval or already due, and deleting it ends the series silently. Finance keeps it; ``button_draft`` stops the
+        # reset occurrence instead, so posting it again neither copies again nor computes a date from a re-dated post.
+        return super(AccountMove, self - self._liwan_kept_series())._unlink_next_draft_auto_post_moves()
+
+    def button_draft(self):
+        kept = self._liwan_kept_series().filtered(lambda move: move.auto_post in PERIODIC)
+        result = super().button_draft()
+        for move in kept:
+            move._liwan_stop_schedule('reset_to_draft')
+        return result
 
     def _copy_recurring_entries(self):
         # CE sets the source's own origin and carries it to the new draft. Only this operation may do so.
@@ -151,6 +176,16 @@ class AccountMove(models.Model):
             return False
         return True
 
+    def _liwan_rate_missing(self):
+        """CE converts at 1:1 when no rate exists on or before the date it converts at (the invoice date, else the date)."""
+        company = self.company_id
+        if self.currency_id == company.currency_id:
+            return False
+        return not self.env['res.currency.rate'].search_count([
+            ('currency_id', '=', self.currency_id.id), ('company_id', 'in', (False, company.root_id.id)),
+            ('name', '<=', self.invoice_date or self.date), ('rate', '>', 0),
+        ], limit=1)
+
     def _liwan_schedule_verdict(self):
         self.ensure_one()
         company = self.company_id
@@ -173,6 +208,8 @@ class AccountMove(models.Model):
                         return 'hold', reason
             except PostingRefused:
                 return 'hold', 'approval_required'
+        if self._liwan_rate_missing():
+            return 'hold', 'missing_exchange_rate'
         tax = self._affect_tax_report()
         target = accounting_date(self)
         locked = is_period_locked(target, self.journal_id, tax, company=company)
@@ -188,7 +225,8 @@ class AccountMove(models.Model):
             if self.invoice_date != control.posting_day(self):
                 return 'post_anchored', None
         elif self.move_type == 'in_invoice':
-            if not self.currency_id.is_zero(self.amount_tax):
+            # Self-assessed (reverse charge) VAT nets to zero yet still claims input VAT, which needs the supplier's evidence.
+            if not self.currency_id.is_zero(self.amount_tax) or self.line_ids.filtered('tax_line_id'):
                 return 'hold', 'supplier_invoice_required'
             date_locked = is_period_locked(self.date, self.journal_id, tax, company=company)
             if locked or (date_locked and (
@@ -217,9 +255,9 @@ class AccountMove(models.Model):
     def _liwan_log_scheduled_post(self):
         self.env['liwan.finance.audit.event']._liwan_log('scheduled_posted', self, outcome=f'author:{self.liwan_recurring_author_id.id}')
 
-    def _liwan_hold_schedule(self, reason, detail='', *, copy=True):
+    def _liwan_hold_schedule(self, reason, detail=''):
         control.lock(self)
-        if copy and self.auto_post in PERIODIC and self.env['liwan.finance.settings']._liwan_module_enabled('recurring', self.company_id):
+        if self.auto_post in PERIODIC and self.env['liwan.finance.settings']._liwan_module_enabled('recurring', self.company_id):
             self._copy_recurring_entries()
         self._liwan_schedule_write({'auto_post': 'no', _HOLD: reason})
         self.env['liwan.finance.audit.event']._liwan_log(
@@ -286,6 +324,8 @@ class AccountMove(models.Model):
 
     def _liwan_recover_schedule(self):
         # CE's single-record fallback has rolled back the failed post and just logged its error.
+        # A document that cannot be held now keeps its schedule untouched, so the next run tries it again and the
+        # series never ends on a busy row or an unexpected error.
         for move in self.with_context(_liwan_scheduled=None):
             detail = html2plaintext(move.message_ids[:1].body or '').strip()[:200]
             try:
@@ -293,12 +333,11 @@ class AccountMove(models.Model):
                     control.lock_documents(move)
                     verdict, reason = move._liwan_schedule_verdict()
                     move._liwan_hold_schedule(reason if verdict == 'hold' else 'posting_failed', detail)
+            except LiwanAccessRule as error:
+                if error.code != 'conflict':
+                    _logger.exception('Could not hold recurring document %s; it stays scheduled for the next run', move.id)
+                else:
+                    _logger.info('Recurring document %s is busy; it stays scheduled for the next run', move.id)
             except Exception:
-                _logger.exception('Could not continue recurring document %s after a posting failure', move.id)
-                try:
-                    with self.env.cr.savepoint():
-                        move._liwan_hold_schedule('posting_failed', detail, copy=False)
-                except Exception:
-                    _logger.exception('Fallback hold failed for recurring document %s; marking held directly', move.id)
-                    move._liwan_schedule_write({'auto_post': 'no', _HOLD: 'posting_failed'})
+                _logger.exception('Could not hold recurring document %s; it stays scheduled for the next run', move.id)
         return True

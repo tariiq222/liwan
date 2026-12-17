@@ -4,6 +4,8 @@ from datetime import timedelta
 from odoo import Command
 from odoo.exceptions import AccessError
 from odoo.tests import tagged
+from odoo.tools.misc import file_open
+from odoo.tools.translate import translation_file_reader
 
 from .common import MANAGER_LOGIN, MANAGER_PASSWORD
 from .test_finance_recurring_cron import SETTINGS, RecurringCase
@@ -17,6 +19,18 @@ ONCE = {'auto_post': 'at_date', 'until': None}
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestFinanceRecurring(RecurringCase):
+    def test_recurring_server_texts_have_arabic(self):
+        with file_open('liwan_finance/i18n/ar.po', 'rb') as po:
+            arabic = {row['src']: row['value'] for row in translation_file_reader(po, fileformat='po')}
+        texts = [
+            'This document cannot be scheduled.', 'Schedule metadata is managed by Finance.', 'Review the scheduled posting.',
+            'Enter one amount for each input line.', 'Computed amounts cannot be negative.', 'The computed amount is too large.',
+            'Use only arithmetic and references to earlier lines.', 'Entry template not found.',
+        ]
+        texts += [label for _value, label in self.env['account.move']._fields['liwan_hold_reason'].selection]
+        texts += [label for _value, label in self.env['liwan.finance.settings']._fields['recurring_on_lock'].selection]
+        self.assertEqual([text for text in texts if not arabic.get(text)], [])
+
     def test_schedules_settings_stop_does_not_resume(self):
         entry = self.draft_entry()
         once = self.draft_entry(auto_post='at_date')

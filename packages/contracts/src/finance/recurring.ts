@@ -7,7 +7,7 @@ export const FinanceScheduleFilterSchema = z.enum(['scheduled', 'held'])
 export const FinanceHoldReasonSchema = z.enum([
   'period_locked', 'approval_required', 'approval_stale', 'approved_invoice_too_old', 'poster_required',
   'author_unauthorized', 'invoice_date_past', 'zatca_not_onboarded', 'supplier_invoice_required',
-  'feature_not_included', 'module_disabled', 'posting_failed',
+  'feature_not_included', 'module_disabled', 'posting_failed', 'missing_exchange_rate',
 ])
 
 export const FinanceScheduleSchema = z.object({

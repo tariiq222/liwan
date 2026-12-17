@@ -37786,7 +37786,8 @@
           "supplier_invoice_required",
           "feature_not_included",
           "module_disabled",
-          "posting_failed"
+          "posting_failed",
+          "missing_exchange_rate"
         ],
         "type": "string"
       },
@@ -38870,7 +38871,8 @@
                           "supplier_invoice_required",
                           "feature_not_included",
                           "module_disabled",
-                          "posting_failed"
+                          "posting_failed",
+                          "missing_exchange_rate"
                         ],
                         "type": "string"
                       }
@@ -39808,7 +39810,8 @@
                                 "supplier_invoice_required",
                                 "feature_not_included",
                                 "module_disabled",
-                                "posting_failed"
+                                "posting_failed",
+                                "missing_exchange_rate"
                               ],
                               "type": "string"
                             }
@@ -40951,7 +40954,8 @@
                           "supplier_invoice_required",
                           "feature_not_included",
                           "module_disabled",
-                          "posting_failed"
+                          "posting_failed",
+                          "missing_exchange_rate"
                         ],
                         "type": "string"
                       }
@@ -41597,7 +41601,8 @@
                           "supplier_invoice_required",
                           "feature_not_included",
                           "module_disabled",
-                          "posting_failed"
+                          "posting_failed",
+                          "missing_exchange_rate"
                         ],
                         "type": "string"
                       }
@@ -47811,7 +47816,8 @@
                       "supplier_invoice_required",
                       "feature_not_included",
                       "module_disabled",
-                      "posting_failed"
+                      "posting_failed",
+                      "missing_exchange_rate"
                     ],
                     "type": "string"
                   }
@@ -104707,7 +104713,8 @@
                           "supplier_invoice_required",
                           "feature_not_included",
                           "module_disabled",
-                          "posting_failed"
+                          "posting_failed",
+                          "missing_exchange_rate"
                         ],
                         "type": "string"
                       }
@@ -105183,7 +105190,8 @@
                                 "supplier_invoice_required",
                                 "feature_not_included",
                                 "module_disabled",
-                                "posting_failed"
+                                "posting_failed",
+                                "missing_exchange_rate"
                               ],
                               "type": "string"
                             }
@@ -105578,7 +105586,8 @@
                           "supplier_invoice_required",
                           "feature_not_included",
                           "module_disabled",
-                          "posting_failed"
+                          "posting_failed",
+                          "missing_exchange_rate"
                         ],
                         "type": "string"
                       }

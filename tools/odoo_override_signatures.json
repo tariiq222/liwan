@@ -741,7 +741,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/fx_settlement.py",
-      "line": 155,
+      "line": 165,
       "class": "FxMove",
       "model": "account.move",
       "method": "_reverse_moves",
@@ -769,7 +769,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/fx_settlement.py",
-      "line": 160,
+      "line": 170,
       "class": "FxMove",
       "model": "account.move",
       "method": "_autopost_draft_entries",
@@ -788,7 +788,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/fx_settlement.py",
-      "line": 181,
+      "line": 223,
       "class": "FxMove",
       "model": "account.move",
       "method": "_post",
@@ -909,7 +909,26 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/recurring_schedule.py",
-      "line": 117,
+      "line": 129,
+      "class": "AccountMove",
+      "model": "account.move",
+      "method": "_unlink_next_draft_auto_post_moves",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/account_move.py",
+          "line": 6325,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "e014d325580c248f"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/recurring_schedule.py",
+      "line": 142,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_copy_recurring_entries",
@@ -928,7 +947,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/recurring_schedule.py",
-      "line": 126,
+      "line": 151,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_get_fields_to_copy_recurring_entries",
@@ -947,7 +966,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/recurring_schedule.py",
-      "line": 132,
+      "line": 157,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_apply_delta_recurring_entries",
@@ -968,7 +987,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/recurring_schedule.py",
-      "line": 247,
+      "line": 285,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_autopost_draft_entries",

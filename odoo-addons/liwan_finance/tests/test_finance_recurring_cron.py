@@ -14,6 +14,10 @@ from .write_common import INVOICES, PASSWORD
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_core.models.protected_write import marked
 from odoo.addons.liwan_finance.models.approval_control import unknown_creator
+from odoo.addons.liwan_finance.models.fiscal_position import (
+    SA_TAX_RCP_15,
+    resolve_template_record,
+)
 from odoo.addons.liwan_finance.models.posting_gate import (
     PostingKind,
     PostingRefused,
@@ -614,3 +618,134 @@ class TestFinanceRecurringCron(RecurringCase):
             self.assertTrue(unknown_creator(copy))
             self.assertRefused(self.api('POST', f'/api/v1/finance/entries/{copy.id}/post', json={}),
                                403, 'segregation_violation')
+
+    def entries_api(self, method, entry, action):
+        return self.api(method, f'/api/v1/finance/entries/{entry.id}/{action}', json={})
+
+    def submit(self, move, checker=None):
+        """Submit ``move`` for approval and, given a checker login, approve it as that checker."""
+        path = f'/api/v1/finance/entries/{move.id}'
+        detail = self.api('GET', path).json()
+        submitted = self.api('POST', f'{path}/approval/submit', json={'document_revision': detail['approval']['document_revision']})
+        self.assertEqual(submitted.status_code, 201, submitted.text)
+        if checker:
+            approval = submitted.json()['approval']
+            self.authenticate(checker, PASSWORD)
+            approved = self.api('POST', f'{path}/approval/approve', json={
+                'request_id': approval['request_id'], 'revision': approval['revision'],
+            })
+            self.assertEqual(approved.status_code, 200, approved.text)
+            self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
+
+    def test_reset_of_held_occurrence_keeps_the_next_one_and_copies_nothing(self):
+        day = self.today - timedelta(days=1)
+        entry = self.draft_entry(day)
+        entry.with_user(self.manager).auto_post = 'monthly'
+        self.force_lock(str(day))
+        self.run_cron()
+        following = self.copies(entry).ensure_one()
+        self.company.fiscalyear_lock_date = False
+        entry.action_post()
+        reset = self.entries_api('POST', entry, 'reset-to-draft')
+        self.assertEqual(reset.status_code, 200, reset.text)
+        self.assertEqual((entry.state, entry.auto_post), ('draft', 'no'))
+        self.assertEqual(self.copies(entry), following)
+        entry.action_post()
+        self.assertEqual(self.copies(entry), following)
+
+    def test_reset_of_redated_occurrence_stops_it_and_keeps_the_calendar(self):
+        self.configure(recurring_on_lock='next_open_day')
+        day = date(self.today.year - 1, 1, 31)
+        move = self.draft_entry(day, auto_post='monthly')
+        self.force_lock(str(day))
+        self.run_cron()
+        self.assertEqual(move.state, 'posted')
+        following = self.copies(move).ensure_one()
+        self.assertEqual(following.date, day + relativedelta(months=1))
+        reset = self.entries_api('POST', move, 'reset-to-draft')
+        self.assertEqual(reset.status_code, 200, reset.text)
+        self.assertEqual((move.state, move.auto_post, move.liwan_recurring_anchor_date), ('draft', 'no', day))
+        stopped = self.env['liwan.finance.audit.event'].search([('res_id', '=', move.id), ('action', '=', 'schedule_cleared')])
+        self.assertEqual(stopped.outcome, 'reset_to_draft')
+        move.action_post()
+        self.assertEqual(self.copies(move), following)
+        self.assertEqual(following.auto_post, 'monthly')
+
+    def test_reset_keeps_a_next_occurrence_frozen_under_approval(self):
+        self.user_with('r1_reset_checker', ['finance.approvals.review', 'finance.entries.read'])
+        revision = self.configure(modules={'approvals': True})['revision']
+        self.assertEqual(self.api('POST', '/api/v1/finance/approval-processes/entry/default', json={'revision': revision}).status_code, 201)
+        self.configure(policy={'entry': {'approval': 'always', 'segregation': 'off'}})
+        entry = self.draft_entry(self.today)
+        entry.with_user(self.manager).auto_post = 'monthly'
+        self.run_cron()
+        self.assertEqual(entry.liwan_hold_reason, 'approval_required')
+        following = self.copies(entry).ensure_one()
+        self.submit(entry, 'r1_reset_checker')
+        self.submit(following)
+        request = following.liwan_approval_request_id
+        self.assertEqual(self.entries_api('POST', entry, 'post').status_code, 200)
+        reset = self.entries_api('POST', entry, 'reset-to-draft')
+        self.assertEqual(reset.status_code, 200, reset.text)
+        self.assertEqual((self.copies(entry), following.liwan_approval_request_id, following.state), (following, request, 'draft'))
+
+    def test_reverse_charge_bill_is_held_for_the_supplier_invoice(self):
+        reverse_charge = resolve_template_record(self.env, self.company, SA_TAX_RCP_15)
+        self.assertTrue(reverse_charge)
+        overseas = self.env['res.partner'].create({
+            'name': 'Overseas SaaS', 'country_id': self.env.ref('base.uk').id, 'supplier_rank': 1, 'liwan_party': True,
+        })
+        bill = self.env['account.move'].with_company(self.company).create({
+            'move_type': 'in_invoice', 'partner_id': overseas.id, 'invoice_date': self.today,
+            'invoice_line_ids': [Command.create({
+                'name': 'Cloud SaaS', 'quantity': 1, 'price_unit': 1000,
+                'tax_ids': [Command.set(reverse_charge.ids)], 'liwan_purchase_nature': 'service',
+            })],
+        })
+        self.assertTrue(bill.currency_id.is_zero(bill.amount_tax))
+        bill.with_user(self.manager).auto_post = 'monthly'
+        self.run_cron()
+        self.assertEqual((bill.state, bill.liwan_hold_reason), ('draft', 'supplier_invoice_required'))
+        self.assertEqual(self.copies(bill).auto_post, 'monthly')
+
+    def test_foreign_occurrence_without_a_rate_on_its_date_is_held(self):
+        eur = self.env.ref('base.EUR')
+        eur.active = True
+        rates = self.env['res.currency.rate']
+        rates.search([('currency_id', '=', eur.id)]).unlink()
+        rates.create({'currency_id': eur.id, 'company_id': self.company.root_id.id,
+                      'name': self.today + timedelta(days=5), 'rate': 0.25})
+        bill = self.env['account.move'].with_company(self.company).create({
+            'move_type': 'in_invoice', 'partner_id': self.vendor.id, 'invoice_date': self.today, 'currency_id': eur.id,
+            'invoice_line_ids': [Command.create({'name': 'Licence', 'quantity': 1, 'price_unit': 40, 'tax_ids': []})],
+        })
+        bill.with_user(self.manager).auto_post = 'at_date'
+        self.run_cron()
+        self.assertEqual((bill.state, bill.liwan_hold_reason), ('draft', 'missing_exchange_rate'))
+        rates.create({'currency_id': eur.id, 'company_id': self.company.root_id.id, 'name': self.today, 'rate': 0.25})
+        bill.with_user(self.manager).auto_post = 'at_date'
+        self.run_cron()
+        self.assertEqual((bill.state, bill.liwan_hold_reason), ('posted', False))
+
+    def test_unscheduled_document_created_by_the_system_posts_for_another_user(self):
+        self.configure(modules={'approvals': True}, policy={'entry': {'segregation': 'creator_cannot_post'}})
+        poster = self.user_with('r1_system_doc_poster', ['finance.entries.read', 'finance.entries.manage', 'finance.entries.post'])
+        entry = self.draft_entry(self.today)
+        self.assertEqual(entry.create_uid, self.env.ref('base.user_root'))
+        self.assertFalse(unknown_creator(entry))
+        self.authenticate(poster.login, PASSWORD)
+        posted = self.entries_api('POST', entry, 'post')
+        self.assertEqual(posted.status_code, 200, posted.text)
+        self.assertEqual(entry.state, 'posted')
+
+    def test_busy_row_after_a_posting_failure_keeps_the_series_for_the_next_run(self):
+        move = self.draft_entry(auto_post='monthly')
+        busy = LiwanAccessRule('conflict', 'busy', status=409)
+        with patch.object(type(move), '_liwan_require_postable', side_effect=UserError('Archival refusal')), \
+                patch.object(type(move), '_liwan_hold_schedule', side_effect=busy):
+            self.run_cron()
+        self.assertEqual((move.state, move.auto_post, move.liwan_hold_reason), ('draft', 'monthly', False))
+        self.assertFalse(self.copies(move))
+        self.run_cron()
+        self.assertEqual(move.state, 'posted')
+        self.assertEqual(len(self.copies(move)), 1)

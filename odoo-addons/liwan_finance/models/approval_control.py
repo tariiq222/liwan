@@ -139,6 +139,8 @@ def unknown_creator(doc):
             or not doc.liwan_recurring_author_id
             or _is_root(doc.liwan_recurring_author_id.id)
         )
+    if not (doc.liwan_recurring_author_id or doc.auto_post_origin_id):
+        return False  # not part of a schedule: A1's create_uid rule alone
     return _is_root(doc.create_uid.id) or (bool(doc.liwan_recurring_author_id) and _is_root(doc.liwan_recurring_author_id.id))
 
 

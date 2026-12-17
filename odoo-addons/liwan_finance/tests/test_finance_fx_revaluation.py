@@ -13,8 +13,14 @@ from .fx_common import DAY, FISCAL, LATER, RUNS, SETTINGS, FxRevaluationCase
 from .oca_common import BANK_LINES
 from .write_common import PASSWORD
 from odoo.addons.account.models.account_move import AccountMove
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_core.models.protected_write import marked
-from odoo.addons.liwan_finance.models import fx_basis, fx_revaluation, fx_settlement
+from odoo.addons.liwan_finance.models import (
+    approval_control,
+    fx_basis,
+    fx_revaluation,
+    fx_settlement,
+)
 from odoo.addons.liwan_finance.models.posting_gate import PostingRefused
 from odoo.addons.liwan_finance.models.recurring_schedule import _SCHEDULE
 
@@ -206,6 +212,59 @@ class TestFinanceFxRevaluation(FxRevaluationCase):
         self.assertEqual(len(events), 1)
         self.run_autopost(3)
         self.assertEqual(reversal.state, 'posted')
+
+    def reversal_events(self, reversal, action):
+        return self.env['liwan.finance.audit.event'].search([
+            ('res_model', '=', 'account.move'), ('res_id', '=', reversal.id), ('action', '=', action),
+        ])
+
+    def test_reversal_is_system_authored_and_outlives_the_user_who_ran_it(self):
+        _run, reversal = self.pending_reversal()
+        self.assertEqual(reversal.liwan_recurring_author_id, self.env.ref('base.user_root'))
+        self.manager.active = False
+        self.run_autopost()
+        self.assertEqual((reversal.state, reversal.liwan_hold_reason), ('posted', False))
+
+    def test_busy_held_reversal_waits_and_the_cron_goes_on(self):
+        _run, reversal = self.pending_reversal()
+        other = self.scheduled_entry()
+        with marked(self.env, {_SCHEDULE: reversal.ids}):
+            reversal.write({'auto_post': 'no', 'liwan_hold_reason': 'posting_failed'})
+        original = approval_control.lock_documents
+        conflict = LiwanAccessRule('conflict', 'busy', status=409)
+
+        def busy(docs):
+            if reversal in docs:
+                raise conflict
+            return original(docs)
+
+        with patch.object(approval_control, 'lock_documents', busy):
+            self.run_autopost()
+        self.assertEqual(other.state, 'posted')
+        self.assertEqual((reversal.state, reversal.auto_post, reversal.liwan_hold_reason), ('draft', 'no', 'posting_failed'))
+        self.run_autopost()
+        self.assertEqual(reversal.state, 'posted')
+        self.assertEqual(self.reversal_events(reversal, 'schedule_set').outcome, 'rearmed: posting_failed')
+
+    def test_repeated_posting_failures_back_off_and_each_rearm_is_audited(self):
+        _run, reversal = self.pending_reversal()
+        original = type(reversal)._liwan_require_postable
+        refusal = UserError('Archival refusal')
+
+        def refuse_reversal(moves, soft=False):
+            if moves.filtered('liwan_fx_role'):
+                raise refusal
+            return original(moves, soft)
+
+        with patch.object(type(reversal), '_liwan_require_postable', refuse_reversal):
+            for _attempt in range(3):  # held, then re-armed after 1 and after 2 days, failing each time
+                self.run_autopost()
+            self.assertEqual(len(self.reversal_events(reversal, 'recurring_held')), 3)
+            self.assertEqual(self.reversal_events(reversal, 'schedule_set').mapped('outcome'), ['rearmed: posting_failed'] * 2)
+            self.run_autopost(3)  # the third failure waits four days
+            self.assertEqual((reversal.auto_post, len(self.reversal_events(reversal, 'schedule_set'))), ('no', 2))
+        self.run_autopost(5)
+        self.assertEqual((reversal.state, len(self.reversal_events(reversal, 'schedule_set'))), ('posted', 3))
 
     def test_only_the_cron_may_write_the_hold_fields_of_a_reversal(self):
         _run, reversal = self.pending_reversal()

@@ -2352,3 +2352,66 @@ msgstr "أُرشفت إحدى الضرائب في هذه المسودة. راج�
 #: code:addons/liwan_finance/models/purchase_tax.py:0
 msgid "The fiscal position tax mapping changed since this draft was saved. Review and update the draft lines."
 msgstr "تغيّر تحويل الضرائب في الوضع الضريبي منذ حفظ هذه المسودة. راجع بنود المسودة وحدّثها."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/recurring_schedule.py:0
+msgid "This document cannot be scheduled."
+msgstr "لا يمكن جدولة هذا المستند."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/recurring_schedule.py:0
+msgid "Schedule metadata is managed by Finance."
+msgstr "بيانات الجدولة يديرها تطبيق المالية."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/recurring_schedule.py:0
+msgid "Review the scheduled posting."
+msgstr "راجع الترحيل المجدول."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/recurring_template.py:0
+msgid "Enter one amount for each input line."
+msgstr "أدخل مبلغًا واحدًا لكل بند إدخال."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/recurring_template.py:0
+msgid "Computed amounts cannot be negative."
+msgstr "لا يمكن أن تكون المبالغ المحسوبة سالبة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/recurring_template.py:0
+msgid "The computed amount is too large."
+msgstr "المبلغ المحسوب كبير جدًا."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/recurring_template.py:0
+msgid "Use only arithmetic and references to earlier lines."
+msgstr "استخدم العمليات الحسابية والإشارة إلى البنود السابقة فقط."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/controllers/finance_recurring.py:0
+msgid "Entry template not found."
+msgstr "لم يتم العثور على قالب القيد."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_settings__recurring_on_lock__refuse_notify
+msgid "Hold and notify"
+msgstr "الإيقاف مع التنبيه"
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_settings__recurring_on_lock__next_open_day
+msgid "Post on the first open date"
+msgstr "الترحيل في أول تاريخ مفتوح"
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__missing_exchange_rate
+msgid "Enter the exchange rate for the document date."
+msgstr "أدخل سعر الصرف لتاريخ المستند."

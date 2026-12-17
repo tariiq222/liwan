@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Only the FX service may create or match carrying-value adjustments."""
+import logging
 from collections import defaultdict
 
 from odoo import api, fields, models
@@ -10,11 +11,16 @@ from .fx_revaluation import FX, LINE, authorized, fence, operation
 from .posting_gate import PostingKind, PostingRefused
 from .recurring_schedule import _SCHEDULE
 from .setup_service import exchange_record
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_core.models.protected_write import is_marked_write
+
+_logger = logging.getLogger(__name__)
 
 MOVE_FIELDS = {'liwan_fx_role', 'liwan_fx_revaluation_id', 'liwan_fx_partial_id'}
 # The only fields of a pending reversal that the scheduled-posting machinery may write, and only as the cron's root.
 HOLD_FIELDS = {'auto_post', 'liwan_hold_reason', 'liwan_recurring_author_id'}
+# A reversal that keeps failing to post is tried again after 1, 2, 4 and then every 7 days, not on every run.
+RETRY_CAP_DAYS = 7
 
 
 def refuse(env):
@@ -122,6 +128,10 @@ class FxMove(models.Model):
     def _liwan_posting_kinds(self):
         return {**super()._liwan_posting_kinds(), 'fx_revaluation': PostingKind('fx_revaluation')}
 
+    def _liwan_system_scheduled(self):
+        # The service books the reversal; the user who ran the revaluation is not its accountable author.
+        return bool(self.liwan_fx_role) or super()._liwan_system_scheduled()
+
     def _liwan_posting_kind(self):
         if self.env.context.get('liwan_posting_kind') is None and self.liwan_fx_role:
             return self._liwan_posting_kinds()['fx_revaluation']
@@ -168,15 +178,47 @@ class FxMove(models.Model):
         Nobody can post a generated entry by hand, so a held reversal would otherwise stay a pending draft for good and
         keep refusing the lock dates through ``fx_reversal_pending``.
         """
+        today = fields.Date.context_today(self)
         held = self.search([
             ('liwan_fx_role', '=', 'reversal'), ('state', '=', 'draft'), ('auto_post', '=', 'no'),
-            ('liwan_hold_reason', '!=', False), ('date', '<=', fields.Date.context_today(self)),
+            ('liwan_hold_reason', '!=', False), ('date', '<=', today),
         ], order='id')
+        # One busy or failing reversal waits for the next run; it never stops the cron for the other documents.
         for move in held:
-            verdict, reason = move._liwan_schedule_verdict()
-            if verdict != 'hold' or reason == 'author_unauthorized':
-                with operation(self.env):
-                    move._liwan_schedule_write({'auto_post': 'at_date'})
+            try:
+                with self.env.cr.savepoint():
+                    move._liwan_rearm_reversal(today)
+            except LiwanAccessRule as error:
+                if error.code != 'conflict':
+                    _logger.exception('Could not re-arm held reversal %s; trying again on the next run', move.id)
+                else:
+                    _logger.info('Held reversal %s is busy; trying again on the next run', move.id)
+            except Exception:
+                _logger.exception('Could not re-arm held reversal %s; trying again on the next run', move.id)
+
+    def _liwan_rearm_reversal(self, today):
+        verdict, reason = self._liwan_schedule_verdict()
+        if verdict == 'hold' and reason != 'author_unauthorized':
+            return
+        previous = self.liwan_hold_reason
+        if previous == 'posting_failed' and not self._liwan_retry_due(today):
+            return
+        with operation(self.env):
+            self._liwan_schedule_write({'auto_post': 'at_date'})
+        self.env['liwan.finance.audit.event']._liwan_log(
+            'schedule_set', self, fields_written=('auto_post', 'liwan_hold_reason'), outcome=f'rearmed: {previous}',
+        )
+
+    def _liwan_retry_due(self, today):
+        """The verdict cannot see why CE refused the post, so a repeated failure waits longer before the next try."""
+        failures = self.env['liwan.finance.audit.event'].search([
+            ('res_model', '=', self._name), ('res_id', '=', self.id), ('action', '=', 'recurring_held'),
+            ('outcome', '=like', 'posting_failed%'),
+        ])
+        if not failures:
+            return True
+        wait = min(2 ** (len(failures) - 1), RETRY_CAP_DAYS)
+        return (today - failures[0].create_date.date()).days >= wait
 
     def _post(self, soft=True):
         fx = self.filtered('liwan_fx_role')
