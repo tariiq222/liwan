@@ -30497,14 +30497,7 @@
                           "type": "array"
                         },
                         "refusal": {
-                          "enum": [
-                            "withholding_required",
-                            "withholding_bill_first",
-                            "withholding_registration_required",
-                            "withholding_payment_reallocation",
-                            "withholding_setup_missing",
-                            "withholding_split_required"
-                          ],
+                          "const": "withholding_bill_first",
                           "type": "string"
                         },
                         "rule": {
@@ -31018,14 +31011,7 @@
                     "type": "array"
                   },
                   "refusal": {
-                    "enum": [
-                      "withholding_required",
-                      "withholding_bill_first",
-                      "withholding_registration_required",
-                      "withholding_payment_reallocation",
-                      "withholding_setup_missing",
-                      "withholding_split_required"
-                    ],
+                    "const": "withholding_bill_first",
                     "type": "string"
                   },
                   "rule": {
@@ -31463,14 +31449,7 @@
                           "type": "array"
                         },
                         "refusal": {
-                          "enum": [
-                            "withholding_required",
-                            "withholding_bill_first",
-                            "withholding_registration_required",
-                            "withholding_payment_reallocation",
-                            "withholding_setup_missing",
-                            "withholding_split_required"
-                          ],
+                          "const": "withholding_bill_first",
                           "type": "string"
                         },
                         "rule": {
@@ -32019,14 +31998,7 @@
             "type": "array"
           },
           "refusal": {
-            "enum": [
-              "withholding_required",
-              "withholding_bill_first",
-              "withholding_registration_required",
-              "withholding_payment_reallocation",
-              "withholding_setup_missing",
-              "withholding_split_required"
-            ],
+            "const": "withholding_bill_first",
             "type": "string"
           },
           "rule": {
@@ -32417,14 +32389,7 @@
                           "type": "array"
                         },
                         "refusal": {
-                          "enum": [
-                            "withholding_required",
-                            "withholding_bill_first",
-                            "withholding_registration_required",
-                            "withholding_payment_reallocation",
-                            "withholding_setup_missing",
-                            "withholding_split_required"
-                          ],
+                          "const": "withholding_bill_first",
                           "type": "string"
                         },
                         "rule": {
