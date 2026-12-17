@@ -382,8 +382,8 @@
       }
     },
     "shiftSettings": {
-      "title": "Schedule day reference",
-      "hint": "The timezone used to work out employees' current and upcoming schedules.",
+      "title": "Default work schedule and timezone",
+      "hint": "Choose the reference timezone used for employee schedules and the default work schedule assigned to new employees.",
       "reference": "Day reference",
       "company": "Company timezone (default)",
       "user": "Each user timezone",
@@ -427,8 +427,9 @@
     "leaveApproval": {
       "title": "Leave approval stages",
       "hint": "New leave requests go through these stages in order. Requests already submitted keep the stages they started with.",
+      "directHint": "HR currently approves leave requests directly.",
       "empty": "This company has no leave approval process yet. Until one exists, HR approves leave directly.",
-      "default": "Use default process",
+      "default": "Create default approval stages",
       "defaultConfirm": "Create the default process: direct manager, then HR?",
       "defaultHint": "The default has two stages: the employee's direct manager, then HR leave officers.",
       "confirm": "Create",
@@ -466,6 +467,9 @@
       "search": "Search employees by name",
       "more": "Showing the first matches. Type to narrow the list.",
       "loadError": "Unable to load employees."
+    },
+    "settings": {
+      "description": "Leave, attendance, payroll, insurance and discipline settings."
     },
     "settingsGroups": {
       "leave": "Leave and shifts",

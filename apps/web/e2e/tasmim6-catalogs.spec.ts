@@ -6,7 +6,7 @@ test.describe('Plan 6a: project settings and catalogs', () => {
   test.describe('desktop', () => {
     test.use({ viewport: DESKTOP })
     test('the settings page lists the catalogs as a section with both links', async ({ page }) => {
-      await open(page, '/settings/apps/projects')
+      await open(page, '/settings/apps/projects?tab=reminders')
       await expect(page.getByTestId('settings-layout')).toBeVisible()
       await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
       await expect(page.locator('#catalogs')).toBeVisible()

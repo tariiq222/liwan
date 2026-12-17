@@ -6,7 +6,7 @@ import { DEFAULT_STUBS, loadShared, renderShared } from '@liwan/ui/test/helpers/
 const file = resolve(import.meta.dirname, '../apps/index.vue')
 const components = resolve(import.meta.dirname, '../../components')
 const section = (tag: string) => Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs, slots }) => () => Vue.h(tag, attrs, slots.default?.()) })
-const SharedEmptyState = Vue.defineComponent({ inheritAttrs: false, props: { title: { type: String, default: '' } }, setup: (props, { attrs }) => () => Vue.h('div', attrs, props.title) })
+const SharedEmptyState = Vue.defineComponent({ inheritAttrs: false, props: { title: { type: String, default: '' }, description: { type: String, default: '' } }, setup: (props, { attrs, slots }) => () => Vue.h('div', attrs, [props.title, props.description, slots.action?.()]) })
 const Row = Vue.defineComponent({
   props: { card: { type: Object, default: () => ({}) }, description: { type: String, default: '' }, pinned: Boolean, pinPending: Boolean },
   emits: ['togglePin'],
@@ -21,7 +21,8 @@ const AddonRow = Vue.defineComponent({
   }, (props.addon as { nameAr?: string }).nameAr ?? ''),
 })
 const messages = {
-  'nav.apps': 'التطبيقات', 'home.empty': 'لا توجد مساحات عمل', 'launcher.title': 'كل التطبيقات', 'launcher.subtitle': 'ثبّت التطبيقات التي تريدها لتظهر في قائمتك الجانبية.',
+  'nav.apps': 'التطبيقات', 'nav.ai': 'ليوان AI', 'nav.tasks': 'أعمالي', 'nav.crm': 'إدارة العملاء',
+  'home.empty': 'لا توجد مساحات عمل', 'launcher.title': 'كل التطبيقات', 'launcher.subtitle': 'ثبّت التطبيقات التي تريدها لتظهر في قائمتك الجانبية.',
   'launcher.included.title': 'الأساسية', 'launcher.included.subtitle': 'مشمولة مع منصة ليوان.', 'launcher.addon.title': 'الإضافية', 'launcher.addon.subtitle': 'تطبيقات متخصصة لشغلك.',
   'launcher.available.title': 'متاحة للإضافة', 'launcher.available.subtitle': 'تطبيقات إضافية يمكنك إضافتها إلى اشتراكك.',
   'launcher.apps.tasks.description': 'مهامك الشخصية',
@@ -51,12 +52,15 @@ function setup({
   const refetch = vi.fn()
   const SharedErrorState = Vue.defineComponent({ inheritAttrs: false, props: { title: { type: String, default: '' } }, setup: (props, { attrs }) => () => Vue.h('div', attrs, props.title) })
   const USkeleton = Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs }) => () => Vue.h('div', attrs) })
+  const UInput = Vue.defineComponent({ inheritAttrs: false, props: { modelValue: String }, setup: (props, { attrs }) => () => Vue.h('input', { ...attrs, value: props.modelValue }) })
+  const SharedKpiToggle = Vue.defineComponent({ inheritAttrs: false, setup: () => () => null })
   const opts = {
     messages,
-    stubs: { ...DEFAULT_STUBS, SharedPageContainer: section('main'), SharedEmptyState, SharedErrorState, USkeleton },
-    globals: { useI18n: () => ({ t, te }), useHydrated: () => Vue.ref(hydrated), usePageHeader, ref: Vue.ref, computed: Vue.computed },
+    stubs: { ...DEFAULT_STUBS, SharedPageContainer: section('main'), SharedEmptyState, SharedErrorState, SharedKpiToggle, USkeleton,
+      SharedPageHeader: loadShared('PageHeader', { messages, globals: { usePageHeader, useFrameOwnsHeading: () => Vue.ref(false), useEscapeBack: vi.fn() } }),
+    },
+    globals: { useI18n: () => ({ t, te }), useHydrated: () => Vue.ref(hydrated), ref: Vue.ref, computed: Vue.computed },
     modules: {
-      '@/components/home/HomeHello.vue': { __esModule: true, default: loadShared(resolve(components, 'home/HomeHello.vue'), { messages }) },
       '@/components/home/HomeSection.vue': { __esModule: true, default: loadShared(resolve(components, 'home/HomeSection.vue'), { messages }) },
       '@/components/launcher/LauncherRow.vue': { __esModule: true, default: Row },
       '@/components/launcher/LauncherAddonRow.vue': { __esModule: true, default: AddonRow },
@@ -79,11 +83,12 @@ function setup({
 const rows = (html: string) => [...html.matchAll(/data-app="([^"]+)"/g)].map(match => match[1])
 
 describe('apps page', () => {
-  it('has the large heading with the pin line, and the two groups in order with the assistant first', async () => {
+  it('has the directory icon and pin line, and the two groups in order with the assistant first', async () => {
     const { opts } = setup()
     const html = await renderShared(file, {}, {}, opts)
     expect(html).toContain('data-testid="apps-page"')
-    expect(html).toContain('>كل التطبيقات</h1>')
+    expect(html).toContain('i-lucide-layout-grid')
+    expect(html).toMatch(/<h1[^>]*>[^]*?كل التطبيقات[^]*?<\/h1>/)
     expect(html).toContain('ثبّت التطبيقات التي تريدها لتظهر في قائمتك الجانبية.')
     expect(html.indexOf('الأساسية')).toBeLessThan(html.indexOf('الإضافية'))
     expect(rows(html)).toEqual(['ai', 'tasks', 'crm'])
@@ -160,5 +165,12 @@ describe('apps page', () => {
     const failedHtml = await renderShared(file, {}, {}, setup({ failed: true }).opts)
     expect(failedHtml).toContain('data-testid="apps-available-error"')
     expect(failedHtml).toContain('تعذّر تحميل هذا القسم.')
+  })
+
+  it('has no in-page search or filter (search is the command palette) and uses a balanced 3-column desktop grid', async () => {
+    const html = await renderShared(file, {}, {}, setup().opts)
+    for (const gone of ['apps-toolbar', 'apps-filter', 'apps-search', 'apps-no-matches', 'apps-clear-filter', 'data-shortcut-search']) expect(html).not.toContain(gone)
+    expect(html).toContain('grid gap-2 sm:grid-cols-2 sm:gap-(--liwan-gap-card) lg:grid-cols-3')
+    expect(html).not.toContain('xl:grid-cols-4')
   })
 })

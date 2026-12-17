@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { CompanyProfile } from '@liwan/contracts'
+import { avatarProps } from '@liwan/ui/app/utils/avatarTone'
 import CompanyExtensionField from '@/components/settings/CompanyExtensionField.vue'
 import { ApiError } from '@/composables/useApi'
 import {
@@ -109,10 +110,11 @@ const vatLocked = computed(() => locked.value || !vatEditable.value)
 // number, and the server accepts that write there, so the branch session's read-only switch does not reach the field.
 const vatNumberLocked = computed(() => locked.value || (!vatEditable.value && !branchSession.value))
 const heading = computed(() => ({
-  profile: { title: t('settings.company.identity.title') },
+  profile: { title: t('settings.sections.company.profile') },
   address: { title: t('settings.company.address.title'), description: t('settings.company.address.hint') },
-  contact: { title: t('settings.company.contact.title') },
+  contact: { title: t('settings.sections.company.contact') },
 })[props.section])
+const logoAvatar = computed(() => ({ ...avatarProps(props.profile.name, props.profile.id), ...(props.profile.logo_url ? { src: props.profile.logo_url } : {}) }))
 
 // The country is set at provisioning: shown read-only, and the region list follows it.
 const country = computed(() => props.profile.address.country)
@@ -181,21 +183,24 @@ async function onLogo(event: Event) {
 <template>
   <SharedSettingsCard :id="section" v-bind="state" :title="heading.title" :description="heading.description" :can-edit="editable" :data-testid="`company-${section}`" @save="save" @revert="revert" @reload="reload">
     <template v-if="section === 'profile'">
-      <SharedSettingRow :label="t('settings.company.logo')" :description="t('settings.company.logoHint')">
-        <div class="flex flex-col items-end gap-1.5">
-          <SharedFileField ref="logoInput" accept="image/png,image/jpeg" :label="t('settings.company.logoChoose')" :show-file-name="false" data-testid="company-logo" :disabled="locked || uploadLogo.isPending.value" @change="onLogo" />
+      <SharedSettingRow stacked :label="t('settings.company.logo')" :description="t('settings.company.logoHint')">
+        <div class="flex flex-col items-start gap-1.5">
+          <div class="flex flex-wrap items-center gap-3">
+            <UAvatar v-bind="logoAvatar" size="xl" class="size-11 shrink-0" data-testid="company-logo-preview" />
+            <SharedFileField ref="logoInput" accept="image/png,image/jpeg" :label="t('settings.company.logoChoose')" :show-file-name="false" data-testid="company-logo" :disabled="locked || uploadLogo.isPending.value" @change="onLogo" />
+          </div>
           <p v-if="logoError" role="alert" class="text-sm text-error">{{ logoError }}</p>
         </div>
       </SharedSettingRow>
       <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
         <UFormField name="name" :label="t('settings.company.name')" required :error="fieldErrors.name">
-          <UInput id="company-name" required v-model="fields.name.value" class="w-full" data-testid="company-name" :disabled="locked" />
+          <UInput id="company-name" required v-model="fields.name.value" class="w-full scroll-mt-24" data-testid="company-name" :disabled="locked" />
         </UFormField>
         <UFormField name="report_header" :label="t('settings.company.tagline')" :error="fieldErrors.report_header">
           <UInput id="company-tagline" v-model="fields.report_header.value" class="w-full" :placeholder="t('settings.company.taglineHint')" data-testid="company-tagline" :disabled="locked" />
         </UFormField>
         <UFormField name="company_registry" :label="t('settings.company.registry')" :error="fieldErrors.company_registry">
-          <UInput id="company-registry" v-model="fields.company_registry.value" class="w-full" dir="ltr" inputmode="numeric" data-testid="company-registry" :disabled="locked" />
+          <UInput id="company-registry" v-model="fields.company_registry.value" class="w-full scroll-mt-24" dir="ltr" inputmode="numeric" data-testid="company-registry" :disabled="locked" />
         </UFormField>
         <CompanyExtensionField v-for="extension in extensions" :key="extension.name" :extension="extension" :model-value="extensionValue(extension.name)" :error="fieldErrors[extension.name]" :disabled="locked" @update:model-value="setField(extension.name, $event)" />
         <!-- A switch that gates one field is a cell: the VAT number opens in the next cell. The switch sits on the height of an input beside it. -->
@@ -215,7 +220,7 @@ async function onLogo(event: Event) {
           </div>
         </UFormField>
         <UFormField v-if="showVatNumber" name="vat" :label="t('settings.company.vat')" :help="t('settings.company.vatHint')" :required="registrationOn" :error="fieldErrors.vat">
-          <UInput id="company-vat" v-model="fields.vat.value" class="w-full" dir="ltr" inputmode="numeric" :required="registrationOn" data-testid="company-vat" :disabled="vatNumberLocked" />
+          <UInput id="company-vat" v-model="fields.vat.value" class="w-full scroll-mt-24" dir="ltr" inputmode="numeric" :required="registrationOn" data-testid="company-vat" :disabled="vatNumberLocked" />
         </UFormField>
       </div>
     </template>
@@ -232,30 +237,30 @@ async function onLogo(event: Event) {
             </UPopover>
             <span :id="countryHelpId" class="hidden">{{ t('settings.company.countryFixed') }}</span>
           </template>
-          <UInput id="company-country" :aria-describedby="countryHelpId" :model-value="country?.name ?? ''" class="w-full" data-testid="company-country" readonly disabled />
+          <UInput id="company-country" icon="i-lucide-lock" :aria-describedby="countryHelpId" :model-value="country?.name ?? ''" class="w-full scroll-mt-24" data-testid="company-country" readonly disabled />
         </UFormField>
         <UFormField name="state_id" :label="t('settings.company.state')" :error="fieldErrors.state_id">
           <USelectMenu id="company-state" :model-value="(draft.state_id as number | null) ?? undefined" class="w-full" value-key="value" :items="stateItems" data-testid="company-state" :disabled="locked || !countryId" @update:model-value="setField('state_id', $event as number | undefined)" />
         </UFormField>
         <UFormField name="city" :label="t('settings.company.city')" :error="fieldErrors.city">
-          <UInput id="company-city" v-model="fields.city.value" class="w-full" data-testid="company-city" :disabled="locked" />
+          <UInput id="company-city" v-model="fields.city.value" class="w-full scroll-mt-24" data-testid="company-city" :disabled="locked" />
         </UFormField>
         <UFormField name="street2" :label="t('settings.company.district')" :error="fieldErrors.street2">
           <UInput id="company-district" v-model="fields.street2.value" class="w-full" data-testid="company-district" :disabled="locked" />
         </UFormField>
         <UFormField name="street" :label="t('settings.company.street')" :error="fieldErrors.street">
-          <UInput id="company-street" v-model="fields.street.value" class="w-full" data-testid="company-street" :disabled="locked" />
+          <UInput id="company-street" v-model="fields.street.value" class="w-full scroll-mt-24" data-testid="company-street" :disabled="locked" />
         </UFormField>
         <UFormField name="zip" :label="t('settings.company.zip')" :error="fieldErrors.zip">
-          <UInput id="company-zip" v-model="fields.zip.value" class="w-full" dir="ltr" inputmode="numeric" data-testid="company-zip" :disabled="locked" />
+          <UInput id="company-zip" v-model="fields.zip.value" class="w-full scroll-mt-24" dir="ltr" inputmode="numeric" data-testid="company-zip" :disabled="locked" />
         </UFormField>
       </template>
       <template v-else>
         <UFormField name="email" :label="t('settings.company.email')" :error="fieldErrors.email">
-          <UInput id="company-email" v-model="fields.email.value" type="email" class="w-full" dir="ltr" data-testid="company-email" :disabled="locked" />
+          <UInput id="company-email" v-model="fields.email.value" type="email" class="w-full scroll-mt-24" dir="ltr" data-testid="company-email" :disabled="locked" />
         </UFormField>
         <UFormField name="phone" :label="t('settings.company.phone')" :error="fieldErrors.phone">
-          <UInput id="company-phone" v-model="fields.phone.value" type="tel" class="w-full" dir="ltr" data-testid="company-phone" :disabled="locked" />
+          <UInput id="company-phone" v-model="fields.phone.value" type="tel" class="w-full scroll-mt-24" dir="ltr" data-testid="company-phone" :disabled="locked" />
         </UFormField>
         <UFormField name="website" :label="t('settings.company.website')" :error="fieldErrors.website">
           <UInput id="company-website" v-model="fields.website.value" type="url" class="w-full" dir="ltr" data-testid="company-website" :disabled="locked" />

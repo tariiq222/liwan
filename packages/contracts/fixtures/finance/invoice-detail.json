@@ -1,110 +1,127 @@
 {
   "allowed_actions": [
-    "reset_to_draft",
-    "cancel",
-    "pdf",
-    "debit_note",
-    "credit_note"
+    "edit",
+    "delete",
+    "cancel"
   ],
-  "amount_residual": 1150.0,
-  "amount_tax": 150.0,
-  "amount_total": 1150.0,
+  "amount_residual": 1000.0,
+  "amount_tax": 0.0,
+  "amount_total": 1000.0,
   "amount_untaxed": 1000.0,
   "approval": {
-    "allowed_actions": [],
+    "allowed_actions": [
+      "submit"
+    ],
     "blocked_actions": [],
-    "cycle": null,
-    "document_revision": 3,
-    "events": null,
+    "cycle": 1,
+    "document_revision": 5,
+    "events": [
+      {
+        "actor": {
+          "id": 3,
+          "name": "Finance Manager",
+          "user_id": 289
+        },
+        "comment": "",
+        "created_at": "2026-01-01T00:00:00Z",
+        "cycle": 1,
+        "id": 2,
+        "kind": "submitted"
+      },
+      {
+        "actor": {
+          "id": 3,
+          "name": "Finance Manager",
+          "user_id": 289
+        },
+        "comment": "Fiscal position mapping changed",
+        "created_at": "2026-01-01T00:00:00Z",
+        "cycle": 1,
+        "id": 4,
+        "kind": "withdrawn"
+      }
+    ],
     "frozen": false,
-    "process_revision": null,
-    "request_id": null,
-    "required": false,
-    "revision": null,
-    "status": "not_required",
-    "steps": null
+    "process_revision": 1,
+    "request_id": 19,
+    "required": true,
+    "revision": 2,
+    "status": "withdrawn",
+    "steps": [
+      {
+        "name": "Finance review",
+        "resolver": "finance_reviewers",
+        "resolver_label": "Finance reviewers",
+        "reviewers": [
+          {
+            "id": 1,
+            "name": "mapping_reviewer",
+            "user_id": 291
+          }
+        ],
+        "sequence": 1,
+        "status": "waiting"
+      }
+    ]
   },
-  "blocked_actions": [],
+  "blocked_actions": [
+    {
+      "action": "post",
+      "reason": "approval_required"
+    }
+  ],
   "credit_origin": null,
   "currency": "SAR",
-  "date": "2026-10-18",
+  "date": "2026-10-31",
   "debit_origin": null,
-  "fiscal_position": null,
-  "id": 1,
+  "fiscal_position": {
+    "id": 8,
+    "name": "Approval Mapping"
+  },
+  "id": 5,
   "invoice_date": "2026-10-18",
-  "invoice_date_due": "2026-12-16",
+  "invoice_date_due": "2026-12-17",
   "journal": {
-    "id": 3,
-    "name": "Sales"
+    "id": 7,
+    "name": "Purchases"
   },
   "lines": [
     {
       "account": {
-        "id": 5,
-        "name": "500001 Sales Account"
+        "id": 10,
+        "name": "400001 Cost of Goods Sold in Trading"
       },
-      "analytic_distribution": [
-        {
-          "account": {
-            "code": "RYD",
-            "id": 7,
-            "name": "Riyadh"
-          },
-          "percent": 60.0
-        },
-        {
-          "account": {
-            "code": "",
-            "id": 8,
-            "name": "Jeddah"
-          },
-          "percent": 40.0
-        }
-      ],
+      "analytic_distribution": [],
       "asset": null,
       "asset_profile": null,
       "discount": 0.0,
-      "id": 4,
-      "name": "Consulting",
+      "id": 9,
+      "name": "Mapped local service",
       "price_subtotal": 1000.0,
-      "price_total": 1150.0,
+      "price_total": 1000.0,
       "price_unit": 1000.0,
       "product": null,
       "purchase_nature": null,
       "quantity": 1.0,
       "taxes": [
         {
-          "id": 6,
-          "name": "15%"
+          "id": 11,
+          "name": "Approval Dest One 0%"
         }
       ]
     }
   ],
-  "move_type": "out_invoice",
-  "name": "INV/2026/00002",
+  "move_type": "in_invoice",
+  "name": null,
   "partner": {
-    "id": 2,
-    "name": "Al Noor Trading"
+    "id": 6,
+    "name": "ZATCA Customs"
   },
   "payment_state": "not_paid",
   "payment_term": null,
   "ref": "",
   "source_order": null,
-  "state": "posted",
-  "zatca": {
-    "confirmation_datetime": "2026-01-01T00:00:00Z",
-    "qr_code": "ARFGaW5hbmNlIENvbXBhbnkgQQIPMzAwMDAwMDAwMDAwMDAzAxMyMDI2LTEwLTE4VDIxOjMzOjEwBAcxMTUwLjAwBQYxNTAuMDA=",
-    "submission": {
-      "environment": null,
-      "errors": [],
-      "last_attempt_at": null,
-      "mode": null,
-      "next_retry_at": null,
-      "qr_present": true,
-      "retry_count": 0,
-      "state": "not_applicable",
-      "warnings": []
-    }
-  },
+  "state": "draft",
+  "zatca": null,
   "zatca_environment": null
 }

@@ -38,6 +38,34 @@ describe('personal employee destinations', () => {
     })
   })
 
+  it('orders everyday services ahead of occasional read-only profile records while keeping the profile record first', () => {
+    const full: AppManifest = {
+      id: 'desk',
+      feature: 'desk.enabled',
+      routePrefixes: ['/desk', '/account'],
+      rail: [{ id: 'desk', labelKey: 'desk.title', icon: 'i-lucide-inbox', to: '/desk', order: 10 }],
+      nav: [],
+      routeCapabilities: [{ pattern: /^\/account\//, capability: 'desk.read' }],
+      personal: [
+        { id: 'warnings', section: 'profile', labelKey: 'k', descriptionKey: 'd', icon: 'i-lucide-circle', to: '/account/warnings', capability: 'desk.read' },
+        { id: 'onboarding', section: 'profile', labelKey: 'k', descriptionKey: 'd', icon: 'i-lucide-circle', to: '/account/onboarding', capability: 'desk.read' },
+        { id: 'documents', section: 'documents', labelKey: 'k', descriptionKey: 'd', icon: 'i-lucide-circle', to: '/account/documents', capability: 'desk.read' },
+        { id: 'assets', section: 'assets', labelKey: 'k', descriptionKey: 'd', icon: 'i-lucide-circle', to: '/account/assets', capability: 'desk.read' },
+        { id: 'insurance', section: 'profile', labelKey: 'k', descriptionKey: 'd', icon: 'i-lucide-circle', to: '/account/insurance', capability: 'desk.read' },
+        { id: 'pay', section: 'pay', labelKey: 'k', descriptionKey: 'd', icon: 'i-lucide-circle', to: '/account/pay', capability: 'desk.read' },
+        { id: 'schedule', section: 'schedule', labelKey: 'k', descriptionKey: 'd', icon: 'i-lucide-circle', to: '/account/schedule', capability: 'desk.read' },
+        { id: 'requests', section: 'requests', labelKey: 'k', descriptionKey: 'd', icon: 'i-lucide-circle', to: '/account/requests', capability: 'desk.read' },
+        { id: 'leave', section: 'leave', labelKey: 'k', descriptionKey: 'd', icon: 'i-lucide-circle', to: '/account/leave', capability: 'desk.read' },
+        { id: 'profile', section: 'profile', labelKey: 'k', descriptionKey: 'd', icon: 'i-lucide-circle', to: '/account/profile', capability: 'desk.read' },
+      ],
+    }
+    withManifests([full], () => {
+      expect(model.personalEntries(identity(['desk.read'])).map(entry => entry.id)).toEqual([
+        'profile', 'leave', 'requests', 'schedule', 'pay', 'insurance', 'assets', 'documents', 'onboarding', 'warnings',
+      ])
+    })
+  })
+
   it('hides missing capabilities, features and explicit additional capabilities', () => {
     withManifests([desk], () => {
       expect(model.personalEntries(identity(['desk.employee.read'], ['desk.enabled']))).toEqual([])

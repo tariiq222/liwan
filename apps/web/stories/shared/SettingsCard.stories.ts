@@ -14,7 +14,7 @@ const meta = {
   },
   args: {
     id: 'followup', title: 'المتابعة', description: 'ما يحدث بعد مكالمة بلا نتيجة نهائية.', canEdit: true,
-    dirty: false, saving: false, reloading: false, conflict: false, message: '', reloadFailed: false,
+    dirty: false, defaultPending: false, saving: false, reloading: false, conflict: false, message: '', reloadFailed: false,
   },
   render: args => ({
     components: { SettingsPage, SettingsCard },
@@ -47,6 +47,7 @@ export const FieldGrid: Story = {
     </SettingsCard></SettingsPage></main>`,
   }),
 }
+export const DefaultPending: Story = { name: 'إعداد افتراضي لم يُعتمد', args: { defaultPending: true } }
 export const Dirty: Story = { name: 'فيه تعديل', args: { dirty: true } }
 export const ReadOnly: Story = { name: 'عرض فقط', args: { canEdit: false } }
 export const SaveError: Story = { name: 'تعذّر الحفظ', args: { dirty: true, message: 'تعذّر حفظ الإعدادات الآن' } }

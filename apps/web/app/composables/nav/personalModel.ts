@@ -3,7 +3,26 @@ import type { AppPersonalEntry, PersonalSection } from '../../modules/types'
 import { canReach, canReachPath, personalIdentity, type AccessIdentity } from '../../utils/accessPolicy'
 import type { ShellContextLink } from './shellModules'
 
-const ORDER: readonly PersonalSection[] = ['profile', 'leave', 'requests', 'pay', 'assets', 'documents', 'schedule']
+// Everyday employee services lead both the /account hub and its sidebar, ahead of occasional read-only records.
+// `/account/profile` stays at rank 0 so the user menu still locates the employment profile summary first.
+const ROUTE_RANK: Readonly<Record<string, number>> = {
+  '/account/profile': 0,
+  '/account/insurance': 5,
+  '/account/onboarding': 8,
+  '/account/warnings': 9,
+}
+
+const SECTION_RANK: Readonly<Record<PersonalSection, number>> = {
+  profile: 10,
+  leave: 1,
+  requests: 2,
+  schedule: 3,
+  pay: 4,
+  assets: 6,
+  documents: 7,
+}
+
+const personalRank = (entry: AppPersonalEntry) => ROUTE_RANK[entry.to] ?? SECTION_RANK[entry.section]
 
 /** The identity an entry is judged by: the home company's capabilities only for an entry the server serves from there. */
 const identityFor = (entry: AppPersonalEntry, account: AccessIdentity) => entry.servedFromHomeCompany ? personalIdentity(account) : account
@@ -15,7 +34,7 @@ export function personalEntries(account: AccessIdentity): AppPersonalEntry[] {
     return canReach(identity, entry.capability, entry.to, entry.feature)
       && canReachPath(identity, entry.to)
       && (entry.requiredCapabilities ?? []).every(key => canReach(identity, key))
-  }).sort((a, b) => ORDER.indexOf(a.section) - ORDER.indexOf(b.section))
+  }).sort((a, b) => personalRank(a) - personalRank(b))
 }
 
 export function personalContextLinks(identity: AccessIdentity): ShellContextLink[] {

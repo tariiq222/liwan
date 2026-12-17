@@ -261,6 +261,11 @@ test('the grant panel is for leave managers only and grants a balance', async ({
 })
 
 
+// The option card is the click target; its radio is visually hidden inside the label.
+function leavePolicyChoice(page: Page, label: string) {
+  return page.locator('#leave-cancellation-policy').locator('label').filter({ hasText: label })
+}
+
 test('company policies support direct employee and manager-only cancellation with a revision conflict in settings', async ({ page }) => {
   await signIn(page, 'hr_manager')
   const original = await (await page.request.get('/api/v1/hr/leave/settings')).json()
@@ -304,8 +309,9 @@ test('company policies support direct employee and manager-only cancellation wit
     await expect(page.getByRole('heading', { name: 'سياسة إلغاء الإجازات' })).toBeVisible()
     const current = await (await page.request.get('/api/v1/hr/leave/settings')).json()
     expect((await page.request.patch('/api/v1/hr/leave/settings', { data: { cancellation_policy: 'direct_employee', revision: current.revision } })).status()).toBe(200)
-    await page.locator('#leave-cancellation-policy').click()
-    await page.getByRole('option', { name: 'الموظف يطلب والمدير يعتمد (الافتراضي)' }).click()
+    const managerApprovalChoice = leavePolicyChoice(page, 'الموظف يطلب والمدير يعتمد (الافتراضي)')
+    await expect(managerApprovalChoice.locator('input[type="radio"]')).toBeEnabled()
+    await managerApprovalChoice.click()
     await page.getByTestId('settings-save-bar-save').click()
     // The stale revision answers 409 `conflict`: the card keeps the draft, shows the shared settings-conflict sentence
     // (useSettingsForm.ts:35-38) and locks until the current values are loaded (SettingsCard.vue:83-85). Both the
@@ -313,7 +319,7 @@ test('company policies support direct employee and manager-only cancellation wit
     const policyCard = page.locator('#leave-policy')
     await expect(policyCard.getByRole('alert')).toContainText('غيّر شخص آخر هذه الإعدادات بعد فتحك الصفحة. حمّل القيم الحالية ثم أعد تعديلك.')
     await policyCard.getByRole('button', { name: 'تحميل القيم الحالية', exact: true }).click()
-    await expect(page.locator('#leave-cancellation-policy')).toContainText('الموظف يلغي مباشرة')
+    await expect(leavePolicyChoice(page, 'الموظف يلغي مباشرة').locator('input[type="radio"]')).toBeChecked()
     expect(unrelated).toEqual([])
   } finally {
     await signIn(page, 'hr_manager')
@@ -338,13 +344,14 @@ test('a leave-config-only user saves policy without unrelated HR reads on a phon
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     await expect(page.locator('#payroll')).toHaveCount(0)
     await expect(page.locator('#shifts')).toHaveCount(0)
-    await page.locator('#leave-cancellation-policy').click()
-    await page.getByRole('option', { name: target.label }).click()
+    const targetChoice = leavePolicyChoice(page, target.label)
+    await expect(targetChoice.locator('input[type="radio"]')).toBeEnabled()
+    await targetChoice.click()
     const saved = page.waitForResponse(response => response.url().endsWith('/api/v1/hr/leave/settings') && response.request().method() === 'PATCH')
     await page.getByTestId('settings-save-bar-save').click()
     expect((await saved).status()).toBe(200)
     await page.reload()
-    await expect(page.locator('#leave-cancellation-policy')).toContainText(target.label)
+    await expect(leavePolicyChoice(page, target.label).locator('input[type="radio"]')).toBeChecked()
     expect(unrelated).toEqual([])
   } finally {
     const latest = await (await page.request.get('/api/v1/hr/leave/settings')).json()

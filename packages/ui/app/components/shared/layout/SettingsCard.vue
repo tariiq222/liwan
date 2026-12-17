@@ -4,7 +4,7 @@
  * a decision is a `SharedSettingRow`, and data-entry fields sit in a block `<div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">`
  * of vertical `UFormField`s in equal cells (label, then control; a text field's hint is its placeholder, a hint that cannot be one is a help button in the label's hint slot; one, two, three, then four columns as the card widens), one block per card; a switch that gates one field is a cell followed by that field; a switch with no dependent field, and file pickers, are `SharedSettingRow` rows. Inside a settings page the card has no footer of its own: it registers with the page's
  * `useSettingsSave` registry and the page's one `SharedSettingsSaveBar` saves and reverts every edited card, so the card
- * only shows an «Unsaved» badge while it has edits. Outside a settings page, and for an action card with its own `saveLabel`
+ * shows its saved or unsaved state. Outside a settings page, and for an action card with its own `saveLabel`
  * (applying a preset, which needs its own confirm), the card keeps its footer of «Revert» and «Save changes».
  * A viewer who may not edit sees the same fields disabled, a «View only» badge and no footer. A failed save shows inside
  * the card; a 409 locks the card until the manager reloads the current values, so a stale draft never overwrites a change
@@ -23,6 +23,8 @@ const props = withDefaults(defineProps<{
   description?: string
   canEdit: boolean
   dirty?: boolean
+  /** True when the card displays system defaults that have not been explicitly saved yet. */
+  defaultPending?: boolean
   saving?: boolean
   reloading?: boolean
   conflict?: boolean
@@ -36,16 +38,18 @@ const props = withDefaults(defineProps<{
    * object share a revision, so the bar saves them one after another, each with the revision the previous save returned.
    */
   onSave?: () => unknown
-}>(), { dirty: false, saving: false, reloading: false, conflict: false, message: '', reloadFailed: false })
+}>(), { dirty: false, defaultPending: false, saving: false, reloading: false, conflict: false, message: '', reloadFailed: false })
 const emit = defineEmits<{ revert: []; reload: [] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const busy = computed(() => !hydrated.value || props.saving || props.reloading)
 // Resolves once the card's save handler returned and its `saving` state settled, so the next card starts afterwards.
-// A failed save then moves focus to the card's first invalid control, unless `focus` is false (the bar saving every card).
+// The card's own submit (Enter in a field, or its footer button) then moves focus to the failure; the page bar saves
+// without it and focuses only the first failing card, after revealing it.
+const registry = useSettingsSaveRegistry()
 const form = useTemplateRef<{ $el: ParentNode }>('form')
 const failure = useTemplateRef<{ $el: unknown }>('failure')
-async function runSave(options?: { focus?: boolean }) {
+async function save() {
   await props.onSave?.()
   if (props.saving) {
     await new Promise<void>((done) => {
@@ -58,7 +62,12 @@ async function runSave(options?: { focus?: boolean }) {
   }
   // The failure message and the field errors reach the DOM on the next render, so the control exists only after it.
   await nextTick()
-  if (options?.focus === false || !props.message) return false
+}
+async function submit() {
+  await save()
+  if (props.message) focusFailure()
+}
+function focusFailure(): boolean {
   if (focusFirstInvalidControl(form.value?.$el)) return true
   // A request failure marks no control invalid: the failure alert itself takes focus, so it is announced and in view.
   const alert = failure.value?.$el as HTMLElement | undefined
@@ -67,21 +76,27 @@ async function runSave(options?: { focus?: boolean }) {
   alert.scrollIntoView({ block: 'center' })
   return true
 }
-const registry = useSettingsSaveRegistry()
 // An action card with its own label owns its button and confirm, so it keeps its footer even inside a settings page.
 const managed = Boolean(registry) && !props.saveLabel
+const showingDefault = computed(() => props.canEdit && props.defaultPending && !props.dirty && !props.saving && !props.reloading && !props.conflict && !props.message && !props.reloadFailed)
+const saved = computed(() => managed && props.canEdit && !busy.value && !props.dirty && !props.defaultPending && !props.conflict && !props.message && !props.reloadFailed)
 const entry = reactive<SettingsSaveEntry>({
   id: props.id,
+  editable: props.canEdit,
   dirty: props.dirty,
+  defaultPending: props.canEdit && props.defaultPending,
   saving: props.saving,
   conflict: props.conflict,
   failed: Boolean(props.message),
-  submit: runSave,
+  submit: save,
+  focusFailure,
   revert: () => emit('revert'),
 })
 if (managed && registry) onBeforeUnmount(registry.register(entry))
 watchEffect(() => {
+  entry.editable = props.canEdit
   entry.dirty = props.dirty
+  entry.defaultPending = Boolean(props.canEdit && props.defaultPending)
   entry.saving = props.saving
   entry.conflict = props.conflict
   entry.failed = Boolean(props.message)
@@ -89,13 +104,15 @@ watchEffect(() => {
 </script>
 
 <template>
-  <UForm ref="form" novalidate :state="{}" :loading-auto="false" class="liwan-form" method="post" data-slot="settings-card" @submit="runSave()">
+  <UForm ref="form" novalidate :state="{}" :loading-auto="false" class="liwan-form" method="post" data-slot="settings-card" @submit="submit()">
     <SharedUnsavedChanges :dirty="canEdit && (dirty || saving)" />
     <SharedRecordSection :id="id" variant="panel" class="liwan-settings-anchor" :title="title" :description="description">
-      <template v-if="!canEdit || $slots.actions || (managed && dirty)" #actions>
+      <template v-if="!canEdit || $slots.actions || (managed && dirty) || showingDefault || saved" #actions>
         <slot name="actions" />
         <UBadge v-if="!canEdit" color="neutral" variant="subtle" :label="t('app.viewOnly')" />
         <UBadge v-else-if="managed && dirty" color="warning" variant="subtle" :label="t('app.unsaved')" />
+        <UBadge v-else-if="showingDefault" color="neutral" variant="subtle" :label="t('app.defaultUnsaved')" data-testid="settings-card-default" />
+        <UBadge v-else-if="saved" color="neutral" variant="soft" icon="i-lucide-check" :label="t('app.cardSaved')" data-testid="settings-card-saved" />
       </template>
       <div class="grid gap-4">
         <UAlert v-if="message" ref="failure" tabindex="-1" role="alert" color="error" variant="subtle" :title="t('app.saveFailed')" :description="message" />
