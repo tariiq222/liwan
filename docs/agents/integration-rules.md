@@ -13,9 +13,9 @@ actual diff still follows `REVIEW.md`; any selected available agent or a human
 may perform it, without an exclusive model requirement or paid API fallback.
 
 Keep a PR draft while local preparation is incomplete. Marking ready requests
-CI and review; it does not by itself authorize merging or release.
-A local commit, the push of the task branch, opening the PR and marking it ready are covered by the
-standing authorization below; merging, release, deployment and the other excluded operations
+CI and review; it does not by itself authorize a release.
+A local commit, the push of the task branch, opening the PR, marking it ready and enabling auto-merge on it are covered by the
+standing authorization below; release, deployment and the other excluded operations
 need the owner's explicit words for their scope. Prior approved product, access and data decisions remain binding. New
 changes require updated evidence and any authorization their scope needs.
 
@@ -36,15 +36,18 @@ without asking each time, provided the evidence rules of this file hold:
   returned no unresolved findings, the tester passed on sensitive work, the applicable local checks
   passed. Marking ready does not wait for CI: CI does not run on drafts, so a green current-head `ci-result`
   is a condition for the merge only;
+- enable auto-merge on that ready PR (owner decision 2026-12-17, «نعتمد هذي الاليه بشكل تلقائي», replacing the
+  requirement of explicit words for merging and auto-merge), under the conditions of
+  [Keep the PR loop short](#keep-the-pr-loop-short). Where the client can follow a PR, also turn on its automatic fixing
+  of CI failures, conflicts and review comments (a fix it makes follows the same rules: disable auto-merge, review the
+  fix, push, then enable it again), and turn off archiving the session on merge, so that step 6 still runs;
 - resolve a review thread after verifying the fix in the code;
 - after a merge, return the lanes with `python3 -B tools/wt.py done --orchestrator <id>`, or remove a temporary
   lane with `python3 -B tools/wt.py lane remove <name>`, once the content is preserved and no
   process uses the worktree (step 6).
 
-Merging and enabling auto-merge need the owner's explicit words in the current conversation, each
-for its own step. The owner keywords below are explicit words for the steps they name. Words given
-for one branch, one PR or one conversation do not carry to the next. The 2026-11-11
-requirement of explicit words for push, PR and ready is superseded.
+An owner's word to hold a PR or to merge it later wins over this authorization. The owner keywords below are
+explicit words for the steps they name. Words given for one branch, one PR or one conversation do not carry to the next.
 
 Also excluded, and needing the owner's explicit words each time: a `release/19.0.X.Y.Z`
 tag («انشر على الاستيج»), deploying to production («انشر على الإنتاج»), deploying to any other server by hand, a DNS cutover, force-push or history rewrite, a direct push to `main`,
@@ -62,12 +65,12 @@ Owner keywords:
   the latest remote `main`, preserving previously approved behavior and adding the
   requested changes, then follow the six steps. It does not authorize undoing an
   earlier decision, merging unrelated worktrees or deleting recovery material.
-- «انشر» means: merge the ready PR after current-head `ci-result` is green, and return the lanes (`wt done --orchestrator <id>`, or `wt lane remove` for a temporary lane). When the PR does not exist yet, it first runs the automatic steps (commit, checks, independent review and its fixes, push, PR, ready). It never means a direct push to `main`,
+- «انشر» means: merge the ready PR after current-head `ci-result` is green, and return the lanes (`wt done --orchestrator <id>`, or `wt lane remove` for a temporary lane). When the PR does not exist yet, it first runs the automatic steps (commit, checks, independent review and its fixes, push, PR, ready, auto-merge). It also covers a PR where auto-merge is off. It never means a direct push to `main`,
   a release tag, or a deployment to staging or production. Nothing follows `main` by itself: a merge
   updates no environment (see [the flow](#from-task-branch-to-each-environment-owner-decision-2026-11-21)).
 - «دمج» or «ادمج» means: merge the work the owner is pointing at into `main` through its PR,
-  following the six steps. These are also the words that allow enabling auto-merge on that PR.
-  When that work has no PR yet, the automatic steps (independent review, push, PR, ready) run first. It never means a direct push to `main`, a release tag, or a deployment to staging or production (a merge updates no environment, as under «انشر»).
+  following the six steps.
+  When that work has no PR yet, the automatic steps (independent review, push, PR, ready, auto-merge) run first. It never means a direct push to `main`, a release tag, or a deployment to staging or production (a merge updates no environment, as under «انشر»).
 - «انشر على الاستيج» means: create and push the tag `release/19.0.X.Y.Z` on a `main` commit that passed the release checks below, so that the staging environment updates through its hook. It
   needs that commit to be on `main` already; with the work still on a branch, «انشر» comes first. It never
   means production.
@@ -109,7 +112,7 @@ review of that branch. It applies to ordinary and [sensitive](#sensitive-change-
   affects before pushing; name the reviewed head in the PR.
 
 Push, PR and ready follow automatically once this review has no unresolved findings
-(see the standing authorization above); merge and release still need the owner's explicit words.
+(see the standing authorization above), and so does auto-merge; a release still needs the owner's explicit words.
 
 ## Sensitive change and batching (single definitions)
 
@@ -166,12 +169,12 @@ land together: it merges only those agreed branches with merge commits and goes 
    and coverage left to CI in the PR. Retain baseline regression requirements.
    Disclose any reproduced baseline failure. After local preparation and
    publication, the PR is marked ready automatically (standing authorization) and CI runs on it.
-   Before merging, require successful current-head `ci-result` and every selected stage; inspect
+   The merge requires successful current-head `ci-result` and every selected stage; inspect
    skipped stages and scope. An old green head, local checks or a conflict check
    alone does not establish readiness for protected remote integration.
-5. **Merge the candidate.** Recheck the current base/head, current-head
-   CI, resolved review findings and conversations, and that the owner's explicit
-   words in the current conversation cover this merge.
+5. **Merge the candidate.** GitHub merges it through auto-merge. Before enabling that (or before merging by hand where it is
+   off), recheck the current base/head, resolved review findings and conversations, and that the standing
+   authorization or the owner's words cover this merge and no owner hold applies.
    Fix failures in the owned scope and repeat affected checks after a change.
    When the head moves, update its evidence before merging. A moved base alone
    is not a reason to merge `main` into a branch: that cancels and restarts its
@@ -211,8 +214,8 @@ the release command and the server setup are described in `deploy/release/README
 | 1. Lane and branch | none | the orchestrator | `npm run wt -- take <branch> --holder <worker role(s)> --orchestrator <id>` starts the branch from current `origin/main`. |
 | 2. Local commit | none (standing authorization) | the orchestrator | Commit on the task branch with the applicable local checks. |
 | 3. Independent review | none | an independent reviewer | The [review before every push](#independent-review-before-every-push-owner-decision-2026-11-21); confirmed findings are fixed first. |
-| 4. Push, PR, ready | none (standing authorization, owner decision 2026-11-23) | the orchestrator | Push the task branch, open the PR as a draft, and mark it ready once step 3 is clean, the tester passed on sensitive work and the applicable local checks passed (the conditions in the standing authorization above). CI then runs. |
-| 4a. «انشر» | the owner | the orchestrator | After current-head `ci-result` is green, merge the ready PR, then return the lanes (steps 5 and 6 above). |
+| 4. Push, PR, ready | none (standing authorization, owner decision 2026-11-23) | the orchestrator | Push the task branch, open the PR as a draft, and mark it ready once step 3 is clean, the tester passed on sensitive work and the applicable local checks passed (the conditions in the standing authorization above). Enable auto-merge on it (owner decision 2026-12-17) under the conditions of [Keep the PR loop short](#keep-the-pr-loop-short). CI then runs, GitHub merges the PR on a green current-head `ci-result`, and the orchestrator returns the lanes (steps 5 and 6 above). |
+| 4a. «انشر» | the owner | the orchestrator | Finish whatever is left of steps 1 to 4 for the named work, including a PR where auto-merge is off, until it is on `main`. |
 | 5. Push to `main` | nobody | `.github/workflows/publish.yml` | A merge to `main` runs CI only. The publish workflow does not start: no image is built, no release document is published, no hook is called and no server is updated. |
 | 6. «انشر على الاستيج» | the owner | the coordinator | After checking that the `main` CI for the commit is green, the coordinator creates and pushes `release/19.0.X.Y.Z` on it. The publish workflow runs only on a `release/**` tag and builds arm64 only. On the tag push it checks that the commit is on `main`, builds the nine arm64 images on `ubuntu-24.04-arm` (about 17 to 18 minutes, measured), pushes them to private GHCR, publishes the release document and calls the staging hook. Staging therefore waits for that build; Oracle `liwanos-staging` (arm64) then serves the tag. A tag that fails on staging is never promoted; the fix takes the next number. |
 | 7. «انشر على الإنتاج» | the owner, after testing staging | the owner starts the job from Openship; the coordinator prepares and verifies | The job `liwan-production-release` has no hook and no credential on GitHub. It is started with an explicit tag (`release.py run --environment production --tag release/19.0.X.Y.Z`) and never picks the highest tag by itself (owner decision 2026-11-21). It takes only a tag that staging served: production's release config names the staging proof URL and the staging public key, so the run fetches `/_liwan/release-proof/<commit>.json` over HTTPS and refuses with `staging_proof_missing` or `staging_proof_invalid` before anything stops, with no flag that skips it; the pair is required by its `LIWAN_RELEASE_TAG_POLICY=explicit`, so a config without it is `invalid_config` instead of an ungated release ([release/README.md](../../deploy/release/README.md), row A4.7a of [environment-bringup.md](../operations/environment-bringup.md)). That proof establishes that staging served the tag, commit and release document; it does not establish that staging passed its checks, so the owner and the coordinator still confirm that before «انشر على الإنتاج». Oracle `liwanos-prod` (arm64) serves it. Owner decision in principle, 2026-11-21, on who starts the production and rollback jobs: «نستخدم الايجنت الموجود في اوبن شيب ونضع اليه سليمه له مع ربطه معنا هنا». It is not built: the Openship assistant is still disabled on the panel that runs on `liwanos-staging` and no agent exists. The hosts `liwanos-prod` and `liwanos-staging` were registered in that panel on 2026-11-21; production is reached by SSH from the staging address through the panel, and the Contabo tooling host reaches neither Oracle host. Until that mechanism is designed and approved, the owner starts the production job from Openship himself. |
@@ -259,14 +262,13 @@ procedure above remains required for subsequent remote publication.
 
 ## Keep the PR loop short
 
-Enable auto-merge (`gh pr merge <n> --auto --merge`) only when the owner says «دمج» or «ادمج» for
-that PR, or names auto-merge. GitHub then merges the PR the moment the current-head `ci-result` is
-green, without waiting for an agent to come back. Under «انشر» alone the agent waits for the green
-check and merges the PR itself. Auto-merge never bypasses protection: it waits
+Enable auto-merge (`gh pr merge <n> --auto --merge`) on every PR when marking it ready (owner decision 2026-12-17).
+GitHub then merges the PR the moment the current-head `ci-result` is
+green, without waiting for an agent to come back. Auto-merge never bypasses protection: it waits
 for the required check and for resolved conversations. Disable it (`gh pr merge <n> --disable-auto`)
-before pushing further changes to that PR. Do not enable it on a PR that needs an owner
-decision or a separate authorization, or on a [sensitive change](#sensitive-change-and-batching-single-definitions): those merge only after the
-boundary-focused review described below. Inspect the selected and skipped stages before
+before pushing further changes to that PR, and enable it again once they are reviewed. Do not enable it on a PR that needs an owner
+decision or a separate authorization, or on a [sensitive change](#sensitive-change-and-batching-single-definitions) before the
+boundary-focused review described below has passed on its exact head. Inspect the selected and skipped stages before
 enabling it. Step 6 (verify and synchronize) still runs after the merge.
 
 Keep the PR in draft while its diff, applicable local checks and review notes are

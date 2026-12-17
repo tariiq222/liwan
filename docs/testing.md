@@ -154,7 +154,7 @@ status-check policy is current-head `ci-result` only. It fails if a selected sta
 was skipped or missing, or any stage failed/cancelled. Only unselected stages may
 be skipped. The branch need not be up to date with `main` (merge `main` in only on a
 conflict or a needed change, see `docs/agents/integration-rules.md`); resolve review
-findings/conversations before an explicitly authorized protected merge. Recheck live GitHub rules;
+findings/conversations before enabling auto-merge. Recheck live GitHub rules;
 source policy alone does not establish remote protection settings. CI does not
 repair code, merge PRs, create tags or deploy.
 
