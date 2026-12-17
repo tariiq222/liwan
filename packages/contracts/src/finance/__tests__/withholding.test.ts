@@ -48,11 +48,14 @@ describe('vendor withholding contracts', () => {
   it('previews a registration with its blockers and never accepts typed withholding on the register body', () => {
     const preview = { amount: 1000, net_amount: 950, currency: 'SAR', withholding_lines: [DEDUCTED], blockers: [] }
     expect(FinancePaymentWithholdingPreviewSchema.parse(preview)).toEqual(preview)
-    const details = { invoice_ids: [4], lines: { 4: [1] }, setup: [], full_amount: null }
+    const details = { invoice_ids: [4], lines: { 4: [1] }, setup: [], full_amount: null, partner_ids: [] }
     const required = { code: 'withholding_required', details }
     expect(FinancePaymentWithholdingPreviewSchema.parse({ ...preview, blockers: [required] }).blockers).toEqual([required])
-    const split = { code: 'withholding_split_required', details: { invoice_ids: [4, 5], lines: {}, setup: [], full_amount: 2000 } }
+    const split = { code: 'withholding_split_required', details: { invoice_ids: [4, 5], lines: {}, setup: [], full_amount: 2000, partner_ids: [] } }
     expect(FinancePaymentWithholdingPreviewSchema.parse({ ...preview, blockers: [split] }).blockers).toEqual([split])
+    const manual = { code: 'withholding_bill_first', details: { ...details, partner_ids: [7, 9] } }
+    expect(FinancePaymentWithholdingPreviewSchema.parse({ ...preview, blockers: [manual] }).blockers).toEqual([manual])
+    expect(() => FinancePaymentWithholdingPreviewSchema.parse({ ...preview, blockers: [{ ...manual, details: { ...details, partner_ids: ['x'] } }] })).toThrow()
     const setup = { code: 'withholding_setup_missing', details: { ...details, lines: {}, setup: ['tax_active', 'tax_cash_basis_journal_id'] } }
     expect(FinancePaymentWithholdingPreviewSchema.parse({ ...preview, blockers: [setup] }).blockers).toEqual([setup])
     expect(() => FinancePaymentWithholdingPreviewSchema.parse({ ...preview, blockers: ['withholding_required'] })).toThrow()

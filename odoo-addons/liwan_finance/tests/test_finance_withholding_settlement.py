@@ -22,7 +22,7 @@ OCTOBER = '?date_from=2026-10-01&date_to=2026-10-31'
 PER_ROW_QUERIES = 10
 NOVEMBER = '?date_from=2026-11-01&date_to=2026-11-30'
 # The keys of every withholding refusal's details, on a route error as in the contract and the preview.
-DETAIL_KEYS = {'invoice_ids', 'lines', 'setup', 'full_amount'}
+DETAIL_KEYS = {'invoice_ids', 'lines', 'setup', 'full_amount', 'partner_ids'}
 # Dollars at 4.00 SAR when a bill is booked; at the payment the rate has risen (5.00) or fallen (3.20).
 BILL_RATE = 0.25
 LATER_RATES = (0.2, 0.3125)
@@ -132,7 +132,7 @@ class TestFinanceWithholdingSettlement(VendorWithholdingCase):
         body = self.pay_body([first, second], amount=1500, payment_date='2026-10-10')
         result = self.api('POST', PAYMENTS, json=body)
         self.assertRefused(result, 422, 'withholding_split_required')
-        split = {'invoice_ids': sorted([first['id'], second['id']]), 'lines': {}, 'setup': [], 'full_amount': 2000}
+        split = {'invoice_ids': sorted([first['id'], second['id']]), 'lines': {}, 'setup': [], 'full_amount': 2000, 'partner_ids': []}
         self.assertEqual({key: value for key, value in result.json()['details'].items() if key != 'detail'}, split)
         self.assertEqual(self.api('POST', PREVIEW, json=body).json()['blockers'], [{'code': 'withholding_split_required', 'details': split}])
         full = self.api('POST', PAYMENTS, json=self.pay_body([first, second], payment_date='2026-10-10'))
@@ -393,7 +393,7 @@ class TestFinanceWithholdingSettlement(VendorWithholdingCase):
         self.royalty_d.active = False
         result = self.pay(bill)
         self.assertRefused(result, 422, 'withholding_setup_missing')
-        setup = {'invoice_ids': [bill['id']], 'lines': {}, 'setup': ['tax_active'], 'full_amount': None}
+        setup = {'invoice_ids': [bill['id']], 'lines': {}, 'setup': ['tax_active'], 'full_amount': None, 'partner_ids': []}
         self.assertEqual({key: value for key, value in result.json()['details'].items() if key != 'detail'}, setup)
         blockers = self.api('POST', PREVIEW, json=self.pay_body([bill], payment_date='2026-10-10')).json()['blockers']
         self.assertEqual(blockers, [{'code': 'withholding_setup_missing', 'details': setup}])
@@ -427,7 +427,7 @@ class TestFinanceWithholdingSettlement(VendorWithholdingCase):
         uncovered = self.bill(self.service_line())
         blocked = self.api('POST', PREVIEW, json=self.pay_body([uncovered], payment_date='2026-10-10')).json()
         self.assertEqual(blocked['blockers'], [{'code': 'withholding_required', 'details': {
-            'invoice_ids': [uncovered['id']], 'lines': {str(uncovered['id']): [0]}, 'setup': [], 'full_amount': None,
+            'invoice_ids': [uncovered['id']], 'lines': {str(uncovered['id']): [0]}, 'setup': [], 'full_amount': None, 'partner_ids': [],
         }}])
 
     def test_the_preview_is_scoped_and_needs_payments_manage(self):

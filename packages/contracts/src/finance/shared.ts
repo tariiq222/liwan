@@ -58,14 +58,16 @@ export const FinanceWithholdingSetupProblemSchema = z.enum(['tax_active', 'withh
 
 /**
  * The `details` of every withholding settlement refusal, as the error of a route and as a preview blocker: the bills it
- * concerns, the uncovered line indexes per bill (`withholding_required`), the missing setup (`withholding_setup_missing`)
- * and the amount that pays the bills in full together (`withholding_split_required`, else null).
+ * concerns, the uncovered line indexes per bill (`withholding_required`), the missing setup (`withholding_setup_missing`),
+ * the amount that pays the bills in full together (`withholding_split_required`, else null) and the non-resident
+ * vendors a journal entry typed by hand names that the caller can read (`withholding_bill_first`, else empty).
  */
 export const FinanceWithholdingRefusalDetailsSchema = z.object({
   invoice_ids: z.array(id),
   lines: z.record(z.string().regex(/^\d+$/), z.array(z.number().int().nonnegative())),
   setup: z.array(FinanceWithholdingSetupProblemSchema),
   full_amount: z.number().nullable(),
+  partner_ids: z.array(id),
 }).strict()
 
 /**

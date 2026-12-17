@@ -15,6 +15,10 @@ from .write_common import PARTNERS, PASSWORD, PAYMENTS
 from odoo.addons.liwan_finance.models.account_tax import WITHHOLDING_SEQUENCE_CODE
 from odoo.addons.liwan_finance.models.fiscal_position import resolve_template_record
 from odoo.addons.liwan_finance.models.posting_gate import PostingRefused
+from odoo.addons.liwan_finance.models.vendor_withholding import (
+    check_manual_payment_entry,
+    manual_entry_refusal,
+)
 
 TAXES = '/api/v1/finance/taxes'
 
@@ -157,11 +161,12 @@ class TestFinanceWithholdingGuards(VendorWithholdingCase):
                 post()
             self.assertEqual(caught.exception.code, 'withholding_bill_first')
         self.assertEqual(draft.state, 'draft')
-        # A resident vendor, and the reversal of money booked in by hand, post as before.
+        # A resident vendor posts as before. The reversal of money booked in by hand is money out: judged like a payment.
         self.assertEqual(self.manual_payable_payment(partner=self.resident_foreign).move_id.state, 'posted')
         refund_in = self.manual_payable_payment(amount=-300)
-        reversal = refund_in.move_id._reverse_moves(cancel=True)
-        self.assertEqual(reversal.state, 'posted')
+        with self.assertRaises(PostingRefused) as caught, self.env.cr.savepoint():
+            refund_in.move_id._reverse_moves(cancel=True)
+        self.assertEqual(caught.exception.code, 'withholding_bill_first')
         self.set_mode('suggest')
         self.assertEqual(self.manual_payable_payment().move_id.state, 'posted')
 
@@ -296,6 +301,88 @@ class TestFinanceWithholdingGuards(VendorWithholdingCase):
         self.assertEqual((first.state, last.state), ('posted', 'posted'))
         self.assertEqual((refused.state, refused.auto_post), ('draft', 'no'))
         self.assertIn('register the vendor bill', ' '.join(refused.message_ids.mapped('body')))
+
+    def test_money_that_reaches_a_non_resident_through_any_account_is_refused(self):
+        self.set_mode('enforce')
+        bank, payable = self.bank.default_account_id, self.payable_account()
+        clearing = self.env['account.account'].with_company(self.company).create({
+            'code': '2109932', 'name': 'Clearing', 'account_type': 'liability_current',
+            'company_ids': [Command.link(self.company.id)],
+        })
+        prepayment = self.account_of('asset_prepayments') or self.account_of('asset_current')
+        receivable = self.overseas.with_company(self.company).property_account_receivable_id
+        for name, account in (('expense', self.account_of('expense')), ('prepayment', prepayment), ('receivable', receivable)):
+            with self.subTest(debit=name):
+                self.assert_hand_entry_refused((account, 1000, self.overseas), (bank, -1000, None))
+        # Through a clearing account: the first step is a reclassification, the second one pays.
+        self.assertEqual(self.hand_entry((payable, 1000, self.overseas), (clearing, -1000, self.overseas)).state, 'posted')
+        self.assert_hand_entry_refused((clearing, 1000, self.overseas), (bank, -1000, None))
+        # The party's own credits on accounts that are not money cover it; another party's or the bank's do not.
+        expense = self.account_of('expense')
+        covered = (expense, 400, self.overseas), (clearing, -400, self.overseas)
+        self.assertEqual(self.hand_entry(*covered, (expense, 500, self.resident_foreign), (bank, -500, None)).state, 'posted')
+        self.assert_hand_entry_refused(*covered, (expense, 100, self.overseas), (bank, -100, None))
+        # A resident vendor, and an entry that names no party and touches no payable, cannot be told from an expense.
+        self.assertEqual(self.hand_entry((expense, 700, self.resident_foreign), (bank, -700, None)).state, 'posted')
+        self.assertEqual(self.hand_entry((expense, 700, None), (bank, -700, None)).state, 'posted')
+        for mode in ('suggest', 'off'):
+            with self.subTest(mode=mode):
+                self.set_mode(mode)
+                self.assertEqual(self.hand_entry((expense, 1000, self.overseas), (bank, -1000, None)).state, 'posted')
+
+    def test_a_debit_on_a_payable_that_names_no_vendor_is_refused(self):
+        self.set_mode('enforce')
+        payable, expense = self.payable_account(), self.account_of('expense')
+        for credit_account in (expense, self.bank.default_account_id):
+            with self.subTest(credit=credit_account.account_type), self.assertRaises(PostingRefused) as caught, self.env.cr.savepoint():
+                self.hand_entry((payable, 500, None), (credit_account, -500, None))
+            self.assertEqual(caught.exception.code, 'withholding_bill_first')
+            self.assertIn('Name the vendor', caught.exception.args[0])
+            self.assertEqual(caught.exception.details['partner_ids'], [])
+        # A credit on the payable with no vendor is not a payment, and the other modes are unchanged.
+        self.assertEqual(self.hand_entry((expense, 500, None), (payable, -500, None)).state, 'posted')
+        self.set_mode('suggest')
+        self.assertEqual(self.hand_entry((payable, 500, None), (expense, -500, None)).state, 'posted')
+
+    def test_the_refusal_names_the_vendor_the_ways_out_and_only_vendors_the_caller_can_read(self):
+        self.set_mode('enforce')
+        with self.assertRaises(PostingRefused) as caught, self.env.cr.savepoint():
+            self.manual_payable_payment()
+        refusal = caught.exception
+        self.assertEqual(refusal.details['partner_ids'], [self.overseas.id])
+        for text in (self.overseas.name, 'register the vendor bill', 'set the vendor on the counter line', 'use a payment'):
+            self.assertIn(text, refusal.args[0])
+        hidden = self.env['res.partner'].create({
+            'name': 'Hidden Overseas Co', 'company_id': self.other_company.id, 'liwan_party': True, 'liwan_non_resident': True,
+        })
+        company = self.company.with_user(self.manager)
+        readable = manual_entry_refusal(company, (self.overseas | hidden).with_user(self.manager))
+        self.assertEqual(readable.details['partner_ids'], [self.overseas.id])
+        self.assertNotIn(hidden.name, readable.args[0])
+        unnamed = manual_entry_refusal(company, hidden.with_user(self.manager))
+        self.assertEqual(unnamed.details['partner_ids'], [])
+        self.assertNotIn('Vendors:', unnamed.args[0])
+
+    def test_ordinary_bookings_still_post_under_enforce(self):
+        self.set_mode('enforce')
+        bank, expense = self.bank.default_account_id, self.account_of('expense')
+        output, receivable = self.account_of('liability_current'), self.account_of('asset_current')
+        # An expense paid, a tax settlement and a salary shaped entry name no non-resident vendor.
+        self.assertEqual(self.hand_entry((expense, 800, None), (bank, -800, None)).state, 'posted')
+        self.assertEqual(self.hand_entry((expense, 800, self.resident_foreign), (bank, -800, None)).state, 'posted')
+        self.assertEqual(self.hand_entry((output, 300, None), (receivable, -100, None), (bank, -200, None)).state, 'posted')
+        self.assertEqual(self.hand_entry((expense, 500, None), (output, -500, None)).state, 'posted')
+        # An entry of any other kind (payroll, closing, asset, bank statement line, rate difference ...) is no entry
+        # typed by hand: the gate does not judge it even when it is shaped like a payment.
+        shaped = self.hand_entry((self.payable_account(), 1000, self.overseas), (bank, -1000, None), post=False)
+        moves = self.env['account.move']
+        kinds = set(moves._liwan_posting_kinds()) - {'entry'}
+        self.assertTrue({'payment', 'bank_statement_line', 'asset', 'closing', 'fx_revaluation'} <= kinds)
+        for name in sorted(kinds):
+            with self.subTest(kind=name):
+                check_manual_payment_entry(shaped._liwan_as_posting_kind(name))
+        with self.assertRaises(PostingRefused):
+            check_manual_payment_entry(shaped)
 
     # ---- the declaration of a contact ----
 

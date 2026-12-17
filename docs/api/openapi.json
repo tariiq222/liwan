@@ -43516,6 +43516,14 @@
                 },
                 "type": "object"
               },
+              "partner_ids": {
+                "items": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
               "setup": {
                 "items": {
                   "enum": [
@@ -43532,7 +43540,8 @@
               "invoice_ids",
               "lines",
               "setup",
-              "full_amount"
+              "full_amount",
+              "partner_ids"
             ],
             "type": "object"
           }
@@ -43655,6 +43664,14 @@
                       },
                       "type": "object"
                     },
+                    "partner_ids": {
+                      "items": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "type": "array"
+                    },
                     "setup": {
                       "items": {
                         "enum": [
@@ -43671,7 +43688,8 @@
                     "invoice_ids",
                     "lines",
                     "setup",
-                    "full_amount"
+                    "full_amount",
+                    "partner_ids"
                   ],
                   "type": "object"
                 }

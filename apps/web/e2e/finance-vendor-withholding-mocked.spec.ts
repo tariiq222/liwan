@@ -365,7 +365,7 @@ function taxPreview(payload: { lines: Array<{ tax_ids?: number[]; purchase_natur
 
 function paymentPreview(body: { invoice_ids: number[]; amount: number }) {
   const base = { amount: body.amount, currency: 'SAR' }
-  const refusal = (code: string, over: Record<string, unknown>) => ({ code, details: { invoice_ids: [], lines: {}, setup: [], full_amount: null, ...over } })
+  const refusal = (code: string, over: Record<string, unknown>) => ({ code, details: { invoice_ids: [], lines: {}, setup: [], full_amount: null, partner_ids: [], ...over } })
   const blocked = (blockers: unknown[]) => ({ ...base, net_amount: body.amount, withholding_lines: [], blockers })
   // Only bill 32 has an uncovered service line; the server names it and its line, not every bill of the batch.
   if (previewMode === 'required') return blocked([refusal('withholding_required', { invoice_ids: [32], lines: { 32: [0] } })])
