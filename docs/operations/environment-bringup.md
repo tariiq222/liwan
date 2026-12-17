@@ -32,10 +32,10 @@ GitHub Actions (publish.yml, release tag only) --POST hook--> Openship job `liwa
   owns compose: nobody runs `docker compose up` by hand next to the job.
 - The staging host runs the Openship panel (`openship.liwanos.com`) and its edge itself. Production is registered as a
   server in that panel.
-- Staging follows the highest `release/19.0.X.Y.Z` tag, arm64 required, and is updated only when the owner says to
-  publish to staging: that creates the release tag; the tag run builds the nine arm64 images on `ubuntu-24.04-arm` (17 to
-  23 minutes), publishes the release document and calls the staging hook. Staging waits for that build. A push to `main`
-  builds and publishes nothing and reaches no server. Only arm64 is built.
+- Staging follows the highest `release/19.0.X.Y.Z` tag, its own platform required, and is updated only when the owner says to
+  publish to staging: that creates the release tag; the tag run builds the nine images for arm64 (`ubuntu-24.04-arm`, 17 to
+  23 minutes) and amd64 on two native legs, publishes the release document when both pass and calls the staging hook.
+  Staging waits for that build. A push to `main` builds and publishes nothing and reaches no server.
 - Production job has no hook: the owner starts it from Openship with an explicit `--tag <tag>` and it never picks the highest tag by itself. It takes
   only a tag that staging already served and passed; the coordinator checks this by hand until the enforced gate of
   plan part P7 exists.
@@ -44,7 +44,7 @@ GitHub Actions (publish.yml, release tag only) --POST hook--> Openship job `liwa
 
 | Item | Staging (Oracle `liwanos-staging`) | Production (Oracle `liwanos-prod`) |
 | --- | --- | --- |
-| Follows | highest release tag, arm64 required | the one tag it is given with `--tag release/19.0.X.Y.Z`, arm64 required |
+| Follows | highest release tag, its own platform required | the one tag it is given with `--tag release/19.0.X.Y.Z`, its own platform required |
 | Host | arm64, 2 CPU, 12 GB RAM, 4 GB swap; reserved public address `144.24.209.69` | arm64, 4 CPU, 24 GB RAM; address recorded at P7 |
 | Hostnames | `staging.liwanos.com`, `*.staging.liwanos.com` | `liwan.sa`, `*.liwan.sa` (D15) |
 | Prospect host | `app.staging.liwanos.com` | `app.liwan.sa` |
@@ -54,7 +54,7 @@ GitHub Actions (publish.yml, release tag only) --POST hook--> Openship job `liwa
 | Stack publishes | `127.0.0.1:18080` (HTTP), `127.0.0.1:18443` (published, nothing listens behind it); tenant `db` on `127.0.0.1:15433`, control `db` on `127.0.0.1:15432` | `0.0.0.0:80` and `0.0.0.0:443`, tenant `db` on `127.0.0.1:15433`, as the shipped template sets them (`deploy/environments/production.env.example`); not observed on the host |
 | `edge` network | `172.29.50.0/24`, gateway `172.29.50.1` | same subnet (compose pins it) |
 | `LIWAN_TRUSTED_PROXIES` | `172.29.50.1/32` | empty until production sits behind an edge |
-| Hook | job `liwan-staging-release`, called by the release tag run after the arm64 images (repository secrets `LIWAN_STAGING_HOOK_URL`, `LIWAN_STAGING_HOOK_TOKEN`) | none |
+| Hook | job `liwan-staging-release`, called by the release tag run after the images (repository secrets `LIWAN_STAGING_HOOK_URL`, `LIWAN_STAGING_HOOK_TOKEN`) | none |
 | Release env file | `/etc/liwan-release/staging.env` | `/etc/liwan-release/production.env` |
 | Shared stack env file | `/srv/liwan-staging/shared.env` | `/srv/liwan/shared.env` |
 | Release state | `/var/lib/liwan-release/staging/pools/<pool>/state/` (`<pool>` is the owner pool: `default` until the release config names another, A4.4) | `/var/lib/liwan-release/production/pools/<pool>/state/` |
@@ -322,15 +322,17 @@ Section A is the staging bring-up; these rows hold what is true of this host and
 | B4 | DNS: `staging`, `*.staging` and the two control hosts of section D point at `144.24.209.69`, DNS only (grey cloud), as in A1. | Cloudflare |
 | B5 | No self-hosted runner is registered for the repository while it is public (a fork pull request could run code on it), so nothing on this host builds images or runs job code (A8.4b). | GitHub runner settings |
 | B6 | A 4 GB swap file. It takes the over-commit of the `staging_12g` profile (A3.5), which equals the swap with no margin: under that load the 1 GB reserve is what a one-off Odoo run uses (one run at the assumed 800 MiB; its real ceiling is the container limit), and a restore (1536 MiB) would not fit in it. | `/etc/fstab`, compose limits |
-| B7 | The candidate is the highest `release/19.0.X.Y.Z` tag, not `main`. The document must carry `linux/arm64` digests and the tag commit must be on GitHub `main`. The server is updated only when the owner says to publish to staging: the tag is created, the tag run builds arm64 (17 to 23 minutes), then calls the staging hook. | [release/README.md](../../deploy/release/README.md) |
+| B7 | The candidate is the highest `release/19.0.X.Y.Z` tag, not `main`. The document must carry digests for the host's own platform and the tag commit must be on GitHub `main`. The server is updated only when the owner says to publish to staging: the tag is created, the tag run builds both platforms (17 to 23 minutes), then calls the staging hook. | [release/README.md](../../deploy/release/README.md) |
 | B8 | The job `liwan-staging-release` has a token hook; its URL and token go into the repository secrets `LIWAN_STAGING_HOOK_URL` and `LIWAN_STAGING_HOOK_TOKEN` (A7.3 to A7.5). The tag run calls it as its last step. | Openship, GitHub |
-| B9 | A merge to `main` reaches no server: publish a test tag and watch the arm64 build, the hook call and the job end in `RESULT: committed <commit>`. | acceptance |
+| B9 | A merge to `main` reaches no server: publish a test tag and watch the build, the hook call and the job end in `RESULT: committed <commit>`. | acceptance |
 
 Staging acceptance: the A9 rows with the staging hostnames, and section D. Every production tag is served here first.
 
 ---
 
 ## C. Production on the Oracle Jeddah host
+
+Host change (2026-12-17): the current `liwanos-prod` host is still the arm64 one. A new x86_64 host, `liwanos-prod-x86` (Ubuntu 24.04, 6 OCPU E5, 48 GB RAM, 300 GB disk), was created to replace it; it has no release on it and the reserved public address has not been moved to it. A matching x86_64 staging host, `liwanos-staging-x86` (same shape, 6 OCPU E5, 48 GB RAM, 100 GB disk), was created the same day to replace the arm64 `liwanos-staging`, with no release on it, and it is meant to run only while a release is tested.
 
 Status (2026-12-06): this section is still the skeleton it was written as. It lists differences from section A, no row
 carries an observed result, and the production acceptance rows are not written. Beyond that, one statement exists: the
@@ -346,7 +348,7 @@ approval are in plan part P7. The steps repeat section A, written for staging, w
 | C1 | The host is `liwanos-prod` (Arm, 4 CPU, 24 GB RAM). Oracle port 22 is meant to answer only the owner's addresses and the staging address (the release flow record in `docs/agents/integration-rules.md`: production is reached by SSH from the staging address); not observed on 2026-12-06. The host is registered as a server in the Openship panel on `liwanos-staging` (registered on 2026-11-21, `docs/agents/integration-rules.md`), reached with an SSH key whose line carries `from="144.24.209.69"`. | Oracle security list; `sudo -H openship --local` on staging |
 | C2 | Hostnames are `liwan.sa`, `*.liwan.sa`, with `app`, `admin` and `portal` (D15). The shipped template decides the edge: the stack's Caddy terminates TLS itself, on ports 80 and 443 of every address of the host, with no proxy in front (`LIWAN_EDGE_BIND=0.0.0.0`, `LIWAN_AUTO_HTTPS=ignore_loaded_certs`, `LIWAN_TRUSTED_PROXIES=` empty). The other form the template's comments keep open is an Openship edge in front: then set `LIWAN_TRUSTED_PROXIES` to its gateway, `LIWAN_AUTO_HTTPS=off`, `http://` in `DOMAIN` and loopback bind, as staging does. Which of the two the production host runs was not verified on 2026-12-06, and this page records no owner decision for it (P7, D18). | `deploy/environments/production.env.example` |
 | C3 | The job is `liwan-production-release` with the command `set -a; . /etc/liwan-release/github-read; set +a; python3 -B /opt/liwan/current/deploy/release/release.py run --environment production --tag <tag>` (an explicit tag; the job never picks the highest tag by itself, owner decision 2026-11-21), and it has no hook. The owner starts it from Openship after the tag exists (D19). | Openship |
-| C4 | The release candidate is the explicit tag `release/19.0.X.Y.Z` given to the job, on GitHub `main`, never the highest tag by itself; the arm64 images are published and staging served and passed this tag. | [release/README.md](../../deploy/release/README.md) |
+| C4 | The release candidate is the explicit tag `release/19.0.X.Y.Z` given to the job, on GitHub `main`, never the highest tag by itself; the images are published and staging served and passed this tag. Known limit: staging is arm64 and the new production host is x86_64, so that proof covers the code and the release document, not the amd64 images, which have only the CI smoke checks and scans behind them; the owner decided on 2026-12-17 that staging moves to x86_64 as well, and the limit stands until that move is done. | [release/README.md](../../deploy/release/README.md) |
 | C5 | No production credential in GitHub secrets or on any runner. The read credential is a separate machine-account token for this server, kept only in `/etc/liwan-release/github-read` (root, 0600) on `liwanos-prod`, not copied into the Openship job's secret store (check as in A5.1). | GitHub, Openship |
 | C6 | Backups go to a store inside the Kingdom. Public sign-up stays closed until the owner opens it. | P7 |
 | C7 | The readiness gates of section A run on production before it counts as brought up: `bringup.py --environment production --post-run` must end `RESULT: bringup ok`. That needs the alert channel in the release config (A4.10), the five timers (`liwan-control-backup`, `liwan-control-backup-daily`, `liwan-tenant-backup`, `liwan-host-checks`, `liwan-host-watch`; A6.4 to A6.6) with the current backup units (their `RuntimeDirectory` lines), the effect gate units of A6.1d, the verified recovery bundle (A6.1e), and the negative `oom_score_adj` of both databases (A8.8); the journal cap (A3.7) is a manual check no item reads. The production watcher points at staging, and the staging one at production (A6.6). | A3.7, A4.10, A6.1d to A6.6, A8.8 |
@@ -393,7 +395,7 @@ An SSH tunnel is not a supported method. It would pass the allowlist only if the
 
 - Servers need `LIWAN_GITHUB_READ_TOKEN` in `github-read` (A5.1).
 - GitHub-hosted runner minutes become paid (arm64 Linux 2-core 0.005 USD per minute against a monthly included
-  amount). arm64 is built only on a release tag, so the cost applies per tag. The build then moves to a self-hosted
+  amount). The images are built only on a release tag, so the cost applies per tag. The build then moves to a self-hosted
   runner on `liwanos-staging` (self-hosted minutes are free today; GitHub postponed a 0.002 USD per minute fee it
   announced in December 2025, without a new date).
 - GHCR container storage and transfer are free today, with one month's notice promised before billing.
