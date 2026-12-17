@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { FinanceAnalyticDistributionInputSchema, FinanceAnalyticShareSchema } from './analytic'
-import { FinanceRefSchema, id, list, money, PATCH_MESSAGE, requirePatchField, text } from './shared'
+import { financeWithholdingSettlementReasons, FinanceRefSchema, id, list, money, PATCH_MESSAGE, requirePatchField, text } from './shared'
 
 export const FinanceReconcileMatchAmountSchema = z.enum(['lower', 'greater', 'between'])
 export const FinanceReconcileMatchLabelSchema = z.enum(['contains', 'not_contains', 'match_regex'])
@@ -142,10 +142,15 @@ export const FinanceBankRuleBookingSchema = z.object({
   balanced: z.boolean(),
 }).strict()
 
-/** The pending proposal of a statement line. */
+/**
+ * The pending proposal of a statement line. `refusal`, only when there is one, is the vendor withholding refusal that keeps
+ * it from clearing the line (a proposal stored before the company enforced withholding whose lines pay a non-resident
+ * vendor without a bill): it then books nothing and `balanced` is false.
+ */
 export const FinanceBankRuleProposalSchema = FinanceBankRuleBookingSchema.extend({
   id,
   state: z.literal('pending'),
+  refusal: z.enum(financeWithholdingSettlementReasons).optional(),
 }).strict()
 
 /** POST /bank-statement-lines/{id}/proposal/confirm. */

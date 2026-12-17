@@ -87,7 +87,10 @@ def dump_bank_lines(lines):
 
 
 def dump_rule_proposal(proposal, rule, computation):
-    return {'id': proposal.id, 'state': proposal.state, **dump_rule_booking(rule, computation)}
+    """A pending proposal; ``refusal`` names the code that keeps it from clearing the line (a vendor withholding refusal of
+    the rule's lines), only when there is one."""
+    refusal = {'refusal': computation.refusal} if computation.refusal else {}
+    return {'id': proposal.id, 'state': proposal.state, **dump_rule_booking(rule, computation), **refusal}
 
 
 def dump_bank_statement(statement):

@@ -256,7 +256,13 @@ class TestFinanceWithholdingGuards(VendorWithholdingCase):
     def test_the_default_outstanding_accounts_are_money_for_every_caller(self):
         """A payment whose method line names no outstanding account posts to the chart's (stock
         ``account.payment._get_outstanding_account``): an entry crediting it pays as the bank does, and a branch user who
-        reads none of the root's journals gets the same accounts."""
+        reads none of the root's journals gets the same accounts. The cheque method of a bank journal names the outstanding
+        payments account (``_liwan_fill_check_accounts``): that one is money too; it is cleared here so the payment falls
+        back to the chart's."""
+        named = self.bank.outbound_payment_method_line_ids.filtered('payment_account_id')
+        self.assertTrue(named.payment_account_id)
+        self.assertLessEqual(named.payment_account_id, liquidity_accounts(self.company))
+        named.payment_account_id = False
         self.assertFalse(self.bank.outbound_payment_method_line_ids.payment_account_id)
         chart = self.env['account.chart.template'].with_company(self.company)
         defaults = chart.ref('account_journal_payment_debit_account_id') | chart.ref('account_journal_payment_credit_account_id')
@@ -549,6 +555,10 @@ class TestFinanceWithholdingGuards(VendorWithholdingCase):
             'Withholding archive branch', parent_id=self.company.id, country_id=self.env.ref('base.sa').id,
             currency_id=self.env.ref('base.SAR').id,
         ))
+        # A branch made through the ORM gets no payable property of its own: the vendor names the root's for it, as a
+        # branch bill needs one (the release template happens to carry a global default, a lone install does not).
+        payable = self.overseas.with_company(self.company).property_account_payable_id
+        self.overseas.with_company(branch).property_account_payable_id = payable
         self.env['account.move'].with_company(branch).create({
             'move_type': 'in_invoice', 'partner_id': self.overseas.id, 'invoice_date': '2026-10-05',
             'invoice_line_ids': [Command.create({

@@ -1288,13 +1288,19 @@ run posted (it stays a draft with its schedule off); entries of every other kind
 difference, cash basis, revaluation, closing, asset, payroll) post as before. A bank statement line is judged by the
 reconciliation routes instead (`check_bank_match`, `check_bank_booking`): the reconcile preview and the booking answer
 an item a bank line may not settle with that item's own refusal on `move_line_ids` (`details.move_line_id` names it), and
-under `enforce`, for a line going out, a rule line or the leftover booked on an account that debits a payable, an
-expense or a prepayment naming a non-resident party (the rule line's partner, else the statement line's) and not netted
-by that party's own credits is refused with `withholding_bill_first` on `reconcile_model_id` or `account_id`, in the
-preview, the booking and the confirmation of a proposal (single or batch). A bank charge cannot be told from a payment
+under `enforce`, for a line going out, a rule line or the leftover booked on an account that debits any account that is
+not money naming a non-resident party (the rule line's partner, else the statement line's), as for an entry typed by
+hand, and not netted by that party's own credits is refused with `withholding_bill_first` on `reconcile_model_id` or
+`account_id`, in the preview, the booking and the confirmation of a proposal (single or batch). Money paid out (an
+outgoing statement line or payment, an entry crediting a money account) never settles a non-resident party's item that
+is off a payable and no document (`check_unbacked`, in the bank routes and in every partial): only that party's
+receivable from an invoice or credit note, or an item of a payment, a statement line or a rate difference entry, may
+be, so "Dr payable / Cr clearing, vendor named" followed by money out matched with the clearing credit is refused with
+`withholding_bill_first`; a reconciliation that moves no money is not judged. A bank charge cannot be told from a payment
 by anything but the party, so on a line naming a non-resident party it is booked with no vendor on the rule line and the
 bank line. The automatic matching reports such a line (`failed` with `code`) and goes on, proposes no rule for it, drops
-a pending proposal it can no longer offer, and the statement shows such a proposal as clearing nothing. A payment with
+a pending proposal it can no longer offer, and the statement shows such a proposal as clearing nothing with its
+`refusal`. One request reads each company's withholding setting and money accounts once (`MatchBudget`). A payment with
 withholding is matched to the bank at its net amount. Rate difference entries settle
 nothing and pass: stock's own (made for a reconciliation, or linked to one) and revaluations, never an entry merely
 in the exchange journal. Two refunds of one open credit are serialized by the company's finance settings fence: a

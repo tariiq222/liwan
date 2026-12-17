@@ -28,13 +28,13 @@ from odoo.addons.liwan_finance.models.bank_rule_engine import (
     HiddenTaxesError,
     MatchBudget,
     MatchTimeSpentError,
-    bookings,
     compile_rule,
     compute_lines,
     first_match,
     line_amounts,
     load_rules,
     reconcile_data_lines,
+    withholding_refusal,
 )
 from odoo.addons.liwan_finance.models.finance_settings import RULES_WITH_REVIEW
 from odoo.addons.liwan_finance.models.fx_basis import missing_config
@@ -451,7 +451,7 @@ def _plan_chunk(chunk, rules, fiscal_positions, pending, rejected):
             stale |= current or Proposal
             continue
         rule, computation = hit
-        refusal = _booking_refusal(line, computation)
+        refusal = withholding_refusal(line, computation, rule.budget)
         if not computation.balanced:
             problems[line.id] = ('rule_unbalanced', {'candidates': []})
         elif refusal:
@@ -470,15 +470,6 @@ def _plan_chunk(chunk, rules, fiscal_positions, pending, rejected):
             continue
         stale |= current or Proposal
     return proposed, problems, kept, held, (creations, stale)
-
-
-def _booking_refusal(line, computation):
-    """The vendor withholding refusal confirming ``computation`` for ``line`` would meet, else None."""
-    try:
-        check_bank_booking(line, bookings(computation), 'reconcile_model_id')
-    except PostingRefused as error:
-        return error
-    return None
 
 
 def _failed(line, candidates, error):

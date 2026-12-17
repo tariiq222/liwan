@@ -199,7 +199,7 @@
       "found": "{matched} line can be matched with certainty; {review} need a person | {matched} lines can be matched with certainty; {review} need a person",
       "applied": "{matched} line matched; {review} left for review | {matched} lines matched; {review} left for review",
       "failed": "{count} line was not settled: its period may be locked, or the matching time of the request ran out. Run the matching again; a line that stays here is in a locked period. | {count} lines were not settled: their periods may be locked, or the matching time of the request ran out. Run the matching again; lines that stay here are in a locked period.",
-      "withholding": "Vendor withholding refuses {count} line: it settles a bill a bank line may not settle, or pays a non-resident vendor without a bill. Open the line to see why and what to do. | Vendor withholding refuses {count} lines: they settle bills a bank line may not settle, or pay a non-resident vendor without a bill. Open each line to see why and what to do.",
+      "withholding": "Vendor withholding refuses {count} line: it settles a bill a bank line may not settle, or pays a non-resident vendor without a bill. Open the line and choose the bill or the rule to see why. | Vendor withholding refuses {count} lines: they settle bills a bank line may not settle, or pay a non-resident vendor without a bill. Open each line and choose the bill or the rule to see why.",
       "apply": "Apply to {count} line | Apply to {count} lines",
       "proposedFound": "{count} proposal from the rules is waiting for your confirmation | {count} proposals from the rules are waiting for your confirmation",
       "proposedApplied": "{count} proposal was saved for review | {count} proposals were saved for review",
@@ -286,7 +286,8 @@
         "failure": "{line}: {message}",
         "titlePartial": "Confirm {count} of the {total} pending proposals?",
         "rest": "{rest} more stay pending: one request takes at most {count}. Confirm again for the rest.",
-        "unbalanced": "{count} not included: its rule no longer clears the line. Open the line to review it."
+        "unbalanced": "{count} not included: its rule no longer clears the line. Open the line to review it.",
+        "withholding": "{count} not included: vendor withholding refuses it, as it pays a non-resident vendor without a bill. Open the line to see why. | {count} not included: vendor withholding refuses them, as they pay a non-resident vendor without a bill. Open each line to see why."
       },
       "sides": {
         "debit": "Debit",

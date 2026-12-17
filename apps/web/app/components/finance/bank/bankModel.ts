@@ -29,6 +29,8 @@ export interface BatchPlan {
   pending: number
   /** Left out because the rule no longer clears the line: a person opens the line to review it. */
   unbalanced: number
+  /** Left out because vendor withholding refuses the rule's lines (`refusal`): a person opens the line to see why. */
+  withholding: number
   /** Whole proposals beyond the limit: they stay pending, to confirm in another round. */
   rest: number
 }
@@ -37,8 +39,9 @@ export interface BatchPlan {
 export function batchPlan(lines: readonly FinanceBankLine[]): BatchPlan {
   const all = pendingProposals(lines)
   const clearing = all.filter(item => item.proposal.balanced)
+  const withholding = all.filter(item => !item.proposal.balanced && item.proposal.refusal).length
   const ids = clearing.slice(0, BATCH_CONFIRM_LIMIT).map(item => item.proposal.id)
-  return { ids, pending: all.length, unbalanced: all.length - clearing.length, rest: clearing.length - ids.length }
+  return { ids, pending: all.length, unbalanced: all.length - clearing.length - withholding, withholding, rest: clearing.length - ids.length }
 }
 
 export interface AutoMatchCounts {

@@ -89,11 +89,16 @@ describe('confirming every pending proposal together', () => {
   const pending = (id: number, balanced = true): FinanceBankLine => ({ ...line(id, -5, false), proposal: { ...proposal, id: 1000 + id, balanced } })
 
   it('takes every balanced proposal when they fit one request', () => {
-    expect(batchPlan([pending(1), pending(2), line(3, 5, false)])).toEqual({ ids: [1001, 1002], pending: 2, unbalanced: 0, rest: 0 })
+    expect(batchPlan([pending(1), pending(2), line(3, 5, false)])).toEqual({ ids: [1001, 1002], pending: 2, unbalanced: 0, withholding: 0, rest: 0 })
   })
 
   it('counts the proposals left out because their rule no longer clears the line', () => {
-    expect(batchPlan([pending(1), pending(2, false), pending(3, false)])).toEqual({ ids: [1001], pending: 3, unbalanced: 2, rest: 0 })
+    expect(batchPlan([pending(1), pending(2, false), pending(3, false)])).toEqual({ ids: [1001], pending: 3, unbalanced: 2, withholding: 0, rest: 0 })
+  })
+
+  it('counts apart a proposal vendor withholding refuses, never as a rule that no longer clears the line', () => {
+    const refused: FinanceBankLine = { ...line(4, -5, false), proposal: { ...proposal, id: 1004, balanced: false, lines: [], refusal: 'withholding_bill_first' } }
+    expect(batchPlan([pending(1), pending(2, false), refused])).toEqual({ ids: [1001], pending: 3, unbalanced: 1, withholding: 1, rest: 0 })
   })
 
   it('stops at the limit of one request and says how many wait for another round', () => {

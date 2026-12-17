@@ -203,13 +203,19 @@ let previews: FinanceBankReconcile[] = []
 let withholdingRefusal: { when: (body: FinanceBankReconcile) => boolean; status: 422; answer: { code: string; message: string; field: string; details: Record<string, unknown> } } | null = null
 // The automatic matching also reports a line vendor withholding refused.
 let autoWithholding = false
+// A line whose stored proposal vendor withholding now refuses: it books nothing and names the refusal.
+let blockedLine: number | null = null
 
 function bankLine(line: (typeof LINES)[number]): FinanceBankLine {
   const proposalId = PROPOSAL_IDS[line.id]!
   const reconciled = decided.get(line.id) === 'confirmed'
   return {
     ...line, foreign_currency: null, amount_currency: null, is_reconciled: reconciled, amount_residual: reconciled ? 0 : line.amount,
-    proposal: proposalsSaved && !decided.has(line.id) ? proposalFor(proposalId, line.amount) : null,
+    proposal: proposalsSaved && !decided.has(line.id)
+      ? line.id === blockedLine
+        ? { ...proposalFor(proposalId, line.amount), lines: [], total: 0, company_total: 0, balanced: false, refusal: 'withholding_bill_first' }
+        : proposalFor(proposalId, line.amount)
+      : null,
   }
 }
 // A line of 375 SAR paid as 100 USD in a SAR journal: what is left of it is 100, in USD (its own currency), never 375.
@@ -512,6 +518,7 @@ test.describe('Finance B1 bank reconciliation rules (mocked)', () => {
     previews = []
     withholdingRefusal = null
     autoWithholding = false
+    blockedLine = null
     CAPS = MANAGER_CAPS
   })
 
@@ -797,12 +804,55 @@ test.describe('Finance B1 bank reconciliation rules (mocked)', () => {
     expect(writesTo('/reconcile')).toHaveLength(0)
   })
 
+  test('says a stored proposal vendor withholding refuses on its card, and confirm all counts it apart', async ({ page }) => {
+    proposalsSaved = true
+    blockedLine = 13
+    await interceptApi(page)
+    await page.goto(`${baseUrl}/finance/bank/statements/1`)
+    await expect(page.getByTestId('finance-bank-proposal-batch-withholding')).toContainText('يمنعه الاستقطاع من المورّد')
+    await expect(page.getByTestId('finance-bank-proposal-batch-unbalanced')).toHaveCount(0)
+    await page.goto(`${baseUrl}/finance/bank/statements/1/lines/13`)
+    const alert = page.getByTestId('finance-bank-rule-proposal-unbalanced')
+    await expect(alert).toContainText('سجّل فاتورة المورّد أولًا')
+    await expect(alert).not.toContainText('انتهى')
+    await expect(page.getByTestId('finance-bank-rule-proposal-confirm')).toBeDisabled()
+  })
+
+  test('explains an account vendor withholding refuses for the leftover', async ({ page }) => {
+    withholdingRefusal = {
+      when: body => body.account_id != null,
+      status: 422,
+      answer: { code: 'withholding_bill_first', message: 'A bank line cannot pay a non-resident vendor without a bill.', field: 'account_id', details: { invoice_ids: [], lines: {}, setup: [], full_amount: null, partner_ids: [5] } },
+    }
+    await interceptApi(page)
+    await page.goto(`${baseUrl}/finance/bank/statements/2/lines/${RATE_LINE_ID}`)
+    await page.getByRole('row').filter({ hasText: 'BILL/RATE' }).getByRole('checkbox').click()
+    await page.locator('#finance-bank-writeoff-account').click()
+    await page.getByRole('option', { name: '540002 عمولات' }).click()
+    await expect(page.getByTestId('finance-bank-reconcile-preview-error')).toContainText('سجّل فاتورة المورّد أولًا')
+    await expect(page.getByTestId('finance-bank-reconcile-review')).toBeDisabled()
+  })
+
+  test('explains a payment whose withholding belongs to other bills on its row', async ({ page }) => {
+    withholdingRefusal = {
+      when: body => (body.move_line_ids ?? []).includes(911),
+      status: 422,
+      answer: { code: 'withholding_payment_reallocation', message: 'This payment carries the withholding of the bills it was registered against.', field: 'move_line_ids', details: { invoice_ids: [77], lines: {}, setup: [], full_amount: null, partner_ids: [], move_line_id: 911 } },
+    }
+    await interceptApi(page)
+    await page.goto(`${baseUrl}/finance/bank/statements/2/lines/${USD_LINE_ID}`)
+    await page.getByRole('row').filter({ hasText: 'BILL/SAR' }).getByRole('checkbox').click()
+    await expect(page.getByTestId('finance-bank-item-refused-911')).toContainText('يمنعه الاستقطاع من المورّد')
+    await expect(page.getByTestId('finance-bank-reconcile-preview-error')).toContainText('ألغها وسجّلها من جديد')
+  })
+
   test('counts a line vendor withholding refused apart from the lines to match again', async ({ page }) => {
     autoWithholding = true
     await interceptApi(page)
     await page.goto(`${baseUrl}/finance/bank/statements/1`)
     await page.getByTestId('finance-bank-auto-check').click()
     await expect(page.getByTestId('finance-bank-auto-withholding')).toContainText('يمنع الاستقطاع من المورّد سطرًا واحدًا')
+    await expect(page.getByTestId('finance-bank-auto-withholding')).toContainText('اختر الفاتورة أو القاعدة')
     await expect(page.getByTestId('finance-bank-auto-failed')).toContainText('لم يُسوَّ سطر واحد')
   })
 

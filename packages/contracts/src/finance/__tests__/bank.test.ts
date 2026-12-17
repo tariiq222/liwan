@@ -51,6 +51,9 @@ describe('finance bank schemas', () => {
     expect(() => FinanceBankStatementDetailSchema.parse({ ...STATEMENT, lines: [{ ...line, proposal: { ...proposal, state: 'rejected' } }] })).toThrow()
     expect(() => FinanceBankStatementDetailSchema.parse({ ...STATEMENT, lines: [{ ...LINE, proposal: undefined }] })).toThrow()
     expect(() => FinanceBankStatementDetailSchema.parse({ ...STATEMENT, lines: [{ ...line, proposal: { ...proposal, extra: 1 } }] })).toThrow()
+    const blocked = { ...proposal, lines: [], total: 0, company_total: 0, balanced: false, refusal: 'withholding_bill_first' }
+    expect(FinanceBankStatementDetailSchema.parse({ ...STATEMENT, lines: [{ ...line, proposal: blocked }] }).lines[0].proposal).toEqual(blocked)
+    expect(() => FinanceBankStatementDetailSchema.parse({ ...STATEMENT, lines: [{ ...line, proposal: { ...blocked, refusal: 'time_spent' } }] })).toThrow()
   })
 
   it('parse the matching answer with its scope, proposals and the unbalanced rule reason', () => {

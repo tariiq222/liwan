@@ -2,6 +2,7 @@
 import type { TableColumn } from '@nuxt/ui'
 import type { FinanceBankProposalLine, FinanceBankRuleProposal } from '@liwan/contracts'
 import Money from '../invoices/Money.vue'
+import { bankErrorKey } from './bankErrors'
 import type { BankReconcileState } from './useBankReconcilePage'
 
 // The rule proposed for a line, as the server computes it from the rule as it is now: what the rule would book (account,
@@ -32,6 +33,11 @@ const columns = computed<TableColumn<Row>[]>(() => [
 const taxNames = (line: FinanceBankProposalLine) => line.taxes.map(tax => tax.name).join(', ') || dash.value
 const shares = (line: FinanceBankProposalLine) => line.analytic_distribution.map(share => `${share.account.name} ${share.percent}%`).join(', ') || dash.value
 const ruleDecision = computed(() => props.page.deciding)
+// A proposal kept from booking by a refusal (vendor withholding) says so; any other that books nothing names both other causes.
+const notClearing = computed(() => {
+  const refused = props.proposal.refusal && bankErrorKey(props.proposal.refusal)
+  return t(refused || (props.proposal.lines.length ? 'financeBank.proposal.unbalanced' : 'financeBank.proposal.notComputed'))
+})
 </script>
 
 <template>
@@ -67,7 +73,7 @@ const ruleDecision = computed(() => props.page.deciding)
         <dt>{{ t('financeBank.proposal.total') }}</dt>
         <dd data-testid="finance-bank-rule-proposal-total"><Money :amount="proposal.total" :currency="currency" /></dd>
       </dl>
-      <UAlert v-if="!proposal.balanced" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="t(proposal.lines.length ? 'financeBank.proposal.unbalanced' : 'financeBank.proposal.notComputed')" data-testid="finance-bank-rule-proposal-unbalanced" />
+      <UAlert v-if="!proposal.balanced" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="notClearing" data-testid="finance-bank-rule-proposal-unbalanced" />
       <SharedInlineConfirm
         v-if="ruleDecision"
         :title="t(ruleDecision === 'confirm' ? 'financeBank.proposal.confirm.title' : 'financeBank.proposal.reject.title')"

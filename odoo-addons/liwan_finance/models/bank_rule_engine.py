@@ -20,7 +20,7 @@ from odoo.fields import Domain
 from odoo.tools import html2plaintext
 
 from .safe_regex import compile_safe, search
-from .vendor_withholding import Booking, unbilled_bank_payees
+from .vendor_withholding import Booking, bank_booking_refusal, unbilled_bank_payees
 from odoo.addons.liwan_finance.serializers.analytic import distribution_shares
 
 PERCENTAGE_TYPES = ('percentage', 'percentage_st_line')
@@ -49,10 +49,16 @@ HIDDEN_TAXES_MESSAGE = 'the rule books taxes you may not read'
 
 
 class MatchBudget:
-    """The time left for running rule patterns in one request, checked before every rule and before every pattern."""
+    """The time left for running rule patterns in one request, checked before every rule and before every pattern.
+
+    It also keeps, for that request, what the vendor withholding guard reads of each company (``withholding``, for
+    ``unbilled_bank_payees``) and the refusal built for each set of parties (``refusals``), so many lines of non-resident
+    parties do not repeat them."""
 
     def __init__(self):
         self.deadline = monotonic() + MATCH_SECONDS
+        self.withholding = {}
+        self.refusals = {}
 
     def spend_check(self):
         """``MatchTimeSpentError`` once the time is used up."""
@@ -265,18 +271,20 @@ def load_rules(company, budget):
 
 @dataclass
 class Computation:
-    """What a rule books for a statement line: ``lines`` (signed, debit positive) and whether they clear it."""
+    """What a rule books for a statement line: ``lines`` (signed, debit positive) and whether they clear it; ``refusal`` is
+    the code of the refusal that keeps it from booking anything (a vendor withholding one), else None."""
 
     lines: list
     total: float
     company_total: float
     balanced: bool
     has_tax: bool
+    refusal: str | None = None
 
 
-def no_booking(has_tax=False):
-    """What a rule that books nothing and clears nothing computes."""
-    return Computation(lines=[], total=0.0, company_total=0.0, balanced=False, has_tax=has_tax)
+def no_booking(has_tax=False, refusal=None):
+    """What a rule that books nothing and clears nothing computes, and the code of the refusal that keeps it from booking."""
+    return Computation(lines=[], total=0.0, company_total=0.0, balanced=False, has_tax=has_tax, refusal=refusal)
 
 
 def _fiscal_position(cache, partner):
@@ -377,6 +385,18 @@ def bookings(computation):
     return [Booking(part['account'], part['partner'], part['company_amount']) for part in computation.lines]
 
 
+def withholding_refusal(line, computation, budget):
+    """The refusal confirming ``computation`` for ``line`` would meet from the vendor withholding guard, else None; the
+    company's facts and the refusal of each set of parties are read once per ``budget``."""
+    parties = unbilled_bank_payees(line, bookings(computation), budget.withholding)
+    if not parties:
+        return None
+    key = (line.company_id.id, *sorted(party.id for party in parties))
+    if key not in budget.refusals:
+        budget.refusals[key] = bank_booking_refusal(line.company_id, parties, 'reconcile_model_id')
+    return budget.refusals[key]
+
+
 def first_match(line, rules, rejected_rule_ids, fiscal_positions):
     """``(rule, computation)`` of the first rule that fits ``line`` and books something, or None.
 
@@ -440,8 +460,8 @@ class Previews:
     def of(self, line, record):
         """``(rule, computation)`` of the rule ``record`` for the open statement line ``line``; a rule that cannot propose,
         whose patterns find the time of the request spent, that carries a tax the caller may not read or whose lines the
-        vendor withholding guard refuses (``unbilled_bank_payees``: confirming it would fail) books nothing and clears
-        nothing."""
+        vendor withholding guard refuses (``withholding_refusal``: confirming it would fail) books nothing, clears nothing
+        and carries that refusal."""
         rule = self.rule(record)
         if not rule:
             return record, no_booking()
@@ -450,6 +470,7 @@ class Previews:
             computation = compute_lines(line, rule, -amount, -company_amount, self.fiscal_positions)
         except (MatchTimeSpentError, HiddenTaxesError):
             return rule, no_booking(rule.has_tax)
-        if unbilled_bank_payees(line, bookings(computation)):
-            return rule, no_booking(rule.has_tax)
+        refusal = withholding_refusal(line, computation, self.budget)
+        if refusal:
+            return rule, no_booking(rule.has_tax, refusal.code)
         return rule, computation

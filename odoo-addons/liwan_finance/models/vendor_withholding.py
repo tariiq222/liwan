@@ -43,8 +43,8 @@ CATEGORIES = (
 NOT_SERVICE = ('goods', 'customs_vat')
 # The account types money leaves by: a bank or cash account, a credit card.
 LIQUIDITY = ('asset_cash', 'liability_credit_card')
-# The account types money paid to a vendor is booked to when no bill names it: its payable, an expense, a prepayment.
-UNBILLED_SPEND = ('liability_payable', 'asset_prepayments', 'expense', 'expense_other', 'expense_direct_cost')
+# The documents a non-resident party's receivable item may be refunded from: an invoice or a credit note.
+SALE_DOCUMENTS = ('out_invoice', 'out_refund', 'out_receipt')
 # The chart references of the inbound and outbound outstanding payment accounts (stock ``account.payment``).
 DEFAULT_OUTSTANDING = ('account_journal_payment_debit_account_id', 'account_journal_payment_credit_account_id')
 BILL_TYPES = ('in_invoice',)
@@ -344,6 +344,7 @@ def check_partial(partial):
         return
     for bill_line, other in ((partial.debit_move_id, partial.credit_move_id), (partial.credit_move_id, partial.debit_move_id)):
         _check_settlement(bill_line, other)
+        check_unbacked(bill_line, other.move_id)
 
 
 def _check_settlement(bill_line, other):
@@ -374,17 +375,67 @@ def _check_settlement(bill_line, other):
         )
 
 
+def _unbacked_item(item):
+    """Whether ``item`` names a non-resident party, off a payable (``_check_settlement`` judges those), and is no document
+    money may settle: not that party's receivable from an invoice or a credit note (a refund of a real credit), not a line
+    of a payment, a bounced cheque's reversal, a bank statement line or a system entry (a rate difference, its reversal,
+    cash basis, revaluation, closing, asset). The account type is read first, so an ordinary item costs no query."""
+    move = item.move_id
+    account_type = item.account_id.account_type
+    if account_type == 'liability_payable' or not is_non_resident(item.partner_id):
+        return False
+    if account_type == 'asset_receivable' and move.move_type in SALE_DOCUMENTS:
+        return False
+    return not (move.origin_payment_id or move.liwan_bounced_payment_id or move.statement_line_id
+                or _rate_difference_move(move) or move._liwan_posting_kind().system)
+
+
+def _on_money(line, money):
+    """Whether ``line`` sits on a money account: a bank, cash or card type, or one of ``money`` (``liquidity_accounts``)."""
+    return line.account_id.account_type in LIQUIDITY or line.account_id in money
+
+
+def _pays_out(move):
+    """Whether ``move`` moves money out of its company: an outgoing bank statement line or payment, or an entry typed by
+    hand (posting kind ``entry``, as ``check_manual_payment_entry`` judges) that credits a money account."""
+    if move.statement_line_id:
+        return move.statement_line_id.amount < 0
+    if move.origin_payment_id:
+        return move.origin_payment_id.payment_type == 'outbound'
+    if move.move_type != 'entry' or move._liwan_posting_kind().name != 'entry':
+        return False
+    money = liquidity_accounts(move.company_id)
+    return any(line.balance < 0 and _on_money(line, money) for line in move.line_ids)
+
+
+def check_unbacked(item, money_move):
+    """Refuse settling ``item`` (``_unbacked_item``) with the money ``money_move`` pays out, when its company enforces
+    withholding (owner decision ``bill_first``): two steps through a clearing account ("Dr payable / Cr clearing, vendor
+    named", then money out matched with the clearing credit) pay the vendor with no bill. A reconciliation that moves
+    no money is not judged, nor an entry set against its own reversal (stock cancelling a rate difference)."""
+    if not (_unbacked_item(item) and mode_for(item.company_id) == 'enforce'):
+        return
+    if item.move_id.reversed_entry_id == money_move or money_move.reversed_entry_id == item.move_id:
+        return
+    if _pays_out(money_move):
+        message = item.env._(
+            'Money paid out cannot settle an item of a non-resident vendor that is no bill: register the vendor bill and pay '
+            'it, so its withholding is checked. A refund to a customer settles their invoice or credit note.',
+        )
+        raise _vendors_refusal(item.company_id, message, item.partner_id.commercial_partner_id, 'partner_id')
+
+
 def check_bank_match(statement_line, items):
     """Refuse matching the open ``items`` with ``statement_line`` when ``check_partial`` would refuse the reconciliation,
     before it is booked: the counterpart the matching books sits on the statement line's own entry, so the judgement is
-    the one a partial of each item with that entry gets (a rate difference entry passes, and only an item on a payable can
-    be refused, so no other item costs a query). The refusal keeps its code and details, names the item in
+    the one a partial of each item with that entry gets (a rate difference entry passes, and an item that is on no payable
+    and names no non-resident party costs no query). The refusal keeps its code and details, names the item in
     ``details.move_line_id`` and is on ``move_line_ids``."""
     for item in items:
-        if item.account_id.account_type != 'liability_payable' or _rate_difference_move(item.move_id):
-            continue
         try:
-            _check_settlement(item, statement_line.move_id.line_ids[:1])
+            if item.account_id.account_type == 'liability_payable' and not _rate_difference_move(item.move_id):
+                _check_settlement(item, statement_line.move_id.line_ids[:1])
+            check_unbacked(item, statement_line.move_id)
         except PostingRefused as refusal:
             raise PostingRefused(
                 str(refusal), refusal.code, 'move_line_ids', details={**refusal.details, 'move_line_id': item.id},
@@ -440,28 +491,25 @@ def _party_totals(lines, sign, keep):
     return totals
 
 
-def _unnetted(company, lines, money, counted):
-    """The non-resident parties ``lines`` pay without a bill: those whose debits ``counted`` accepts, on accounts that are
-    not ``money``, exceed their own credits on accounts that are not money."""
-
-    def on_money(line):
-        return line.account_id.account_type in LIQUIDITY or line.account_id in money
-
-    debits = _party_totals(lines, 1, lambda line: not on_money(line) and is_non_resident(line.partner_id) and counted(line))
-    credits = _party_totals(lines, -1, lambda line: not on_money(line))
+def _unnetted(company, lines, money, payables_only=False):
+    """The non-resident parties ``lines`` pay without a bill: those whose debits on accounts that are not ``money`` (only
+    on payables with ``payables_only``) exceed their own credits on accounts that are not money."""
+    debits = _party_totals(lines, 1, lambda line: (
+        not _on_money(line, money) and is_non_resident(line.partner_id)
+        and (not payables_only or line.account_id.account_type == 'liability_payable')
+    ))
+    credits = _party_totals(lines, -1, lambda line: not _on_money(line, money))
     currency = company.currency_id
     return [party for party, debit in debits.items() if currency.compare_amounts(debit, credits[party]) > 0]
 
 
 def _unnetted_parties(move):
-    """The non-resident parties ``move`` pays without a bill (``_unnetted``).
-
-    When the entry credits a money account the debits counted are the party's on every account that is not money, else
-    only on payables."""
+    """The non-resident parties ``move`` pays without a bill (``_unnetted``): when the entry credits a money account the
+    party's debits on every account that is not money count, else only those on payables."""
     company, lines = move.company_id, move.line_ids
     money = liquidity_accounts(company)
-    pays_out = any(line.balance < 0 and (line.account_id.account_type in LIQUIDITY or line.account_id in money) for line in lines)
-    return _unnetted(company, lines, money, lambda line: pays_out or line.account_id.account_type == 'liability_payable')
+    pays_out = any(line.balance < 0 and _on_money(line, money) for line in lines)
+    return _unnetted(company, lines, money, payables_only=not pays_out)
 
 
 def check_manual_payment_entry(move):
@@ -521,34 +569,48 @@ class Booking(NamedTuple):
     balance: float
 
 
-def unbilled_bank_payees(statement_line, bookings):
+def _company_facts(company, known):
+    """``(enforced, money accounts)`` of ``company``, read once per ``known`` (a dict one request keeps, or None)."""
+    if known is None:
+        known = {}
+    if company.id not in known:
+        enforced = mode_for(company) == 'enforce'
+        known[company.id] = (enforced, liquidity_accounts(company) if enforced else None)
+    return known[company.id]
+
+
+def unbilled_bank_payees(statement_line, bookings, known=None):
     """The non-resident parties the outgoing ``statement_line`` pays without a bill through ``bookings``, when its
-    company enforces withholding: a debit on a payable, an expense or a prepayment (``UNBILLED_SPEND``) that names the
-    party (the rule line's partner, else the statement line's) and that its own credits among ``bookings`` do not net.
-    Money coming in, a transfer to a money account (``liquidity_accounts``) and a booking that names no party or a
-    resident one pay nobody: none is returned."""
+    company enforces withholding: the money leaves the bank, so the party's debits on every account that is not money
+    count, as for an entry typed by hand (``_unnetted``), each naming the rule line's partner, else the statement line's,
+    and not netted by that party's own credits among ``bookings``. Money coming in, a transfer to a money account
+    (``liquidity_accounts``) and a booking that names no party or a resident one pay nobody. ``known`` keeps the
+    company's setting and money accounts for one request (``_company_facts``)."""
     company = statement_line.company_id
-    if (statement_line.amount >= 0 or not any(is_non_resident(booking.partner_id) for booking in bookings)
-            or mode_for(company) != 'enforce'):
+    if statement_line.amount >= 0 or not any(is_non_resident(booking.partner_id) for booking in bookings):
         return []
-    return _unnetted(company, bookings, liquidity_accounts(company), lambda line: line.account_id.account_type in UNBILLED_SPEND)
+    enforced, money = _company_facts(company, known)
+    return _unnetted(company, bookings, money) if enforced else []
+
+
+def bank_booking_refusal(company, parties, field):
+    """``withholding_bill_first`` on ``field`` for bookings of a bank line that pay the non-resident ``parties`` without a
+    bill. A bank charge is told apart from a payment by the party it names only: one booked on a bank line that names a
+    non-resident party, by a rule line that names none, names that party too; the message says how to book it."""
+    message = company.env._(
+        'A bank line cannot pay a non-resident vendor without a bill: register the vendor bill and match the bank line '
+        'with its payment, so its withholding is checked. For a bank charge, book it with no vendor: remove the vendor '
+        'from the rule line, and enter the bank line without one.',
+    )
+    return _vendors_refusal(company, message, company.env['res.partner'].concat(*parties), field)
 
 
 def check_bank_booking(statement_line, bookings, field):
     """Refuse ``bookings`` of an outgoing ``statement_line`` that pay a non-resident vendor without a bill
-    (``unbilled_bank_payees``, owner decision ``bill_first``) with ``withholding_bill_first`` on ``field``.
-
-    A bank charge is told apart from a payment by the party it names only: one booked on a bank line that names a
-    non-resident party, by a rule line that names none, names that party too and is refused; the message says how to
-    book it."""
+    (``unbilled_bank_payees``, owner decision ``bill_first``, ``bank_booking_refusal``)."""
     parties = unbilled_bank_payees(statement_line, bookings)
     if parties:
-        message = statement_line.env._(
-            'A bank line cannot pay a non-resident vendor without a bill: register the vendor bill and match the bank line '
-            'with its payment, so its withholding is checked. For a bank charge, book it with no vendor: remove the vendor '
-            'from the rule line, and enter the bank line without one.',
-        )
-        raise _vendors_refusal(statement_line.company_id, message, statement_line.env['res.partner'].concat(*parties), field)
+        raise bank_booking_refusal(statement_line.company_id, parties, field)
 
 
 def open_customer_credit(payment):
