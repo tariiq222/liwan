@@ -36,6 +36,13 @@ describe('setup record bodies', () => {
     expect(FinanceTaxPatchSchema.parse({ name: 'VAT' })).toEqual({ name: 'VAT' })
   })
 
+  it('validates the outgoing cheque sequence and payment method account updates', () => {
+    const patch = { check_manual_sequencing: true, check_next_number: '00012', outbound_payment_methods: [{ code: 'check_printing', payment_account_id: 8 }] }
+    expect(FinanceJournalPatchSchema.parse(patch)).toEqual(patch)
+    expect(() => FinanceJournalPatchSchema.parse({ check_next_number: '١٢' })).toThrow()
+    expect(() => FinanceJournalPatchSchema.parse({ outbound_payment_methods: [{ code: 'check_printing', payment_account_id: 0 }] })).toThrow()
+  })
+
   it('refuses a price include answer on a sale tax and keeps it for a purchase tax', () => {
     const purchase = { name: 'Input VAT 15%', type_tax_use: 'purchase' as const, amount: 15, tax_account_id: 7 }
     expect(FinanceTaxCreateSchema.parse(purchase)).toEqual(purchase)

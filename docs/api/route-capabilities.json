@@ -190,6 +190,20 @@
       "handler": "delete_line",
       "no_capability_reason": null
     },
+    "DELETE /api/v1/finance/cheques/deposits/{deposit_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "delete_cheque_deposit",
+      "no_capability_reason": null
+    },
     "DELETE /api/v1/finance/currency-rates/{rate_id}": {
       "addon": "liwan_finance",
       "auth": "user",
@@ -2500,6 +2514,118 @@
         "finance.enabled"
       ],
       "handler": "get_budget",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/cheques": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "list_cheques",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/cheques/deposits": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "list_cheque_deposits",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/cheques/deposits/eligible": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "eligible_cheques",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/cheques/deposits/{deposit_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "get_cheque_deposit",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/cheques/deposits/{deposit_id}/pdf": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "cheque_deposit_pdf",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/cheques/summary": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "cheque_summary",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/cheques/{cheque_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "get_cheque",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/cheques/{cheque_id}/pdf": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "cheque_pdf",
       "no_capability_reason": null
     },
     "GET /api/v1/finance/countries": {
@@ -8459,6 +8585,34 @@
       "handler": "patch_line",
       "no_capability_reason": null
     },
+    "PATCH /api/v1/finance/cheques/deposits/{deposit_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "patch_cheque_deposit",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/finance/cheques/{cheque_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "patch_cheque",
+      "no_capability_reason": null
+    },
     "PATCH /api/v1/finance/currencies/{code}": {
       "addon": "liwan_finance",
       "auth": "user",
@@ -11696,6 +11850,149 @@
         "finance.enabled"
       ],
       "handler": "reset_budget",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/cheques": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "create_cheque",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/cheques/deposits": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "create_cheque_deposit",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/cheques/deposits/{deposit_id}/reset-to-draft": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "reset_cheque_deposit",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/cheques/deposits/{deposit_id}/validate": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "validate_cheque_deposit",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/cheques/setup-journal": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.journals.manage",
+        "finance.accounts.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "setup_cheque_journal",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/cheques/{cheque_id}/bounce": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "bounce_cheque",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/cheques/{cheque_id}/cancel": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.manage",
+        "finance.payments.post"
+      ],
+      "capability_match": "any",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "cancel_cheque",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/cheques/{cheque_id}/mark-printed": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "mark_cheque_printed",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/cheques/{cheque_id}/post": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "post_cheque",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/cheques/{cheque_id}/reset-to-draft": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.manage",
+        "finance.payments.post"
+      ],
+      "capability_match": "any",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "reset_cheque",
       "no_capability_reason": null
     },
     "POST /api/v1/finance/currencies/{code}/rates": {

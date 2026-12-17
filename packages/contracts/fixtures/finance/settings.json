@@ -3,6 +3,7 @@
   "approved_invoice_max_age_days": null,
   "branch_policy": "inherit_parent",
   "can_manage": true,
+  "cheques_postdated": "off",
   "credit_limit_mode": "off",
   "effective_source_revision": 470298918913,
   "fx_revaluation_method": "open_items",

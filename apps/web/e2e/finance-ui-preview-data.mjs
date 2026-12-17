@@ -106,6 +106,7 @@ const byId = (rows, route, base) => {
 const DEFAULT_POLICY_ROW = { segregation: 'off', approval: 'off', threshold: 0, process_id: null }
 const financeSettings = {
   modules: { assets: true, budgets: true, analytic: true, multi_currency: true, recurring: true, cheques: true, approvals: true },
+  cheques_postdated: 'on',
   statement_locked_lines: 'refuse_file',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',

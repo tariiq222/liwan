@@ -6,7 +6,7 @@ describe('finance draft payment detail', () => {
   const detail = {
     id: 5, name: null, payment_type: 'inbound', partner_type: 'customer', state: 'draft',
     partner: { id: 7, name: 'Al Noor' }, journal: { id: 6, name: 'Bank' }, date: '2026-10-18', memo: '', currency: 'SAR',
-    amount: 580.25, unallocated: 0, exchange_difference: 0, invoices: [], allowed_actions: ['post'], blocked_actions: [],
+    amount: 580.25, is_cheque: false, unallocated: 0, exchange_difference: 0, invoices: [], allowed_actions: ['post'], blocked_actions: [],
     approval: { required: false, status: 'not_required', frozen: false, request_id: null, revision: null,
       document_revision: 0, allowed_actions: [], blocked_actions: [], steps: null, events: null, cycle: null, process_revision: null },
     intended_allocations: [intended], paired_payment: null,
@@ -18,7 +18,7 @@ describe('finance draft payment detail', () => {
       expect(FinancePaymentDetailSchema.parse(payment)).toEqual(payment)
     }
     for (const invalid of [
-      { state: 'pending' }, { intended_allocations: undefined }, { paired_payment: undefined },
+      { state: 'pending' }, { is_cheque: undefined }, { intended_allocations: undefined }, { paired_payment: undefined },
       { intended_allocations: [{ ...intended, amount: -1 }] }, { intended_allocations: [{ ...intended, amount: '580' }] },
       { intended_allocations: [{ ...intended, private_move_line_id: 1 }] },
       { intended_allocations: [{ ...intended, invoice: { id: 0, name: '' } }] },

@@ -1,0 +1,23 @@
+{
+  "items": [
+    {
+      "bank_journal": {
+        "id": 3,
+        "name": "Bank"
+      },
+      "check_count": 1,
+      "cleared": true,
+      "currency": "SAR",
+      "deposit_date": "2026-10-19",
+      "id": 1,
+      "journal": {
+        "id": 2,
+        "name": "Checks Received"
+      },
+      "name": "DEP014",
+      "state": "done",
+      "total_amount": 100.0
+    }
+  ],
+  "total": 1
+}

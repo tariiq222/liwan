@@ -21,12 +21,14 @@ const BANK = { id: 3, name: 'البنك الأهلي' }
 const CASH = { id: 4, name: 'الصندوق' }
 const MISC = { id: 5, name: 'العمليات المتنوعة' }
 
+const journalBank = { bank_acc_number: null, bank_name: null, check_manual_sequencing: null, check_next_number: null, inbound_payment_methods: [], outbound_payment_methods: [] }
+
 const journals = [
-  { ...SALES, code: 'INV', type: 'sale', currency: CURRENCY, default_account: null, active: true },
-  { ...PURCHASES, code: 'BILL', type: 'purchase', currency: CURRENCY, default_account: null, active: true },
-  { ...BANK, code: 'BNK1', type: 'bank', currency: CURRENCY, default_account: null, active: true },
-  { ...CASH, code: 'CSH1', type: 'cash', currency: CURRENCY, default_account: null, active: true },
-  { ...MISC, code: 'MISC', type: 'general', currency: CURRENCY, default_account: null, active: true },
+  { ...SALES, code: 'INV', type: 'sale', currency: CURRENCY, default_account: null, active: true, ...journalBank },
+  { ...PURCHASES, code: 'BILL', type: 'purchase', currency: CURRENCY, default_account: null, active: true, ...journalBank },
+  { ...BANK, code: 'BNK1', type: 'bank', currency: CURRENCY, default_account: null, active: true, ...journalBank, bank_acc_number: 'SA0380000000608010167519', bank_name: 'البنك الأهلي السعودي', check_manual_sequencing: true, check_next_number: '1001' },
+  { ...CASH, code: 'CSH1', type: 'cash', currency: CURRENCY, default_account: null, active: true, ...journalBank },
+  { ...MISC, code: 'MISC', type: 'general', currency: CURRENCY, default_account: null, active: true, ...journalBank },
 ]
 
 const line = (id, name, quantity, price, discount = 0, taxed = true) => {
@@ -140,6 +142,7 @@ function withPaymentActions(payment, detail = false) {
   const revivable = payment.state === 'canceled' || payment.state === 'rejected'
   return {
     ...payment,
+    is_cheque: false,
     approval: detail ? APPROVAL_DETAIL : APPROVAL_SUMMARY,
     ...(detail ? { intended_allocations: [], paired_payment: null } : {}),
     allowed_actions: [

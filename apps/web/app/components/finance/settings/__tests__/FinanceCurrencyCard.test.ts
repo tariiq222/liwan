@@ -16,6 +16,7 @@ vi.mock('@/composables/finance/useFinanceSettings', () => ({
 const defaultRow = { segregation: 'off' as const, approval: 'off' as const, threshold: 0, process_id: null }
 const settings: FinanceSettings = {
   modules: { assets: true, budgets: true, analytic: true, multi_currency: true, recurring: false, cheques: false, approvals: false },
+  cheques_postdated: 'off',
   statement_locked_lines: 'refuse_file',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',

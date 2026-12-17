@@ -228,6 +228,7 @@ def _transfer_leg(payment_type, journal, transfer_account, parsed):
 
 def _open_counterpart(payment):
     """The unreconciled receivable or payable items of a posted payment: what can be set against documents."""
+    attempt(lambda: payment._liwan_guard_cheque_action('allocate'))
     if payment.state not in ('in_process', 'paid'):
         raise ApiError(422, 'invalid_state', 'only a posted payment can be allocated')
     lines = counterpart_lines(payment).filtered(lambda line: not line.reconciled)
@@ -314,6 +315,10 @@ class FinancePaymentController(http.Controller):
     def cancel_payment(self, payment_id, **_):
         require_capability('finance.payments.manage')
         payment = _find_payment(payment_id)
+        return self._cancel_payment(payment)
+
+    def _cancel_payment(self, payment, dump=dump_payment):
+        attempt(lambda: payment._liwan_guard_cheque_action('cancel'))
         legs = _transfer_legs(payment)
         for leg in legs:
             if leg.state in ('paid', 'in_process'):
@@ -325,7 +330,7 @@ class FinancePaymentController(http.Controller):
             request.env['liwan.finance.audit.event']._liwan_log(
                 'payment_cancelled', leg, fields_written=('state',), outcome=leg.state,
             )
-        return dump_payment(payment)
+        return dump(payment)
 
     @http.route('/api/v1/finance/payments/<int:payment_id>/reset-to-draft', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
@@ -333,6 +338,10 @@ class FinancePaymentController(http.Controller):
     def reset_payment_to_draft(self, payment_id, **_):
         require_capability('finance.payments.manage')
         payment = _find_payment(payment_id)
+        return self._reset_payment(payment)
+
+    def _reset_payment(self, payment, dump=dump_payment):
+        attempt(lambda: payment._liwan_guard_cheque_action('reset_to_draft'))
         legs = _transfer_legs(payment)
         for leg in legs:
             if leg.move_id:
@@ -346,7 +355,7 @@ class FinancePaymentController(http.Controller):
             request.env['liwan.finance.audit.event']._liwan_log(
                 'payment_reset_to_draft', leg, fields_written=('state',), outcome=leg.state,
             )
-        return dump_payment(payment)
+        return dump(payment)
 
     @http.route('/api/v1/finance/payments/standalone', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
@@ -420,6 +429,8 @@ class FinancePaymentController(http.Controller):
         """Correct a draft payment (for example one reset to draft) before it is posted again."""
         require_capability('finance.payments.manage')
         payment = _find_payment(payment_id)
+        if payment.liwan_is_cheque:
+            payment._liwan_require_cheques()
         if payment.state != 'draft':
             raise ApiError(422, 'not_draft', 'only a draft payment can be edited')
         if payment.paired_internal_transfer_payment_id:
@@ -441,6 +452,11 @@ class FinancePaymentController(http.Controller):
         require_capability('finance.payments.post')
         payment = _find_payment(payment_id)
         reject_unknown(payload, set())
+        return self._post_payment(payment)
+
+    def _post_payment(self, payment, dump=dump_payment):
+        if payment.liwan_is_cheque:
+            payment._liwan_require_cheques()
         legs = _transfer_legs(payment)
         for leg in legs:
             if leg.state != 'draft':
@@ -451,7 +467,7 @@ class FinancePaymentController(http.Controller):
         attempt(legs.with_company(payment.company_id).action_post, day=payment.date, journal=payment.journal_id, company=payment.company_id)
         for leg in legs:
             request.env['liwan.finance.audit.event']._liwan_log('payment_posted', leg, outcome=leg.state)
-        return dump_payment(payment)
+        return dump(payment)
 
     @http.route('/api/v1/finance/payments/<int:payment_id>/allocate', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
@@ -461,6 +477,8 @@ class FinancePaymentController(http.Controller):
         require_capability('finance.payments.manage')
         payment = _find_payment(payment_id)
         parsed = parse_payment_allocation(payload)
+        if payment.liwan_is_cheque:
+            lock_policies(payment.company_id)
         if source_managed(payment):
             raise ApiError(422, 'invalid_state', 'a source owns this payment')
         own = _open_counterpart(payment)
@@ -489,6 +507,9 @@ class FinancePaymentController(http.Controller):
         """Undo what the payment was set against, so its whole amount is open again."""
         require_capability('finance.payments.manage')
         payment = _find_payment(payment_id)
+        if payment.liwan_is_cheque:
+            lock_policies(payment.company_id)
+        attempt(lambda: payment._liwan_guard_cheque_action('unallocate'))
         if source_managed(payment):
             raise ApiError(422, 'invalid', 'a source owns this payment')
         if payment.state not in ('in_process', 'paid'):

@@ -9,6 +9,7 @@ export const FinancePaymentSchema = z.object({
   /** Null until a number is assigned. */
   name: z.string().nullable(),
   payment_type: z.enum(['inbound', 'outbound']),
+  is_cheque: z.boolean(),
   partner_type: z.enum(['customer', 'supplier']),
   state: z.enum(['draft', 'in_process', 'paid', 'canceled', 'rejected']),
   partner: FinanceRefSchema.nullable(),

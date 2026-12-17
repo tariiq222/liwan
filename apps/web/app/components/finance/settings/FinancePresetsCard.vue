@@ -36,10 +36,12 @@ const options = computed(() => props.presets.map(item => ({
 const message = computed(() => error.value ? saveErrorMessage(error.value, t('errors.generic'), t('errors.saveUncertain')) : '')
 const changeLabel = (change: FinancePresetChange) => {
   if (change.kind === 'module') return t(`finance.sections.modules.${change.key}.title`)
+  if (change.kind === 'cheques_postdated') return t('financeCheques.settings.postdated')
   return t(change.kind === 'credit_limit_mode' ? 'finance.sections.presets.creditLimitMode' : 'finance.sections.presets.vendorBillSegregation')
 }
 const changeValue = (change: FinancePresetChange, side: 'from' | 'to') => {
   if (change.kind === 'module') return t(change[side] ? 'finance.sections.on' : 'finance.sections.off')
+  if (change.kind === 'cheques_postdated') return t(change[side] === 'on' ? 'finance.sections.on' : 'finance.sections.off')
   return t(change.kind === 'credit_limit_mode'
     ? `finance.settings.creditLimits.mode.options.${change[side]}`
     : `finance.settings.approvals.segregation.${change[side]}`)

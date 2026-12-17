@@ -1,0 +1,83 @@
+{
+  "allowed_actions": [
+    "pdf"
+  ],
+  "bank_journal": {
+    "id": 3,
+    "name": "Bank"
+  },
+  "blocked_actions": [
+    {
+      "action": "reset_to_draft",
+      "reason": "deposit_already_cleared"
+    }
+  ],
+  "check_count": 1,
+  "cheques": [
+    {
+      "allowed_actions": [
+        "allocate"
+      ],
+      "amount": 100.0,
+      "approval": {
+        "allowed_actions": [],
+        "blocked_actions": [],
+        "document_revision": 1,
+        "frozen": false,
+        "request_id": null,
+        "required": false,
+        "revision": null,
+        "status": "not_required"
+      },
+      "blocked_actions": [
+        {
+          "action": "cancel",
+          "reason": "cheque_already_cleared"
+        },
+        {
+          "action": "bounce",
+          "reason": "cheque_already_cleared"
+        }
+      ],
+      "cheque_bank_name": "Drawer Bank",
+      "cheque_number": "ABC-01",
+      "cheque_status": "cleared",
+      "currency": "SAR",
+      "date": "2026-10-19",
+      "exchange_difference": 0.0,
+      "id": 4,
+      "invoices": [],
+      "is_cheque": true,
+      "journal": {
+        "id": 2,
+        "name": "Checks Received"
+      },
+      "maturity_date": null,
+      "memo": "",
+      "name": "PBNK2/2026/00001",
+      "partner": {
+        "id": 5,
+        "name": "Al Noor Trading"
+      },
+      "partner_type": "customer",
+      "payment_type": "inbound",
+      "state": "paid",
+      "unallocated": 100.0
+    }
+  ],
+  "cleared": true,
+  "currency": "SAR",
+  "deposit_date": "2026-10-19",
+  "id": 1,
+  "journal": {
+    "id": 2,
+    "name": "Checks Received"
+  },
+  "move": {
+    "id": 6,
+    "name": "BNK2/2026/00001 (Check Deposit DEP014)"
+  },
+  "name": "DEP014",
+  "state": "done",
+  "total_amount": 100.0
+}

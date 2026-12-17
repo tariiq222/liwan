@@ -12,6 +12,7 @@ PAYMENT_FIELDS = frozenset({
     'date', 'amount', 'payment_type', 'partner_type', 'memo', 'journal_id', 'company_id',
     'currency_id', 'partner_id', 'partner_bank_id', 'payment_method_line_id', 'destination_account_id',
     'payment_token_id',
+    'liwan_is_cheque', 'check_number', 'liwan_cheque_number', 'liwan_cheque_bank_name', 'liwan_cheque_maturity_date',
 })
 
 
@@ -92,11 +93,13 @@ class LiwanFinancePaymentIntent(models.Model):
         raise AccessError(self.env._('Payment allocations are released by posting or cancelling the payment.'))
 
     @api.model
-    def _liwan_prepare(self, wizard, invoices):
+    def _liwan_prepare(self, wizard, invoices, cheque_values=None):
         lines, values, rate = _calculation(wizard)
         if set(lines.move_id.ids) != set(invoices.ids):
             raise _stale(self.env)
-        payment = self.env['account.payment'].create({key: values[key] for key in PAYMENT_FIELDS if key in values})
+        payment = self.env['account.payment'].create({
+            **{key: values[key] for key in PAYMENT_FIELDS if key in values}, **(cheque_values or {}),
+        })
         if not payment.outstanding_account_id:
             raise PostingRefused(self.env._('Set an outstanding account before paying invoices.'), 'invalid', 'journal_id')
         super().create(_intent_values(payment, lines, values, rate))

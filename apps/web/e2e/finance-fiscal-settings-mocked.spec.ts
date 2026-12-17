@@ -72,6 +72,7 @@ const SECTION_MODULES = { assets: true, budgets: true, analytic: true, multi_cur
 const DEFAULT_POLICY_ROW = { segregation: 'off' as const, approval: 'off' as const, threshold: 0, process_id: null }
 const INITIAL_SETTINGS: FinanceSettings = {
   modules: SECTION_MODULES,
+  cheques_postdated: 'off',
   statement_locked_lines: 'refuse_file',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',

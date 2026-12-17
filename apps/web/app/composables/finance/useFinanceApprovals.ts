@@ -19,6 +19,7 @@ import {
   type JournalEntryDetail,
 } from '@liwan/contracts'
 import { financeSetupScopeToken } from './financeFiscalSetup'
+import { financeChequeKeys } from './useFinanceCheques'
 import { financeEntryKeys } from './useFinanceEntries'
 import { financeInvoiceKeys } from './useFinanceInvoices'
 import { financePaymentKeys } from './useFinancePayments'
@@ -186,6 +187,9 @@ export function useFinanceDocumentApprovalAction<F extends FinanceApprovalFamily
           void qc.invalidateQueries({ queryKey: financePaymentKeys.record(payment.paired_payment.id) })
         }
         void qc.invalidateQueries({ queryKey: financePaymentKeys.all, predicate: q => q.queryKey[2] !== 'record' })
+        if (payment.is_cheque) {
+          void qc.invalidateQueries({ queryKey: financeChequeKeys.all })
+        }
         void qc.invalidateQueries({ queryKey: financeInvoiceKeys.all })
       }
       void qc.invalidateQueries({ queryKey: financeSettingsKey })

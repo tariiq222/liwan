@@ -17,6 +17,11 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 | `GET /payments` | `finance.payments.read` |
 | `POST /payments`, `/payments/standalone`, `/payments/transfer` (201); `PATCH /payments/<id>`, `POST /payments/<id>/cancel`, `/reset-to-draft`, `/allocate`, `/unallocate` | `finance.payments.manage`; immediate creation and cancelling or resetting a booked payment also require `finance.payments.post` |
 | `POST /payments/<id>/post` | `finance.payments.post` |
+| `GET /cheques`, `/cheques/summary`, `/cheques/<id>`, `/cheques/<id>/pdf`, `/cheques/deposits`, `/cheques/deposits/eligible`, `/cheques/deposits/<id>[/pdf]` | `finance.payments.read`, cheques enabled |
+| `POST /cheques` (201), `PATCH /cheques/<id>`, `POST /cheques/<id>/mark-printed`, `POST /cheques/deposits` (201), `PATCH/DELETE /cheques/deposits/<id>` | `finance.payments.manage`; immediate creation also requires `finance.payments.post` |
+| `POST /cheques/<id>/{post,bounce}`, `POST /cheques/deposits/<id>/{validate,reset-to-draft}` | `finance.payments.post` |
+| `POST /cheques/<id>/{cancel,reset-to-draft}` | `finance.payments.manage` for drafts; `finance.payments.post` for booked cheques |
+| `POST /cheques/setup-journal` | `finance.journals.manage` and `finance.accounts.manage` |
 | `GET /{invoices,entries,payments}/<id>/approval`, `POST …/approval/submit`, `…/withdraw` | Matching read; submit and withdraw require manage. Only the requester or a setup manager may withdraw, with a reason. |
 | `POST /{invoices,entries,payments}/<id>/approval/approve`, `…/reject` | Current reviewer with matching read and `finance.approvals.review` |
 | `GET /approval-processes/<kind>`, `GET …/editor`, `GET …/editor/resolvers`, `POST …/default`, `PATCH …/editor`, `DELETE …/<process_id>` | `finance.setup.read` for binding; `finance.setup.manage` in the governing company for editing |
@@ -83,6 +88,26 @@ Two more built-in roles (sets defined once in `models/access_service.py`):
   receivable, payable and liquidity). It does not post invoices or journal entries, close years, change setup or onboard ZATCA,
   and cannot manage budgets, assets or cost centers, or read the audit trail or zakat.
 - `finance_auditor` (مدقق): the twenty `.read` capabilities, listed literally and nothing that changes data.
+
+## Cheques
+
+`modules.cheques` opens the section for each company. It cannot be closed while an unsettled cheque or an unmatched
+deposit exists. `cheques_postdated` defaults to `off`; enabling it permits a maturity date later than the payment date,
+not deposit before that maturity. A company cannot turn off postdating while it has unsettled postdated cheques.
+
+Cheques use standard `account.payment` accounting and approval. Incoming cheques use an unlinked bank journal's manual
+inbound method and a separate, reconcilable Checks-in-Hand account. Outgoing cheques use the Community check-printing
+method and its outstanding account. Deposits use OCA's posted journal entry; clearing follows reconciliation, not the
+invoice's paid state. A returned cheque creates a separate reversal, reopens the invoice, and leaves other cheques in
+its deposit intact. Deposit and return journal entries follow the Payments posting permission and the period lock.
+The PDF routes only render documents; `mark-printed` assigns a pre-printed number and records printing explicitly.
+
+An incoming cheque must be in the currency of its journal (the company's when the journal has none), because a deposit
+takes one currency only: otherwise 422 `journal_currency_mismatch` on `journal_id`, at creation, when the cheque's
+journal or currency changes and when it posts. Bouncing, cancelling or unallocating a settlement made at another rate
+than its document reverses the exchange-difference entry as the system `exchange_difference` kind, so the Payments
+posting permission is enough and entry segregation or approval does not apply to it; an ordinary manual entry still needs
+the entries right.
 
 ## Record actions (`allowed_actions`, `blocked_actions`)
 
@@ -281,6 +306,15 @@ create/write ACL rows on `account.journal` and no `sudo()`. `POST {name, code, t
 a `bank` or `cash` journal must name its `default_account_id` (an account of the company, made through the accounts
 routes), so the journals route never creates an account. The type is chosen at creation and `PATCH` refuses it. The
 code is unique per company (422 `invalid` on `code`). Odoo refuses to archive a journal that holds draft entries.
+
+A bank journal's payment methods name a `payment_account_id`. The route enforces what stock offers in its view only: an
+active account of the journal's company that is a current asset or current liability (or the journal's own default
+account), and reconcilable unless it is that default account; anything else is 422 `invalid` on `inbound_payment_methods`
+or `outbound_payment_methods`. While an unsettled cheque or a draft deposit depends on a cheque journal, changing the
+account of its cheque method, giving it its first bank account, changing its currency or archiving it is 422
+`cheques_unsettled`. The check follows the direction that changes: the incoming `manual` account and the first bank
+account look at incoming cheques and draft deposits, the outgoing `check_printing` account at outgoing cheques, and the
+currency and the archive at both.
 
 ## Taxes and payment terms
 
