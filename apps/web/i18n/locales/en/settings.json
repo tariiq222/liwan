@@ -281,13 +281,27 @@
         "hint": "Stages and completion approval are copied into each new project; existing ones are unchanged."
       },
       "tools": {
-        "title": "Project tool policy",
-        "hint": "Applies to every project. Enabled tools run in all projects; optional ones are chosen per project.",
+        "title": "Project tools",
+        "hint": "Applies to every project; enabled tools run in all projects and optional ones are chosen per project.",
         "enabled": "On for everyone",
         "optional": "Optional",
         "disabled": "Unavailable",
         "governanceConflict": "Turn governance on, or switch off the charter, change and baseline requirements, in the same save.",
         "planningConflict": "Turn planning on, or switch off the baseline requirement, in the same save."
+      },
+      "governance": {
+        "title": "Governance & approval",
+        "hint": "Rules for approvals, closing projects and change requests; task completion approval applies as the default for new projects."
+      },
+      "finance": {
+        "title": "Finance & earned value",
+        "hint": "Applies to all projects that use the finance tool."
+      },
+      "groups": {
+        "label": "Project settings sections",
+        "basics": "Creation & stages",
+        "governance": "Tools & governance",
+        "reminders": "Reminders & lists"
       },
       "financeReaders": {
         "label": "Who sees project finance",
@@ -453,7 +467,8 @@
       },
       "system": {
         "title": "System and security",
-        "description": "Storage, maintenance schedules and data exports."
+        "description": "Storage, maintenance schedules and data exports.",
+        "descriptionNoExport": "Storage usage and scheduled maintenance windows."
       },
       "billing": {
         "title": "Subscription and billing",
@@ -466,6 +481,7 @@
     },
     "preview": {
       "latest": "Latest records",
+      "latestOf": "Latest {shown} of {total}",
       "allUsers": "All users",
       "allRoles": "All roles",
       "allAccessLog": "Full log",

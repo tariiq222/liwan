@@ -100,13 +100,13 @@ function formatDate(value: string, zone = timezone.value) {
       </template>
       <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
         <UFormField :label="t('settings.maintenance.timezone')" name="timezone">
-          <USelectMenu v-model="draft.timezone" :items="timezoneItems" class="w-full" data-testid="maintenance-timezone" :disabled="locked" dir="ltr" />
+          <USelectMenu v-model="draft.timezone" :items="timezoneItems" class="w-full" data-testid="maintenance-timezone" :disabled="locked" />
         </UFormField>
         <UFormField :label="t('settings.maintenance.weekday')" name="weekday">
           <USelect v-model="draft.weekday" class="w-full" :items="weekdays" :disabled="locked" />
         </UFormField>
         <UFormField :label="t('settings.maintenance.startTime')" name="startTime">
-          <UInput v-model="startTime" class="w-full" type="time" dir="ltr" :disabled="locked" />
+          <UInput v-model="startTime" class="w-full" type="time" :disabled="locked" />
         </UFormField>
         <UFormField :label="t('settings.maintenance.duration')" :help="t('settings.maintenance.durationHint')" name="duration">
           <UInputNumber v-model="draft.durationMinutes" class="w-full" data-testid="maintenance-duration" :min="1" :max="1440" :step="1" :disabled="locked" />

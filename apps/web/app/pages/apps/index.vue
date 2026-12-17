@@ -31,7 +31,7 @@ const descriptionOf = (id: string) => (te(`launcher.apps.${id}.description`) ? t
     />
     <SharedEmptyState icon="i-lucide-layout-grid" v-if="!cards.length && !availableAddons.length && !addonsLoading && !addonsFailed" bordered :title="t('home.empty')" data-testid="apps-empty" />
     <HomeSection v-for="group in groups" :key="group.plan" mark="diamond" :title="t(`launcher.${group.plan}.title`)" :subtitle="t(`launcher.${group.plan}.subtitle`)" :data-testid="`apps-${group.plan}`">
-      <div class="liwan-card-grid">
+      <div class="grid gap-(--liwan-gap-card) sm:grid-cols-2 lg:grid-cols-3">
         <LauncherRow
           v-for="card in group.cards"
           :key="card.id"
@@ -44,11 +44,11 @@ const descriptionOf = (id: string) => (te(`launcher.apps.${id}.description`) ? t
       </div>
     </HomeSection>
     <HomeSection v-if="availableAddons.length || addonsLoading || addonsFailed" mark="diamond" :title="t('launcher.available.title')" :subtitle="t('launcher.available.subtitle')" data-testid="apps-available">
-      <div v-if="addonsLoading && !availableAddons.length" class="liwan-card-grid" aria-busy="true" data-testid="apps-available-loading">
+      <div v-if="addonsLoading && !availableAddons.length" class="grid gap-(--liwan-gap-card) sm:grid-cols-2 lg:grid-cols-3" aria-busy="true" data-testid="apps-available-loading">
         <USkeleton v-for="i in 2" :key="i" class="h-20 rounded-card" />
       </div>
       <SharedErrorState v-else-if="addonsFailed && !availableAddons.length" :title="t('subscription.sectionError')" data-testid="apps-available-error" @retry="refetchAddons" />
-      <div v-else class="liwan-card-grid">
+      <div v-else class="grid gap-(--liwan-gap-card) sm:grid-cols-2 lg:grid-cols-3">
         <LauncherAddonRow
           v-for="addon in availableAddons"
           :key="addon.bundleId"

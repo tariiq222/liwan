@@ -92,13 +92,14 @@ function formHarness(booking?: MaintenanceSnapshot['bookings']['items'][number])
   const findBy = (match: (props: Record<string, any>) => boolean) => walk(match)
   return { app, hydrated, props, find, findBy }
 }
-function pageHarness(file: string, setup: { route: Record<string, unknown>; canAccess: boolean; data?: MaintenanceSnapshot | null }) {
+function pageHarness(file: string, setup: { route: Record<string, unknown>; canAccess: boolean; data?: MaintenanceSnapshot | null; visibleParts?: string[] }) {
   const enabledGetters: Array<() => boolean> = []
   const book = vi.fn(async () => undefined)
   const update = vi.fn(async () => undefined)
   const push = vi.fn(async () => undefined)
   const replace = vi.fn(async () => undefined)
   const query = { data: Vue.ref(setup.data ?? null), isPending: Vue.ref(false), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }
+  const visibleParts = setup.visibleParts ?? (setup.canAccess ? ['maintenance'] : [])
   let formProps: Record<string, any> | null = null
   const pageStubs: Record<string, Vue.Component> = {
     ...stubs,
@@ -106,7 +107,7 @@ function pageHarness(file: string, setup: { route: Record<string, unknown>; canA
     SharedForbiddenState: Vue.defineComponent({ setup: () => () => Vue.h('div', { 'data-testid': 'forbidden-state' }) }),
     SharedPageState: Vue.defineComponent({ inheritAttrs: false, props: ['loading', 'error'], setup: (props, { slots }) => () => Vue.h('div', { 'data-testid': 'page-state', 'data-loading': String(Boolean(props.loading)), 'data-error': props.error ? JSON.stringify(props.error) : '' }, !props.loading && !props.error ? slots.default?.() : []) }),
     SharedPageContainer: passthrough,
-    SharedPageHeader: passthrough,
+    SharedPageHeader: Vue.defineComponent({ inheritAttrs: false, props: ['title', 'description', 'icon'], setup: props => () => Vue.h('header', { 'data-testid': 'page-header', 'data-description': props.description }) }),
     SharedCreatePanel: passthrough,
     SharedSettingsPage: Vue.defineComponent({ inheritAttrs: false, setup(_, { slots }) { return () => Vue.h('div', { 'data-testid': 'settings-page' }, slots.default?.()) } }),
     MaintenanceSettings: Vue.defineComponent({ setup: () => () => Vue.h('div', { 'data-testid': 'maintenance-settings' }) }),
@@ -129,7 +130,7 @@ function pageHarness(file: string, setup: { route: Record<string, unknown>; canA
       useRouter: () => ({ push, replace }),
       useAccess: () => ({ can: (cap: string) => setup.canAccess && cap === 'settings.maintenance.manage' }),
       useMe: () => ({ me: Vue.ref({ read_only: false }) }),
-      useSettingsPage: () => ({ shows: (id: string) => setup.canAccess && id === 'maintenance', parts: Vue.ref(setup.canAccess ? [{ id: 'maintenance' }] : []) }),
+      useSettingsPage: () => ({ shows: (id: string) => visibleParts.includes(id), parts: Vue.ref(visibleParts.map(id => ({ id }))) }),
     },
   })
   const app = renderer.createApp({ render: () => Vue.h(component, {}) })
@@ -249,12 +250,14 @@ describe('maintenance settings', () => {
     expect(h.find('maintenance-preference-card')!.props['data-message']).toBe('settings.maintenance.invalid')
     h.app.unmount()
   })
-  it('renders shared scope, operator policy and measured duration', async () => {
+  it('renders shared scope, operator policy and measured duration, without forcing dir="ltr" on timezone or time controls', async () => {
     const data = snapshot(); data.releases.items[0]!.scope = 'ai_service'
     const html = await renderShared(filename, { snapshot: data, savePreference: vi.fn(), updateBooking: vi.fn() }, {}, { ...options(Vue.ref(true)), stubs })
     expect(html).toContain('settings.maintenance.scope.ai_service')
     expect(html).toContain('Operator deadline')
     expect(html).toContain('settings.maintenance.sharedScope')
+    expect(html).not.toMatch(/data-testid="maintenance-timezone"[^>]*dir="ltr"/)
+    expect(html).not.toMatch(/type="time"[^>]*dir="ltr"/)
   })
 })
 
@@ -359,6 +362,18 @@ describe('maintenance booking routes', () => {
       expect(h.enabledGetters[0]!()).toBe(false)
     }
     h.app.unmount()
+  })
+  it('renders the data export card and full header description only when export is shown', () => {
+    const route = Vue.reactive({ path: '/settings/system' })
+    const withExport = pageHarness(wrapperFile, { route, canAccess: true, data: snapshot(), visibleParts: ['storage', 'maintenance', 'export'] })
+    expect(withExport.find('page-header')!.props['data-description']).toBe('settings.sections.system.description')
+    expect(withExport.find('system-export-open')!.props.to).toBe('/settings/system/export')
+    withExport.app.unmount()
+
+    const withoutExport = pageHarness(wrapperFile, { route, canAccess: true, data: snapshot(), visibleParts: ['storage', 'maintenance'] })
+    expect(withoutExport.find('page-header')!.props['data-description']).toBe('settings.sections.system.descriptionNoExport')
+    expect(withoutExport.find('system-export-open')).toBeUndefined()
+    withoutExport.app.unmount()
   })
   it('hosts the form in the create panel, gated on the maintenance capability and with the fetch held back otherwise', async () => {
     const route = Vue.reactive({ path: '/settings/system/maintenance/new', query: {} })

@@ -11,8 +11,8 @@ import { saveErrorMessage } from '../../../utils/formFeedback'
 
 const filename = resolve(import.meta.dirname, '../ProjectSettingsForm.vue')
 
-type Node = { type: string; props: Record<string, any>; children: Node[]; parent: Node | null; text?: string }
-const node = (type = 'root'): Node => ({ type, props: {}, children: [], parent: null })
+type Node = { type: string; props: Record<string, any>; style: Record<string, string>; children: Node[]; parent: Node | null; text?: string }
+const node = (type = 'root'): Node => ({ type, props: {}, style: {}, children: [], parent: null })
 const renderer = Vue.createRenderer<Node, Node>({
   patchProp: (el, key, _old, value) => { el.props[key] = value },
   insert(el, parent) { el.parent = parent; parent.children.push(el) },
@@ -50,7 +50,7 @@ const settings = (extensions: unknown[] = []) => ({
 })
 
 const toastAdd = vi.fn()
-function load(updateSettings = vi.fn(async (patch: object) => ({ ...settings(), ...patch }))) {
+function load(updateSettings: (patch: object) => Promise<unknown> = vi.fn(async (patch: object) => ({ ...settings(), ...patch }))) {
   const hydrated = Vue.ref(true)
   return {
     updateSettings,
@@ -101,11 +101,25 @@ describe('ProjectSettingsForm production template', () => {
 
   it('renders one settings card per group, each under its anchor id', async () => {
     const html = await render({ settings: settings(), canEdit: true })
-    for (const id of ['project-creation', 'project-approval', 'project-reminders']) expect(html).toContain(`data-card="${id}"`)
+    for (const id of ['project-creation', 'project-tools', 'project-approval', 'project-finance', 'project-reminders']) expect(html).toContain(`data-card="${id}"`)
     expect(html).toContain('settings.projects.createRequirements.manager')
-    expect(html).toContain('settings.projects.approval.hint')
+    expect(html).toContain('settings.projects.tools.hint')
+    expect(html).toContain('settings.projects.governance.hint')
+    expect(html).toContain('settings.projects.finance.hint')
     expect(html).toContain('settings.projects.reminders.digest')
     expect(html).not.toContain('data-card="project-extensions"')
+  })
+
+  it('hides cards outside the active tab while keeping them mounted when inTab is provided', async () => {
+    const app = Vue.createSSRApp({ render: () => Vue.h(load().component, { settings: settings(), canEdit: true, inTab: (id: string) => id === 'project-tools' || id === 'project-approval' }) })
+    app.config.globalProperties.$t = fakeT() as never
+    for (const [name, stub] of Object.entries(stubs)) app.component(name, stub)
+    const html = await renderToString(app)
+    expect(html).toMatch(/data-card="project-creation"[^>]*style="display:none;?"/)
+    expect(html).toMatch(/data-card="project-tools"(?![^>]*display:none)/)
+    expect(html).toMatch(/data-card="project-approval"(?![^>]*display:none)/)
+    expect(html).toMatch(/data-card="project-finance"[^>]*style="display:none;?"/)
+    expect(html).toMatch(/data-card="project-reminders"[^>]*style="display:none;?"/)
   })
 
   it('hands a view-only manager the same cards without edit rights', async () => {
@@ -130,13 +144,21 @@ describe('ProjectSettingsForm production template', () => {
     expect(html).toContain('settings-extension-flag')
   })
 
-  function mount(updateSettings = vi.fn(async (patch: object) => ({ ...settings(), ...patch }))) {
-    const { component } = load(updateSettings)
-    const app = renderer.createApp({ render: () => Vue.h(component, { settings: settings(), canEdit: true }) })
+  function mount(
+    updateSettings?: ReturnType<typeof vi.fn<NonNullable<Parameters<typeof load>[0]>>>,
+    overrides: Partial<ReturnType<typeof settings>> = {},
+  ) {
+    const current = Vue.ref({ ...settings(), ...overrides })
+    const updater = updateSettings ?? vi.fn(async (patch: object) => {
+      current.value = { ...current.value, ...patch }
+      return current.value
+    })
+    const { component } = load(updater)
+    const app = renderer.createApp({ render: () => Vue.h(component, { settings: current.value, canEdit: true }) })
     for (const [name, stub] of Object.entries(stubs)) app.component(name, stub)
     const root = node(); app.mount(root)
     const find = (match: (el: Node) => boolean, el: Node = root): Node | undefined => match(el) ? el : el.children.map(child => find(match, child)).find(Boolean)
-    return { app, updateSettings, find, byId: (id: string) => find(el => el.props.id === id)!, save: (card: string) => find(el => el.props['data-save'] === card)!.props.onClick() }
+    return { app, updateSettings: updater, find, byId: (id: string) => find(el => el.props.id === id)!, save: (card: string) => find(el => el.props['data-save'] === card)!.props.onClick() }
   }
   const settle = async () => { await new Promise(resolve => setTimeout(resolve)); await Vue.nextTick() }
 
@@ -167,24 +189,46 @@ describe('ProjectSettingsForm production template', () => {
     h.app.unmount()
   })
 
-  it('rejects required governance gates until the policy is enabled in the same save', async () => {
+  it('rejects required governance gates until the policy is enabled across the tools and governance cards', async () => {
     const h = mount()
     h.byId('settings-require-charter-approval').props['onUpdate:modelValue'](true)
     await Vue.nextTick(); h.save('project-approval'); await settle()
     expect(h.updateSettings).not.toHaveBeenCalled()
     h.find(el => el.props['data-testid'] === 'settings-project-tool-governance')!.props['onUpdate:modelValue']('enabled')
     await Vue.nextTick(); h.save('project-approval'); await settle()
-    expect(h.updateSettings).toHaveBeenCalledExactlyOnceWith({require_charter_approval:true,governance_tool_policy:'enabled'})
+    expect(h.updateSettings.mock.calls).toEqual([
+      [{ governance_tool_policy: 'enabled' }],
+      [{ require_charter_approval: true }],
+    ])
     h.app.unmount()
   })
 
-  it('stores the same raw values whether a setting is a segmented choice, an option card or a switch', async () => {
+  it('saves governance gate relaxation before disabling the governance tool when both change together', async () => {
+    const h = mount(undefined, { governance_tool_policy: 'enabled', require_charter_approval: true })
+    h.find(el => el.props['data-testid'] === 'settings-project-tool-governance')!.props['onUpdate:modelValue']('disabled')
+    await Vue.nextTick(); h.save('project-tools'); await settle()
+    expect(h.updateSettings).not.toHaveBeenCalled()
+    h.byId('settings-require-charter-approval').props['onUpdate:modelValue'](false)
+    await Vue.nextTick(); h.save('project-tools'); await settle()
+    expect(h.updateSettings.mock.calls).toEqual([
+      [{ require_charter_approval: false }],
+      [{ governance_tool_policy: 'disabled' }],
+    ])
+    h.app.unmount()
+  })
+
+  it('stores the same raw values across the split governance and finance cards', async () => {
     const h = mount()
     h.find(el => el.props['data-testid'] === 'settings-evm-progress')!.props['onUpdate:modelValue']('manual')
     h.find(el => el.props['data-testid'] === 'settings-close-with-open-tasks')!.props['onUpdate:modelValue']('allow_with_warning')
     h.find(el => el.props['data-testid'] === 'settings-register-transitions')!.props['onUpdate:modelValue']('free')
-    await Vue.nextTick(); h.save('project-approval'); await settle()
-    expect(h.updateSettings).toHaveBeenCalledExactlyOnceWith({ close_with_open_tasks: 'allow_with_warning', register_status_transitions: 'free', evm_progress_method: 'manual' })
+    await Vue.nextTick()
+    h.save('project-approval'); await settle()
+    h.save('project-finance'); await settle()
+    expect(h.updateSettings.mock.calls).toEqual([
+      [{ close_with_open_tasks: 'allow_with_warning', register_status_transitions: 'free' }],
+      [{ evm_progress_method: 'manual' }],
+    ])
     h.app.unmount()
   })
 

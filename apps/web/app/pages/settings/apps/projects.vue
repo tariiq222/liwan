@@ -6,10 +6,10 @@ import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
 const route = useRoute()
 const { t } = useI18n()
 const { can } = useAccess()
-const { parts, shows } = useSettingsPage('projects')
+const { parts, shows, tabItems, inTab } = useSettingsPage('projects')
 const { data: settings, isLoading, error, refetch } = useProjectSettings(() => shows('project-creation'))
 // Each card of the form carries its own anchor; until it renders (loading or a failed load) an empty target keeps the sub-list links working.
-const CARD_IDS = ['project-creation', 'project-defaults', 'project-approval', 'project-change-categories', 'project-reminders', 'project-extensions']
+const CARD_IDS = ['project-creation', 'project-defaults', 'project-tools', 'project-approval', 'project-finance', 'project-change-categories', 'project-reminders', 'project-extensions']
 const normalizedPath = computed(() => route.path.replace(/\/+$/, '') || '/')
 const isBaseRoute = computed(() => normalizedPath.value === '/settings/apps/projects')
 const catalogs = computed(() => [
@@ -23,11 +23,12 @@ const catalogs = computed(() => [
     <SharedPageHeader :title="t('nav.projects')" :description="t('settings.projects.description')" icon="i-lucide-folder-kanban" />
     <SharedForbiddenState v-if="!parts.length" :description="t('settings.forbidden')" />
     <template v-else>
+      <SharedRouteTabs :items="tabItems" :ariaLabel="t('settings.projects.groups.label')" />
       <template v-if="!settings"><span v-for="id in CARD_IDS" :id="id" :key="id" class="liwan-settings-anchor block h-0" /></template>
       <SharedPageState v-if="shows('project-creation')" :loading="isLoading" :error="error" @retry="refetch()">
-        <ProjectSettingsForm v-if="settings" :settings="settings" :can-edit="can('pmo.settings.manage')" />
+        <ProjectSettingsForm v-if="settings" :settings="settings" :can-edit="can('pmo.settings.manage')" :in-tab="inTab" />
       </SharedPageState>
-      <SharedRecordSection v-if="shows('catalogs')" id="catalogs" variant="list" class="liwan-settings-anchor" :title="t('settings.projects.catalogs.title')" :description="t('settings.projects.catalogs.hint')">
+      <SharedRecordSection v-if="shows('catalogs')" id="catalogs" v-show="inTab('catalogs')" variant="list" class="liwan-settings-anchor" :title="t('settings.projects.catalogs.title')" :description="t('settings.projects.catalogs.hint')">
         <NuxtLink
           v-for="catalog in catalogs"
           :key="catalog.testId"

@@ -55,6 +55,7 @@ watch([filter, hasNextPage, isFetchingNextPage, isFetchNextPageError, () => item
   if (filter.value !== 'all' && hasNextPage.value && !isFetchingNextPage.value && !isFetchNextPageError.value && items.value.length < NOTIFICATION_PAGE_SIZE) void fetchNextPage()
 })
 const emptyText = computed(() => (filter.value !== 'all' && allItems.value.length ? t('notifications.emptyFiltered') : t('notifications.empty')))
+const emptyDescription = computed(() => (filter.value !== 'all' && allItems.value.length ? t('notifications.emptyFilteredHint') : t('notifications.emptyHint')))
 const listEl = ref<HTMLElement | null>(null)
 useRowNavigation(listEl)
 const unreadCount = computed(() => data.value?.pages[0]?.unread_count ?? 0)
@@ -123,7 +124,7 @@ async function retryNextPage() {
 </script>
 
 <template>
-  <SharedListPage data-testid="notification-center" :title="t('notifications.title')" icon="i-lucide-bell">
+  <SharedListPage data-testid="notification-center" :title="t('notifications.title')" :description="t('notifications.subtitle')" icon="i-lucide-bell">
     <template v-if="hydrated && unreadCount" #actions>
       <UButton
         v-if="hydrated && unreadCount"
@@ -179,13 +180,17 @@ async function retryNextPage() {
           </li>
         </ul>
         <div v-else-if="isFetchingNextPage" class="p-4"><SharedLoadingSkeleton /></div>
-        <div v-else class="p-4">
-          <SharedEmptyState icon="i-lucide-bell" :title="emptyText">
-            <template v-if="filter !== 'all'" #action>
-              <UButton type="button" color="neutral" variant="outline" size="sm" :disabled="!hydrated" :label="t('notifications.filterAll')" @click="setFilter('all')" />
-            </template>
-          </SharedEmptyState>
-        </div>
+        <SharedEmptyState
+          v-else
+          icon="i-lucide-bell"
+          class="border-0! border-none!"
+          :title="emptyText"
+          :description="emptyDescription"
+        >
+          <template v-if="filter !== 'all'" #action>
+            <UButton type="button" color="neutral" variant="outline" size="sm" :disabled="!hydrated" :label="t('notifications.filterAll')" @click="setFilter('all')" />
+          </template>
+        </SharedEmptyState>
         <div v-if="hasQueryError && items.length && !isFetchNextPageError" class="border-t border-default p-4">
           <SharedErrorState :title="t('notifications.loadError')" @retry="retryNotifications" />
         </div>

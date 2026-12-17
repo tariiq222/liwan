@@ -17,10 +17,10 @@ const { draft, state, save, revert, reload } = useSettingsForm<HrLeaveSettings, 
   reload: () => props.reloadSettings(),
 })
 const locked = computed(() => !hydrated.value || !props.canEdit || state.value.saving || state.value.reloading || state.value.conflict)
-const items = computed(() => [
-  { value: 'manager_approval', label: t('hr.leaveSettings.managerApproval') },
-  { value: 'direct_employee', label: t('hr.leaveSettings.directEmployee') },
-  { value: 'manager_only', label: t('hr.leaveSettings.managerOnly') },
+const options = computed(() => [
+  { value: 'manager_approval', label: t('hr.leaveSettings.managerApproval'), description: t('hr.leaveSettings.managerApprovalHint') },
+  { value: 'direct_employee', label: t('hr.leaveSettings.directEmployee'), description: t('hr.leaveSettings.directEmployeeHint') },
+  { value: 'manager_only', label: t('hr.leaveSettings.managerOnly'), description: t('hr.leaveSettings.managerOnlyHint') },
 ])
 async function submit() {
   if (!hydrated.value || !props.canEdit) return
@@ -30,13 +30,8 @@ async function submit() {
 
 <template>
   <SharedSettingsCard id="leave-policy" v-bind="state" :title="t('hr.leaveSettings.title')" :description="t('hr.leaveSettings.hint')" :can-edit="canEdit" @save="submit" @revert="revert" @reload="reload">
-    <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
-    <UFormField :label="t('hr.leaveSettings.reference')" name="leave-cancellation-policy" :help="t('hr.leaveSettings.defaultHint')">
-      <USelect id="leave-cancellation-policy" v-model="draft.cancellation_policy" class="w-full" :items="items" :disabled="locked" />
-    </UFormField>
-    </div>
-    <p class="text-sm text-muted">{{ t('hr.leaveSettings.managerApprovalHint') }}</p>
-    <p class="text-sm text-muted">{{ t('hr.leaveSettings.directEmployeeHint') }}</p>
-    <p class="text-sm text-muted">{{ t('hr.leaveSettings.managerOnlyHint') }}</p>
+    <SharedSettingRow id="leave-cancellation-policy" stacked :label="t('hr.leaveSettings.reference')" :description="t('hr.leaveSettings.defaultHint')">
+      <SharedOptionCards v-model="draft.cancellation_policy" :options="options" :label="t('hr.leaveSettings.reference')" :disabled="locked" />
+    </SharedSettingRow>
   </SharedSettingsCard>
 </template>

@@ -40,17 +40,17 @@ async function logout() {
       </SharedPropertyRow>
       <SharedPropertyRow :label="t('account.company')" :value="me.company.name" />
     </SharedPropertiesPanel>
-    <SharedFormSection panel :title="t('account.preferences')">
-      <div class="space-y-(--liwan-gap-card)">
-        <div class="flex flex-col items-start gap-2">
+    <SharedFormSection panel :title="t('account.preferences')" :description="t('account.preferencesHint')">
+      <div class="grid gap-(--liwan-gap-card) md:grid-cols-3">
+        <div class="flex min-w-0 flex-col items-start gap-2">
           <span class="text-sm font-medium">{{ t('nav.language') }}</span>
           <SharedSegmentedControl :model-value="locale" :items="languageItems" :label="t('nav.language')" :disabled="!hydrated" @update:model-value="chooseLanguage($event as 'ar' | 'en')" />
         </div>
-        <div class="flex flex-col items-start gap-2">
+        <div class="flex min-w-0 flex-col items-start gap-2">
           <span class="text-sm font-medium">{{ t('settings.appearance.mode') }}</span>
           <SharedSegmentedControl :model-value="mode" :items="appearanceItems" :label="t('settings.appearance.mode')" :disabled="!hydrated" @update:model-value="setMode($event === 'dark' ? 'dark' : 'light')" />
         </div>
-        <div class="flex flex-col items-start gap-2">
+        <div class="flex min-w-0 flex-col items-start gap-2">
           <span class="inline-flex items-baseline gap-2 text-sm font-medium">
             {{ t('settings.appearance.fontSize') }}
             <span aria-hidden="true" class="font-semibold text-muted" :class="sizeGlyphClass[fontSize]">{{ t('account.fontPreviewGlyph') }}</span>
@@ -61,6 +61,6 @@ async function logout() {
     </SharedFormSection>
     <SharedFormSection panel :title="t('account.passwordTitle')"><PasswordForm /></SharedFormSection>
     <RememberedDevicesSection />
-    <UButton type="button" color="neutral" variant="outline" icon="i-lucide-log-out" class="self-start" :label="t('nav.logout')" :disabled="!hydrated" @click="logout" />
+    <UButton type="button" color="neutral" variant="outline" icon="i-lucide-log-out" class="justify-self-start" :label="t('nav.logout')" :disabled="!hydrated" @click="logout" />
   </SharedSettingsPage>
 </template>

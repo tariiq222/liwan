@@ -383,6 +383,7 @@
     "settings": "Account settings",
     "identity": "My account",
     "preferences": "My preferences",
+    "preferencesHint": "Preferences save automatically as soon as you select them.",
     "viewProfile": "View my employment profile",
     "attention": "Needs your attention",
     "openSection": "Open {name}",
@@ -413,7 +414,9 @@
     "profileFailed": "The preferences could not be saved.",
     "devicesForgetConfirm": "Confirm forgetting the devices",
     "devicesForgetConfirmHint": "Every other device will need a new code to sign in.",
-    "devicesForgetFailed": "The devices could not be revoked."
+    "devicesForgetFailed": "The devices could not be revoked.",
+    "currentDevice": "Current device",
+    "noOtherDevices": "No other devices are registered."
   },
   "bus": {
     "connected": "Connected",
@@ -505,6 +508,9 @@
     "open": "Open application",
     "openShort": "Open",
     "pin": "Pin to the rail",
+    "pinShort": "Pin",
+    "pinned": "Pinned",
+    "alwaysPinned": "Always in sidebar",
     "unpin": "Remove from the rail",
     "apps": {
       "appointments": {

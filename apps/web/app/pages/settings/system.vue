@@ -24,15 +24,18 @@ async function reloadSnapshot() {
 
 <template>
   <SharedSettingsPage v-if="!isSubPage">
-    <SharedPageHeader :title="t('settings.sections.system.title')" :description="t('settings.sections.system.description')" icon="i-lucide-shield-check" />
+    <SharedPageHeader :title="t('settings.sections.system.title')" :description="t(shows('export') ? 'settings.sections.system.description' : 'settings.sections.system.descriptionNoExport')" icon="i-lucide-shield-check" />
     <SharedForbiddenState v-if="!parts.length" :description="t('settings.forbidden')" />
     <template v-else>
-      <SharedRecordSection v-if="shows('storage')" id="storage" variant="panel" :title="t('settings.storage.title')" :description="t('settings.storage.description')">
+      <SharedRecordSection v-if="shows('storage')" id="storage" variant="panel" class="liwan-settings-anchor" :title="t('settings.storage.title')" :description="t('settings.storage.description')">
         <UButton to="/settings/system/storage" color="neutral" variant="outline">{{ t('settings.storage.open') }}</UButton>
       </SharedRecordSection>
       <SharedPageState v-if="shows('maintenance')" :loading="isLoading" :error="error" @retry="refetch()">
         <MaintenanceSettings v-if="data" :snapshot="data" :can-edit="canEditMaintenance" :reload="reloadSnapshot" :save-preference="value => preference.mutateAsync(value)" :update-booking="(id, value) => update.mutateAsync({ id, value })" />
       </SharedPageState>
+      <SharedRecordSection v-if="shows('export')" id="export" variant="panel" class="liwan-settings-anchor" :title="t('settings.tenantExport.title')" :description="t('settings.tenantExport.description')">
+        <UButton to="/settings/system/export" color="neutral" variant="outline" data-testid="system-export-open">{{ t('settings.tenantExport.open') }}</UButton>
+      </SharedRecordSection>
     </template>
   </SharedSettingsPage>
   <NuxtPage />

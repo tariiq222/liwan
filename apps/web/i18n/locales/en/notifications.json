@@ -38,6 +38,9 @@
     "loadError": "Could not load notifications.",
     "retry": "Retry",
     "more": "More",
-    "latestFive": "Latest 5 notifications"
+    "latestFive": "Latest 5 notifications",
+    "subtitle": "Task, approval and mention alerts in one place.",
+    "emptyHint": "Alerts for tasks, approvals and mentions will appear here as they arrive.",
+    "emptyFilteredHint": "No alerts match the current filter. View all to see the rest of your notifications."
   }
 }

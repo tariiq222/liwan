@@ -467,6 +467,9 @@
       "more": "Showing the first matches. Type to narrow the list.",
       "loadError": "Unable to load employees."
     },
+    "settings": {
+      "description": "Leave, attendance, payroll, insurance and discipline settings."
+    },
     "settingsGroups": {
       "leave": "Leave and shifts",
       "payroll": "Payroll and insurance",

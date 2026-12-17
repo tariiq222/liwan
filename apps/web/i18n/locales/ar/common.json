@@ -383,6 +383,7 @@
     "settings": "إعدادات حسابي",
     "identity": "حسابي",
     "preferences": "تفضيلاتي",
+    "preferencesHint": "تُحفظ التفضيلات تلقائيًا فور اختيارها.",
     "viewProfile": "عرض ملفي الوظيفي",
     "attention": "يحتاج انتباهك",
     "openSection": "فتح {name}",
@@ -413,7 +414,9 @@
     "profileFailed": "تعذّر حفظ التفضيلات.",
     "devicesForgetConfirm": "تأكيد إلغاء الأجهزة",
     "devicesForgetConfirmHint": "ستحتاج إلى رمز جديد عند الدخول من كل جهاز آخر.",
-    "devicesForgetFailed": "تعذّر إلغاء الأجهزة."
+    "devicesForgetFailed": "تعذّر إلغاء الأجهزة.",
+    "currentDevice": "الجهاز الحالي",
+    "noOtherDevices": "لا توجد أجهزة أخرى مسجّلة."
   },
   "bus": {
     "connected": "متصل",
@@ -505,6 +508,9 @@
     "open": "فتح التطبيق",
     "openShort": "فتح",
     "pin": "تثبيت في الشريط",
+    "pinShort": "تثبيت",
+    "pinned": "مثبّت",
+    "alwaysPinned": "دائمًا في القائمة",
     "unpin": "إزالة من الشريط",
     "apps": {
       "appointments": {
