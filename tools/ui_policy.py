@@ -1549,10 +1549,10 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
     ('components/pmo/projects/ProjectOverview.vue', (), ('<style', 'liwan-page-width')),
     ('pages/settings/apps/projects/catalogs/[resource]/index.vue',
      ('<SharedListCard>', '<FilterBar embedded', '<SharedDataTable\n          bare', '<SharedRowActions'), ('<UTabs',)),
-    # Four settings cards, one per section: a fifth is forbidden.
+    # Six settings cards (creation, tools, governance/approval, finance, reminders, extensions): a seventh is forbidden.
     ('components/settings/ProjectSettingsForm.vue',
-     (re.compile(r'(?:' + SETTINGS_CARD + r'[\s\S]*?){4}'),),
-     (re.compile(r'(?:' + SETTINGS_CARD + r'[\s\S]*?){5}'), re.compile(r'SharedSettingsCard[^>]*space-y-'))),
+     (re.compile(r'(?:' + SETTINGS_CARD + r'[\s\S]*?){6}'),),
+     (re.compile(r'(?:' + SETTINGS_CARD + r'[\s\S]*?){7}'), re.compile(r'SharedSettingsCard[^>]*space-y-'))),
     ('pages/settings/apps/projects.vue', (), ('space-y-',)),
     (('components/pmo/projects/ProjectCopyForm.vue', 'components/pmo/projects/settings/ProjectCharterReferenceForm.vue'),
      (re.compile(r'<SharedFormActions>\s*<div class="ms-auto flex items-center gap-2">'),), ()),

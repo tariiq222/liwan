@@ -959,19 +959,33 @@ class TestFinanceFiscalPositions(LiwanFinanceWriteCase):
         branch = self.env['res.company'].create({
             'name': 'Chart Setup Branch', 'parent_id': self.company.id, 'country_id': self.sa.id,
         })
-        journals_only = self.env['liwan.access.role'].with_company(branch)._liwan_access_create({
-            'key': 'finance_branch_journals_only', 'name_ar': 'قارئ دفاتر الفرع',
-            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([
-                ('key', '=', 'finance.journals.read'),
-            ]).ids)],
-        })
+
+        def one_key_role(permission):
+            return self.env['liwan.access.role'].with_company(branch)._liwan_access_create({
+                'key': f'finance_branch_only_{permission.replace(".", "_")}', 'name_ar': f'مفتاح واحد {permission}',
+                'permission_ids': [Command.set(self.env['liwan.access.permission'].search([
+                    ('key', '=', permission),
+                ]).ids)],
+            })
+
         roles = {
             'manager': self.env.ref('liwan_finance.role_finance_manager'),
             'accountant': self.env.ref('liwan_finance.role_finance_accountant'),
             'auditor': self.env.ref('liwan_finance.role_finance_auditor'),
-            'journals_only': journals_only,
+            'taxes_only': one_key_role('finance.taxes.read'),
+            'invoices_only': one_key_role('finance.invoices.read'),
+            'partners_only': one_key_role('finance.partners.read'),
+            'journals_only': one_key_role('finance.journals.read'),
             'staff': None,
         }
+        holders = {'manager', 'accountant', 'auditor', 'taxes_only', 'invoices_only'}
+        sibling = self.env['res.company'].create({
+            'name': 'Chart Setup Sibling', 'parent_id': self.company.id, 'country_id': self.sa.id,
+        })
+        sibling_tax = self.env['account.tax'].with_company(sibling).create({
+            'name': 'Sibling Private 0%', 'company_id': sibling.id, 'type_tax_use': 'sale', 'amount_type': 'percent',
+            'amount': 0.0,
+        })
         users = {}
         for key, role in roles.items():
             users[key] = new_test_user(
@@ -989,8 +1003,8 @@ class TestFinanceFiscalPositions(LiwanFinanceWriteCase):
             'account.fiscal.position': self.ksa,
         }
         root_account = self._vat_account(self.company)
-        for key in ('manager', 'accountant', 'auditor', 'journals_only', 'staff'):
-            holds = key in ('manager', 'accountant', 'auditor')
+        for key in roles:
+            holds = key in holders
             user = users[key]
             self.env.invalidate_all()
             service = self.env['liwan.access.service'].with_user(user).with_company(branch)
@@ -1003,6 +1017,11 @@ class TestFinanceFiscalPositions(LiwanFinanceWriteCase):
                 self.assertNotIn(self.company.id, service._liwan_model_company_ids(model_name, 'write'), (key, model_name))
                 visible = self.env[model_name].with_user(user).with_company(branch).search([('id', '=', record.id)])
                 self.assertEqual(bool(visible), holds, (key, model_name))
+            # Only the ancestors are added: a sibling branch's own tax stays hidden from every holder.
+            self.assertNotIn(sibling.id, service._liwan_model_company_ids('account.tax', 'read'), key)
+            self.assertFalse(
+                self.env['account.tax'].with_user(user).with_company(branch).search([('id', '=', sibling_tax.id)]), key,
+            )
             # The chart accounts are not narrowed: they follow the core fence for every branch user.
             self.assertIn(self.company.id, service._liwan_model_company_ids('account.account', 'read'), key)
             self.assertTrue(

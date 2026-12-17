@@ -73,7 +73,7 @@ describe('default layout document title integration', () => {
       useHydrated: () => Vue.ref(true),
       useShellModel: () => ({ rail: Vue.ref({ all: [{ id: 'projects', labelKey: 'nav.projects', to: '/projects' }] }), activeModule: Vue.ref('projects') }),
       useCallChipHost: () => undefined,
-      AppDrawer: {}, AppSidebar: {}, AppTabBar: {}, AppTopBar: {}, SlideOverHost: {}, ShellNoticeBar: {},
+      AppDrawer: {}, AppSidebar: {}, AppTabBar: {}, AppTopBar: {}, SettingsMobileNav: {}, SlideOverHost: {}, ShellNoticeBar: {},
       useShellNotice: () => ({ notice: Vue.ref(null), dismiss: () => undefined }),
       usePageHeaderTitle: () => opts.pageTitle,
       shellBreadcrumb: () => [],

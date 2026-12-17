@@ -103,7 +103,12 @@ function commitRename(stage: StageRow) {
 }
 
 // --- fold --------------------------------------------------------------------
+const foldOptions = computed(() => [
+  { value: 'open', label: t('projects.stages.open') },
+  { value: 'folded', label: t('projects.stages.folded') },
+])
 function onFoldChange(stage: StageRow, fold: boolean) {
+  if (stage.fold === fold) return
   emit('fold', stage.id, fold)
 }
 
@@ -138,69 +143,73 @@ function confirmDelete(stageId: StageRow['id']) {
 </script>
 
 <template>
-  <div class="grid gap-3">
+  <div class="grid max-w-4xl gap-3">
     <p v-if="stages.length === 0" class="text-sm text-muted">{{ t('projects.stages.empty') }}</p>
-    <p v-else id="stage-reorder-help" class="text-xs text-muted">
-      {{ t('projects.stages.reorderHelp') }}
-    </p>
+    <p v-else id="stage-reorder-help" class="text-xs text-toned">{{ t('projects.stages.reorderHelp') }}</p>
 
     <VueDraggable v-model="localStages" :disabled="disabled" handle=".stage-drag-handle" :animation="150" class="grid gap-2" @end="onDragEnd">
-      <SharedSubCard v-for="stage in localStages" :key="stage.id" data-testid="stage-row" class="flex flex-wrap items-center gap-2">
-        <UButton
-          type="button"
-          color="neutral"
-          variant="ghost"
-          square
-          class="stage-drag-handle shrink-0 rounded-inner p-1 text-muted outline-none focus-visible:ring-2 focus-visible:ring-primary"
-          :class="disabled ? 'cursor-not-allowed' : 'cursor-grab'"
-          :disabled="disabled"
-          :aria-label="t('projects.stages.reorder', { name: stage.name })"
-          aria-describedby="stage-reorder-help"
-          @keydown="onHandleKeydown($event, stage)"
-        >
-          <UIcon name="i-lucide-grip-vertical" class="size-4" />
-        </UButton>
-
-        <UFormField v-if="editingId === stage.id" :label="t('projects.stages.rename')" class="min-w-0 flex-1">
-          <UInput
-            :id="`stage-rename-${stage.id}`"
-            :ref="(el) => { if (stage.id === editingId) renameInputEl = (el as any)?.inputRef ?? (el as any)?.$el ?? el ?? null }"
-            v-model="editDraft"
-            class="w-full"
-            size="sm"
-            :disabled="disabled"
-            @keydown.enter="($event.target as HTMLInputElement).blur()"
-            @keydown.escape.stop.prevent="cancelRename"
-            @blur="commitRename(stage)"
-          />
-        </UFormField>
-        <span v-else class="min-w-0 flex-1 truncate px-1 text-start text-sm">{{ stage.name }}</span>
-
-        <UTooltip v-if="editingId !== stage.id" :text="t('projects.stages.rename')">
+      <SharedSubCard v-for="stage in localStages" :key="stage.id" data-testid="stage-row" class="flex flex-wrap items-center gap-3">
+        <div class="flex min-w-36 flex-1 items-center gap-2">
           <UButton
             type="button"
             color="neutral"
             variant="ghost"
             square
-            icon="i-lucide-pencil"
+            class="stage-drag-handle shrink-0 rounded-inner p-1 text-muted outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            :class="disabled ? 'cursor-not-allowed' : 'cursor-grab'"
             :disabled="disabled"
-            :aria-label="t('projects.stages.rename')"
-            @click="startRename(stage)"
-          />
-        </UTooltip>
+            :title="t('projects.stages.reorderHint')"
+            :aria-label="t('projects.stages.reorder', { name: stage.name })"
+            aria-describedby="stage-reorder-help"
+            @keydown="onHandleKeydown($event, stage)"
+          >
+            <UIcon name="i-lucide-grip-vertical" class="size-4" />
+          </UButton>
 
-        <div class="flex items-center gap-2 text-sm">
-          <span class="text-muted">{{ t('projects.stages.fold') }}</span>
-          <USwitch
-            :model-value="stage.fold"
+          <UFormField v-if="editingId === stage.id" :label="t('projects.stages.rename')" class="min-w-0 flex-1">
+            <UInput
+              :id="`stage-rename-${stage.id}`"
+              :ref="(el) => { if (stage.id === editingId) renameInputEl = (el as any)?.inputRef ?? (el as any)?.$el ?? el ?? null }"
+              v-model="editDraft"
+              class="w-full"
+              size="sm"
+              :disabled="disabled"
+              @keydown.enter="($event.target as HTMLInputElement).blur()"
+              @keydown.escape.stop.prevent="cancelRename"
+              @blur="commitRename(stage)"
+            />
+          </UFormField>
+          <span v-else class="min-w-0 flex-1 truncate px-1 text-start text-sm font-medium text-highlighted">{{ stage.name }}</span>
+        </div>
+
+        <div class="flex shrink-0 items-center gap-2 text-sm" data-testid="stage-fold-control">
+          <span class="text-xs text-muted">{{ t('projects.stages.boardColumn') }}</span>
+          <SharedSegmentedControl
+            size="sm"
+            :model-value="stage.fold ? 'folded' : 'open'"
+            :items="foldOptions"
+            :label="`${t('projects.stages.boardColumn')}: ${stage.name}`"
             :disabled="disabled"
-            :aria-label="t('projects.stages.fold')"
-            @update:model-value="(v) => onFoldChange(stage, !!v)"
+            @update:model-value="onFoldChange(stage, $event === 'folded')"
           />
         </div>
 
-        <template v-if="(stage.task_count ?? 0) === 0">
+        <div class="flex shrink-0 items-center gap-1">
+          <UTooltip v-if="editingId !== stage.id" :text="t('projects.stages.rename')">
+            <UButton
+              type="button"
+              color="neutral"
+              variant="ghost"
+              square
+              icon="i-lucide-pencil"
+              :disabled="disabled"
+              :aria-label="t('projects.stages.rename')"
+              @click="startRename(stage)"
+            />
+          </UTooltip>
+
           <UButton
+            v-if="(stage.task_count ?? 0) === 0"
             color="neutral"
             variant="ghost"
             square
@@ -211,37 +220,48 @@ function confirmDelete(stageId: StageRow['id']) {
             :disabled="disabled"
             @click="requestDelete(stage.id)"
           />
-          <SharedInlineConfirm
-            v-if="pendingDeleteId === stage.id"
-            class="basis-full"
-            data-testid="stage-delete-confirm"
-            :title="t('projects.stages.deleteConfirm')"
-            :confirm-label="t('projects.stages.delete')"
-            :pending="props.busy"
-            @cancel="cancelDelete"
-            @confirm="confirmDelete(stage.id)"
-          />
-        </template>
-        <UTooltip v-else :text="t('projects.stages.notEmpty', { count: stage.task_count ?? 0 }, stage.task_count ?? 0)" :delay-duration="0">
-          <span>
-            <UButton color="neutral" variant="ghost" square type="button" data-testid="stage-delete" icon="i-lucide-trash-2" :aria-label="t('projects.stages.delete')" disabled />
-          </span>
-        </UTooltip>
+          <UTooltip v-else :text="t('projects.stages.notEmpty', { count: stage.task_count ?? 0 }, stage.task_count ?? 0)" :delay-duration="0">
+            <span>
+              <UButton color="neutral" variant="ghost" square type="button" data-testid="stage-delete" icon="i-lucide-trash-2" :aria-label="t('projects.stages.delete')" disabled />
+            </span>
+          </UTooltip>
+        </div>
+
+        <SharedInlineConfirm
+          v-if="(stage.task_count ?? 0) === 0 && pendingDeleteId === stage.id"
+          class="basis-full"
+          data-testid="stage-delete-confirm"
+          :title="t('projects.stages.deleteConfirm')"
+          :confirm-label="t('projects.stages.delete')"
+          :pending="props.busy"
+          @cancel="cancelDelete"
+          @confirm="confirmDelete(stage.id)"
+        />
       </SharedSubCard>
     </VueDraggable>
 
-    <div class="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+    <div class="grid max-w-md gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
       <UFormField :label="t('projects.stages.addPlaceholder')">
         <UInput
           id="stage-add-name"
           v-model="newName"
           class="w-full"
+          :placeholder="t('projects.stages.addPlaceholder')"
           data-testid="stage-add-input"
           :disabled="disabled"
           @keydown.enter="submitAdd"
         />
       </UFormField>
-      <UButton type="button" icon="i-lucide-plus" :disabled="disabled || !newName.trim()" :label="t('projects.stages.add')" @click="submitAdd" />
+      <UButton
+        type="button"
+        :color="newName.trim() ? 'primary' : 'neutral'"
+        :variant="newName.trim() ? 'solid' : 'outline'"
+        icon="i-lucide-plus"
+        :disabled="disabled || !newName.trim()"
+        :label="t('projects.stages.add')"
+        data-testid="stage-add-button"
+        @click="submitAdd"
+      />
     </div>
   </div>
 </template>

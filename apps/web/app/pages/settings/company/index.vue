@@ -38,7 +38,7 @@ async function reloadTax() {
 
 <template>
   <SharedSettingsPage>
-    <SharedPageHeader :title="t('settings.sections.company.title')" />
+    <SharedPageHeader :title="t('settings.sections.company.title')" :description="t('settings.sections.company.description')" icon="i-lucide-building-2" />
     <SharedForbiddenState v-if="!parts.length && !mailShown" :description="t('settings.forbidden')" />
     <template v-else>
       <!-- A card carries its own anchor; until it renders (loading or a failed load) an empty target keeps the sub-list link working. -->
@@ -62,7 +62,7 @@ async function reloadTax() {
       </template>
       <span v-if="shows('branding') && !branding" id="branding" class="liwan-settings-anchor block h-0" />
       <SharedPageState v-if="shows('branding')" :loading="brandingLoading" :error="brandingError" @retry="refetchBranding()">
-        <BrandingForm v-if="branding" :branding="branding" />
+        <BrandingForm v-if="branding" :branding="branding" :company-id="profile?.id" :company-name="profile?.name" :logo-url="profile?.logo_url" />
       </SharedPageState>
     </template>
     <MailDomainCard v-if="mailShown" />
