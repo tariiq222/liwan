@@ -17,6 +17,7 @@ from odoo.addons.liwan_finance.models.fiscal_position import resolve_template_re
 from odoo.addons.liwan_finance.models.posting_gate import PostingRefused
 from odoo.addons.liwan_finance.models.vendor_withholding import (
     check_manual_payment_entry,
+    liquidity_accounts,
     manual_entry_refusal,
 )
 
@@ -251,6 +252,29 @@ class TestFinanceWithholdingGuards(VendorWithholdingCase):
         self.set_mode('suggest')
         entry = self.hand_entry((self.payable_account(), 1000, self.overseas), (outstanding, -1000, None))
         self.assertEqual(entry.state, 'posted')
+
+    def test_the_default_outstanding_accounts_are_money_for_every_caller(self):
+        """A payment whose method line names no outstanding account posts to the chart's (stock
+        ``account.payment._get_outstanding_account``): an entry crediting it pays as the bank does, and a branch user who
+        reads none of the root's journals gets the same accounts."""
+        self.assertFalse(self.bank.outbound_payment_method_line_ids.payment_account_id)
+        chart = self.env['account.chart.template'].with_company(self.company)
+        defaults = chart.ref('account_journal_payment_debit_account_id') | chart.ref('account_journal_payment_credit_account_id')
+        self.set_mode('enforce')
+        for account in defaults:
+            with self.subTest(account=account.name):
+                self.assert_hand_entry_refused((self.account_of('expense'), 1000, self.overseas), (account, -1000, None))
+        branch = self.env['res.company'].create(company_values(
+            'Withholding money branch', parent_id=self.company.id, country_id=self.env.ref('base.sa').id,
+            currency_id=self.env.ref('base.SAR').id,
+        ))
+        user = new_test_user(
+            self.env, login='wht_branch_money', password=PASSWORD, groups='liwan_core.group_employee',
+            company_id=branch.id, company_ids=[Command.set(branch.ids)],
+        )
+        role = self.env.ref('liwan_finance.role_finance_manager').id
+        self.env['liwan.access.service']._liwan_replace_assignments(user, [{'role_id': role, 'company_id': branch.id}])
+        self.assertLessEqual(defaults, liquidity_accounts(branch.with_user(user).with_company(branch)))
 
     def test_each_party_of_an_entry_is_judged_on_its_own_debit(self):
         self.set_mode('enforce')

@@ -13,6 +13,7 @@
     "amountInWords": "Amount in words",
     "grossAmount": "Gross amount",
     "writtenAmount": "Amount written on the cheque",
+    "writtenInWords": "Written on the cheque, in words",
     "printed": "Printed",
     "depositLink": "Deposit batch",
     "bouncedMove": "Bounce entry",

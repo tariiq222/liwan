@@ -5,6 +5,7 @@ import {
   buildChequeCreate,
   chequeActiveFilterCount,
   chequeFiltersFromQuery,
+  chequeCarriedDeduction,
   chequeHasDeduction,
   chequeKpiTiles,
   chequeListParams,
@@ -103,6 +104,11 @@ describe('cheque drafts', () => {
     // Borne by the company never reduces the cheque; a bounced or cancelled cheque has every row reversed.
     expect(chequeHasDeduction({ withholding_lines: [line('G', 'posted')] })).toBe(false)
     expect(chequeHasDeduction({ withholding_lines: [line('D', 'reversed'), line('G', 'reversed')] })).toBe(false)
+    // A deduction that was reversed still tells that the paper and its words were written for the net.
+    expect(chequeCarriedDeduction({ withholding_lines: [line('D', 'reversed')] })).toBe(true)
+    expect(chequeCarriedDeduction({ withholding_lines: [line('D', 'posted')] })).toBe(true)
+    expect(chequeCarriedDeduction({ withholding_lines: [line('G', 'posted')] })).toBe(false)
+    expect(chequeCarriedDeduction({ withholding_lines: [] })).toBe(false)
   })
 
   it('emits null when clearing optional cheque number or bank name on a draft patch', () => {

@@ -30,16 +30,27 @@ describe('ChequeRecordAside', () => {
       const html = await render(cheque({ withholding_lines: [row(stage)] }))
       expect(html).toContain('data-label="financeCheques.grossAmount"')
       expect(html).toContain('data-label="financeCheques.writtenAmount"')
+      expect(html).toContain('data-label="financeCheques.writtenInWords"')
       expect(html).toContain(formatAmount(950))
     }
   })
 
-  it('shows one plain amount for a cheque without withholding, with only company-borne rows, or with every row reversed', async () => {
-    for (const lines of [[], [row('posted', 'G')], [row('reversed'), row('reversed', 'G')]]) {
+  it('keeps the gross label and the words label after the deduction is reversed, without a written amount row', async () => {
+    const html = await render(cheque({ withholding_lines: [row('reversed'), row('reversed', 'G')] }))
+    expect(html).toContain('data-label="financeCheques.grossAmount"')
+    expect(html).toContain('data-label="financeCheques.writtenInWords"')
+    expect(html).not.toContain('financeCheques.writtenAmount')
+    expect(html).not.toContain('data-label="financeCheques.amountInWords"')
+  })
+
+  it('shows one plain amount and the plain words label for a cheque without withholding or with only company-borne rows', async () => {
+    for (const lines of [[], [row('posted', 'G')]]) {
       const html = await render(cheque({ withholding_lines: lines }))
       expect(html).toContain('data-label="financeCheques.columns.amount"')
       expect(html).not.toContain('financeCheques.grossAmount')
       expect(html).not.toContain('financeCheques.writtenAmount')
+      expect(html).toContain('data-label="financeCheques.amountInWords"')
+      expect(html).not.toContain('financeCheques.writtenInWords')
     }
   })
 })

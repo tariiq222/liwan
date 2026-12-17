@@ -182,6 +182,11 @@ export function settlementBillsState(selected: number, loaded: { records: readon
   return loaded.error ? 'failed' : 'loading'
 }
 
+/** True when the cheque ever carried withholding deducted from the vendor, live or reversed: its words and its paper were written for the net. */
+export function chequeCarriedDeduction(cheque: Pick<FinanceCheque, 'withholding_lines'>): boolean {
+  return cheque.withholding_lines.some(line => line.kind === 'D')
+}
+
 /** True when a posted cheque still carries withholding deducted from what the vendor receives (a reversed row deducts nothing). */
 export function chequeHasDeduction(cheque: Pick<FinanceCheque, 'withholding_lines'>): boolean {
   return cheque.withholding_lines.some(line => line.kind === 'D' && line.stage !== 'reversed')

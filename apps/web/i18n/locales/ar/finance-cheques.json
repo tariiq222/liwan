@@ -13,6 +13,7 @@
     "amountInWords": "المبلغ كتابة",
     "grossAmount": "المبلغ الإجمالي",
     "writtenAmount": "المبلغ المكتوب في الشيك",
+    "writtenInWords": "المكتوب في الشيك كتابةً",
     "printed": "مطبوع",
     "depositLink": "دفعة الإيداع",
     "bouncedMove": "قيد الارتداد",

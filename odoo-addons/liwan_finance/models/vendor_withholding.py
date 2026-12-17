@@ -43,6 +43,8 @@ CATEGORIES = (
 NOT_SERVICE = ('goods', 'customs_vat')
 # The account types money leaves by: a bank or cash account, a credit card.
 LIQUIDITY = ('asset_cash', 'liability_credit_card')
+# The chart references of the inbound and outbound outstanding payment accounts (stock ``account.payment``).
+DEFAULT_OUTSTANDING = ('account_journal_payment_debit_account_id', 'account_journal_payment_credit_account_id')
 BILL_TYPES = ('in_invoice',)
 # The refusals of a settlement, each with its own remedy:
 # a service line of a non-resident vendor's bill carries no withholding tax (add it to the bill);
@@ -375,16 +377,29 @@ def advance_refusal(company):
     )
 
 
+def default_outstanding_accounts(company):
+    """The outstanding accounts a payment of ``company`` posts to when its payment method line names none: those of the
+    chart of its root company, else its transfer account (stock ``account.payment._get_outstanding_account``). Read
+    from the chart's references, so every caller gets the same answer."""
+    chart = company.env['account.chart.template']
+    accounts = company.env['account.account']
+    for xmlid in DEFAULT_OUTSTANDING:
+        accounts |= company.env.ref(chart.company_xmlid(xmlid, company.root_id), raise_if_not_found=False) or company.transfer_account_id
+    return accounts
+
+
 def liquidity_accounts(company):
     """The accounts money leaves ``company`` by: the account, the suspense account and the inbound and outbound
-    outstanding payment accounts of every bank and cash journal of the company and of its ancestors (the account types
-    in ``LIQUIDITY`` count wherever they sit)."""
+    outstanding payment accounts of every bank and cash journal of the company and of its ancestors, and the default
+    outstanding accounts (``default_outstanding_accounts``); the account types in ``LIQUIDITY`` count wherever they
+    sit."""
     journals = company.env['account.journal'].with_context(active_test=False).search([
         ('company_id', 'in', ancestor_company_ids(company)), ('type', 'in', ('bank', 'cash')),
     ])
     return (journals.default_account_id | journals.suspense_account_id
             | journals.inbound_payment_method_line_ids.payment_account_id
-            | journals.outbound_payment_method_line_ids.payment_account_id)
+            | journals.outbound_payment_method_line_ids.payment_account_id
+            | default_outstanding_accounts(company))
 
 
 def _party_totals(lines, sign, keep):

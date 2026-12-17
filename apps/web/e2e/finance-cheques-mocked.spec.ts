@@ -115,7 +115,7 @@ const withheldCheque = detail(cheque({
 const reversedCheque = detail(cheque({
   id: 45, name: 'CHK/45', payment_type: 'outbound', partner_type: 'supplier', partner: VENDOR, state: 'in_process', cheque_status: 'bounced',
   amount: 1000, net_amount: 1000, withholding_lines: [{ ...deducted, stage: 'reversed' }], allowed_actions: ['pdf'], blocked_actions: [],
-}), { amount_in_words: 'ألف ريال', bounce_date: '2026-12-16', bounce_reason: 'رصيد غير كاف', bounced_move: { id: 78, name: 'CHK/78' } })
+}), { amount_in_words: 'تسعمئة وخمسون ريالاً', bounce_date: '2026-12-16', bounce_reason: 'رصيد غير كاف', bounced_move: { id: 78, name: 'CHK/78' } })
 
 const young = cheque({ id: 43, name: 'CHK/43', state: 'in_process', cheque_status: 'in_hand', date: '2026-12-20', maturity_date: '2027-01-02', allowed_actions: [] })
 
@@ -680,14 +680,18 @@ test('the record of a cheque written for the net shows the gross and the written
   await expect(page.getByTestId('finance-cheque-amount')).toContainText(/1,?000\.00/)
   await expect(page.getByTestId('finance-cheque-written-amount')).toContainText('المبلغ المكتوب في الشيك')
   await expect(page.getByTestId('finance-cheque-written-amount')).toContainText('950.00')
+  await expect(page.getByTestId('finance-cheque-amount-words')).toContainText('المكتوب في الشيك كتابةً')
   await expect(page.getByTestId('finance-cheque-withholding-section')).toBeVisible()
 })
 
-test('the record of a bounced withholding cheque shows reversed rows and a single amount', async ({ page }) => {
+test('the record of a bounced withholding cheque keeps the gross label and the words the paper was written with', async ({ page }) => {
   await routeCheques(page)
   await page.goto(`${origin}/finance/cheques/45`, { waitUntil: 'domcontentloaded' })
   await expect(page.getByTestId('finance-cheque-withholding-section')).toBeVisible()
   await expect(page.getByTestId('finance-payment-withholding-reversed-note')).toBeVisible()
-  await expect(page.getByTestId('finance-cheque-amount')).not.toContainText('المبلغ الإجمالي')
+  await expect(page.getByTestId('finance-cheque-amount')).toContainText('المبلغ الإجمالي')
+  await expect(page.getByTestId('finance-cheque-amount')).toContainText(/1,?000\.00/)
+  await expect(page.getByTestId('finance-cheque-amount-words')).toContainText('المكتوب في الشيك كتابةً')
+  await expect(page.getByTestId('finance-cheque-amount-words')).toContainText('تسعمئة وخمسون ريالاً')
   await expect(page.getByTestId('finance-cheque-written-amount')).toHaveCount(0)
 })

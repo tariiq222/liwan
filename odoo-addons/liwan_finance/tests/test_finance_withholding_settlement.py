@@ -1,11 +1,17 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Vendor withholding at settlement (T2): registration, staged posting, alternate routes, payment wire shape, report."""
+from itertools import product
+
 from odoo import Command
 from odoo.exceptions import AccessError, UserError
 from odoo.tests import tagged
 
 from .common import MANAGER_LOGIN, MANAGER_PASSWORD, company_values
-from .test_finance_vendor_withholding import VendorWithholdingCase
+from .test_finance_vendor_withholding import (
+    SETTINGS,
+    STATEMENT_LINES,
+    VendorWithholdingCase,
+)
 from .write_common import INVOICES, PASSWORD, PAYMENTS
 from odoo.addons.liwan_api.tests.tenant_export_support import (
     assert_contribution,
@@ -268,6 +274,62 @@ class TestFinanceWithholdingSettlement(VendorWithholdingCase):
                 self.assertEqual(self.residual(bill), 400)
                 payable.reconcile()
                 self.assertEqual(self.residual(bill), 0)
+
+    def test_undoing_a_dollar_bank_match_reverses_its_rate_difference_under_enforce_whichever_way_the_rate_moved(self):
+        """Matching a dollar statement line with the outstanding item of a payment to a non-resident at another rate books
+        a rate difference on the outstanding account. Undoing the match, or cancelling the payment, reverses it (stock
+        ``account.partial.reconcile.unlink``): that reversal is the rate difference's, not money paid by hand."""
+        self.set_mode('enforce')
+        usd = self.env.ref('base.USD')
+        journal = self.env['account.journal'].create({
+            'name': 'Dollar bank', 'code': 'USDB', 'type': 'bank', 'currency_id': usd.id, 'company_id': self.company.id,
+        })
+        journal.outbound_payment_method_line_ids.payment_account_id = self.bank.outbound_payment_method_line_ids[:1].payment_account_id
+        undo = {
+            'unreconcile': lambda line, payment: f'{STATEMENT_LINES}/{line.id}/unreconcile',
+            'cancel': lambda line, payment: f'{PAYMENTS}/{payment.id}/cancel',
+        }
+        for (way, path), later in product(undo.items(), LATER_RATES):
+            with self.subTest(way=way, later=later):
+                self.usd()
+                self.env['res.currency.rate'].create({'name': '2026-10-15', 'currency_id': usd.id, 'rate': later, 'company_id': self.company.id})
+                bill = self.bill(self.service_line(self.rent_d, price=400), currency='USD')
+                payment = self.env['account.payment'].browse(self.paid(bill, journal_id=journal.id)['id'])
+                outstanding = payment.move_id.line_ids.filtered(lambda line: line.account_id == payment.outstanding_account_id)
+                line = self.env['account.bank.statement.line'].create({
+                    'journal_id': journal.id, 'date': '2026-10-20', 'payment_ref': 'Overseas rent', 'amount': -380,
+                    'partner_id': self.overseas.id,
+                })
+                matched = self.api('POST', f'{STATEMENT_LINES}/{line.id}/reconcile', json={'move_line_ids': outstanding.ids})
+                self.assertEqual(matched.status_code, 200, matched.text)
+                exchange = (outstanding.matched_debit_ids | outstanding.matched_credit_ids).exchange_move_id
+                self.assertEqual(exchange.state, 'posted')
+                undone = self.api('POST', path(line, payment))
+                self.assertEqual(undone.status_code, 200, undone.text)
+                self.assertEqual(exchange.reversal_move_ids.state, 'posted')
+                self.assertFalse(outstanding.reconciled)
+
+    def test_undoing_a_gross_dollar_settlement_reverses_its_rate_difference_and_cash_basis_when_entries_need_another_poster(self):
+        """The reversals stock books when a reconciliation is undone are system entries: the entry policy (another user
+        must post) does not hold them, as it does not hold the entries they reverse."""
+        self.usd(LATER_RATES[0])
+        bill = self.bill(self.service_line(self.rent_g, price=400), currency='USD')
+        payment = self.env['account.payment'].browse(self.paid(bill)['id'])
+        payable = (payment.move_id | self.env['account.move'].browse(bill['id'])).line_ids.filtered(
+            lambda line: line.account_id.account_type == 'liability_payable',
+        )
+        exchange = (payable.matched_debit_ids | payable.matched_credit_ids).exchange_move_id
+        cash_basis = self.env['account.move'].search([('tax_cash_basis_origin_move_id', '=', bill['id'])])
+        self.assertTrue(exchange and cash_basis)
+        revision = self.api('GET', SETTINGS).json()['revision']
+        result = self.api('PATCH', SETTINGS, json={
+            'revision': revision, 'modules': {'approvals': True}, 'policy': {'entry': {'segregation': 'creator_cannot_post'}},
+        })
+        self.assertEqual(result.status_code, 200, result.text)
+        payable.with_user(self.manager).with_company(self.company).remove_move_reconcile()
+        reversals = (exchange | cash_basis).reversal_move_ids
+        self.assertEqual(len(reversals), len(exchange | cash_basis))
+        self.assertEqual(set(reversals.mapped('state')), {'posted'})
 
     def test_enforce_settles_a_foreign_currency_bill_in_two_payments_at_two_rates(self):
         self.set_mode('enforce')
