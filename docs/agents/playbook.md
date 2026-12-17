@@ -15,7 +15,7 @@ its owning file, and where this page and an owner file disagree, the owner file 
    [integration-rules.md](integration-rules.md#standing-authorization-owner-decision-2026-11-11)).
 4. Run the track's checks, then report result, changed files and one evidence line per
    check.
-5. Push, PR and ready follow automatically once the standing-authorization conditions hold; merge, auto-merge,
+5. Push, PR, ready and auto-merge follow automatically once the standing-authorization conditions hold;
    release tags and deployments each need the owner's explicit words
    ([integration-rules.md](integration-rules.md)).
 
@@ -39,7 +39,7 @@ Fix, UI, Maintenance.
   (`AGENTS.md`) — no parallel or compatibility copy — and pin it with a regression test.
 - Verify: the policy commands plus `npm run check:fast`; `npm run test:odoo` when an
   addon changed, `npm -w apps/web run lint` when `apps/web` changed.
-- Owner words: merge ([integration-rules.md](integration-rules.md)).
+- Owner words: none up to the merge; release tags and deployment ([integration-rules.md](integration-rules.md)).
 
 ## Feature — «ميزة:»
 
