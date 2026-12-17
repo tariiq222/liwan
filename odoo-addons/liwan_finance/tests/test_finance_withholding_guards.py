@@ -1,18 +1,21 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Vendor withholding (T2) on the other routes: bank matching, advances and refunds, revival, archiving, numbering,
 replay and the shared party's root authority."""
-from odoo import Command
+from datetime import timedelta
+from unittest.mock import patch
+
+from freezegun import freeze_time
+
+from odoo import Command, fields
 from odoo.tests import new_test_user, tagged
 
 from .common import company_values
-from .test_finance_vendor_withholding import VendorWithholdingCase
+from .test_finance_vendor_withholding import STATEMENTS, VendorWithholdingCase
 from .write_common import PARTNERS, PASSWORD, PAYMENTS
 from odoo.addons.liwan_finance.models.account_tax import WITHHOLDING_SEQUENCE_CODE
 from odoo.addons.liwan_finance.models.fiscal_position import resolve_template_record
 from odoo.addons.liwan_finance.models.posting_gate import PostingRefused
 
-STATEMENTS = '/api/v1/finance/bank-statements'
-STATEMENT_LINES = '/api/v1/finance/bank-statement-lines'
 TAXES = '/api/v1/finance/taxes'
 
 
@@ -27,22 +30,6 @@ class TestFinanceWithholdingGuards(VendorWithholdingCase):
             'payment_type': 'outbound', 'partner_id': (partner or self.overseas).id, 'amount': amount,
             'payment_date': '2026-10-10', 'journal_id': self.bank.id, **overrides,
         })
-
-    def payable(self, bill):
-        return self.env['account.move'].browse(bill['id']).line_ids.filtered(
-            lambda line: line.account_id.account_type == 'liability_payable',
-        )
-
-    def statement_line(self, amount=-1000, ref='Overseas rent', partner=None):
-        result = self.api('POST', STATEMENTS, json={
-            'journal_id': self.bank.id, 'date': '2026-10-10',
-            'lines': [{'date': '2026-10-10', 'payment_ref': ref, 'amount': amount, 'partner_id': (partner or self.overseas).id}],
-        })
-        self.assertEqual(result.status_code, 201, result.text)
-        return self.env['account.bank.statement'].browse(result.json()['id'])
-
-    def reconcile(self, statement, items):
-        return self.api('POST', f'{STATEMENT_LINES}/{statement.line_ids.id}/reconcile', json={'move_line_ids': items.ids})
 
     def manual_payable_entry(self, amount=1000):
         """A credit on the vendor's payable booked by hand: no bill, no withholding."""
@@ -193,6 +180,122 @@ class TestFinanceWithholdingGuards(VendorWithholdingCase):
         gross = self.bill(self.service_line(self.rent_g))
         (self.payable(gross) | debit).reconcile()
         self.assertEqual(self.env['account.move'].browse(gross['id']).payment_state in ('paid', 'in_payment', 'partial'), True)
+
+    # ---- a journal entry typed by hand: the debit of the payable is judged, not the whole entry ----
+
+    def hand_entry(self, *lines, day='2026-10-08', post=True, **values):
+        """A journal entry typed by hand of ``(account, balance, partner)`` lines."""
+        entry = self.env['account.move'].with_company(self.company).create({
+            'move_type': 'entry', 'journal_id': self._journal(self.company, 'general').id, 'date': day, **values,
+            'line_ids': [
+                Command.create({'account_id': account.id, 'balance': balance, 'partner_id': partner.id if partner else False})
+                for account, balance, partner in lines
+            ],
+        })
+        if post:
+            entry.action_post()
+        return entry
+
+    def assert_hand_entry_refused(self, *lines, **values):
+        with self.assertRaises(PostingRefused) as caught, self.env.cr.savepoint():
+            self.hand_entry(*lines, **values)
+        self.assertEqual(caught.exception.code, 'withholding_bill_first')
+
+    def payable_account(self, partner=None):
+        return (partner or self.overseas).with_company(self.company).property_account_payable_id
+
+    def account_of(self, account_type):
+        return self.env['account.account'].search([('company_ids', 'in', self.company.ids), ('account_type', '=', account_type)], limit=1)
+
+    def second_payable(self):
+        return self.env['account.account'].with_company(self.company).create({
+            'code': '2109931', 'name': 'Other vendors', 'account_type': 'liability_payable',
+            'company_ids': [Command.link(self.company.id)],
+        })
+
+    def test_an_entry_paying_a_resident_vendor_and_reclassifying_a_non_resident_debit_posts(self):
+        self.set_mode('enforce')
+        other, bank = self.second_payable(), self.bank.default_account_id
+        resident = self.payable_account(self.resident_foreign)
+        paid = (resident, 500, self.resident_foreign), (bank, -500, None)
+        moved = self.hand_entry(*paid, (self.payable_account(), 300, self.overseas), (other, -300, self.overseas))
+        self.assertEqual(moved.state, 'posted')
+        # Only the credits of the same party show a reclassification: none, or another party's, is money out.
+        for party in (None, self.resident_foreign):
+            with self.subTest(credit_party=party and party.name):
+                self.assert_hand_entry_refused(*paid, (self.payable_account(), 300, self.overseas), (other, -300, party))
+        # The credits must cover the debit.
+        self.assert_hand_entry_refused(
+            *paid, (self.payable_account(), 300, self.overseas), (other, -100, self.overseas), (bank, -200, None),
+        )
+
+    def test_a_debit_of_a_non_resident_payable_against_an_outstanding_payments_account_is_refused(self):
+        # The outstanding payments accounts are current assets, never of a liquidity account type.
+        outstanding = self.env['account.account'].with_company(self.company).create({
+            'code': '1109931', 'name': 'Outstanding payments', 'account_type': 'asset_current',
+            'company_ids': [Command.link(self.company.id)],
+        })
+        self.bank.outbound_payment_method_line_ids.payment_account_id = outstanding
+        self.bank.inbound_payment_method_line_ids.payment_account_id = outstanding
+        self.set_mode('enforce')
+        for party in (self.overseas, None):
+            with self.subTest(party=party and party.name):
+                self.assert_hand_entry_refused((self.payable_account(), 1000, self.overseas), (outstanding, -1000, party))
+        # No credit of the party at all is no reclassification either, whatever account it sits on.
+        self.assert_hand_entry_refused((self.payable_account(), 1000, self.overseas), (self.account_of('expense'), -1000, None))
+        self.set_mode('suggest')
+        entry = self.hand_entry((self.payable_account(), 1000, self.overseas), (outstanding, -1000, None))
+        self.assertEqual(entry.state, 'posted')
+
+    def test_each_party_of_an_entry_is_judged_on_its_own_debit(self):
+        self.set_mode('enforce')
+        other_vendor = self.env['res.partner'].create({
+            'name': 'Berlin Advisers GmbH', 'country_id': self.env.ref('base.de').id, 'supplier_rank': 1, 'is_company': True,
+            'liwan_party': True, 'liwan_non_resident': True,
+        })
+        other, bank = self.second_payable(), self.bank.default_account_id
+        payable = self.payable_account()
+        netted = (payable, 300, self.overseas), (other, -300, self.overseas)
+        self.assertEqual(self.hand_entry(*netted, (payable, 200, other_vendor), (other, -200, other_vendor)).state, 'posted')
+        # One party netted, the other paid from the bank.
+        self.assert_hand_entry_refused(*netted, (payable, 200, other_vendor), (bank, -200, None))
+        # A credit of one party never covers the debit of another.
+        self.assert_hand_entry_refused((payable, 300, self.overseas), (other, -300, other_vendor))
+        # A contact counts as its commercial party.
+        self.assertEqual(self.hand_entry((payable, 100, self.overseas_contact), (other, -100, self.overseas)).state, 'posted')
+
+    def test_an_opening_entry_debiting_a_non_resident_payable_is_refused_under_enforce(self):
+        bank = self.bank.default_account_id
+        equity = self.env['account.account'].with_company(self.company).create({
+            'code': '3109931', 'name': 'Opening balances', 'account_type': 'equity', 'company_ids': [Command.link(self.company.id)],
+        })
+        lines = (bank, 500, None), (self.payable_account(), 1000, self.overseas), (equity, -1500, None)
+        self.set_mode('enforce')
+        self.assert_hand_entry_refused(*lines, day='2026-01-01', ref='Opening balance')
+        # Its credit balance (a bill still to pay) opens as before.
+        opening = self.hand_entry((bank, 500, None), (self.payable_account(), -500, self.overseas), day='2026-01-01', ref='Opening balance')
+        self.assertEqual(opening.state, 'posted')
+        for mode in ('suggest', 'off'):
+            with self.subTest(mode=mode):
+                self.set_mode(mode)
+                self.assertEqual(self.hand_entry(*lines, day='2026-01-01', ref='Opening balance').state, 'posted')
+
+    def test_a_refused_scheduled_entry_leaves_the_others_of_the_cron_run_posted(self):
+        today = fields.Date.today()
+        day = today + timedelta(days=1)
+        bank, payable = self.bank.default_account_id, self.payable_account()
+        self.set_mode('suggest')
+        resident = (self.payable_account(self.resident_foreign), 500, self.resident_foreign), (bank, -500, None)
+        scheduled = {'day': day, 'post': False, 'auto_post': 'at_date'}
+        first = self.hand_entry(*resident, **scheduled)
+        refused = self.hand_entry((payable, 700, self.overseas), (bank, -700, None), **scheduled)
+        last = self.hand_entry(*resident, **scheduled)
+        self.set_mode('enforce')
+        with freeze_time(today + timedelta(days=2)), patch.object(type(self.env['ir.cron']), '_commit_progress'), patch.object(self.env.cr, 'rollback'):
+            self.env['account.move']._autopost_draft_entries()
+        self.assertEqual((first.state, last.state), ('posted', 'posted'))
+        self.assertEqual((refused.state, refused.auto_post), ('draft', 'no'))
+        self.assertIn('register the vendor bill', ' '.join(refused.message_ids.mapped('body')))
 
     # ---- the declaration of a contact ----
 

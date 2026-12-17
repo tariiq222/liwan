@@ -1106,9 +1106,16 @@ An outgoing payment to a non-resident party is decided by the commercial partner
 `partner_type`: under `enforce` it is refused at creation, edit (partner, type, direction, amount, currency) and every
 posting (route, action offer, approval-driven, ORM) unless it was registered against bills, is a transfer leg, or is a
 refund to a non-resident customer that fits its open receivable credit. A bank line or a payment that settles a
-non-resident vendor's payable credit which is no bill (a manual entry) is refused the same way, and a journal entry
-typed by hand that debits a non-resident vendor's payable against a liquidity account does not post under `enforce`
-(an approved or scheduled one included; reversals and system entries post as before). Rate difference entries settle
+non-resident vendor's payable credit which is no bill (a manual entry) is refused the same way. A journal entry typed
+by hand is judged on its debit of a non-resident vendor's payable, party by party: under `enforce` it posts only when
+the credits of the same entry on that party's lines (another payable, a receivable, any other account of the party)
+are worth at least the debit, a netting or a reclassification. A credit on a bank or cash account, on an outstanding
+payments account of the company's bank and cash journals, on a credit card, with no party or with another party is not
+one. So an entry that pays a resident vendor from the bank and also moves a non-resident vendor's debit to another
+account of that vendor posts; "Dr payable / Cr outstanding payments" and an opening entry that debits a non-resident
+payable do not. An approved or scheduled entry is judged when it posts, and the refusal of one scheduled entry leaves
+the others of the same cron run posted (it stays a draft with its schedule off); reversals and system entries post as
+before. Rate difference entries settle
 nothing and pass: stock's own (made for a reconciliation, or linked to one) and revaluations, never an entry merely
 in the exchange journal. Two refunds of one open credit are serialized by the company's finance settings fence: a
 later one that read before the first committed is retried on fresh data. A cancelled payment

@@ -13,6 +13,7 @@ tax does: nothing (``off``), a prompt (``suggest``), a refused settlement (``enf
 selected tax. Used by the invoice preview and routes, posting (``purchase_tax.validate_move_taxes``), the payment
 routes, the deferred payment intent and the payable reconciliation guard.
 """
+from collections import defaultdict
 from typing import NamedTuple
 
 from .fiscal_position import (
@@ -372,19 +373,45 @@ def advance_refusal(company):
     )
 
 
+def liquidity_accounts(company):
+    """The accounts of the bank and cash journals of ``company`` money leaves by: each journal's own account and its
+    inbound and outbound outstanding payment accounts (the account types in ``LIQUIDITY`` count wherever they sit)."""
+    journals = company.env['account.journal'].with_context(active_test=False).search([
+        ('company_id', '=', company.id), ('type', 'in', ('bank', 'cash')),
+    ])
+    return (journals.default_account_id | journals.inbound_payment_method_line_ids.payment_account_id
+            | journals.outbound_payment_method_line_ids.payment_account_id)
+
+
 def check_manual_payment_entry(move):
     """Refuse posting ``move`` when it is a journal entry typed by hand (posting kind ``entry``, not a reversal) that pays
-    a non-resident vendor of a company enforcing withholding: a debit on the vendor's payable against a liquidity
-    account is money out with no bill (owner decision ``bill_first``). Every other kind (payment, bank statement line,
-    rate difference, cash basis, revaluation, closing, asset, payroll) and every reversal posts as before."""
+    a non-resident vendor of a company enforcing withholding (owner decision ``bill_first``).
+
+    The debit on the vendor's payable is judged itself, party by party, never the whole entry: it is money out with no
+    bill unless the credits of the same entry show a netting or a reclassification for the same party, that is credits
+    on that party's lines (any other account of the party, a receivable or another payable) worth at least the debit.
+    A credit on a bank or cash account, on an outstanding payments account of their journals (``liquidity_accounts``) or
+    on a credit card is money, never a netting, and neither is a credit with no party or another party's. So an entry
+    that pays a resident vendor from the bank and also moves a non-resident vendor's debit to another account of that
+    vendor posts, "Dr payable / Cr outstanding payments" and an opening entry that debits a non-resident payable do not.
+    Every other kind (payment, bank statement line, rate difference, cash basis, revaluation, closing, asset, payroll)
+    and every reversal posts as before."""
     if (move.move_type != 'entry' or move.reversed_entry_id or move._liwan_posting_kind().name != 'entry'
             or mode_for(move.company_id) != 'enforce'):
         return
-    lines = move.line_ids
-    if not lines.filtered(lambda line: line.account_id.account_type in LIQUIDITY):
+    debits = defaultdict(float)
+    for line in move.line_ids:
+        if line.account_id.account_type == 'liability_payable' and line.balance > 0 and is_non_resident(line.partner_id):
+            debits[line.partner_id.commercial_partner_id] += line.balance
+    if not debits:
         return
-    if lines.filtered(lambda line: line.account_id.account_type == 'liability_payable' and line.balance > 0
-                      and is_non_resident(line.partner_id)):
+    money = liquidity_accounts(move.company_id)
+    credits = defaultdict(float)
+    for line in move.line_ids:
+        if line.balance < 0 and line.partner_id and line.account_id.account_type not in LIQUIDITY and line.account_id not in money:
+            credits[line.partner_id.commercial_partner_id] -= line.balance
+    currency = move.company_id.currency_id
+    if any(currency.compare_amounts(debit, credits[party]) > 0 for party, debit in debits.items()):
         raise manual_entry_refusal(move.company_id)
 
 
