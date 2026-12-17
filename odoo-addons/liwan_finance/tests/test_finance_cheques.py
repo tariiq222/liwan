@@ -90,3 +90,71 @@ class TestFinanceCheques(ChequeCase):
         for path in (f'{CHEQUES}/{cheque.id}', f'{DEPOSITS}/{deposit.id}'):
             self.assertRefused(self.api('GET', path), 404, 'not_found')
             self.assertRefused(self.api('GET', f'{path}/pdf'), 404, 'not_found')
+
+    def test_incoming_cheque_moves_from_draft_to_cleared_with_the_partner_filter(self):
+        self.settings.payment_posting_mode = 'draft_then_post'
+        partner = self.env['res.partner'].create({'name': 'Second drawer', 'liwan_party': True})
+        draft = self.cheque(partner_id=partner.id)
+        self.assertEqual(draft['cheque_status'], 'draft')
+        posted = self.post_cheque(draft)
+        self.assertEqual(posted['cheque_status'], 'in_hand')
+        listing = self.answer('GET', f'{CHEQUES}?partner_id={partner.id}')
+        self.assertEqual((listing['total'], [row['id'] for row in listing['items']]), (1, [draft['id']]))
+        summary = self.answer('GET', f'{CHEQUES}/summary?partner_id={partner.id}')
+        self.assertEqual((summary['statuses']['draft']['count'], summary['statuses']['in_hand']['count']), (0, 1))
+        batch = self.deposit(posted)
+        path = f'{DEPOSITS}/{batch["id"]}'
+        self.assertEqual(self.answer('POST', f'{path}/validate', {})['state'], 'done')
+        self.assertEqual(self.answer('GET', f'{CHEQUES}/{draft["id"]}')['cheque_status'], 'deposited')
+        deposit = self.env['account.check.deposit'].browse(batch['id'])
+        counterpart = deposit._liwan_deposit_counterpart()
+        matching = self.env['account.move'].with_company(self.company).create({
+            'journal_id': self.bank.id, 'date': DAY, 'line_ids': [
+                Command.create({'account_id': counterpart.account_id.id, 'credit': 100, 'name': 'bank match'}),
+                Command.create({'account_id': self.bank.default_account_id.id, 'debit': 100, 'name': 'bank match'}),
+            ],
+        })
+        matching.action_post()
+        (counterpart | matching.line_ids.filtered(lambda line: line.account_id == counterpart.account_id)).reconcile()
+        self.assertEqual(self.answer('GET', f'{CHEQUES}/{draft["id"]}')['cheque_status'], 'cleared')
+        self.assertEqual(self.answer('GET', f'{CHEQUES}?cheque_status=cleared&partner_id={partner.id}')['total'], 1)
+        self.assertRefused(self.api('POST', f'{CHEQUES}/{draft["id"]}/cancel', json={}), 422, 'cheque_already_cleared')
+
+    def test_outgoing_cheque_moves_from_draft_to_issued_to_cleared(self):
+        self.settings.payment_posting_mode = 'draft_then_post'
+        draft = self.cheque('outbound', cheque_number='00077')
+        self.assertEqual(draft['cheque_status'], 'draft')
+        posted = self.post_cheque(draft)
+        self.assertEqual(posted['cheque_status'], 'issued')
+        liquidity = self.env['account.payment'].browse(draft['id'])._seek_for_lines()[0]
+        matching = self.env['account.move'].with_company(self.company).create({
+            'journal_id': self.bank.id, 'date': DAY, 'line_ids': [
+                Command.create({'account_id': liquidity.account_id.id, 'debit': 100, 'name': 'cheque cleared'}),
+                Command.create({'account_id': self.bank.default_account_id.id, 'credit': 100, 'name': 'cheque cleared'}),
+            ],
+        })
+        matching.action_post()
+        (liquidity | matching.line_ids.filtered(lambda line: line.account_id == liquidity.account_id)).reconcile()
+        self.assertEqual(self.answer('GET', f'{CHEQUES}/{draft["id"]}')['cheque_status'], 'cleared')
+        self.assertRefused(self.api('POST', f'{CHEQUES}/{draft["id"]}/bounce', json={'bounce_date': DAY, 'reason': 'Too late'}),
+                           422, 'cheque_already_cleared')
+
+    def test_payment_routes_gate_check_printing_on_the_module(self):
+        method = cheque_method(self.bank, 'outbound')
+        body = {'payment_type': 'outbound', 'partner_id': self.vendor.id, 'amount': 50, 'payment_date': DAY,
+                'journal_id': self.bank.id, 'payment_method_line_id': method.id}
+        self.settings.module_cheques = False
+        self.assertRefused(self.api('POST', '/api/v1/finance/payments/standalone', json=body), 403, 'module_disabled')
+        self.settings.module_cheques = True
+        created = self.answer('POST', '/api/v1/finance/payments/standalone', body, status=201)
+        self.assertTrue(created['is_cheque'])
+        self.assertEqual(self.answer('GET', f'{CHEQUES}/{created["id"]}')['cheque_status'], 'issued')
+        self.settings.payment_posting_mode = 'draft_then_post'
+        plain = self.answer('POST', '/api/v1/finance/payments/standalone', {
+            'payment_type': 'inbound', 'partner_id': self.partner.id, 'amount': 50, 'payment_date': DAY,
+            'journal_id': self.receiving.id,
+        }, status=201)
+        self.assertFalse(plain['is_cheque'])
+        self.settings.module_cheques = False
+        self.assertRefused(self.api('PATCH', f'/api/v1/finance/payments/{plain["id"]}', json={
+            'payment_method_line_id': cheque_method(self.receiving, 'outbound').id}), 403, 'module_disabled')

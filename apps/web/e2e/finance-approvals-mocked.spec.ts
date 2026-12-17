@@ -141,6 +141,7 @@ const makePayment = (): FinancePaymentDetail => ({
   id: 55,
   name: null,
   payment_type: 'outbound',
+  is_cheque: false,
   partner_type: 'supplier',
   state: 'draft',
   partner: { id: 2, name: 'مؤسسة التوريد' },

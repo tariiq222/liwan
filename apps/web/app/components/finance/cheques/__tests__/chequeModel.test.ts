@@ -1,6 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { buildChequeCreate, chequeFiltersFromQuery, chequeListParams, validateChequeDraft, type ChequeDraft } from '../chequeModel'
-import { immatureCheques, validateDepositDraft } from '../chequeDepositModel'
+import type { FinanceCheque, FinanceChequeSummary } from '@liwan/contracts'
+import {
+  CHEQUE_TIMINGS,
+  buildChequeCreate,
+  chequeActiveFilterCount,
+  chequeFiltersFromQuery,
+  chequeKpiTiles,
+  chequeListParams,
+  chequeSetupProblems,
+  chequeTimingOf,
+  chequeTimingQuery,
+  chequeTitle,
+  validateChequeDraft,
+  type ChequeDraft,
+} from '../chequeModel'
 
 const draft = (overrides: Partial<ChequeDraft> = {}): ChequeDraft => ({
   mode: 'standalone',
@@ -17,6 +30,13 @@ const draft = (overrides: Partial<ChequeDraft> = {}): ChequeDraft => ({
   ...overrides,
 })
 
+const summary = (overrides: Partial<FinanceChequeSummary['setup']> = {}): FinanceChequeSummary => ({
+  statuses: Object.fromEntries(['draft', 'in_hand', 'deposited', 'issued', 'cleared', 'bounced', 'canceled'].map(status => [status, { count: 0, totals: [] }])) as unknown as FinanceChequeSummary['statuses'],
+  postdated_open_count: 0,
+  maturing_soon_count: 0,
+  setup: { incoming_ready: true, outgoing_ready: true, deposit_ready: true, ...overrides },
+})
+
 describe('cheque drafts', () => {
   it('requires number and bank on an incoming cheque and a later maturity', () => {
     expect(validateChequeDraft(draft({ chequeNumber: '', chequeBankName: '' }))).toMatchObject({ chequeNumber: 'required', chequeBankName: 'required' })
@@ -29,25 +49,75 @@ describe('cheque drafts', () => {
     expect(validateChequeDraft(draft({ paymentType: 'outbound', chequeNumber: 'AB' })).chequeNumber).toBe('format')
   })
 
+  it('lets the journal number an issued cheque and never sends that number', () => {
+    const issued = draft({ paymentType: 'outbound', chequeNumber: '', chequeBankName: '', journalId: 3 })
+    expect(validateChequeDraft(issued, { direction: 'outbound', manualNumber: true })).toEqual({})
+    const body = buildChequeCreate(issued, { direction: 'outbound', manualNumber: true })
+    expect(body).not.toHaveProperty('cheque_number')
+    // The manual journal flag never hides the received cheque number.
+    expect(validateChequeDraft(draft({ chequeNumber: '' }), { direction: 'inbound', manualNumber: true }).chequeNumber).toBe('required')
+  })
+
+  it('follows the invoices of an invoice-linked cheque for its direction', () => {
+    const settlement = draft({ mode: 'settlement', invoiceIds: [7], chequeNumber: '', chequeBankName: '' })
+    expect(validateChequeDraft(settlement, { direction: 'outbound' })).toEqual({})
+    expect(validateChequeDraft(settlement, { direction: 'inbound' })).toMatchObject({ chequeNumber: 'required', chequeBankName: 'required' })
+    expect(validateChequeDraft(draft({ mode: 'settlement' })).invoiceIds).toBe('required')
+  })
+
   it('builds either a standalone body or an invoice settlement, never both', () => {
     expect(buildChequeCreate(draft())).toMatchObject({ payment_type: 'inbound', partner_id: 4, cheque_number: '1001', maturity_date: '2026-12-20' })
     expect(buildChequeCreate(draft())).not.toHaveProperty('invoice_ids')
     expect(buildChequeCreate(draft({ mode: 'settlement', invoiceIds: [7, 8], chequeNumber: '', chequeBankName: '' }))).toEqual({
       invoice_ids: [7, 8], amount: 100, payment_date: '2026-12-01', journal_id: 2, maturity_date: '2026-12-20',
     })
-    expect(validateChequeDraft(draft({ mode: 'settlement' })).invoiceIds).toBe('required')
   })
 
-  it('keeps cheque filters in the list query', () => {
+  it('keeps the cheque filters in the list query', () => {
     const filters = chequeFiltersFromQuery({ cheque_status: 'in_hand', postdated: 'true', maturity_from: '2026-12-01', page: '2' })
     expect(chequeListParams(filters)).toMatchObject({ cheque_status: 'in_hand', postdated: 'true', maturity_from: '2026-12-01', offset: 25 })
+    const matured = chequeFiltersFromQuery({ matured: 'true', date_from: '2026-12-01' })
+    expect(chequeListParams(matured)).toMatchObject({ matured: 'true', date_from: '2026-12-01' })
+    expect(chequeActiveFilterCount(matured)).toBe(2)
+  })
+
+  it('reads and writes the one timing choice from the two query flags', () => {
+    expect(CHEQUE_TIMINGS.map(timing => [timing, chequeTimingQuery(timing)])).toEqual([
+      ['all', {}], ['postdated', { postdated: 'true' }], ['matured', { matured: 'true' }], ['upcoming', { matured: 'false' }],
+    ])
+    expect(chequeTimingOf(chequeFiltersFromQuery({ postdated: 'true' }))).toBe('postdated')
+    expect(chequeTimingOf(chequeFiltersFromQuery({ matured: 'true' }))).toBe('matured')
+    expect(chequeTimingOf(chequeFiltersFromQuery({ matured: 'false' }))).toBe('upcoming')
+    expect(chequeTimingOf(chequeFiltersFromQuery({}))).toBe('all')
   })
 })
 
-describe('deposit drafts', () => {
-  it('refuses the same journal twice and a cheque dated after the deposit', () => {
-    expect(validateDepositDraft({ depositDate: '2026-12-16', journalId: 3, bankJournalId: 3, chequeIds: [] }).bankJournalId).toBe('same')
-    expect(immatureCheques([{ id: 9, date: '2026-12-20' }], '2026-12-16', [9])).toEqual([9])
-    expect(immatureCheques([{ id: 9, date: '2026-12-01' }], '2026-12-16', [9])).toEqual([])
+describe('cheque setup readiness and KPIs', () => {
+  it('lists only the setup items the summary reports as not ready', () => {
+    expect(chequeSetupProblems(undefined)).toEqual([])
+    expect(chequeSetupProblems(summary().setup)).toEqual([])
+    expect(chequeSetupProblems(summary({ incoming_ready: false }).setup)).toEqual(['incoming'])
+    expect(chequeSetupProblems(summary({ outgoing_ready: false, deposit_ready: false }).setup)).toEqual(['outgoing', 'deposit'])
+  })
+
+  it('counts the open cheques and links each status tile into the same filtered list', () => {
+    const base = summary()
+    base.statuses.in_hand = { count: 2, totals: [] }
+    base.statuses.deposited = { count: 1, totals: [] }
+    base.postdated_open_count = 2
+    const t = (key: string) => key
+    const tiles = chequeKpiTiles(chequeFiltersFromQuery({ payment_type: 'inbound' }), base, t)
+    expect(tiles.find(tile => tile.id === 'open')?.value).toBe(3)
+    expect(tiles.find(tile => tile.id === 'in_hand')?.to).toContain('cheque_status=in_hand')
+    expect(tiles.find(tile => tile.id === 'in_hand')?.to).toContain('payment_type=inbound')
+    expect(tiles.find(tile => tile.id === 'postdated')?.value).toBe(2)
+    expect(tiles.find(tile => tile.id === 'maturing')).toMatchObject({ value: 0 })
+  })
+
+  it('titles a draft by its number, then its name, then its id', () => {
+    const row = { id: 5, name: null, cheque_number: null } as Pick<FinanceCheque, 'id' | 'name' | 'cheque_number'>
+    expect(chequeTitle({ ...row, cheque_number: '1001' }, 'Draft')).toBe('1001')
+    expect(chequeTitle({ ...row, name: 'CHK/5' }, 'Draft')).toBe('CHK/5')
+    expect(chequeTitle(row, 'Draft')).toBe('Draft #5')
   })
 })

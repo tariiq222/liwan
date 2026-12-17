@@ -15,6 +15,7 @@ import {
   type FinanceChequeMarkPrinted,
   type FinanceChequePatch,
 } from '@liwan/contracts'
+import { financeInvoiceKeys } from './useFinanceInvoices'
 import { financePaymentKeys } from './useFinancePayments'
 
 export const financeChequeKeys = {
@@ -28,10 +29,11 @@ export const financeChequeKeys = {
   eligible: (params: Record<string, unknown>) => ['finance', 'cheques', 'deposits', 'eligible', params] as const,
 }
 
-function refreshCheques(qc: ReturnType<typeof useQueryClient>) {
+function refreshCheques(qc: ReturnType<typeof useQueryClient>, keep?: (key: readonly unknown[]) => boolean) {
   return Promise.all([
-    qc.invalidateQueries({ queryKey: financeChequeKeys.all }),
+    qc.invalidateQueries({ queryKey: financeChequeKeys.all, ...(keep ? { predicate: q => !keep(q.queryKey) } : {}) }),
     qc.invalidateQueries({ queryKey: financePaymentKeys.all }),
+    qc.invalidateQueries({ queryKey: financeInvoiceKeys.all }),
   ])
 }
 
@@ -68,10 +70,13 @@ function useChequeWrite<T, R>(request: (input: T) => Promise<R>) {
   return useMutation({
     mutationFn: request,
     onSuccess: (result) => {
-      if (typeof result === 'object' && result !== null && 'id' in result && 'cheque_status' in result) {
-        qc.setQueryData(financeChequeKeys.record(Number(result.id)), result)
+      const updatedId = typeof result === 'object' && result !== null && 'id' in result && 'cheque_status' in result
+        ? Number(result.id)
+        : null
+      if (updatedId !== null) {
+        qc.setQueryData(financeChequeKeys.record(updatedId), result)
       }
-      return refreshCheques(qc)
+      return refreshCheques(qc, updatedId !== null ? key => key[2] === 'record' && key[3] === updatedId : undefined)
     },
   })
 }
@@ -149,10 +154,13 @@ function useDepositWrite<T, R>(request: (input: T) => Promise<R>) {
   return useMutation({
     mutationFn: request,
     onSuccess: (result) => {
-      if (typeof result === 'object' && result !== null && 'id' in result && 'bank_journal' in result) {
-        qc.setQueryData(financeChequeKeys.deposit(Number(result.id)), result)
+      const updatedId = typeof result === 'object' && result !== null && 'id' in result && 'bank_journal' in result
+        ? Number(result.id)
+        : null
+      if (updatedId !== null) {
+        qc.setQueryData(financeChequeKeys.deposit(updatedId), result)
       }
-      return refreshCheques(qc)
+      return refreshCheques(qc, updatedId !== null ? key => key[2] === 'deposits' && key[3] === 'record' && key[4] === updatedId : undefined)
     },
   })
 }
@@ -186,6 +194,11 @@ export function useSetupChequeJournal() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: () => $api('/api/v1/finance/cheques/setup-journal', { method: 'POST', body: {}, schema: FinanceJournalSchema }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: financeChequeKeys.all }),
+    // The helper creates a transit account and a check journal: refresh the cheques screens and the journal pickers.
+    onSuccess: () => Promise.all([
+      qc.invalidateQueries({ queryKey: financeChequeKeys.all }),
+      qc.invalidateQueries({ queryKey: ['finance', 'journals'] }),
+      qc.invalidateQueries({ queryKey: ['finance', 'accounts'] }),
+    ]),
   })
 }

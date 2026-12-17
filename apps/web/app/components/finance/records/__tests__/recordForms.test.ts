@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest'
 import {
   accountCreate, accountDraft, accountPatch, accountValid,
   assetProfileCreate, assetProfileDraft, assetProfilePatch, assetProfileValid,
-  journalCreate, journalDraft, journalPatch, journalValid,
+  journalCreate, journalDraft, journalErrors, journalPatch, journalValid,
   newTermLine, percentTotal, priceIncludeEditable, taxCreate, taxDraft, taxPatch, taxValid,
   termCreate, termDraft, termPatch, termValid,
 } from '../recordForms'
@@ -53,6 +53,50 @@ describe('the journal form', () => {
   it('never sends the type of an edited journal', () => {
     expect(journalPatch(JOURNAL, journalDraft(JOURNAL))).toBeNull()
     expect(journalPatch(JOURNAL, { ...journalDraft(JOURNAL), name: 'Branch sales', type: 'purchase' })).toEqual({ name: 'Branch sales' })
+  })
+})
+
+describe('the journal bank and cheque fields', () => {
+  const BANK_JOURNAL: FinanceJournal = {
+    id: 6, name: 'Cheques', code: 'CHK', type: 'bank', currency: 'SAR', default_account: { id: 9, name: 'Bank' }, active: true,
+    bank_acc_number: 'SA0380000000608010167519', bank_name: 'Al Rajhi', check_manual_sequencing: true, check_next_number: '1001',
+    inbound_payment_methods: [{ id: 10, code: 'manual', name: 'Manual', payment_account: { id: 21, name: 'Checks in hand' } }],
+    outbound_payment_methods: [{ id: 11, code: 'check_printing', name: 'Check', payment_account: null }],
+  }
+
+  it('reads the bank configuration, payment methods and check sequencing into the draft', () => {
+    const draft = journalDraft(BANK_JOURNAL)
+    expect(draft).toMatchObject({ bankAccNumber: 'SA0380000000608010167519', bankName: 'Al Rajhi', checkManualSequencing: true, checkNextNumber: '1001' })
+    expect(draft.inboundMethods).toEqual([{ code: 'manual', name: 'Manual', paymentAccountId: 21, paymentAccountName: 'Checks in hand' }])
+    expect(draft.outboundMethods).toEqual([{ code: 'check_printing', name: 'Check', paymentAccountId: null, paymentAccountName: null }])
+  })
+
+  it('sends only the changed bank, method and check fields on edit', () => {
+    const base = journalDraft(BANK_JOURNAL)
+    expect(journalPatch(BANK_JOURNAL, base)).toBeNull()
+    expect(journalPatch(BANK_JOURNAL, { ...base, bankName: 'Al Ahli', bankAccNumber: ' SA44 ' })).toEqual({ bank_acc_number: 'SA44', bank_name: 'Al Ahli' })
+    expect(journalPatch(BANK_JOURNAL, { ...base, checkManualSequencing: false, checkNextNumber: '2000' })).toEqual({ check_manual_sequencing: false, check_next_number: '2000' })
+    expect(journalPatch(BANK_JOURNAL, { ...base, inboundMethods: [{ ...base.inboundMethods[0]!, paymentAccountId: 22 }] })).toEqual({ inbound_payment_methods: [{ code: 'manual', payment_account_id: 22 }] })
+    expect(journalPatch(BANK_JOURNAL, { ...base, outboundMethods: [{ ...base.outboundMethods[0]!, paymentAccountId: 23 }] })).toEqual({ outbound_payment_methods: [{ code: 'check_printing', payment_account_id: 23 }] })
+    expect(journalPatch(BANK_JOURNAL, { ...base, bankAccNumber: '', bankName: '', checkNextNumber: '' })).toEqual({ bank_acc_number: null, bank_name: null })
+  })
+
+  it('sets the bank fields of a new bank journal and nothing on a sale journal', () => {
+    const draft = { ...journalDraft(), name: 'Bank', code: 'BNK', type: 'bank' as const, defaultAccountId: 9, bankAccNumber: 'SA11', bankName: 'Bank', checkManualSequencing: true, checkNextNumber: '1000' }
+    expect(journalValid(draft)).toBe(true)
+    expect(FinanceJournalCreateSchema.parse(journalCreate(draft))).toMatchObject({ type: 'bank', default_account_id: 9, bank_acc_number: 'SA11', bank_name: 'Bank', check_manual_sequencing: true, check_next_number: '1000' })
+    const sale = { ...journalDraft(), name: 'Sales', code: 'SLS', type: 'sale' as const, bankAccNumber: 'SA11', bankName: 'Bank', checkManualSequencing: true }
+    expect(journalValid(sale)).toBe(true)
+    expect(FinanceJournalCreateSchema.parse(journalCreate(sale))).not.toHaveProperty('bank_acc_number')
+    expect(journalCreate(sale)).not.toHaveProperty('check_manual_sequencing')
+  })
+
+  it('refuses a bank name without an account number and an invalid next cheque number', () => {
+    const draft = { ...journalDraft(), name: 'Bank', code: 'BNK', type: 'bank' as const, defaultAccountId: 9 }
+    expect(journalErrors({ ...draft, bankName: 'Bank' }).bankAccNumber).toBe('required')
+    expect(journalValid({ ...draft, bankName: 'Bank' })).toBe(false)
+    for (const invalid of ['12a', '0', '2147483648']) expect(journalErrors({ ...draft, checkNextNumber: invalid }).checkNextNumber, invalid).toBe('format')
+    expect(journalValid({ ...draft, checkNextNumber: '2147483647' })).toBe(true)
   })
 })
 

@@ -210,7 +210,7 @@
       "amountExceedsResidual": "The amount is greater than the open balance.",
       "journalCurrencyMismatch": "The journal currency differs from the documents currency.",
       "noJournal": "This company has no journal for this kind of document. Create one in the finance settings first.",
-      "moduleDisabled": "Turn on the Cheques section first.",
+      "moduleDisabled": "This section is switched off in Finance settings. Turn it on first.",
       "postdatedChequesDisabled": "Post-dated cheques are turned off.",
       "chequeAccountNotReconcilable": "The cheque account is not reconcilable.",
       "chequesUnsettled": "Open cheques must be settled before this section can be turned off.",

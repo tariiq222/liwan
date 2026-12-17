@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from odoo.tests import tagged
 
-from .cheque_common import CHEQUES, SETTINGS, ChequeCase
+from .cheque_common import CHEQUES, DAY, SETTINGS, ChequeCase
 from .common import MANAGER_LOGIN, MANAGER_PASSWORD
 from .write_common import PASSWORD, PAYMENTS
 
@@ -84,3 +84,46 @@ class TestFinanceChequePrintingAndApproval(ChequeCase):
                 self.authenticate(poster.login, PASSWORD)
                 self.assertEqual(self.post_cheque(draft)['cheque_status'], 'issued')
                 self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
+
+    def test_draft_incoming_and_bounced_cheques_cannot_be_printed(self):
+        self.settings.payment_posting_mode = 'draft_then_post'
+        draft = self.cheque('outbound', cheque_number='00091')
+        path = f'{CHEQUES}/{draft["id"]}'
+        self.assertRefused(self.api('GET', f'{path}/pdf'), 422, 'invalid_state')
+        self.assertRefused(self.api('POST', f'{path}/mark-printed', json={'check_number': '00091'}), 422, 'invalid_state')
+        self.settings.payment_posting_mode = 'immediate'
+        incoming = self.cheque()
+        incoming_path = f'{CHEQUES}/{incoming["id"]}'
+        self.assertRefused(self.api('GET', f'{incoming_path}/pdf'), 422, 'invalid_state')
+        self.assertRefused(self.api('POST', f'{incoming_path}/mark-printed', json={'check_number': '00092'}), 422, 'invalid_state')
+        outgoing = self.cheque('outbound', cheque_number='00093')
+        outgoing_path = f'{CHEQUES}/{outgoing["id"]}'
+        self.assertEqual(self.answer('POST', f'{outgoing_path}/mark-printed', {})['is_sent'], True)
+        self.assertEqual(self.return_cheque(outgoing)['cheque_status'], 'bounced')
+        self.assertRefused(self.api('GET', f'{outgoing_path}/pdf'), 422, 'cheque_bounced')
+        self.assertRefused(self.api('POST', f'{outgoing_path}/mark-printed', json={}), 422, 'cheque_bounced')
+
+    def test_manage_and_post_capabilities_split_cheque_actions(self):
+        incoming = self.cheque()
+        outgoing = self.cheque('outbound', cheque_number='00061')
+        self.settings.payment_posting_mode = 'draft_then_post'
+        draft = self.cheque('outbound', cheque_number='00062')
+        manager = self.user_with('cheque_manage_only', (
+            'finance.invoices.read', 'finance.payments.read', 'finance.payments.manage'))
+        poster = self.user_with('cheque_poster', (
+            'finance.invoices.read', 'finance.payments.read', 'finance.payments.manage', 'finance.payments.post'))
+        self.authenticate(manager.login, PASSWORD)
+        created = self.answer('POST', CHEQUES, self.cheque_body('outbound', cheque_number='00063'), status=201)
+        self.assertEqual(created['cheque_status'], 'draft')
+        self.assertEqual(self.answer('PATCH', f'{CHEQUES}/{draft["id"]}', {'cheque_bank_name': 'Edited bank'})['cheque_bank_name'], 'Edited bank')
+        self.assertTrue(self.answer('POST', f'{CHEQUES}/{outgoing["id"]}/mark-printed', {'check_number': '00061'})['is_sent'])
+        self.assertRefused(self.api('POST', f'{CHEQUES}/{draft["id"]}/post', json={}), 403, 'forbidden')
+        self.assertRefused(self.api('POST', f'{CHEQUES}/{incoming["id"]}/bounce', json={'bounce_date': DAY, 'reason': 'Returned'}),
+                           403, 'forbidden')
+        self.assertRefused(self.api('POST', f'{CHEQUES}/{outgoing["id"]}/cancel', json={}), 403, 'forbidden')
+        self.assertEqual(self.answer('POST', f'{CHEQUES}/{created["id"]}/cancel', {})['cheque_status'], 'canceled')
+        self.authenticate(poster.login, PASSWORD)
+        self.assertEqual(self.answer('POST', f'{CHEQUES}/{created["id"]}/reset-to-draft', {})['cheque_status'], 'draft')
+        self.assertEqual(self.answer('POST', f'{CHEQUES}/{created["id"]}/post', {})['cheque_status'], 'issued')
+        bounced = self.api('POST', f'{CHEQUES}/{incoming["id"]}/bounce', json={'bounce_date': DAY, 'reason': 'Returned'})
+        self.assertEqual((bounced.status_code, bounced.json()['cheque_status']), (200, 'bounced'), bounced.text)

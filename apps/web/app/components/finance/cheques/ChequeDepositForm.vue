@@ -4,6 +4,7 @@ import { useCreateFinanceChequeDeposit, useEligibleDepositCheques, usePatchFinan
 import { useFinancePaymentJournals } from '@/composables/finance/useFinancePayments'
 import { financeErrorMessage } from '../financeErrors'
 import { financeErrorKey } from '../invoices/invoiceErrors'
+import Money from '../invoices/Money.vue'
 import { buildDepositCreate, depositPatchFromDraft, immatureCheques, type DepositDraft, validateDepositDraft } from './chequeDepositModel'
 import { chequeTitle } from './chequeModel'
 
@@ -27,11 +28,13 @@ const attempted = ref(false)
 const create = useCreateFinanceChequeDeposit()
 const patch = usePatchFinanceChequeDeposit()
 const journals = useFinancePaymentJournals(() => can('finance.journals.read'))
-const eligible = useEligibleDepositCheques(() => ({ journal_id: draft.journalId, deposit_date: draft.depositDate }), () => !props.deposit)
+// The eligible list follows the chosen check journal and deposit date; editing a draft asks for it too so more cheques can be added.
+const eligible = useEligibleDepositCheques(() => ({ journal_id: draft.journalId, deposit_date: draft.depositDate }))
 const pending = computed(() => create.isPending.value || patch.isPending.value)
 const errors = computed(() => attempted.value ? validateDepositDraft(draft) : {})
-const checkJournals = computed(() => (journals.data.value ?? []).filter(journal => journal.type === 'bank' || journal.type === 'cash'))
-const bankJournals = computed(() => checkJournals.value.filter(journal => journal.type === 'bank' && !!journal.bank_acc_number))
+// Received cheques are deposited from a check journal (a bank journal without a bank account) into a bank journal that has one.
+const bankJournals = computed(() => (journals.data.value ?? []).filter(journal => journal.type === 'bank' && !!journal.bank_acc_number))
+const checkJournals = computed(() => (journals.data.value ?? []).filter(journal => journal.type === 'bank' && !journal.bank_acc_number))
 const journalItems = (rows: FinanceJournal[]) => rows.map(journal => ({ value: journal.id, label: journal.name }))
 const choices = computed(() => {
   const live = eligible.data.value?.items ?? []
@@ -41,6 +44,11 @@ const choices = computed(() => {
   return [...byId.values()]
 })
 const tooYoung = computed(() => immatureCheques(choices.value, draft.depositDate, draft.chequeIds))
+watch(() => eligible.data.value, (data) => {
+  if (!data) return
+  const available = new Set([...(props.deposit?.cheques ?? []).map(cheque => cheque.id), ...data.items.map(cheque => cheque.id)])
+  draft.chequeIds = draft.chequeIds.filter(id => available.has(id))
+})
 
 async function submit() {
   if (!hydrated.value || pending.value) return
@@ -90,8 +98,14 @@ const fieldError = (key: 'depositDate' | 'journalId' | 'bankJournalId') => error
         <legend class="text-sm font-medium text-highlighted">{{ t('financeCheques.deposits.cheques') }}</legend>
         <p v-if="!choices.length" class="text-sm text-muted">{{ t('financeCheques.deposits.noneEligible') }}</p>
         <label v-for="cheque in choices" :key="cheque.id" class="flex items-center justify-between gap-3 rounded-control border border-default px-3 py-2 text-sm">
-          <span class="flex items-center gap-2"><UCheckbox :model-value="draft.chequeIds.includes(cheque.id)" :disabled="!hydrated" @update:model-value="value => toggle(cheque.id, !!value)" /><bdi>{{ chequeTitle(cheque, t('financeCheques.draftNumber')) }}</bdi></span>
-          <bdi dir="ltr" class="tabular-nums text-muted">{{ cheque.date }}</bdi>
+          <span class="flex min-w-0 items-center gap-2">
+            <UCheckbox :model-value="draft.chequeIds.includes(cheque.id)" :disabled="!hydrated" @update:model-value="value => toggle(cheque.id, !!value)" />
+            <bdi class="truncate">{{ chequeTitle(cheque, t('financeCheques.draftNumber')) }}</bdi>
+          </span>
+          <span class="flex shrink-0 items-center gap-3">
+            <bdi dir="ltr" class="tabular-nums text-muted">{{ cheque.maturity_date ?? cheque.date }}</bdi>
+            <Money :amount="cheque.amount" :currency="cheque.currency" />
+          </span>
         </label>
       </fieldset>
     </SharedFormSection>

@@ -22,7 +22,12 @@ const { t } = useI18n()
         <bdi>{{ record.cheque.deposit.name }}</bdi>
       </NuxtLink>
     </SharedPropertyRow>
-    <SharedPropertyRow v-if="record.cheque.bounced_move" :label="t('financeCheques.bouncedMove')" :value="record.cheque.bounced_move.name" />
+    <SharedPropertyRow v-if="record.cheque.bounced_move" :label="t('financeCheques.bouncedMove')">
+      <NuxtLink v-if="record.bouncedMoveTo" :to="record.bouncedMoveTo" class="font-semibold text-primary hover:underline" data-testid="finance-cheque-bounced-move-link">
+        <bdi>{{ record.cheque.bounced_move.name }}</bdi>
+      </NuxtLink>
+      <bdi v-else>{{ record.cheque.bounced_move.name }}</bdi>
+    </SharedPropertyRow>
     <SharedPropertyRow v-if="record.cheque.bounce_date" :label="t('financeCheques.bounce.date')"><bdi dir="ltr" class="tabular-nums">{{ record.cheque.bounce_date }}</bdi></SharedPropertyRow>
     <SharedPropertyRow v-if="record.cheque.bounce_reason" :label="t('financeCheques.bounce.reason')" :value="record.cheque.bounce_reason" />
     <SharedPropertyRow :label="t('financeCheques.columns.partner')" :value="record.cheque.partner?.name ?? null" />

@@ -13,7 +13,7 @@ export function useChequeCreatePage() {
     void navigateTo({ path: `${CHEQUES_PATH}/${created.id}`, query: { returnTo: backTo.value } }, { replace: true })
   }
   return reactive({
-    list: useChequeListPage(true),
+    list: useChequeListPage(true).header,
     title: computed(() => t('financeCheques.new')),
     backTo,
     allowed: computed(() => can('finance.payments.manage')),

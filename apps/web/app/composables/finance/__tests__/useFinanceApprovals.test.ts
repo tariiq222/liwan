@@ -14,6 +14,7 @@ import {
   useFinanceDocumentApprovalAction,
   useSaveFinanceApprovalProcessEditor,
 } from '../useFinanceApprovals'
+import { financeChequeKeys } from '../useFinanceCheques'
 import { financeEntryKeys } from '../useFinanceEntries'
 import { financeInvoiceKeys } from '../useFinanceInvoices'
 import { financePaymentKeys, useFinancePaymentPost } from '../useFinancePayments'
@@ -65,6 +66,7 @@ const paymentDetail = FinancePaymentDetailSchema.parse({
   id: 9,
   name: null,
   payment_type: 'outbound',
+  is_cheque: false,
   partner_type: 'supplier',
   state: 'draft',
   partner: { id: 2, name: 'مورد' },
@@ -161,6 +163,28 @@ describe('useFinanceApprovals', () => {
     client.clear()
   })
 
+  it('approves a cheque payment and invalidates the cheques cache', async () => {
+    const chequePayment = { ...paymentDetail, is_cheque: true }
+    const api = vi.fn().mockResolvedValue(chequePayment)
+    stubSession(api)
+    const client = new QueryClient()
+    client.setQueryData(financeChequeKeys.record(9), { id: 9 })
+    const app = createSSRApp({
+      async setup() {
+        await useFinanceDocumentApprovalAction('payments').mutateAsync({
+          id: 9,
+          action: 'approve',
+          body: { request_id: 11, revision: 2 },
+        })
+        return () => null
+      },
+    }).use(VueQueryPlugin, { queryClient: client })
+
+    await renderToString(app)
+    expect(client.getQueryState(financeChequeKeys.record(9))?.isInvalidated).toBe(true)
+    client.clear()
+  })
+
   it('posts a paired transfer payment and invalidates the paired leg record cache', async () => {
     const pairedDetail = { ...paymentDetail, state: 'paid' as const, paired_payment: { id: 10, name: 'BNK2/2026/0010' } }
     const api = vi.fn().mockResolvedValue(pairedDetail)
@@ -177,6 +201,28 @@ describe('useFinanceApprovals', () => {
     await renderToString(app)
     expect(client.getQueryData(financePaymentKeys.record(9))).toEqual(pairedDetail)
     expect(client.getQueryState(financePaymentKeys.record(10))?.isInvalidated).toBe(true)
+    client.clear()
+  })
+
+  it('approves a cheque payment and invalidates the cheques cache', async () => {
+    const chequePayment = { ...paymentDetail, is_cheque: true }
+    const api = vi.fn().mockResolvedValue(chequePayment)
+    stubSession(api)
+    const client = new QueryClient()
+    client.setQueryData(financeChequeKeys.record(9), { id: 9 })
+    const app = createSSRApp({
+      async setup() {
+        await useFinanceDocumentApprovalAction('payments').mutateAsync({
+          id: 9,
+          action: 'approve',
+          body: { request_id: 11, revision: 2 },
+        })
+        return () => null
+      },
+    }).use(VueQueryPlugin, { queryClient: client })
+
+    await renderToString(app)
+    expect(client.getQueryState(financeChequeKeys.record(9))?.isInvalidated).toBe(true)
     client.clear()
   })
 

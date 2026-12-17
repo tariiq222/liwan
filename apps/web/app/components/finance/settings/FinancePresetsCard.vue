@@ -36,10 +36,14 @@ const options = computed(() => props.presets.map(item => ({
 const message = computed(() => error.value ? saveErrorMessage(error.value, t('errors.generic'), t('errors.saveUncertain')) : '')
 const changeLabel = (change: FinancePresetChange) => change.kind === 'module'
   ? t(`finance.sections.modules.${change.key}.title`)
-  : t('finance.sections.presets.vendorBillSegregation')
+  : change.kind === 'cheques_postdated'
+    ? t('financeCheques.settings.postdated')
+    : t('finance.sections.presets.vendorBillSegregation')
 const changeValue = (change: FinancePresetChange, side: 'from' | 'to') => change.kind === 'module'
   ? t(change[side] ? 'finance.sections.on' : 'finance.sections.off')
-  : t(`finance.settings.approvals.segregation.${change[side]}`)
+  : change.kind === 'cheques_postdated'
+    ? t(change[side] === 'on' ? 'finance.sections.on' : 'finance.sections.off')
+    : t(`finance.settings.approvals.segregation.${change[side]}`)
 
 function revert() { selected.value = null; confirming.value = false; error.value = null }
 async function reload() {

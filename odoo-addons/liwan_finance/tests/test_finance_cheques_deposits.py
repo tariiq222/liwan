@@ -4,8 +4,9 @@ from unittest.mock import patch
 from odoo import Command
 from odoo.tests import tagged
 
-from .cheque_common import CHEQUES, DAY, DEPOSITS, ChequeCase
+from .cheque_common import CHEQUES, DAY, DEPOSITS, SETTINGS, ChequeCase
 from .write_common import PASSWORD
+from odoo.addons.liwan_finance.models.account_payment_cheque import cheque_method
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -63,3 +64,28 @@ class TestFinanceChequeDeposits(ChequeCase):
         with patch.object(type(reports), '_render_qweb_pdf', side_effect=OSError('test renderer failure')):
             self.assertRefused(self.api('GET', path), 503, 'pdf_unavailable')
         self.assertEqual(self.env['account.check.deposit'].browse(deposit['id']).state, 'draft')
+
+    def test_deposit_refuses_a_shared_transit_account_and_a_locked_reset(self):
+        batch = self.deposit(self.cheque())
+        path = f'{DEPOSITS}/{batch["id"]}'
+        bank_method = cheque_method(self.bank, 'inbound')
+        original = bank_method.payment_account_id
+        bank_method.payment_account_id = cheque_method(self.receiving, 'inbound').payment_account_id
+        self.assertRefused(self.api('POST', f'{path}/validate', json={}), 422, 'invalid_deposit_accounts')
+        bank_method.payment_account_id = original
+        self.assertEqual(self.answer('POST', f'{path}/validate', {})['state'], 'done')
+        self.force_lock(DAY)
+        self.assertRefused(self.api('POST', f'{path}/reset-to-draft', json={}), 422, 'period_locked', 'deposit_date')
+
+    def test_deposit_posts_under_entry_approval_policy_without_entries_post(self):
+        settings = self.answer('GET', SETTINGS)
+        active = self.answer('PATCH', SETTINGS, {'revision': settings['revision'], 'modules': {'approvals': True}})
+        self.answer('POST', '/api/v1/finance/approval-processes/entry/default', {'revision': active['revision']}, status=201)
+        self.answer('PATCH', SETTINGS, {'revision': self.answer('GET', SETTINGS)['revision'],
+                                        'policy': {'entry': {'approval': 'always'}}})
+        draft = self.deposit(self.cheque())
+        path = f'{DEPOSITS}/{draft["id"]}'
+        poster = self.user_with('cheque_deposit_approval_poster', (
+            'finance.invoices.read', 'finance.payments.read', 'finance.payments.manage', 'finance.payments.post'))
+        self.authenticate(poster.login, PASSWORD)
+        self.assertEqual(self.answer('POST', f'{path}/validate', {})['state'], 'done')

@@ -36,7 +36,7 @@ const { t } = useI18n()
       @confirm="record.applyConfirmation()"
       @cancel="record.confirming = null"
     >
-      <div class="grid gap-3 sm:grid-cols-2">
+      <div class="liwan-auto-grid">
         <UFormField :label="t('financeCheques.bounce.date')" required>
           <SharedDateField id="finance-cheque-bounce-date" v-model="record.bounceDate" :disabled="!record.hydrated" />
         </UFormField>

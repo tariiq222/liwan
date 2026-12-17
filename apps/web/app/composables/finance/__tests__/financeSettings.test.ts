@@ -39,6 +39,7 @@ const trading: FinanceSettingsPreset = {
   key: 'trading',
   values: {
     modules: { cheques: true, multi_currency: true },
+    cheques_postdated: 'on',
     policy: { vendor_bill: { segregation: 'creator_cannot_post' } },
   },
   matches: false,
@@ -58,9 +59,10 @@ describe('finance settings', () => {
     })
   })
 
-  it('applies a preset as its own values including vendor bill segregation at the revision the screen holds', () => {
+  it('applies a preset as its own values including post-dated cheques and vendor bill segregation at the revision the screen holds', () => {
     expect(financePresetPatch(trading, settings)).toEqual({
       modules: { cheques: true, multi_currency: true },
+      cheques_postdated: 'on',
       policy: { vendor_bill: { segregation: 'creator_cannot_post' } },
       revision: 4,
       effective_source_revision: 4,
@@ -68,18 +70,39 @@ describe('finance settings', () => {
     const inherited = { ...settings, policy_inherited: true, policy_read_only: true }
     expect(financePresetPatch(trading, inherited)).toEqual({
       modules: { cheques: true, multi_currency: true },
+      cheques_postdated: 'on',
       revision: 4,
       effective_source_revision: 4,
     })
   })
 
-  it('lists only the switches and segregation a preset would change', () => {
+  it('lists only the switches, post-dated cheques and segregation a preset would change', () => {
     expect(financePresetChanges(trading, settings)).toEqual([
       { kind: 'module', key: 'multi_currency', from: false, to: true },
       { kind: 'module', key: 'cheques', from: false, to: true },
+      { kind: 'cheques_postdated', key: 'cheques_postdated', from: 'off', to: 'on' },
       { kind: 'vendor_bill_segregation', key: 'vendor_bill_segregation', from: 'off', to: 'creator_cannot_post' },
     ])
     expect(financePresetChanges({ ...trading, values: { modules: { cheques: false } } }, settings)).toEqual([])
+  })
+
+  it('turns post-dated cheques off with the services preset when they are still open in the preview', () => {
+    const services: FinanceSettingsPreset = {
+      key: 'services',
+      values: { modules: { cheques: false, multi_currency: true }, cheques_postdated: 'off' },
+      matches: false,
+    }
+    const on = { ...settings, modules: { ...modules, cheques: true, multi_currency: true }, cheques_postdated: 'on' as const }
+    expect(financePresetChanges(services, on)).toEqual([
+      { kind: 'module', key: 'cheques', from: true, to: false },
+      { kind: 'cheques_postdated', key: 'cheques_postdated', from: 'on', to: 'off' },
+    ])
+    expect(financePresetPatch(services, on)).toEqual({
+      modules: { cheques: false, multi_currency: true },
+      cheques_postdated: 'off',
+      revision: 4,
+      effective_source_revision: 4,
+    })
   })
 
   it('keeps the settings cache under the finance prefix the write invalidations reach', () => {
@@ -92,10 +115,12 @@ describe('finance settings', () => {
   })
 
   it.each([
-    { change: { locked_depreciation: 'refuse' }, closingInvalidated: true, invoiceInvalidated: false },
-    { change: { locked_bill_date: 'refuse' }, closingInvalidated: false, invoiceInvalidated: true },
-    { change: { statement_locked_lines: 'import_open_lines' }, closingInvalidated: false, invoiceInvalidated: false },
-  ] as const)('caches $change and invalidates only the affected finance data', async ({ change, closingInvalidated, invoiceInvalidated }) => {
+    { change: { locked_depreciation: 'refuse' }, closingInvalidated: true, invoiceInvalidated: false, chequesInvalidated: false },
+    { change: { locked_bill_date: 'refuse' }, closingInvalidated: false, invoiceInvalidated: true, chequesInvalidated: false },
+    { change: { statement_locked_lines: 'import_open_lines' }, closingInvalidated: false, invoiceInvalidated: false, chequesInvalidated: false },
+    { change: { cheques_postdated: 'on' }, closingInvalidated: false, invoiceInvalidated: false, chequesInvalidated: true },
+    { change: { modules: { cheques: false } }, closingInvalidated: false, invoiceInvalidated: false, chequesInvalidated: true },
+  ] as const)('caches $change and invalidates only the affected finance data', async ({ change, closingInvalidated, invoiceInvalidated, chequesInvalidated }) => {
     const patch = { ...change, revision: settings.revision }
     const saved = { ...settings, ...patch, revision: 5 }
     const api = vi.fn().mockResolvedValue(saved)
@@ -109,6 +134,8 @@ describe('finance settings', () => {
     client.setQueryData(previewKey, { blockers: [] })
     const invoiceKey = financeInvoiceKeys.record(7)
     client.setQueryData(invoiceKey, { allowed_actions: ['post'] })
+    const chequesKey = ['finance', 'cheques', 'summary', {}] as const
+    client.setQueryData(chequesKey, { statuses: {}, postdated_open_count: 0, maturing_soon_count: 0, setup: {} })
     const app = createSSRApp({
       async setup() {
         await useSaveFinanceSettings().mutateAsync(patch)
@@ -121,6 +148,7 @@ describe('finance settings', () => {
       expect(client.getQueryData([...financeSettingsKey, 'scope', '7:3:0'])).toEqual(saved)
       expect(client.getQueryState(previewKey)?.isInvalidated).toBe(closingInvalidated)
       expect(client.getQueryState(invoiceKey)?.isInvalidated).toBe(invoiceInvalidated)
+      expect(client.getQueryState(chequesKey)?.isInvalidated).toBe(chequesInvalidated)
     } finally {
       client.clear()
     }

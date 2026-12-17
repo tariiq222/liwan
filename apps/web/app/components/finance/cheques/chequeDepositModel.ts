@@ -79,9 +79,9 @@ export function depositPatchFromDraft(deposit: Pick<FinanceChequeDeposit, 'depos
   return Object.keys(patch).length ? patch : null
 }
 
-/** A cheque is too young for this deposit when its payment date is after the deposit date. */
-export function immatureCheques(cheques: readonly Pick<FinanceCheque, 'id' | 'date'>[], depositDate: string | null, selected: readonly number[]): number[] {
+/** A cheque is too young for this deposit when its post-dated maturity is after the deposit date (the server refuses the same cheques). */
+export function immatureCheques(cheques: readonly Pick<FinanceCheque, 'id' | 'maturity_date'>[], depositDate: string | null, selected: readonly number[]): number[] {
   if (!depositDate) return []
   const chosen = new Set(selected)
-  return cheques.filter(cheque => chosen.has(cheque.id) && cheque.date > depositDate).map(cheque => cheque.id)
+  return cheques.filter(cheque => chosen.has(cheque.id) && !!cheque.maturity_date && cheque.maturity_date > depositDate).map(cheque => cheque.id)
 }

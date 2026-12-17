@@ -15,7 +15,7 @@ const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const COMPANY = { id: 1, name: 'ليوان' }
 const approval = {
   required: false, status: 'not_required', frozen: false, request_id: null, revision: null,
-  document_revision: 0, allowed_actions: [], blocked_actions: [], steps: null, events: null, cycle: null, process_revision: null,
+  document_revision: 0, allowed_actions: [], blocked_actions: [],
 }
 const journal = { id: 6, name: 'شيكات' }
 const bankJournal = { id: 8, name: 'البنك' }
@@ -44,17 +44,21 @@ function detail(row: ReturnType<typeof cheque>, overrides: Record<string, unknow
 const created = detail(cheque())
 const posted = detail(cheque({
   id: 42, name: 'CHK/42', state: 'in_process', cheque_status: 'in_hand',
-  allowed_actions: ['bounce', 'pdf'], blocked_actions: [],
+  allowed_actions: ['bounce', 'pdf', 'cancel', 'reset_to_draft'], blocked_actions: [],
 }))
 const bounced = detail(cheque({
   id: 42, name: 'CHK/42', state: 'in_process', cheque_status: 'bounced',
   allowed_actions: ['pdf'], blocked_actions: [],
-}), { bounce_date: '2026-12-16', bounce_reason: 'رصيد غير كاف' })
+}), { bounce_date: '2026-12-16', bounce_reason: 'رصيد غير كاف', bounced_move: { id: 77, name: 'CHK/77' } })
 const young = cheque({ id: 43, name: 'CHK/43', state: 'in_process', cheque_status: 'in_hand', date: '2026-12-20', maturity_date: '2027-01-02', allowed_actions: [] })
+
+let postdated: 'on' | 'off' = 'on'
+let setupReady = true
+let current42 = posted
 
 const settings = (): FinanceSettings => ({
   modules: { assets: true, budgets: true, analytic: true, multi_currency: false, recurring: false, cheques: true, approvals: false },
-  cheques_postdated: 'on',
+  cheques_postdated: postdated,
   statement_locked_lines: 'refuse_file',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
@@ -79,7 +83,7 @@ const settings = (): FinanceSettings => ({
 
 const capabilities = [
   'finance.payments.read', 'finance.payments.manage', 'finance.payments.post',
-  'finance.journals.read', 'finance.journals.manage', 'finance.accounts.manage',
+  'finance.journals.read', 'finance.journals.manage', 'finance.accounts.manage', 'finance.entries.read',
   'finance.setup.read', 'finance.setup.manage', 'settings.company.read',
 ]
 
@@ -100,6 +104,7 @@ let creates: FinanceChequeCreate[] = []
 let deposits: FinanceChequeDepositCreate[] = []
 let bounces: unknown[] = []
 let settingPatches: unknown[] = []
+let setups = 0
 
 const methods = { inbound_payment_methods: [], outbound_payment_methods: [] }
 const partner = { id: 4, name: 'الأفق', vat: '', company_registry: '', street: '', city: '', state: null, country: null, is_company: true, customer: true, vendor: false, active: true }
@@ -112,11 +117,11 @@ function jsonFor(pathname: string, query: URLSearchParams): unknown {
   if (pathname === '/api/v1/finance/cheques/summary') return {
     statuses: Object.fromEntries(['draft', 'in_hand', 'deposited', 'issued', 'cleared', 'bounced', 'canceled'].map(status => [status, { count: status === 'draft' ? 1 : 0, totals: [] }])),
     postdated_open_count: 1, maturing_soon_count: 0,
-    setup: { incoming_ready: true, outgoing_ready: true, deposit_ready: true },
+    setup: { incoming_ready: setupReady, outgoing_ready: setupReady, deposit_ready: setupReady },
   }
   if (pathname === '/api/v1/finance/cheques') return { items: [cheque()], total: 1 }
   if (pathname === '/api/v1/finance/cheques/41') return created
-  if (pathname === '/api/v1/finance/cheques/42') return posted
+  if (pathname === '/api/v1/finance/cheques/42') return current42
   if (pathname === '/api/v1/finance/cheques/deposits/eligible') return { items: [young], total: 1 }
   if (pathname === '/api/v1/finance/journals') return { items: [
     { id: 6, name: 'شيكات', code: 'CHK', type: 'bank', currency: 'SAR', default_account: null, active: true, bank_acc_number: null, bank_name: null, check_manual_sequencing: true, check_next_number: '1000', ...methods },
@@ -169,7 +174,14 @@ async function routeCheques(page: Page) {
     }
     if (method === 'POST' && url.pathname === '/api/v1/finance/cheques/42/bounce') {
       bounces.push(route.request().postDataJSON())
+      current42 = bounced
       await fulfill(route, bounced)
+      return
+    }
+    if (method === 'POST' && url.pathname === '/api/v1/finance/cheques/setup-journal') {
+      setups += 1
+      setupReady = true
+      await fulfill(route, { id: 6, name: 'شيكات', code: 'CHK', type: 'bank', currency: 'SAR', default_account: null, active: true, bank_acc_number: null, bank_name: null, check_manual_sequencing: true, check_next_number: '1000', ...methods }, 201)
       return
     }
     if (method === 'POST' && url.pathname === '/api/v1/finance/cheques/deposits') {
@@ -211,11 +223,37 @@ test.beforeAll(async () => {
 })
 
 test.afterAll(async () => {
-  nitro?.kill('SIGTERM')
+  if (nitro && nitro.exitCode === null) {
+    const exited = new Promise<void>(done => nitro!.once('exit', () => done()))
+    nitro.kill('SIGTERM')
+    await Promise.race([exited, new Promise(wait => setTimeout(wait, 3000))])
+    if (nitro.exitCode === null) nitro.kill('SIGKILL')
+  }
   await new Promise<void>(resolveClose => stub ? stub.close(() => resolveClose()) : resolveClose())
 })
 
-test.beforeEach(() => { creates = []; deposits = []; bounces = []; settingPatches = [] })
+test.beforeEach(() => {
+  creates = []; deposits = []; bounces = []; settingPatches = []; setups = 0
+  postdated = 'on'; setupReady = true; current42 = posted
+})
+
+test('shows the setup banner and creates the check journal in one click', async ({ page }) => {
+  setupReady = false
+  await routeCheques(page)
+  await page.goto(`${origin}/finance/cheques`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('finance-cheque-setup')).toBeVisible()
+  await page.getByTestId('finance-cheque-setup-journal').click()
+  await expect(page.getByTestId('finance-cheque-setup')).toHaveCount(0)
+  expect(setups).toBe(1)
+})
+
+test('hides the maturity field while post-dated cheques are off', async ({ page }) => {
+  postdated = 'off'
+  await routeCheques(page)
+  await page.goto(`${origin}/finance/cheques/new`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('finance-cheque-form')).toBeVisible()
+  await expect(page.locator('#finance-cheque-maturity')).toHaveCount(0)
+})
 
 test('creates an incoming post-dated cheque', async ({ page }) => {
   await routeCheques(page)
@@ -264,6 +302,7 @@ test('bounces a posted cheque from the inline confirm', async ({ page }) => {
   await page.getByTestId('finance-cheque-bounce-reason').fill('رصيد غير كاف')
   await page.getByTestId('inline-confirm-action').click()
   await expect(page.getByText('مرتد', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('finance-cheque-bounced-move-link')).toHaveAttribute('href', /\/finance\/accounting\/entries\/77/)
   expect(bounces).toHaveLength(1)
   expect(bounces[0]?.bounce_date).toMatch(/^\d{4}-\d{2}-\d{2}$/)
   expect(bounces[0]?.reason).toBe('رصيد غير كاف')

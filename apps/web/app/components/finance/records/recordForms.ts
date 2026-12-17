@@ -43,28 +43,107 @@ export function accountPatch(account: FinanceAccount, draft: AccountDraft): Fina
   })
 }
 
-export interface JournalDraft { name: string; code: string; type: FinanceJournal['type']; currency: string; defaultAccountId: number | null }
+export interface JournalMethodDraft { code: string; name: string; paymentAccountId: number | null; paymentAccountName: string | null }
+
+export interface JournalDraft {
+  name: string
+  code: string
+  type: FinanceJournal['type']
+  currency: string
+  defaultAccountId: number | null
+  bankAccNumber: string
+  bankName: string
+  checkManualSequencing: boolean
+  checkNextNumber: string
+  inboundMethods: JournalMethodDraft[]
+  outboundMethods: JournalMethodDraft[]
+}
 
 export const LIQUIDITY_JOURNAL_TYPES: readonly FinanceJournal['type'][] = ['bank', 'cash']
 export const JOURNAL_TYPES: readonly FinanceJournal['type'][] = ['sale', 'purchase', 'bank', 'cash', 'general']
+export const CHEQUE_NEXT_NUMBER = /^[0-9]{1,18}$/
+
+const methodDrafts = (methods: FinanceJournal['inbound_payment_methods']): JournalMethodDraft[] =>
+  methods.map(method => ({ code: method.code, name: method.name, paymentAccountId: method.payment_account?.id ?? null, paymentAccountName: method.payment_account?.name ?? null }))
 
 export function journalDraft(journal?: FinanceJournal): JournalDraft {
-  return { name: journal?.name ?? '', code: journal?.code ?? '', type: journal?.type ?? 'sale', currency: '', defaultAccountId: journal?.default_account?.id ?? null }
+  return {
+    name: journal?.name ?? '',
+    code: journal?.code ?? '',
+    type: journal?.type ?? 'sale',
+    currency: '',
+    defaultAccountId: journal?.default_account?.id ?? null,
+    bankAccNumber: journal?.bank_acc_number ?? '',
+    bankName: journal?.bank_name ?? '',
+    checkManualSequencing: journal?.check_manual_sequencing ?? false,
+    checkNextNumber: journal?.check_next_number ?? '',
+    inboundMethods: methodDrafts(journal?.inbound_payment_methods ?? []),
+    outboundMethods: methodDrafts(journal?.outbound_payment_methods ?? []),
+  }
 }
+
+export interface JournalErrors { bankAccNumber?: 'required'; checkNextNumber?: 'format' }
+
+/** The bank and cheque answers the form refuses before sending: a bank name needs an account number, and the next cheque number has range rules. */
+export function journalErrors(draft: JournalDraft): JournalErrors {
+  if (draft.type !== 'bank') return {}
+  const number = trim(draft.checkNextNumber)
+  return {
+    ...(!trim(draft.bankAccNumber) && trim(draft.bankName) ? { bankAccNumber: 'required' as const } : {}),
+    ...(number && !(CHEQUE_NEXT_NUMBER.test(number) && Number(number) >= 1 && Number(number) <= 2147483647) ? { checkNextNumber: 'format' as const } : {}),
+  }
+}
+
 export const journalValid = (draft: JournalDraft) =>
   trim(draft.name) !== '' && trim(draft.code) !== '' && (!LIQUIDITY_JOURNAL_TYPES.includes(draft.type) || draft.defaultAccountId !== null)
+  && Object.keys(journalErrors(draft)).length === 0
+
+/** The bank fields of a new journal: the account number and name, and the check sequencing when the cheques section is open. */
+function journalBankCreate(draft: JournalDraft): Pick<FinanceJournalCreate, 'bank_acc_number' | 'bank_name' | 'check_manual_sequencing' | 'check_next_number'> {
+  if (draft.type !== 'bank') return {}
+  const number = trim(draft.bankAccNumber)
+  const name = trim(draft.bankName)
+  const nextNumber = trim(draft.checkNextNumber)
+  return {
+    ...(number ? { bank_acc_number: number } : {}),
+    ...(name ? { bank_name: name } : {}),
+    ...(draft.checkManualSequencing ? { check_manual_sequencing: true } : {}),
+    ...(nextNumber ? { check_next_number: nextNumber } : {}),
+  }
+}
+
 export function journalCreate(draft: JournalDraft): FinanceJournalCreate {
   return {
     name: trim(draft.name), code: trim(draft.code), type: draft.type,
     ...(trim(draft.currency) ? { currency: trim(draft.currency).toUpperCase() } : {}),
     ...(draft.defaultAccountId !== null ? { default_account_id: draft.defaultAccountId } : {}),
+    ...journalBankCreate(draft),
   }
 }
+
+/** The payment methods whose account changed, as the full list of that direction (the server updates each named method line). */
+function journalMethodPatch(draft: readonly JournalMethodDraft[], current: FinanceJournal['inbound_payment_methods']): FinanceJournalPatch['inbound_payment_methods'] {
+  if (!draft.some((method, index) => method.paymentAccountId !== (current[index]?.payment_account?.id ?? null))) return undefined
+  return draft.map(method => ({ code: method.code, payment_account_id: method.paymentAccountId }))
+}
+
 export function journalPatch(journal: FinanceJournal, draft: JournalDraft): FinanceJournalPatch | null {
+  const bank = journal.type === 'bank'
+  const number = trim(draft.bankAccNumber)
+  const name = trim(draft.bankName)
+  const nextNumber = trim(draft.checkNextNumber)
+  const inbound = bank ? journalMethodPatch(draft.inboundMethods, journal.inbound_payment_methods) : undefined
+  const outbound = bank ? journalMethodPatch(draft.outboundMethods, journal.outbound_payment_methods) : undefined
   return changes<FinanceJournalPatch>({
     ...(trim(draft.name) !== journal.name ? { name: trim(draft.name) } : {}),
     ...(trim(draft.code) !== journal.code ? { code: trim(draft.code) } : {}),
     ...(draft.defaultAccountId !== null && draft.defaultAccountId !== journal.default_account?.id ? { default_account_id: draft.defaultAccountId } : {}),
+    ...(bank && number !== (journal.bank_acc_number ?? '') ? { bank_acc_number: number || null } : {}),
+    ...(bank && name !== (journal.bank_name ?? '') ? { bank_name: name || null } : {}),
+    ...(bank && draft.checkManualSequencing !== (journal.check_manual_sequencing ?? false) ? { check_manual_sequencing: draft.checkManualSequencing } : {}),
+    ...(bank && nextNumber && nextNumber !== (journal.check_next_number ?? '') ? { check_next_number: nextNumber } : {}),
+    ...(inbound ? { inbound_payment_methods: inbound } : {}),
+    ...(outbound ? { outbound_payment_methods: outbound } : {}),
   })
 }
 

@@ -77,7 +77,23 @@
         "currency": "Currency",
         "currencyHelp": "Leave empty for the company currency.",
         "defaultAccount": "Cash or bank account",
-        "defaultAccountHelp": "The account whose balance this journal is. Create it in the chart of accounts first."
+        "defaultAccountHelp": "The account whose balance this journal is. Create it in the chart of accounts first.",
+        "bankSection": "Bank and cheque settings",
+        "bankAccNumber": "Bank account number",
+        "bankAccNumberHelp": "Links the journal to a bank account and is used when printing issued cheques.",
+        "bankName": "Bank name",
+        "methodsHelp": "Choose the transit account of every payment method this journal uses.",
+        "methodAccount": "{method} account",
+        "methodManualHelp": "The reconcilable transit account that received cheques post into.",
+        "methodCheckPrintingHelp": "The reconcilable transit account that issued cheques post into.",
+        "checkManualSequencing": "Manual cheque numbering",
+        "checkManualSequencingHelp": "When on, an issued cheque takes its sequence number from the journal when it posts.",
+        "checkNextNumber": "Next cheque number",
+        "checkNextNumberHelp": "Digits only. Leave empty to keep the current sequence.",
+        "errors": {
+          "bankAccountRequired": "Enter the bank account number before naming the bank.",
+          "checkNextNumber": "Use digits only, from 1 to 18."
+        }
       },
       "confirm": {
         "archiveTitle": "Archive the journal \"{name}\"?",

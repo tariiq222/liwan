@@ -5,11 +5,13 @@ import { ApiError } from '@/composables/useApi'
 import { useFinanceInvoicesByIds, useFinanceOpenInvoices } from '@/composables/finance/useFinanceInvoices'
 import { useCreateFinanceCheque, useFinanceChequeSummary, usePatchFinanceCheque, useSetupChequeJournal } from '@/composables/finance/useFinanceCheques'
 import { useFinancePaymentJournals } from '@/composables/finance/useFinancePayments'
+import { useFinanceSettings } from '@/composables/finance/useFinanceSettings'
 import { financeErrorMessage } from '../financeErrors'
 import { financeErrorKey } from '../invoices/invoiceErrors'
 import PartnerPicker from '../invoices/PartnerPicker.vue'
 import { invoiceTitle } from '../invoices/invoiceKinds'
 import { formatAmount } from '../invoices/formatAmount'
+import { paymentDirection, paymentDue } from '../payments/paymentModel'
 import { buildChequeCreate, chequePatchFromDraft, type ChequeDraft, validateChequeDraft } from './chequeModel'
 
 const props = defineProps<{ cheque?: FinanceCheque; backTo?: string }>()
@@ -36,18 +38,50 @@ const submitted = ref(false)
 const dirty = computed(() => !submitted.value && JSON.stringify(draft) !== initial)
 const failure = ref<unknown>(null)
 const attempted = ref(false)
+const amountTouched = ref(false)
 const create = useCreateFinanceCheque()
 const patch = usePatchFinanceCheque()
 const setup = useSetupChequeJournal()
 const summary = useFinanceChequeSummary({}, () => !props.cheque && can('finance.payments.read'))
+// Post-dated cheques are a company setting: hide the maturity field when we know they are off (unless a draft already carries one).
+// Callers without `finance.setup.read` (such as Finance Accountant) still see the optional field and the server enforces the policy.
+const canReadSettings = computed(() => can('finance.setup.read'))
+const settings = useFinanceSettings(canReadSettings)
+const postdatedAllowed = computed(() => !canReadSettings.value || settings.data.value?.cheques_postdated === 'on')
 const journals = useFinancePaymentJournals(() => can('finance.journals.read'))
 const pending = computed(() => create.isPending.value || patch.isPending.value)
-const errors = computed(() => attempted.value ? validateChequeDraft(draft) : {})
-const incoming = computed(() => draft.paymentType === 'inbound')
+
 const settlement = computed(() => !props.cheque && draft.mode === 'settlement')
 const invoiceQuery = ref('')
 const openInvoices = useFinanceOpenInvoices(refDebounced(invoiceQuery, 250), () => settlement.value)
 const pickedInvoices = useFinanceInvoicesByIds(computed(() => draft.invoiceIds))
+// An invoice-linked cheque follows its documents: customer invoices are received, vendor bills are issued.
+const direction = computed<FinanceCheque['payment_type'] | null>(() => (settlement.value ? paymentDirection(pickedInvoices.value.records) : draft.paymentType))
+const incoming = computed(() => direction.value === 'inbound')
+const due = computed(() => paymentDue(pickedInvoices.value.records))
+watch(due, (value) => {
+  if (!settlement.value || amountTouched.value) return
+  draft.amount = value > 0 ? String(value) : ''
+})
+
+const bankJournals = computed(() => (journals.data.value ?? []).filter(journal => journal.type === 'bank'))
+// Received cheques belong to a check journal (a bank journal without a bank account); issued cheques to any bank journal.
+// The cheque's own journal stays in the list while a draft is edited even if it no longer matches the direction.
+const journalChoices = computed(() => {
+  const all = bankJournals.value
+  const usable = incoming.value ? all.filter(journal => !journal.bank_acc_number) : all
+  const current = props.cheque ? all.find(journal => journal.id === props.cheque!.journal.id) : undefined
+  return current && !usable.some(journal => journal.id === current.id) ? [...usable, current] : usable
+})
+watch([journalChoices, () => journals.data.value], ([rows, loaded]) => {
+  if (!loaded || draft.journalId === null || rows.some(journal => journal.id === draft.journalId)) return
+  if (bankJournals.value.some(journal => journal.id === draft.journalId)) draft.journalId = null
+})
+const journalItems = computed(() => journalChoices.value.map(journal => ({ value: journal.id, label: journalLabel(journal) })))
+const manualNumber = computed(() => direction.value === 'outbound' && journalChoices.value.find(journal => journal.id === draft.journalId)?.check_manual_sequencing === true)
+const errors = computed(() => attempted.value ? validateChequeDraft(draft, { direction: direction.value, manualNumber: manualNumber.value }) : {})
+const options = computed(() => ({ direction: direction.value, manualNumber: manualNumber.value }))
+
 const invoiceItems = computed(() => {
   const label = (invoice: Pick<FinanceInvoice, 'id' | 'name' | 'partner' | 'currency' | 'amount_residual'>) => `${invoiceTitle(invoice, t('financeDocuments.draftNumber'))} · ${invoice.partner?.name ?? ''} · ${formatAmount(invoice.amount_residual)} ${invoice.currency}`
   const rows = new Map<number, { value: number; label: string }>()
@@ -56,11 +90,10 @@ const invoiceItems = computed(() => {
   return [...rows.values()]
 })
 const directionItems = computed(() => (['inbound', 'outbound'] as const).map(value => ({ value, label: t(`financeCheques.directions.${value}`) })))
-const journalItems = computed(() => (journals.data.value ?? []).map(journal => ({ value: journal.id, label: journalLabel(journal) })))
 const needsSetup = computed(() => {
   const ready = summary.data.value?.setup
-  if (!ready || props.cheque) return false
-  return incoming.value ? !ready.incoming_ready : !ready.outgoing_ready
+  if (!ready || props.cheque || !direction.value) return false
+  return direction.value === 'inbound' ? !ready.incoming_ready : !ready.outgoing_ready
 })
 const canSetup = computed(() => can('finance.journals.manage') && can('finance.accounts.manage'))
 
@@ -71,17 +104,17 @@ function journalLabel(journal: FinanceJournal) {
 async function submit() {
   if (!hydrated.value || pending.value) return
   attempted.value = true
-  if (Object.keys(validateChequeDraft(draft)).length) return
+  if (Object.keys(validateChequeDraft(draft, options.value)).length) return
   failure.value = null
   try {
     if (props.cheque) {
-      const changes = chequePatchFromDraft(props.cheque, draft)
+      const changes = chequePatchFromDraft(props.cheque, draft, options.value)
       const saved = changes ? await patch.mutateAsync({ id: props.cheque.id, body: changes }) : props.cheque
       submitted.value = true
       emit('saved', saved as FinanceCheque)
       return
     }
-    const saved = await create.mutateAsync(buildChequeCreate(draft))
+    const saved = await create.mutateAsync(buildChequeCreate(draft, options.value))
     submitted.value = true
     emit('saved', saved)
   } catch (cause) {
@@ -109,7 +142,7 @@ const setupRefused = computed(() => failure.value instanceof ApiError && failure
   <SharedUnsavedChanges :dirty="dirty" />
   <UForm :state="draft" class="liwan-form" method="post" :loading-auto="false" novalidate :lang="locale" data-testid="finance-cheque-form" @submit.prevent="submit">
     <UAlert v-if="errorText" role="alert" color="error" variant="subtle" :title="errorText" :description="setupRefused ? t('financeCheques.errors.chequeAccountNotReconcilableHint') : undefined" data-testid="finance-cheque-form-error" />
-    <UAlert v-if="needsSetup" color="warning" variant="subtle" icon="i-lucide-landmark" :title="t('financeCheques.setup.title')" :description="t(incoming ? 'financeCheques.setup.incoming' : 'financeCheques.setup.outgoing')" data-testid="finance-cheque-setup">
+    <UAlert v-if="needsSetup" color="warning" variant="subtle" icon="i-lucide-landmark" :title="t('financeCheques.setup.title')" :description="t(`financeCheques.setup.${incoming ? 'incoming' : 'outgoing'}`)" data-testid="finance-cheque-setup">
       <template v-if="canSetup" #actions>
         <UButton color="neutral" variant="outline" :loading="setup.isPending.value" :disabled="!hydrated" :label="t('financeCheques.setup.action')" data-testid="finance-cheque-setup-journal" @click="setupJournal" />
       </template>
@@ -129,7 +162,7 @@ const setupRefused = computed(() => failure.value instanceof ApiError && failure
           <PartnerPicker id="finance-cheque-partner" v-model="draft.partnerId" :kind="incoming ? 'customer' : 'vendor'" :disabled="!!cheque" :aria-label="t('financeCheques.form.partner')" />
         </UFormField>
         <UFormField :label="t('financeCheques.form.amount')" name="amount" required :error="fieldError('amount')">
-          <UInput id="finance-cheque-amount" v-model="draft.amount" type="number" inputmode="decimal" min="0" step="0.01" dir="ltr" class="w-full" :disabled="!hydrated" required />
+          <UInput id="finance-cheque-amount" inputmode="decimal" class="w-full tabular-nums" dir="ltr" :model-value="draft.amount" :disabled="!hydrated" @update:model-value="value => { draft.amount = String(value ?? ''); amountTouched = true }" />
         </UFormField>
         <UFormField :label="t('financeCheques.form.paymentDate')" name="paymentDate" required :error="fieldError('paymentDate')">
           <SharedDateField id="finance-cheque-date" v-model="draft.paymentDate" :disabled="!hydrated" />
@@ -137,13 +170,16 @@ const setupRefused = computed(() => failure.value instanceof ApiError && failure
         <UFormField :label="t('financeCheques.form.journal')" name="journalId" required :error="fieldError('journalId')">
           <USelect id="finance-cheque-journal" :model-value="draft.journalId ?? undefined" class="w-full" :items="journalItems" :disabled="!hydrated" :placeholder="t('financeCheques.form.journalPlaceholder')" @update:model-value="value => { draft.journalId = Number(value) }" />
         </UFormField>
-        <UFormField :label="t('financeCheques.form.number')" name="chequeNumber" :required="incoming" :error="fieldError('chequeNumber')" :help="incoming ? undefined : t('financeCheques.form.numberHelp')">
-          <UInput id="finance-cheque-number" v-model="draft.chequeNumber" dir="ltr" class="w-full" maxlength="32" :disabled="!hydrated" :required="incoming" />
+        <UFormField v-if="!manualNumber" :label="t('financeCheques.form.number')" name="chequeNumber" :required="incoming" :error="fieldError('chequeNumber')" :help="incoming ? undefined : t('financeCheques.form.numberHelp')">
+          <UInput id="finance-cheque-number" v-model="draft.chequeNumber" dir="ltr" class="w-full" :maxlength="incoming ? 32 : 18" :disabled="!hydrated" :required="incoming" />
+        </UFormField>
+        <UFormField v-else :label="t('financeCheques.form.number')" :help="t('financeCheques.form.manualNumberHelp')">
+          <UInput id="finance-cheque-number" :model-value="draft.chequeNumber" dir="ltr" class="w-full" maxlength="18" disabled data-testid="finance-cheque-number-auto" />
         </UFormField>
         <UFormField :label="t('financeCheques.form.bank')" name="chequeBankName" :required="incoming" :error="fieldError('chequeBankName')">
           <UInput id="finance-cheque-bank" v-model="draft.chequeBankName" class="w-full" maxlength="120" :disabled="!hydrated" :required="incoming" />
         </UFormField>
-        <UFormField :label="t('financeCheques.form.maturity')" name="maturityDate" :error="fieldError('maturityDate')" :help="t('financeCheques.form.maturityHelp')">
+        <UFormField v-if="postdatedAllowed || !!draft.maturityDate" :label="t('financeCheques.form.maturity')" name="maturityDate" :error="fieldError('maturityDate')" :help="t('financeCheques.form.maturityHelp')">
           <SharedDateField id="finance-cheque-maturity" v-model="draft.maturityDate" :disabled="!hydrated" />
         </UFormField>
       </div>

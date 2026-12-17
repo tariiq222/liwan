@@ -43,6 +43,11 @@ export function useChequeRecord() {
   const printed = useFinanceChequeMarkPrinted()
   const busy = computed(() => action.isPending.value || bounce.isPending.value || printed.isPending.value)
   const pdfHref = computed(() => `/api/v1/finance/cheques/${id.value}/pdf?lang=${locale.value === 'en' ? 'en' : 'ar'}`)
+  // The bounce reversal entry opens in the accounting journal when the caller may read entries; otherwise its name alone is shown.
+  const bouncedMoveTo = computed(() => {
+    const move = cheque.value?.bounced_move
+    return move && can('finance.entries.read') ? { path: `/finance/accounting/entries/${move.id}`, query: { returnTo: backTo.value } } : null
+  })
 
   watch(() => !actions.value?.can('edit'), (blocked) => { if (blocked) editing.value = false })
 
@@ -124,6 +129,7 @@ export function useChequeRecord() {
     printNumber,
     actionError,
     pdfHref,
+    bouncedMoveTo,
     canRead: computed(() => can('finance.payments.read')),
     post,
     applyConfirmation,

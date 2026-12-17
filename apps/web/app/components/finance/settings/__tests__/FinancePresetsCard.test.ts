@@ -47,7 +47,7 @@ const baseSettings: FinanceSettings = {
 }
 
 const presets: FinanceSettingsPreset[] = [
-  { key: 'trading', values: { modules: { cheques: true, multi_currency: true }, policy: { vendor_bill: { segregation: 'creator_cannot_post' } } }, matches: false },
+  { key: 'trading', values: { modules: { cheques: true, multi_currency: true }, cheques_postdated: 'on', policy: { vendor_bill: { segregation: 'creator_cannot_post' } } }, matches: false },
 ]
 
 afterEach(() => {

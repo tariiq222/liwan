@@ -80,3 +80,37 @@ class TestFinanceChequeBounce(ChequeCase):
         self.return_cheque(cheque)
         self.assertEqual(invoice.amount_residual, 100)
         self.assertEqual(sorted(payment.liwan_cheque_bounced_move_id.line_ids.mapped('balance')), [-95, -5, 100])
+
+    def test_bounce_standalone_releases_draft_deposit_and_refuses_terminal_states(self):
+        standalone = self.cheque()
+        self.assertEqual(self.return_cheque(standalone)['cheque_status'], 'bounced')
+        payment = self.env['account.payment'].browse(standalone['id'])
+        self.assertTrue(payment.move_id.line_ids.mapped('reconciled'))
+        in_draft = self.cheque()
+        draft = self.deposit(in_draft)
+        self.assertEqual(self.return_cheque(in_draft)['cheque_status'], 'bounced')
+        self.assertFalse(self.env['account.check.deposit'].browse(draft['id']).check_payment_ids)
+        self.assertRefused(self.api('POST', f'{DEPOSITS}/{draft["id"]}/validate', json={}), 422, 'empty_deposit')
+        cleared = self.cheque()
+        batch = self.deposit(cleared)
+        batch_path = f'{DEPOSITS}/{batch["id"]}'
+        self.assertEqual(self.answer('POST', f'{batch_path}/validate', {})['state'], 'done')
+        counterpart = self.env['account.check.deposit'].browse(batch['id'])._liwan_deposit_counterpart()
+        matching = self.env['account.move'].with_company(self.company).create({
+            'journal_id': self.bank.id, 'date': DAY, 'line_ids': [
+                Command.create({'account_id': counterpart.account_id.id, 'credit': 100, 'name': 'bank match'}),
+                Command.create({'account_id': self.bank.default_account_id.id, 'debit': 100, 'name': 'bank match'}),
+            ],
+        })
+        matching.action_post()
+        (counterpart | matching.line_ids.filtered(lambda line: line.account_id == counterpart.account_id)).reconcile()
+        path = f'{CHEQUES}/{cleared["id"]}'
+        self.assertRefused(self.api('POST', f'{path}/bounce', json={'bounce_date': DAY, 'reason': 'Too late'}),
+                           422, 'cheque_already_cleared')
+        for action in ('cancel', 'reset-to-draft'):
+            self.assertRefused(self.api('POST', f'/api/v1/finance/payments/{cleared["id"]}/{action}', json={}),
+                               422, 'cheque_already_cleared')
+        self.settings.payment_posting_mode = 'draft_then_post'
+        draft_cheque = self.cheque()
+        self.assertRefused(self.api('POST', f'{CHEQUES}/{draft_cheque["id"]}/bounce', json={'bounce_date': DAY, 'reason': 'Early'}),
+                           422, 'invalid_state')

@@ -183,8 +183,14 @@ def _read_cheque_domain(args):
     if matured:
         today = fields.Date.context_today(request.env['account.payment'])
         domain += [('liwan_cheque_maturity_date', '!=', False), ('liwan_cheque_maturity_date', '<=' if matured == 'true' else '>', today)]
-    maturity_args = {'date_from': args.get('maturity_from'), 'date_to': args.get('maturity_to')}
-    domain.extend(filter_domain(maturity_args, 'liwan_cheque_maturity_date'))
+    maturity_from = parse_day(args['maturity_from'], 'maturity_from') if args.get('maturity_from') else None
+    maturity_to = parse_day(args['maturity_to'], 'maturity_to') if args.get('maturity_to') else None
+    if maturity_from and maturity_to and maturity_from > maturity_to:
+        raise ApiError(422, 'invalid', 'maturity_to must be on or after maturity_from', field='maturity_to')
+    if maturity_from:
+        domain.append(('liwan_cheque_maturity_date', '>=', maturity_from))
+    if maturity_to:
+        domain.append(('liwan_cheque_maturity_date', '<=', maturity_to))
     query = (args.get('q') or '').strip()
     if query:
         domain += ['|', '|', '|', '|', ('liwan_cheque_number', 'ilike', query), ('check_number', 'ilike', query),

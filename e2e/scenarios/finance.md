@@ -279,14 +279,27 @@ Run with `MODULE_UI_PREVIEW=1 node apps/web/e2e/internal-ui-audit-mock.mjs` and 
 ## Cheques (C1)
 
 Pages: `/finance/cheques`, `/finance/cheques/new`, `/finance/cheques/[id]`, `/finance/cheques/deposits`,
-`/finance/cheques/deposits/new`, `/finance/cheques/deposits/[id]`. The section `finance.cheques` hides them when off.
-Actions reuse `finance.payments.read|manage|post` and the payments approval panel. Settings card
-`FinanceChequesSettingsCard` sits on `/settings/apps/finance` modules tab.
+`/finance/cheques/deposits/new`, `/finance/cheques/deposits/[id]`. The section `finance.cheques` hides them when off;
+every route checks `finance.payments.read` (create/edit and the deposit batch: `finance.payments.manage`; post, bounce
+and deposit validation: `finance.payments.post`). The list shows the KPI strip from `/cheques/summary`, the setup
+readiness banner with a one-click `setup-journal` action, and keeps direction, status, timing (post-dated, matured, not
+yet due), partner, payment and maturity date ranges and search in the URL. Actions reuse the payments approval panel.
+Settings card `FinanceChequesSettingsCard` sits on `/settings/apps/finance` modules tab (post-dated switch, disabled
+while the section is off, `postdated_cheques_open` at the switch); the journal editor on
+`/settings/apps/finance/journals/[id]/edit` carries the bank account number/name, the incoming/outgoing payment-method
+transit account pickers and (while the section is open) manual sequencing and the next cheque number; the sector
+presets preview `modules.cheques` and `cheques_postdated` together.
 
 | ID | Scenario | Persona | Expected | Covers | Status | Test / notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| FIN-C1-01 | Create an incoming post-dated cheque | cfo | Draft opens with number, bank and maturity after the payment date | `page /finance/cheques/new` `POST /api/v1/finance/cheques` | automated | `apps/web/e2e/finance-cheques-mocked.spec.ts` |
+| FIN-C1-01 | Create an incoming post-dated cheque | cfo | Draft opens with number, bank and maturity after the payment date; the maturity field is hidden when post-dated cheques are off | `page /finance/cheques/new` `POST /api/v1/finance/cheques` | automated | `apps/web/e2e/finance-cheques-mocked.spec.ts` |
 | FIN-C1-02 | Deposit batch refuses a cheque that is not yet payable | cfo | The immature cheque stays out of the batch and the form explains the refusal | `GET /api/v1/finance/cheques/deposits/eligible` `POST /api/v1/finance/cheques/deposits` | automated | `apps/web/e2e/finance-cheques-mocked.spec.ts` |
-| FIN-C1-03 | Bounce a posted cheque | cfo | Inline date and reason; the record shows bounced | `POST /api/v1/finance/cheques/<id>/bounce` | automated | `apps/web/e2e/finance-cheques-mocked.spec.ts` |
-| FIN-C1-04 | Turn post-dated cheques off while some are still open | cfo | The switch stays on and shows `postdated_cheques_open` | `PATCH /api/v1/finance/settings` | automated | `apps/web/e2e/finance-cheques-mocked.spec.ts` |
+| FIN-C1-03 | Bounce a posted cheque | cfo | Inline date and reason; the record shows bounced and links the bounce entry in the accounting journal | `POST /api/v1/finance/cheques/<id>/bounce` | automated | `apps/web/e2e/finance-cheques-mocked.spec.ts` |
+| FIN-C1-04 | Turn post-dated cheques off while some are still open | cfo | The switch stays on and shows `postdated_cheques_open` at the control; a stale revision reloads the settings (409) | `PATCH /api/v1/finance/settings` | automated | `apps/web/e2e/finance-cheques-mocked.spec.ts`, `FinanceChequesSettingsCard.test.ts` |
+| FIN-C1-05 | Turn the cheques section off while a cheque is unsettled | cfo | The module switch stays on and shows the localized `cheques_unsettled` refusal; once settled it turns off and resets `cheques_postdated` | `PATCH /api/v1/finance/settings` `modules.cheques=false` | planned | `financeSettings.test.ts`, `FinanceModulesCard.vue` |
+| FIN-C1-06 | List setup readiness and one-click cheque journal | cfo | A tenant without a check journal sees the setup banner; the action creates the journal and the banner clears | `GET /api/v1/finance/cheques/summary` `POST /api/v1/finance/cheques/setup-journal` | planned | `useChequeListPage.ts`, `chequeModel.test.ts` |
+| FIN-C1-07 | Configure a bank journal for cheques | cfo | Bank account number and name save; the incoming manual and outgoing check-printing transit accounts are picked; manual sequencing and next cheque number show only while the cheques section is open | `page /settings/apps/finance/journals/[id]/edit` `PATCH /api/v1/finance/journals/<id>` | planned | `recordForms.test.ts`, `JournalEditor.vue` |
+| FIN-C1-08 | Validate a deposit slip and reset it to draft | cfo | Inline confirm validates the batch (journal entry and cleared state appear), PDF downloads, and reset to draft is refused once cleared or while a bounced cheque is inside | `page /finance/cheques/deposits/[id]` `POST /api/v1/finance/cheques/deposits/<id>/validate` `.../reset-to-draft` `GET .../pdf` | planned | `useChequeDepositRecord.ts`, `ChequeDepositRecordBody.vue` |
+| FIN-C1-09 | Issue and print an outgoing cheque | cfo | Outgoing cheque prints with the journal's manual sequence, mark-printed records the printed number, and its PDF link opens; a swept cheque blocks cancel/reset/bounce | `page /finance/cheques/[id]` `POST .../mark-printed` `GET .../pdf` | planned | `ChequeRecordBody.vue`, `ChequeRecordAside.vue` |
+| FIN-C1-10 | Sector presets set cheques and post-dated cheques together | cfo | The preset preview lists `modules.cheques` and `cheques_postdated` from/to and applying writes both at the screen revision | `GET /api/v1/finance/settings/presets` `PATCH /api/v1/finance/settings` | planned | `financeSettings.test.ts`, `FinancePresetsCard.vue` |
 

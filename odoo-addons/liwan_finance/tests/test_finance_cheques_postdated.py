@@ -1,7 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo import Command
 from odoo.tests import tagged
 
 from .cheque_common import CHEQUES, DAY, DEPOSITS, MATURE, SETTINGS, ChequeCase
+from .common import MANAGER_PASSWORD
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -50,3 +52,49 @@ class TestFinanceChequesPostdated(ChequeCase):
         planned = self.answer('PATCH', path, {'deposit_date': MATURE, 'cheque_ids': [immature['id']]})
         self.assertEqual([row['id'] for row in planned['cheques']], [immature['id']])
         self.assertEqual(self.answer('POST', f'{path}/validate', {})['state'], 'done')
+
+    def test_draft_postdated_cheque_and_uncleared_deposit_block_the_switches(self):
+        self.settings.payment_posting_mode = 'draft_then_post'
+        draft = self.cheque(maturity_date=MATURE)
+        self.assertEqual(draft['cheque_status'], 'draft')
+        settings = self.answer('GET', SETTINGS)
+        self.assertRefused(self.api('PATCH', SETTINGS, json={'revision': settings['revision'], 'cheques_postdated': 'off'}),
+                           422, 'postdated_cheques_open', 'cheques_postdated')
+        self.assertRefused(self.api('PATCH', SETTINGS, json={'revision': settings['revision'], 'modules': {'cheques': False}}),
+                           422, 'cheques_unsettled', 'modules.cheques')
+        self.answer('POST', f'{CHEQUES}/{draft["id"]}/cancel', {})
+        self.settings.payment_posting_mode = 'immediate'
+        batch = self.deposit(self.cheque())
+        path = f'{DEPOSITS}/{batch["id"]}'
+        self.assertEqual(self.answer('POST', f'{path}/validate', {})['state'], 'done')
+        settings = self.answer('GET', SETTINGS)
+        self.assertRefused(self.api('PATCH', SETTINGS, json={'revision': settings['revision'], 'modules': {'cheques': False}}),
+                           422, 'cheques_unsettled', 'modules.cheques')
+        counterpart = self.env['account.check.deposit'].browse(batch['id'])._liwan_deposit_counterpart()
+        matching = self.env['account.move'].with_company(self.company).create({
+            'journal_id': self.bank.id, 'date': DAY, 'line_ids': [
+                Command.create({'account_id': counterpart.account_id.id, 'credit': 100, 'name': 'bank match'}),
+                Command.create({'account_id': self.bank.default_account_id.id, 'debit': 100, 'name': 'bank match'}),
+            ],
+        })
+        matching.action_post()
+        (counterpart | matching.line_ids.filtered(lambda line: line.account_id == counterpart.account_id)).reconcile()
+        stored = self.answer('PATCH', SETTINGS, {'revision': settings['revision'], 'modules': {'cheques': False}})
+        self.assertFalse(stored['modules']['cheques'])
+        self.assertEqual(stored['cheques_postdated'], 'off')
+
+    def test_branch_presets_keep_postdated_when_policy_is_read_only(self):
+        branch = self.env['res.company'].create({'name': 'Postdated preset branch', 'parent_id': self.company.id})
+        self.manager.company_ids = [Command.link(branch.id)]
+        self.env['liwan.access.assignment']._liwan_access_create({
+            'user_id': self.manager.id, 'company_id': branch.id,
+            'role_id': self.env.ref('liwan_finance.role_finance_manager').id,
+        })
+        self.authenticate(self.manager.login, MANAGER_PASSWORD)
+        switched = self.api('POST', '/api/v1/me/company', {'company_id': branch.id})
+        self.assertEqual(switched.status_code, 200, switched.text)
+        presets = self.answer('GET', f'{SETTINGS}/presets')
+        for row in presets['items']:
+            self.assertNotIn('policy', row['values'])
+            self.assertEqual(row['values']['modules'], {'cheques': row['key'] != 'services', 'multi_currency': True})
+            self.assertEqual(row['values']['cheques_postdated'], 'off' if row['key'] == 'services' else 'on')

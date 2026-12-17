@@ -16,7 +16,10 @@
     "bouncedMove": "Bounce entry",
     "allocations": "Intended settlement",
     "actionsFor": "Actions for {name}",
-    "directions": { "inbound": "Received", "outbound": "Issued" },
+    "directions": {
+      "inbound": "Received",
+      "outbound": "Issued"
+    },
     "statuses": {
       "draft": "Draft",
       "in_hand": "In hand",
@@ -26,9 +29,27 @@
       "bounced": "Bounced",
       "canceled": "Cancelled"
     },
-    "kpi": { "label": "Cheque counts", "open": "Open", "postdated": "Post-dated", "maturing": "Maturing soon" },
-    "columns": { "number": "Number", "partner": "Partner", "status": "Status", "maturity": "Maturity", "amount": "Amount" },
-    "filters": { "postdated": "Post-dated only" },
+    "kpi": {
+      "label": "Cheque counts",
+      "open": "Open",
+      "postdated": "Post-dated",
+      "maturing": "Maturing soon"
+    },
+    "columns": {
+      "number": "Number",
+      "partner": "Partner",
+      "status": "Status",
+      "maturity": "Maturity",
+      "amount": "Amount"
+    },
+    "filters": {
+      "timing": "Maturity",
+      "anyPartner": "Any partner",
+      "dateFrom": "Payment date from",
+      "dateTo": "Payment date to",
+      "maturityFrom": "Maturity from",
+      "maturityTo": "Maturity to"
+    },
     "empty": "No cheques match these filters.",
     "actions": {
       "post": "Post",
@@ -44,12 +65,25 @@
       "reset": "Reset {name} to draft?",
       "resetHint": "The cheque returns to draft so it can be edited."
     },
-    "bounce": { "title": "Mark {name} as bounced?", "hint": "The bounce date and reason are recorded on the cheque.", "date": "Bounce date", "reason": "Reason", "required": "Enter the bounce date and a reason." },
-    "print": { "title": "Mark this cheque as printed?", "hint": "An issued cheque can record the number that was printed.", "numberHelp": "Digits only, up to 18. Leave empty to keep the current number." },
+    "bounce": {
+      "title": "Mark {name} as bounced?",
+      "hint": "The bounce date and reason are recorded on the cheque.",
+      "date": "Bounce date",
+      "reason": "Reason",
+      "required": "Enter the bounce date and a reason."
+    },
+    "print": {
+      "title": "Mark this cheque as printed?",
+      "hint": "An issued cheque can record the number that was printed.",
+      "numberHelp": "Digits only, up to 18. Leave empty to keep the current number."
+    },
     "form": {
       "section": "Cheque details",
       "mode": "How this cheque settles",
-      "modes": { "settlement": "Settle open invoices", "standalone": "Standalone cheque" },
+      "modes": {
+        "settlement": "Settle open invoices",
+        "standalone": "Standalone cheque"
+      },
       "invoices": "Invoices",
       "invoicePlaceholder": "Choose open invoices",
       "direction": "Direction",
@@ -64,13 +98,20 @@
       "maturity": "Maturity date",
       "maturityHelp": "Must be after the payment date. Leave empty for a cheque payable now.",
       "memo": "Memo",
-      "errors": { "required": "This field is required.", "format": "Use digits only, up to 18.", "order": "Maturity must be after the payment date." }
+      "errors": {
+        "required": "This field is required.",
+        "format": "Use digits only, up to 18.",
+        "order": "Maturity must be after the payment date."
+      },
+      "manualNumberHelp": "The journal assigns this cheque number automatically when it posts."
     },
     "setup": {
       "title": "Cheque journal is not ready",
       "incoming": "A received cheque needs a check journal with a reconcilable account.",
       "outgoing": "An issued cheque needs a journal that can print cheques.",
-      "action": "Create the cheque journal"
+      "action": "Create the cheque journal",
+      "deposit": "Depositing cheques needs a bank journal with a bank account number, different from the cheque transit account.",
+      "journals": "Journal settings"
     },
     "deposits": {
       "title": "Cheque deposits",
@@ -86,14 +127,30 @@
       "bankHelp": "The bank journal must have a bank account number.",
       "cheques": "Cheques",
       "noneEligible": "No eligible cheques for this journal and date.",
-      "immature": "No cheque is too young for this date. | One cheque is not yet payable on this date. | {count} cheques are not yet payable on this date.",
+      "immature": "{count} cheque is not yet payable on this date. | {count} cheques are not yet payable on this date.",
       "validate": "Validate",
       "validateConfirm": "Validate this deposit batch?",
       "delete": "Delete draft",
       "deleteConfirm": "Delete this draft deposit?",
-      "states": { "draft": "Draft", "done": "Validated" },
-      "columns": { "name": "Batch", "count": "Cheques" },
-      "errors": { "required": "This field is required.", "same": "The bank journal must differ from the check journal." }
+      "states": {
+        "draft": "Draft",
+        "done": "Validated"
+      },
+      "columns": {
+        "name": "Batch",
+        "count": "Cheques"
+      },
+      "errors": {
+        "required": "This field is required.",
+        "same": "The bank journal must differ from the check journal."
+      },
+      "validateHint": "The batch posts to the bank journal and can no longer be edited.",
+      "resetHint": "The batch returns to draft so its cheques can be changed.",
+      "deleteHint": "The draft batch is removed and its cheques stay in hand.",
+      "cleared": "Clearing",
+      "clearedYes": "Cleared",
+      "clearedNo": "Awaiting bank statement",
+      "entry": "Journal entry"
     },
     "settings": {
       "title": "Post-dated cheques",
@@ -104,6 +161,12 @@
     },
     "errors": {
       "chequeAccountNotReconcilableHint": "Choose a reconcilable transit account on the incoming check journal."
+    },
+    "timings": {
+      "all": "Any maturity",
+      "postdated": "Post-dated",
+      "matured": "Matured",
+      "upcoming": "Not yet due"
     }
   }
 }
