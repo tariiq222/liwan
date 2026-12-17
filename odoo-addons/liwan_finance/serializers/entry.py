@@ -10,6 +10,7 @@ from .parsing import (
     reject_unknown,
     require_keys,
 )
+from .recurring import dump_schedule
 from odoo.addons.liwan_api.controllers.common import ApiError
 
 LINE_FIELDS = frozenset({'account_id', 'partner_id', 'name', 'debit', 'credit', 'analytic_distribution'})
@@ -19,6 +20,7 @@ EDITABLE_FIELDS = frozenset({'journal_id', 'date', 'ref', 'lines'})
 def dump_entry(move, *, detail=False):
     return {
         'approval': dump_approval(move, detail=detail),
+        'schedule': dump_schedule(move),
         'id': move.id,
         'name': dump_number(move.name),
         'state': move.state,

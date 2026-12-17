@@ -579,6 +579,29 @@ on every entries route, reads included. Entries are in the company currency: a r
   `remove_move_reconcile`, 422 `invalid_state` when there is none, lock dates mapped like the reset). An entry date in a closed period is 422 `period_locked` (field `date`) on create, `PATCH`
   and `post`, refused up front because Odoo would silently move the date when posting; a refused reset maps to the same code.
 
+## Schedules and entry templates
+
+`PUT /entries/{id}/schedule` or `/invoices/{id}/schedule` sets `auto_post` (`at_date`, `monthly`, `quarterly`,
+`yearly`) and `until` (null, or an inclusive end date for periodic schedules). The document must be an unfrozen
+draft manual entry, vendor bill or customer invoice. The caller needs the family's posting permission in that
+company. `DELETE` on the same path needs manage permission and stops future automation even on a frozen draft.
+Both return the document detail. Lists accept `schedule=scheduled` or `schedule=held`; each row and detail includes
+the schedule, author, series origin and any hold reason.
+
+Odoo's auto-post cron selects the due drafts. Each occurrence must pass the live author, entitlement, approval,
+segregation and posting checks. The origin creator and scheduler, not the last poster, count as creators of a
+copy. A refusal leaves a draft with a reason, an audit event and a bell notification for authorized recipients.
+The next occurrence keeps the original calendar, including across a date adjustment. Catch-up after an outage is
+one occurrence per series per cron selection. A held draft can be reviewed and posted manually without a second copy.
+Taxed bills need human confirmation of the supplier invoice. Untaxed bills follow `locked_bill_date`. A sale in
+a locked period stays held. An earlier issue date requires human review unless the invoice policy sets it at post.
+
+`GET /entry-templates` and `GET /entry-templates/{id}` require entry read permission. Entry managers may create,
+patch (replace all lines together) and delete templates. Computed lines use numbers, earlier `L<sequence>` references,
+parentheses and `+ - * /` only. `POST /entry-templates/{id}/entries` takes `date`, one amount per input sequence,
+optional `partner_id`, `ref` and `schedule` (requires posting rights). OCA `account_move_template` generates a
+balanced draft; the template itself never runs on a timer. Both POST routes accept `Idempotency-Key`.
+
 ## Cost centers (analytic accounting)
 
 Cost centers are stock `analytic` plans (`account.analytic.plan`) and accounts (`account.analytic.account`);
@@ -694,9 +717,13 @@ from its parent, on its first write.
 | `budgets` | on | allowed; the data stays and `models/budget_guard.py` keeps guarding it |
 | `analytic` | on | allowed; the data stays, and a draft keeps saving the distribution its lines already hold |
 | `multi_currency` | on | refused (422 `foreign_currency_items_open`) while a posted, unreconciled item of a reconcilable account is in a foreign currency, (422 `foreign_currency_drafts`) while a draft document is in a foreign currency, (422 `foreign_currency_journals`) while an active journal carries a foreign currency, and (422 `foreign_currency_accounts`) while an active account does; a foreign-currency sales order cannot be invoiced while it is off (403 `module_disabled`, and its invoicing hints say false) |
-| `recurring`, `cheques` | off | stored, editable and returned; no route is gated by them |
+| `recurring` | off | stops the company's periodic draft schedules and disables templates; keeps drafts, templates, holds and `at_date` posts; switching on does not restart schedules |
+| `cheques` | off | stored, editable and returned; no route is gated by it |
 | `approvals` | off | closes pending requests and releases approved drafts in this company, preserving evidence. Review and segregation stop; payment mode, invoice dating and statutory locks remain. |
 
+- `recurring_on_lock` (company scope, copied on branch creation) defaults to `refuse_notify`: hold locked entries.
+  `next_open_day` uses Odoo's first open accounting date for an unbound entry only. The scheduler checks the setting
+  when the document is due. `scheduled_document_count` counts periodic drafts for settings managers only.
 - `statement_locked_lines` (company scope, default `refuse_file`; a branch copies its parent's value) is what a bank
   statement import does with lines dated inside a locked period, for future imports only. `refuse_file` refuses the whole
   file (422 `period_locked` on `lines[i].date` of the first locked line, `details.rows` naming the file rows of all of
@@ -1261,6 +1288,25 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   under `exempt_paid`) lives in `liwan_sales_finance`. Partner limit reads require `finance.partners.read` +
   `finance.setup.read` in the exact working company; edits require both manage grants here plus `finance.setup.manage`
   in the immediate parent and target only active shared or exact-company commercial parties.
+- **Open cheques stay in the exposure.** A received customer cheque lowers the receivable at once, so a post-dated one
+  would free credit the bank may never pay. With the company choice `credit_open_cheques` = `count` (default; `ignore`
+  restores the stock figure; same card, rights, parent-copy on a new branch, presets and audit as `credit_limit_mode`, and
+  read in the company of the document being checked), the exposure adds back what the customer's posted incoming cheques
+  that are `in_hand` (also in a draft deposit) or `deposited` and not matched at the bank took out of the stock
+  `credit`: the part of the cheque's receivable line reconciled with invoices (so an invoice of 1,000 settled by a 980
+  cheque with a 2% discount stays 1,000 until it clears, and a cheque that settles several invoices counts once), plus
+  its open residual (an unallocated credit) only when that line belongs to the customer itself. A contact person's
+  unallocated cheque never lowered `credit`, so it adds nothing. Amounts are the booked company amounts. A cleared
+  cheque leaves it; a bounced or cancelled one is not counted (its invoice is open again), and a draft cheque counts
+  nothing. A deposit is cleared only when the whole batch is matched at the bank: when the bank matches only part of it,
+  all its cheques stay counted. The scope is that of `credit`: the commercial party's cheques across the root company and
+  its branches, and a cheque counts only while the cheques section of its own company is on. The search loads only
+  cheques whose transit line is unmatched or whose deposit still has an open reconcilable line, never the cleared
+  history. One definition serves every check: `account.move._build_credit_warning_message` (sales-order confirmation,
+  invoice warnings) adds `account.payment._liwan_open_cheque_amount` through `credit_limit.open_cheque_exposure`.
+  `GET /partners/<id>/credit-limit` returns it as `open_cheque_amount` (company currency; `null` unless the caller holds
+  `finance.payments.read` in the root company and is a member of it; `0` when no check applies: mode off, a customer with
+  no ceiling, `ignore`).
 
 ## Fiscal positions and Saudi import VAT
 

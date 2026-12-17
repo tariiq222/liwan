@@ -72,6 +72,7 @@ describe('finance analytic schemas', () => {
       partner: null, journal: { id: 1, name: 'Sales' }, date: '2026-10-18', invoice_date: '2026-10-18', invoice_date_due: null, payment_term: null, currency: 'SAR',
       amount_untaxed: 1000, amount_tax: 150, amount_total: 1150, amount_residual: 0, zatca_environment: null, ref: '', fiscal_position: null, debit_origin: null, credit_origin: null, zatca: null, allowed_actions: [], blocked_actions: [],
       approval: NO_APPROVAL_DETAIL,
+      schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null },
       lines: [{
         id: 1, name: 'x', product: null, account: null, quantity: 1, price_unit: 1000, discount: 0, taxes: [],
         price_subtotal: 1000, price_total: 1150, analytic_distribution: [share], asset_profile: null, asset: null, purchase_nature: null,

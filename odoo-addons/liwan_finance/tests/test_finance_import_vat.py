@@ -832,7 +832,7 @@ class TestFinanceImportVat(LiwanFinanceWriteCase):
         body = patched.json()
         self.assertEqual(body['fiscal_position']['id'], override_fp['id'])
         self.assertEqual(body['lines'][0]['taxes'], [{'id': dst.id, 'name': dst.name}])
-        self.assertEqual(body['blocked_actions'], [])
+        self.assertNotIn('post', [blocked['action'] for blocked in body['blocked_actions']])
         self.assertEqual(self.post_invoice(draft['id'])['state'], 'posted')
 
         # Clearing an override back to no fiscal position (partner without country) also clears fiscal_position_id.

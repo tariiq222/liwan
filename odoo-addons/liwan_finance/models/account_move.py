@@ -10,6 +10,7 @@ from .account_payment_cheque import CHEQUE_BOUNCE
 from .credit_limit import (
     commit_collected_invoice_post_warning,
     evaluate_collected_invoice_post,
+    open_cheque_exposure,
 )
 from .payment_transaction import remember_invoices
 from .purchase_tax import require_valid_move_taxes
@@ -67,6 +68,19 @@ class AccountMove(models.Model):
         'A company has one year-end closing entry per fiscal year.',
     )
 
+    def _build_credit_warning_message(self, record, current_amount=0.0, exclude_current=False, exclude_amount=0.0):
+        """Count the customer's uncollected incoming cheques as exposure, for invoices and sales orders alike.
+
+        A cheque already lowered the receivable (``credit``) at once, so a post-dated one would free credit the bank may
+        never pay. Stock adds ``current_amount`` to ``credit`` and ``credit_to_invoice``; the open cheques ride on it.
+        """
+        partner = record.partner_id.commercial_partner_id
+        if partner.credit_limit:
+            current_amount += open_cheque_exposure(partner, record.company_id)
+        return super()._build_credit_warning_message(
+            record, current_amount=current_amount, exclude_current=exclude_current, exclude_amount=exclude_amount,
+        )
+
     @api.model
     def _liwan_closing_entry(self, values):
         return self.with_context(_closing=_CLOSING).create(values).with_env(self.env)
@@ -105,13 +119,15 @@ class AccountMove(models.Model):
             if vals.get('reversed_entry_id') in self.env.cr.precommit.data.get(_REVERSAL, ()):
                 # The reversal wizard defaults future credits to auto-post. They need their own poster.
                 vals['auto_post'] = 'no'
+            self._liwan_prepare_schedule_create(vals)
         with marked(self.env, {'liwan.finance.creating': [True]}):
             # CE copy() runs dynamic line sync on its source. Exclude frozen drafts only;
             # posted source invoices must still participate in credit-note tax recomputation.
             source = self.filtered(lambda move: not (move.state == 'draft' and move.liwan_approval_request_id))
             moves = super(AccountMove, source).create(vals_list)
         for move in moves.filtered(lambda item: item.auto_post != 'no'):
-            control.check_schedule(move)
+            control.lock_policies(move.company_id)
+            control.check_schedule(move, move.auto_post)
         remember_invoices(moves)
         return moves
 
@@ -120,6 +136,9 @@ class AccountMove(models.Model):
             raise AccessError(self.env._('The cheque entry origin cannot be changed.'))
         if vals.get('state') in ('draft', 'cancel'):
             self._liwan_guard_cheque_move_lifecycle()
+        if self._liwan_cron_drop(vals):
+            return self._liwan_recover_schedule()
+        vals = self._liwan_prepare_schedule_write(vals)
         if 'reversed_entry_id' in vals and any(move.reversed_entry_id.id != vals['reversed_entry_id'] for move in self):
             raise AccessError(self.env._('The document origin cannot be changed.'))
         if {'tax_cash_basis_rec_id', 'reversed_entry_id'}.intersection(vals):
@@ -130,15 +149,20 @@ class AccountMove(models.Model):
             raise AccessError(self.env._('A closing year cannot be edited.'))
         if vals.get('state') == 'posted' and any(not control.is_posting(move) for move in self):
             raise AccessError(self.env._('Use the posting action.'))
-        if vals.get('auto_post', 'no') != 'no':
-            for move in self:
-                control.check_schedule(move)
         control.guard_edit(self, vals)
+        if self._liwan_schedule_metadata_write(vals):
+            # CE's invoice sync writes dirty flags even for metadata. Frozen drafts must keep their lines untouched.
+            return super(AccountMove, self.with_context(skip_invoice_sync=True)).write(vals)
         return super().write(vals)
 
     def unlink(self):
         self._liwan_guard_cheque_move_lifecycle()
         control.guard_edit(self)
+        if self._liwan_has_recurring_copies():
+            raise PostingRefused(
+                self.env._('This document is the origin of a recurring series and cannot be deleted.'),
+                'has_recurring_copies',
+            )
         return super().unlink()
 
     def button_draft(self):
@@ -289,6 +313,8 @@ class AccountMove(models.Model):
         """
         if not self:
             return super()._post(soft)
+        if soft and self._liwan_scheduled_batch():
+            return self._liwan_post_scheduled_batch()
         controlled = self.filtered(lambda move: move._liwan_posting_kind().policy and not move.origin_payment_id)
         control.lock_documents(controlled)
         self._liwan_require_postable(soft)
@@ -303,11 +329,11 @@ class AccountMove(models.Model):
         today = fields.Date.context_today(self)
         ready = controlled.filtered(lambda move: not soft or move.date <= today)
         for move in controlled - ready:
-            control.check_schedule(move)
+            control.check_schedule(move, move.auto_post if move.auto_post != 'no' else 'at_date')
+        scheduled = self.filtered(lambda move: soft and move.date <= today and move.auto_post != 'no')
+        for move in scheduled:
+            move._liwan_require_unattended()
         for move in ready:
-            if soft and move.auto_post != 'no':
-                # Recheck pre-existing schedules against the policy in force on the due date.
-                control.check_schedule(move)
             control.check_post(move)
         with self.env.cr.savepoint(), control.posting(ready | (self - controlled)):
             for move in ready.filtered(control.rewrite_date):
@@ -317,6 +343,9 @@ class AccountMove(models.Model):
             self._liwan_require_postable(soft)
             warned = {move.id for move in ready if evaluate_collected_invoice_post(move)}
             posted = super()._post(soft)
+            for move in posted & scheduled:
+                move._liwan_log_scheduled_post()
+            posted.filtered('liwan_hold_reason')._liwan_clear_hold()
             for move in (posted & ready).filtered('liwan_approval_request_id'):
                 control.consume(move)
             for move in posted:

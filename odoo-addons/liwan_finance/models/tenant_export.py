@@ -101,6 +101,8 @@ FISCAL_POSITION_FIELDS = (
 )
 MOVE_FIELDS = (
     'id',
+    'auto_post', 'auto_post_until', 'auto_post_origin_id',
+    'liwan_recurring_author_id', 'liwan_recurring_anchor_date', 'liwan_hold_reason',
     'name',
     'ref',
     'date',
@@ -296,6 +298,15 @@ class LiwanFinanceTenantExport(models.AbstractModel):
             model_dataset(self.env, APP, 'finance_check_deposits', 'Cheque deposits', 'account.check.deposit',
                           fields=('id', 'company_id', 'name', 'state', 'deposit_date', 'journal_id', 'bank_journal_id',
                                   'currency_id', 'move_id', 'check_payment_ids', 'total_amount', 'check_count')),
+            model_dataset(
+                self.env, APP, 'finance_entry_templates', 'Entry templates', 'account.move.template',
+                fields=('id', 'name', 'company_id', 'journal_id', 'ref', 'active', 'create_date', 'write_date'),
+            ),
+            model_dataset(
+                self.env, APP, 'finance_entry_template_lines', 'Entry template lines', 'account.move.template.line',
+                fields=('id', 'template_id', 'sequence', 'name', 'account_id', 'partner_id', 'analytic_distribution',
+                        'type', 'python_code', 'move_line_type', 'company_id'),
+            ),
             model_dataset(
                 self.env, APP, 'finance_partners', 'Finance partners', 'res.partner',
                 fields=PARTNER_FIELDS,

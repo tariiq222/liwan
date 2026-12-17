@@ -18,6 +18,7 @@
       "values": {
         "cheques_postdated": "on",
         "credit_limit_mode": "block",
+        "credit_open_cheques": "count",
         "modules": {
           "cheques": true,
           "multi_currency": true
@@ -35,6 +36,7 @@
       "values": {
         "cheques_postdated": "on",
         "credit_limit_mode": "warn",
+        "credit_open_cheques": "count",
         "modules": {
           "cheques": true,
           "multi_currency": true
@@ -52,6 +54,7 @@
       "values": {
         "cheques_postdated": "on",
         "credit_limit_mode": "block",
+        "credit_open_cheques": "count",
         "modules": {
           "cheques": true,
           "multi_currency": true

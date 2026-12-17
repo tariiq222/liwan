@@ -232,6 +232,34 @@
       "handler": "delete_entry",
       "no_capability_reason": null
     },
+    "DELETE /api/v1/finance/entries/{entry_id}/schedule": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.entries.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "unschedule_entry",
+      "no_capability_reason": null
+    },
+    "DELETE /api/v1/finance/entry-templates/{template_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.entries.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "delete_entry_template",
+      "no_capability_reason": null
+    },
     "DELETE /api/v1/finance/invoices/{invoice_id}": {
       "addon": "liwan_finance",
       "auth": "user",
@@ -244,6 +272,20 @@
         "finance.enabled"
       ],
       "handler": "delete_invoice",
+      "no_capability_reason": null
+    },
+    "DELETE /api/v1/finance/invoices/{invoice_id}/schedule": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.invoices.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "unschedule_invoice",
       "no_capability_reason": null
     },
     "DELETE /api/v1/finance/zakat/adjustments/{adjustment_id}": {
@@ -2740,6 +2782,34 @@
         "finance.enabled"
       ],
       "handler": "entry_approval",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/entry-templates": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.entries.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "list_entry_templates",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/entry-templates/{template_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.entries.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "get_entry_template",
       "no_capability_reason": null
     },
     "GET /api/v1/finance/fiscal-positions": {
@@ -8655,6 +8725,20 @@
       "handler": "patch_entry",
       "no_capability_reason": null
     },
+    "PATCH /api/v1/finance/entry-templates/{template_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.entries.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "patch_entry_template",
+      "no_capability_reason": null
+    },
     "PATCH /api/v1/finance/fiscal-positions/{position_id}": {
       "addon": "liwan_finance",
       "auth": "user",
@@ -12123,6 +12207,34 @@
         "finance.enabled"
       ],
       "handler": "unreconcile_entry",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/entry-templates": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.entries.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "create_entry_template",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/entry-templates/{template_id}/entries": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.entries.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "generate_entry",
       "no_capability_reason": null
     },
     "POST /api/v1/finance/fiscal-positions": {
@@ -16563,6 +16675,34 @@
       "capability_source": "body",
       "feature_keys": [],
       "handler": "set_access",
+      "no_capability_reason": null
+    },
+    "PUT /api/v1/finance/entries/{entry_id}/schedule": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.entries.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "schedule_entry",
+      "no_capability_reason": null
+    },
+    "PUT /api/v1/finance/invoices/{invoice_id}/schedule": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.invoices.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "schedule_invoice",
       "no_capability_reason": null
     },
     "PUT /api/v1/helpdesk/tickets/{ticket_id}/opportunity": {

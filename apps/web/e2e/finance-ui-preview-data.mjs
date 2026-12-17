@@ -45,9 +45,11 @@ const states = [{ id: 1, name: RIYADH.name, code: 'RD' }, { id: 2, name: MAKKAH.
 
 const SALES_JOURNAL = { id: 1, name: 'مبيعات العملاء' }
 const APPROVAL_SUMMARY = { required: false, status: 'not_required', frozen: false, request_id: null, revision: null, document_revision: 0, allowed_actions: [], blocked_actions: [] }
+const NO_SCHEDULE = { auto_post: 'no', until: null, origin_id: null, author: null, held: null }
 const draft = (id, move_type, partner, total) => ({
   id, name: null, move_type, state: 'draft', payment_state: 'not_paid', partner, journal: SALES_JOURNAL, date: '2026-10-01', invoice_date: null, invoice_date_due: null, payment_term: null,
   currency: 'SAR', amount_untaxed: total / 1.15, amount_tax: total - total / 1.15, amount_total: total, amount_residual: total, zatca_environment: null,
+  schedule: NO_SCHEDULE,
   approval: APPROVAL_SUMMARY,
 })
 const invoices = [
@@ -110,6 +112,8 @@ const financeSettings = {
   statement_locked_lines: 'refuse_file',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
+  recurring_on_lock: 'refuse_notify',
+  scheduled_document_count: 0,
   fx_revaluation_method: 'open_items',
   fx_reversal: 'next_day',
   payment_posting_mode: 'immediate',
@@ -128,6 +132,7 @@ const financeSettings = {
   own_policy: null,
   pending_approval_count: 0,
   credit_limit_mode: 'warn',
+  credit_open_cheques: 'count',
   account_default_credit_limit: 10000,
   can_manage: false,
   revision: 1,
@@ -147,7 +152,7 @@ export function financePreviewData(path, url) {
     const partnerId = Number(route.split('/')[5])
     const partner = partners.find(row => row.id === partnerId)
     if (!partner) return null
-    return { partner_id: partner.id, currency: 'SAR', credit_limit: 10000, use_partner_credit_limit: false, account_default_credit_limit: 10000, can_manage: false }
+    return { partner_id: partner.id, currency: 'SAR', credit_limit: 10000, use_partner_credit_limit: false, account_default_credit_limit: 10000, open_cheque_amount: 0, can_manage: false }
   }
   if (route.startsWith('/api/v1/finance/partners/')) {
     const found = byId(partners, route, '/api/v1/finance/partners')

@@ -10,6 +10,7 @@ const followingDefault = FinancePartnerCreditLimitSchema.parse({
   credit_limit: 7500,
   use_partner_credit_limit: false,
   account_default_credit_limit: 7500,
+  open_cheque_amount: 0,
   can_manage: true,
 })
 
@@ -61,4 +62,8 @@ export const CustomLimit: Story = {
 export const ReadOnly: Story = {
   name: 'عرض فقط بلا رابط تعديل',
   parameters: serve(readOnly),
+}
+export const WithUncollectedCheques: Story = {
+  name: 'شيكات غير محصّلة ضمن الانكشاف',
+  parameters: serve(FinancePartnerCreditLimitSchema.parse({ ...custom, open_cheque_amount: 2500 })),
 }

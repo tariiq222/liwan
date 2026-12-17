@@ -43,7 +43,9 @@ def can_release(doc, record):
 
 
 def creator_blocked(doc):
-    return control.segregation(doc) == 'create_approve_post' and doc.env.uid in control.creators(doc)
+    return control.segregation(doc) == 'create_approve_post' and (
+        control.unknown_creator(doc) or doc.env.uid in control.creators(doc)
+    )
 
 
 def _document(doc, *, manage=False):

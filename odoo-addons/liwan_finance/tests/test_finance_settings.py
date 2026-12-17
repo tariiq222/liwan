@@ -305,11 +305,15 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         self.switch_to(branch)
         self.assertRefused(self.api('PATCH', SETTINGS, json={'locked_depreciation': 'refuse', 'revision': 1}), 403, 'forbidden')
         self.assertRefused(self.api('PATCH', SETTINGS, json={'locked_bill_date': 'refuse', 'revision': 1}), 403, 'forbidden')
+        self.assertRefused(self.api('PATCH', SETTINGS, json={'recurring_on_lock': 'next_open_day', 'revision': 1}), 403, 'forbidden')
         self.assertEqual((self.row(branch).locked_depreciation, self.row(branch).locked_bill_date), ('carry_forward', 'first_open_period'))
 
     def test_new_branch_copies_locked_depreciation_and_bill_date_from_parent(self):
-        self.api('PATCH', SETTINGS, json={'locked_depreciation': 'refuse', 'locked_bill_date': 'refuse', 'revision': 1})
+        self.api('PATCH', SETTINGS, json={'locked_depreciation': 'refuse', 'locked_bill_date': 'refuse',
+                                         'recurring_on_lock': 'next_open_day', 'revision': 1})
         branch = self.branch_of(self.company)
+        self.assertEqual(self.row(branch).recurring_on_lock, 'next_open_day')
+        self.assertRefused(self.api('PATCH', SETTINGS, json={'recurring_on_lock': 'refuse_notify', 'revision': 1}), 409, 'conflict')
         self.assertEqual((self.row(branch).locked_depreciation, self.row(branch).locked_bill_date), ('refuse', 'refuse'))
         self.api('PATCH', SETTINGS, json={'locked_depreciation': 'carry_forward', 'locked_bill_date': 'first_open_period', 'revision': 2})
         self.assertEqual((self.row(branch).locked_depreciation, self.row(branch).locked_bill_date), ('refuse', 'refuse'))
@@ -733,7 +737,7 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
             with self.subTest(key=key):
                 self.assertTrue(item['values']['modules']['multi_currency'])
                 keys = {'modules', 'cheques_postdated', 'credit_limit_mode'}
-                self.assertEqual(set(item['values']), keys if key == 'services' else keys | {'policy'})
+                self.assertEqual(set(item['values']), keys if key == 'services' else keys | {'policy', 'credit_open_cheques'})
                 self.assertEqual(item['values'], SECTOR_PRESETS[key])
         # Services leave the defaults as they are; the others also switch cheques on.
         self.assertEqual({key: item['matches'] for key, item in items.items()}, {

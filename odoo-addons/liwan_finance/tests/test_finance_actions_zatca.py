@@ -17,7 +17,9 @@ class TestFinanceActionsZatca(LiwanZatcaCase):
 
     def test_a_draft_on_an_unonboarded_zatca_journal_cannot_be_posted(self):
         draft = self.create_invoice(self.invoice_body(partner_id=self.b2b_buyer.id))
-        self.assertEqual(self.actions(draft), ({'edit', 'delete', 'cancel'}, {'post': 'zatca_not_onboarded'}))
+        self.assertEqual(self.actions(draft), (
+            {'edit', 'delete', 'cancel'}, {'post': 'zatca_not_onboarded', 'schedule': 'module_disabled'},
+        ))
         self.assertRefused(self.api('POST', f'{INVOICES}/{draft["id"]}/post', json={}), 422, 'zatca_not_onboarded')
 
     def test_an_onboarded_journal_posts_and_waits_for_the_submission(self):

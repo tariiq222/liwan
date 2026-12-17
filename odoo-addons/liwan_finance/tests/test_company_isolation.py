@@ -42,6 +42,7 @@ RECORD_ROUTES = {
     'invoice': '/api/v1/finance/invoices/{}',
     'zatca': '/api/v1/finance/invoices/{}/zatca',
     'entry': '/api/v1/finance/entries/{}',
+    'template': '/api/v1/finance/entry-templates/{}',
     'invoice_review': '/api/v1/finance/invoices/{}/approval',
     'entry_review': '/api/v1/finance/entries/{}/approval',
     'payment_review': '/api/v1/finance/payments/{}/approval',
@@ -60,7 +61,7 @@ RECORD_ROUTES = {
 }
 
 
-EXPECTED_GET_RECORD_ROUTES = 34
+EXPECTED_GET_RECORD_ROUTES = 35
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -126,6 +127,12 @@ class TestFinanceCompanyIsolation(CompanyIsolationCase):
             ], limit=1)
             bank = cls.env['account.journal'].search([('company_id', '=', company.id), ('type', '=', 'bank')], limit=1)
             general = cls.env['account.journal'].search([('company_id', '=', company.id), ('type', '=', 'general')], limit=1)
+            cls.env['liwan.finance.settings']._liwan_ensure(company).write({'module_recurring': True})
+            cls.recs[tag]['template'] = cls.env['account.move.template'].with_company(company).create({
+                'company_id': company.id, 'journal_id': general.id, 'name': f'Template {tag}',
+                'line_ids': [Command.create({'sequence': 1, 'name': 'Rent', 'move_line_type': 'dr',
+                                             'account_id': cls.chart_account('106002', company).id})],
+            })
             profile = cls.env['account.asset.profile'].with_company(company).create({
                 'name': f'Profile {tag.upper()}', 'company_id': company.id,
                 'account_asset_id': cls.chart_account('106002', company).id,
@@ -233,6 +240,7 @@ class TestFinanceCompanyIsolation(CompanyIsolationCase):
 
     def test_entry_record_is_company_scoped(self):
         self.assert_matrix('entry')
+        self.assert_matrix('template')
 
     def test_approval_details_are_company_scoped(self):
         self.assert_matrix('payment')
@@ -449,6 +457,7 @@ cover_isolation_routes((
     '/api/v1/finance/invoices/<int:invoice_id>',
     '/api/v1/finance/invoices/<int:invoice_id>/zatca',
     '/api/v1/finance/entries/<int:entry_id>',
+    '/api/v1/finance/entry-templates/<int:template_id>',
     '/api/v1/finance/bank-statements/<int:statement_id>',
     '/api/v1/finance/budgets/<int:budget_id>',
     '/api/v1/finance/assets/<int:asset_id>',

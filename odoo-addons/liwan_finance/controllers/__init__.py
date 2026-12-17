@@ -30,6 +30,7 @@ from . import (
     finance_partners,
     finance_payment_terms,
     finance_payments,
+    finance_recurring,
     finance_reports,
     finance_settings,
     finance_setup,

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { FinanceAnalyticShareSchema } from './analytic'
 import { FinanceApprovalDetailSchema, FinanceApprovalSummarySchema } from './approvals'
 import { FinancePurchaseNatureSchema } from './fiscal-positions'
+import { FinanceScheduleSchema } from './recurring'
 import { currency, day, FinanceActionBlockReasonSchema, FinanceRefSchema, financeActions, id, list, money, PATCH_MESSAGE, requirePatchField, text } from './shared'
 import { FinanceZatcaModeSchema } from './setup'
 import { FinanceZatcaSubmissionSchema } from './zatca'
@@ -17,6 +18,7 @@ export const FinancePaymentStateSchema = z.enum([
 ])
 
 export const FinanceInvoiceActionSchema = z.enum([
+  'schedule', 'unschedule',
   'edit', 'delete', 'post', 'reset_to_draft', 'cancel', 'debit_note', 'credit_note', 'register_payment', 'pdf', 'zatca_submit', 'zatca_retry',
 ])
 
@@ -42,6 +44,7 @@ export const FinanceInvoiceSchema = z.object({
   amount_residual: z.number(),
   /** The ZATCA environment the document was created in; a sandbox or simulation one is a test document. Null for a document with no ZATCA submission. */
   zatca_environment: FinanceZatcaModeSchema.nullable(),
+  schedule: FinanceScheduleSchema,
   approval: FinanceApprovalSummarySchema,
 }).strict()
 
@@ -326,6 +329,7 @@ export * from './creditLimit'
 export * from './currency'
 export * from './fiscal-positions'
 export * from './journal-entries'
+export * from './recurring'
 export * from './lookups'
 export * from './partners'
 export * from './payments'

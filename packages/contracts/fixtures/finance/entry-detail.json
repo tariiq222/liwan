@@ -81,5 +81,12 @@
   ],
   "name": "EXCH/2025/02/0001",
   "ref": "Currency revaluation 2025-01-31",
+  "schedule": {
+    "author": null,
+    "auto_post": "no",
+    "held": null,
+    "origin_id": null,
+    "until": null
+  },
   "state": "posted"
 }
