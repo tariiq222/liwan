@@ -13,7 +13,7 @@ from odoo import api, models
 from .approval_control import canonical, post_block
 from .posting_source import source_managed
 from .purchase_tax import invoice_tax_post_block
-from .vendor_withholding import REQUIRED, missing_coverage
+from .vendor_withholding import REQUIRED, advance_blocked, missing_coverage
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_finance.models.posting_gate import (
     accounting_date,
@@ -169,12 +169,16 @@ class LiwanFinanceActions(models.AbstractModel):
         frozen = 'approval_frozen' if payment.state == 'draft' and canonical(payment).liwan_approval_request_id else None
         # The same evaluator as the posting: a staged settlement of an uncovered bill, or a withholding payment that
         # would settle something it was not registered for.
-        uncovered = (REQUIRED if payment.state == 'draft' and payment.liwan_intent_ids
-                     and missing_coverage(payment.liwan_intent_ids.move_line_id.move_id) else None)
+        uncovered = REQUIRED if payment.state == 'draft' and (
+            (payment.liwan_intent_ids and missing_coverage(payment.liwan_intent_ids.move_line_id.move_id))
+            or advance_blocked(payment)
+        ) else None
         reused = REQUIRED if payment.withholding_line_ids else None
+        # A cancelled withholding payment stays final (its lines were computed for the bills it settled).
+        revival_block = 'payment_intent_stale' if payment.withholding_line_ids else None
         offers = [
             ('cancel', 'finance.payments.post' if posted else 'finance.payments.manage', locked if posted else frozen) if not revivable else None,
-            ('reset_to_draft', 'finance.payments.post' if payment.move_id else 'finance.payments.manage', locked) if revivable else None,
+            ('reset_to_draft', 'finance.payments.post' if payment.move_id else 'finance.payments.manage', locked or revival_block) if revivable else None,
             ('post', 'finance.payments.post', locked or uncovered or post_block(payment)) if payment.state == 'draft' else None,
             ('edit', 'finance.payments.manage', frozen) if editable else None,
             ('allocate', 'finance.payments.manage', reused) if posted and unallocated > 0 else None,

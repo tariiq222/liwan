@@ -703,7 +703,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_payment.py",
-      "line": 21,
+      "line": 22,
       "class": "AccountPaymentRegister",
       "model": "account.payment.register",
       "method": "_init_payments",
@@ -716,6 +716,25 @@
           "decorators": [],
           "params": "self, to_process, edit_mode ~ False",
           "body_sha256": "14e70858a5881555"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/chart_template.py",
+      "line": 8,
+      "class": "AccountChartTemplate",
+      "model": "account.chart.template",
+      "method": "_post_load_data",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/chart_template.py",
+          "line": 700,
+          "class": "AccountChartTemplate",
+          "decorators": [],
+          "params": "self, template_code, company, template_data",
+          "body_sha256": "3c4d6f2f6e32247f"
         }
       ]
     },

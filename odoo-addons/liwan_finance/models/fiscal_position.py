@@ -361,10 +361,26 @@ def tax_edit_guard_reason(tax, changed_fields):
     return None
 
 
+def withholding_tax_in_use(tax):
+    """Whether an open document uses the withholding ``tax``: a draft vendor bill, or a posted one not yet settled."""
+    if not is_wht_tax(tax):
+        return False
+    return bool(tax.env['account.move.line'].search_count([
+        ('tax_ids', 'in', tax.ids), ('move_id.move_type', 'in', ('in_invoice', 'in_refund')),
+        '|', ('parent_state', '=', 'draft'),
+        '&', ('parent_state', '=', 'posted'), ('move_id.payment_state', 'not in', ('paid', 'reversed', 'in_payment')),
+    ], limit=1))
+
+
 def tax_archive_guard_reason(tax):
     """Return ``(reason, message)`` if archiving ``tax`` would break a protected localization tax or live mapping."""
     env = tax.env
     company = _scoped_record_company(tax)
+    if withholding_tax_in_use(tax):
+        return (
+            'withholding_in_use',
+            env._('Open vendor bills use this withholding tax: settle or correct them before archiving it.'),
+        )
     if is_protected_localization_tax(env, company, tax):
         return (
             'protected_position',

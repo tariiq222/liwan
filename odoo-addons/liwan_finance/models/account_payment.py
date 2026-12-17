@@ -7,6 +7,7 @@ from .payment_intent import PAYMENT_FIELDS, REGISTER, WITHHOLDING_FIELDS
 from .payment_transaction import gateway_ids
 from .posting_gate import PostingRefused, is_period_locked
 from .posting_source import source_kind
+from .vendor_withholding import REGISTERED, check_advance_payment
 from odoo.addons.liwan_core.models.protected_write import marked
 
 PAIR = 'paired_internal_transfer_payment_id'
@@ -19,9 +20,12 @@ class AccountPaymentRegister(models.TransientModel):
     _inherit = 'account.payment.register'
 
     def _init_payments(self, to_process, edit_mode=False):
-        """Only the CE calculator can supply ledger inputs for an immediate registration."""
+        """Only the CE calculator can supply ledger inputs for an immediate registration. The payments it creates are
+        settlements of the selected bills, never advances (``vendor_withholding.advance_blocked``)."""
         with marked(self.env, {REGISTER: self.ids}):
-            return super()._init_payments(to_process, edit_mode=edit_mode)
+            payments = super()._init_payments(to_process, edit_mode=edit_mode)
+        self.env.cr.precommit.data.setdefault(REGISTERED, set()).update(payments.ids)
+        return payments
 
 
 class AccountPaymentWithholdingLine(models.Model):
@@ -77,6 +81,8 @@ class AccountPayment(models.Model):
                 )
             if payment.state != 'draft':
                 raise PostingRefused(self.env._('Only draft payments can be posted.'), 'not_draft')
+            # A draft made before enforce or before its party was flagged is checked again when it posts.
+            check_advance_payment(payment)
             control.check_post(payment)
 
     @api.model_create_multi
@@ -130,10 +136,17 @@ class AccountPayment(models.Model):
                     raise PostingRefused(self.env._('A transfer leg cannot be edited: cancel the transfer and create it again.'), 'transfer_leg')
                 if ordinary.liwan_intent_ids:
                     raise PostingRefused(self.env._('Cancel the draft and register the payment again.'), 'payment_intent_stale')
+            if 'state' in vals and vals['state'] == 'draft' and ordinary.withholding_line_ids:
+                # Its withholding was computed for the bills it settled; a revived payment would post it again
+                # against nothing. A cancelled withholding payment stays final: register a new one.
+                raise PostingRefused(self.env._('Cancel the draft and register the payment again.'), 'payment_intent_stale')
             if 'state' in vals and any(payment.id not in self.env.cr.precommit.data.get(PAIR_UPDATE, ())
                                        for payment in ordinary if payment.paired_internal_transfer_payment_id):
                 raise PostingRefused(self.env._('Update both transfer legs together.'), 'transfer_leg')
-        return super().write(vals)
+        result = super().write(vals)
+        if ordinary and {'partner_id', 'payment_type', 'partner_type', 'amount', 'currency_id'}.intersection(vals):
+            check_advance_payment(ordinary.filtered(lambda payment: payment.state == 'draft'))
+        return result
 
     def unlink(self):
         control.guard_edit(self)

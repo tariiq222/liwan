@@ -9,7 +9,6 @@ from .write_common import INVOICES, PASSWORD, PAYMENTS
 
 REPORT = '/api/v1/finance/reports/withholding'
 PREVIEW = f'{PAYMENTS}/withholding-preview'
-SETTINGS = '/api/v1/finance/settings'
 OCTOBER = '?date_from=2026-10-01&date_to=2026-10-31'
 NOVEMBER = '?date_from=2026-11-01&date_to=2026-11-30'
 
@@ -32,11 +31,6 @@ class TestFinanceWithholdingSettlement(VendorWithholdingCase):
 
     def residual(self, bill):
         return self.api('GET', f"{INVOICES}/{bill['id']}").json()['amount_residual']
-
-    def payment_mode(self, value):
-        settings = self.api('GET', SETTINGS).json()
-        response = self.api('PATCH', SETTINGS, json={'revision': settings['revision'], 'payment_posting_mode': value})
-        self.assertEqual(response.status_code, 200, response.text)
 
     # ---- acceptance: enforce refuses before money moves ----
 
@@ -261,6 +255,9 @@ class TestFinanceWithholdingSettlement(VendorWithholdingCase):
         self.assertEqual(result.json()['details']['setup'], ['tax_active'])
         self.managerial_d.active = True
         unnumbered = self.bill(self.service_line(self.managerial_d))
+        # The chart load numbered it; a sequence removed later is refused as missing setup, the safety net.
+        self.assertTrue(self.managerial_d.withholding_sequence_id)
+        self.managerial_d.withholding_sequence_id = False
         result = self.pay(unnumbered)
         self.assertRefused(result, 422, 'withholding_setup_missing')
         self.assertEqual(result.json()['details']['setup'], ['withholding_sequence_id'])

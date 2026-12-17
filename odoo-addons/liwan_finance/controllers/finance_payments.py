@@ -21,7 +21,7 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
-from odoo.addons.liwan_finance.models.approval_control import lock_policies
+from odoo.addons.liwan_finance.models.approval_control import lock, lock_policies
 from odoo.addons.liwan_finance.models.payment_intent import pin_withholding_outstanding
 from odoo.addons.liwan_finance.models.posting_gate import (
     PostingRefused,
@@ -31,7 +31,7 @@ from odoo.addons.liwan_finance.models.posting_gate import (
 )
 from odoo.addons.liwan_finance.models.posting_source import source_managed
 from odoo.addons.liwan_finance.models.vendor_withholding import (
-    check_advance,
+    check_advance_payment,
     check_register,
 )
 from odoo.addons.liwan_finance.serializers.parsing import parse_id_list, reject_unknown
@@ -323,6 +323,9 @@ class FinancePaymentController(http.Controller):
         values, journal = _wizard_values(parsed, invoices)
 
         def register():
+            # Two registrations of one bill do not interleave: the second answers 409 conflict instead of computing its
+            # withholding from a residual the first is about to change.
+            lock(invoices)
             wizard = _register_wizard(invoices, values)
             check_register(wizard, invoices)
             if immediate:
@@ -394,10 +397,10 @@ class FinancePaymentController(http.Controller):
         # customer advance is an outbound payment to a customer).
         values['partner_type'] = parsed.get('partner_type') or ('customer' if parsed['payment_type'] == 'inbound' else 'supplier')
         values['partner_id'] = partner.id
-        attempt(lambda: check_advance(partner, parsed['payment_type'], values['partner_type'], request.env.company))
 
         def create():
             payment = request.env['account.payment'].create(values)
+            check_advance_payment(payment)
             if immediate:
                 payment.action_post()
             return payment

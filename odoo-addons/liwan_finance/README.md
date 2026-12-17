@@ -1095,9 +1095,20 @@ numbers its lines, `tax_cash_basis_journal_id` without cash basis for a G tax) a
 partial payment of several bills with a D tax. The stock register wizard derives the D lines from the bills (the
 registration body takes none); the payment stays gross: SAR 1,000 at 5% settles payable 1,000, credits outstanding 950
 and the liability 50, plus the stock base pair. A G tax pays the vendor 1,000 and its cash-basis entry recognises 52.63.
-A staged draft carries the derived lines (`liwan.finance.payment.intent` binds them in its fingerprint and compares
+Each chart company gets one numbering sequence (`liwan_finance.withholding_tax`, `WHT/<year>/`) on the deducted taxes
+that have none, when the chart loads, when a company is provisioned and on upgrade (`_liwan_provision_all`), as the
+installer; a configured sequence is never replaced. A withholding tax that open vendor bills (draft, or posted and
+unsettled) use is not archived (422 `invalid`, `details.reason` `withholding_in_use`, on the route and the ORM).
+An outgoing payment to a non-resident party is decided by the commercial partner and the money direction, never by
+`partner_type`: under `enforce` it is refused at creation, edit (partner, type, direction, amount, currency) and every
+posting (route, action offer, approval-driven, ORM) unless it was registered against bills, is a transfer leg, or is a
+refund to a non-resident customer that fits its open receivable credit. A bank line or a payment that settles a
+non-resident vendor's payable credit which is no bill (a manual entry) is refused the same way. A cancelled payment
+with withholding lines is not reset to draft (`payment_intent_stale`): register a new one. A registration locks its
+bills, so a concurrent one answers 409 `conflict`. A staged draft carries the derived lines (`liwan.finance.payment.intent` binds them in its fingerprint and compares
 them with a fresh calculation at posting; the approval digest covers them). A payment with withholding lines is never
-allocated again after an unallocation: cancel it and register again. Stock payment withholding lines are created only
+allocated again after an unallocation: cancel it and register again. `finance.payments.read` and `finance.bank.read`
+also read the root's taxes from a branch (`SHARED_SETUP_READERS`), because their routes serialize and check them. Stock payment withholding lines are created only
 by a registration, written only while their payment posts and never removed but with it.
 
 Payments answer `withholding_lines` (`{tax, kind, base, amount, currency, stage}`, `estimated` on a draft, `posted`,

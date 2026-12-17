@@ -279,6 +279,8 @@ class LiwanFinanceSettings(models.Model):
                 self._liwan_copy_parent_credit_limit(local, company, company.id in explicit)
             if company.parent_id:
                 self._liwan_effective(company).policy_ids._liwan_validate_effective(local)
+        if self.env.su:
+            self.env['account.tax']._liwan_provision_withholding_sequences(companies)
 
     @api.model
     def _liwan_current(self):

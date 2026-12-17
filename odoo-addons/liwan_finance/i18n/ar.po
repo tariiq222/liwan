@@ -2277,3 +2277,16 @@ msgstr "لا تُعدَّل بنود الاستقطاع: ألغِ الدفعة �
 #: code:addons/liwan_finance/models/account_payment.py:0
 msgid "Withholding lines cannot be removed: cancel the payment instead."
 msgstr "لا تُحذف بنود الاستقطاع: ألغِ الدفعة بدلًا من ذلك."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_tax.py:0
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "Open vendor bills use this withholding tax: settle or correct them before archiving it."
+msgstr "فواتير موردين مفتوحة تستخدم ضريبة الاستقطاع هذه: سدّدها أو صحّحها قبل أرشفتها."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_tax.py:0
+msgid "Only the installer provisions the withholding sequences."
+msgstr "المثبِّت وحده يجهّز تسلسلات الاستقطاع."

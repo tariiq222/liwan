@@ -61,6 +61,11 @@ class VendorWithholdingCase(LiwanFinanceWriteCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
+    def payment_mode(self, value):
+        settings = self.api('GET', SETTINGS).json()
+        response = self.api('PATCH', SETTINGS, json={'revision': settings['revision'], 'payment_posting_mode': value})
+        self.assertEqual(response.status_code, 200, response.text)
+
     def service_line(self, *withholding, price=1000, name='Office rent'):
         return {'name': name, 'quantity': 1, 'price_unit': price, 'purchase_nature': 'service',
                 'tax_ids': [self.rcp.id, *(tax.id for tax in withholding)]}
