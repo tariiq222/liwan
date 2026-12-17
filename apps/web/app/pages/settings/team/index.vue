@@ -35,11 +35,11 @@ const events = useAdminAuditLog({ limit: PREVIEW_ROWS }, () => shows('access-log
 const userRows = computed(() => (users.data.value?.items ?? []).map(user => userPreview(user, labels.value)))
 const roleRows = computed(() => (roles.data.value?.items ?? []).map(role => rolePreview(role, labels.value)))
 const eventRows = computed(() => (events.data.value?.items ?? []).map(event => eventPreview(event, t(AUDIT_ACTION_LABELS[event.action]), labels.value)))
-const previewDescription = (shown: number, total: number | undefined) =>
-  total !== undefined && shown > 0 ? t('settings.preview.latestOf', { shown, total }) : undefined
-const usersDescription = computed(() => previewDescription(userRows.value.length, users.data.value?.total))
-const rolesDescription = computed(() => previewDescription(roleRows.value.length, roles.data.value?.total))
-const eventsDescription = computed(() => previewDescription(eventRows.value.length, events.data.value?.total))
+const latestDescription = (shown: number, total: number | undefined) => total !== undefined && shown > 0 ? t('settings.preview.latestOf', { shown, total }) : undefined
+const showingDescription = (shown: number, total: number | undefined) => total !== undefined && shown > 0 ? t('settings.preview.showingOf', { shown, total }) : undefined
+const usersDescription = computed(() => latestDescription(userRows.value.length, users.data.value?.total))
+const rolesDescription = computed(() => showingDescription(roleRows.value.length, roles.data.value?.total))
+const eventsDescription = computed(() => latestDescription(eventRows.value.length, events.data.value?.total))
 const usersSearchPlaceholder = computed(() => {
   const total = users.data.value?.total
   return total !== undefined && total > 0

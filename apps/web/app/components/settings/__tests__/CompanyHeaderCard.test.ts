@@ -114,10 +114,13 @@ describe('CompanyHeaderCard', () => {
     expect(complete).not.toContain('company-completeness-toggle')
   })
 
-  it('keeps missing-field chips always visible on desktop and toggles them behind a compact mobile button', async () => {
+  it('keeps missing-field chips always visible on desktop and toggles them behind a delineated mobile touch row', async () => {
     const html = await render({ vat_registered: false, vat: null })
     expect(html).toContain('data-testid="company-completeness-toggle"')
     expect(html).toContain('aria-expanded="false"')
+    expect(html).toContain('min-h-[44px]')
+    expect(html).toContain('rounded-control border border-default bg-elevated/60')
+    expect(html).toContain('size-4 shrink-0')
     expect(html).toContain('sm:hidden')
     expect(html).toContain('hidden sm:flex')
 

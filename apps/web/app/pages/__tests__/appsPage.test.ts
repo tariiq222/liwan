@@ -188,7 +188,7 @@ describe('apps page', () => {
     expect(failedHtml).toContain('تعذّر تحميل هذا القسم.')
   })
 
-  it('renders the All/Pinned filter first on RTL start beside a single-row flex search input and uses a compact 4-column desktop grid', async () => {
+  it('renders the All/Pinned filter first on RTL start beside a single-row flex search input and uses a balanced 3-column desktop grid', async () => {
     const html = await renderShared(file, {}, {}, setup().opts)
     expect(html).toContain('data-testid="apps-toolbar"')
     expect(html).toContain('data-testid="apps-filter"')
@@ -199,7 +199,8 @@ describe('apps page', () => {
     expect(html).toContain('flex-1 min-w-0 sm:flex-none sm:w-72')
     expect(html).toContain('placeholder="ابحث عن تطبيق…"')
     expect(html.indexOf('data-testid="apps-filter"')).toBeLessThan(html.indexOf('data-testid="apps-search"'))
-    expect(html).toContain('grid gap-2 sm:grid-cols-2 sm:gap-(--liwan-gap-card) lg:grid-cols-3 xl:grid-cols-4')
+    expect(html).toContain('grid gap-2 sm:grid-cols-2 sm:gap-(--liwan-gap-card) lg:grid-cols-3')
+    expect(html).not.toContain('xl:grid-cols-4')
   })
 
   it('hides the search/filter toolbar when there are no apps or available add-ons', async () => {

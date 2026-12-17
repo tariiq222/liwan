@@ -33,7 +33,11 @@ async function archiveProcess() {
 </script>
 
 <template>
-  <SharedRecordSection variant="panel" :title="t('hr.leaveApproval.title')" :description="t('hr.leaveApproval.hint')">
+  <SharedRecordSection
+    variant="panel"
+    :title="t('hr.leaveApproval.title')"
+    :description="approval.process ? t('hr.leaveApproval.hint') : t('hr.leaveApproval.directHint')"
+  >
     <template v-if="approval.can_manage && !approval.process && !confirming" #actions>
       <UButton type="button" size="sm" color="neutral" variant="outline" icon="i-lucide-plus" :disabled="!hydrated" :label="t('hr.leaveApproval.default')" data-testid="hr-leave-approval-default" @click="confirming = true" />
     </template>

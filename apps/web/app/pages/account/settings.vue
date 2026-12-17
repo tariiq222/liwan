@@ -83,7 +83,7 @@ async function logout() {
     >
       <div class="flex flex-wrap items-center justify-between gap-3">
         <p class="text-sm text-muted">{{ t('account.sessionHint') }}</p>
-        <UButton type="button" color="neutral" variant="outline" size="sm" icon="i-lucide-log-out" :label="t('nav.logout')" :disabled="!hydrated" @click="logout" />
+        <UButton type="button" color="neutral" variant="outline" size="sm" icon="i-lucide-log-out" :ui="{ leadingIcon: 'rtl:rotate-180' }" :label="t('nav.logout')" :disabled="!hydrated" @click="logout" />
       </div>
     </SharedRecordSection>
   </SharedSettingsPage>

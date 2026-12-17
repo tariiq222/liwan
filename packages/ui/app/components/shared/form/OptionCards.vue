@@ -5,7 +5,7 @@
  * free application); a radio dot sits inside. It is a native radio group, so Tab, the arrow keys and Space work as in any
  * radio group. A card can be disabled with its own reason.
  */
-export interface OptionCard { value: string; label: string; description?: string; disabled?: boolean; disabledReason?: string }
+export interface OptionCard { value: string; label: string; description?: string; disabled?: boolean; disabledReason?: string; locked?: boolean }
 
 const props = defineProps<{
   modelValue?: string
@@ -41,6 +41,7 @@ const group = props.name ?? useId()
       <span class="flex items-center gap-2.5">
         <span class="liwan-option-dot" aria-hidden="true" />
         <span class="min-w-0 text-sm font-medium text-highlighted">{{ option.label }}</span>
+        <UIcon v-if="option.locked" name="i-lucide-lock" class="size-3.5 shrink-0 text-muted" aria-hidden="true" data-slot="option-lock" />
       </span>
       <span v-if="option.description" class="block text-sm leading-6 text-toned">{{ option.description }}</span>
       <span v-if="option.disabledReason" class="block text-sm leading-6 text-status-warning-foreground">{{ option.disabledReason }}</span>

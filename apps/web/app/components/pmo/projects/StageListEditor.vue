@@ -103,7 +103,12 @@ function commitRename(stage: StageRow) {
 }
 
 // --- fold --------------------------------------------------------------------
+const foldOptions = computed(() => [
+  { value: 'open', label: t('projects.stages.open') },
+  { value: 'folded', label: t('projects.stages.folded') },
+])
 function onFoldChange(stage: StageRow, fold: boolean) {
+  if (stage.fold === fold) return
   emit('fold', stage.id, fold)
 }
 
@@ -138,7 +143,7 @@ function confirmDelete(stageId: StageRow['id']) {
 </script>
 
 <template>
-  <div class="grid max-w-3xl gap-3">
+  <div class="grid max-w-4xl gap-3">
     <p v-if="stages.length === 0" class="text-sm text-muted">{{ t('projects.stages.empty') }}</p>
     <p v-else id="stage-reorder-help" class="text-xs text-toned">{{ t('projects.stages.reorderHelp') }}</p>
 
@@ -178,16 +183,15 @@ function confirmDelete(stageId: StageRow['id']) {
         </div>
 
         <div class="flex shrink-0 items-center gap-2 text-sm" data-testid="stage-fold-control">
-          <span class="text-muted">{{ t('projects.stages.fold') }}</span>
-          <USwitch
-            :model-value="stage.fold"
+          <span class="text-xs text-muted">{{ t('projects.stages.boardColumn') }}</span>
+          <SharedSegmentedControl
+            size="sm"
+            :model-value="stage.fold ? 'folded' : 'open'"
+            :items="foldOptions"
+            :label="`${t('projects.stages.boardColumn')}: ${stage.name}`"
             :disabled="disabled"
-            :aria-label="t('projects.stages.fold')"
-            @update:model-value="(v) => onFoldChange(stage, !!v)"
+            @update:model-value="onFoldChange(stage, $event === 'folded')"
           />
-          <span class="min-w-10 text-xs font-medium text-toned" data-testid="stage-fold-state">
-            {{ t(stage.fold ? 'projects.stages.folded' : 'projects.stages.expanded') }}
-          </span>
         </div>
 
         <div class="flex shrink-0 items-center gap-1">

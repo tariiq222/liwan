@@ -34,9 +34,9 @@ function card(approval: HrLeaveApprovalProcess, createDefault = vi.fn().mockReso
     const app = Vue.createSSRApp(Vue.defineComponent({ setup: () => ({ ...state, approval, t: (key: string, values?: { number: number }) => values ? `${key}#${values.number}` : key }), render }))
     for (const name of ['SharedRecordSection', 'SharedSubCard', 'SharedInlineConfirm', 'UAlert']) {
       app.component(name, Vue.defineComponent({
-        props: ['title'],
+        props: ['title', 'description'],
         setup(props, { slots }) {
-          return () => Vue.h('div', { 'data-component': name }, [
+          return () => Vue.h('div', { 'data-component': name, 'data-description': props.description }, [
             props.title,
             slots.actions ? Vue.h('div', { 'data-slot': 'actions' }, slots.actions()) : null,
             slots.default?.(),
@@ -51,8 +51,9 @@ function card(approval: HrLeaveApprovalProcess, createDefault = vi.fn().mockReso
 }
 
 describe('leave approval settings card', () => {
-  it('lists the stages by resolver label or reviewer names and links to the process editor for a manager', async () => {
+  it('lists the stages by resolver label or reviewer names, shows the ordered-stage description, and links to the process editor for a manager', async () => {
     const html = await card(withProcess).html()
+    expect(html).toContain('data-description="hr.leaveApproval.hint"')
     expect(html).toContain('hr.leaveApproval.stage#1: Direct manager')
     expect(html).toContain('Direct manager (time-off approver)')
     expect(html).toContain('Nora, Khalid')
@@ -62,11 +63,15 @@ describe('leave approval settings card', () => {
   it('does not offer the editor to a reader', async () => {
     expect(await card({ ...withProcess, can_manage: false }).html()).not.toContain('hr-leave-approval-edit')
   })
-  it('offers the default process only to a manager, and asks inline before creating it', async () => {
-    expect(await card({ ...without, can_manage: false }).html()).not.toContain('hr-leave-approval-default')
+  it('leads with direct-approval copy when no process exists, offers the default process only to a manager, and asks inline before creating it', async () => {
+    const readerHtml = await card({ ...without, can_manage: false }).html()
+    expect(readerHtml).toContain('data-description="hr.leaveApproval.directHint"')
+    expect(readerHtml).not.toContain('hr-leave-approval-default')
     const c = card(without)
     const beforeConfirm = await c.html()
-    expect(beforeConfirm).toMatch(/data-slot="actions"[\s\S]*hr-leave-approval-default/)
+    expect(beforeConfirm).toContain('data-description="hr.leaveApproval.directHint"')
+    expect(beforeConfirm).not.toContain('data-description="hr.leaveApproval.hint"')
+    expect(beforeConfirm).toMatch(/data-slot="actions"[\s\S]*hr-leave-approval-default[^>]*>hr\.leaveApproval\.default</)
     expect(beforeConfirm).not.toContain('SharedInlineConfirm')
     c.state.confirming.value = true
     expect(await c.html()).toContain('SharedInlineConfirm')

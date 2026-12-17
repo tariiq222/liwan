@@ -220,7 +220,7 @@ describe('account overview page', () => {
     expect(html).toContain('data-testid="account-empty"')
   })
 
-  it('shows every card in the full PersonalSummaryCard grid while customize mode is active and restores quiet compaction afterwards', async () => {
+  it('renders the header card-order control as a quiet ghost sm button by default and switches to primary soft while customize mode is active', async () => {
     const opts = overviewOptions({
       cards: [
         { id: 'hr-leave', section: 'leave', to: '/account/leave', data: { caption: '18 يومًا' } },
@@ -241,16 +241,32 @@ describe('account overview page', () => {
     expect(findNode(host, node => node.props['data-testid'] === 'personal-other-services')).toBeTruthy()
 
     const customizeBtn = findNode(host, node => node.props.label === 'ترتيب البطاقات')!
+    expect(customizeBtn.props.color).toBe('neutral')
+    expect(customizeBtn.props.variant).toBe('ghost')
+    expect(customizeBtn.props.size).toBe('sm')
+    expect(customizeBtn.props.class).toBe('text-muted hover:text-highlighted')
+    expect(customizeBtn.props['aria-pressed']).toBe(false)
+
     ;(customizeBtn.props.onClick as () => void)()
     await Vue.nextTick()
     expect(cardIds(host)).toEqual(['hr-leave', 'hr-insurance'])
     expect(findNode(host, node => node.props['data-testid'] === 'personal-other-services')).toBeUndefined()
 
     const doneBtn = findNode(host, node => node.props.label === 'تم الترتيب')!
+    expect(doneBtn.props.color).toBe('primary')
+    expect(doneBtn.props.variant).toBe('soft')
+    expect(doneBtn.props.size).toBe('sm')
+    expect(doneBtn.props.class).toBe('')
+    expect(doneBtn.props['aria-pressed']).toBe(true)
+
     ;(doneBtn.props.onClick as () => void)()
     await Vue.nextTick()
     expect(cardIds(host)).toEqual(['hr-leave'])
     expect(findNode(host, node => node.props['data-testid'] === 'personal-other-services')).toBeTruthy()
+    const restoredBtn = findNode(host, node => node.props.label === 'ترتيب البطاقات')!
+    expect(restoredBtn.props.color).toBe('neutral')
+    expect(restoredBtn.props.variant).toBe('ghost')
+    expect(restoredBtn.props.class).toBe('text-muted hover:text-highlighted')
   })
 })
 

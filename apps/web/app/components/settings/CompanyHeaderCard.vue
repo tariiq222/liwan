@@ -60,7 +60,7 @@ const missingItems = computed(() => {
       <div v-if="missingItems.length" class="space-y-2">
         <button
           type="button"
-          class="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-50 sm:hidden"
+          class="flex min-h-[44px] w-full items-center justify-between rounded-control border border-default bg-elevated/60 px-3 py-2 text-sm font-medium text-highlighted transition-colors hover:bg-elevated focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-50 motion-reduce:transition-none sm:hidden"
           :aria-expanded="missingExpanded"
           :aria-controls="missingId"
           :disabled="!hydrated"
@@ -68,7 +68,7 @@ const missingItems = computed(() => {
           @click="missingExpanded = !missingExpanded"
         >
           <span>{{ missingExpanded ? t('settings.company.hideMissingFields') : t('settings.company.showMissingFields', { count: missingItems.length }, missingItems.length) }}</span>
-          <UIcon :name="missingExpanded ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" class="size-3.5 shrink-0" aria-hidden="true" />
+          <UIcon :name="missingExpanded ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" class="size-4 shrink-0" aria-hidden="true" />
         </button>
         <div
           :id="missingId"

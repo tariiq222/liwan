@@ -197,6 +197,16 @@ describe('contextual module links', () => {
       expect(links.filter(link => link.group === 'settings.sections.apps.title').map(link => link.id)).toEqual(['settings-projects', 'settings-hr'])
     } finally { vi.unstubAllGlobals() }
   })
+  it('lists system settings with the server icon and parts in page order (storage, maintenance, export)', () => {
+    const systemAdmin = {
+      role: 'admin',
+      is_root_company: true,
+      capabilities: ['settings.company.manage', 'settings.maintenance.manage', 'tenant.export'],
+    }
+    const links = contextLinksForModule('settings', systemAdmin, '/settings/system')
+    expect(links.find(link => link.id === 'settings-system')?.icon).toBe('i-lucide-server')
+    expect(links.filter(link => link.section === 'settings.sections.system.title').map(link => link.id)).toEqual(['storage', 'maintenance', 'export'])
+  })
   it('lists the subscription pages in the settings sidebar only where the commercial flag is on', () => {
     // The settings administrator in the root company: only an explicit `is_root_company: true` buys (owner decision 2026-11-29).
     const settingsAdmin = { role: 'admin', capabilities: ['settings.branding.manage'], is_root_company: true }

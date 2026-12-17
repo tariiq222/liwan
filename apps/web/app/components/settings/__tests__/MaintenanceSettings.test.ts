@@ -256,7 +256,7 @@ describe('maintenance settings', () => {
     expect(h.props.savePreference).not.toHaveBeenCalled()
     h.app.unmount()
   })
-  it('starts clean when no window is saved yet, registers with the unified save bar, and confirms defaults via the inline body alert', async () => {
+  it('starts clean when no window is saved yet, registers with the unified save bar, and confirms defaults via both the inline alert button and @save', async () => {
     const fresh = harness(null, true, null); fresh.hydrated.value = true; await Vue.nextTick()
     expect(fresh.find('maintenance-preference-card')!.props['data-dirty']).toBe(false)
     expect(fresh.find('maintenance-preference-card')!.props['data-default-pending']).toBe(true)
@@ -265,9 +265,10 @@ describe('maintenance settings', () => {
     expect(fresh.find('maintenance-default-notice')).toBeDefined()
     const confirmDefault = fresh.find('maintenance-preference-confirm-default')!
     expect(confirmDefault).toBeDefined()
-    expect(confirmDefault.props.color).toBe('primary')
-    expect(confirmDefault.props.variant).toBe('link')
+    expect(confirmDefault.props.color).toBe('neutral')
+    expect(confirmDefault.props.variant).toBe('outline')
     expect(confirmDefault.props.size).toBe('xs')
+    expect(String(confirmDefault.props.class ?? '')).not.toContain('p-0')
     const tzControl = fresh.find('maintenance-timezone')!
     expect(tzControl.props.modelValue).toBe('Asia/Riyadh')
     expect(tzControl.props['value-key']).toBe('value')
@@ -275,10 +276,16 @@ describe('maintenance settings', () => {
     expect(tzItems.find(item => item.value === 'Asia/Riyadh')?.label).toBe('settings.maintenance.timezones.riyadh (UTC+3)')
     expect(tzItems.find(item => item.value === 'UTC')?.label).toBe('settings.maintenance.timezones.utc (UTC)')
     expect(tzItems.find(item => item.value === 'Asia/Tokyo')?.label).toBe('Asia / Tokyo (UTC+9)')
-    // Surface failure inside the card when confirming defaults fails.
+    // Surface failure inside the card when confirming defaults fails via the inline alert button.
     fresh.find('maintenance-preference-confirm-default')!.props.onClick(); await settle()
     expect(fresh.props.savePreference).toHaveBeenCalledWith({ timezone: 'Asia/Riyadh', weekday: 4, startMinute: 120, durationMinutes: 60, revision: 0 })
     expect(fresh.find('maintenance-preference-card')!.props['data-message']).toBe('save failed')
+
+    // The unified bottom save bar submits via @save: when clean and unsaved, it confirms defaults too.
+    fresh.props.savePreference.mockResolvedValueOnce({ id: 1, timezone: 'Asia/Riyadh', weekday: 4, startMinute: 120, durationMinutes: 60, revision: 1 } as never)
+    fresh.find('maintenance-preference-save')!.props.onClick(); await settle()
+    expect(fresh.props.savePreference).toHaveBeenLastCalledWith({ timezone: 'Asia/Riyadh', weekday: 4, startMinute: 120, durationMinutes: 60, revision: 0 })
+    expect(fresh.find('maintenance-preference-card')!.props['data-message']).toBe('')
 
     fresh.props.savePreference.mockResolvedValueOnce({ id: 1, timezone: 'Asia/Riyadh', weekday: 4, startMinute: 120, durationMinutes: 60, revision: 1 } as never)
     fresh.find('maintenance-preference-confirm-default')!.props.onClick(); await settle()
@@ -322,6 +329,8 @@ describe('maintenance settings', () => {
     expect(h.find('maintenance-updates-bookings')).toBeDefined()
     expect(h.find('maintenance-releases')).toBeDefined()
     expect(h.find('maintenance-bookings')).toBeDefined()
+    expect(h.find('maintenance-releases')!.children.find(el => el.type === 'h3')!.props.class).toBe('text-sm font-semibold text-highlighted')
+    expect(h.find('maintenance-bookings')!.children.find(el => el.type === 'h3')!.props.class).toBe('text-sm font-semibold text-highlighted')
     h.app.unmount()
   })
   it('respects read-only mode when canEdit is false', async () => {

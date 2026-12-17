@@ -22,7 +22,7 @@ const { t } = useI18n()
     <div v-if="searchPlaceholder" class="border-b border-default px-(--liwan-card-pad) py-2.5">
       <UInput
         :model-value="search ?? ''"
-        size="sm"
+        size="md"
         icon="i-lucide-search"
         class="w-full max-w-sm"
         :placeholder="searchPlaceholder"

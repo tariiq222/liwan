@@ -6,6 +6,8 @@ export interface SettingsSaveEntry {
   id: string
   /** The card holds edits the user has not saved yet. */
   dirty: boolean
+  /** The card displays system defaults that have not been explicitly saved yet. */
+  defaultPending?: boolean
   saving: boolean
   conflict: boolean
   /** The card shows a save failure message. */
@@ -24,13 +26,15 @@ export interface SettingsSaveRegistry {
   total: ComputedRef<number>
   /** Number of cards with unsaved edits. */
   pending: ComputedRef<number>
+  /** Number of clean cards showing unconfirmed system defaults. */
+  defaultsPending: ComputedRef<number>
   /** Any card is saving. */
   saving: ComputedRef<boolean>
   /** Any card shows a save error. */
   failed: ComputedRef<boolean>
   /** Adds a card to the page bar; the returned function removes it again. */
   register: (entry: SettingsSaveEntry) => () => void
-  /** Saves every dirty card that is neither locked by a conflict nor already saving, one after another. */
+  /** Saves every dirty or default-pending card that is neither locked by a conflict nor already saving, one after another. */
   saveAll: () => Promise<void>
   /** Reverts every dirty card. */
   revertAll: () => void
@@ -65,6 +69,7 @@ export function provideSettingsSave(): SettingsSaveRegistry {
   const registry: SettingsSaveRegistry = {
     total: computed(() => entries.size),
     pending: computed(() => values().filter(entry => entry.dirty).length),
+    defaultsPending: computed(() => values().filter(entry => Boolean(entry.defaultPending) && !entry.dirty && !entry.saving && !entry.conflict && !entry.failed).length),
     saving: computed(() => running.value || values().some(entry => entry.saving)),
     failed: computed(() => values().some(entry => entry.failed)),
     register(entry) {
@@ -81,7 +86,7 @@ export function provideSettingsSave(): SettingsSaveRegistry {
       try {
         let focused = false
         for (const entry of values()) {
-          if (!entry.dirty || entry.conflict || entry.saving) continue
+          if ((!entry.dirty && !entry.defaultPending) || entry.conflict || entry.saving) continue
           if (await entry.submit({ focus: !focused })) focused = true
         }
       } finally {

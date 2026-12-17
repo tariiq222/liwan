@@ -62,14 +62,17 @@ describe('CompanyTaxCard: the options and the lock', () => {
     expect(state.priceModes.map((option: { label: string }) => option.label)).toEqual([
       'settings.company.tax.choices.included.label', 'settings.company.tax.choices.added.label',
     ])
+    expect(state.priceModes.every((option: { locked?: boolean }) => option.locked === false)).toBe(true)
   })
 
-  it('disables both price modes once locked, without repeating per-option reasons', () => {
+  it('disables and marks both price modes as locked once locked, without repeating per-option reasons', () => {
     const { state } = run(LOCKED)
-    const byValue = Object.fromEntries(state.priceModes.map((option: { value: string; disabled: boolean; disabledReason?: string }) => [option.value, option]))
+    const byValue = Object.fromEntries(state.priceModes.map((option: { value: string; disabled: boolean; locked?: boolean; disabledReason?: string }) => [option.value, option]))
     expect(byValue.added.disabled).toBe(true)
+    expect(byValue.added.locked).toBe(true)
     expect(byValue.added.disabledReason).toBeUndefined()
     expect(byValue.included.disabled).toBe(true)
+    expect(byValue.included.locked).toBe(true)
     expect(byValue.included.disabledReason).toBeUndefined()
     expect(state.registrationOptions.every((option: { disabled?: boolean }) => !option.disabled)).toBe(true)
   })
@@ -201,8 +204,9 @@ function mount(tax: CompanyTax, vatNumber: string | null = '300000000000003', ca
     emits: ['update:modelValue'],
     setup(props, { attrs, emit }) {
       return () => Vue.h('div', { role: 'radiogroup', 'aria-label': props.label, 'data-testid': attrs['data-testid'], 'data-disabled': props.disabled === true ? 'true' : undefined },
-        props.options.map((option: { value: string; label: string; description?: string; disabled?: boolean; disabledReason?: string }) => Vue.h('button', {
+        props.options.map((option: { value: string; label: string; description?: string; disabled?: boolean; locked?: boolean; disabledReason?: string }) => Vue.h('button', {
           role: 'radio', type: 'button', 'data-option': option.value, 'aria-checked': option.value === props.modelValue ? 'true' : 'false',
+          'data-locked': option.locked === true ? 'true' : undefined,
           disabled: props.disabled === true || option.disabled === true, onClick: () => emit('update:modelValue', option.value),
         }, [option.label, option.description ?? '', option.disabledReason ?? ''])))
     },
@@ -214,7 +218,7 @@ function mount(tax: CompanyTax, vatNumber: string | null = '300000000000003', ca
   const root = node(); app.mount(root)
   const options = (testId: string) => {
     const group = byTestId(root, testId)
-    return group ? group.children.map(child => ({ value: child.props['data-option'] as string, label: text(child), disabled: child.props.disabled === true, checked: child.props['aria-checked'] === 'true' })) : []
+    return group ? group.children.map(child => ({ value: child.props['data-option'] as string, label: text(child), disabled: child.props.disabled === true, locked: child.props['data-locked'] === 'true', checked: child.props['aria-checked'] === 'true' })) : []
   }
   const pick = (testId: string, value: string) => {
     const group = byTestId(root, testId)!
@@ -235,6 +239,7 @@ describe('CompanyTaxCard: the rendered choice', () => {
     expect(card.options('company-tax-price-mode').map(option => option.value)).toEqual(['included', 'added'])
     expect(card.options('company-tax-choice').find(o => o.value === 'registered')!.checked).toBe(true)
     expect(card.options('company-tax-price-mode').find(o => o.value === 'included')!.checked).toBe(true)
+    expect(card.options('company-tax-price-mode').every(option => !option.locked)).toBe(true)
     card.app.unmount()
   })
 
@@ -254,7 +259,9 @@ describe('CompanyTaxCard: the rendered choice', () => {
     const added = card.options('company-tax-price-mode').find(option => option.value === 'added')!
     const included = card.options('company-tax-price-mode').find(option => option.value === 'included')!
     expect(added.disabled).toBe(true)
+    expect(added.locked).toBe(true)
     expect(included.disabled).toBe(true)
+    expect(included.locked).toBe(true)
     expect(included.checked).toBe(true)
     expect(priceRow().props['data-row-description']).toBe('الاختيار المعتمد للمنشأة بعد أول قيد؛ يُطبّق تلقائيًا عند التسجيل في الضريبة')
     expect(card.options('company-tax-choice').every(option => !option.disabled)).toBe(true)

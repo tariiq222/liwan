@@ -351,8 +351,8 @@
       "confirmDefault": "Confirm default window",
       "updatesAndBookings": "Updates & maintenance bookings",
       "releases": "Published updates",
-      "noReleases": "No maintenance releases have been published.",
-      "noBookings": "No maintenance is booked.",
+      "noReleases": "No maintenance releases are published right now; when an update is published, it will be scheduled within your preferred window.",
+      "noBookings": "No maintenance has been booked yet; your scheduled windows will appear here once an update is available.",
       "deadline": "Finish by {date} ({zone})",
       "estimate": "Measured maintenance estimate: {seconds} seconds",
       "sharedScope": "It affects a shared service; the operator coordinates the window for all affected customers.",
@@ -517,6 +517,7 @@
     "preview": {
       "latest": "Latest records",
       "latestOf": "Latest {shown} of {total}",
+      "showingOf": "Showing {shown} of {total}",
       "clearSearch": "Clear search",
       "searchUsersCount": "Search by name or username across {count} user… | Search by name or username across {count} users…",
       "searchRolesCount": "Search by role name across {count} role… | Search by role name across {count} roles…",

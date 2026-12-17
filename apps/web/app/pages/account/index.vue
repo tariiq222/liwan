@@ -66,7 +66,7 @@ const identitySubtitle = computed(() => {
 <template>
   <SharedPageContainer data-testid="personal-overview">
     <SharedPageHeader :title="t('nav.account')" :description="t('account.subtitle')" icon="i-lucide-user-round">
-      <template #actions><UButton v-if="orderedCards.length > 1" color="neutral" variant="outline" icon="i-lucide-sliders-horizontal" :label="t(customize ? 'account.finishCustomize' : 'account.customize')" :disabled="!hydrated" :aria-pressed="customize" @click="customize = !customize" /></template>
+      <template #actions><UButton v-if="orderedCards.length > 1" :color="customize ? 'primary' : 'neutral'" :variant="customize ? 'soft' : 'ghost'" size="sm" icon="i-lucide-sliders-horizontal" :class="customize ? undefined : 'text-muted hover:text-highlighted'" :label="t(customize ? 'account.finishCustomize' : 'account.customize')" :disabled="!hydrated" :aria-pressed="customize" @click="customize = !customize" /></template>
     </SharedPageHeader>
     <SharedIdentityCard v-if="me" :id="me.id" :name="me.name" :subtitle="identitySubtitle">
       <template #actions>

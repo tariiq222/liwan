@@ -77,6 +77,7 @@ const saved = computed(() => managed && props.canEdit && !busy.value && !props.d
 const entry = reactive<SettingsSaveEntry>({
   id: props.id,
   dirty: props.dirty,
+  defaultPending: props.canEdit && props.defaultPending,
   saving: props.saving,
   conflict: props.conflict,
   failed: Boolean(props.message),
@@ -86,6 +87,7 @@ const entry = reactive<SettingsSaveEntry>({
 if (managed && registry) onBeforeUnmount(registry.register(entry))
 watchEffect(() => {
   entry.dirty = props.dirty
+  entry.defaultPending = Boolean(props.canEdit && props.defaultPending)
   entry.saving = props.saving
   entry.conflict = props.conflict
   entry.failed = Boolean(props.message)

@@ -69,6 +69,7 @@ const priceModes = computed(() => (['included', 'added'] as const).map((mode: Co
   label: t(`settings.company.tax.choices.${mode}.label`),
   description: t(`settings.company.tax.choices.${mode}.hint`),
   disabled: props.tax.locked || optionLocked(props.tax, mode),
+  locked: props.tax.locked,
 })))
 const priceModeHint = computed(() => {
   if (props.tax.locked) return t('settings.company.tax.priceModeLockedHint')

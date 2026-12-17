@@ -24,6 +24,7 @@ describe('useSettingsSaveRegistry', () => {
     const registry = withRegistry()
     expect(registry.total.value).toBe(0)
     expect(registry.pending.value).toBe(0)
+    expect(registry.defaultsPending.value).toBe(0)
     expect(registry.saving.value).toBe(false)
     expect(registry.failed.value).toBe(false)
     expect(() => { registry.saveAll(); registry.revertAll() }).not.toThrow()
@@ -54,20 +55,45 @@ describe('useSettingsSaveRegistry', () => {
     expect(registry.failed.value).toBe(false)
   })
 
-  it('saveAll submits only the dirty cards, leaving out a conflicted or already saving one', async () => {
+  it('counts clean defaultPending cards and excludes dirty, saving, conflicted or failed ones', () => {
+    const registry = withRegistry()
+    const clean = entry('clean')
+    const defaultOnly = entry('defaultOnly', { defaultPending: true })
+    const dirtyDefault = entry('dirtyDefault', { dirty: true, defaultPending: true })
+    const savingDefault = entry('savingDefault', { saving: true, defaultPending: true })
+    const conflictDefault = entry('conflictDefault', { conflict: true, defaultPending: true })
+    const failedDefault = entry('failedDefault', { failed: true, defaultPending: true })
+    for (const candidate of [clean, defaultOnly, dirtyDefault, savingDefault, conflictDefault, failedDefault]) registry.register(candidate)
+
+    expect(registry.defaultsPending.value).toBe(1)
+
+    defaultOnly.defaultPending = false
+    expect(registry.defaultsPending.value).toBe(0)
+
+    dirtyDefault.dirty = false
+    expect(registry.defaultsPending.value).toBe(1)
+  })
+
+  it('saveAll submits dirty and defaultPending cards, leaving out clean, conflicted or already saving ones', async () => {
     const registry = withRegistry()
     const clean = entry('clean')
     const dirty = entry('dirty', { dirty: true })
+    const defaultOnly = entry('defaultOnly', { defaultPending: true })
     const conflicted = entry('conflicted', { dirty: true, conflict: true })
+    const conflictedDefault = entry('conflictedDefault', { defaultPending: true, conflict: true })
     const saving = entry('saving', { dirty: true, saving: true })
-    for (const candidate of [clean, dirty, conflicted, saving]) registry.register(candidate)
+    const savingDefault = entry('savingDefault', { defaultPending: true, saving: true })
+    for (const candidate of [clean, dirty, defaultOnly, conflicted, conflictedDefault, saving, savingDefault]) registry.register(candidate)
 
     await registry.saveAll()
 
     expect(dirty.submit).toHaveBeenCalledTimes(1)
+    expect(defaultOnly.submit).toHaveBeenCalledTimes(1)
     expect(clean.submit).not.toHaveBeenCalled()
     expect(conflicted.submit).not.toHaveBeenCalled()
+    expect(conflictedDefault.submit).not.toHaveBeenCalled()
     expect(saving.submit).not.toHaveBeenCalled()
+    expect(savingDefault.submit).not.toHaveBeenCalled()
   })
 
   it('saveAll saves the cards one after another, so each reads the revision the previous save stored', async () => {
@@ -92,15 +118,17 @@ describe('useSettingsSaveRegistry', () => {
   it('revertAll reverts every dirty card and nothing else', () => {
     const registry = withRegistry()
     const clean = entry('clean')
+    const defaultOnly = entry('defaultOnly', { defaultPending: true })
     const first = entry('first', { dirty: true })
     const second = entry('second', { dirty: true, conflict: true })
-    for (const candidate of [clean, first, second]) registry.register(candidate)
+    for (const candidate of [clean, defaultOnly, first, second]) registry.register(candidate)
 
     registry.revertAll()
 
     expect(first.revert).toHaveBeenCalledTimes(1)
     expect(second.revert).toHaveBeenCalledTimes(1)
     expect(clean.revert).not.toHaveBeenCalled()
+    expect(defaultOnly.revert).not.toHaveBeenCalled()
   })
 
   it('keeps one entry per card id and unregisters only the registration that is current', () => {

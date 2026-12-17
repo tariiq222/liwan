@@ -54,11 +54,25 @@ const messages = {
   'settings.appearance.large': 'كبير',
 }
 
+const UButton = Vue.defineComponent({
+  inheritAttrs: false,
+  setup(_, { attrs, slots }) {
+    return () => {
+      const ui = attrs.ui as { leadingIcon?: string } | undefined
+      const merged = { ...attrs, ...(ui?.leadingIcon ? { 'data-leading-icon-ui': ui.leadingIcon } : {}) }
+      return attrs.to
+        ? Vue.h('a', { ...merged, href: typeof attrs.to === 'string' ? attrs.to : '#' }, slots.default?.())
+        : Vue.h('button', merged, slots.default?.())
+    }
+  },
+})
+
 function renderSettings(mobile: string | null = null) {
   return renderShared(file, {}, {}, {
     messages,
     stubs: {
       ...DEFAULT_STUBS,
+      UButton,
       SharedSettingsPage: passthrough('main'),
       SharedPageHeader: passthrough('header'),
       SharedRecordSection,
@@ -111,7 +125,7 @@ describe('account settings page', () => {
     expect(sessionCard).not.toContain('data-testid="record-actions"')
     expect(sessionCard).toContain('flex flex-wrap items-center justify-between gap-3')
     expect(sessionCard).toContain('أنهِ جلستك الحالية على هذا المتصفح.')
-    expect(sessionCard).toMatch(/<button[^>]*color="neutral"[^>]*variant="outline"[^>]*size="sm"[^>]*icon="i-lucide-log-out"[^>]*label="تسجيل الخروج"/)
+    expect(sessionCard).toMatch(/<button[^>]*color="neutral"[^>]*variant="outline"[^>]*size="sm"[^>]*icon="i-lucide-log-out"[^>]*label="تسجيل الخروج"[^>]*data-leading-icon-ui="rtl:rotate-180"/)
     expect(html).not.toContain('justify-self-start')
   })
 

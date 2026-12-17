@@ -38,6 +38,26 @@ describe('settings preview rows', () => {
     expect(disabledRole.badge).toEqual({ label: 'access.disabled', tone: 'warning' })
   })
 
+  it('strips trailing sentence periods from role descriptions so `. ·` double punctuation never renders', () => {
+    const customWithDot = { id: 10, key: 'custom', type: 'custom', name: name('محاسب'), description: 'يدير القيود المحاسبية. ', active: true, protected: false, user_count: 3 } as unknown as RoleSummary
+    expect(rolePreview(customWithDot, labels).secondary).toBe('يدير القيود المحاسبية · access.roles.columns.users: 3')
+    expect(rolePreview(customWithDot, labels).secondary).not.toContain('. ·')
+
+    const builtinLabels = {
+      t: (key: string) => (key === 'access.roles.descriptions.system_admin' ? 'يدير النظام بالكامل.' : key),
+      te: (key: string) => key === 'access.roles.descriptions.system_admin',
+      locale: 'ar',
+    }
+    const builtinRole = { id: 11, key: 'system_admin', type: 'built_in', name: name('مدير النظام'), description: 'Full access.', active: true, protected: true, user_count: 2 } as unknown as RoleSummary
+    expect(rolePreview(builtinRole, builtinLabels).secondary).toBe('يدير النظام بالكامل · access.roles.columns.users: 2')
+
+    const fullwidthDot = { ...customWithDot, description: 'يدير النظام。' } as unknown as RoleSummary
+    expect(rolePreview(fullwidthDot, labels).secondary).toBe('يدير النظام · access.roles.columns.users: 3')
+
+    const dotOnly = { ...customWithDot, description: '...' } as unknown as RoleSummary
+    expect(rolePreview(dotOnly, labels).secondary).toBe('access.roles.columns.users: 3')
+  })
+
   it('an access-log event is its action over target, actor and time', () => {
     const event = { id: 9, action: 'role.created', actor: null, target: { name: 'مراجع' }, occurred_at: '2030-01-15T10:30:00Z' } as unknown as AccessAuditSummary
     const row = eventPreview(event, 'أُنشئ دور', labels)

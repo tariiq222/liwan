@@ -43,13 +43,15 @@ export function userPreview(user: AdminUserSummary, { t, locale }: Labels): Sett
 
 export function rolePreview(role: RoleSummary, { t, te, locale }: Labels): SettingsPreviewItem {
   const count = `${t('access.roles.columns.users')}: ${role.user_count}`
+  const rawDescription = builtinRoleDescription(role, t as never, te as never)
+  const description = rawDescription ? rawDescription.trim().replace(/[.。]+$/, '') : ''
   return {
     id: role.id,
     to: `/settings/team/roles/${role.id}`,
     name: roleName(role, locale),
     ...(role.protected ? { protectedLabel: t('access.protected') } : {}),
     icon: 'i-lucide-shield-check',
-    secondary: [builtinRoleDescription(role, t as never, te as never), count].filter(Boolean).join(SEPARATOR),
+    secondary: [description, count].filter(Boolean).join(SEPARATOR),
     ...(!role.active ? { badge: { label: t('access.disabled'), tone: 'warning' as const } } : {}),
   }
 }

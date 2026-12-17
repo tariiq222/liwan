@@ -20,7 +20,7 @@ const messages = {
 const render = (props: Record<string, unknown>) => renderShared(component, props, {}, { messages, stubs: { ...DEFAULT_STUBS, UTooltip, UButton } })
 
 describe('LauncherRow', () => {
-  it('makes opening the primary desktop affordance with a directional arrow, keeps a compact single-row mobile card with stretched link and launch chevron, and shows an unclipped 2-line description', async () => {
+  it('makes opening the primary desktop affordance with a directional arrow, keeps a compact single-row mobile card with stretched link and hairline-separated launch chevron, and shows an unclipped 2-line description', async () => {
     const html = await render({ card: card(), description: 'وصف' })
     expect(html).toContain('المشاريع')
     expect(html).toContain('وصف')
@@ -33,7 +33,7 @@ describe('LauncherRow', () => {
     expect(html).toContain('after:absolute after:inset-0')
     expect(html).toContain('relative z-10')
     expect(html).toMatch(/size="sm"[^>]*color="neutral"[^>]*variant="outline"[^>]*trailing-icon="i-lucide-arrow-left"[^>]*static after:absolute after:inset-0[^>]*data-testid="launcher-open"[^>]*aria-label="فتح التطبيق: المشاريع"[^>]*>فتح</)
-    expect(html).toMatch(/name="i-lucide-chevron-left"[^>]*ltr:rotate-180 sm:hidden[^>]*data-testid="launcher-mobile-chevron"/)
+    expect(html).toMatch(/<span[^>]*flex self-stretch items-center border-s border-default ps-2\.5 ms-0\.5 sm:hidden[^>]*aria-hidden="true"[^>]*><span[^>]*name="i-lucide-chevron-left"[^>]*ltr:rotate-180[^>]*data-testid="launcher-mobile-chevron"/)
   })
 
   it('draws the application icon as a compact identity tile scoped by its id', async () => {
@@ -44,28 +44,19 @@ describe('LauncherRow', () => {
     expect(html).toContain('sm:size-10')
   })
 
-  it('renders an unambiguous action-verb outline pin/unpin button with pin/pin-off icons and disables until hydrated', async () => {
+  it('renders a quiet ghost pin/unpin corner button on desktop with a comfortable bordered mobile pill and disables until hydrated', async () => {
     const free = await render({ card: card() })
     expect(free).toContain('aria-label="تثبيت في القائمة الجانبية: المشاريع"')
     expect(free).toMatch(/aria-pressed="false"/)
-    expect(free).toContain('size="xs"')
-    expect(free).toContain('icon="i-lucide-pin"')
+    expect(free).toMatch(/size="sm"[^>]*color="neutral"[^>]*variant="ghost"[^>]*icon="i-lucide-pin"[^>]*text-muted hover:text-highlighted hover:bg-elevated max-sm:min-h-\[40px\] max-sm:px-2\.5 max-sm:ring-1 max-sm:ring-inset max-sm:ring-default[^>]*data-testid="launcher-pin"[^>]*>\s*تثبيت\s*</)
     expect(free).not.toContain('i-lucide-pin-off')
-    expect(free).toContain('color="neutral"')
-    expect(free).toContain('variant="outline"')
-    expect(free).toContain('min-h-8 px-2')
-    expect(free).toMatch(/data-testid="launcher-pin"[^>]*>\s*تثبيت\s*</)
 
     const pinned = await render({ card: card(), pinned: true })
     expect(pinned).toContain('aria-label="إزالة من القائمة الجانبية: المشاريع"')
     expect(pinned).toMatch(/aria-pressed="true"/)
-    expect(pinned).toContain('size="xs"')
-    expect(pinned).toContain('icon="i-lucide-pin-off"')
+    expect(pinned).toMatch(/size="sm"[^>]*color="neutral"[^>]*variant="ghost"[^>]*icon="i-lucide-pin-off"[^>]*data-testid="launcher-pin"[^>]*>\s*فك التثبيت\s*</)
     expect(pinned).not.toContain('إلغاء التثبيت')
     expect(pinned).not.toContain('مثبّت')
-    expect(pinned).toContain('color="neutral"')
-    expect(pinned).toContain('variant="outline"')
-    expect(pinned).toMatch(/data-testid="launcher-pin"[^>]*>\s*فك التثبيت\s*</)
     expect(await render({ card: card(), pinPending: true })).toContain('disabled')
   })
 

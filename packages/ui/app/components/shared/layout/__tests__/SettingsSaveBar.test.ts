@@ -51,10 +51,66 @@ describe('SharedSettingsSaveBar', () => {
     expect(byTestId(host, 'settings-save-bar')).toBeTruthy()
   })
 
-  it('does not claim saved status before hydration, without cards or during a failure', () => {
+  it('does not claim saved status before hydration, without cards, during a failure, or while defaults are pending', () => {
     expect(byTestId(mountBar([]), 'settings-saved-bar')).toBeUndefined()
     expect(byTestId(mountBar([entry({ dirty: false })], false), 'settings-saved-bar')).toBeUndefined()
     expect(byTestId(mountBar([entry({ dirty: false, failed: true })]), 'settings-saved-bar')).toBeUndefined()
+    expect(byTestId(mountBar([entry({ dirty: false, defaultPending: true })]), 'settings-saved-bar')).toBeUndefined()
+  })
+
+  it('shows a non-sticky default-confirmation bar with an enabled primary confirm button when defaults are pending', async () => {
+    const card = entry({ dirty: false, defaultPending: true })
+    const host = mountBar([card])
+
+    const defaultsBar = byTestId(host, 'settings-defaults-bar')!
+    expect(defaultsBar).toBeTruthy()
+    expect(byTestId(host, 'settings-saved-bar')).toBeUndefined()
+    expect(byTestId(host, 'settings-save-bar')).toBeUndefined()
+    expect(defaultsBar.props.class).toContain('bg-default')
+    expect(defaultsBar.props.class).toContain('ring-default')
+    expect(defaultsBar.props.class).not.toContain('sticky')
+    expect(defaultsBar.props.class).not.toContain('z-10')
+    expect(defaultsBar.props.class).not.toContain('bg-inverted')
+    expect(defaultsBar.props['data-slot']).toBe('settings-save-bar')
+    expect(findNode(defaultsBar, node => node.props.name === 'i-lucide-info' && String(node.props.class).includes('text-info'))).toBeTruthy()
+    expect(findNode(defaultsBar, node => node.text === 'app.defaultsPending')).toBeTruthy()
+    expect(findNode(defaultsBar, node => node.text === 'app.allSaved')).toBeUndefined()
+
+    const confirmBtn = byTestId(host, 'settings-save-bar-confirm-default')!
+    expect(confirmBtn).toBeTruthy()
+    expect(confirmBtn.props.color).toBe('primary')
+    expect(confirmBtn.props.variant).toBe('solid')
+    expect(confirmBtn.props.label).toBe('app.confirmDefault')
+    expect(confirmBtn.props.disabled).toBe(false)
+
+    await (confirmBtn.props.onClick as () => Promise<void>)()
+    expect(card.submit).toHaveBeenCalledTimes(1)
+
+    card.defaultPending = false
+    await nextTick()
+    expect(byTestId(host, 'settings-defaults-bar')).toBeUndefined()
+    expect(byTestId(host, 'settings-saved-bar')).toBeTruthy()
+  })
+
+  it('switches from default-confirmation bar to sticky save bar on edit or failure, and disables confirm before hydration', async () => {
+    const early = mountBar([entry({ dirty: false, defaultPending: true })], false)
+    expect(byTestId(early, 'settings-saved-bar')).toBeUndefined()
+    expect(byTestId(early, 'settings-save-bar-confirm-default')!.props.disabled).toBe(true)
+
+    const card = entry({ dirty: false, defaultPending: true })
+    const host = mountBar([card])
+    expect(byTestId(host, 'settings-defaults-bar')).toBeTruthy()
+
+    card.dirty = true
+    await nextTick()
+    expect(byTestId(host, 'settings-defaults-bar')).toBeUndefined()
+    expect(byTestId(host, 'settings-save-bar-confirm-default')).toBeUndefined()
+    expect(byTestId(host, 'settings-save-bar')).toBeTruthy()
+
+    const failedHost = mountBar([entry({ dirty: false, defaultPending: true, failed: true })])
+    expect(byTestId(failedHost, 'settings-defaults-bar')).toBeUndefined()
+    expect(byTestId(failedHost, 'settings-save-bar')).toBeTruthy()
+    expect(findNode(failedHost, node => node.text === 'app.saveSomeFailed')).toBeTruthy()
   })
 
   it('stays in document flow while saved and sticks to the viewport while dirty, saving or failed', () => {

@@ -427,8 +427,9 @@
     "leaveApproval": {
       "title": "Leave approval stages",
       "hint": "New leave requests go through these stages in order. Requests already submitted keep the stages they started with.",
+      "directHint": "HR currently approves leave requests directly.",
       "empty": "This company has no leave approval process yet. Until one exists, HR approves leave directly.",
-      "default": "Use default process",
+      "default": "Create default approval stages",
       "defaultConfirm": "Create the default process: direct manager, then HR?",
       "defaultHint": "The default has two stages: the employee's direct manager, then HR leave officers.",
       "confirm": "Create",

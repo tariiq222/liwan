@@ -118,7 +118,7 @@ const showNoMatches = computed(() => (
       </template>
     </SharedEmptyState>
     <HomeSection v-for="group in groups" :key="group.plan" mark="diamond" :title="t(`launcher.${group.plan}.title`)" :subtitle="t(`launcher.${group.plan}.subtitle`)" :data-testid="`apps-${group.plan}`">
-      <div class="grid gap-2 sm:grid-cols-2 sm:gap-(--liwan-gap-card) lg:grid-cols-3 xl:grid-cols-4">
+      <div class="grid gap-2 sm:grid-cols-2 sm:gap-(--liwan-gap-card) lg:grid-cols-3">
         <LauncherRow
           v-for="card in group.cards"
           :key="card.id"

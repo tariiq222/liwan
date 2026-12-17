@@ -46,7 +46,7 @@ export default defineAppConfig({
     // at full-page resolution, while the thumb carries a crisp subtle ring in both light and dark modes.
     switch: {
       slots: {
-        base: 'data-[state=unchecked]:bg-(--ui-text-dimmed)/45 dark:data-[state=unchecked]:bg-(--ui-text-dimmed)/55 ring-1 ring-inset ring-(--ui-text-muted)/60 data-[state=checked]:ring-transparent',
+        base: 'data-[state=unchecked]:bg-stone-400/65 dark:data-[state=unchecked]:bg-stone-600 ring-1 ring-inset ring-(--ui-text-muted)/60 data-[state=checked]:ring-transparent',
         thumb: 'ring-1 ring-black/15 dark:ring-black/35',
       },
     },
@@ -93,7 +93,7 @@ export default defineAppConfig({
     // The brand fills the bar in both modes (--ui-primary is the readable brand tone); a finished bar keeps the primary (SharedProgress keeps the tone colour on the success, warning and danger tones).
     // Bar heights are the --liwan-progress-* tokens (sm 6px, md 8px); the fill animates over 300ms, off under reduced motion.
     progress: { slots: { base: 'bg-(color:--ui-border-muted)', indicator: 'duration-(--liwan-motion-panel) motion-reduce:transition-none' }, compoundVariants: [{ orientation: 'horizontal', size: 'sm', class: { base: 'h-(--liwan-progress-sm) rounded-[2px]', indicator: 'rounded-[2px]' } }, { orientation: 'horizontal', size: 'md', class: { base: 'h-(--liwan-progress-md) rounded-[3px]', indicator: 'rounded-[3px]' } }] },
-    avatar: { slots: { root: 'ring-2 ring-bg', fallback: 'text-[0.78em] leading-none font-semibold' } },
+    avatar: { slots: { root: 'ring-2 ring-bg', fallback: 'text-[0.86em] leading-none font-semibold' } },
     tabs: { slots: { list: 'rounded-control', indicator: 'rounded-inner', trigger: 'rounded-inner', content: 'rounded-control' } },
 
     // Floating layers carry the only shadows.

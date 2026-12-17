@@ -112,6 +112,10 @@ async function confirmDefaultPreference() {
 async function savePreferenceAction() {
   if (locked.value) return
   defaultError.value = ''
+  if (!props.snapshot.preference && !state.value.dirty) {
+    await confirmDefaultPreference()
+    return
+  }
   await savePreferenceDraft()
 }
 function revertPreference() {
@@ -162,14 +166,14 @@ function formatDate(value: string, zone = timezone.value) {
           data-testid="maintenance-default-notice"
         >
           <template #description>
-            <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
               <span>{{ t('settings.maintenance.defaultNote') }}</span>
               <UButton
                 type="button"
-                color="primary"
-                variant="link"
+                color="neutral"
+                variant="outline"
                 size="xs"
-                class="liwan-touch-target p-0"
+                class="liwan-touch-target shrink-0"
                 data-testid="maintenance-preference-confirm-default"
                 :loading="savingDefault"
                 :disabled="locked"
@@ -188,7 +192,7 @@ function formatDate(value: string, zone = timezone.value) {
       </template>
       <div class="divide-y divide-default">
         <div class="space-y-3 pb-4" data-testid="maintenance-releases">
-          <h3 class="text-xs font-semibold text-muted">{{ t('settings.maintenance.releases') }}</h3>
+          <h3 class="text-sm font-semibold text-highlighted">{{ t('settings.maintenance.releases') }}</h3>
           <p v-if="!snapshot.releases.items.length" class="text-sm text-muted">{{ t('settings.maintenance.noReleases') }}</p>
           <div v-else class="grid gap-3">
             <SharedSubCard v-for="notice in snapshot.releases.items" :key="notice.id" as="article" class="space-y-2">
@@ -207,7 +211,7 @@ function formatDate(value: string, zone = timezone.value) {
           </div>
         </div>
         <div class="space-y-3 pt-4" data-testid="maintenance-bookings">
-          <h3 class="text-xs font-semibold text-muted">{{ t('settings.maintenance.bookings') }}</h3>
+          <h3 class="text-sm font-semibold text-highlighted">{{ t('settings.maintenance.bookings') }}</h3>
           <p v-if="!snapshot.bookings.items.length" class="text-sm text-muted">{{ t('settings.maintenance.noBookings') }}</p>
           <div v-else class="grid gap-3">
             <SharedSubCard v-for="booking in snapshot.bookings.items" :key="booking.id" as="article" class="space-y-2">

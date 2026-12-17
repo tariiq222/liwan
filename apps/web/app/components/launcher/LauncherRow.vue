@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import type { AppCardModel } from '@/composables/useAppCards'
 
-// One application on the all-applications page: on desktop (>= sm) a compact 4-column card with tile, title and
-// corner pin/unpin action button in the header, 2-line description, and an opening-first footer button; on phones
-// (< sm) a compact single-row card with tile, title + 2-line description, action-verb pin button, and launch chevron.
+// One application on the all-applications page: on desktop (>= sm) a balanced 3-column card with tile, title and
+// quiet ghost corner pin/unpin button in the header, 2-line description, and an outline opening button in the footer;
+// on phones (< sm) a compact single-row card with tile, title + 2-line description, pill pin button, and a hairline-separated launch chevron.
 const props = defineProps<{ card: AppCardModel; description?: string; pinned?: boolean; pinPending?: boolean }>()
 const emit = defineEmits<{ togglePin: [] }>()
 const { t } = useI18n()
@@ -47,11 +47,11 @@ const id = useId()
         <UTooltip :text="t(props.pinned ? 'launcher.unpin' : 'launcher.pin')">
           <UButton
             type="button"
-            size="xs"
+            size="sm"
             color="neutral"
-            variant="outline"
+            variant="ghost"
             :icon="props.pinned ? 'i-lucide-pin-off' : 'i-lucide-pin'"
-            class="relative z-10 min-h-8 px-2 whitespace-nowrap sm:min-h-0"
+            class="relative z-10 whitespace-nowrap text-muted hover:text-highlighted hover:bg-elevated max-sm:min-h-[40px] max-sm:px-2.5 max-sm:ring-1 max-sm:ring-inset max-sm:ring-default"
             :disabled="props.pinPending"
             data-testid="launcher-pin"
             :aria-pressed="props.pinned"
@@ -69,12 +69,17 @@ const id = useId()
       >
         {{ t('launcher.alwaysPinned') }}
       </span>
-      <UIcon
-        name="i-lucide-chevron-left"
-        class="size-4 shrink-0 text-muted ltr:rotate-180 sm:hidden"
+      <span
+        class="flex self-stretch items-center border-s border-default ps-2.5 ms-0.5 sm:hidden"
         aria-hidden="true"
-        data-testid="launcher-mobile-chevron"
-      />
+      >
+        <UIcon
+          name="i-lucide-chevron-left"
+          class="size-4 shrink-0 text-muted ltr:rotate-180"
+          aria-hidden="true"
+          data-testid="launcher-mobile-chevron"
+        />
+      </span>
     </div>
     <div class="hidden sm:col-span-full sm:row-start-3 sm:mt-auto sm:flex sm:items-center sm:justify-start sm:pt-1">
       <UButton

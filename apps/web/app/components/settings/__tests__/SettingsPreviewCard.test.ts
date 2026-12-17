@@ -68,7 +68,7 @@ describe('SettingsPreviewCard', () => {
       { stubs: cardStubs },
     )
     expect(searchHtml).not.toContain('data-slot="actions"')
-    expect(searchHtml).toMatch(/class="border-b border-default px-\(--liwan-card-pad\) py-2\.5"[\s\S]*class="w-full max-w-sm"[\s\S]*placeholder="Search by name or username across 12 users…"[\s\S]*data-testid="card-search"/)
+    expect(searchHtml).toMatch(/class="border-b border-default px-\(--liwan-card-pad\) py-2\.5"[\s\S]*size="md"[\s\S]*class="w-full max-w-sm"[\s\S]*placeholder="Search by name or username across 12 users…"[\s\S]*data-testid="card-search"/)
   })
 
   it('renders SettingsPreviewRow with a trailing directional chevron, text-sm toned secondary metadata, and inline protection lock tag', async () => {
@@ -97,6 +97,7 @@ describe('team settings overview page', () => {
     const messages = {
       'settings.preview.latest': 'Latest records',
       'settings.preview.latestOf': 'Latest {shown} of {total}',
+      'settings.preview.showingOf': 'Showing {shown} of {total}',
       'settings.preview.searchUsersCount': 'Search by name or username across {count} users…',
       'settings.preview.searchRolesCount': 'Search by role name across {count} roles…',
     }
@@ -149,7 +150,7 @@ describe('team settings overview page', () => {
     expect(order.every(index => index >= 0)).toBe(true)
     expect(order).toEqual([...order].sort((a, b) => a - b))
     expect(html).toContain('data-description="Latest 1 of 12"')
-    expect(html).toContain('data-description="Latest 1 of 8"')
+    expect(html).toContain('data-description="Showing 1 of 8"')
     // Empty access-log falls back to the generic latest label.
     expect(html).toContain('data-description="Latest records"')
     expect(html).toContain('data-testid="team-user-new"')

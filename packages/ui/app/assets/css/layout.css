@@ -218,6 +218,7 @@ html[dir="rtl"][style*="--scrollbar-width"] body { padding-right: 0 !important; 
 .liwan-option-card:hover:not([data-disabled]) { border-color: var(--ui-border-accented); }
 .liwan-option-card[data-selected="true"] { border-color: var(--app-accent, var(--liwan-ink)); background: color-mix(in srgb, var(--app-accent, var(--liwan-ink)) 8%, var(--ui-bg)); }
 .liwan-option-card[data-disabled] { cursor: default; opacity: 0.78; }
+.liwan-option-card[data-disabled][data-selected="true"] { opacity: 0.92; }
 .liwan-option-card[data-disabled]:not([data-selected="true"]) { background: color-mix(in srgb, var(--ui-bg-elevated) 40%, var(--ui-bg)); }
 .liwan-option-card:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
 .liwan-option-dot { position: relative; width: 1.125rem; height: 1.125rem; flex: none; border: 1.5px solid var(--ui-border-accented); border-radius: 999px; background: var(--ui-bg); }
