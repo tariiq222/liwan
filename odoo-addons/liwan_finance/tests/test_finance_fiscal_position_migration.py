@@ -9,7 +9,7 @@ from odoo.tests import tagged
 from .write_common import INVOICES, LiwanFinanceWriteCase
 
 MIGRATION = Path(__file__).parents[1] / 'migrations' / '19.0.1.19.0' / 'post-invoice-replay-fields.py'
-PREVIOUS_VERSION = '19.0.1.16.0'
+PREVIOUS_VERSION = '19.0.1.18.0'
 ENTRIES = '/api/v1/finance/entries'
 
 
