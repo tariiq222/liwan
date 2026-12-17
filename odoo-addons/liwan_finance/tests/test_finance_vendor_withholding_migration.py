@@ -6,6 +6,7 @@ from pathlib import Path
 
 from odoo.tests import tagged
 
+from .cheque_common import CHEQUES, DEPOSITS, ChequeCase
 from .test_finance_vendor_withholding import VendorWithholdingCase
 from .write_common import INVOICES, PAYMENTS
 
@@ -14,7 +15,7 @@ PREVIOUS_VERSION = '19.0.1.22.0'
 
 
 @tagged('post_install', '-at_install', 'liwan')
-class TestFinanceVendorWithholdingMigration(VendorWithholdingCase):
+class TestFinanceVendorWithholdingMigration(ChequeCase, VendorWithholdingCase):
 
     def migrate(self, version=PREVIOUS_VERSION):
         spec = importlib.util.spec_from_file_location('end_vendor_withholding', MIGRATION)
@@ -56,6 +57,47 @@ class TestFinanceVendorWithholdingMigration(VendorWithholdingCase):
         migrated = single.body
         self.migrate()
         self.assertEqual(single.body, migrated)
+
+    def old_cheques(self, body):
+        """A deposit reply as stored before the upgrade: the new keys removed from each cheque it lists."""
+        old = json.loads(json.dumps(body))
+        for cheque in old['cheques']:
+            cheque.pop('withholding_lines')
+            cheque.pop('net_amount')
+        return old
+
+    def test_old_cheque_and_deposit_replies_gain_the_new_keys_of_each_cheque_once(self):
+        first, second = self.cheque(cheque_number='MIG-1'), self.cheque(cheque_number='MIG-2')
+        deposit = self.deposit(first, second)
+        self.assertEqual(len(deposit['cheques']), 2)
+        old_deposit = self.old_cheques(deposit)
+        old_cheque = self.old_payment(self.env['account.payment'].browse(first['id']))
+        deposit_row = self.row('wht-mig-deposit', DEPOSITS, old_deposit)
+        cheque_row = self.row('wht-mig-cheque-reply', CHEQUES, {**old_cheque, 'is_cheque': True})
+        empty_row = self.row('wht-mig-deposit-empty', DEPOSITS, {**old_deposit, 'cheques': []})
+        action_row = self.row('wht-mig-deposit-action', f"{DEPOSITS}/{deposit['id']}/validate", old_deposit)
+        self.migrate()
+        self.assertEqual(json.loads(deposit_row.body), deposit)
+        self.assertEqual(json.loads(cheque_row.body), {**old_cheque, 'is_cheque': True, 'withholding_lines': [], 'net_amount': 100})
+        self.assertEqual(json.loads(empty_row.body), {**old_deposit, 'cheques': []})
+        self.assertEqual(json.loads(action_row.body), old_deposit)
+        stored = (deposit_row.body, cheque_row.body, empty_row.body, action_row.body)
+        self.migrate()
+        self.assertEqual((deposit_row.body, cheque_row.body, empty_row.body, action_row.body), stored)
+
+    def test_a_deposit_reply_without_cheques_or_listing_a_cheque_that_now_withholds_fails_the_upgrade(self):
+        deposit = self.deposit(self.cheque(cheque_number='MIG-3'))
+        broken = self.row('wht-mig-deposit-broken', DEPOSITS, {key: value for key, value in deposit.items() if key != 'cheques'})
+        with self.assertRaisesRegex(ValueError, 'no cheques'):
+            self.migrate()
+        broken.unlink()
+        bill = self.bill(self.service_line(self.rent_d))
+        withholding = self.api('POST', CHEQUES, json={'invoice_ids': [bill['id']], 'amount': 1000, 'payment_date': '2026-10-19',
+                                                      'journal_id': self.bank.id}).json()
+        listing = {**deposit, 'cheques': [self.old_payment(self.env['account.payment'].browse(withholding['id']))]}
+        self.row('wht-mig-deposit-ambiguous', DEPOSITS, listing)
+        with self.assertRaisesRegex(ValueError, 'withholding lines'):
+            self.migrate()
 
     def test_a_reply_for_a_payment_that_now_withholds_fails_the_upgrade(self):
         bill = self.bill(self.service_line(self.rent_d))

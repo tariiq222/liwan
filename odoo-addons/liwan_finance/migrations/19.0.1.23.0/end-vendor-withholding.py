@@ -1,11 +1,12 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Vendor withholding (T2): carry retained payment and invoice replay bodies to the new shapes, then provision.
 
-``POST /api/v1/finance/payments``, ``/payments/standalone``, ``/payments/transfer`` and ``/cheques`` replay the stored
-response of a successful request. The payment shape, which a cheque extends, gained ``withholding_lines`` and
-``net_amount``. A payment answered before the upgrade withheld nothing through LiwanOS, so its missing keys are ``[]``
-and its own ``amount``; a payment that carries
+``POST /api/v1/finance/payments``, ``/payments/standalone``, ``/payments/transfer``, ``/cheques`` and
+``/cheques/deposits`` replay the stored response of a successful request. The payment shape, which a cheque extends and
+a deposit embeds in its ``cheques``, gained ``withholding_lines`` and ``net_amount``. A payment answered before the
+upgrade withheld nothing through LiwanOS, so its missing keys are ``[]`` and its own ``amount``; a payment that carries
 stock withholding lines now cannot be described from its stored body and fails the upgrade instead of being guessed.
+No other idempotent route answers with a payment or a cheque.
 ``POST /api/v1/finance/invoices`` and ``/invoices/{id}/credit-note`` and ``/debit-note`` replay an invoice detail, each
 tax of whose lines gained ``withholding``: the kind read from that tax itself (``vendor_withholding.tax_kind``), as the
 detail now answers it; a tax that no longer exists fails the upgrade.
@@ -20,9 +21,10 @@ from odoo import SUPERUSER_ID, api
 
 from odoo.addons.liwan_finance.models.vendor_withholding import tax_kind
 
+DEPOSIT_PATH = '/api/v1/finance/cheques/deposits'
 PAYMENT_PATHS = (
     '/api/v1/finance/payments', '/api/v1/finance/payments/standalone', '/api/v1/finance/payments/transfer',
-    '/api/v1/finance/cheques',
+    '/api/v1/finance/cheques', DEPOSIT_PATH,
 )
 SUCCESS_STATUSES = (200, 201)
 INVOICE_PATH = re.compile(r'^/api/v1/finance/invoices(/\d+/(credit|debit)-note)?$')
@@ -38,6 +40,10 @@ def _payment_objects(row, body):
         _fail(row, 'the stored payment reply is not an object')
     if row.path.endswith('/transfer'):
         legs = [body.get('outbound'), body.get('inbound')]
+    elif row.path == DEPOSIT_PATH:
+        legs = body.get('cheques')
+        if not isinstance(legs, list):
+            _fail(row, 'the stored deposit reply has no cheques')
     else:
         legs = [body]
     for leg in legs:

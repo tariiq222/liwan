@@ -137,7 +137,11 @@ class AccountPaymentCheque(models.Model):
     def _check_build_page_info(self, i, p):
         info = super()._check_build_page_info(i, p)
         if i == 0:
-            info['amount'] = formatLang(self.env, self._liwan_net_amount(), currency_obj=self.currency_id)
+            net = self._liwan_net_amount()
+            info['amount'] = formatLang(self.env, net, currency_obj=self.currency_id)
+            # The stub lists the bills at gross: it also names the tax withheld, so the net matches the cheque.
+            withheld = self.currency_id.round(self.amount - net)
+            info['withheld'] = False if self.currency_id.is_zero(withheld) else formatLang(self.env, -withheld, currency_obj=self.currency_id)
         return info
 
     def _liwan_cheque_deposit(self):

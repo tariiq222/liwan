@@ -263,6 +263,7 @@ class FinanceChequeController(http.Controller):
     @requires_capability(READ)
     def cheque_summary(self, **_):
         cheques = request.env['account.payment'].search(_read_cheque_domain(request.httprequest.args))
+        cheques.withholding_line_ids.mapped('amount')  # one read of the withholding lines for every cheque
         counts = dict.fromkeys(CHEQUE_STATES, 0)
         totals = {status: defaultdict(float) for status in CHEQUE_STATES}
         today = fields.Date.context_today(cheques)
@@ -271,7 +272,9 @@ class FinanceChequeController(http.Controller):
         for cheque in cheques:
             status = cheque._liwan_cheque_status()
             counts[status] += 1
-            totals[status][cheque.currency_id] += cheque.amount
+            # What the bank pays out; a bounced or cancelled cheque paid nothing, and its withholding is reversed with it
+            # (the cheque's own ``net_amount`` is its full amount then).
+            totals[status][cheque.currency_id] += cheque.amount if status in ('bounced', 'canceled') else cheque._liwan_net_amount()
             maturity = cheque.liwan_cheque_maturity_date
             if maturity and status in UNSETTLED_CHEQUES:
                 opened += 1

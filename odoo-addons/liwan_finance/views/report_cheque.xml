@@ -44,6 +44,10 @@
                                     </tr>
                                 </t>
                                 <tr t-if="check['stub_cropped']"><td colspan="3">…</td></tr>
+                                <t t-if="check.get('withheld')">
+                                    <tr><td colspan="2">Less withholding tax / ناقص: ضريبة الاستقطاع</td><td><span dir="ltr" t-esc="check['withheld']"/></td></tr>
+                                    <tr><th colspan="2">Net paid by cheque / صافي المدفوع بالشيك</th><th><span dir="ltr" t-esc="check['amount']"/></th></tr>
+                                </t>
                             </tbody>
                         </table>
                         <p t-else="">No invoices allocated / لا توجد فواتير مرتبطة</p>

@@ -1207,7 +1207,11 @@ under `enforce` is refused with `withholding_bill_first` before it is kept (one 
 and again when it posts. `POST /cheques` with `invoice_ids` locks the bills and runs the registration checks above
 (`withholding_required`, `withholding_setup_missing`, `withholding_split_required`); the cheque carries the derived
 withholding lines and `net_amount`, and is written for the net: its amount in words and its printed amount are the
-amount less D. Bouncing a cheque with withholding reverses its withholding lines with its entry (the rows answer
+amount less D. The printed stub lists the bills at gross and adds the tax withheld and the net paid
+(`_check_build_page_info`, one row each, Arabic and English). `GET /cheques/summary` totals a cheque at the net the bank pays
+out (a bounced or cancelled cheque paid nothing and counts its full amount, as its own `net_amount` does). Replies of
+`POST /cheques/deposits` kept for replay embed cheques, so the 19.0.1.23.0 migration carries their `withholding_lines` and
+`net_amount` like the other payment replies. Bouncing a cheque with withholding reverses its withholding lines with its entry (the rows answer
 `reversed`, the Withholding Return nets out) and reopens the bills in full; cancelling it does the same, and a new
 payment or cheque is registered against the bills. The customer credit exposure counts incoming customer cheques only,
 so withholding never changes it.
