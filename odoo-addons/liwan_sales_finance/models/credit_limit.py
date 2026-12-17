@@ -85,19 +85,29 @@ class SaleOrderCreditLimit(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        if self._liwan_credit_bridge_active():
+        if vals_list and self._liwan_credit_bridge_active():
             default_state = self.env.context.get('default_state')
-            for vals in vals_list:
-                if vals.get('state', default_state) == CONFIRMED:
-                    company = self.env['res.company'].browse(vals.get('company_id')) or self.env.company
-                    if is_credit_limit_blocking(company):
+            confirmed = [vals for vals in vals_list if vals.get('state', default_state) == CONFIRMED]
+            if confirmed:
+                self.browse().check_access('create')
+                default_company_id = self.default_get(['company_id']).get('company_id') or self.env.company.id
+                for vals in confirmed:
+                    company = self.env['res.company'].browse(vals.get('company_id') or default_company_id)
+                    if not self.env.su and (not company or company not in self.env.companies):
+                        raise AccessError(self.env._('Access denied for company.'))
+                    if company.exists() and is_credit_limit_blocking(company):
                         raise ConfirmationHeld(CREDIT_LIMIT_WARNING, BLOCKED_MSG)
         return super().create(vals_list)
 
     def write(self, vals):
-        if vals.get('state') == CONFIRMED and self._liwan_credit_bridge_active() and not _checked_confirm_active(self):
+        if self and vals.get('state') == CONFIRMED and self._liwan_credit_bridge_active() and not _checked_confirm_active(self):
+            self.check_access('write')
+            target_company = self.env['res.company'].browse(vals['company_id']) if vals.get('company_id') else self.env['res.company']
+            if not self.env.su and ((self.company_id | target_company) - self.env.companies):
+                raise AccessError(self.env._('Access denied for company.'))
             for order in self.filtered(lambda o: o.state != CONFIRMED):
-                if is_credit_limit_blocking(order.company_id):
+                company = target_company or order.company_id
+                if company.exists() and is_credit_limit_blocking(company):
                     raise ConfirmationHeld(CREDIT_LIMIT_WARNING, BLOCKED_MSG)
         return super().write(vals)
 

@@ -52,6 +52,7 @@ function saved() { void navigateTo(backTo.value) }
     >
       <PartnerCreditLimitForm
         v-if="creditLimit"
+        :key="creditLimit.partner_id"
         :record="creditLimit"
         :back-to="backTo"
         :reload-record="reloadRecord"

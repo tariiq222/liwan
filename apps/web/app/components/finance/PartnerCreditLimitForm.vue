@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type { RouteLocationRaw } from 'vue-router'
 import type { FinancePartnerCreditLimit } from '@liwan/contracts'
-import { saveErrorMessage } from '@/utils/formFeedback'
 import { useSaveFinancePartnerCreditLimit } from '@/composables/finance/useFinancePartnerCreditLimit'
 import { formatAmount } from './invoices/formatAmount'
 import {
@@ -47,7 +46,7 @@ const fieldError = computed(() => {
 })
 const generalError = computed(() => {
   if (!error.value || conflict.value || refusal.value?.field === 'credit_limit') return ''
-  return saveErrorMessage(error.value, t('errors.generic'), t('errors.saveUncertain'))
+  return refusal.value ? t(refusal.value.key) : ''
 })
 
 const modeOptions = computed(() => [
@@ -72,12 +71,18 @@ function syncFromRecord(next: FinancePartnerCreditLimit) {
   attempted.value = false
   error.value = null
   conflict.value = false
+  reloadFailed.value = false
 }
 
-// A background read that brings a newer limit (while this draft is untouched) follows it; a dirty draft keeps its
-// values and its older expectations, so the server answers 409 if the saved limit moved.
+// Switching to another partner always resets the editor; a background read for the same partner updates only an
+// untouched draft, so a dirty or conflicted draft keeps its values and older expectations until saved or reloaded.
 watch(() => props.record, (next) => {
-  if (!next || saving.value || reloading.value || conflict.value || dirty.value) return
+  if (!next) return
+  if (next.partner_id !== record.value.partner_id) {
+    syncFromRecord(next)
+    return
+  }
+  if (saving.value || reloading.value || conflict.value || dirty.value) return
   syncFromRecord(next)
 })
 
@@ -94,12 +99,15 @@ function focusAmount() {
 
 async function reload() {
   if (reloading.value || saving.value) return
+  const targetPartnerId = record.value.partner_id
   reloading.value = true
   reloadFailed.value = false
   try {
-    syncFromRecord(await props.reloadRecord())
+    const fresh = await props.reloadRecord()
+    if (record.value.partner_id !== targetPartnerId) return
+    syncFromRecord(fresh)
   } catch {
-    reloadFailed.value = true
+    if (record.value.partner_id === targetPartnerId) reloadFailed.value = true
   } finally {
     reloading.value = false
   }
@@ -116,11 +124,14 @@ async function submit() {
   }
   const patch = buildCreditLimitPatch(draft.value, record.value)
   if (!patch) return
+  const targetPartnerId = record.value.partner_id
   try {
-    const saved = await save({ partnerId: record.value.partner_id, patch })
+    const saved = await save({ partnerId: targetPartnerId, patch })
+    if (record.value.partner_id !== targetPartnerId) return
     syncFromRecord(saved)
     emit('saved', saved)
   } catch (cause) {
+    if (record.value.partner_id !== targetPartnerId) return
     error.value = cause
     conflict.value = isCreditLimitConflict(cause)
     if (!conflict.value) {

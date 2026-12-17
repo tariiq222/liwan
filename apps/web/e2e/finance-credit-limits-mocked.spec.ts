@@ -503,6 +503,7 @@ const chooseOption = (root: Locator, label: string | RegExp) => root.locator('la
 async function openCreditSettings(page: Page) {
   await openPage(page, '/settings/apps/finance?tab=accounting#credit-limits')
   await expect(settingsCard(page)).toBeVisible({ timeout: 15_000 })
+  await expect(page.locator('#credit-limits')).toHaveCount(1)
 }
 
 async function openPartnerEditor(page: Page, query = '') {

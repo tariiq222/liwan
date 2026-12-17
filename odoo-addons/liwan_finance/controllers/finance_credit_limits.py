@@ -2,11 +2,11 @@
 from odoo import http
 from odoo.http import request
 
-from .common import require_capability
 from .finance_settings import _require_held_here
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
+    requires_capability,
     requires_feature,
 )
 from odoo.addons.liwan_finance.models.credit_limit import (
@@ -40,10 +40,9 @@ class FinanceCreditLimitsController(http.Controller):
     )
     @api_handler
     @requires_feature('finance.enabled', operation='read')
+    @requires_capability(PARTNERS_READ, SETUP_READ)
     def get_partner_credit_limit(self, partner_id, **_):
         """Read a commercial party's configured credit limit in the exact working company."""
-        require_capability(PARTNERS_READ)
-        require_capability(SETUP_READ)
         _require_held_here(PARTNERS_READ)
         _require_held_here(SETUP_READ)
         partner = find_credit_limit_partner(request.env, partner_id)
@@ -55,10 +54,9 @@ class FinanceCreditLimitsController(http.Controller):
     )
     @api_handler
     @requires_feature('finance.enabled', operation='write')
+    @requires_capability(PARTNERS_MANAGE, SETUP_MANAGE)
     def patch_partner_credit_limit(self, partner_id, **payload):
         """Set a custom override or reset to the company fallback credit limit for a commercial party."""
-        require_capability(PARTNERS_MANAGE)
-        require_capability(SETUP_MANAGE)
         _require_held_here(PARTNERS_MANAGE)
         _require_held_here(SETUP_MANAGE)
         if not request.env['liwan.finance.settings']._liwan_can_manage():

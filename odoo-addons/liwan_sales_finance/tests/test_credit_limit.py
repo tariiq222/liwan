@@ -12,6 +12,7 @@ from .test_gateway_billing import GatewayBillingCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_finance.models import credit_limit as f_cl
 from odoo.addons.liwan_sales.models.sale_order import ConfirmationHeld
+from odoo.addons.liwan_sales_finance.models import credit_limit as sf_cl
 
 FINANCE_SETTINGS = '/api/v1/finance/settings'
 
@@ -152,6 +153,67 @@ class TestSalesCreditLimit(SalesFinanceCase):
             self.env['sale.order'].with_company(self.fin).with_context(default_state='sale').create({
                 'partner_id': cust.id, 'company_id': self.fin.id,
             })
+
+    def test_create_default_company_and_access_checks_before_blocking(self):
+        cust = self._new_customer('Access Guard Customer', credit_limit=100.0, company=self.fin)
+        _set_company_credit_mode(self.env, self.fin, 'block', default_limit=0.0)
+        _set_company_credit_mode(self.env, self.fin_branch, 'off', default_limit=0.0)
+
+        # default_company_id pointing to a blocking company cannot bypass block mode from an off-mode working company.
+        with self.assertRaises(ConfirmationHeld):
+            self.env['sale.order'].with_company(self.fin_branch).with_context(default_company_id=self.fin.id).create({
+                'partner_id': cust.id, 'state': 'sale',
+            })
+        with self.assertRaises(ConfirmationHeld):
+            self.env['sale.order'].with_company(self.fin_branch).with_context(
+                default_company_id=self.fin.id, default_state='sale',
+            ).create({'partner_id': cust.id})
+
+        # Same bypass prevention for a non-su user who belongs to both companies.
+        multi_seller = self.member('cl1_multi_seller', self.fin, 'liwan_sales.role_sales_agent')
+        multi_seller.write({'company_ids': [Command.link(self.fin_branch.id)]})
+        self.env['liwan.access.assignment'].create({
+            'user_id': multi_seller.id,
+            'role_id': self.env.ref('liwan_sales.role_sales_agent').id,
+            'company_id': self.fin_branch.id,
+        })
+        with self.assertRaises(ConfirmationHeld):
+            self.env['sale.order'].with_user(multi_seller).with_company(self.fin_branch).with_context(
+                allowed_company_ids=[self.fin_branch.id, self.fin.id],
+                default_company_id=self.fin.id,
+            ).create({'partner_id': cust.id, 'state': 'sale'})
+
+        fin_order = self._quote(self.seller, cust, price=60.0, company=self.fin)
+        branch_order = self._quote(self.branch_biller, cust, price=60.0, company=self.fin_branch)
+
+        # Unauthorized caller (no sale.order create/write ACL) and foreign-company caller get AccessError,
+        # never ConfirmationHeld (422), and elevated is_credit_limit_blocking is not even invoked.
+        denied_calls = (
+            ('outsider_create', lambda: self.env['sale.order'].with_user(self.outsider).with_company(self.fin).create({
+                'partner_id': cust.id, 'company_id': self.fin.id, 'state': 'sale',
+            })),
+            ('outsider_write', lambda: fin_order.with_user(self.outsider).write({'state': 'sale'})),
+            ('accountant_create', lambda: self.env['sale.order'].with_user(self.accountant).with_company(self.fin).create({
+                'partner_id': cust.id, 'company_id': self.fin.id, 'state': 'sale',
+            })),
+            ('foreign_create_explicit', lambda: self.env['sale.order'].with_user(self.branch_biller).create({
+                'partner_id': cust.id, 'company_id': self.fin.id, 'state': 'sale',
+            })),
+            ('foreign_create_default_ctx', lambda: self.env['sale.order'].with_user(self.branch_biller).with_context(
+                default_company_id=self.fin.id,
+            ).create({'partner_id': cust.id, 'state': 'sale'})),
+            ('foreign_write_order', lambda: fin_order.with_user(self.branch_biller).write({'state': 'sale'})),
+            ('foreign_write_recompany', lambda: branch_order.with_user(self.branch_biller).write({
+                'state': 'sale', 'company_id': self.fin.id,
+            })),
+        )
+        with patch.object(sf_cl, 'is_credit_limit_blocking', wraps=sf_cl.is_credit_limit_blocking) as blocking_spy:
+            for label, action in denied_calls:
+                with self.subTest(case=label):
+                    with self.assertRaises(AccessError) as ctx:
+                        action()
+                    self.assertNotIsInstance(ctx.exception, ConfirmationHeld)
+        blocking_spy.assert_not_called()
 
     def test_block_admission_touches_fence_without_bumping_revision(self):
         cust = self._new_customer('Fence Customer', credit_limit=500.0)

@@ -1207,9 +1207,9 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
      ('<SharedSettingsPage', '<SharedPageHeader', '<SharedRecordSection', '<SharedPropertiesPanel', '<SetupChecklist', '<AnalyticPlansSection',
       '<AnalyticAccountsSection', 'id="analytic"', "shows('analytic')", '<ClosingView', 'id="closing"', "shows('closing')", '<ZatcaView', 'id="zatca"',
       "shows('zatca')", '<SettingsPreviewCard', '<AuditPreview', "shows('audit')", 'id="setup"', '<FiscalSetupCard', '<FiscalHardLockCard',
-      '<FinanceCreditLimitCard', 'id="credit-limits"', "shows('credit-limits')", ':can-edit="settings.data.value.can_manage"',
+      '<FinanceCreditLimitCard', "shows('credit-limits')", ':can-edit="settings.data.value.can_manage"',
       "const canManage = computed(() => can('finance.setup.manage'))", ':can-edit="canManage"', ':key="financeSetupScopeToken(fiscalScope)"'),
-     GOVERNANCE_PARTS + (NO_KPI_STRIP, '<SharedCreatePanel', 'SharedModal', '/settings/apps/finance/fiscal')),
+     GOVERNANCE_PARTS + (NO_KPI_STRIP, '<SharedCreatePanel', 'SharedModal', '/settings/apps/finance/fiscal', 'id="credit-limits"')),
     # --- finance analytic plans and cost centers --------------------------------------------------------------
     ('components/finance/analytic/', (), RECORD_PARTS + ('SharedKpiStrip',)),
     ('components/finance/analytic/AnalyticPlansSection.vue',

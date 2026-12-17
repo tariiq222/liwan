@@ -2760,10 +2760,11 @@
       "addon": "liwan_finance",
       "auth": "user",
       "capability_keys": [
-        "finance.partners.read"
+        "finance.partners.read",
+        "finance.setup.read"
       ],
       "capability_match": "all",
-      "capability_source": "body",
+      "capability_source": "decorator",
       "feature_keys": [
         "finance.enabled"
       ],
@@ -8420,10 +8421,11 @@
       "addon": "liwan_finance",
       "auth": "user",
       "capability_keys": [
-        "finance.partners.manage"
+        "finance.partners.manage",
+        "finance.setup.manage"
       ],
       "capability_match": "all",
-      "capability_source": "body",
+      "capability_source": "decorator",
       "feature_keys": [
         "finance.enabled"
       ],

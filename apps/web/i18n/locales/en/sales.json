@@ -176,6 +176,7 @@
       "quotationAnswered": "The customer answered this quotation. Reopen it to send it again.",
       "quotationExpired": "The quotation's validity date has passed. Edit the date or duplicate the quotation.",
       "creditLimitExceeded": "The order was not confirmed because it would exceed the customer's credit limit. The quotation stays a draft and can be edited; contact finance to review the limit.",
+      "missingExchangeRate": "No valid exchange rate is available for this document's currency. Add an exchange rate in finance or use the company currency, then try again.",
       "linesRequired": "Add at least one product line first.",
       "pdfUnavailable": "The quotation PDF could not be made, so nothing was sent. Try again shortly.",
       "mailUnavailable": "Outgoing mail is not set up, so nothing was sent and the quotation is unchanged. Ask your administrator to set up mail.",

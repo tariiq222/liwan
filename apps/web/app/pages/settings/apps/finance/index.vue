@@ -147,7 +147,7 @@ const ZATCA_TONE = { not_started: 'neutral', compliance_checked: 'info', onboard
       <AnalyticPlansSection />
       <AnalyticAccountsSection />
     </section>
-    <section v-if="shows('credit-limits')" v-show="inTab('credit-limits')" id="credit-limits" class="liwan-settings-anchor grid gap-(--liwan-gap-card)">
+    <section v-if="shows('credit-limits')" v-show="inTab('credit-limits')" class="grid gap-(--liwan-gap-card)">
       <SharedPageState empty-icon="i-lucide-gauge" :loading="settings.isLoading.value" :error="settings.data.value ? null : settings.error.value" :empty="!settings.data.value" @retry="settings.refetch">
         <template v-if="settings.data.value">
           <FinanceCreditLimitCard :settings="settings.data.value" :currency="data?.company.currency ?? 'SAR'" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />

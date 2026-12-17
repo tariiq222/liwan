@@ -82,6 +82,8 @@ export function salesRefusalKey(error: unknown): string | null {
   if (failure?.status === 422 && failure.code === 'quotation_expired') return 'sales.errors.quotationExpired'
   // A confirmation held because the order would exceed the customer's credit limit (CL1 block mode).
   if (failure?.status === 422 && failure.code === 'credit_limit_exceeded') return 'sales.errors.creditLimitExceeded'
+  // A foreign-currency order in credit-limit block mode cannot be converted without an exchange rate.
+  if (failure?.status === 422 && failure.code === 'missing_exchange_rate') return 'sales.errors.missingExchangeRate'
   // The send queues the mail with the quotation PDF, so a missing PDF engine refuses the send (the staff PDF link is a plain download).
   if (failure?.status === 503 && failure.code === 'pdf_unavailable') return 'sales.errors.pdfUnavailable'
   // The server raises 422 on exactly `lines` only for a quotation with no product line (send, confirm); a malformed line
