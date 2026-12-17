@@ -254,7 +254,7 @@ class RenderedStack(unittest.TestCase):
 
     def test_the_optional_containers_are_reserved_from_the_sizing_key_of_the_env_file(self):
         key = odoo_sizing.SIZING_SERVICES_KEY
-        base = {odoo_sizing.BOX_PROFILE_KEY: 'a1_4ocpu_32g', 'COMPOSE_PROFILES': 'tiktok,restore'}
+        base = {odoo_sizing.BOX_PROFILE_KEY: 'e5_6ocpu_48g', 'COMPOSE_PROFILES': 'tiktok,restore'}
         names = lambda env: {item['item'] for item in render.sizing_plan(env).memory_plan}
         # COMPOSE_PROFILES does not switch anything on for sizing: only the explicit key does.
         self.assertFalse({'tiktok-relay (plan limit)', 'restore-db (plan limit)'} & names(base))

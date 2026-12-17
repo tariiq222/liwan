@@ -125,8 +125,8 @@ class TestWorkerCountIsComputed(unittest.TestCase):
                          {'restore_slot': True, 'tenant_storage': True})
         with self.assertRaisesRegex(odoo_sizing.SizingError, r'LIWAN_SIZING_SERVICES names unknown services: bogus, tiktok-relay'):
             odoo_sizing.optional_service_assumptions('tenant-storage,tiktok-relay,bogus')
-        plain = odoo_sizing.plan_for_profile('a1_4ocpu_32g')
-        restoring = odoo_sizing.plan_for_profile('a1_4ocpu_32g', sizing_services='restore')
+        plain = odoo_sizing.plan_for_profile('e5_6ocpu_48g')
+        restoring = odoo_sizing.plan_for_profile('e5_6ocpu_48g', sizing_services='restore')
         self.assertIn('restore-db (plan limit)', {item['item'] for item in restoring.memory_plan})
         self.assertNotIn('restore-db (plan limit)', {item['item'] for item in plain.memory_plan})
 
@@ -135,8 +135,8 @@ class TestWorkerCountIsComputed(unittest.TestCase):
             with self.subTest(services=services):
                 output = io.StringIO()
                 with contextlib.redirect_stdout(output):
-                    self.assertEqual(odoo_sizing.main(['--profile', 'a1_4ocpu_32g', '--sizing-services', services]), 0)
-                expected = odoo_sizing.plan_for_profile('a1_4ocpu_32g', sizing_services=services).as_report()
+                    self.assertEqual(odoo_sizing.main(['--profile', 'e5_6ocpu_48g', '--sizing-services', services]), 0)
+                expected = odoo_sizing.plan_for_profile('e5_6ocpu_48g', sizing_services=services).as_report()
                 self.assertEqual(json.loads(output.getvalue()), json.loads(json.dumps(expected)))
         error = io.StringIO()
         with contextlib.redirect_stderr(error):
@@ -146,7 +146,7 @@ class TestWorkerCountIsComputed(unittest.TestCase):
     def test_a_restore_slot_does_not_fit_the_production_box_and_fits_the_32_gib_one(self):
         with self.assertRaises(odoo_sizing.SizingError):
             odoo_sizing.plan_for_profile(None, sizing_services='restore')
-        sizing = odoo_sizing.plan_for_profile('a1_4ocpu_32g', sizing_services='restore')
+        sizing = odoo_sizing.plan_for_profile('e5_6ocpu_48g', sizing_services='restore')
         self.assertEqual((sizing.workers, sizing.tenants_served), (9, 40))
 
     def test_every_limit_of_the_service_table_must_be_positive(self):
@@ -865,7 +865,7 @@ def scale_rows():
         ('4 / 28', odoo_sizing.compute(odoo_sizing.Box('4/28', 4, 28), odoo_sizing.Assumptions())),
         ('4 / 30', odoo_sizing.compute(odoo_sizing.Box('4/30', 4, 30), odoo_sizing.Assumptions())),
         ('4 / 32', odoo_sizing.compute(odoo_sizing.BOX_A1_4_32, odoo_sizing.Assumptions())),
-        ('8 / 48', odoo_sizing.compute(odoo_sizing.Box('8/48', 8, 48), odoo_sizing.Assumptions())),
+        ('e5 6 / 48', odoo_sizing.plan_for_profile('e5_6ocpu_48g')),
         ('16 / 96', odoo_sizing.compute(odoo_sizing.Box('16/96', 16, 96), odoo_sizing.Assumptions())),
     )
     for label, sizing in plans:
@@ -951,6 +951,26 @@ class TestBoxProfiles(unittest.TestCase):
         for raw in (None, '', '   ', 'jeddah_a1'):
             with self.subTest(profile=raw):
                 self.assertEqual(odoo_sizing.plan_for_profile(raw), baseline)
+
+    def test_e5_6ocpu_48g_is_the_customer_facing_x86_box_of_production_and_staging(self):
+        profile = odoo_sizing.BOX_PROFILES['e5_6ocpu_48g']
+        self.assertEqual((profile.box.ocpu, profile.box.memory_gib), (6, 48))
+        self.assertTrue(profile.assumptions.customer_facing)
+        self.assertEqual(profile.assumptions.swap_gib, 0)
+        sizing = odoo_sizing.plan_for_profile('e5_6ocpu_48g')
+        self.assertEqual(sizing.overcommit_mib, 0)
+        self.assertGreaterEqual(sizing.memory_free_mib, odoo_sizing.MEMORY_RESERVE_MIB)
+        # The connection gate decides the worker count, not the core count: whether an x86 OCPU counts as one core or as
+        # its two vCPUs, the CPU formula allows more than nine workers, so the plan is the same.
+        self.assertEqual((sizing.workers, sizing.tenants_served), (sizing.max_workers_ceiling, odoo_sizing.DEFAULT_TENANT_CAPACITY))
+        self.assertEqual(sizing.caps_applied, ('workers_gate_cap',))
+        self.assertGreater(odoo_sizing.WORKERS_PER_CPU_FORMULA * profile.box.ocpu + odoo_sizing.WORKERS_FORMULA_OFFSET,
+                           sizing.workers)
+
+    def test_every_optional_service_fits_the_e5_box_together(self):
+        sizing = odoo_sizing.plan_for_profile('e5_6ocpu_48g', sizing_services='tiktok,tenant-storage,restore')
+        self.assertEqual((sizing.workers, sizing.tenants_served, sizing.overcommit_mib), (9, 40, 0))
+        self.assertGreaterEqual(sizing.memory_free_mib, odoo_sizing.MEMORY_RESERVE_MIB)
 
     def test_staging_12g_is_over_committed_by_design_within_its_swap(self):
         validator = _validator()

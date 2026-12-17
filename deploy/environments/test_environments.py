@@ -54,12 +54,6 @@ VALUE_ALLOWLIST = frozenset({
     'LIWAN_CONTROL_MIGRATE_ENV_FILE', 'LIWAN_VENDOR_ADMIN_ENV_FILE', 'LIWAN_SHARED_COMPOSE_FILE', 'LIWAN_SHARED_ENV_FILE', 'LIWAN_AI_PLATFORM_DIR',
     'LIWAN_RELEASE_TAG_POLICY', 'LIWAN_TENANT_STORAGE_FILES_DIR', 'LIWAN_RELEASE_PROOF_DIR',
 })
-# The two variables that choose the sizing plan (`deploy/odoo_sizing.py`): staging sets them (the 12 GB over-committed
-# profile, ten tenants), production leaves them unset. The leaves they change in the rendered stack are exactly the plan's
-# outputs: the database command, the memory limits and reservations, and the web tier's session-check concurrency.
-SIZING_VARIABLES = frozenset({'LIWAN_BOX_PROFILE', 'LIWAN_TENANT_CAPACITY'})
-SIZING_LEAF = re.compile(r'services\.db\.command\[\d+\]|services\.[\w-]+\.mem_(limit|reservation)|'
-                         r'services\.web\.environment\.NUXT_SESSION_CHECK_CONCURRENCY|configs\.pgbouncer_ini\.content')
 MIN_SUBSTITUTION_LENGTH = 6  # shorter values (k1, ports) are never substituted inside other text
 # The pinned `edge` network of deploy/stack/compose.yml: its gateway is the peer Caddy sees for the host's edge.
 EDGE_SUBNET, EDGE_GATEWAY = '172.29.50.0/24', '172.29.50.1'
@@ -120,8 +114,7 @@ class EnvironmentTemplates(unittest.TestCase):
     def test_templates_declare_the_same_variables(self):
         for name in EDGE_ENVIRONMENTS:
             with self.subTest(template=name):
-                self.assertEqual(set(self.values[name]) - SIZING_VARIABLES, set(self.values['production']))
-                self.assertTrue(SIZING_VARIABLES <= set(self.values[name]) or name != 'staging')
+                self.assertEqual(set(self.values[name]), set(self.values['production']))
 
     def test_only_allowlisted_variables_differ(self):
         production = self.values['production']
@@ -129,7 +122,7 @@ class EnvironmentTemplates(unittest.TestCase):
             with self.subTest(template=name):
                 values = self.values[name]
                 differing = {variable for variable in values
-                             if variable not in SIZING_VARIABLES and values[variable] != production[variable]}
+                             if values[variable] != production[variable]}
                 self.assertEqual(set(), differing - VALUE_ALLOWLIST)
 
     def test_each_environment_names_only_its_own_database_hosts_and_paths(self):
@@ -232,8 +225,6 @@ class EnvironmentTemplates(unittest.TestCase):
                     for leaf in candidate:
                         if candidate[leaf] == production[leaf]:
                             continue
-                        if SIZING_LEAF.fullmatch(leaf) and stack == 'shared':
-                            continue  # the sizing plan of the box profile (SIZING_VARIABLES), computed and tested in deploy/test_odoo_sizing.py
                         with self.subTest(stack=stack, template=name, leaf=leaf):
                             self.assertEqual(normalise(leaf, candidate[leaf], replacements[name], exact[name]),
                                              normalise(leaf, production[leaf], replacements['production'],
@@ -406,7 +397,7 @@ class EnvironmentTemplates(unittest.TestCase):
     def test_the_sizing_services_key_is_documented_and_empty_in_every_template(self):
         readme = (ENVIRONMENTS / 'README.md').read_text(encoding='utf-8')
         self.assertIn('`LIWAN_SIZING_SERVICES`', readme)
-        self.assertIn('`a1_4ocpu_32g`', readme)
+        self.assertIn('`e5_6ocpu_48g`', readme)
         for name in odoo_sizing.BOX_PROFILES:
             self.assertIn(f'`{name}`', readme)
         for name in odoo_sizing.OPTIONAL_SERVICES:
@@ -428,13 +419,13 @@ class EnvironmentTemplates(unittest.TestCase):
         for template in sorted(ENVIRONMENTS.glob('*.env.example')):
             with self.subTest(template=template.name):
                 values = parse_env(template)
-                if template.name == 'staging.env.example':
-                    # Staging is the 12 GB over-committed profile and serves ten tenants; the live file needs the same lines.
-                    self.assertEqual((values['LIWAN_BOX_PROFILE'], values['LIWAN_TENANT_CAPACITY']), ('staging_12g', '10'))
-                    continue
-                # The others use the plan's own default box and tenant count, so `deploy/odoo_sizing.py` stays the one source.
+                if template.name in ('staging.env.example', 'production.env.example'):
+                    # Production and staging are one shape and use the same profile, so staging behaves like production.
+                    self.assertEqual(values['LIWAN_BOX_PROFILE'], 'e5_6ocpu_48g')
+                else:
+                    self.assertNotIn('LIWAN_BOX_PROFILE', values)
+                # Every template uses the plan's own default tenant count, so `deploy/odoo_sizing.py` stays the one source.
                 self.assertNotIn('LIWAN_TENANT_CAPACITY', values)
-                self.assertNotIn('LIWAN_BOX_PROFILE', values)
                 self.assertRegex(template.read_text(encoding='utf-8'), r'(?m)^# LIWAN_TENANT_CAPACITY=$')
 
 

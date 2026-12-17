@@ -60,14 +60,14 @@ Two other env files stay separate, because the services read them directly: the 
   read token, different from staging, so a leak on one host never reaches the other.
 - No code or compose file tests which environment it runs in. A difference between environments is a variable or a stack toggle.
 - Every long-running container carries a memory limit and the sizing plan reserves each one
-  ([odoo-sizing.md](../../docs/operations/odoo-sizing.md)): on the production Arm server (4 OCPU / 24 GB) Odoo is limited
-  to 5 GB and reserved 3.75 GB (three workers), PostgreSQL gets 10 GB, and the reservations leave the 1 GB reserve free
-  (the figures are computed in [odoo-sizing.md](../../docs/operations/odoo-sizing.md), which also shows the 32 GB box that holds nine workers). PostgreSQL and
+  ([odoo-sizing.md](../../docs/operations/odoo-sizing.md)): on the production and staging x86 server (`e5_6ocpu_48g`, 6 OCPU / 48 GB,
+  no swap) Odoo is limited to 10 GB and reserved 7.5 GB (nine workers, the most one instance runs), PostgreSQL gets 17 GB, and the
+  reservations leave 14.7 GB free (the figures are computed in [odoo-sizing.md](../../docs/operations/odoo-sizing.md)). PostgreSQL and
   the control database are protected from the out-of-memory killer (`oom_score_adj: -900`); live Odoo is `500`, and `restore-db`,
   `restore-odoo`, `tenant-storage` and `tenant-storage-egress` (retryable work, `800`) are killed before it.
-  The staging host has 12 GB, 4 GB of swap and also hosts the Openship panel and its edge: its profile (`LIWAN_BOX_PROFILE=staging_12g`)
-  is over-committed by design, within the swap, and nothing on the host builds images (row A3.5 of
-  [environment-bringup.md](../../docs/operations/environment-bringup.md)).
+  Staging uses the same profile as production, so it behaves like it. The old Arm staging host (12 GB, 4 GB of swap, also hosting
+  the Openship panel and its edge) still runs `staging_12g`, over-committed by design within the swap and building no images
+  (row A3.5 of [environment-bringup.md](../../docs/operations/environment-bringup.md)); that profile goes when the host is deleted.
 - Production binds every address on ports 80 and 443 and its own Caddy terminates TLS. Staging sits
   behind the Openship edge on its own host: that edge owns 80 and 443, terminates TLS with a DNS-01 wildcard and forwards over HTTP to
   `127.0.0.1:18080`, where the stack's Caddy publishes on loopback only. Caddy believes the edge's `X-Forwarded-For`
@@ -157,8 +157,8 @@ proof URL are release config keys (`/etc/liwan-release/<env>.env`), and
 | `LIWAN_OBJECT_STORAGE_COMPAT_HOST` | `<namespace>.compat.objectstorage.<region>.oraclecloud.com`, added to Odoo's egress allowlist; empty while tenant storage is off | empty | empty | owner | no |
 | `LIWAN_DB_HOST_PORT` | Loopback port the tenant database publishes for the host `pg_dump` (`LIWAN_STACK_DB_HOST_LINK`); the release reads it from this file for the backup (the control database's `LIWAN_CONTROL_DB_HOST_PORT` is read the same way and defaults to `15432`) | `15433` | `15433` | fixed | no |
 | `LIWAN_TENANT_CAPACITY` | Optional override of the tenants one pool may serve (whole number from 1 to the per-pool ceiling in `deploy/odoo_sizing.py`, 42); commented out in the production template so leaving it unset uses the single-source default from `deploy/odoo_sizing.py`; the stack render refuses a box whose plan serves fewer tenants than this | `10` | unset (uses `deploy/odoo_sizing.py`) | owner | no |
-| `LIWAN_BOX_PROFILE` | The box profile of `deploy/odoo_sizing.py` whose plan sizes Odoo, PostgreSQL and every container limit (`jeddah_a1`, `a1_4ocpu_32g` or `staging_12g`); unset uses `jeddah_a1`, the 4 OCPU / 24 GB production box | `staging_12g` | unset (`jeddah_a1`) | owner | no |
-| `LIWAN_SIZING_SERVICES` | The optional containers this host really runs, which the sizing plan then reserves: comma separated names from `tenant-storage`, `tiktok`, `restore` (an unknown name is refused by name); commented out in the templates, so nothing is reserved by default. Add `tenant-storage` when tenant storage is enabled (A4.15). The restore services do not fit the 4 OCPU / 24 GB box; on `staging_12g` any name makes the render refuse | unset | unset | owner | no |
+| `LIWAN_BOX_PROFILE` | The box profile of `deploy/odoo_sizing.py` whose plan sizes Odoo, PostgreSQL and every container limit (`e5_6ocpu_48g`, `jeddah_a1` or `staging_12g`); unset uses `jeddah_a1`, the 4 OCPU / 24 GB Arm box | `e5_6ocpu_48g` | `e5_6ocpu_48g` | owner | no |
+| `LIWAN_SIZING_SERVICES` | The optional containers this host really runs, which the sizing plan then reserves: comma separated names from `tenant-storage`, `tiktok`, `restore` (an unknown name is refused by name); commented out in the templates, so nothing is reserved by default. Add `tenant-storage` when tenant storage is enabled (A4.15). The restore services do not fit the 4 OCPU / 24 GB box and fit `e5_6ocpu_48g`; on `staging_12g` any name makes the render refuse | unset | unset | owner | no |
 | `LIWAN_SHARED_COMPOSE_FILE`, `LIWAN_SHARED_ENV_FILE` | Paths the shared worker uses for the rendered stack and this env file | same | same | host | yes |
 | `LIWAN_RELEASE_PROOF_DIR` | Directory the edge serves the signed release proof from: the proxy mounts it read-only at `/srv/liwan-release-proof`, and the release config must name the same path (the release writes `<commit>.json` there after it commits) | `/srv/liwan-staging/release-proof` | `/srv/liwan/release-proof` | host (created by bring-up, 0755 root) | yes |
 
