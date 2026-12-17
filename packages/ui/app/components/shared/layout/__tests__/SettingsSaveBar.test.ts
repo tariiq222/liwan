@@ -36,9 +36,43 @@ function mountBar(entries: SettingsSaveEntry[], hydrated = true): HostNode {
 const byTestId = (host: HostNode, id: string) => findNode(host, node => node.props['data-testid'] === id)
 
 describe('SharedSettingsSaveBar', () => {
-  it('renders nothing while no card has unsaved edits', () => {
-    const host = mountBar([entry({ dirty: false })])
+  it('shows a quiet status with a disabled save button until a card changes', async () => {
+    const card = entry({ dirty: false })
+    const host = mountBar([card])
+    const saved = byTestId(host, 'settings-saved-bar')!
+    expect(findNode(saved, node => node.text === 'app.allSaved')).toBeTruthy()
+    expect(findNode(saved, node => node.text === 'app.saveHint')).toBeTruthy()
+    expect(byTestId(host, 'settings-saved-bar-save')!.props.disabled).toBe(true)
+    expect(byTestId(host, 'settings-save-bar-revert')).toBeUndefined()
     expect(byTestId(host, 'settings-save-bar')).toBeUndefined()
+    card.dirty = true
+    await nextTick()
+    expect(byTestId(host, 'settings-saved-bar')).toBeUndefined()
+    expect(byTestId(host, 'settings-save-bar')).toBeTruthy()
+  })
+
+  it('does not claim saved status before hydration, without cards or during a failure', () => {
+    expect(byTestId(mountBar([]), 'settings-saved-bar')).toBeUndefined()
+    expect(byTestId(mountBar([entry({ dirty: false })], false), 'settings-saved-bar')).toBeUndefined()
+    expect(byTestId(mountBar([entry({ dirty: false, failed: true })]), 'settings-saved-bar')).toBeUndefined()
+  })
+
+  it('stays in document flow while saved and sticks to the viewport while dirty, saving or failed', () => {
+    const saved = byTestId(mountBar([entry({ dirty: false })]), 'settings-saved-bar')!
+    expect(saved.props.class).toContain('bg-default')
+    expect(saved.props.class).toContain('ring-default')
+    expect(saved.props.class).not.toContain('sticky')
+    expect(saved.props.class).not.toContain('z-10')
+    expect(saved.props.class).not.toContain('--shell-tabbar-height')
+    expect(saved.props.class).not.toContain('md:bottom-4')
+
+    for (const patch of [{ dirty: true }, { dirty: false, saving: true }, { dirty: false, failed: true }]) {
+      const bar = byTestId(mountBar([entry(patch)]), 'settings-save-bar')!
+      expect(bar.props.class).toContain('sticky')
+      expect(bar.props.class).toContain('z-10')
+      expect(bar.props.class).toContain('--shell-tabbar-height')
+      expect(bar.props.class).toContain('md:bottom-4')
+    }
   })
 
   it('shows the count, a revert button and a save button on the page bar', () => {
@@ -46,6 +80,8 @@ describe('SharedSettingsSaveBar', () => {
     const bar = byTestId(host, 'settings-save-bar')!
     expect(bar).toBeTruthy()
     // Clear of the phone tab bar (68px + safe area, z-70) instead of sitting under it at 16px.
+    expect(bar.props.class).toContain('sticky')
+    expect(bar.props.class).toContain('z-10')
     expect(bar.props.class).toContain('--shell-tabbar-height')
     expect(bar.props.class).toContain('md:bottom-4')
     expect(bar.props.class).toContain('rounded-surface')

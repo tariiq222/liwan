@@ -24,7 +24,7 @@ async function reloadSnapshot() {
 
 <template>
   <SharedSettingsPage v-if="!isSubPage">
-    <SharedPageHeader :title="t('settings.sections.system.title')" />
+    <SharedPageHeader :title="t('settings.sections.system.title')" :description="t('settings.sections.system.description')" icon="i-lucide-shield-check" />
     <SharedForbiddenState v-if="!parts.length" :description="t('settings.forbidden')" />
     <template v-else>
       <SharedRecordSection v-if="shows('storage')" id="storage" variant="panel" :title="t('settings.storage.title')" :description="t('settings.storage.description')">

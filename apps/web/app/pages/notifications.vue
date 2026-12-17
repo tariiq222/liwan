@@ -123,7 +123,7 @@ async function retryNextPage() {
 </script>
 
 <template>
-  <SharedListPage data-testid="notification-center" :title="t('notifications.title')">
+  <SharedListPage data-testid="notification-center" :title="t('notifications.title')" icon="i-lucide-bell">
     <template v-if="hydrated && unreadCount" #actions>
       <UButton
         v-if="hydrated && unreadCount"

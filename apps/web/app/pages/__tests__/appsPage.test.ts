@@ -53,10 +53,11 @@ function setup({
   const USkeleton = Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs }) => () => Vue.h('div', attrs) })
   const opts = {
     messages,
-    stubs: { ...DEFAULT_STUBS, SharedPageContainer: section('main'), SharedEmptyState, SharedErrorState, USkeleton },
-    globals: { useI18n: () => ({ t, te }), useHydrated: () => Vue.ref(hydrated), usePageHeader, ref: Vue.ref, computed: Vue.computed },
+    stubs: { ...DEFAULT_STUBS, SharedPageContainer: section('main'), SharedEmptyState, SharedErrorState, USkeleton,
+      SharedPageHeader: loadShared('PageHeader', { messages, globals: { usePageHeader, useFrameOwnsHeading: () => Vue.ref(false), useEscapeBack: vi.fn() } }),
+    },
+    globals: { useI18n: () => ({ t, te }), useHydrated: () => Vue.ref(hydrated), ref: Vue.ref, computed: Vue.computed },
     modules: {
-      '@/components/home/HomeHello.vue': { __esModule: true, default: loadShared(resolve(components, 'home/HomeHello.vue'), { messages }) },
       '@/components/home/HomeSection.vue': { __esModule: true, default: loadShared(resolve(components, 'home/HomeSection.vue'), { messages }) },
       '@/components/launcher/LauncherRow.vue': { __esModule: true, default: Row },
       '@/components/launcher/LauncherAddonRow.vue': { __esModule: true, default: AddonRow },
@@ -79,11 +80,12 @@ function setup({
 const rows = (html: string) => [...html.matchAll(/data-app="([^"]+)"/g)].map(match => match[1])
 
 describe('apps page', () => {
-  it('has the large heading with the pin line, and the two groups in order with the assistant first', async () => {
+  it('has the directory icon and pin line, and the two groups in order with the assistant first', async () => {
     const { opts } = setup()
     const html = await renderShared(file, {}, {}, opts)
     expect(html).toContain('data-testid="apps-page"')
-    expect(html).toContain('>كل التطبيقات</h1>')
+    expect(html).toContain('i-lucide-layout-grid')
+    expect(html).toMatch(/<h1[^>]*>[^]*?كل التطبيقات[^]*?<\/h1>/)
     expect(html).toContain('ثبّت التطبيقات التي تريدها لتظهر في قائمتك الجانبية.')
     expect(html.indexOf('الأساسية')).toBeLessThan(html.indexOf('الإضافية'))
     expect(rows(html)).toEqual(['ai', 'tasks', 'crm'])

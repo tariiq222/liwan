@@ -365,6 +365,7 @@
     }
   },
   "account": {
+    "settingsDescription": "Update your password and choose your theme, language and text size.",
     "title": "Self-service",
     "company": "Organization",
     "logoutFailed": "The session could not be ended. Check your connection and try again.",

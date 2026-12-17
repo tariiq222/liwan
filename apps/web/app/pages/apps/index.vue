@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import HomeHello from '@/components/home/HomeHello.vue'
 import HomeSection from '@/components/home/HomeSection.vue'
 import LauncherAddonRow from '@/components/launcher/LauncherAddonRow.vue'
 import LauncherRow from '@/components/launcher/LauncherRow.vue'
@@ -11,7 +10,6 @@ import { useRailPins } from '@/composables/useRailPins'
 // In SaaS, authorised readers also see sellable add-ons not yet owned from the live commercial catalog.
 // Pinning puts an application in the sidebar; search is the global palette's job.
 const { t, te } = useI18n()
-usePageHeader(() => t('launcher.title'))
 const { cards } = useAppCards({ assistant: true })
 const { addons: availableAddons, planOverrides, canManage, loading: addonsLoading, failed: addonsFailed, refetch: refetchAddons } = useAvailableAddons()
 const { pins, toggle } = useRailPins(() => cards.value.filter(card => card.pinnable).map(card => card.id))
@@ -28,7 +26,9 @@ const descriptionOf = (id: string) => (te(`launcher.apps.${id}.description`) ? t
 
 <template>
   <SharedPageContainer data-testid="apps-page">
-    <HomeHello :title="t('launcher.title')">{{ t('launcher.subtitle') }}</HomeHello>
+    <SharedPageHeader
+      :title="t('launcher.title')" :description="t('launcher.subtitle')" icon="i-lucide-layout-grid"
+    />
     <SharedEmptyState icon="i-lucide-layout-grid" v-if="!cards.length && !availableAddons.length && !addonsLoading && !addonsFailed" bordered :title="t('home.empty')" data-testid="apps-empty" />
     <HomeSection v-for="group in groups" :key="group.plan" mark="diamond" :title="t(`launcher.${group.plan}.title`)" :subtitle="t(`launcher.${group.plan}.subtitle`)" :data-testid="`apps-${group.plan}`">
       <div class="liwan-card-grid">

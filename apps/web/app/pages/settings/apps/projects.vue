@@ -20,7 +20,7 @@ const catalogs = computed(() => [
 
 <template>
   <SharedSettingsPage v-if="isBaseRoute">
-    <SharedPageHeader :title="t('nav.projects')" />
+    <SharedPageHeader :title="t('nav.projects')" :description="t('settings.projects.description')" icon="i-lucide-folder-kanban" />
     <SharedForbiddenState v-if="!parts.length" :description="t('settings.forbidden')" />
     <template v-else>
       <template v-if="!settings"><span v-for="id in CARD_IDS" :id="id" :key="id" class="liwan-settings-anchor block h-0" /></template>

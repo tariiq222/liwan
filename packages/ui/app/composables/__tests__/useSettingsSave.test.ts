@@ -22,6 +22,7 @@ function withRegistry(): SettingsSaveRegistry {
 describe('useSettingsSaveRegistry', () => {
   it('is a no-op when nothing is registered', () => {
     const registry = withRegistry()
+    expect(registry.total.value).toBe(0)
     expect(registry.pending.value).toBe(0)
     expect(registry.saving.value).toBe(false)
     expect(registry.failed.value).toBe(false)
@@ -37,11 +38,13 @@ describe('useSettingsSaveRegistry', () => {
     registry.register(dirty)
     registry.register(failing)
 
+    expect(registry.total.value).toBe(3)
     expect(registry.pending.value).toBe(2)
     expect(registry.saving.value).toBe(true)
     expect(registry.failed.value).toBe(true)
 
     unregisterClean()
+    expect(registry.total.value).toBe(2)
     dirty.dirty = false
     failing.dirty = false
     failing.failed = false

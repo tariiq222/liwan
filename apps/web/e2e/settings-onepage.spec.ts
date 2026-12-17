@@ -182,9 +182,14 @@ test.describe('settings page of cards', () => {
     const number = page.getByTestId('company-vat')
     await expect(number).toBeVisible()
     await expect(number).toHaveValue('')
+    await expect(page.getByTestId('settings-saved-bar-save')).toBeDisabled()
+    await expect(profileCard.getByTestId('settings-card-saved')).toBeVisible()
     await number.fill('300000000000003')
+    await expect(page.getByTestId('settings-saved-bar')).toBeHidden()
+    await expect(profileCard.getByTestId('settings-card-saved')).toBeHidden()
     await page.getByTestId('settings-save-bar-save').click()
     await expect(page.getByTestId('settings-save-bar')).toBeHidden()
+    await expect(profileCard.getByTestId('settings-card-saved')).toBeVisible()
     const bodies: unknown[] = []
     page.on('request', request => {
       if (request.method() === 'PATCH' && request.url().endsWith('/api/v1/admin/company/tax')) bodies.push(request.postDataJSON())

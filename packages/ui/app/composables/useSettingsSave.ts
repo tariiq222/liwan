@@ -20,6 +20,8 @@ export interface SettingsSaveEntry {
 
 /** The one save bar of a settings page: what it shows and its two bulk actions. */
 export interface SettingsSaveRegistry {
+  /** Registered cards, including those without edits. */
+  total: ComputedRef<number>
   /** Number of cards with unsaved edits. */
   pending: ComputedRef<number>
   /** Any card is saving. */
@@ -61,6 +63,7 @@ export function provideSettingsSave(): SettingsSaveRegistry {
   const values = () => Array.from(entries.values())
   const running = ref(false)
   const registry: SettingsSaveRegistry = {
+    total: computed(() => entries.size),
     pending: computed(() => values().filter(entry => entry.dirty).length),
     saving: computed(() => running.value || values().some(entry => entry.saving)),
     failed: computed(() => values().some(entry => entry.failed)),

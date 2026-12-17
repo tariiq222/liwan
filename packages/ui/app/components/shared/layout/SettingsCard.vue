@@ -4,7 +4,7 @@
  * a decision is a `SharedSettingRow`, and data-entry fields sit in a block `<div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">`
  * of vertical `UFormField`s in equal cells (label, then control; a text field's hint is its placeholder, a hint that cannot be one is a help button in the label's hint slot; one, two, three, then four columns as the card widens), one block per card; a switch that gates one field is a cell followed by that field; a switch with no dependent field, and file pickers, are `SharedSettingRow` rows. Inside a settings page the card has no footer of its own: it registers with the page's
  * `useSettingsSave` registry and the page's one `SharedSettingsSaveBar` saves and reverts every edited card, so the card
- * only shows an «Unsaved» badge while it has edits. Outside a settings page, and for an action card with its own `saveLabel`
+ * shows its saved or unsaved state. Outside a settings page, and for an action card with its own `saveLabel`
  * (applying a preset, which needs its own confirm), the card keeps its footer of «Revert» and «Save changes».
  * A viewer who may not edit sees the same fields disabled, a «View only» badge and no footer. A failed save shows inside
  * the card; a 409 locks the card until the manager reloads the current values, so a stale draft never overwrites a change
@@ -70,6 +70,7 @@ async function runSave(options?: { focus?: boolean }) {
 const registry = useSettingsSaveRegistry()
 // An action card with its own label owns its button and confirm, so it keeps its footer even inside a settings page.
 const managed = Boolean(registry) && !props.saveLabel
+const saved = computed(() => managed && props.canEdit && !busy.value && !props.dirty && !props.conflict && !props.message && !props.reloadFailed)
 const entry = reactive<SettingsSaveEntry>({
   id: props.id,
   dirty: props.dirty,
@@ -92,10 +93,11 @@ watchEffect(() => {
   <UForm ref="form" novalidate :state="{}" :loading-auto="false" class="liwan-form" method="post" data-slot="settings-card" @submit="runSave()">
     <SharedUnsavedChanges :dirty="canEdit && (dirty || saving)" />
     <SharedRecordSection :id="id" variant="panel" class="liwan-settings-anchor" :title="title" :description="description">
-      <template v-if="!canEdit || $slots.actions || (managed && dirty)" #actions>
+      <template v-if="!canEdit || $slots.actions || (managed && dirty) || saved" #actions>
         <slot name="actions" />
         <UBadge v-if="!canEdit" color="neutral" variant="subtle" :label="t('app.viewOnly')" />
         <UBadge v-else-if="managed && dirty" color="warning" variant="subtle" :label="t('app.unsaved')" />
+        <UBadge v-else-if="saved" color="neutral" variant="soft" icon="i-lucide-check" :label="t('app.cardSaved')" data-testid="settings-card-saved" />
       </template>
       <div class="grid gap-4">
         <UAlert v-if="message" ref="failure" tabindex="-1" role="alert" color="error" variant="subtle" :title="t('app.saveFailed')" :description="message" />

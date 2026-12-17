@@ -37,7 +37,7 @@ const eventRows = computed(() => (events.data.value?.items ?? []).map(event => e
 
 <template>
   <SharedSettingsPage>
-    <SharedPageHeader :title="t('settings.sections.team.title')" />
+    <SharedPageHeader :title="t('settings.sections.team.title')" :description="t('settings.sections.team.description')" icon="i-lucide-users" />
     <SharedForbiddenState v-if="!parts.length" :description="t('access.forbidden')" />
     <template v-else>
       <section v-if="shows('branches')" id="branches" class="liwan-settings-anchor">

@@ -16,6 +16,7 @@ const stubs = { SharedRecordSection }
 function pageRegistry() {
   const entries = new Map<string, SettingsSaveEntry>()
   const registry: SettingsSaveRegistry = {
+    total: { value: 0 } as never,
     pending: { value: 0 } as never,
     saving: { value: false } as never,
     failed: { value: false } as never,
@@ -69,11 +70,20 @@ describe('SharedSettingsCard', () => {
     expect([...page.entries.keys()]).toEqual(['followup'])
     expect(page.entries.get('followup')?.dirty).toBe(true)
     expect(dirty).toContain('app.unsaved')
+    expect(dirty).not.toContain('app.cardSaved')
     expect(dirty).not.toContain('app.revert')
     expect(dirty).not.toContain('app.saveChanges')
 
     const clean = await render({}, pageRegistry().registry)
     expect(clean).not.toContain('app.unsaved')
+    expect(clean).toContain('app.cardSaved')
+  })
+
+  it('never labels unmanaged, view-only, saving or failed cards as saved', async () => {
+    expect(await render({})).not.toContain('app.cardSaved')
+    for (const props of [{ canEdit: false }, { saving: true }, { conflict: true }, { message: 'failed' }, { saveLabel: 'Apply' }]) {
+      expect(await render(props, pageRegistry().registry)).not.toContain('app.cardSaved')
+    }
   })
 
   it('runs its save handler and resolves after it when the page bar asks, and reverts through its event', async () => {

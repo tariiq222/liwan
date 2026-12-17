@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /*
  * The settings page shell (DESIGN.md §6): one content container, the page's cards in the default slot, and the one save
- * bar that drives every value card on the page (`useSettingsSave`). The bar stays hidden until a card has unsaved edits.
+ * bar that drives every value card on the page (`useSettingsSave`). It shows save status at rest and actions after edits.
  * A long page (three or more `SharedSettingsSection`s) also shows a sticky in-page section navigation on the end side.
  */
 import { provideSettingsSave } from '../../../composables/useSettingsSave'
