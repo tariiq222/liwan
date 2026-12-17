@@ -1878,6 +1878,12 @@ msgstr "يجب أن يكون تاريخ الاستحقاق بعد تاريخ ا�
 #. module: liwan_finance
 #. odoo-python
 #: code:addons/liwan_finance/models/account_payment_cheque.py:0
+msgid "An incoming cheque must be in the currency of its journal."
+msgstr "يجب أن يكون الشيك الوارد بعملة دفتره."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment_cheque.py:0
 msgid "Configure a reconcilable cheque transit account."
 msgstr "اضبط حسابًا وسيطًا للشيكات يقبل المطابقة."
 

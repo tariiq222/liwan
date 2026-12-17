@@ -25,6 +25,16 @@ class AccountJournal(models.Model):
             if account:
                 method.payment_account_id = account
 
+    def _liwan_has_cheque_dependents(self):
+        """True when an unsettled cheque or a draft deposit of one of these journals relies on its transit accounts or
+        on the journal having no bank account of its own."""
+        for company, journals in self.grouped('company_id').items():
+            if self.env['account.payment']._liwan_has_open_cheques(company, journals=journals):
+                return True
+            if self.env['account.check.deposit'].search_count([('journal_id', 'in', journals.ids), ('state', '=', 'draft')], limit=1):
+                return True
+        return False
+
     @api.model
     def _liwan_setup_cheque_journal(self):
         company = self.env.company

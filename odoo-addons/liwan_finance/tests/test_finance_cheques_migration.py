@@ -7,6 +7,8 @@ from odoo.tests import tagged
 from .cheque_common import ChequeCase
 from odoo.addons.liwan_finance.models.account_payment_cheque import cheque_method
 
+PREVIOUS_VERSION = '19.0.1.19.0'
+
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestFinanceChequeMigration(ChequeCase):
@@ -31,12 +33,12 @@ class TestFinanceChequeMigration(ChequeCase):
         self.migrate(None)
         self.assertFalse(method.payment_account_id)
         self.assertFalse(self.bank.check_sequence_id)
-        self.migrate('19.0.1.16.0')
+        self.migrate(PREVIOUS_VERSION)
         sequence = self.bank.check_sequence_id
         self.assertTrue(sequence)
         self.assertEqual(method.payment_account_id, original)
         self.assertEqual(overridden.payment_account_id, override)
-        self.migrate('19.0.1.16.0')
+        self.migrate(PREVIOUS_VERSION)
         self.assertEqual(self.bank.check_sequence_id, sequence)
         self.assertEqual(overridden.payment_account_id, override)
 

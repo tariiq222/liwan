@@ -85,6 +85,9 @@ class AccountPaymentCheque(models.Model):
                     or not journal.active or payment.payment_method_line_id != cheque_method(journal, payment.payment_type)
                     or not payment.payment_method_line_id or (payment.payment_type == 'inbound' and journal.bank_account_id)):
                 raise PostingRefused(self.env._('Choose a bank journal configured for this cheque direction.'), 'invalid', 'journal_id')
+            if payment.payment_type == 'inbound' and payment.currency_id != (journal.currency_id or payment.company_id.currency_id):
+                # A deposit takes cheques in its bank journal's currency only (account_check_deposit._check_deposit).
+                raise PostingRefused(self.env._('An incoming cheque must be in the currency of its journal.'), 'journal_currency_mismatch', 'journal_id')
             account = transit_account(payment.payment_method_line_id)
             if require_current_account and (not account or payment.outstanding_account_id != account
                                             or (payment.payment_type == 'inbound' and account.account_type != 'asset_current')):
@@ -133,9 +136,11 @@ class AccountPaymentCheque(models.Model):
             return 'cleared' if self.is_matched else 'in_hand'
         return 'cleared' if self.is_matched else 'issued'
 
-    def _liwan_has_open_cheques(self, company, *, postdated=False):
+    def _liwan_has_open_cheques(self, company, *, postdated=False, journals=None):
         domain = [('company_id', '=', company.id), ('liwan_is_cheque', '=', True), ('state', 'not in', ('canceled', 'rejected')),
                   ('liwan_cheque_bounced_move_id', '=', False)]
+        if journals is not None:
+            domain.append(('journal_id', 'in', journals.ids))
         if postdated:
             domain.append(('liwan_cheque_maturity_date', '!=', False))
         return any(cheque._liwan_cheque_status() in UNSETTLED_CHEQUES for cheque in self.search(domain))

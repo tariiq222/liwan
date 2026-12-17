@@ -10,6 +10,7 @@ from odoo.addons.liwan_api.controllers.common import (
     api_handler,
     requires_feature,
 )
+from odoo.addons.liwan_finance.models.account_payment_cheque import cheque_method
 from odoo.addons.liwan_finance.models.posting_gate import attempt
 from odoo.addons.liwan_finance.serializers.journal import (
     BANK_FIELDS,
@@ -57,6 +58,35 @@ def _values(parsed, company):
     return values
 
 
+# The accounts stock offers a payment method line (account/models/account_payment_method.py), enforced there in the view only.
+METHOD_ACCOUNT_TYPES = ('asset_current', 'liability_current')
+
+
+def _require_method_account(journal, account_id, field):
+    """Refuse an account stock would not offer on a payment method of ``journal``: another company's, an archived one,
+    a type other than current assets or liabilities (the journal's own default account excepted) or, for any other
+    account, one that does not allow reconciliation."""
+    default = journal.default_account_id
+    account = company_records('account.account', [account_id], field, [
+        *request.env['account.account']._check_company_domain(journal.company_id), ('active', '=', True),
+        '|', ('account_type', 'in', METHOD_ACCOUNT_TYPES), ('id', '=', default.id or 0),
+    ])
+    if account != default and not account.reconcile:
+        raise ApiError(422, 'invalid', 'the payment method account must allow reconciliation', field=field)
+
+
+def _require_no_cheque_dependents(journal, field):
+    if journal._liwan_has_cheque_dependents():
+        raise ApiError(
+            422, 'cheques_unsettled',
+            'settle the open cheques and draft deposits of this journal before changing its cheque accounts', field=field,
+        )
+
+
+def _changes_cheque_method(journal, direction, lines, account_id):
+    return lines == cheque_method(journal, direction) and lines.payment_account_id.id != (account_id or False)
+
+
 def _apply_bank_fields(journal, parsed):
     if not BANK_FIELDS.intersection(parsed):
         return
@@ -64,6 +94,8 @@ def _apply_bank_fields(journal, parsed):
         raise ApiError(422, 'invalid', 'cheque and bank configuration requires a bank journal', field='type')
     if SEQUENCE_FIELDS.intersection(parsed) or 'check_printing' in parsed.get('outbound_payment_methods', {}):
         require_finance_module('cheques', journal.company_id)
+    if not journal.bank_account_id and parsed.get('bank_acc_number'):
+        _require_no_cheque_dependents(journal, 'bank_acc_number')
     sequence = {key: parsed[key] for key in SEQUENCE_FIELDS if key in parsed}
     if sequence:
         journal.write(sequence)
@@ -94,7 +126,9 @@ def _apply_bank_fields(journal, parsed):
             if len(lines) != 1:
                 raise ApiError(422, 'invalid', 'payment method is not unique on this journal', field=field)
             if account_id:
-                company_records('account.account', [account_id], field, request.env['account.account']._check_company_domain(journal.company_id))
+                _require_method_account(journal, account_id, field)
+            if _changes_cheque_method(journal, direction, lines, account_id):
+                _require_no_cheque_dependents(journal, field)
             lines.payment_account_id = account_id
 
 

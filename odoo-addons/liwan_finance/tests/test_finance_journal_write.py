@@ -146,3 +146,36 @@ class TestFinanceJournalWrite(LiwanFinanceWriteCase):
         self.user_with('journals_writer', ['finance.journals.manage', 'finance.journals.read'])
         self.authenticate('journals_writer', PASSWORD)
         self.assertEqual(self.api('POST', JOURNALS, json=body).status_code, 201)
+
+    def method_account(self, account_type, code, *, reconcile=True, company=None, active=True):
+        company = company or self.company
+        return self.env['account.account'].create({
+            'code': code, 'name': f'Method {code}', 'account_type': account_type, 'reconcile': reconcile,
+            'company_ids': [(6, 0, company.ids)], 'active': active,
+        })
+
+    def set_method_account(self, account):
+        body = {'inbound_payment_methods': [{'code': 'manual', 'payment_account_id': account.id}]}
+        return self.api('PATCH', f'{JOURNALS}/{self.bank.id}', json=body)
+
+    def test_a_payment_method_account_must_be_one_stock_would_offer(self):
+        for account_type, code, options in (
+            ('asset_receivable', '101801', {}),
+            ('income', '101802', {}),
+            ('asset_current', '101803', {'active': False}),
+            ('asset_current', '101804', {'company': self.other_company}),
+        ):
+            with self.subTest(code=code):
+                self.assertRefused(self.set_method_account(self.method_account(account_type, code, **options)),
+                                   422, 'invalid', 'inbound_payment_methods')
+        unreconcilable = self.method_account('asset_current', '101805', reconcile=False)
+        self.assertRefused(self.set_method_account(unreconcilable), 422, 'invalid', 'inbound_payment_methods')
+
+    def test_a_current_account_and_the_journal_default_account_are_accepted(self):
+        for account in (self.method_account('asset_current', '101806'), self.method_account('liability_current', '101807'),
+                        self.bank.default_account_id):
+            with self.subTest(account=account.code):
+                result = self.set_method_account(account)
+                self.assertEqual(result.status_code, 200, result.text)
+                line = next(row for row in result.json()['inbound_payment_methods'] if row['code'] == 'manual')
+                self.assertEqual(line['payment_account']['id'], account.id)

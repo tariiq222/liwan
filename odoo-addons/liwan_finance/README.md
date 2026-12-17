@@ -102,6 +102,13 @@ invoice's paid state. A returned cheque creates a separate reversal, reopens the
 its deposit intact. Deposit and return journal entries follow the Payments posting permission and the period lock.
 The PDF routes only render documents; `mark-printed` assigns a pre-printed number and records printing explicitly.
 
+An incoming cheque must be in the currency of its journal (the company's when the journal has none), because a deposit
+takes one currency only: otherwise 422 `journal_currency_mismatch` on `journal_id`, at creation, when the cheque's
+journal or currency changes and when it posts. Bouncing, cancelling or unallocating a settlement made at another rate
+than its document reverses the exchange-difference entry as the system `exchange_difference` kind, so the Payments
+posting permission is enough and entry segregation or approval does not apply to it; an ordinary manual entry still needs
+the entries right.
+
 ## Record actions (`allowed_actions`, `blocked_actions`)
 
 Finance is not left to the client to decide what a record offers. The detail of an invoice, a journal entry, a budget and an
@@ -299,6 +306,13 @@ create/write ACL rows on `account.journal` and no `sudo()`. `POST {name, code, t
 a `bank` or `cash` journal must name its `default_account_id` (an account of the company, made through the accounts
 routes), so the journals route never creates an account. The type is chosen at creation and `PATCH` refuses it. The
 code is unique per company (422 `invalid` on `code`). Odoo refuses to archive a journal that holds draft entries.
+
+A bank journal's payment methods name a `payment_account_id`. The route enforces what stock offers in its view only: an
+active account of the journal's company that is a current asset or current liability (or the journal's own default
+account), and reconcilable unless it is that default account; anything else is 422 `invalid` on `inbound_payment_methods`
+or `outbound_payment_methods`. While an unsettled cheque or a draft deposit depends on a cheque journal, changing the
+account of its cheque method (incoming `manual`, outgoing `check_printing`) or giving it its first bank account is 422
+`cheques_unsettled`.
 
 ## Taxes and payment terms
 

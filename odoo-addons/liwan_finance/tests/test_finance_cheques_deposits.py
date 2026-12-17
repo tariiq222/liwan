@@ -7,6 +7,7 @@ from odoo.tests import tagged
 from .cheque_common import CHEQUES, DAY, DEPOSITS, SETTINGS, ChequeCase
 from .write_common import PASSWORD
 from odoo.addons.liwan_finance.models.account_payment_cheque import cheque_method
+from odoo.addons.liwan_finance.models.posting_gate import PostingRefused
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -89,3 +90,60 @@ class TestFinanceChequeDeposits(ChequeCase):
             'finance.invoices.read', 'finance.payments.read', 'finance.payments.manage', 'finance.payments.post'))
         self.authenticate(poster.login, PASSWORD)
         self.assertEqual(self.answer('POST', f'{path}/validate', {})['state'], 'done')
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestFinanceChequeCurrency(ChequeCase):
+    """A deposit takes cheques in its journal's currency only, so a cheque in another one is refused up front."""
+
+    def setUp(self):
+        super().setUp()
+        self.usd = self.env.ref('base.USD')
+        self.usd.active = True
+        self.env['res.currency.rate'].create({'name': DAY, 'rate': 0.25, 'currency_id': self.usd.id, 'company_id': self.company.id})
+
+    def usd_cheque_journal(self):
+        account = self.env['account.account'].create({
+            'code': '102098', 'name': 'USD checks in hand', 'account_type': 'asset_current', 'reconcile': True,
+            'company_ids': [Command.set(self.company.ids)],
+        })
+        journal = self.env['account.journal'].with_company(self.company).create({
+            'name': 'USD cheques', 'code': 'CQU', 'type': 'bank', 'currency_id': self.usd.id, 'company_id': self.company.id,
+        })
+        cheque_method(journal, 'inbound').payment_account_id = account
+        return journal
+
+    def test_a_cheque_in_another_currency_than_its_journal_is_refused(self):
+        invoice = self.invoice_without_vat(currency_id=self.usd.id, invoice_date=DAY)
+        body = {'invoice_ids': [invoice.id], 'amount': invoice.amount_residual, 'payment_date': DAY, 'journal_id': self.receiving.id,
+                'cheque_number': 'USD-1', 'cheque_bank_name': 'Drawer Bank'}
+        self.assertRefused(self.api('POST', CHEQUES, json=body), 422, 'journal_currency_mismatch', 'journal_id')
+        self.assertEqual(self.env['account.payment'].search_count([('liwan_is_cheque', '=', True)]), 0)
+
+    def test_changing_the_currency_of_a_draft_incoming_cheque_is_refused(self):
+        self.settings.payment_posting_mode = 'draft_then_post'
+        draft = self.env['account.payment'].browse(self.cheque()['id'])
+        with self.assertRaises(PostingRefused) as caught:
+            draft.write({'currency_id': self.usd.id})
+        self.assertEqual((caught.exception.code, caught.exception.field), ('journal_currency_mismatch', 'journal_id'))
+
+    def test_the_journal_currency_follows_the_cheque_to_another_journal(self):
+        self.settings.payment_posting_mode = 'draft_then_post'
+        draft = self.cheque()
+        usd_journal = self.usd_cheque_journal()
+        changed = self.answer('PATCH', f'{CHEQUES}/{draft["id"]}', {'journal_id': usd_journal.id})
+        self.assertEqual(changed['currency'], 'USD')
+        usd_journal.currency_id = False
+        with self.assertRaises(PostingRefused):
+            self.env['account.payment'].browse(draft['id'])._liwan_validate_cheque()
+
+    def test_a_dollar_cheque_on_a_dollar_journal_is_deposited(self):
+        journal = self.usd_cheque_journal()
+        self.bank.currency_id = self.usd
+        invoice = self.invoice_without_vat(currency_id=self.usd.id, invoice_date=DAY)
+        cheque = self.invoice_cheque(invoice, journal, cheque_number='USD-2', cheque_bank_name='Drawer Bank')
+        self.assertEqual((cheque['cheque_status'], cheque['currency']), ('in_hand', 'USD'))
+        draft = self.answer('POST', DEPOSITS, {'journal_id': journal.id, 'bank_journal_id': self.bank.id,
+                                               'deposit_date': DAY, 'cheque_ids': [cheque['id']]}, status=201)
+        self.assertEqual(self.answer('POST', f'{DEPOSITS}/{draft["id"]}/validate', {})['state'], 'done')
+        self.assertEqual(self.answer('GET', f'{CHEQUES}/{cheque["id"]}')['cheque_status'], 'deposited')
