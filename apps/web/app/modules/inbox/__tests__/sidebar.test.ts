@@ -9,14 +9,8 @@ const route = (path: string, query: Record<string, unknown> = {}): AppSidebarRou
 const activeRows = (current: AppSidebarRoute) => inboxSidebar.rows.filter(item => item.active(current)).map(item => item.id)
 
 describe('the inbox sidebar menu', () => {
-  it('is wired into the manifest with the pinned new-campaign link and one row per destination', () => {
+  it('is wired into the manifest with one row per destination', () => {
     expect(manifest.sidebar).toBe(inboxSidebar)
-    expect(manifest.contextLinks?.('/inbox').find(link => link.id === inboxSidebar.create)).toMatchObject({
-      pinned: true,
-      to: '/inbox/campaigns/new',
-      capability: 'inbox.campaigns.manage',
-      feature: 'inbox.campaigns',
-    })
     expect(inboxSidebar.rows.map(item => [item.id, item.capability, item.to, item.section?.id])).toEqual([
       ['inbox-conversations', 'inbox.conversations.read', { path: '/inbox' }, 'inbox-work'],
       ['inbox-unassigned', 'inbox.conversations.read', { path: '/inbox', query: { state: 'open', assignee: 'unassigned' } }, 'inbox-work'],
@@ -39,7 +33,6 @@ describe('the inbox sidebar menu', () => {
       menu: inboxSidebar,
       route: route('/inbox'),
       canOpen: capability => caps.includes(capability),
-      create: null,
       counts: {},
       recents: [],
       translate: key => key,
@@ -49,12 +42,10 @@ describe('the inbox sidebar menu', () => {
       menu: inboxSidebar,
       route: route('/inbox'),
       canOpen: capability => capability === 'inbox.conversations.read',
-      create: null,
       counts: {},
       recents: [],
       translate: key => key,
     })
-    expect(agent.actions).toEqual([])
     expect(agent.sections.flatMap(section => section.items.map(item => item.id))).toEqual(['inbox-conversations', 'inbox-unassigned', 'inbox-mine', 'inbox-orders'])
     expect(idsFor('inbox.channels.manage')).toEqual(['inbox-templates', 'inbox-flows', 'inbox-settings'])
     expect(idsFor('inbox.templates.manage')).toEqual(['inbox-templates'])

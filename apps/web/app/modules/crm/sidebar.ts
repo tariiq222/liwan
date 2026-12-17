@@ -10,11 +10,10 @@ const insidePath = (route: AppSidebarRoute, path: string) => onPath(route, path)
 export const IMPORT_FEATURE = 'crm.import'
 
 /**
- * The CRM sidebar: pinned create action (`new-opportunity`), flat rows for dashboard, opportunities and imports,
+ * The CRM sidebar: flat rows for dashboard, opportunities and imports,
  * and live server counts loaded with `limit: 1` under the `crm` query-key root.
  */
 export const crmSidebar: AppSidebarMenu = {
-  create: 'new-opportunity',
   rows: [
     {
       id: 'crm-dashboard', labelKey: 'crm.nav.dashboard', icon: 'i-lucide-layout-dashboard', to: { path: '/crm' },

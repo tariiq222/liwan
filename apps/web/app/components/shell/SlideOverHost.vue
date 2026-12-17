@@ -16,9 +16,9 @@ const slideOver = useSlideOver()
 const assistant = useAssistantSheet()
 const { activeModule } = useShellModel()
 
-interface HostedPanel { id: string; title: string; allTo: RouteLocationRaw; allLabel: string; body: Component; flush?: boolean; keep?: boolean; icon: string }
+interface HostedPanel { id: string; title: string; allTo: RouteLocationRaw; allLabel: string; body: Component; flush?: boolean; keep?: boolean; icon?: string }
 const hosted = computed<HostedPanel[]>(() => [
-  { id: NOTIFICATIONS_PANEL, title: t('notifications.title'), allTo: '/notifications', allLabel: t('nav.panel.openAll'), body: NotificationsPanel, icon: 'i-lucide-bell' },
+  { id: NOTIFICATIONS_PANEL, title: t('notifications.title'), allTo: '/notifications', allLabel: t('nav.panel.openAll'), body: NotificationsPanel },
   ...(assistant.surface.value && assistant.showButton.value
     ? [{ id: ASSISTANT_PANEL, title: t(assistant.surface.value.labelKey), allTo: assistant.fullPageTo(activeModule.value), allLabel: t('nav.assistantSheet.openFullPage'), body: assistantBodyView(assistant.surface.value), flush: true, keep: true, icon: 'i-lucide-sparkles' }]
     : []),
@@ -64,7 +64,7 @@ watch(() => slideOver.open.value !== null && !hosted.value.some(panel => panel.i
     :flush="panel.flush"
     @close="slideOver.close()"
   >
-    <template #lead><ShellAppTile :icon="panel.icon" size="md" :app="panel.id === ASSISTANT_PANEL || panel.id === NOTIFICATIONS_PANEL ? undefined : panel.id" /></template>
+    <template v-if="panel.icon" #lead><ShellAppTile :icon="panel.icon" size="md" /></template>
     <component :is="panel.body" />
   </ShellSlideOver>
 </template>

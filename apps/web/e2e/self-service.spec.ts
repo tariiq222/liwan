@@ -10,7 +10,7 @@ test.beforeEach(async ({ page }) => { await login(page) })
 test('the user menu offers the account and card order survives reload without moving the sidebar', async ({ page }) => {
   await open(page, '/projects')
   await page.getByTestId('account-menu').click()
-  await expect(page.getByRole('menuitem', { name: 'حسابي وكلمة المرور' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'الأمان وكلمة المرور' })).toBeVisible()
   await page.keyboard.press('Escape')
   await page.goto('/account')
   await expect(page).toHaveURL(/\/account$/)

@@ -8,11 +8,11 @@ test.describe('the flat projects sidebar and the status chips', () => {
   test.use({ viewport: { width: 1440, height: 900 } })
   test.beforeEach(async ({ page }) => { await login(page) })
 
-  test('the sidebar is one flat level: create action, four pages with counts, no expandable group', async ({ page }) => {
+  test('the sidebar is one flat level: four pages with counts, no create action and no expandable group', async ({ page }) => {
     await open(page, '/projects?view=table')
     const menu = page.getByTestId('application-navigation')
     await expect(menu.getByTestId('navigation-app-block')).toHaveText('المشاريع')
-    await expect(menu.getByTestId('quick-action-new-project')).toHaveAttribute('href', /\/projects\/new/)
+    await expect(menu.locator('[data-testid^="quick-action-"]')).toHaveCount(0)
     await expect(menu.locator('a[data-testid^="context-link-"], button[data-testid^="context-link-"]')).toHaveText(['نظرة عامة', 'المشاريع3', 'مهامي في المشاريع2', 'تحتاج انتباه2'])
     // Only the list rows: the application block above them is a switcher menu and carries `aria-expanded` itself.
     await expect(menu.locator('.liwan-side-body [aria-expanded]:not([data-testid="navigation-app-block"]), .liwan-side-branch')).toHaveCount(0)

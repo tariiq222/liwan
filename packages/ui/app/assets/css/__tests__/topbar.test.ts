@@ -62,7 +62,85 @@ describe('top bar user button', () => {
     expect(shell).toContain('.liwan-user:hover, .liwan-user[data-state="open"] { background: var(--ui-bg-muted); }')
   })
 
-  it('keeps the avatar alone below 1100px', () => {
-    expect(shell).toMatch(/@media \(max-width: 1099px\) \{[^@]*\.liwan-user :is\(\[data-slot="copy"\], \[data-slot="chevron"\]\) \{ display: none; \}/)
+  it('keeps the avatar alone below 900px', () => {
+    expect(shell).toMatch(/@media \(max-width: 899px\) \{[^@]*\.liwan-user :is\(\[data-slot="copy"\], \[data-slot="chevron"\]\) \{ display: none; \}/)
+  })
+})
+
+describe('top bar assistant button', () => {
+  it('keeps its label down to 900px and is not shown on a phone', () => {
+    expect(shell).toMatch(/@media \(max-width: 899px\) \{[^@]*\.liwan-ai-button \[data-slot="label"\] \{ display: none; \}/)
+    expect(shell).toMatch(/@media \(max-width: 767px\) \{\s*\.liwan-ai-button \{ display: none; \}/)
+    expect(shell).not.toContain('1379px')
+  })
+})
+
+describe('top bar call chip trigger', () => {
+  it('is the notifications capsule twin: the bar height, the same hairline, surface and radius', () => {
+    const chip = rule('.liwan-call-chip')
+    expect(chip).toMatch(/height: var\(--liwan-bar-tile\);/)
+    const idle = rule('.liwan-call-chip[data-phase="idle"] .liwan-call-trigger')
+    expect(idle).toMatch(/border: 1px solid var\(--ui-border\);/)
+    expect(idle).toMatch(/background: var\(--ui-bg\);/)
+    expect(idle).toMatch(/min-inline-size: var\(--liwan-bar-tile\);/)
+    expect(shell).toMatch(/@media \(width < 900px\) \{\s*\.liwan-call-label \{ display: none; \}/)
+    expect(rule('.liwan-call-trigger')).toMatch(/border-radius: var\(--liwan-bar-radius\);/)
+  })
+})
+
+describe('top bar on a phone', () => {
+  const phone = [...shell.matchAll(/@media \(max-width: 767px\) \{([\s\S]*?)\n\}/g)].map(match => match[1]).join('\n')
+
+  it('makes every control one 44px framed tile', () => {
+    expect(phone).toContain('.liwan-shell { --liwan-bar-tile: 44px; }')
+    expect(phone).toMatch(/\.liwan-shell-header \.liwan-search-trigger \{[^}]*width: var\(--liwan-bar-tile\);[^}]*background: var\(--ui-bg\);/)
+    expect(phone).toMatch(/\.liwan-tool \{[^}]*width: var\(--liwan-bar-tile\);[^}]*height: var\(--liwan-bar-tile\);[^}]*border: 1px solid var\(--ui-border\);[^}]*border-radius: var\(--liwan-bar-radius\);/)
+    expect(phone).toMatch(/\.liwan-user \{[^}]*width: var\(--liwan-bar-tile\);/)
+    expect(phone).toContain('.liwan-tools { display: contents; }')
+  })
+
+  it('gives search, call chip and notifications one icon size', () => {
+    expect(phone).toMatch(/\.liwan-shell-header \{ --liwan-bar-icon: 20px;/)
+    for (const selector of ['.liwan-shell-header .liwan-search-trigger .iconify', '.liwan-tool .iconify', '.liwan-call-trigger .iconify']) {
+      expect(rule(selector), selector).toMatch(/width: var\(--liwan-bar-icon\);/)
+    }
+  })
+})
+
+describe('top bar user presence dot', () => {
+  it('sits on the avatar rim at the bottom inline-end corner, clear of the initial, with a surface ring', () => {
+    const dot = rule('.liwan-user [data-slot="status"]')
+    expect(dot).toMatch(/inset-inline-end: -2px;/)
+    expect(dot).toMatch(/inset-block-end: -2px;/)
+    expect(dot).toMatch(/box-shadow: 0 0 0 2px var\(--ui-bg\);/)
+  })
+
+  it('keeps the caption at 12px or more', () => {
+    expect(rule('.liwan-user [data-slot="caption"]')).toMatch(/font-size: max\(var\(--text-xs\), 12px\);/)
+  })
+})
+
+describe('slide-over panel anchoring', () => {
+  it('hangs from its trigger through one custom property, with the 28px edge as the fallback', () => {
+    expect(rule('.liwan-slideover')).toMatch(/inset-inline-end: var\(--liwan-slideover-end, 28px\);/)
+  })
+})
+
+describe('command palette list', () => {
+  it('fades at its bottom edge only while more rows follow', () => {
+    expect(shell).toContain('.liwan-search-dialog [data-slot="viewport"][data-more="true"] { mask-image: linear-gradient(to bottom, currentColor calc(100% - var(--liwan-gap-card) / 2), transparent); }')
+  })
+})
+
+describe('slide-over header controls', () => {
+  it('pairs the secondary text button with a visible control-sized close target', () => {
+    const all = rule('.liwan-slideover-all')
+    expect(all).toContain('margin-inline-start: auto;')
+    expect(all).toContain('min-block-size: var(--liwan-control-h);')
+    expect(all).toContain('text-decoration: underline;')
+    const close = rule('.liwan-slideover-close')
+    expect(close).toContain('inline-size: var(--liwan-control-h);')
+    expect(close).toContain('block-size: var(--liwan-control-h);')
+    expect(close).toContain('background: var(--ui-bg-muted);')
   })
 })

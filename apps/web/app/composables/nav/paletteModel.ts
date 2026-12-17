@@ -1,10 +1,14 @@
 import type { RouteLocationRaw } from 'vue-router'
 // Relative imports: this module is unit-tested directly under plain vitest.
 import { canReach, canReachPath, type AccessIdentity } from '../../utils/accessPolicy'
+import { normalizedPath } from '../../utils/routePath'
 import { appCommands } from '../../modules/surfaces'
 import type { AppCommand, AppSearchRow } from '../../modules/types'
 import { CHORD_START_KEY } from '@liwan/ui/app/composables/shortcuts/keymap'
-import type { NavItem, ShellModuleDefinition } from './shellModules'
+import type { NavItem } from './shellModules'
+import { settingsActiveGroup, settingsPageForPath } from './settingsSections'
+import type { ShellRailModel } from './sidebarModel'
+import type { ShellNavigationItem, ShellNavigationLink, ShellRailItem } from '@liwan/ui/app/types/shell'
 
 interface ShortcutHelpEntry { id: string; labelKey: string; kbds: readonly string[] }
 /** The fixed rows of the `?` help view in reading order; a `G` row per visible go key follows (paletteModel.helpItems). */
@@ -43,6 +47,8 @@ export interface PaletteItem {
   /** A second line after the label (the account's tax number, the invoice's party). */
   suffix?: string
   icon?: string
+  app?: string
+  current?: boolean
   to?: RouteLocationRaw
   kbds?: string[]
   /** The key hint is decoration: hidden from assistive tech so the option's name stays its label. */
@@ -64,6 +70,155 @@ export interface PaletteSearchSection {
   hasNext: boolean
   /** The provider's translated `truncatedKey` when it capped its response, else null. */
   notice: string | null
+}
+
+/** Current route snapshot used to mark the palette's active destination. */
+export interface PaletteCurrentLocation {
+  path: string
+  query?: Record<string, unknown>
+  hash?: string
+  activePart?: string | null
+}
+
+function normalizeAnchor(hash: string | null | undefined): string {
+  const raw = (hash ?? '').replace(/^#/, '').trim()
+  if (!raw) return ''
+  try { return decodeURIComponent(raw) } catch { return raw }
+}
+
+function normalizeQueryValues(value: unknown): string[] | null {
+  if (value === undefined) return null
+  const entries = (Array.isArray(value) ? value : [value])
+    .filter(entry => entry !== undefined)
+    .map(entry => (entry === null ? '' : String(entry)))
+  return entries.length ? entries : null
+}
+
+function parsePaletteTarget(to: PaletteItem['to']): { path: string; query: Map<string, string[]>; hash: string } | null {
+  if (!to) return null
+  const rawPath = typeof to === 'string'
+    ? to
+    : (typeof to === 'object' && 'path' in to && typeof to.path === 'string' ? to.path : '')
+  if (!rawPath.trim()) return null
+
+  const hashIndex = rawPath.indexOf('#')
+  const embeddedHash = hashIndex >= 0 ? rawPath.slice(hashIndex + 1) : ''
+  const withoutHash = hashIndex >= 0 ? rawPath.slice(0, hashIndex) : rawPath
+  const queryIndex = withoutHash.indexOf('?')
+  const pathname = queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash
+  const embeddedQuery = queryIndex >= 0 ? withoutHash.slice(queryIndex + 1) : ''
+  if (!pathname.trim()) return null
+
+  const query = new Map<string, string[]>()
+  if (embeddedQuery) {
+    const params = new URLSearchParams(embeddedQuery)
+    for (const key of new Set(params.keys())) {
+      if (key === 'returnTo') continue
+      query.set(key, params.getAll(key))
+    }
+  }
+  if (typeof to === 'object' && 'query' in to && to.query && typeof to.query === 'object') {
+    for (const [key, value] of Object.entries(to.query)) {
+      if (key === 'returnTo') continue
+      const normalized = normalizeQueryValues(value)
+      if (normalized) query.set(key, normalized)
+    }
+  }
+  const objectHash = typeof to === 'object' && 'hash' in to && typeof to.hash === 'string' ? to.hash : ''
+  return {
+    path: normalizedPath(pathname),
+    query,
+    hash: normalizeAnchor(objectHash || embeddedHash),
+  }
+}
+
+function effectiveQueryValue(key: string, current: PaletteCurrentLocation, activeAnchor: string): unknown {
+  if (key === 'tab') {
+    const page = settingsPageForPath(current.path)
+    if (page?.groups?.length && normalizedPath(page.to) === normalizedPath(current.path)) {
+      const tab = settingsActiveGroup(page.groups, activeAnchor ? `#${activeAnchor}` : '', current.query?.tab)
+      if (tab !== null) return tab
+    }
+  }
+  return current.query?.[key]
+}
+
+/**
+ * How specifically a palette destination matches the current location: 0 when it does not match,
+ * else 1 for the normalized pathname plus 1 per matched query key (ignoring `returnTo`) and 1 for
+ * a matched `#hash` anchor. For grouped settings pages, the effective `tab` follows `settingsActiveGroup`.
+ */
+export function paletteTargetSpecificity(to: PaletteItem['to'], current: PaletteCurrentLocation): number {
+  const target = parsePaletteTarget(to)
+  if (!target || target.path !== normalizedPath(current.path)) return 0
+  const activeAnchor = normalizeAnchor(current.activePart) || normalizeAnchor(current.hash)
+  for (const [key, expected] of target.query) {
+    const actual = normalizeQueryValues(effectiveQueryValue(key, current, activeAnchor))
+    if (!actual || actual.length !== expected.length || expected.some((value, index) => actual[index] !== value)) return 0
+  }
+  if (target.hash && activeAnchor !== target.hash) return 0
+  return 1 + target.query.size + (target.hash ? 1 : 0)
+}
+
+/**
+ * Whether a palette destination matches the current location: normalized pathname, every query
+ * parameter specified by the destination (ignoring `returnTo`), and its `#hash` anchor when present.
+ */
+export function isCurrentPaletteTarget(to: PaletteItem['to'], current: PaletteCurrentLocation): boolean {
+  return paletteTargetSpecificity(to, current) > 0
+}
+
+/**
+ * Marks `current` across all palette groups, suppressing lower-specificity matches on the same
+ * normalized path whenever a more specific filtered or anchored destination matches it.
+ * Explicit `current: false` items stay false, and active sub-path section items stay true; active
+ * same-path section items contribute their specificity (even when `sections` is hidden during a
+ * search query) and yield when a strictly more specific destination on that same path matches.
+ */
+export function markCurrentPaletteGroups(
+  groups: PaletteGroup[],
+  current: PaletteCurrentLocation,
+  application?: ShellNavigationItem | null,
+): PaletteGroup[] {
+  const currentPath = normalizedPath(current.path)
+  const maxByPath = new Map<string, number>()
+
+  const itemSpecificity = (item: PaletteItem): { path: string; spec: number } | null => {
+    if (item.action) return null
+    const parsed = parsePaletteTarget(item.to)
+    if (!parsed) return null
+    if (item.current === false) return { path: parsed.path, spec: 0 }
+    const matched = paletteTargetSpecificity(item.to, current)
+    if (item.current === true) {
+      const explicit = parsed.path === currentPath ? 1 + parsed.query.size + (parsed.hash ? 1 : 0) : 0
+      return { path: parsed.path, spec: Math.max(matched, explicit) }
+    }
+    return { path: parsed.path, spec: matched }
+  }
+
+  const record = (item: PaletteItem) => {
+    const entry = itemSpecificity(item)
+    if (entry && entry.spec > (maxByPath.get(entry.path) ?? 0)) maxByPath.set(entry.path, entry.spec)
+  }
+
+  for (const group of groups) {
+    for (const item of group.items) record(item)
+  }
+  for (const item of application?.sections.flatMap(section => sectionItems(section.items)) ?? []) record(item)
+
+  return groups.map(group => ({
+    ...group,
+    items: group.items.map(item => {
+      if (item.action) return { ...item, current: false }
+      if (item.current === false) return item
+      const entry = itemSpecificity(item)
+      const best = entry ? (maxByPath.get(entry.path) ?? 0) : 0
+      if (item.current === true) {
+        return entry && entry.spec > 0 && best > entry.spec ? { ...item, current: false } : item
+      }
+      return { ...item, current: !!entry && entry.spec > 0 && entry.spec === best }
+    }),
+  }))
 }
 
 /** Every go key that is malformed, reserved or declared twice, as readable findings; empty when consistent. */
@@ -104,27 +259,36 @@ export function visibleCommands(identity: AccessIdentity, commands: readonly App
 
 const goKbds = (key: string) => ['G', key.toUpperCase()]
 
-/** Rail modules that are foundation pages, not applications to open by name. */
-const NON_APP_MODULES: ReadonlySet<string> = new Set(['home', 'settings'])
-
-/** Applications the user may open, in rail order: each opens by its name; the `G` letter of its first page shows as the hint. */
-export function appItems(modules: readonly ShellModuleDefinition[], visible: readonly NavItem[], label: (key: string) => string): PaletteItem[] {
-  return modules.filter(module => !NON_APP_MODULES.has(module.id)).map(module => {
-    const goKey = visible.find(item => item.to === module.to)?.goKey
-    return {
-      id: `app:${module.id}`,
-      label: label(module.labelKey),
-      icon: module.icon,
-      to: module.to,
-      ...(goKey ? { kbds: goKbds(goKey), kbdsHidden: true } : {}),
-    }
+/** Branches toggle in the sidebar; only their leaves navigate. Keep parent context for repeated “All” labels. */
+function sectionItems(links: ShellNavigationLink[], parent = ''): PaletteItem[] {
+  return links.flatMap((link): PaletteItem[] => {
+    const label = parent ? `${parent} · ${link.label}` : link.label
+    if (link.children?.length) return sectionItems(link.children, label)
+    return [{ id: `section:${link.testId}`, label, icon: link.icon, to: link.to, current: !!link.active }]
   })
 }
 
-/** Go to: the nav items the user can see, in rail order, with their `G` letter as a decorative hint. Pages the Apps group already opens are left out. */
-export function goToItems(visible: readonly NavItem[], label: (item: NavItem) => string, apps: readonly PaletteItem[] = []): PaletteItem[] {
-  const opened = new Set(apps.map(app => app.to))
-  return visible.filter(item => !opened.has(item.to)).map(item => ({
+/** Follow the sidebar before typing, but keep every permitted app searchable by name. */
+export function paletteNavigation(rail: ShellRailModel, pinned: readonly ShellRailItem[], visible: readonly NavItem[], label: (key: string) => string, searching: boolean): PaletteGroup[] {
+  const pages = new Map(visible.map(item => [item.to, item]))
+  const core = [...rail.core, ...rail.unpinned].flatMap(item => pages.get(item.to) ?? [])
+  const apps = (items: readonly ShellRailItem[]) => items.map(({ id, labelKey, icon, to }) => {
+    const goKey = pages.get(to)?.goKey
+    return { id: `app:${id}`, app: id, label: label(labelKey), icon, to, ...(goKey ? { kbds: goKbds(goKey), kbdsHidden: true } : {}) }
+  })
+  const opened = new Set([...core, ...rail.base, ...rail.applications].map(item => item.to))
+  const pageLabel = (item: NavItem) => label(item.labelKey)
+  return [
+    { id: 'goto', label: label('nav.goTo'), items: goToItems(core, pageLabel) },
+    { id: 'base', label: label('nav.baseApps'), items: apps(rail.base) },
+    { id: 'apps', label: label(searching ? 'nav.apps' : 'nav.myApps'), items: apps(searching ? rail.applications : pinned) },
+    { id: 'pages', label: label('nav.navigation'), items: goToItems(visible.filter(item => !opened.has(item.to)), pageLabel) },
+  ]
+}
+
+/** Navigation pages carry their `G` letter as a decorative hint. */
+export function goToItems(visible: readonly NavItem[], label: (item: NavItem) => string): PaletteItem[] {
+  return visible.map(item => ({
     id: `goto:${item.to}`,
     label: label(item),
     icon: item.icon,
@@ -155,20 +319,20 @@ export function helpItems(visible: readonly NavItem[], label: (key: string) => s
 }
 
 /**
- * The palette's groups (Tasmim spec §5): Apps, then Go to; while a term is typed, one Search group per
+ * Navigation in sidebar order; while a term is typed, one Search group per
  * provider (not re-filtered by Fuse: the provider already matched); then Actions. The shortcuts
  * view shows only the help. Empty groups are dropped.
  */
 export function paletteGroups(input: {
   view: 'main' | 'shortcuts'
   term: string
-  apps: PaletteItem[]
-  goTo: PaletteItem[]
+  navigation: PaletteGroup[]
+  application?: ShellNavigationItem | null
   search: readonly PaletteSearchSection[]
   actions: PaletteItem[]
   help: PaletteItem[]
   returnTo: string
-  labels: { apps: string; goTo: string; actions: string; shortcuts: string; loading: string; error: string; loadMore: string }
+  labels: { actions: string; shortcuts: string; loading: string; error: string; loadMore: string }
 }): PaletteGroup[] {
   if (input.view === 'shortcuts') return [{ id: 'shortcuts', label: input.labels.shortcuts, items: input.help }]
   const search = input.term.trim() ? input.search.flatMap((section): PaletteGroup[] => {
@@ -193,9 +357,10 @@ export function paletteGroups(input: {
     }
     return items.length ? [{ id: `search-${section.id}`, label: section.label, items, ignoreFilter: true }] : []
   }) : []
+  const app = !input.term.trim() && input.application
   return [
-    { id: 'apps', label: input.labels.apps, items: input.apps },
-    { id: 'goto', label: input.labels.goTo, items: input.goTo },
+    ...(app ? [{ id: 'sections', label: app.label, items: app.sections.flatMap(section => sectionItems(section.items)) }] : []),
+    ...input.navigation,
     ...search,
     { id: 'actions', label: input.labels.actions, items: input.actions },
   ].filter(group => group.items.length > 0)

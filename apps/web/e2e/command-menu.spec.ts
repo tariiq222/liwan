@@ -23,7 +23,7 @@ test('the ⌘K search dialog navigates with the shortcut it advertises', async (
   await expect(input).toBeFocused()
   await expect(input).toHaveAttribute('placeholder', 'ابحث في الصفحات والمشاريع والمهام…')
 
-  await dialog.getByRole('option', { name: 'المشاريع', exact: true }).click()
+  await dialog.getByRole('group', { name: 'المشاريع', exact: true }).getByRole('option', { name: 'المشاريع', exact: true }).click()
   await expect(page).toHaveURL(/\/projects$/)
   await expect(dialog).toBeHidden()
 })

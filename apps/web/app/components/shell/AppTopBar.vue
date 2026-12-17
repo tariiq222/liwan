@@ -20,12 +20,19 @@ const route = useRoute()
 const { can } = useAccess()
 const { me } = useMe()
 const shell = useShellModel()
+const locationLabel = computed(() => {
+  if (route.path === '/') return t('nav.home')
+  if (route.path === '/apps') return t('nav.allApps')
+  if (route.path === '/account' || route.path.startsWith('/account/')) return t('nav.account')
+  const current = shell.rail.value.all.find(item => item.id === shell.activeModule.value)
+  return current ? t(current.labelKey) : ''
+})
 
 useShellShortcuts({
   'focus-search': () => focusListSearch(document),
   create: () => {
     if (clickPageCreate(document)) return true
-    // The create links the sidebar lists first, so `C` matches what the person sees.
+    // Manifest create targets remain available independently of sidebar navigation.
     const createLinks = pinnedCreateLinks(shell.contextLinks.value, route.path)
     const target = createShortcutTarget(createLinks, link => shell.createTo(link as ShellContextLink), route.path)
     if (!target) return false
@@ -47,6 +54,7 @@ useShellShortcuts({
         <SharedBrandWordmark size="md" mark-only />
         <span data-slot="label" class="hidden md:inline">{{ t('nav.platformName') }}</span>
       </NuxtLink>
+      <span v-if="locationLabel" class="liwan-shell-location truncate font-semibold">{{ locationLabel }}</span>
     </template>
     <template #search><GlobalSearch /></template>
     <template #end>
