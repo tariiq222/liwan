@@ -22,12 +22,18 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_feature,
 )
 from odoo.addons.liwan_finance.models.approval_control import lock_policies
+from odoo.addons.liwan_finance.models.payment_intent import pin_withholding_outstanding
 from odoo.addons.liwan_finance.models.posting_gate import (
+    PostingRefused,
     attempt,
     is_period_locked,
     period_locked,
 )
 from odoo.addons.liwan_finance.models.posting_source import source_managed
+from odoo.addons.liwan_finance.models.vendor_withholding import (
+    check_advance,
+    check_register,
+)
 from odoo.addons.liwan_finance.serializers.parsing import parse_id_list, reject_unknown
 from odoo.addons.liwan_finance.serializers.payment import (
     counterpart_lines,
@@ -38,6 +44,10 @@ from odoo.addons.liwan_finance.serializers.payment import (
     parse_payment_register,
     parse_payment_standalone,
     parse_payment_transfer,
+)
+from odoo.addons.liwan_finance.serializers.withholding import (
+    deducted_rows,
+    gross_estimate_rows,
 )
 
 PAYMENT_JOURNAL_TYPES = ('bank', 'cash', 'credit')
@@ -174,6 +184,27 @@ def _wizard_values(parsed, invoices):
     return values, journal
 
 
+def _register_wizard(invoices, values):
+    wizard = request.env['account.payment.register'].with_company(invoices.company_id).with_context(
+        active_model='account.move', active_ids=invoices.ids,
+    ).create(values)
+    pin_withholding_outstanding(wizard)
+    return wizard
+
+
+class _PreviewRollback(Exception):
+    """Undo everything the withholding preview's register wizard wrote."""
+
+
+def _withholding_blockers(wizard, invoices):
+    """The refusal codes a registration of ``invoices`` through ``wizard`` would meet for withholding, without raising."""
+    try:
+        check_register(wizard, invoices)
+    except PostingRefused as error:
+        return [error.code]
+    return []
+
+
 def _payment_journal(journal_id, company=None):
     # Standalone creation stays current-company-only. Existing payments use
     # their owner and stock ancestor compatibility, within native visibility.
@@ -292,9 +323,8 @@ class FinancePaymentController(http.Controller):
         values, journal = _wizard_values(parsed, invoices)
 
         def register():
-            wizard = request.env['account.payment.register'].with_company(invoices.company_id).with_context(
-                active_model='account.move', active_ids=invoices.ids,
-            ).create(values)
+            wizard = _register_wizard(invoices, values)
+            check_register(wizard, invoices)
             if immediate:
                 return _created_payments(wizard.action_create_payments())
             return wizard.env['liwan.finance.payment.intent']._liwan_prepare(wizard, invoices)
@@ -364,6 +394,7 @@ class FinancePaymentController(http.Controller):
         # customer advance is an outbound payment to a customer).
         values['partner_type'] = parsed.get('partner_type') or ('customer' if parsed['payment_type'] == 'inbound' else 'supplier')
         values['partner_id'] = partner.id
+        attempt(lambda: check_advance(partner, parsed['payment_type'], values['partner_type'], request.env.company))
 
         def create():
             payment = request.env['account.payment'].create(values)
@@ -463,6 +494,12 @@ class FinancePaymentController(http.Controller):
         parsed = parse_payment_allocation(payload)
         if source_managed(payment):
             raise ApiError(422, 'invalid_state', 'a source owns this payment')
+        if payment.withholding_line_ids:
+            # Its withholding was computed from the bills it was registered against; another settlement needs its own.
+            raise ApiError(
+                422, 'withholding_required', 'cancel this payment and register it again against the bills',
+                field='payment_ids', details={'invoice_ids': [], 'lines': {}},
+            )
         own = _open_counterpart(payment)
         if 'invoice_ids' in parsed:
             invoices = _find_payment_invoices(parsed['invoice_ids'])
@@ -499,3 +536,44 @@ class FinancePaymentController(http.Controller):
         attempt(reconciled.remove_move_reconcile, day=payment.date, journal=payment.journal_id, company=payment.company_id)
         request.env['liwan.finance.audit.event']._liwan_log('payment_unallocated', payment)
         return dump_payment(payment)
+
+    @http.route('/api/v1/finance/payments/withholding-preview', type='json2', auth='user', methods=['POST'], readonly=False)
+    @api_handler
+    @requires_feature('finance.enabled', operation='read')
+    @requires_capability('finance.payments.manage')
+    def preview_payment_withholding(self, **payload):
+        """What registering ``payload`` (the registration body) would withhold, persisting nothing.
+
+        The stock register wizard computes the deducted lines from the bills inside a savepoint that is rolled back, so no
+        payment, sequence or account change remains; ``blockers`` are the refusal codes the registration would meet."""
+        parsed = parse_payment_register(payload)
+        invoices = _find_payment_invoices(parsed['invoice_ids'])
+        _require_payable_invoices(invoices)
+        if len(invoices.company_id) != 1:
+            raise ApiError(422, 'invalid', 'use a single company per payment', field='invoice_ids')
+        values, _journal = _wizard_values(parsed, invoices)
+        currency = invoices.currency_id
+        preview = {}
+
+        def compute():
+            wizard = _register_wizard(invoices, values)
+            rows = deducted_rows(wizard.withholding_line_ids, currency, 'estimated')
+            residual = sum(invoices.mapped('amount_residual')) or 1.0
+            allocations = [(invoice, parsed['amount'] * invoice.amount_residual / residual) for invoice in invoices]
+            rows += gross_estimate_rows(allocations, currency)
+            deducted = sum(row['amount'] for row in rows if row['kind'] == 'D')
+            preview.update({
+                'amount': parsed['amount'],
+                'net_amount': currency.round(parsed['amount'] - deducted) + 0.0,
+                'currency': currency.name,
+                'withholding_lines': rows,
+                'blockers': _withholding_blockers(wizard, invoices),
+            })
+            raise _PreviewRollback
+
+        try:
+            with request.env.cr.savepoint():
+                compute()
+        except _PreviewRollback:
+            pass
+        return preview

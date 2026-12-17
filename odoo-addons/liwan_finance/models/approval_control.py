@@ -157,7 +157,10 @@ def _facts(doc):
                 doc.payment_method_line_id.id, doc.destination_account_id.id, doc.outstanding_account_id.id,
                 doc.paired_internal_transfer_payment_id.id, doc.payment_token_id.id,
                 [(i.move_line_id.id, i.amount, i.residual, i.residual_currency, i.currency_id.id, i.fingerprint)
-                 for i in doc.liwan_intent_ids], _facts(doc.move_id) if doc.move_id else None]
+                 for i in doc.liwan_intent_ids],
+                doc.should_withhold_tax,
+                sorted((w.tax_id.id, w.account_id.id, w.base_amount, w.amount) for w in doc.withholding_line_ids),
+                _facts(doc.move_id) if doc.move_id else None]
     lines = [(line.id, line.display_type, line.sequence, line.account_id.id, line.partner_id.id, line.name,
               line.product_id.id, line.product_uom_id.id, line.quantity, line.price_unit, line.discount,
               line.debit, line.credit, line.amount_currency, line.currency_id.id, line.date_maturity,

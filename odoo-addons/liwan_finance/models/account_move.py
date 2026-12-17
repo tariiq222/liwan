@@ -12,6 +12,7 @@ from .credit_limit import (
 )
 from .payment_transaction import remember_invoices
 from .purchase_tax import require_valid_move_taxes
+from .vendor_withholding import check_partial
 from odoo.addons.liwan_core.models.protected_write import marked
 from odoo.addons.liwan_finance.models.posting_gate import (
     PostingKind,
@@ -33,6 +34,15 @@ _REVERSAL = 'liwan.finance.reversal'
 
 class AccountPartialReconcile(models.Model):
     _inherit = 'account.partial.reconcile'
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        """Every payable match (registration, allocation, bank matching, a direct ORM reconcile) passes the vendor
+        withholding guard; a refusal rolls the whole reconciliation back."""
+        partials = super().create(vals_list)
+        for partial in partials:
+            check_partial(partial)
+        return partials
 
     def _create_tax_cash_basis_moves(self):
         with marked(self.env, {_CASH_BASIS: self.ids}):

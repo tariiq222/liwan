@@ -29,6 +29,12 @@ export const financeTaxBlockReasons = [
   'invalid_tax_mapping',
 ] as const
 
+/** Vendor withholding: a wrong selection on a line, and the refusals of a settlement. */
+export const financeWithholdingBlockReasons = [
+  'withholding_duplicate', 'withholding_mixed', 'withholding_tax_invalid', 'withholding_not_service',
+  'withholding_required', 'withholding_setup_missing', 'withholding_split_required',
+] as const
+
 /**
  * Why an action a record's state and the caller's role offer is refused right now. Each is the `code` of the refusal the
  * action's route answers with, so the explanation next to a disabled button and the error after a forced call agree.
@@ -38,6 +44,7 @@ export const FinanceActionBlockReasonSchema = z.enum([
   'has_payments', 'has_reconciliations', 'zatca_not_onboarded', 'has_posted_depreciation',
   ...financeApprovalBlockReasons,
   ...financeTaxBlockReasons,
+  ...financeWithholdingBlockReasons,
 ])
 
 /**

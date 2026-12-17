@@ -1,0 +1,30 @@
+{
+  "amount": 2000.0,
+  "blockers": [],
+  "currency": "SAR",
+  "net_amount": 1950.0,
+  "withholding_lines": [
+    {
+      "amount": 50.0,
+      "base": 1000.0,
+      "currency": "SAR",
+      "kind": "D",
+      "stage": "estimated",
+      "tax": {
+        "id": 1,
+        "name": "5% WH R D"
+      }
+    },
+    {
+      "amount": 52.63,
+      "base": 1000.0,
+      "currency": "SAR",
+      "kind": "G",
+      "stage": "estimated",
+      "tax": {
+        "id": 2,
+        "name": "5% WH R G"
+      }
+    }
+  ]
+}

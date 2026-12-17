@@ -16,6 +16,7 @@ KEYS = (
     'finance_moves',
     'finance_move_lines',
     'finance_payments',
+    'finance_payment_withholding',
     'finance_partners',
     'finance_settings',
     'finance_currency_rates',

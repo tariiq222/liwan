@@ -568,7 +568,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move.py",
-      "line": 36,
+      "line": 47,
       "class": "AccountPartialReconcile",
       "model": "account.partial.reconcile",
       "method": "_create_tax_cash_basis_moves",
@@ -587,7 +587,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move.py",
-      "line": 57,
+      "line": 68,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_reverse_moves",
@@ -615,7 +615,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move.py",
-      "line": 234,
+      "line": 245,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_post",
@@ -661,7 +661,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move_line.py",
-      "line": 69,
+      "line": 85,
       "class": "AccountMoveLine",
       "model": "account.move.line",
       "method": "_create_exchange_difference_moves",
@@ -682,7 +682,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move_line.py",
-      "line": 80,
+      "line": 96,
       "class": "AccountMoveLine",
       "model": "account.move.line",
       "method": "_compute_tax_ids",
@@ -703,7 +703,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_payment.py",
-      "line": 22,
+      "line": 21,
       "class": "AccountPaymentRegister",
       "model": "account.payment.register",
       "method": "_init_payments",

@@ -42,26 +42,44 @@ class LiwanFinanceWithholdingReport(models.AbstractModel):
     def _liwan_withholding_totals(self, company, date_from, date_to):
         """``{tax: {'base': float, 'withheld': float}}`` of the posted entries of ``company`` in the period.
 
-        ``withheld`` is the credit balance of the tagged tax lines (the tax owed to the tax authority),
-        so reversed withholding nets out. A line's ``tax_base_amount`` carries the sign of the entry that
-        made it, not of the tax, so the base is added with the direction of the withheld amount.
+        ``withheld`` is the credit balance of the tagged tax lines (the tax owed to the tax authority), so reversed
+        withholding nets out. The base of a payment's deducted (D) line is its ``tax_base_amount``, which carries the sign
+        of the entry that made it, not of the tax, so it is added with the direction of the withheld amount. A cash-basis
+        entry (a gross (G) tax) copies the bill's whole ``tax_base_amount`` onto each partial payment's tax line, so its
+        base is read from the prorated base lines of the same entry instead: the signed balance of the lines whose taxes
+        include the withholding tax, each line counted once per tax.
         """
         Line = self.env['account.move.line']
+        tags = self._liwan_withholding_tags()
         period = [
             ('company_id', '=', company.id), ('parent_state', '=', 'posted'),
             ('date', '>=', date_from), ('date', '<=', date_to),
-            ('tax_line_id', '!=', False), ('tax_tag_ids', 'in', self._liwan_withholding_tags().ids),
         ]
+        tax_lines = [*period, ('tax_line_id', '!=', False), ('tax_tag_ids', 'in', tags.ids)]
         totals = {}
         for (withheld_sign, balance_operator), base_operator in product(((1, '<'), (-1, '>')), ('<', '>')):
             groups = Line._read_group(
-                [*period, ('balance', balance_operator, 0), ('tax_base_amount', base_operator, 0)],
+                [*tax_lines, ('move_id.tax_cash_basis_rec_id', '=', False),
+                 ('balance', balance_operator, 0), ('tax_base_amount', base_operator, 0)],
                 ['tax_line_id'], ['tax_base_amount:sum', 'balance:sum'],
             )
             for tax, base, balance in groups:
                 row = totals.setdefault(tax, {'base': 0.0, 'withheld': 0.0})
                 row['base'] += withheld_sign * abs(base)
                 row['withheld'] -= balance
+        cash_basis = ('move_id.tax_cash_basis_rec_id', '!=', False)
+        cash_basis_taxes = self.env['account.tax']
+        for tax, balance in Line._read_group([*tax_lines, cash_basis], ['tax_line_id'], ['balance:sum']):
+            totals.setdefault(tax, {'base': 0.0, 'withheld': 0.0})['withheld'] -= balance
+            cash_basis_taxes |= tax
+        if cash_basis_taxes:
+            base_groups = Line._read_group(
+                [*period, cash_basis, ('tax_line_id', '=', False), ('tax_ids', 'in', cash_basis_taxes.ids)],
+                ['tax_ids'], ['balance:sum'],
+            )
+            for tax, balance in base_groups:
+                if tax in cash_basis_taxes:
+                    totals[tax]['base'] += balance
         return {
             tax: {key: company.currency_id.round(value) + 0.0 for key, value in amounts.items()}
             for tax, amounts in totals.items()

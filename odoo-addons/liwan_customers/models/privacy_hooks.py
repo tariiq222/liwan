@@ -138,6 +138,7 @@ class LiwanCustomersPrivacyHooks(models.AbstractModel):
                 party.parent_id.id or None, party.active, party.street, party.street2, party.city, party.zip,
                 party.state_id.name, party.country_id.name, party.vat, party.company_registry, party.website,
                 party.function, (party.comment and party.comment.striptags()) or None, party.create_date,
+                party.liwan_non_resident,
                 *property_cells(party, PROPERTIES_FIELD, definition),
             ]
             for party in partners
@@ -154,6 +155,7 @@ class LiwanCustomersPrivacyHooks(models.AbstractModel):
                 'header': [
                     'id', 'name', 'phone', 'email', 'is_company', 'parent_id', 'active', 'street', 'street2', 'city',
                     'zip', 'state', 'country', 'vat', 'company_registry', 'website', 'function', 'notes', 'created',
+                    'non_resident',
                     *property_headers(definition),
                 ],
                 'rows': customers,
@@ -194,7 +196,7 @@ class LiwanCustomersPrivacyHooks(models.AbstractModel):
         for party in partners:
             service._liwan_write(party.with_context(tracking_disable=True), {
                 'name': ERASED_NAME % party.id, 'phone': False, 'email': False, 'active': False,
-                PROPERTIES_FIELD: False,
+                PROPERTIES_FIELD: False, 'liwan_non_resident': False,
             })
             with marked(self.env, {PRIVACY_MARKER: party.ids}):
                 party.with_context(tracking_disable=True).write({name: False for name in sorted(PRIVACY_WRITE_FIELDS) if name in party._fields})

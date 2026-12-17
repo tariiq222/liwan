@@ -3,7 +3,7 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError
 
 from . import approval_control as control
-from .payment_intent import PAYMENT_FIELDS
+from .payment_intent import PAYMENT_FIELDS, REGISTER, WITHHOLDING_FIELDS
 from .payment_transaction import gateway_ids
 from .posting_gate import PostingRefused, is_period_locked
 from .posting_source import source_kind
@@ -13,7 +13,6 @@ PAIR = 'paired_internal_transfer_payment_id'
 PAIR_UPDATE = 'liwan.finance.transfer'
 PROTECTED = {PAIR, 'payment_transaction_id', 'move_id', 'liwan_intent_ids'}
 ENTRY_INPUTS = ('write_off_line_vals', 'force_balance', 'line_ids')
-REGISTER = 'liwan.finance.payment_register'
 
 
 class AccountPaymentRegister(models.TransientModel):
@@ -23,6 +22,28 @@ class AccountPaymentRegister(models.TransientModel):
         """Only the CE calculator can supply ledger inputs for an immediate registration."""
         with marked(self.env, {REGISTER: self.ids}):
             return super()._init_payments(to_process, edit_mode=edit_mode)
+
+
+class AccountPaymentWithholdingLine(models.Model):
+    """The stock payment withholding lines are evidence of a registration: created only by it, written only while the
+    payment posts (stock numbers the line then), never removed but with their payment."""
+    _inherit = 'account.payment.withholding.line'
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        if not (self.env.su or self.env.cr.precommit.data.get(REGISTER)):
+            raise AccessError(self.env._('Withholding is derived from the bills by payment registration.'))
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if not self.env.su and any(not control.is_posting(line.payment_id) for line in self):
+            raise AccessError(self.env._('Withholding lines cannot be edited: cancel the payment and register it again.'))
+        return super().write(vals)
+
+    def unlink(self):
+        if not self.env.su:
+            raise AccessError(self.env._('Withholding lines cannot be removed: cancel the payment instead.'))
+        return super().unlink()
 
 
 class AccountPayment(models.Model):
@@ -74,6 +95,10 @@ class AccountPayment(models.Model):
             special = {key: values.pop(key) for key in ENTRY_INPUTS if key in values}
             if any(special.values()) and not (transaction or self.env.cr.precommit.data.get(REGISTER)):
                 raise AccessError(self.env._('Create payments as drafts without accounting links.'))
+            # Withholding comes from the stock register preparer, derived from the bills; nobody types it.
+            if ((values.get('withholding_line_ids') or values.get('should_withhold_tax'))
+                    and not self.env.cr.precommit.data.get(REGISTER)):
+                raise AccessError(self.env._('Withholding is derived from the bills by payment registration.'))
             extras.append(special)
             clean.append(values)
         payments = super().create(clean)
@@ -100,7 +125,7 @@ class AccountPayment(models.Model):
                             raise PostingRefused(self.env._('The accounting period is locked for %(date)s.', date=payment.date),
                                                  'period_locked', 'date')
             control.guard_edit(ordinary, vals)
-            if (PAYMENT_FIELDS | {'outstanding_account_id'}).intersection(vals):
+            if (PAYMENT_FIELDS | WITHHOLDING_FIELDS).intersection(vals):
                 if ordinary.paired_internal_transfer_payment_id:
                     raise PostingRefused(self.env._('A transfer leg cannot be edited: cancel the transfer and create it again.'), 'transfer_leg')
                 if ordinary.liwan_intent_ids:

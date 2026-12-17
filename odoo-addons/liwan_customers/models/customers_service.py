@@ -305,6 +305,23 @@ class LiwanCustomersService(models.AbstractModel):
         return customer
 
     @api.model
+    def _liwan_set_non_resident(self, party, value):
+        """Declare whether the commercial ``party`` is non-resident for tax. Written as the caller, under the service marker.
+
+        The fact belongs to the commercial root (a contact reads its root's), so ``party`` must be a visible active party
+        that is its own commercial partner; ``value`` must be a bool. The consuming application authorizes the caller."""
+        if not isinstance(value, bool):
+            _refuse_invalid('non_resident', 'non_resident must be true or false')
+        visible = self.env['res.partner'].search([('id', '=', party.id), ('liwan_party', '=', True)])
+        if len(party) != 1 or not visible:
+            _refuse_invalid('non_resident', 'the party is not an active customer or vendor')
+        if party.commercial_partner_id != party:
+            _refuse_invalid('non_resident', 'set non_resident on the commercial party, not on a contact')
+        if party.liwan_non_resident != value:
+            self._liwan_write(party, {'liwan_non_resident': value})
+        return party
+
+    @api.model
     def _liwan_write(self, customer, vals):
         with marked(self.env, {PARTY_MARKER: customer.ids}):
             customer.write(vals)

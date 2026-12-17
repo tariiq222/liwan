@@ -6,7 +6,7 @@ describe('finance draft payment detail', () => {
   const detail = {
     id: 5, name: null, payment_type: 'inbound', partner_type: 'customer', state: 'draft',
     partner: { id: 7, name: 'Al Noor' }, journal: { id: 6, name: 'Bank' }, date: '2026-10-18', memo: '', currency: 'SAR',
-    amount: 580.25, unallocated: 0, exchange_difference: 0, invoices: [], allowed_actions: ['post'], blocked_actions: [],
+    amount: 580.25, net_amount: 580.25, withholding_lines: [], unallocated: 0, exchange_difference: 0, invoices: [], allowed_actions: ['post'], blocked_actions: [],
     approval: { required: false, status: 'not_required', frozen: false, request_id: null, revision: null,
       document_revision: 0, allowed_actions: [], blocked_actions: [], steps: null, events: null, cycle: null, process_revision: null },
     intended_allocations: [intended], paired_payment: null,

@@ -48,6 +48,7 @@ from . import (
     tenant_export,
     vat_report,
     vat_return,
+    vendor_withholding,
     withholding_report,
     zakat,
     zatca_expiry_alerts,

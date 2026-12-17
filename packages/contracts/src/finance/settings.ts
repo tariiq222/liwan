@@ -46,6 +46,12 @@ export const FinanceLockedDepreciationSchema = z.enum(['carry_forward', 'refuse'
 export const FinanceLockedBillDateSchema = z.enum(['first_open_period', 'refuse'])
 export const FinanceFxRevaluationMethodSchema = z.enum(['open_items', 'account_balances'])
 export const FinanceFxReversalSchema = z.enum(['next_day', 'none'])
+/**
+ * Withholding on settling a service bill of a non-resident vendor, for the exact company (not inherited): `off` no
+ * prompt, `suggest` prompt and warn, `enforce` refuse the payment while a service line lacks its withholding tax.
+ * Selected taxes are honoured in every mode; a change applies to future settlements only.
+ */
+export const FinanceVendorWithholdingSchema = z.enum(['off', 'suggest', 'enforce'])
 
 /**
  * Customer credit limit enforcement for the exact company (`off` disabled, `warn` warn on SO confirm & customer invoice
@@ -123,6 +129,7 @@ export const FinanceSettingsSchema = FinanceApprovalSettingsSchema.extend({
   locked_bill_date: FinanceLockedBillDateSchema,
   fx_revaluation_method: FinanceFxRevaluationMethodSchema,
   fx_reversal: FinanceFxReversalSchema,
+  vendor_withholding: FinanceVendorWithholdingSchema,
   credit_limit_mode: FinanceCreditLimitModeSchema,
   account_default_credit_limit: FinanceCreditLimitAmountSchema,
   can_manage: z.boolean(),
@@ -138,6 +145,7 @@ const settingsChanges = z.object({
   locked_bill_date: FinanceLockedBillDateSchema.optional(),
   fx_revaluation_method: FinanceFxRevaluationMethodSchema.optional(),
   fx_reversal: FinanceFxReversalSchema.optional(),
+  vendor_withholding: FinanceVendorWithholdingSchema.optional(),
   credit_limit_mode: FinanceCreditLimitModeSchema.optional(),
   account_default_credit_limit: FinanceCreditLimitAmountSchema.optional(),
   branch_policy: FinanceBranchPolicySchema.optional(),
@@ -217,6 +225,7 @@ export type FinanceLockedDepreciation = z.infer<typeof FinanceLockedDepreciation
 export type FinanceLockedBillDate = z.infer<typeof FinanceLockedBillDateSchema>
 export type FinanceFxRevaluationMethod = z.infer<typeof FinanceFxRevaluationMethodSchema>
 export type FinanceFxReversal = z.infer<typeof FinanceFxReversalSchema>
+export type FinanceVendorWithholding = z.infer<typeof FinanceVendorWithholdingSchema>
 export type FinanceCreditLimitMode = z.infer<typeof FinanceCreditLimitModeSchema>
 export type FinancePostingKind = z.infer<typeof FinancePostingKindSchema>
 export type FinanceSegregationMode = z.infer<typeof FinanceSegregationModeSchema>

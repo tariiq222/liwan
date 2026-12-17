@@ -67,6 +67,8 @@ const PAYMENT = {
   memo: '',
   currency: 'SAR',
   amount: 1150,
+  net_amount: 1150,
+  withholding_lines: [],
   unallocated: 0,
   exchange_difference: 0,
   invoices: [],

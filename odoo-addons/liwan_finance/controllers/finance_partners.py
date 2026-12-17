@@ -94,7 +94,7 @@ def _partner_values(parsed, partner=None):
             )
     values = {
         key: value for key, value in parsed.items()
-        if key not in ('customer', 'vendor', 'state_id', 'country_id', 'fiscal_position_id', *IDENTITY_KEYS)
+        if key not in ('customer', 'vendor', 'state_id', 'country_id', 'fiscal_position_id', 'non_resident', *IDENTITY_KEYS)
     }
     if 'fiscal_position_id' in parsed:
         position_id = parsed['fiscal_position_id']
@@ -129,6 +129,30 @@ def _partner_values(parsed, partner=None):
     if 'vat' in parsed or 'country_id' in parsed:
         check_vat(country, parsed.get('vat', partner.vat if partner else ''), parsed.get('name', partner.name if partner else ''))
     return values
+
+
+def _require_shared_party_authority(partner):
+    """A shared party (no company) is every branch's: its tax residence is declared with ``finance.partners.manage`` in the
+    root company too, read from the root's own session."""
+    if partner.company_id:
+        return
+    root = request.env.company.root_id
+    if root == request.env.company:
+        return
+    allowed = root in request.env.user.company_ids and request.env['liwan.access.service'].with_company(root)._liwan_has_capability(
+        request.env.user, 'finance.partners.manage', company=root,
+    )
+    if not allowed:
+        raise ApiError(403, 'forbidden', 'declaring a shared party non-resident needs the root company partner right',
+                       field='non_resident')
+
+
+def _write_non_resident(partner, parsed):
+    """Declare the tax residence through the customers service, the one writer of a party."""
+    if 'non_resident' not in parsed:
+        return
+    _require_shared_party_authority(partner)
+    request.env['liwan.customers.service']._liwan_set_non_resident(partner, parsed['non_resident'])
 
 
 def _write_accounting(partner, values):
@@ -177,8 +201,10 @@ class FinancePartnerController(http.Controller):
         values = _partner_values(parsed)
         identity = _identity(parsed)
         partner = request.env['liwan.customers.service']._liwan_create(identity)
+        _write_non_resident(partner, parsed)
         _write_accounting(partner, values)
-        request.env['liwan.finance.audit.event']._liwan_log('partner_created', partner, fields_written={**identity, **values})
+        written = {**identity, **values, **({'non_resident': True} if 'non_resident' in parsed else {})}
+        request.env['liwan.finance.audit.event']._liwan_log('partner_created', partner, fields_written=written)
         return request.make_json_response(dump_partner_detail(partner), status=201)
 
     @http.route('/api/v1/finance/partners/<int:partner_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
@@ -192,8 +218,10 @@ class FinancePartnerController(http.Controller):
         values = _partner_values(parsed, partner)
         identity = _identity(parsed)
         request.env['liwan.customers.service']._liwan_update(partner, identity)
+        _write_non_resident(partner, parsed)
         _write_accounting(partner, values)
-        request.env['liwan.finance.audit.event']._liwan_log('partner_changed', partner, fields_written={**identity, **values})
+        written = {**identity, **values, **({'non_resident': True} if 'non_resident' in parsed else {})}
+        request.env['liwan.finance.audit.event']._liwan_log('partner_changed', partner, fields_written=written)
         return dump_partner_detail(partner)
 
     @http.route('/api/v1/finance/partners/<int:partner_id>/archive', type='json2', auth='user', methods=['POST'], readonly=False)

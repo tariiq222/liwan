@@ -17,6 +17,7 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 | `GET /payments` | `finance.payments.read` |
 | `POST /payments`, `/payments/standalone`, `/payments/transfer` (201); `PATCH /payments/<id>`, `POST /payments/<id>/cancel`, `/reset-to-draft`, `/allocate`, `/unallocate` | `finance.payments.manage`; immediate creation and cancelling or resetting a booked payment also require `finance.payments.post` |
 | `POST /payments/<id>/post` | `finance.payments.post` |
+| `POST /payments/withholding-preview` (nothing persisted) | `finance.payments.manage` |
 | `GET /{invoices,entries,payments}/<id>/approval`, `POST …/approval/submit`, `…/withdraw` | Matching read; submit and withdraw require manage. Only the requester or a setup manager may withdraw, with a reason. |
 | `POST /{invoices,entries,payments}/<id>/approval/approve`, `…/reject` | Current reviewer with matching read and `finance.approvals.review` |
 | `GET /approval-processes/<kind>`, `GET …/editor`, `GET …/editor/resolvers`, `POST …/default`, `PATCH …/editor`, `DELETE …/<process_id>` | `finance.setup.read` for binding; `finance.setup.manage` in the governing company for editing |
@@ -683,6 +684,11 @@ from its parent, on its first write.
   keeps `invoice_date` and posts on Odoo's first open accounting `date` (exposed on invoice shapes; assets created from
   the bill start on that moved date); `refuse` refuses them (422 `period_locked`). Sale documents (`out_*`), manual
   entries and payments in a locked period are always refused (ZATCA).
+- `vendor_withholding` (company scope, default `suggest`; a branch copies its parent's value once; not part of the
+  inherited approval policy) governs settling a service bill of a non-resident vendor: `off` no prompt, `suggest` the
+  invoice preview prompts and the payment goes through, `enforce` refuses the settlement while a service line lacks its
+  withholding tax. A change applies to future settlements only (drafts and old unpaid bills are checked at their next
+  payment, posting or allocation); see 'Vendor withholding at settlement'.
 - `GET /sections` (signed-in working-company member, `finance.enabled`): `{modules}`, the on/off map alone. Finance
   navigation and connected app screens use it without gaining access to the settings or Finance records.
 - `GET /settings` (`finance.setup.read`, held in the working company) returns the local switches, locked-period choices,
@@ -1042,8 +1048,8 @@ ISO-8601 UTC time `l10n_sa` stamps when it is posted.
 ## Withholding summary source
 
 `GET /reports/withholding` has no withholding model to read in Community: `l10n_account_withholding_tax` lets a
-payment withhold a tax (its `account.payment.withholding.line` is readable only by the invoicing group, which the
-report capability does not imply), and the Saudi chart ships the withholding taxes of the three groups (5%, 15%,
+payment withhold a tax (its `account.payment.withholding.line` is read by the invoicing group, `finance.payments.read`
+and `finance.approvals.review`, never by the report capability alone, within the allowed companies), and the Saudi chart ships the withholding taxes of the three groups (5%, 15%,
 20%). The summary therefore groups posted journal items, as the VAT summary does, and selects the withholding tax
 lines the way the stock 'Withholding Return' (`l10n_sa.tax_report_withholding_tax`) does: by the tax tags of its
 'tax' column (whose `tax_tags` engine is Enterprise). One row per withholding tax:
@@ -1057,6 +1063,48 @@ lines the way the stock 'Withholding Return' (`l10n_sa.tax_report_withholding_ta
 the withheld amount, both in the company currency; a cancelled payment or an unpaid bill is not included. Only
 the current company is read. A custom withholding tax without the stock tags is not recognised: it stays in the VAT
 summary. A customer withholding from a sale is not reported.
+
+A cash-basis entry copies the bill's whole `tax_base_amount` onto every partial payment's tax line, so the base of a
+gross tax is read from the prorated base lines of the same cash-basis entry (the signed balance of the lines whose
+taxes include it, once per line and tax): a bill paid 40/60 over two periods reports 40% and 60% of its base.
+
+## Vendor withholding at settlement
+
+The selection is a fact of the bill: one stock withholding tax in a service line's `tax_ids`, next to its T1 VAT tax.
+A deducted (D, default family) tax is withheld from the payment; a gross (G) tax is borne by the company. The valid
+taxes are the stock `l10n_sa` templates (`sa_withholding_tax_<rate>_<category>`, `_d` for D) whose company, use,
+scope, amount, computation, exigibility, withholding flag and Withholding Return tag match their kind
+(`models/vendor_withholding.py`); a copy or another tax is refused (422 `invalid`, `details.reason`
+`withholding_tax_invalid`). Every mode refuses two withholding taxes on a line (`withholding_duplicate`), D with G
+(`withholding_mixed`) and withholding on a goods or customs VAT line or a sale document (`withholding_not_service`) on
+preview, create, edit and post.
+
+Who must carry one: a service line (service product, or `purchase_nature` `service`; an unknown nature is never taken
+for goods) of a vendor bill whose commercial vendor is declared non-resident (`non_resident` on the partner routes,
+written by `liwan_customers`; a contact reads its party's, a shared party also needs `finance.partners.manage` in the
+root company). `POST /invoices/tax-preview` answers `withholding: {mode, applicable, options, missing_line_indexes}`;
+`options` (every valid tax of the company, archived D taxes with `active: false`) are listed only when `applicable`.
+
+Settlement (`enforce`): `POST /payments` (immediate and `draft_then_post`), `POST /payments/{id}/post`, the payable
+reconciliation of every route (allocation, bank matching, a direct ORM reconcile) and an outgoing advance refuse with
+422 `withholding_required` (`details.invoice_ids`, `details.lines` `{bill id: [line indexes]}`). A bill carrying a D tax
+is settled only by a payment registered against it (its withholding lines name the tax); an advance to a non-resident
+vendor is refused (owner decision `bill_first`). In every mode the registration refuses `withholding_setup_missing`
+(`details.setup`: `tax_active` for an archived D tax, `withholding_sequence_id` for a D tax without the sequence that
+numbers its lines, `tax_cash_basis_journal_id` without cash basis for a G tax) and `withholding_split_required` for a
+partial payment of several bills with a D tax. The stock register wizard derives the D lines from the bills (the
+registration body takes none); the payment stays gross: SAR 1,000 at 5% settles payable 1,000, credits outstanding 950
+and the liability 50, plus the stock base pair. A G tax pays the vendor 1,000 and its cash-basis entry recognises 52.63.
+A staged draft carries the derived lines (`liwan.finance.payment.intent` binds them in its fingerprint and compares
+them with a fresh calculation at posting; the approval digest covers them). A payment with withholding lines is never
+allocated again after an unallocation: cancel it and register again. Stock payment withholding lines are created only
+by a registration, written only while their payment posts and never removed but with it.
+
+Payments answer `withholding_lines` (`{tax, kind, base, amount, currency, stage}`, `estimated` on a draft, `posted`,
+`reversed` once cancelled; G rows from the cash-basis entries of the payment's reconciliations, or estimated from a
+draft's intended allocations) and `net_amount` (amount less D). `POST /payments/withholding-preview`
+(`finance.payments.manage`, the registration body) answers `{amount, net_amount, currency, withholding_lines,
+blockers}` from a register wizard inside a rolled-back savepoint: nothing persists.
 
 ## OCA-backed reports, assets and bank
 

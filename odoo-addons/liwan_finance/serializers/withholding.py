@@ -1,0 +1,125 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+"""Wire shapes of vendor withholding: the invoice preview's prompt and the withholding lines of a payment."""
+from .common import dump_ref
+from odoo.addons.liwan_finance.models.vendor_withholding import (
+    DEDUCTED,
+    GROSS,
+    evaluate_lines,
+    line_nature,
+    mode_for,
+    withholding_options,
+)
+
+POSTED_STATES = ('in_process', 'paid')
+REVERSED_STATES = ('canceled', 'rejected')
+
+
+def dump_option(option):
+    return {
+        'tax': dump_ref(option.tax), 'kind': option.kind, 'category': option.category, 'rate': option.rate,
+        'active': option.tax.active,
+    }
+
+
+def dump_invoice_withholding(env, company, move_type, partner, lines):
+    """The withholding prompt of an invoice preview; ``lines`` are the resolved preview lines.
+
+    ``applicable`` once the company prompts (``suggest`` or ``enforce``) and a service line of a non-resident vendor's bill
+    is present; only then are the company's options listed. A wrong selection raises like any other tax refusal."""
+    mode = mode_for(company)
+    facts = [
+        (index, line['_resolved_taxes'], line_nature(line.get('product'), line.get('_resolved_nature')))
+        for index, line in enumerate(lines)
+    ]
+    issue, qualifying, missing, options = evaluate_lines(env, company, move_type, partner, facts)
+    applicable = mode != 'off' and bool(qualifying)
+    return issue, {
+        'mode': mode,
+        'applicable': applicable,
+        'options': [dump_option(option) for option in options.values()] if applicable else [],
+        'missing_line_indexes': missing if applicable else [],
+    }
+
+
+def _row(tax, kind, base, amount, currency, stage):
+    return {
+        'tax': dump_ref(tax), 'kind': kind, 'base': currency.round(base) + 0.0, 'amount': currency.round(amount) + 0.0,
+        'currency': currency.name, 'stage': stage,
+    }
+
+
+def deducted_rows(withholding_lines, currency, stage):
+    """The D rows of payment or register-wizard withholding lines, in the payment currency."""
+    return [
+        _row(line.tax_id, DEDUCTED, line.base_amount, line.amount, currency, stage)
+        for line in withholding_lines.sorted(lambda item: (item.tax_id.id, item.id))
+    ]
+
+
+def _owed(line, tags):
+    """Whether ``line`` is the leg of a G tax owed to the tax authority: its repartition carries a Withholding Return tag
+    (a G tax also books the company's cost on a second leg, which nets it out)."""
+    return bool(line.tax_repartition_line_id.tag_ids & tags)
+
+
+def gross_estimate_rows(allocations, currency):
+    """Estimated G rows of an intended settlement: ``allocations`` is ``[(bill, amount in the bill currency)]``.
+
+    The cash-basis entry recognises the bill's G tax in proportion to the amount settled against the bill total."""
+    totals = {}
+    tags = currency.env['liwan.finance.withholding.report']._liwan_withholding_tags()
+    for bill, amount in allocations:
+        total = abs(bill.amount_total_in_currency_signed)
+        if not total:
+            continue
+        options = withholding_options(bill.env, bill.company_id)
+        factor = amount / total
+        for tax_line in bill.line_ids.filtered(
+            lambda item: item.tax_line_id.id in options and options[item.tax_line_id.id].kind == GROSS and _owed(item, tags),
+        ):
+            tax = tax_line.tax_line_id
+            base = sum(bill.invoice_line_ids.filtered(lambda line, tax=tax: tax in line.tax_ids).mapped('amount_currency'))
+            row = totals.setdefault(tax, [0.0, 0.0])
+            row[0] += abs(base) * factor
+            row[1] += abs(tax_line.amount_currency) * factor
+    return [_row(tax, GROSS, base, amount, currency, 'estimated') for tax, (base, amount) in sorted(totals.items(), key=lambda item: item[0].id)]
+
+
+def gross_posted_rows(payment, counterpart):
+    """The G rows realised by the payment's reconciliations: the tagged tax lines of the cash-basis entries of its partials."""
+    partials = counterpart.matched_debit_ids | counterpart.matched_credit_ids
+    caba = payment.env['account.move'].search([('tax_cash_basis_rec_id', 'in', partials.ids), ('state', '=', 'posted')])
+    options = withholding_options(payment.env, payment.company_id)
+    tags = payment.env['liwan.finance.withholding.report']._liwan_withholding_tags()
+    totals = {}
+    for move in caba:
+        for line in move.line_ids:
+            if line.tax_line_id.id in options and options[line.tax_line_id.id].kind == GROSS and _owed(line, tags):
+                totals.setdefault(line.tax_line_id, [0.0, 0.0, line.currency_id])[1] -= line.amount_currency
+            for tax in line.tax_ids:
+                if not line.tax_line_id and tax.id in options and options[tax.id].kind == GROSS:
+                    totals.setdefault(tax, [0.0, 0.0, line.currency_id])[0] += line.amount_currency
+    return [_row(tax, GROSS, base, amount, currency, 'posted')
+            for tax, (base, amount, currency) in sorted(totals.items(), key=lambda item: item[0].id)]
+
+
+def dump_payment_withholding(payment, counterpart):
+    """``(withholding_lines, net_amount)`` of a payment; ``counterpart`` are its receivable/payable journal items.
+
+    D rows are the stock payment withholding lines: estimated on a draft, posted once posted, reversed once cancelled.
+    G rows are the company-borne tax of the bills a posted payment settles (realised cash-basis lines), or the estimate of
+    a draft's intended allocations; a cancelled payment has none. The net amount is what the vendor receives."""
+    currency = payment.currency_id
+    if payment.state in POSTED_STATES:
+        stage = 'posted'
+    elif payment.state in REVERSED_STATES:
+        stage = 'reversed'
+    else:
+        stage = 'estimated'
+    rows = deducted_rows(payment.withholding_line_ids, currency, stage)
+    deducted = sum(row['amount'] for row in rows) if stage != 'reversed' else 0.0
+    if payment.state in POSTED_STATES:
+        rows += gross_posted_rows(payment, counterpart)
+    elif payment.state == 'draft' and payment.liwan_intent_ids:
+        rows += gross_estimate_rows([(row.move_line_id.move_id, row.amount) for row in payment.liwan_intent_ids], currency)
+    return rows, currency.round(payment.amount - deducted) + 0.0

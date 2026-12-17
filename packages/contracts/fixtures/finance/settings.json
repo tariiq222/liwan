@@ -85,5 +85,6 @@
     "name": "Finance Company A"
   },
   "revision": 1,
-  "statement_locked_lines": "refuse_file"
+  "statement_locked_lines": "refuse_file",
+  "vendor_withholding": "suggest"
 }

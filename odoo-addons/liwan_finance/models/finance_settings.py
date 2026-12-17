@@ -36,6 +36,9 @@ LOCKED_DEPRECIATION = (
 LOCKED_BILL_DATE = (
     ('first_open_period', 'Post on first open period'), ('refuse', 'Refuse locked bill date'),
 )
+# Vendor withholding on settlement of a non-resident vendor's service bill: no prompt (off), a prompt and a warning
+# (suggest), or a refused settlement while a service line lacks its withholding tax (enforce).
+VENDOR_WITHHOLDING = (('off', 'Off'), ('suggest', 'Suggest'), ('enforce', 'Enforce'))
 PAYMENT_MODE = [('immediate', 'Immediate'), ('draft_then_post', 'Draft then post')]
 BRANCH_POLICY = [('inherit_parent', 'Inherit parent'), ('own', 'Own policy')]
 NO_AGE_LIMIT = -1
@@ -48,6 +51,7 @@ CHOICES = {
     'statement_locked_lines': (STATEMENT_LOCKED_LINES, 'refuse_file'),
     'locked_depreciation': (LOCKED_DEPRECIATION, 'carry_forward'),
     'locked_bill_date': (LOCKED_BILL_DATE, 'first_open_period'),
+    'vendor_withholding': (VENDOR_WITHHOLDING, 'suggest'),
 }
 CHOICE_KEYS = tuple(CHOICES)
 CHOICE_DEFAULTS = {key: default for key, (_selection, default) in CHOICES.items()}
@@ -63,7 +67,8 @@ class LiwanFinanceSettings(models.Model):
     entitlement (``finance.enabled``) and its switch both hold. Switching a section off keeps its data and hides it; two
     sections refuse it while the data is still in use (``_liwan_switch_off_refusals``). The choice settings in
     ``CHOICES`` (``statement_locked_lines``, ``locked_depreciation``, ``locked_bill_date``, ``fx_revaluation_method``,
-    ``fx_reversal``) govern future operations in locked periods and future revaluations; ``_liwan_choice_refusals``
+    ``fx_reversal``, ``vendor_withholding``) govern future operations in locked periods, future revaluations and future
+    vendor settlements; ``_liwan_choice_refusals``
     guards disallowed transitions. ``revision`` refuses a write based on a
     stale read. Changed by a holder of ``finance.setup.manage`` in the working company and in its parent.
     """
@@ -108,6 +113,10 @@ class LiwanFinanceSettings(models.Model):
     locked_bill_date = fields.Selection(
         LOCKED_BILL_DATE, required=True, default=CHOICE_DEFAULTS['locked_bill_date'],
         help='What posting a purchase document does when its invoice date lies in a locked period.',
+    )
+    vendor_withholding = fields.Selection(
+        VENDOR_WITHHOLDING, required=True, default=CHOICE_DEFAULTS['vendor_withholding'],
+        help='Whether settling a service bill of a non-resident vendor prompts for or requires its withholding tax.',
     )
     # Only new stored fact for customer credit limits: CE res.company.account_use_credit_limit is the switch.
     credit_limit_block = fields.Boolean(default=False, copy=False)

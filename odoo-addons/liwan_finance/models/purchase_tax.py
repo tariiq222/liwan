@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Unified fiscal position and Saudi import VAT resolver for preview, drafts, and posting.
+"""Unified fiscal position, Saudi import VAT and withholding selection resolver for preview, drafts, and posting.
 
 One resolver decides expected line taxes for:
 - ``POST /api/v1/finance/invoices/tax-preview`` (non-persisting)
@@ -22,6 +22,7 @@ from .fiscal_position import (
     verify_sa_rcp_service_tax,
 )
 from .posting_gate import PostingRefused
+from .vendor_withholding import move_issue
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_finance.serializers.common import dump_ref
 
@@ -308,6 +309,9 @@ def validate_move_taxes(move):
     move.ensure_one()
     if move.move_type not in WRITABLE_INVOICE_TYPES or not move.partner_id:
         return None
+    withholding_issue = move_issue(move)
+    if withholding_issue:
+        return withholding_issue
     if is_genuine_source_credit(move):
         return None
     env = move.env

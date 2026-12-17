@@ -5,7 +5,7 @@ from odoo.addons.liwan_finance.models.purchase_tax import expected_fiscal_positi
 
 TEXT_FIELDS = ('vat', 'company_registry', 'street', 'city')
 ID_FIELDS = ('state_id', 'country_id', 'fiscal_position_id')
-FLAG_FIELDS = ('is_company', 'customer', 'vendor')
+FLAG_FIELDS = ('is_company', 'customer', 'vendor', 'non_resident')
 WRITABLE = frozenset({'name', *TEXT_FIELDS, *ID_FIELDS, *FLAG_FIELDS})
 
 
@@ -44,6 +44,8 @@ def dump_partner_detail(partner):
         override = effective = env['account.fiscal.position']
     return {
         **dump_partner(partner),
+        # A contact reads its commercial party's declaration, which is edited at the source.
+        'non_resident': partner.commercial_partner_id.liwan_non_resident,
         'fiscal_position_override': dump_ref(override),
         'effective_fiscal_position': dump_ref(effective),
     }

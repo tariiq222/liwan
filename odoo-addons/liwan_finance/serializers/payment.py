@@ -10,6 +10,7 @@ from .parsing import (
     reject_unknown,
     require_keys,
 )
+from .withholding import dump_payment_withholding
 from odoo.addons.liwan_api.controllers.common import ApiError
 
 REGISTER_FIELDS = frozenset({'invoice_ids', 'amount', 'payment_date', 'journal_id', 'payment_method_line_id', 'memo'})
@@ -62,6 +63,7 @@ def dump_payment(payment, write_block=UNSET, *, detail=True):
     draft = payment.state == 'draft'
     unallocated = 0 if draft else payment.currency_id.round(unallocated_amount(payment))
     invoices = payment.env['account.move'] if draft else allocated_invoices(payment)
+    withholding_lines, net_amount = dump_payment_withholding(payment, counterpart_lines(payment))
     result = {
         'id': payment.id,
         'name': dump_number(payment.name),
@@ -74,6 +76,8 @@ def dump_payment(payment, write_block=UNSET, *, detail=True):
         'memo': payment.memo or '',
         'currency': payment.currency_id.name,
         'amount': payment.amount,
+        'net_amount': net_amount,
+        'withholding_lines': withholding_lines,
         'unallocated': unallocated,
         'exchange_difference': 0 if draft else exchange_difference(payment),
         'approval': dump_approval(payment, detail=detail),

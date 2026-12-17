@@ -21,6 +21,7 @@ const SETTINGS = {
   locked_bill_date: 'first_open_period',
   fx_revaluation_method: 'open_items',
   fx_reversal: 'next_day',
+  vendor_withholding: 'suggest',
   credit_limit_mode: 'off',
   account_default_credit_limit: 0,
   branch_policy: 'inherit_parent',
