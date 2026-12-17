@@ -199,13 +199,18 @@ class AccountMove(models.Model):
             return self.origin_payment_id._liwan_posting_kind()
         if self.move_type == 'entry' and self.statement_line_id and self.statement_line_id.move_id == self:
             return kinds['bank_statement_line']
-        if self.move_type == 'entry' and self.line_ids.asset_id:
+        if self.move_type == 'entry':
             assets = self.line_ids.asset_id
             active = self.env.cr.precommit.data.get('liwan.finance.depreciating', set())
-            if set(assets.ids) <= active or self in assets.depreciation_line_ids.move_id:
+            if assets and (set(assets.ids) <= active or self in assets.depreciation_line_ids.move_id):
                 return kinds['asset']
-        if self.move_type == 'entry' and self.liwan_closing_year:
-            return kinds['closing']
+            if active and self.reversed_entry_id:
+                # OCA does not copy asset_id to reversal lines. Trust the origin only inside the asset operation.
+                origin_assets = self.reversed_entry_id.line_ids.asset_id
+                if origin_assets and set(origin_assets.ids) <= active:
+                    return kinds['asset']
+            if self.liwan_closing_year:
+                return kinds['closing']
         return kinds[MOVE_TYPE_KINDS[self.move_type]]
 
     def _liwan_require_postable(self, soft=False):
