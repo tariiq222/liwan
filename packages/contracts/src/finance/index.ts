@@ -90,6 +90,11 @@ export const FinanceInvoiceDetailSchema = FinanceInvoiceSchema.extend({
   ...financeActions(FinanceInvoiceActionSchema),
 }).strict()
 
+/** `POST /finance/invoices/{id}/post`: full invoice detail plus action-only warnings (never cached on GET/list). */
+export const FinanceInvoicePostSchema = FinanceInvoiceDetailSchema.extend({
+  warnings: z.array(z.literal('credit_limit_exceeded')).max(1),
+}).strict()
+
 export const FinanceAccountTypeSchema = z.enum([
   'asset_receivable', 'asset_cash', 'asset_current', 'asset_non_current', 'asset_prepayments',
   'asset_fixed', 'liability_payable', 'liability_credit_card', 'liability_current',
@@ -278,6 +283,7 @@ export type FinanceTaxCreate = z.infer<typeof FinanceTaxCreateSchema>
 export type FinanceTaxPatch = z.infer<typeof FinanceTaxPatchSchema>
 export type FinancePaymentTermCreate = z.infer<typeof FinancePaymentTermCreateSchema>
 export type FinancePaymentTermPatch = z.infer<typeof FinancePaymentTermPatchSchema>
+export type FinanceInvoicePost = z.infer<typeof FinanceInvoicePostSchema>
 
 export * from './analytic'
 export * from './approvals'
@@ -287,6 +293,7 @@ export * from './bell'
 export * from './bank'
 export * from './budgets'
 export * from './closing'
+export * from './creditLimit'
 export * from './fiscal-positions'
 export * from './journal-entries'
 export * from './lookups'

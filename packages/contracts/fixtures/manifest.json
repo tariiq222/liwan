@@ -33,6 +33,14 @@
       "schema": "FinancePartnerDetailSchema"
     },
     {
+      "name": "finance/partner-credit-limit",
+      "addon": "liwan_finance",
+      "method": "GET",
+      "route": "/api/v1/finance/partners/{id}/credit-limit",
+      "status": 200,
+      "schema": "FinancePartnerCreditLimitSchema"
+    },
+    {
       "name": "finance/payment-list",
       "addon": "liwan_finance",
       "method": "GET",

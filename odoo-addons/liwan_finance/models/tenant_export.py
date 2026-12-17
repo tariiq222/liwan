@@ -7,11 +7,13 @@ and portal access tokens are never exported.
 from odoo import api, models
 
 from odoo.addons.liwan_api.models.tenant_export_hooks import (
+    BATCH_ROWS,
     REASON_CREDENTIALS,
     REASON_LOG,
     REASON_RUNTIME,
     model_dataset,
 )
+from odoo.addons.liwan_finance.models.credit_limit import CREDIT_LIMIT_KEYS
 from odoo.addons.liwan_finance.models.finance_settings import CHOICE_KEYS, MODULE_KEYS
 
 APP = 'finance'
@@ -225,6 +227,7 @@ SETTINGS_FIELDS = (
     'revision',
     *(f'module_{key}' for key in MODULE_KEYS),
     *CHOICE_KEYS,
+    *CREDIT_LIMIT_KEYS,
     'approved_invoice_max_age_days',
     'create_date',
     'write_date',
@@ -285,6 +288,7 @@ class LiwanFinanceTenantExport(models.AbstractModel):
                 domain=['|', ('supplier_rank', '>', 0), ('customer_rank', '>', 0)],
                 scope=PARTNER_SCOPE,
             ),
+            self._liwan_export_partner_credit_limits(),
             model_dataset(
                 self.env, APP, 'finance_settings', 'Settings', 'liwan.finance.settings', fields=SETTINGS_FIELDS,
             ),
@@ -306,6 +310,54 @@ class LiwanFinanceTenantExport(models.AbstractModel):
                 fields=ZAKAT_REVIEW_FIELDS,
             ),
         ]
+
+    @api.model
+    def _liwan_export_partner_credit_limits(self):
+        """Per-company commercial party credit-limit overrides (configured limits only, never balances)."""
+        env = self.env
+        domain = ['|', ('liwan_party', '=', True), '|', ('supplier_rank', '>', 0), ('customer_rank', '>', 0)]
+
+        def rows(after, limit):
+            companies = env['res.company'].with_context(active_test=False).search([], order='id')
+            company_count = max(1, len(companies))
+            partner_limit = max(1, min(BATCH_ROWS, limit // company_count))
+            out, last, done = [], after, False
+            while (not out or len(out) + company_count <= limit) and not done:
+                partners = env['res.partner'].with_context(active_test=False).search(
+                    [*domain, ('id', '>', last)], order='id', limit=partner_limit,
+                )
+                if not partners:
+                    done = True
+                    break
+                last = partners[-1].id
+                done = len(partners) < partner_limit
+                commercial = partners.filtered(lambda partner: partner.commercial_partner_id == partner)
+                if commercial:
+                    for company in companies:
+                        scoped_partners = commercial.filtered(
+                            lambda partner, cid=company.id: not partner.company_id or partner.company_id.id == cid,
+                        ).with_company(company).with_context(allowed_company_ids=[company.id], active_test=False)
+                        currency = company.currency_id
+                        for partner in scoped_partners:
+                            if partner.use_partner_credit_limit:
+                                out.append([company.id, partner.id, currency.name, currency.round(partner.credit_limit) + 0.0])
+                env.invalidate_all()
+            return out, last, done
+
+        return {
+            'app': APP,
+            'key': 'finance_partner_credit_limits',
+            'title': 'Partner credit limits',
+            'models': ('res.partner',),
+            'header': ['company_id', 'partner_id', 'currency', 'credit_limit'],
+            'rows': rows,
+            'files': None,
+            'filter': {
+                'model': 'res.partner',
+                'domain': domain,
+                'scope': 'Only per-company credit-limit overrides of commercial parties (active and archived).',
+            },
+        }
 
     @api.model
     def _liwan_export_technical_models(self):

@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The 19.0.1.17.0 migration fills the nullable T1 keys of retained invoice replay bodies."""
+"""The 19.0.1.19.0 migration fills the nullable T1 keys of retained invoice replay bodies."""
 import importlib.util
 import json
 from pathlib import Path
@@ -8,7 +8,7 @@ from odoo.tests import tagged
 
 from .write_common import INVOICES, LiwanFinanceWriteCase
 
-MIGRATION = Path(__file__).parents[1] / 'migrations' / '19.0.1.17.0' / 'post-invoice-replay-fields.py'
+MIGRATION = Path(__file__).parents[1] / 'migrations' / '19.0.1.19.0' / 'post-invoice-replay-fields.py'
 PREVIOUS_VERSION = '19.0.1.16.0'
 ENTRIES = '/api/v1/finance/entries'
 

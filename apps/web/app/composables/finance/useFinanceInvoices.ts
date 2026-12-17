@@ -4,6 +4,7 @@ import { useMutation, useQueries, useQuery, useQueryClient, keepPreviousData } f
 import {
   FinanceInvoiceDetailSchema,
   FinanceInvoiceListSchema,
+  FinanceInvoicePostSchema,
   FinanceInvoiceTaxPreviewSchema,
   FinancePartnerListSchema,
   FinanceZatcaSubmissionSchema,
@@ -12,6 +13,7 @@ import {
   type FinanceInvoiceCreate,
   type FinanceInvoiceDetail,
   type FinanceInvoicePatch,
+  type FinanceInvoicePost,
   type FinanceInvoiceTaxPreviewRequest,
 } from '@liwan/contracts'
 import type { InvoiceListParams } from '@/components/finance/invoices/invoiceListParams'
@@ -92,15 +94,25 @@ export function useFinanceOpenInvoices(q: MaybeRefOrGetter<string>, enabled: May
   })
 }
 
-function useInvoiceWrite<T>(request: (input: T) => Promise<FinanceInvoiceDetail>, sourceId?: (input: T) => number) {
+type InvoiceWriteAnswer = FinanceInvoiceDetail | FinanceInvoicePost
+
+/** The detail alone: action-only warnings never enter the record cache, so a later read of the invoice cannot inherit them. */
+function withoutWarnings(answer: InvoiceWriteAnswer): FinanceInvoiceDetail {
+  if (!('warnings' in answer)) return answer
+  const { warnings: _warnings, ...detail } = answer
+  return detail
+}
+
+function useInvoiceWrite<T, Answer extends InvoiceWriteAnswer = FinanceInvoiceDetail>(request: (input: T) => Promise<Answer>, sourceId?: (input: T) => number) {
   const qc = useQueryClient()
   const { me } = useMe()
   const identity = () => me.value ? `${me.value.company.id}:${me.value.id}` : 'anonymous'
   return useMutation({
     mutationFn: request,
     onMutate: () => identity(),
-    onSuccess: (detail, input, owner) => {
+    onSuccess: (answer, input, owner) => {
       if (owner !== undefined && owner !== identity()) return
+      const detail = withoutWarnings(answer)
       void qc.cancelQueries({ queryKey: financeInvoiceKeys.record(detail.id) })
       qc.setQueryData(financeInvoiceKeys.record(detail.id), detail)
       // Save completion follows the committed response; background reads cannot delay navigation.
@@ -159,8 +171,15 @@ export type FinanceInvoiceTransition = 'post' | 'cancel' | 'reset-to-draft'
 
 export function useFinanceInvoiceTransition() {
   const { $api } = useApi()
-  return useInvoiceWrite(({ id, action }: { id: number; action: FinanceInvoiceTransition }) =>
-    $api(`/api/v1/finance/invoices/${id}/${action}`, { method: 'POST', body: {}, schema: FinanceInvoiceDetailSchema }))
+  // Only posting a customer invoice carries an action warning (`warnings: ['credit_limit_exceeded']` when the
+  // credit limit is exceeded); credit notes, cancels and resets return the plain detail.
+  return useInvoiceWrite<{ id: number; action: FinanceInvoiceTransition }, FinanceInvoicePost>(async ({ id, action }) => {
+    if (action === 'post') {
+      return $api(`/api/v1/finance/invoices/${id}/post`, { method: 'POST', body: {}, schema: FinanceInvoicePostSchema })
+    }
+    const detail = await $api(`/api/v1/finance/invoices/${id}/${action}`, { method: 'POST', body: {}, schema: FinanceInvoiceDetailSchema })
+    return { ...detail, warnings: [] }
+  })
 }
 
 /** The key stays with the form instance, so a retry after a lost answer replays the first note instead of creating a second one. */

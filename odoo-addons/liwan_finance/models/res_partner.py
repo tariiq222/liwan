@@ -8,6 +8,7 @@ FINANCE_PARTNER_MARKER = 'liwan_finance.partner_ids'
 FINANCE_PARTNER_FIELDS = frozenset({
     'vat', 'company_registry', 'street', 'city', 'state_id', 'country_id', 'customer_rank', 'supplier_rank',
     'property_account_position_id',
+    'credit_limit', 'use_partner_credit_limit',
 })
 
 

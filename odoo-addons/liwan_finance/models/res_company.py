@@ -47,8 +47,15 @@ class ResCompany(models.Model):
                 vals['tax_calculation_rounding_method'] = GLOBAL_TAX_ROUNDING
         companies = super().create(vals_list)
         companies._liwan_provision_branch_journals()
+        explicit_credit = {
+            company.id
+            for company, vals in zip(companies, vals_list)
+            if 'account_use_credit_limit' in vals
+        }
         # The record is a system-owned side effect of an authorized company create: the creator holds no finance ACL.
-        self.env['liwan.finance.settings'].sudo()._liwan_provision(companies)
+        self.env['liwan.finance.settings'].sudo()._liwan_provision(
+            companies, copy_credit_limit=True, explicit_credit_company_ids=explicit_credit,
+        )
         return companies
 
     def _liwan_provision_branch_journals(self):

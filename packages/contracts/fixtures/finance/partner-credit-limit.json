@@ -1,0 +1,8 @@
+{
+  "account_default_credit_limit": 7500.0,
+  "can_manage": true,
+  "credit_limit": 7500.0,
+  "currency": "SAR",
+  "partner_id": 13,
+  "use_partner_credit_limit": false
+}

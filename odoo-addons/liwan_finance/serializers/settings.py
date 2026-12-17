@@ -1,5 +1,12 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo.addons.liwan_api.controllers.common import ApiError
+from odoo.addons.liwan_finance.models.credit_limit import (
+    CREDIT_LIMIT_KEYS,
+    CREDIT_LIMIT_MODE_VALUES,
+    credit_limit_mode_for,
+    default_credit_limit,
+    validate_credit_limit_amount,
+)
 from odoo.addons.liwan_finance.models.finance_presets import (
     SECTOR_PRESETS,
     preset_matches,
@@ -57,6 +64,8 @@ def dump_settings(settings, modules, choices, revision, can_manage):
     return {
         **dump_sections(modules),
         **{key: choices[key] for key in CHOICE_KEYS},
+        'credit_limit_mode': credit_limit_mode_for(env.company, local),
+        'account_default_credit_limit': default_credit_limit(env, env.company),
         **_controls(env, effective),
         'pending_approval_count': pending,
         'policy_source': {'id': source.id, 'name': source.name},
@@ -73,7 +82,7 @@ def dump_presets(settings):
     """The sector presets: each as the values it would write and whether the settings already hold all of them."""
     items = []
     for key, preset in SECTOR_PRESETS.items():
-        values = {'modules': preset['modules']} if settings['policy_read_only'] else preset
+        values = {k: v for k, v in preset.items() if k != 'policy'} if settings['policy_read_only'] else preset
         items.append({'key': key, 'values': values, 'matches': preset_matches(values, settings)})
     return {'items': items, 'total': len(items)}
 
@@ -99,19 +108,37 @@ def _parse_choice(key, raw):
     return raw
 
 
-def parse_settings_patch(payload):
+def parse_settings_patch(payload, company=None):
     """Preserve null, zero and omitted age as three different inputs."""
-    unknown = sorted(set(payload) - {'modules', 'revision', 'effective_source_revision', 'confirm_own', 'policy', AGE_KEY, *CHOICE_KEYS})
+    unknown = sorted(
+        set(payload) - {'modules', 'revision', 'effective_source_revision', 'confirm_own', 'policy', AGE_KEY, *CHOICE_KEYS, *CREDIT_LIMIT_KEYS},
+    )
     if unknown:
         raise ApiError(422, 'invalid', f'field {unknown[0]!r} is not accepted', field=unknown[0])
     revision = payload.get('revision')
     if not isinstance(revision, int) or isinstance(revision, bool) or revision < 1:
         raise ApiError(422, 'invalid', 'revision must be a positive integer', field='revision')
     present_choices = [key for key in CHOICE_KEYS if key in payload]
-    if not {'modules', AGE_KEY, 'policy'} & payload.keys() and not present_choices:
+    present_credit = [key for key in CREDIT_LIMIT_KEYS if key in payload]
+    if not {'modules', AGE_KEY, 'policy'} & payload.keys() and not present_choices and not present_credit:
         raise ApiError(422, 'invalid', 'nothing to change')
     modules = _parse_modules(payload['modules']) if 'modules' in payload else None
     choices = {key: _parse_choice(key, payload[key]) for key in present_choices}
+    credit_limit = {}
+    if 'credit_limit_mode' in payload:
+        raw_mode = payload['credit_limit_mode']
+        if not isinstance(raw_mode, str) or raw_mode not in CREDIT_LIMIT_MODE_VALUES:
+            raise ApiError(
+                422, 'invalid', f'credit_limit_mode must be one of {", ".join(CREDIT_LIMIT_MODE_VALUES)}',
+                field='credit_limit_mode',
+            )
+        credit_limit['credit_limit_mode'] = raw_mode
+    if 'account_default_credit_limit' in payload:
+        if not company:
+            raise ApiError(422, 'invalid', 'company context is required', field='account_default_credit_limit')
+        credit_limit['account_default_credit_limit'] = validate_credit_limit_amount(
+            payload['account_default_credit_limit'], 'account_default_credit_limit', company.currency_id,
+        )
     if AGE_KEY in payload:
         age = payload[AGE_KEY]
         if age is not None and (type(age) is not int or not 0 <= age <= 2147483647):
@@ -125,5 +152,7 @@ def parse_settings_patch(payload):
         raise ApiError(422, 'invalid', 'confirm the branch policy change', field='confirm_own')
     if 'policy' in payload and not payload['policy']:
         raise ApiError(422, 'invalid', 'expected at least one policy change', field='policy')
-    return {'revision': revision, 'modules': modules, 'choices': choices, 'policy': payload.get('policy'),
-            'effective_source_revision': source, 'confirm_own': confirm}
+    return {
+        'revision': revision, 'modules': modules, 'choices': choices, 'policy': payload.get('policy'),
+        'effective_source_revision': source, 'confirm_own': confirm, 'credit_limit': credit_limit or None,
+    }

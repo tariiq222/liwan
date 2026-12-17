@@ -171,6 +171,8 @@
       "blockedByPayments": "It has registered payments",
       "blockedByPaymentsHint": "The document cannot be cancelled or reset to draft until its payments are cancelled or reset to draft.",
       "viewPayments": "View payments",
+      "creditWarningTitle": "Invoice posted despite exceeding the credit limit",
+      "creditWarningBody": "This invoice exceeds the customer's credit limit together with their existing receivables. Customer invoices always post and this is a non-blocking warning; review the limit or contact finance.",
       "asset": "Asset: {name}",
       "assetProfile": "Asset profile: {name}",
       "product": "Product: {name}",

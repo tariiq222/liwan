@@ -124,6 +124,8 @@ const financeSettings = {
   effective_source_revision: 1,
   own_policy: null,
   pending_approval_count: 0,
+  credit_limit_mode: 'warn',
+  account_default_credit_limit: 10000,
   can_manage: false,
   revision: 1,
 }
@@ -137,6 +139,12 @@ export function financePreviewData(path, url) {
     return page(partners.filter(row => row.active !== archived
       && (!kind || (kind === 'customer' ? row.customer : row.vendor))
       && (matches(`${row.name} ${row.vat} ${row.company_registry}`, q))), url)
+  }
+  if (/^\/api\/v1\/finance\/partners\/\d+\/credit-limit$/.test(route)) {
+    const partnerId = Number(route.split('/')[5])
+    const partner = partners.find(row => row.id === partnerId)
+    if (!partner) return null
+    return { partner_id: partner.id, currency: 'SAR', credit_limit: 10000, use_partner_credit_limit: false, account_default_credit_limit: 10000, can_manage: false }
   }
   if (route.startsWith('/api/v1/finance/partners/')) {
     const found = byId(partners, route, '/api/v1/finance/partners')
