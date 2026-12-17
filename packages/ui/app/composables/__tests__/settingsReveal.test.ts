@@ -8,7 +8,7 @@ function element(id: string, visible: boolean, parent: unknown = null) {
     getClientRects: () => (visible ? [{}] : []),
     parentElement: parent,
     closest: () => {
-      for (let node = el.parentElement as Record<string, unknown> | null; node; node = node.parentElement as Record<string, unknown> | null) if (node.anchor) return node
+      for (let node = el as Record<string, unknown> | null; node; node = node.parentElement as Record<string, unknown> | null) if (node.anchor) return node
       return null
     },
   }
