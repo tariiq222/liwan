@@ -19,6 +19,7 @@ const SETTINGS = {
   statement_locked_lines: 'refuse_file',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
+  auto_match_scope: 'certain_only',
   fx_revaluation_method: 'open_items',
   fx_reversal: 'next_day',
   credit_limit_mode: 'off',
@@ -46,6 +47,10 @@ describe('finance settings contract', () => {
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, statement_locked_lines: 'import_all' })).toThrow()
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, locked_depreciation: 'skip' })).toThrow()
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, locked_bill_date: 'allow' })).toThrow()
+    expect(FinanceSettingsSchema.parse({ ...SETTINGS, auto_match_scope: 'rules_with_review' }).auto_match_scope).toBe('rules_with_review')
+    expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, auto_match_scope: 'always' })).toThrow()
+    const { auto_match_scope: _scope, ...withoutScope } = SETTINGS
+    expect(() => FinanceSettingsSchema.parse(withoutScope)).toThrow()
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, revision: 0 })).toThrow()
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, secret: 1 })).toThrow()
   })
@@ -74,6 +79,9 @@ describe('finance settings contract', () => {
     expect(FinanceSettingsPatchSchema.parse(depr)).toEqual(depr)
     const bill = { locked_bill_date: 'refuse', revision: 2 }
     expect(FinanceSettingsPatchSchema.parse(bill)).toEqual(bill)
+    const scope = { auto_match_scope: 'rules_with_review', revision: 2 }
+    expect(FinanceSettingsPatchSchema.parse(scope)).toEqual(scope)
+    expect(() => FinanceSettingsPatchSchema.parse({ auto_match_scope: 'always', revision: 2 })).toThrow()
     const both = {
       modules: { cheques: true }, statement_locked_lines: 'refuse_file', locked_depreciation: 'carry_forward', locked_bill_date: 'first_open_period', revision: 2,
     }

@@ -189,6 +189,8 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
             ({'locked_depreciation': None, 'revision': revision}, 'locked_depreciation'),
             ({'locked_bill_date': 'skip', 'revision': revision}, 'locked_bill_date'),
             ({'locked_bill_date': None, 'revision': revision}, 'locked_bill_date'),
+            ({'auto_match_scope': 'always', 'revision': revision}, 'auto_match_scope'),
+            ({'auto_match_scope': None, 'revision': revision}, 'auto_match_scope'),
         ):
             with self.subTest(payload=payload):
                 self.assertRefused(self.api('PATCH', SETTINGS, json=payload), 422, 'invalid', field)
@@ -276,6 +278,33 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         self.authenticate(BOTH_MANAGER_LOGIN, PASSWORD)
         self.switch_to(branch)
         self.assertEqual(self.write_ok({'approvals': True})['statement_locked_lines'], 'import_open_lines')
+
+    # --- the bank auto-match scope ----------------------------------------------------------------------
+
+    def scope(self, value, revision=None):
+        return self.api('PATCH', SETTINGS, json={'auto_match_scope': value, 'revision': revision or self.read()['revision']})
+
+    def test_the_auto_match_scope_defaults_to_certain_only_and_is_written_audited_and_copied(self):
+        self.assertEqual((self.read()['auto_match_scope'], self.row().auto_match_scope), ('certain_only', 'certain_only'))
+        result = self.scope('rules_with_review')
+        self.assertEqual((result.status_code, result.json()['auto_match_scope']), (200, 'rules_with_review'))
+        self.assertEqual(self.row().auto_match_scope, 'rules_with_review')
+        self.assertEqual(
+            [(event.fields_written, event.outcome) for event in self.events()],
+            [('auto_match_scope', 'auto_match_scope: certain_only>rules_with_review; 0 reconcile rules set to manual')],
+        )
+        self.assertEqual(self.scope('rules_with_review').json()['revision'], 2)
+        branch = self.branch_of(self.company)
+        self.assertEqual(self.row(branch).auto_match_scope, 'rules_with_review')
+        self.scope('certain_only')
+        self.assertEqual(self.row(branch).auto_match_scope, 'rules_with_review')
+
+    def test_a_stale_read_or_a_reader_cannot_change_the_auto_match_scope(self):
+        self.write_ok({'cheques': True})
+        self.assertRefused(self.scope('rules_with_review', revision=1), 409, 'conflict')
+        self.authenticate(READER_LOGIN, PASSWORD)
+        self.assertRefused(self.scope('rules_with_review'), 403, 'forbidden')
+        self.assertEqual(self.row().auto_match_scope, 'certain_only')
 
     # --- locked_depreciation and locked_bill_date choices -----------------------------------------------
 

@@ -62,7 +62,10 @@ class TestFinanceBank(LiwanFinanceOcaCase):
         self.assertEqual(body['journal'], {'id': self.bank.id, 'name': self.bank.name})
         self.assertEqual((body['balance_start'], body['balance_end'], body['balance_end_real']), (0, 540, 540))
         first = body['lines'][0]
-        self.assertEqual(set(first), {'id', 'date', 'payment_ref', 'partner', 'amount', 'is_reconciled', 'amount_residual'})
+        self.assertEqual(set(first), {
+            'id', 'date', 'payment_ref', 'partner', 'amount', 'foreign_currency', 'amount_currency', 'is_reconciled', 'amount_residual', 'proposal',
+        })
+        self.assertEqual((first['foreign_currency'], first['amount_currency'], first['proposal']), (None, None, None))
         self.assertEqual((first['payment_ref'], first['amount'], first['is_reconciled']), ('INV/2026/00001', 750, False))
         self.assertEqual(first['partner'], {'id': self.partner.id, 'name': 'Al Noor Trading'})
         # An open line still has its whole amount to clear, in its own sign (#235).
@@ -127,7 +130,11 @@ class TestFinanceBank(LiwanFinanceOcaCase):
         self.assertEqual((proposals['total'], [item['exact'] for item in proposals['items']]), (2, [True, False]))
         self.assertEqual(proposals['items'][1]['amount_residual'], 400)
         item = proposals['items'][0]
-        self.assertEqual(set(item), {'id', 'date', 'entry', 'label', 'partner', 'account', 'amount_residual', 'exact'})
+        self.assertEqual(set(item), {
+            'id', 'date', 'entry', 'label', 'partner', 'account', 'currency', 'amount_residual', 'amount_residual_currency',
+            'estimated_exchange_difference', 'exact',
+        })
+        self.assertEqual((item['currency'], item['amount_residual_currency'], item['estimated_exchange_difference']), ('SAR', 750, 0))
         self.assertEqual(item['id'], self.receivable(self.invoice).id)
         self.assertEqual((item['entry'], item['amount_residual'], item['exact']), (self.invoice.name, 750, True))
         self.assertEqual(item['partner']['id'], self.partner.id)
@@ -297,7 +304,7 @@ class TestFinanceBank(LiwanFinanceOcaCase):
     def test_a_dry_run_lists_the_certain_matches_and_writes_nothing(self):
         body, lines = self.statement()
         plan = self.auto(body['id'])
-        self.assertEqual(plan['applied'], False)
+        self.assertEqual((plan['applied'], plan['scope'], plan['proposed']), (False, 'certain_only', []))
         self.assertEqual(sorted(item['line_id'] for item in plan['matched']), sorted([lines['INV/2026/00001'], lines['Gulf Supplies bill']]))
         self.assertEqual({item['line_id']: item['reason'] for item in plan['review']}, {lines['Bank interest']: 'no_match', lines['Unknown deposit']: 'no_match'})
         self.assertEqual(self.api('GET', f'{BANK}/{body["id"]}').json()['lines'][0]['is_reconciled'], False)
@@ -349,7 +356,7 @@ class TestFinanceBank(LiwanFinanceOcaCase):
         with patch.object(finance_bank, 'AUTO_MATCH_PAGE_SIZE', 1):
             for apply in (False, True):
                 plan = self.auto(body['id'], apply=apply)
-                self.assertEqual(set(plan), {'applied', 'matched', 'review'})
+                self.assertEqual(set(plan), {'applied', 'scope', 'matched', 'proposed', 'review'})
                 self.assertEqual(plan['applied'], apply)
                 self.assertEqual(plan['matched'], [])
                 self.assertEqual([(row['line_id'], row['reason']) for row in plan['review']], [(line_id, 'ambiguous')])

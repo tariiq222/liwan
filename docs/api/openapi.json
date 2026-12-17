@@ -29076,6 +29076,14 @@
         ],
         "type": "object"
       },
+      "FinanceAutoMatchScopeSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "certain_only",
+          "rules_with_review"
+        ],
+        "type": "string"
+      },
       "FinanceBalanceSheetSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -29172,6 +29180,197 @@
             },
             "type": "array"
           },
+          "proposed": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "balanced": {
+                  "type": "boolean"
+                },
+                "company_total": {
+                  "type": "number"
+                },
+                "line_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "lines": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "account": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991,
+                            "type": "integer"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ],
+                        "type": "object"
+                      },
+                      "amount": {
+                        "type": "number"
+                      },
+                      "analytic_distribution": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "account": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "code": {
+                                  "type": "string"
+                                },
+                                "id": {
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991,
+                                  "type": "integer"
+                                },
+                                "name": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "name",
+                                "code"
+                              ],
+                              "type": "object"
+                            },
+                            "percent": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "account",
+                            "percent"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "company_amount": {
+                        "type": "number"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "partner": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991,
+                                "type": "integer"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "taxes": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "account",
+                      "partner",
+                      "label",
+                      "amount",
+                      "company_amount",
+                      "taxes",
+                      "analytic_distribution"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "proposal_id": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "rule": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "total": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "rule",
+                "lines",
+                "total",
+                "company_total",
+                "balanced",
+                "line_id",
+                "proposal_id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "review": {
             "items": {
               "additionalProperties": false,
@@ -29196,6 +29395,7 @@
                   "enum": [
                     "ambiguous",
                     "no_match",
+                    "rule_unbalanced",
                     "failed"
                   ],
                   "type": "string"
@@ -29209,11 +29409,20 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "scope": {
+            "enum": [
+              "certain_only",
+              "rules_with_review"
+            ],
+            "type": "string"
           }
         },
         "required": [
           "applied",
+          "scope",
           "matched",
+          "proposed",
           "review"
         ],
         "type": "object"
@@ -29933,12 +30142,29 @@
                 "amount": {
                   "type": "number"
                 },
+                "amount_currency": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
                 "amount_residual": {
                   "type": "number"
                 },
                 "date": {
                   "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
                   "type": "string"
+                },
+                "foreign_currency": {
+                  "anyOf": [
+                    {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "id": {
                   "exclusiveMinimum": 0,
@@ -29975,6 +30201,193 @@
                 },
                 "payment_ref": {
                   "type": "string"
+                },
+                "proposal": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "balanced": {
+                          "type": "boolean"
+                        },
+                        "company_total": {
+                          "type": "number"
+                        },
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "lines": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "account": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "id": {
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name"
+                                ],
+                                "type": "object"
+                              },
+                              "amount": {
+                                "type": "number"
+                              },
+                              "analytic_distribution": {
+                                "items": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "account": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "code": {
+                                          "type": "string"
+                                        },
+                                        "id": {
+                                          "exclusiveMinimum": 0,
+                                          "maximum": 9007199254740991,
+                                          "type": "integer"
+                                        },
+                                        "name": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "id",
+                                        "name",
+                                        "code"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "percent": {
+                                      "type": "number"
+                                    }
+                                  },
+                                  "required": [
+                                    "account",
+                                    "percent"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "company_amount": {
+                                "type": "number"
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "partner": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "id": {
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991,
+                                        "type": "integer"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "name"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "taxes": {
+                                "items": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "id": {
+                                      "exclusiveMinimum": 0,
+                                      "maximum": 9007199254740991,
+                                      "type": "integer"
+                                    },
+                                    "name": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "name"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "account",
+                              "partner",
+                              "label",
+                              "amount",
+                              "company_amount",
+                              "taxes",
+                              "analytic_distribution"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "rule": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "type": "object"
+                        },
+                        "state": {
+                          "const": "pending",
+                          "type": "string"
+                        },
+                        "total": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "rule",
+                        "lines",
+                        "total",
+                        "company_total",
+                        "balanced",
+                        "id",
+                        "state"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -29983,8 +30396,11 @@
                 "payment_ref",
                 "partner",
                 "amount",
+                "foreign_currency",
+                "amount_currency",
                 "is_reconciled",
-                "amount_residual"
+                "amount_residual",
+                "proposal"
               ],
               "type": "object"
             },
@@ -30236,12 +30652,29 @@
           "amount": {
             "type": "number"
           },
+          "amount_currency": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
           "amount_residual": {
             "type": "number"
           },
           "date": {
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
             "type": "string"
+          },
+          "foreign_currency": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "exclusiveMinimum": 0,
@@ -30278,6 +30711,193 @@
           },
           "payment_ref": {
             "type": "string"
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "balanced": {
+                    "type": "boolean"
+                  },
+                  "company_total": {
+                    "type": "number"
+                  },
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "lines": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "account": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "type": "object"
+                        },
+                        "amount": {
+                          "type": "number"
+                        },
+                        "analytic_distribution": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "account": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "code": {
+                                    "type": "string"
+                                  },
+                                  "id": {
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name",
+                                  "code"
+                                ],
+                                "type": "object"
+                              },
+                              "percent": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "account",
+                              "percent"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "company_amount": {
+                          "type": "number"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "partner": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "id": {
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991,
+                                  "type": "integer"
+                                },
+                                "name": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "name"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "taxes": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991,
+                                "type": "integer"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "account",
+                        "partner",
+                        "label",
+                        "amount",
+                        "company_amount",
+                        "taxes",
+                        "analytic_distribution"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "rule": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "state": {
+                    "const": "pending",
+                    "type": "string"
+                  },
+                  "total": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "rule",
+                  "lines",
+                  "total",
+                  "company_total",
+                  "balanced",
+                  "id",
+                  "state"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -30286,8 +30906,505 @@
           "payment_ref",
           "partner",
           "amount",
+          "foreign_currency",
+          "amount_currency",
           "is_reconciled",
-          "amount_residual"
+          "amount_residual",
+          "proposal"
+        ],
+        "type": "object"
+      },
+      "FinanceBankProposalConfirmSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "proposal_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "proposal_id"
+        ],
+        "type": "object"
+      },
+      "FinanceBankProposalLineSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "amount": {
+            "type": "number"
+          },
+          "analytic_distribution": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "account": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "code"
+                  ],
+                  "type": "object"
+                },
+                "percent": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "account",
+                "percent"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "company_amount": {
+            "type": "number"
+          },
+          "label": {
+            "type": "string"
+          },
+          "partner": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "taxes": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "account",
+          "partner",
+          "label",
+          "amount",
+          "company_amount",
+          "taxes",
+          "analytic_distribution"
+        ],
+        "type": "object"
+      },
+      "FinanceBankProposalRejectSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "proposal_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "reason": {
+            "maxLength": 255,
+            "type": "string"
+          }
+        },
+        "required": [
+          "proposal_id"
+        ],
+        "type": "object"
+      },
+      "FinanceBankProposalsBatchConfirmResultSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "amount": {
+                  "type": "number"
+                },
+                "amount_currency": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "amount_residual": {
+                  "type": "number"
+                },
+                "date": {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "type": "string"
+                },
+                "foreign_currency": {
+                  "anyOf": [
+                    {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "is_reconciled": {
+                  "type": "boolean"
+                },
+                "partner": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "payment_ref": {
+                  "type": "string"
+                },
+                "proposal": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "balanced": {
+                          "type": "boolean"
+                        },
+                        "company_total": {
+                          "type": "number"
+                        },
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "lines": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "account": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "id": {
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name"
+                                ],
+                                "type": "object"
+                              },
+                              "amount": {
+                                "type": "number"
+                              },
+                              "analytic_distribution": {
+                                "items": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "account": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "code": {
+                                          "type": "string"
+                                        },
+                                        "id": {
+                                          "exclusiveMinimum": 0,
+                                          "maximum": 9007199254740991,
+                                          "type": "integer"
+                                        },
+                                        "name": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "id",
+                                        "name",
+                                        "code"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "percent": {
+                                      "type": "number"
+                                    }
+                                  },
+                                  "required": [
+                                    "account",
+                                    "percent"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "company_amount": {
+                                "type": "number"
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "partner": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "id": {
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991,
+                                        "type": "integer"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "name"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "taxes": {
+                                "items": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "id": {
+                                      "exclusiveMinimum": 0,
+                                      "maximum": 9007199254740991,
+                                      "type": "integer"
+                                    },
+                                    "name": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "name"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "account",
+                              "partner",
+                              "label",
+                              "amount",
+                              "company_amount",
+                              "taxes",
+                              "analytic_distribution"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "rule": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "type": "object"
+                        },
+                        "state": {
+                          "const": "pending",
+                          "type": "string"
+                        },
+                        "total": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "rule",
+                        "lines",
+                        "total",
+                        "company_total",
+                        "balanced",
+                        "id",
+                        "state"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "date",
+                "payment_ref",
+                "partner",
+                "amount",
+                "foreign_currency",
+                "amount_currency",
+                "is_reconciled",
+                "amount_residual",
+                "proposal"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "failed": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "line_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "proposal_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "proposal_id",
+                "line_id",
+                "code",
+                "message"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "confirmed",
+          "failed"
+        ],
+        "type": "object"
+      },
+      "FinanceBankProposalsBatchConfirmSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "proposal_ids": {
+            "items": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "proposal_ids"
         ],
         "type": "object"
       },
@@ -30319,8 +31436,371 @@
               "type": "integer"
             },
             "type": "array"
+          },
+          "reconcile_model_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
+        "type": "object"
+      },
+      "FinanceBankRuleBookingSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "balanced": {
+            "type": "boolean"
+          },
+          "company_total": {
+            "type": "number"
+          },
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "account": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "amount": {
+                  "type": "number"
+                },
+                "analytic_distribution": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "account": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991,
+                            "type": "integer"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "code"
+                        ],
+                        "type": "object"
+                      },
+                      "percent": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "account",
+                      "percent"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "company_amount": {
+                  "type": "number"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "partner": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "taxes": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "account",
+                "partner",
+                "label",
+                "amount",
+                "company_amount",
+                "taxes",
+                "analytic_distribution"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "rule": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "rule",
+          "lines",
+          "total",
+          "company_total",
+          "balanced"
+        ],
+        "type": "object"
+      },
+      "FinanceBankRuleProposalSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "balanced": {
+            "type": "boolean"
+          },
+          "company_total": {
+            "type": "number"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "account": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "amount": {
+                  "type": "number"
+                },
+                "analytic_distribution": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "account": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991,
+                            "type": "integer"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "code"
+                        ],
+                        "type": "object"
+                      },
+                      "percent": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "account",
+                      "percent"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "company_amount": {
+                  "type": "number"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "partner": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "taxes": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "account",
+                "partner",
+                "label",
+                "amount",
+                "company_amount",
+                "taxes",
+                "analytic_distribution"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "rule": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "state": {
+            "const": "pending",
+            "type": "string"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "rule",
+          "lines",
+          "total",
+          "company_total",
+          "balanced",
+          "id",
+          "state"
+        ],
         "type": "object"
       },
       "FinanceBankStatementCreateSchema": {
@@ -30355,8 +31835,17 @@
                   "exclusiveMinimum": -1000000000000,
                   "type": "number"
                 },
+                "amount_currency": {
+                  "exclusiveMaximum": 1000000000000,
+                  "exclusiveMinimum": -1000000000000,
+                  "type": "number"
+                },
                 "date": {
                   "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "type": "string"
+                },
+                "foreign_currency": {
+                  "minLength": 1,
                   "type": "string"
                 },
                 "partner_id": {
@@ -30459,12 +31948,29 @@
                 "amount": {
                   "type": "number"
                 },
+                "amount_currency": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
                 "amount_residual": {
                   "type": "number"
                 },
                 "date": {
                   "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
                   "type": "string"
+                },
+                "foreign_currency": {
+                  "anyOf": [
+                    {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "id": {
                   "exclusiveMinimum": 0,
@@ -30501,6 +32007,193 @@
                 },
                 "payment_ref": {
                   "type": "string"
+                },
+                "proposal": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "balanced": {
+                          "type": "boolean"
+                        },
+                        "company_total": {
+                          "type": "number"
+                        },
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "lines": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "account": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "id": {
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name"
+                                ],
+                                "type": "object"
+                              },
+                              "amount": {
+                                "type": "number"
+                              },
+                              "analytic_distribution": {
+                                "items": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "account": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "code": {
+                                          "type": "string"
+                                        },
+                                        "id": {
+                                          "exclusiveMinimum": 0,
+                                          "maximum": 9007199254740991,
+                                          "type": "integer"
+                                        },
+                                        "name": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "id",
+                                        "name",
+                                        "code"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "percent": {
+                                      "type": "number"
+                                    }
+                                  },
+                                  "required": [
+                                    "account",
+                                    "percent"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "company_amount": {
+                                "type": "number"
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "partner": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "id": {
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991,
+                                        "type": "integer"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "name"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "taxes": {
+                                "items": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "id": {
+                                      "exclusiveMinimum": 0,
+                                      "maximum": 9007199254740991,
+                                      "type": "integer"
+                                    },
+                                    "name": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "name"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "account",
+                              "partner",
+                              "label",
+                              "amount",
+                              "company_amount",
+                              "taxes",
+                              "analytic_distribution"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "rule": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "type": "object"
+                        },
+                        "state": {
+                          "const": "pending",
+                          "type": "string"
+                        },
+                        "total": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "rule",
+                        "lines",
+                        "total",
+                        "company_total",
+                        "balanced",
+                        "id",
+                        "state"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -30509,8 +32202,11 @@
                 "payment_ref",
                 "partner",
                 "amount",
+                "foreign_currency",
+                "amount_currency",
                 "is_reconciled",
-                "amount_residual"
+                "amount_residual",
+                "proposal"
               ],
               "type": "object"
             },
@@ -41557,6 +43253,1162 @@
         ],
         "type": "string"
       },
+      "FinanceReconcileLineAmountTypeSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "percentage",
+          "percentage_st_line",
+          "fixed",
+          "regex"
+        ],
+        "type": "string"
+      },
+      "FinanceReconcileMatchAmountSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "lower",
+          "greater",
+          "between"
+        ],
+        "type": "string"
+      },
+      "FinanceReconcileMatchLabelSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "contains",
+          "not_contains",
+          "match_regex"
+        ],
+        "type": "string"
+      },
+      "FinanceReconcileModelCreateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "account_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "amount_string": {
+                  "anyOf": [
+                    {
+                      "maxLength": 255,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "exclusiveMinimum": 0,
+                      "type": "number"
+                    }
+                  ]
+                },
+                "amount_type": {
+                  "enum": [
+                    "percentage",
+                    "percentage_st_line",
+                    "fixed",
+                    "regex"
+                  ],
+                  "type": "string"
+                },
+                "analytic_distribution": {
+                  "additionalProperties": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 100,
+                    "type": "number"
+                  },
+                  "propertyNames": {
+                    "pattern": "^[1-9]\\d*$",
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "label": {
+                  "maxLength": 255,
+                  "type": "string"
+                },
+                "partner_id": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sequence": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "tax_ids": {
+                  "items": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "account_id",
+                "amount_type",
+                "amount_string"
+              ],
+              "type": "object"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array"
+          },
+          "match_amount": {
+            "anyOf": [
+              {
+                "enum": [
+                  "lower",
+                  "greater",
+                  "between"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "match_amount_max": {
+            "exclusiveMaximum": 1000000000000,
+            "exclusiveMinimum": -1000000000000,
+            "type": "number"
+          },
+          "match_amount_min": {
+            "exclusiveMaximum": 1000000000000,
+            "exclusiveMinimum": -1000000000000,
+            "type": "number"
+          },
+          "match_journal_ids": {
+            "items": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "match_label": {
+            "anyOf": [
+              {
+                "enum": [
+                  "contains",
+                  "not_contains",
+                  "match_regex"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "match_label_param": {
+            "maxLength": 255,
+            "type": "string"
+          },
+          "match_partner_ids": {
+            "items": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sequence": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "lines"
+        ],
+        "type": "object"
+      },
+      "FinanceReconcileModelLineInputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "amount_string": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              }
+            ]
+          },
+          "amount_type": {
+            "enum": [
+              "percentage",
+              "percentage_st_line",
+              "fixed",
+              "regex"
+            ],
+            "type": "string"
+          },
+          "analytic_distribution": {
+            "additionalProperties": {
+              "exclusiveMinimum": 0,
+              "maximum": 100,
+              "type": "number"
+            },
+            "propertyNames": {
+              "pattern": "^[1-9]\\d*$",
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "label": {
+            "maxLength": 255,
+            "type": "string"
+          },
+          "partner_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sequence": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tax_ids": {
+            "items": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "account_id",
+          "amount_type",
+          "amount_string"
+        ],
+        "type": "object"
+      },
+      "FinanceReconcileModelLineSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "amount_string": {
+            "type": "string"
+          },
+          "amount_type": {
+            "enum": [
+              "percentage",
+              "percentage_st_line",
+              "fixed",
+              "regex"
+            ],
+            "type": "string"
+          },
+          "analytic_distribution": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "account": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "code"
+                  ],
+                  "type": "object"
+                },
+                "percent": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "account",
+                "percent"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "label": {
+            "type": "string"
+          },
+          "partner": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sequence": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "taxes": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "sequence",
+          "account",
+          "partner",
+          "label",
+          "amount_type",
+          "amount_string",
+          "taxes",
+          "analytic_distribution"
+        ],
+        "type": "object"
+      },
+      "FinanceReconcileModelListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "active": {
+                  "type": "boolean"
+                },
+                "configured": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "lines": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "account": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991,
+                                "type": "integer"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "amount_string": {
+                        "type": "string"
+                      },
+                      "amount_type": {
+                        "enum": [
+                          "percentage",
+                          "percentage_st_line",
+                          "fixed",
+                          "regex"
+                        ],
+                        "type": "string"
+                      },
+                      "analytic_distribution": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "account": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "code": {
+                                  "type": "string"
+                                },
+                                "id": {
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991,
+                                  "type": "integer"
+                                },
+                                "name": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "name",
+                                "code"
+                              ],
+                              "type": "object"
+                            },
+                            "percent": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "account",
+                            "percent"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "partner": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991,
+                                "type": "integer"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "sequence": {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "taxes": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "sequence",
+                      "account",
+                      "partner",
+                      "label",
+                      "amount_type",
+                      "amount_string",
+                      "taxes",
+                      "analytic_distribution"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "match_amount": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "lower",
+                        "greater",
+                        "between"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "match_amount_max": {
+                  "type": "number"
+                },
+                "match_amount_min": {
+                  "type": "number"
+                },
+                "match_journals": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "match_label": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "contains",
+                        "not_contains",
+                        "match_regex"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "match_label_param": {
+                  "type": "string"
+                },
+                "match_partners": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "sequence": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "active",
+                "sequence",
+                "configured",
+                "match_journals",
+                "match_partners",
+                "match_amount",
+                "match_amount_min",
+                "match_amount_max",
+                "match_label",
+                "match_label_param",
+                "lines"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "FinanceReconcileModelPatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "account_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "amount_string": {
+                  "anyOf": [
+                    {
+                      "maxLength": 255,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "exclusiveMinimum": 0,
+                      "type": "number"
+                    }
+                  ]
+                },
+                "amount_type": {
+                  "enum": [
+                    "percentage",
+                    "percentage_st_line",
+                    "fixed",
+                    "regex"
+                  ],
+                  "type": "string"
+                },
+                "analytic_distribution": {
+                  "additionalProperties": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 100,
+                    "type": "number"
+                  },
+                  "propertyNames": {
+                    "pattern": "^[1-9]\\d*$",
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "label": {
+                  "maxLength": 255,
+                  "type": "string"
+                },
+                "partner_id": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sequence": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "tax_ids": {
+                  "items": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "account_id",
+                "amount_type",
+                "amount_string"
+              ],
+              "type": "object"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array"
+          },
+          "match_amount": {
+            "anyOf": [
+              {
+                "enum": [
+                  "lower",
+                  "greater",
+                  "between"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "match_amount_max": {
+            "exclusiveMaximum": 1000000000000,
+            "exclusiveMinimum": -1000000000000,
+            "type": "number"
+          },
+          "match_amount_min": {
+            "exclusiveMaximum": 1000000000000,
+            "exclusiveMinimum": -1000000000000,
+            "type": "number"
+          },
+          "match_journal_ids": {
+            "items": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "match_label": {
+            "anyOf": [
+              {
+                "enum": [
+                  "contains",
+                  "not_contains",
+                  "match_regex"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "match_label_param": {
+            "maxLength": 255,
+            "type": "string"
+          },
+          "match_partner_ids": {
+            "items": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sequence": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "FinanceReconcileModelSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "account": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "amount_string": {
+                  "type": "string"
+                },
+                "amount_type": {
+                  "enum": [
+                    "percentage",
+                    "percentage_st_line",
+                    "fixed",
+                    "regex"
+                  ],
+                  "type": "string"
+                },
+                "analytic_distribution": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "account": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991,
+                            "type": "integer"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "code"
+                        ],
+                        "type": "object"
+                      },
+                      "percent": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "account",
+                      "percent"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "partner": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sequence": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "taxes": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "id",
+                "sequence",
+                "account",
+                "partner",
+                "label",
+                "amount_type",
+                "amount_string",
+                "taxes",
+                "analytic_distribution"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "match_amount": {
+            "anyOf": [
+              {
+                "enum": [
+                  "lower",
+                  "greater",
+                  "between"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "match_amount_max": {
+            "type": "number"
+          },
+          "match_amount_min": {
+            "type": "number"
+          },
+          "match_journals": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "match_label": {
+            "anyOf": [
+              {
+                "enum": [
+                  "contains",
+                  "not_contains",
+                  "match_regex"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "match_label_param": {
+            "type": "string"
+          },
+          "match_partners": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sequence": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "active",
+          "sequence",
+          "configured",
+          "match_journals",
+          "match_partners",
+          "match_amount",
+          "match_amount_min",
+          "match_amount_max",
+          "match_label",
+          "match_label_param",
+          "lines"
+        ],
+        "type": "object"
+      },
       "FinanceReconcileProposalListSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -41586,6 +44438,13 @@
                 "amount_residual": {
                   "type": "number"
                 },
+                "amount_residual_currency": {
+                  "type": "number"
+                },
+                "currency": {
+                  "minLength": 1,
+                  "type": "string"
+                },
                 "date": {
                   "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
                   "type": "string"
@@ -41595,6 +44454,9 @@
                     "string",
                     "null"
                   ]
+                },
+                "estimated_exchange_difference": {
+                  "type": "number"
                 },
                 "exact": {
                   "type": "boolean"
@@ -41640,7 +44502,10 @@
                 "label",
                 "partner",
                 "account",
+                "currency",
                 "amount_residual",
+                "amount_residual_currency",
+                "estimated_exchange_difference",
                 "exact"
               ],
               "type": "object"
@@ -41684,6 +44549,13 @@
           "amount_residual": {
             "type": "number"
           },
+          "amount_residual_currency": {
+            "type": "number"
+          },
+          "currency": {
+            "minLength": 1,
+            "type": "string"
+          },
           "date": {
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
             "type": "string"
@@ -41693,6 +44565,9 @@
               "string",
               "null"
             ]
+          },
+          "estimated_exchange_difference": {
+            "type": "number"
           },
           "exact": {
             "type": "boolean"
@@ -41738,7 +44613,10 @@
           "label",
           "partner",
           "account",
+          "currency",
           "amount_residual",
+          "amount_residual_currency",
+          "estimated_exchange_difference",
           "exact"
         ],
         "type": "object"
@@ -41859,6 +44737,13 @@
                 "type": "null"
               }
             ]
+          },
+          "auto_match_scope": {
+            "enum": [
+              "certain_only",
+              "rules_with_review"
+            ],
+            "type": "string"
           },
           "branch_policy": {
             "enum": [
@@ -42402,6 +45287,13 @@
                 "type": "null"
               }
             ]
+          },
+          "auto_match_scope": {
+            "enum": [
+              "certain_only",
+              "rules_with_review"
+            ],
+            "type": "string"
           },
           "branch_policy": {
             "enum": [
@@ -43159,6 +46051,7 @@
           "statement_locked_lines",
           "locked_depreciation",
           "locked_bill_date",
+          "auto_match_scope",
           "fx_revaluation_method",
           "fx_reversal",
           "credit_limit_mode",
@@ -152349,6 +155242,112 @@
         }
       }
     },
+    "/api/v1/finance/bank-statement-lines/{line_id}/proposal/confirm": {
+      "post": {
+        "operationId": "liwan_finance.FinanceBankController.confirm_proposal.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "line_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Books the rule proposed for the line. 409 ``conflict`` when the line has no such pending proposal any more.",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceBankController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "confirm_proposal",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/bank-statement-lines/{line_id}/proposal/reject": {
+      "post": {
+        "operationId": "liwan_finance.FinanceBankController.reject_proposal.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "line_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Turns the proposed rule down for this line: the rule is not proposed for it again. Books nothing.",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceBankController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "reject_proposal",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/finance/bank-statement-lines/{line_id}/reconcile": {
       "post": {
         "operationId": "liwan_finance.FinanceBankController.reconcile.post",
@@ -152381,7 +155380,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "Matches the line with open items; what they leave over is booked on ``account_id``.",
+        "summary": "Matches the line with open items; what they leave over is booked on ``account_id`` or by ``reconcile_model_id``.",
         "tags": [
           "liwan_finance"
         ],
@@ -152869,6 +155868,59 @@
           ],
           "feature_operation": "write",
           "handler": "auto_reconcile",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/bank-statements/{statement_id}/proposals/confirm": {
+      "post": {
+        "operationId": "liwan_finance.FinanceBankController.confirm_proposals.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "statement_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Confirms the proposals of ``proposal_ids`` one by one: each line settles or fails on its own (``failed``).",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceBankController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "confirm_proposals",
           "readonly": false,
           "route_type": "json2"
         }
@@ -158076,6 +161128,294 @@
           ],
           "feature_operation": "write",
           "handler": "unallocate_payment",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/reconcile-models": {
+      "get": {
+        "operationId": "liwan_finance.FinanceReconcileModelController.list_reconcile_models.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "The rules of the current company (``archived=true`` for the archived ones), filtered by ``journal_id`` and ``q``.",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceReconcileModelController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_reconcile_models",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_finance.FinanceReconcileModelController.create_reconcile_model.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "create_reconcile_model",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceReconcileModelController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "create_reconcile_model",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/reconcile-models/{rule_id}": {
+      "get": {
+        "operationId": "liwan_finance.FinanceReconcileModelController.get_reconcile_model.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_reconcile_model",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceReconcileModelController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_reconcile_model",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_finance.FinanceReconcileModelController.patch_reconcile_model.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Corrects a rule; a body with ``lines`` replaces all its counterpart lines.",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceReconcileModelController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_reconcile_model",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/reconcile-models/{rule_id}/archive": {
+      "post": {
+        "operationId": "liwan_finance.FinanceReconcileModelController.archive_reconcile_model.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "An archived rule proposes nothing; the proposals of it still waiting for a person are removed.",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceReconcileModelController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "archive_reconcile_model",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/reconcile-models/{rule_id}/unarchive": {
+      "post": {
+        "operationId": "liwan_finance.FinanceReconcileModelController.unarchive_reconcile_model.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "unarchive_reconcile_model",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceReconcileModelController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "unarchive_reconcile_model",
           "readonly": false,
           "route_type": "json2"
         }

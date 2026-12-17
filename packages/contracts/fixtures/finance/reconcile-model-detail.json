@@ -1,0 +1,59 @@
+{
+  "active": true,
+  "configured": true,
+  "id": 1,
+  "lines": [
+    {
+      "account": {
+        "id": 5,
+        "name": "600921 Bank charges"
+      },
+      "amount_string": "15",
+      "amount_type": "percentage_st_line",
+      "analytic_distribution": [],
+      "id": 4,
+      "label": "VAT",
+      "partner": null,
+      "sequence": 10,
+      "taxes": [
+        {
+          "id": 6,
+          "name": "15%"
+        }
+      ]
+    },
+    {
+      "account": {
+        "id": 5,
+        "name": "600921 Bank charges"
+      },
+      "amount_string": "2.5",
+      "amount_type": "fixed",
+      "analytic_distribution": [],
+      "id": 7,
+      "label": "",
+      "partner": null,
+      "sequence": 20,
+      "taxes": []
+    }
+  ],
+  "match_amount": "between",
+  "match_amount_max": 100.0,
+  "match_amount_min": 1.0,
+  "match_journals": [
+    {
+      "id": 2,
+      "name": "Bank"
+    }
+  ],
+  "match_label": "contains",
+  "match_label_param": "fee",
+  "match_partners": [
+    {
+      "id": 3,
+      "name": "Gulf Supplies"
+    }
+  ],
+  "name": "Zq fees",
+  "sequence": 10
+}

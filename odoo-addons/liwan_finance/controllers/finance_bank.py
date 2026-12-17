@@ -19,6 +19,16 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
+from odoo.addons.liwan_finance.models.approval_control import lock
+from odoo.addons.liwan_finance.models.bank_rule_engine import (
+    compile_rule,
+    compute_lines,
+    first_match,
+    load_rules,
+    reconcile_data_lines,
+)
+from odoo.addons.liwan_finance.models.finance_settings import RULES_WITH_REVIEW
+from odoo.addons.liwan_finance.models.fx_basis import missing_config
 from odoo.addons.liwan_finance.models.posting_gate import (
     attempt,
     is_period_locked,
@@ -26,9 +36,14 @@ from odoo.addons.liwan_finance.models.posting_gate import (
 )
 from odoo.addons.liwan_finance.serializers.bank import (
     dump_bank_line,
+    dump_bank_lines,
     dump_bank_statement_detail,
     dump_bank_statements,
     dump_reconcile_proposals,
+    dump_rule_booking,
+    parse_proposal_confirm,
+    parse_proposal_reject,
+    parse_proposals_confirm,
     parse_reconcile,
     parse_statement_create,
     parse_statement_patch,
@@ -108,9 +123,23 @@ def _statement_values(parsed):
             values['partner_id'] = company_records(
                 'res.partner', [item['partner_id']], f'lines[{index}].partner_id', company_partners_domain(request.env.company),
             ).id
+        if 'foreign_currency' in item:
+            values.update(_foreign_amount(item, index, journal))
         lines.append(Command.create(values))
     values = {key: parsed[key] for key in ('date', 'name', 'balance_start', 'balance_end_real') if key in parsed}
     return {**values, 'line_ids': lines}
+
+
+def _foreign_amount(item, index, journal):
+    """The foreign currency and amount of a line paid in a currency other than its journal's (403 ``module_disabled`` while
+    the multi-currency section of the company is off)."""
+    company = request.env.company
+    field = f'lines[{index}].foreign_currency'
+    request.env['liwan.finance.settings']._liwan_require_currency(item['foreign_currency'], company)
+    currency = request.env['res.currency'].search([('name', '=', item['foreign_currency'])], limit=1)
+    if not currency or currency == (journal.currency_id or company.currency_id):
+        raise ApiError(422, 'invalid', 'foreign_currency must be an active currency other than the journal currency', field=field)
+    return {'foreign_currency_id': currency.id, 'amount_currency': item['amount_currency']}
 
 
 def _creation_outcome(statement):
@@ -132,20 +161,68 @@ def _suspense_to_account(line, account, label):
     )
 
 
-def _reconcile_line(line, items, account=None, label=None):
-    """Matches ``line`` with ``items``; what they leave over is booked on ``account``.
+def _require_fx_ready(line, items):
+    """A line or item in a foreign currency needs the multi-currency section, and matching items the exchange accounts.
 
-    422 ``not_balanced`` when it does not clear, 422 ``period_locked`` when a lock date covers the line.
+    403 ``module_disabled`` while the section is off, 422 ``exchange_config_missing`` (the field named) when the company
+    has no exchange journal or gain and loss accounts for the rate difference the reconciliation books.
     """
-    require_open_period(line.date, line.journal_id, company=line.company_id)
+    company = line.company_id
+    currency = company.currency_id
+    foreign_items = any(item.amount_currency and item.currency_id != currency for item in items)
+    if not (line.currency_id != currency or line.foreign_currency_id or foreign_items):
+        return
+    request.env['liwan.finance.settings']._liwan_require_module('multi_currency', company)
+    if items and (field := missing_config(company)):
+        raise ApiError(422, 'exchange_config_missing', 'the exchange journal and accounts of the company are not set up', field=field)
+
+
+def _refuse_not_balanced(field='move_line_ids'):
+    message = 'the selected items do not clear the statement line'
+    raise ApiError(422, 'not_balanced', message, field=field)
+
+
+def _book_rule(line, rule):
+    """Books what the matched items leave over (the suspense line) with the lines of ``rule``; it must clear the line."""
+    data = line.reconcile_data_info
+    suspense = next((item for item in data['data'] if item['kind'] == 'suspense'), None)
+    if not suspense:
+        raise ApiError(422, 'invalid', 'the items leave nothing for the rule to book', field='reconcile_model_id')
+    computation = compute_lines(line, rule, suspense['currency_amount'], suspense['amount'], {})
+    if not computation.balanced:
+        _refuse_not_balanced('reconcile_model_id')
+    kept = [item for item in data['data'] if item['kind'] != 'suspense']
+    booked = reconcile_data_lines(line, computation, rule.record, data['reconcile_auxiliary_id'])
+    line.reconcile_data_info = line._recompute_suspense_line(
+        [*kept, *booked], data['reconcile_auxiliary_id'] + len(booked), line.manual_reference,
+    )
+    if any(item['kind'] == 'suspense' for item in line.reconcile_data_info['data']):
+        _refuse_not_balanced('reconcile_model_id')
+
+
+def _reconcile_line(line, items, account=None, label=None, rule=None):
+    """Matches ``line`` with ``items``; what they leave over is booked on ``account`` or with the lines of ``rule``.
+
+    422 ``not_balanced`` when it does not clear, 422 ``period_locked`` when a lock date covers the line (the tax lock too
+    when the rule books a tax).
+    """
+    _require_fx_ready(line, items)
+    require_open_period(line.date, line.journal_id, has_tax=bool(rule and rule.has_tax), company=line.company_id)
     line.reconcile_data_info = line._default_reconcile_data()
     for item in items:
         line._add_account_move_line(item)
-    if account:
+    if rule:
+        _book_rule(line, rule)
+    elif account:
         _suspense_to_account(line, account, label)
     if not line.reconcile_data_info.get('can_reconcile'):
-        raise ApiError(422, 'not_balanced', 'the selected items do not clear the statement line', field='move_line_ids')
+        _refuse_not_balanced()
     line.reconcile_bank_line()
+
+
+def _clear_pending(lines):
+    """A line that is reconciled another way has no proposal left to wait for."""
+    request.env['liwan.finance.bank.proposal'].search([('statement_line_id', 'in', lines.ids), ('state', '=', 'pending')]).unlink()
 
 
 def _match_terms(line):
@@ -219,11 +296,112 @@ def _certain_matches(lines, *, item_id=None):
     return found
 
 
+def _propose_rules(lines, apply):
+    """``(proposed, problems)`` for the open ``lines`` of one company no certain item settles.
+
+    ``proposed`` has an entry per line a rule fits and clears; ``problems`` maps a line id to ``(reason, extra)`` for a line
+    whose rule does not clear it (``rule_unbalanced``) or lies in a locked period (``failed``). With ``apply`` the proposals
+    are written, a line keeping at most one pending proposal and never getting a rule it already rejected again.
+    """
+    proposed, problems = [], {}
+    company = lines[:1].company_id
+    rules = load_rules(company) if lines else []
+    if not rules:
+        return proposed, problems
+    fiscal_positions = {}
+    Proposal = request.env['liwan.finance.bank.proposal']
+    for start in range(0, len(lines), AUTO_MATCH_CHUNK):
+        chunk = lines[start:start + AUTO_MATCH_CHUNK]
+        with request.env.cr.savepoint():
+            if apply:
+                lock(chunk)
+                chunk.invalidate_recordset()
+                chunk = chunk.filtered(lambda item: not item.is_reconciled)
+            history = Proposal.search_fetch(
+                [('statement_line_id', 'in', chunk.ids), ('state', 'in', ('pending', 'rejected'))],
+                ['statement_line_id', 'reconcile_model_id', 'state'],
+            )
+            pending = {item.statement_line_id.id: item for item in history if item.state == 'pending'}
+            rejected = defaultdict(set)
+            for item in history.filtered(lambda row: row.state == 'rejected'):
+                rejected[item.statement_line_id.id].add(item.reconcile_model_id.id)
+            creations, stale = [], Proposal
+            for line in chunk:
+                hit = first_match(line, rules, rejected[line.id], fiscal_positions)
+                current = pending.get(line.id)
+                if not hit:
+                    stale |= current or Proposal
+                    continue
+                rule, computation = hit
+                if not computation.balanced:
+                    problems[line.id] = ('rule_unbalanced', {'candidates': []})
+                elif is_period_locked(line.date, line.journal_id, computation.has_tax, company=company):
+                    problems[line.id] = ('failed', {'candidates': [], 'message': 'the accounting period is locked for this date'})
+                else:
+                    if current and current.reconcile_model_id.id == rule.id:
+                        proposal_id = current.id
+                    elif apply and current:
+                        current.reconcile_model_id = rule.record
+                        proposal_id = current.id
+                    else:
+                        proposal_id = None
+                        if apply:
+                            creations.append((len(proposed), {'statement_line_id': line.id, 'reconcile_model_id': rule.id}))
+                    proposed.append({'line_id': line.id, 'proposal_id': proposal_id, **dump_rule_booking(rule, computation)})
+                    continue
+                stale |= current or Proposal
+            if apply:
+                stale.unlink()
+                created = Proposal.create([values for _index, values in creations])
+                for (index, _values), proposal in zip(creations, created, strict=True):
+                    proposed[index]['proposal_id'] = proposal.id
+    return proposed, problems
+
+
+def _pending_proposal(line, proposal_id):
+    """The pending proposal ``proposal_id`` of ``line``, locked; 409 ``conflict`` when the line has no such one (any more)."""
+    proposal = request.env['liwan.finance.bank.proposal'].search([('statement_line_id', '=', line.id), ('state', '=', 'pending')])
+    if proposal.id != proposal_id:
+        raise ApiError(409, 'conflict', 'the proposal changed since it was read')
+    lock(proposal)
+    proposal.invalidate_recordset()
+    if proposal.state != 'pending':
+        raise ApiError(409, 'conflict', 'the proposal changed since it was read')
+    return proposal
+
+
+def _confirm_proposal(line, proposal_id):
+    """Books the rule of the pending proposal ``proposal_id`` for ``line`` and marks the proposal confirmed.
+
+    The line is locked before the proposal, as everywhere. 422 ``rules_disabled`` when the company no longer matches with
+    review, ``invalid_state`` for a reconciled line, ``rule_inactive`` for a rule archived or left without an account,
+    ``period_locked`` and ``not_balanced`` as for any reconciliation; the failed attempt leaves nothing behind.
+    """
+    if request.env['liwan.finance.settings']._liwan_choice('auto_match_scope', line.company_id) != RULES_WITH_REVIEW:
+        raise ApiError(422, 'rules_disabled', 'this company matches bank lines with certain matches only')
+    with request.env.cr.savepoint():
+        lock(line)
+        line.invalidate_recordset()
+        if line.is_reconciled:
+            raise ApiError(422, 'invalid_state', 'the statement line is already reconciled')
+        proposal = _pending_proposal(line, proposal_id)
+        record = proposal.reconcile_model_id
+        if not (record.active and record._liwan_is_configured()):
+            raise ApiError(422, 'rule_inactive', 'the proposed rule is archived or incomplete')
+        rule = compile_rule(record)
+        attempt(
+            lambda: _reconcile_line(line, request.env['account.move.line'], rule=rule),
+            day=line.date, journal=line.journal_id, has_tax=rule.has_tax, company=line.company_id,
+        )
+        proposal._liwan_decide('confirmed')
+        request.env['liwan.finance.audit.event']._liwan_log('bank_proposal_confirmed', line)
+
+
 class FinanceBankController(http.Controller):
     """Bank statements and their reconciliation over stock statements and OCA account_reconcile_oca.
 
-    CSV, OFX and CAMT files are imported by ``finance_bank_import``. Not covered: reconcile models and rules, matching a line
-    with several partners and foreign-currency exchange differences.
+    CSV, OFX and CAMT files are imported by ``finance_bank_import``; the rules a line can be proposed are
+    ``finance_reconcile_models``. Not covered: matching a line with several partners.
     """
 
     @http.route('/api/v1/finance/bank-statements', type='json2', auth='user', methods=['GET'], readonly=True)
@@ -284,11 +462,12 @@ class FinanceBankController(http.Controller):
     @api_handler
     @requires_feature('finance.enabled', operation='write')
     def reconcile(self, line_id, **payload):
-        """Matches the line with open items; what they leave over is booked on ``account_id``.
+        """Matches the line with open items; what they leave over is booked on ``account_id`` or by ``reconcile_model_id``.
 
         When nothing is left over, ``account_id`` is not needed (and not used). Otherwise, without it, the
         items do not clear the line: 422 ``not_balanced``. ``account_id`` is a company account that is neither
-        receivable, payable nor liquidity (else 422 ``invalid`` on that field).
+        receivable, payable nor liquidity (else 422 ``invalid`` on that field). ``reconcile_model_id`` names an active
+        rule of the company that books the leftover whole (422 ``not_balanced`` when its lines do not clear it).
         """
         require_capability('finance.bank.manage')
         line = _find_statement_line(line_id)
@@ -296,16 +475,96 @@ class FinanceBankController(http.Controller):
         if line.is_reconciled:
             raise ApiError(422, 'invalid_state', 'the statement line is already reconciled')
         items = company_records('account.move.line', parsed['move_line_ids'], 'move_line_ids', _open_items_domain(line))
-        account = None
+        account = rule = None
         if 'account_id' in parsed:
             account = company_records(
                 'account.account', [parsed['account_id']], 'account_id',
                 [*request.env['account.account']._check_company_domain(line.company_id), ('account_type', 'not in', LEFTOVER_EXCLUDED_TYPES)],
             )
+        if 'reconcile_model_id' in parsed:
+            record = company_records(
+                'account.reconcile.model', [parsed['reconcile_model_id']], 'reconcile_model_id',
+                [('company_id', '=', line.company_id.id), ('active', '=', True)],
+            )
+            if not record._liwan_is_configured():
+                raise ApiError(422, 'invalid', 'the rule has a line without an account', field='reconcile_model_id')
+            rule = compile_rule(record)
 
-        attempt(lambda: _reconcile_line(line, items, account, parsed.get('label')), day=line.date, journal=line.journal_id, company=line.company_id)
+        attempt(
+            lambda: _reconcile_line(line, items, account, parsed.get('label'), rule),
+            day=line.date, journal=line.journal_id, has_tax=bool(rule and rule.has_tax), company=line.company_id,
+        )
+        _clear_pending(line)
         request.env['liwan.finance.audit.event']._liwan_log('bank_line_reconciled', line)
         return dump_bank_line(line)
+
+    @http.route(
+        '/api/v1/finance/bank-statement-lines/<int:line_id>/proposal/confirm',
+        type='json2', auth='user', methods=['POST'], readonly=False,
+    )
+    @api_handler
+    @requires_feature('finance.enabled', operation='write')
+    def confirm_proposal(self, line_id, **payload):
+        """Books the rule proposed for the line. 409 ``conflict`` when the line has no such pending proposal any more."""
+        require_capability('finance.bank.manage')
+        line = _find_statement_line(line_id)
+        _confirm_proposal(line, parse_proposal_confirm(payload))
+        return dump_bank_line(line)
+
+    @http.route(
+        '/api/v1/finance/bank-statement-lines/<int:line_id>/proposal/reject',
+        type='json2', auth='user', methods=['POST'], readonly=False,
+    )
+    @api_handler
+    @requires_feature('finance.enabled', operation='write')
+    def reject_proposal(self, line_id, **payload):
+        """Turns the proposed rule down for this line: the rule is not proposed for it again. Books nothing."""
+        require_capability('finance.bank.manage')
+        line = _find_statement_line(line_id)
+        proposal_id, reason = parse_proposal_reject(payload)
+        with request.env.cr.savepoint():
+            lock(line)
+            line.invalidate_recordset()
+            if line.is_reconciled:
+                raise ApiError(422, 'invalid_state', 'the statement line is already reconciled')
+            proposal = _pending_proposal(line, proposal_id)
+            proposal._liwan_decide('rejected', reason)
+            request.env['liwan.finance.audit.event']._liwan_log('bank_proposal_rejected', line)
+        return dump_bank_line(line)
+
+    @http.route(
+        '/api/v1/finance/bank-statements/<int:statement_id>/proposals/confirm',
+        type='json2', auth='user', methods=['POST'], readonly=False,
+    )
+    @api_handler
+    @requires_feature('finance.enabled', operation='write')
+    def confirm_proposals(self, statement_id, **payload):
+        """Confirms the proposals of ``proposal_ids`` one by one: each line settles or fails on its own (``failed``)."""
+        require_capability('finance.bank.manage')
+        statement = _find_statement(statement_id)
+        ids = parse_proposals_confirm(payload)
+        proposals = request.env['liwan.finance.bank.proposal'].search([
+            ('id', 'in', ids), ('statement_line_id.statement_id', '=', statement.id),
+        ])
+        if len(proposals) != len(ids):
+            raise ApiError(422, 'invalid', 'proposal_ids must name proposals of this statement', field='proposal_ids')
+        confirmed, failed = request.env['account.bank.statement.line'], []
+        for proposal in proposals.sorted(lambda item: item.statement_line_id.id):
+            line = proposal.statement_line_id
+            try:
+                _confirm_proposal(line, proposal.id)
+            except (ApiError, UserError) as error:
+                failed.append({
+                    'proposal_id': proposal.id, 'line_id': line.id, 'code': getattr(error, 'code', 'invalid'),
+                    'message': getattr(error, 'message', None) or str(error),
+                })
+            else:
+                confirmed |= line
+        if confirmed:
+            request.env['liwan.finance.audit.event']._liwan_log(
+                'bank_proposals_batch_confirmed', statement, outcome=f'{len(confirmed)} lines',
+            )
+        return {'confirmed': dump_bank_lines(confirmed), 'failed': failed}
 
     @http.route('/api/v1/finance/bank-statements/<int:statement_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
@@ -362,6 +621,11 @@ class FinanceBankController(http.Controller):
         number in the line reference. Without ``apply: true`` nothing is written and the answer is what would happen.
         A line that is ambiguous (several candidates), unmatched (none) or refused by Odoo (``failed``) is listed in
         ``review`` with its reason, never guessed.
+
+        A company that matches with review (``auto_match_scope``) also tries the reconciliation rules on the lines no open
+        item settles: the first rule that fits and clears the line becomes a pending proposal (``proposed``, written
+        only with ``apply``), a rule whose lines do not clear it is ``rule_unbalanced`` in ``review``. A rule never
+        reconciles a line: a person confirms or rejects its proposal.
         """
         require_capability('finance.bank.manage')
         reject_unknown(payload, {'apply'})
@@ -369,6 +633,7 @@ class FinanceBankController(http.Controller):
         if not isinstance(apply, bool):
             raise ApiError(422, 'invalid', 'apply must be a boolean', field='apply')
         statement = _find_statement(statement_id)
+        scope = request.env['liwan.finance.settings']._liwan_choice('auto_match_scope', statement.company_id)
         matched, review = [], []
         open_lines = statement.line_ids.filtered(lambda item: not item.is_reconciled and item.company_id == statement.company_id)
         found = _certain_matches(open_lines)
@@ -394,6 +659,8 @@ class FinanceBankController(http.Controller):
                         candidates = _certain_matches(line, item_id=candidates.id)[line]
                         if candidates:
                             _reconcile_line(line, candidates)
+                            if scope == RULES_WITH_REVIEW:
+                                _clear_pending(line)
                             settled |= candidates
                 except (ApiError, UserError) as error:
                     review.append({'line_id': line.id, 'reason': 'failed', 'candidates': candidates.ids, 'message': str(error)})
@@ -402,6 +669,17 @@ class FinanceBankController(http.Controller):
                 matched.append({'line_id': line.id, 'move_line_id': candidates.id, 'entry': candidates.move_id.name})
             else:
                 review.append({'line_id': line.id, 'reason': 'ambiguous' if candidates else 'no_match', 'candidates': candidates.ids})
-        if apply and matched:
-            request.env['liwan.finance.audit.event']._liwan_log('bank_statement_auto_reconciled', statement, outcome=f'{len(matched)} lines')
-        return {'applied': apply, 'matched': matched, 'review': review}
+        proposed = []
+        if scope == RULES_WITH_REVIEW:
+            unsettled = {item['line_id'] for item in review if item['reason'] == 'no_match'}
+            proposed, problems = _propose_rules(open_lines.filtered(lambda item: item.id in unsettled), apply)
+            handled = {item['line_id'] for item in proposed}
+            review = [
+                {**item, 'reason': problems[item['line_id']][0], **problems[item['line_id']][1]} if item['line_id'] in problems else item
+                for item in review if item['line_id'] not in handled
+            ]
+        if apply and (matched or proposed):
+            request.env['liwan.finance.audit.event']._liwan_log(
+                'bank_statement_auto_reconciled', statement, outcome=f'{len(matched)} lines, {len(proposed)} proposed',
+            )
+        return {'applied': apply, 'scope': scope, 'matched': matched, 'proposed': proposed, 'review': review}

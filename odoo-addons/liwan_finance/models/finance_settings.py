@@ -36,6 +36,10 @@ LOCKED_DEPRECIATION = (
 LOCKED_BILL_DATE = (
     ('first_open_period', 'Post on first open period'), ('refuse', 'Refuse locked bill date'),
 )
+# What the automatic matching of a bank statement does: only lines with exactly one certain open item are reconciled, or
+# lines no open item settles are also matched against the reconciliation rules, each match proposed for a person to confirm.
+RULES_WITH_REVIEW = 'rules_with_review'
+AUTO_MATCH_SCOPE = (('certain_only', 'Certain matches only'), (RULES_WITH_REVIEW, 'Rules, each proposal reviewed'))
 PAYMENT_MODE = [('immediate', 'Immediate'), ('draft_then_post', 'Draft then post')]
 BRANCH_POLICY = [('inherit_parent', 'Inherit parent'), ('own', 'Own policy')]
 NO_AGE_LIMIT = -1
@@ -46,6 +50,7 @@ CHOICES = {
     'payment_posting_mode': (PAYMENT_MODE, 'immediate'),
     'branch_policy': (BRANCH_POLICY, 'inherit_parent'),
     'statement_locked_lines': (STATEMENT_LOCKED_LINES, 'refuse_file'),
+    'auto_match_scope': (AUTO_MATCH_SCOPE, 'certain_only'),
     'locked_depreciation': (LOCKED_DEPRECIATION, 'carry_forward'),
     'locked_bill_date': (LOCKED_BILL_DATE, 'first_open_period'),
 }
@@ -63,9 +68,10 @@ class LiwanFinanceSettings(models.Model):
     entitlement (``finance.enabled``) and its switch both hold. Switching a section off keeps its data and hides it; two
     sections refuse it while the data is still in use (``_liwan_switch_off_refusals``). The choice settings in
     ``CHOICES`` (``statement_locked_lines``, ``locked_depreciation``, ``locked_bill_date``, ``fx_revaluation_method``,
-    ``fx_reversal``) govern future operations in locked periods and future revaluations; ``_liwan_choice_refusals``
-    guards disallowed transitions. ``revision`` refuses a write based on a
-    stale read. Changed by a holder of ``finance.setup.manage`` in the working company and in its parent.
+    ``fx_reversal``, ``auto_match_scope``) govern future operations in locked periods, future revaluations and the
+    matching of future bank statements; ``_liwan_choice_refusals`` guards disallowed transitions and
+    ``_liwan_switch_auto_match_scope`` applies the one change that touches existing rules and proposals.
+    ``revision`` refuses a write based on a stale read. Changed by a holder of ``finance.setup.manage`` in the working company and in its parent.
     """
     _name = 'liwan.finance.settings'
     _description = 'LiwanOS finance settings'
@@ -100,6 +106,10 @@ class LiwanFinanceSettings(models.Model):
     statement_locked_lines = fields.Selection(
         STATEMENT_LOCKED_LINES, required=True, default=CHOICE_DEFAULTS['statement_locked_lines'],
         help='What a bank statement import does with lines dated inside a locked period.',
+    )
+    auto_match_scope = fields.Selection(
+        AUTO_MATCH_SCOPE, required=True, default=CHOICE_DEFAULTS['auto_match_scope'],
+        help='Whether the automatic matching of a bank statement also proposes the reconciliation rules for review.',
     )
     locked_depreciation = fields.Selection(
         LOCKED_DEPRECIATION, required=True, default=CHOICE_DEFAULTS['locked_depreciation'],
@@ -511,6 +521,7 @@ class LiwanFinanceSettings(models.Model):
             self.invalidate_recordset(['credit_limit_block', 'credit_limit_mode', 'account_default_credit_limit'])
         if policy or 'approvals' in changed or {'payment_posting_mode', 'branch_policy'} & choices_changed.keys():
             affected._liwan_sync_controls()
+        consequences = [self._liwan_switch_auto_match_scope()] if 'auto_match_scope' in choices_changed else []
 
         def display(key, value):
             return 'null' if value is None or (key == AGE_KEY and value == NO_AGE_LIMIT) else str(value).lower()
@@ -518,9 +529,29 @@ class LiwanFinanceSettings(models.Model):
         outcome = [f'{key.removeprefix("modules.")}: {display(key, before)}>{display(key, after)}'
                    for key, (before, after) in changes.items()]
         self.env['liwan.finance.audit.event']._liwan_log(
-            AUDIT_ACTION, self, fields_written=tuple(changes), outcome='; '.join(outcome),
+            AUDIT_ACTION, self, fields_written=tuple(changes), outcome='; '.join([*outcome, *consequences]),
         )
         return self
+
+    def _liwan_switch_auto_match_scope(self):
+        """What moving ``auto_match_scope`` does to what already exists; the sentence the audit event adds.
+
+        Towards ``rules_with_review`` every rule of the company, archived ones too, that would reconcile by itself becomes
+        manual: a rule is only ever proposed for review there. Towards ``certain_only`` the rules stay (dormant) and the
+        proposals still waiting for a person are removed; reconciled lines and posted entries are never touched.
+        """
+        self.ensure_one()
+        company = self.company_id
+        if self.auto_match_scope == RULES_WITH_REVIEW:
+            rules = self.env['account.reconcile.model'].with_context(active_test=False).search([
+                ('company_id', '=', company.id), ('trigger', '=', 'auto_reconcile'),
+            ])
+            rules.write({'trigger': 'manual'})
+            return f'{len(rules)} reconcile rules set to manual'
+        proposals = self.env['liwan.finance.bank.proposal'].search([('company_id', '=', company.id), ('state', '=', 'pending')])
+        count = len(proposals)
+        proposals.unlink()
+        return f'{count} pending proposals removed'
 
     def _liwan_bound_documents(self):
         self.ensure_one()

@@ -28,6 +28,7 @@ from . import (
     finance_partners,
     finance_payment_terms,
     finance_payments,
+    finance_reconcile_models,
     finance_reports,
     finance_settings,
     finance_setup,

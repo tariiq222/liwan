@@ -51,8 +51,8 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 | `GET /asset-profiles` (`archived`), `GET /asset-profiles/<id>`, `GET /assets`, `GET /assets/<id>` | `finance.assets.read` |
 | `POST /asset-profiles` (201), `PATCH /asset-profiles/<id>`, `POST /asset-profiles/<id>/archive`, `/unarchive` | `finance.assets.manage` |
 | `POST /assets` (201, a draft), `PATCH /assets/<id>` and `DELETE /assets/<id>` (204), draft only, `POST /assets/<id>/validate`, `POST /assets/<id>/correct`, `POST /assets/<id>/reset-to-draft`, `POST /assets/<id>/lines/<line_id>/reverse`, `POST /assets/<id>/dispose`, `POST /assets/compute-depreciation` | `finance.assets.manage` |
-| `GET /bank-statements`, `GET /bank-statements/<id>`, `GET /bank-statement-lines/<id>/reconcile-proposals` | `finance.bank.read` |
-| `POST /bank-statements` (201), `POST /bank-statements/import/preview`, `POST /bank-statements/import` (201), `PATCH` and `DELETE` (204) `/bank-statements/<id>`, `POST /bank-statements/<id>/auto-reconcile`, `POST /bank-statement-lines/<id>/reconcile`, `/unreconcile` | `finance.bank.manage` |
+| `GET /bank-statements`, `GET /bank-statements/<id>`, `GET /bank-statement-lines/<id>/reconcile-proposals`, `GET /reconcile-models` (`archived`, `journal_id`, `q`), `GET /reconcile-models/<id>` | `finance.bank.read` |
+| `POST /bank-statements` (201), `POST /bank-statements/import/preview`, `POST /bank-statements/import` (201), `PATCH` and `DELETE` (204) `/bank-statements/<id>`, `POST /bank-statements/<id>/auto-reconcile`, `POST /bank-statements/<id>/proposals/confirm`, `POST /bank-statement-lines/<id>/reconcile`, `/unreconcile`, `/proposal/confirm`, `/proposal/reject`, `POST /reconcile-models` (201), `PATCH /reconcile-models/<id>`, `POST /reconcile-models/<id>/archive`, `/unarchive` | `finance.bank.manage` |
 | `GET /budgets` (`state`, `q`), `GET /budgets/<id>`, `GET /reports/budget-vs-actual?budget_id[&date_to]` | `finance.budgets.read` |
 | `POST /budgets` (201), `PATCH /budgets/<id>`, `POST /budgets/<id>/lines/distribute` (201), `POST /budgets/<id>/confirm`, `/cancel`, `/reset-to-draft`, `POST /budgets/<id>/lines` (201), `PATCH` and `DELETE` (204) `/budgets/<id>/lines/<line_id>` | `finance.budgets.manage` |
 | `GET /zatca/status`, `GET /zatca/documents` (`state`), `GET /invoices/<id>/zatca` | `finance.zatca.read` |
@@ -483,8 +483,51 @@ refused by the wizard (422 `invalid`); a draft or already removed asset is 422 `
 - With `apply: true` the line is locked, then its item, and both are checked again before OCA reconciles them: a line
   that someone reconciled meanwhile is left alone, an item that no longer qualifies makes the line `no_match`, and a row
   another request holds is `failed`.
-- Not done: foreign-currency exchange differences in a reconciliation, partial matches proposed automatically, and OCA
-  reconcile models and rules (the route above is the only automatic rule).
+- Not done: partial matches proposed automatically.
+
+## Reconciliation rules and the matching scope
+
+A bank reconciliation rule is a stock `account.reconcile.model` of the company (conditions on journals, partners, the
+signed line amount and the label; 1 to 20 counterpart lines). `/reconcile-models` reads and writes them, always as
+`trigger='manual'`: the API neither reads nor writes the stock trigger. A rule needs one condition (partners, an amount
+or a label); the amount parameter a mode does not use is stored as 0. A counterpart line books an account that is not
+receivable, payable, liquidity or off balance, as `percentage` of what is left, `percentage_st_line` of the statement
+line, a `fixed` amount, or an amount read from the label (`regex`, one capture group, or two for the integer and the
+decimal part); it may carry taxes, a partner and a cost-center distribution. A rule stock seeded without accounts reads
+as `configured: false` and never proposes. Archiving a rule removes its pending proposals.
+
+`auto_match_scope` (company setting, `finance.setup.manage` in the company and its parent) is `certain_only` (default:
+`auto-reconcile` is exactly the matching above, reads no rule and no proposal, and answers `proposed: []`) or
+`rules_with_review`. Under `rules_with_review` the lines no open item settles are tried against the active rules in
+`sequence, id` order, in Python over the loaded rules (no SQL on Odoo tables); the first rule that fits and whose lines
+clear the line becomes one pending `liwan.finance.bank.proposal` (written only with `apply`, `proposed` in the answer;
+a rule whose lines do not clear the line is `rule_unbalanced` in `review`, a line in a locked period `failed`). A rule
+never reconciles a line: `POST /bank-statement-lines/<id>/proposal/confirm` books it (the lines come from the rule as it
+is at that moment; 409 `conflict` when the proposal is no longer the line's pending one, 422 `rules_disabled`,
+`invalid_state`, `rule_inactive`, `period_locked` (the tax lock too when a rule line carries a tax), `not_balanced`);
+`/proposal/reject` turns it down, keeps the rejection and never proposes that rule for that line again; the batch
+`POST /bank-statements/<id>/proposals/confirm` settles each line in its own savepoint and names the failures. A manual
+reconcile (`reconcile_model_id`, alone or after items) books the leftover with a rule; a manual or certain
+reconciliation clears the line's pending proposal. Lock order: statement line, then proposal, then journal items.
+Switching to `rules_with_review` turns every rule of the company that would reconcile by itself (archived ones too)
+into a manual one in the same operation; switching back removes the pending proposals and keeps the rules. Both write
+the settings audit event with the count. A company in `rules_with_review` refuses `trigger='auto_reconcile'` on
+create, write and `action_set_auto_reconcile`. The ACL rows that make this possible without `sudo()` are
+`finance.setup.manage`: read and write `account.reconcile.model`, read and delete proposals.
+
+Amounts are computed in the currency of the bank transaction (the line's foreign currency, else its journal's) and
+carried to the company currency at the rate the bank applied (`company amount / transaction amount`), the rounding
+settled on the largest line when the lines clear the transaction, so a foreign line is booked without converting twice.
+A fixed or label-read amount is in the currency of the rule's journals: it applies to a line in another currency than the
+company's only when the rule pins journals of that currency. A line may carry `foreign_currency` and `amount_currency`
+(multi-currency section; 403 `module_disabled`); reconciling it, or an item in a foreign currency, needs the exchange
+journal and accounts (422 `exchange_config_missing`). The open items list gives `currency`, `amount_residual_currency` and
+`estimated_exchange_difference` (company currency; positive is a gain at the bank's rate).
+
+OCA reconciles a statement line by itself when it is created outside a test; `_auto_reconcile` is overridden to do
+nothing, so every reconciliation is asked for through a route. In `keep` mode the mirror entry is dated on the line and
+posted as the `bank_statement_line` kind, so the lock dates judge the line date and the entry approval policy does not
+block a bank reconciliation; `keep` needs a reconcilable suspense account on the journal (OCA's rule).
 
 ## Cash flow statement
 
@@ -732,6 +775,8 @@ its parent can change them. A change applies only to future runs.
   accounts. `account_balances` restricts them to accounts denominated in foreign currency. Both
   include non-reconcilable foreign accounts by balance. Reconcilable positions are always tracked
   individually so partner, maturity and settlement remain attributable to the right item.
+- `auto_match_scope`: `certain_only` (default) or `rules_with_review` (see Reconciliation rules and the matching scope;
+  the switch normalizes or clears existing rules and proposals).
 - `fx_reversal`: `next_day` (default) reverses the target carrying adjustment on the following
   day. Odoo posts a future reversal on its due date even if the section is later switched off.
   `none` carries the adjustment until the next run or settlement. Partial payments release the

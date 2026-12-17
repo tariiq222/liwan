@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { FinanceBankRuleBookingSchema, FinanceBankRuleProposalSchema } from './reconcile-models'
+import { FinanceAutoMatchScopeSchema } from './settings'
 import { currency, day, FinanceRefSchema, id, list, money, text } from './shared'
 
 export const FinanceBankLineSchema = z.object({
@@ -7,9 +9,14 @@ export const FinanceBankLineSchema = z.object({
   payment_ref: z.string(),
   partner: FinanceRefSchema.nullable(),
   amount: z.number(),
+  /** The currency the line was paid in when it is not the journal's, and the amount in it (both null otherwise). */
+  foreign_currency: currency.nullable(),
+  amount_currency: z.number().nullable(),
   is_reconciled: z.boolean(),
   /** What is still to reconcile of the line. */
   amount_residual: z.number(),
+  /** The rule proposed for the line, waiting for a person to confirm or reject it. */
+  proposal: FinanceBankRuleProposalSchema.nullable(),
 }).strict()
 
 export const FinanceBankStatementSchema = z.object({
@@ -38,7 +45,12 @@ export const FinanceReconcileProposalSchema = z.object({
   label: z.string(),
   partner: FinanceRefSchema.nullable(),
   account: FinanceRefSchema,
+  /** The currency of the item and what is left of it in that currency; `amount_residual` is in the company currency. */
+  currency,
   amount_residual: z.number(),
+  amount_residual_currency: z.number(),
+  /** The gain (positive) or loss in the company currency of settling the item with the line at the bank's rate; 0 outside a foreign currency. */
+  estimated_exchange_difference: z.number(),
   exact: z.boolean(),
 }).strict()
 export const FinanceReconcileProposalListSchema = list(FinanceReconcileProposalSchema)
@@ -48,7 +60,16 @@ const BankLineInputSchema = z.object({
   payment_ref: text.min(1),
   partner_id: id.nullable().optional(),
   amount: money.refine((value) => value !== 0, 'amount must not be zero'),
-}).strict()
+  /** A line paid in a currency other than the journal's names both: the amount has the sign of `amount`. Needs the multi-currency section. */
+  foreign_currency: currency.optional(),
+  amount_currency: money.optional(),
+}).strict().refine(
+  (line) => (line.foreign_currency === undefined) === (line.amount_currency === undefined),
+  { message: 'foreign_currency and amount_currency go together', path: ['amount_currency'] },
+).refine(
+  (line) => line.amount_currency === undefined || (line.amount_currency !== 0 && line.amount_currency > 0 === line.amount > 0),
+  { message: 'amount_currency must be nonzero and have the sign of amount', path: ['amount_currency'] },
+)
 
 /** POST /bank-statements: the journal must be a bank or cash journal of the current company. */
 export const FinanceBankStatementCreateSchema = z.object({
@@ -60,17 +81,24 @@ export const FinanceBankStatementCreateSchema = z.object({
   lines: z.array(BankLineInputSchema).min(1).max(500),
 }).strict()
 
-/** POST /bank-statement-lines/{id}/reconcile: items to match and/or the account for the rest (not receivable, payable or liquidity). */
+/**
+ * POST /bank-statement-lines/{id}/reconcile: items to match and/or what books the rest: an account (not receivable, payable
+ * or liquidity) or a reconciliation rule whose lines clear the whole leftover (`reconcile_model_id`, exclusive with `account_id` and `label`).
+ */
 export const FinanceBankReconcileSchema = z.object({
   move_line_ids: z.array(id).refine((ids) => new Set(ids).size === ids.length, 'ids must be distinct').optional(),
   account_id: id.nullable().optional(),
   label: text.min(1).optional(),
+  reconcile_model_id: id.nullable().optional(),
 }).strict().refine(
-  (value) => (value.move_line_ids?.length ?? 0) > 0 || value.account_id != null,
-  { message: 'move_line_ids or account_id is required' },
+  (value) => (value.move_line_ids?.length ?? 0) > 0 || value.account_id != null || value.reconcile_model_id != null,
+  { message: 'move_line_ids, account_id or reconcile_model_id is required' },
 ).refine(
   (value) => value.label === undefined || value.account_id != null,
   { message: 'label needs account_id' },
+).refine(
+  (value) => value.reconcile_model_id == null || (value.account_id == null && value.label === undefined),
+  { message: 'reconcile_model_id excludes account_id and label' },
 )
 
 /** The statement file formats the import reads; a request that names none gets the one the file shows (CSV when it shows none). */
@@ -185,11 +213,15 @@ export const FinanceBankStatementPatchSchema = z.object({
 
 export const FinanceBankAutoReconcileSchema = z.object({
   applied: z.boolean(),
+  /** The company's `auto_match_scope`; `proposed` is always empty under `certain_only`. */
+  scope: FinanceAutoMatchScopeSchema,
   matched: z.array(z.object({ line_id: id, move_line_id: id, entry: z.string() }).strict()),
-  /** Lines left to a person: several candidates, none, or refused by Odoo (`failed`, with `message`). */
+  /** Lines a rule fits and clears; `proposal_id` is null until `apply` writes the proposal. */
+  proposed: z.array(FinanceBankRuleBookingSchema.extend({ line_id: id, proposal_id: id.nullable() }).strict()),
+  /** Lines left to a person: several candidates, none, a rule that does not clear the line (`rule_unbalanced`), or refused (`failed`, with `message`). */
   review: z.array(z.object({
     line_id: id,
-    reason: z.enum(['ambiguous', 'no_match', 'failed']),
+    reason: z.enum(['ambiguous', 'no_match', 'rule_unbalanced', 'failed']),
     candidates: z.array(id),
     message: z.string().optional(),
   }).strict()),
@@ -209,4 +241,11 @@ export type FinanceBankImportPreview = z.infer<typeof FinanceBankImportPreviewSc
 export type FinanceBankImportFormat = z.infer<typeof FinanceBankImportFormatSchema>
 export type FinanceBankImportRead = z.infer<typeof FinanceBankImportReadSchema>
 export type FinanceBankImportColumns = z.infer<typeof FinanceBankImportColumnsSchema>
+/** POST /bank-statements/{id}/proposals/confirm: the lines booked, and each proposal that was refused with the code of the refusal. */
+export const FinanceBankProposalsBatchConfirmResultSchema = z.object({
+  confirmed: z.array(FinanceBankLineSchema),
+  failed: z.array(z.object({ proposal_id: id, line_id: id, code: z.string(), message: z.string() }).strict()),
+}).strict()
+
+export type FinanceBankProposalsBatchConfirmResult = z.infer<typeof FinanceBankProposalsBatchConfirmResultSchema>
 export type FinanceBankAutoReconcile = z.infer<typeof FinanceBankAutoReconcileSchema>
