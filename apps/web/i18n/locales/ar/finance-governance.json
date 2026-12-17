@@ -43,7 +43,9 @@
         "previous_year_open": "توجد سنوات سابقة غير مقفلة. أقفلها أولًا.",
         "account_not_closable": "بعض الحسابات مؤرشفة أو بعملة أجنبية وعليها رصيد.",
         "no_retained_earnings_account": "لا يوجد حساب أرباح مبقاة في الشركة.",
-        "no_general_journal": "لا توجد يومية للعمليات المتنوعة في الشركة."
+        "no_general_journal": "لا توجد يومية للعمليات المتنوعة في الشركة.",
+        "fx_reversal_pending": "توجد قيود عكس لإعادة تقييم العملات لم تُرحَّل بعد داخل السنة (العدد: {count}). رحّلها أولًا.",
+        "fx_revaluation_stale": "تغيّرت مدخلات إعادة تقييم عملات مرحّلة داخل السنة (العدد: {count}). ألغها وأعد التقييم أولًا."
       },
       "errors": {
         "already_closed": "هذه السنة مقفلة بالفعل.",
@@ -213,6 +215,13 @@
         "bank_statement_deleted": "حذف كشف بنكي",
         "bank_line_unreconciled": "إلغاء تسوية سطر بنكي",
         "bank_statement_auto_reconciled": "تسوية آلية لكشف بنكي",
+        "fx_rate_created": "إضافة سعر صرف",
+        "fx_rate_updated": "تعديل سعر صرف",
+        "fx_rate_deleted": "حذف سعر صرف",
+        "fx_currency_activated": "تفعيل عملة",
+        "fx_currency_deactivated": "إيقاف عملة",
+        "fx_revaluation_posted": "ترحيل إعادة تقييم العملات",
+        "fx_revaluation_cancelled": "إلغاء إعادة تقييم العملات",
         "payment_created": "إنشاء دفعة",
         "payment_changed": "تعديل دفعة",
         "payment_posted": "ترحيل دفعة",

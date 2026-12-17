@@ -22,6 +22,7 @@ export const FinanceFiscalYearSchema = z.object({
 }).strict()
 
 export const FinanceClosingBlockerCodeSchema = z.enum([
+  'fx_revaluation_stale', 'fx_reversal_pending',
   'year_not_ended', 'has_drafts', 'unposted_depreciation', 'draft_assets_in_period', 'previous_year_open',
   'account_not_closable', 'no_retained_earnings_account', 'no_general_journal',
 ])

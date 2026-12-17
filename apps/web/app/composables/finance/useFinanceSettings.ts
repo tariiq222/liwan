@@ -18,6 +18,7 @@ import {
 import { financeSetupScopeToken, type FinanceSetupScope } from './financeFiscalSetup'
 import { financeClosingKeys } from './useFinanceClosing'
 import { financeEntryKeys } from './useFinanceEntries'
+import { financeFxKeys } from './useFinanceFxRevaluations'
 import { financeInvoiceKeys } from './useFinanceInvoices'
 import { financePartnerCreditLimitKeys } from './useFinancePartnerCreditLimit'
 import { financePaymentKeys } from './useFinancePayments'
@@ -100,6 +101,8 @@ export function useSaveFinanceSettings() {
         qc.invalidateQueries({ queryKey: financePresetsKey }),
         // The depreciation policy changes year-end blockers even before any assets are posted.
         ...(body.locked_depreciation !== undefined ? [qc.invalidateQueries({ queryKey: financeClosingKeys.all })] : []),
+        // A revaluation policy change alters what a preview would post and its digest.
+        ...(body.fx_revaluation_method !== undefined || body.fx_reversal !== undefined ? [qc.invalidateQueries({ queryKey: financeFxKeys.all })] : []),
         // The bill date policy or approval policies can change which actions cached drafts offer.
         ...(body.locked_bill_date !== undefined || approvalChanged ? [qc.invalidateQueries({ queryKey: financeInvoiceKeys.all })] : []),
         ...(approvalChanged ? [

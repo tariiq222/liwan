@@ -22,6 +22,7 @@ from odoo.addons.liwan_api.tests.common import (
     cover_isolation_routes,
     exempt_isolation_route,
 )
+from odoo.addons.liwan_finance.models.fx_revaluation import operation as fx_operation
 
 # (current company tag, tags visible through the pinned set, tags that must stay hidden).
 # Only root companies carry a chart, so only they own financial records.
@@ -54,10 +55,11 @@ RECORD_ROUTES = {
     'fiscal_position': '/api/v1/finance/fiscal-positions/{}',
     'journal': '/api/v1/finance/journals/{}',
     'account': '/api/v1/finance/accounts/{}',
+    'fx_revaluation': '/api/v1/finance/fx-revaluations/{}',
 }
 
 
-EXPECTED_GET_RECORD_ROUTES = 28
+EXPECTED_GET_RECORD_ROUTES = 30
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -101,6 +103,8 @@ class TestFinanceCompanyIsolation(CompanyIsolationCase):
             })
             cls.env['account.chart.template'].try_loading('sa', company)
         cls.env.cr.execute('ANALYZE account_account, account_account_res_company_rel, res_company')
+        cls.usd = cls.env.ref('base.USD')
+        cls.usd.active = True
         cls.shared_partner = cls.env['res.partner'].create({'name': 'Shared Partner', 'liwan_party': True})
         # Analytic plans are database-wide in Odoo 19 (no company field); only the
         # accounts under a plan carry a company.
@@ -186,6 +190,15 @@ class TestFinanceCompanyIsolation(CompanyIsolationCase):
                 }),
             })
             cls.recs[tag]['payment'] = cls.recs[tag]['payment_review']
+            cls.recs[tag]['usd_rate'] = cls.env['res.currency.rate'].with_company(company).create({
+                'currency_id': cls.usd.id, 'company_id': company.id, 'name': '2026-10-18',
+                'rate': 0.25 if tag == 'p' else 0.2,
+            })
+            with fx_operation(cls.env):
+                cls.recs[tag]['fx_revaluation'] = cls.env['liwan.finance.fx.revaluation'].with_company(company).create({
+                    'company_id': company.id, 'date': '2026-10-18', 'method': 'open_items', 'reversal': 'next_day',
+                    'basis_digest': '0' * 64, 'rate_digest': '0' * 64,
+                })
 
     def assert_hidden_every_way(self, path, hidden_id):
         """404 with not_found on the plain call and every company forgery.
@@ -257,6 +270,29 @@ class TestFinanceCompanyIsolation(CompanyIsolationCase):
 
     def test_account_record_is_company_scoped(self):
         self.assert_matrix('account')
+
+    def test_fx_revaluation_record_is_company_scoped(self):
+        self.assert_matrix('fx_revaluation')
+
+    def test_currency_rates_are_scoped_to_the_root_company(self):
+        for current, visible, hidden in MATRIX:
+            self.env_in(self.by_tag[current])
+            own_id = self.recs[visible[0]]['usd_rate'].id
+            hidden_ids = {self.recs[tag]['usd_rate'].id for tag in hidden}
+            for hidden_tag in hidden:
+                for response in self.api_forged(
+                    'GET', '/api/v1/finance/currencies/USD/rates', self.by_tag[hidden_tag].id,
+                ):
+                    self.assertEqual(response.status_code, 200, response.text[:200])
+                    ids = {item['id'] for item in response.json()['items']}
+                    self.assertIn(own_id, ids)
+                    self.assertFalse(ids & hidden_ids, f'foreign currency rate leaked into {current}')
+        self.env_in(self.company_p1)
+        for response in self.api_forged('GET', '/api/v1/finance/currencies/USD/rates', self.company_c.id):
+            self.assertEqual(response.status_code, 200, response.text[:200])
+            ids = {item['id'] for item in response.json()['items']}
+            self.assertIn(self.recs['p']['usd_rate'].id, ids)
+            self.assertNotIn(self.recs['c']['usd_rate'].id, ids)
 
     # --- the partner routes: the pinned set plus the shared reference ------------------------------
 
@@ -395,6 +431,8 @@ cover_isolation_routes((
     '/api/v1/finance/partners/<int:partner_id>/credit-limit',
     '/api/v1/finance/bank-statement-lines/<int:line_id>/reconcile-proposals',
     '/api/v1/finance/invoices/<int:invoice_id>/pdf',
+    '/api/v1/finance/fx-revaluations/<int:run_id>',
+    '/api/v1/finance/currencies/<string:code>/rates',
 ), source='liwan_finance/tests/test_company_isolation.py')
 for suffix in ('', '/editor', '/editor/resolvers'):
     exempt_isolation_route(

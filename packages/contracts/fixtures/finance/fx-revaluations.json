@@ -1,0 +1,17 @@
+{
+  "items": [
+    {
+      "date": "2025-01-31",
+      "gain": 25.0,
+      "id": 1,
+      "loss": 10.0,
+      "method": "open_items",
+      "move_id": 185,
+      "reversal": "next_day",
+      "reversal_move_id": 186,
+      "stale": false,
+      "state": "posted"
+    }
+  ],
+  "total": 1
+}

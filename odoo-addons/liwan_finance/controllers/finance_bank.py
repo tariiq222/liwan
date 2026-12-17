@@ -68,7 +68,8 @@ def _find_statement_line(line_id):
 
 def _open_items_base_domain(company):
     """Posted items of the reconcilable accounts of ``company``."""
-    return [('company_id', '=', company.id), ('parent_state', '=', 'posted'), ('account_id.reconcile', '=', True)]
+    return [('company_id', '=', company.id), ('parent_state', '=', 'posted'), ('account_id.reconcile', '=', True),
+            ('liwan_fx_line_id', '=', False)]
 
 
 def _open_items_domain(line):

@@ -62,6 +62,7 @@ const SETUP = {
   fiscal: {
     fiscalyear_last_day: 31, fiscalyear_last_month: 12, fiscalyear_lock_date: null,
     tax_lock_date: null, sale_lock_date: null, purchase_lock_date: null, hard_lock_date: null, transfer_account: null,
+    currency_exchange_journal: null, income_currency_exchange_account: null, expense_currency_exchange_account: null,
   },
   journals: { sale: 1, purchase: 1, bank: 1, cash: 1 },
   taxes: { sale_count: 4, purchase_count: 4, vat_15_present: true },
@@ -78,6 +79,8 @@ function makeSettings(overrides: Partial<FinanceSettings> = {}): FinanceSettings
     statement_locked_lines: 'refuse_file',
     locked_depreciation: 'carry_forward',
     locked_bill_date: 'first_open_period',
+    fx_revaluation_method: 'open_items',
+    fx_reversal: 'next_day',
     payment_posting_mode: 'immediate',
     approved_invoice_max_age_days: null,
     policy: {

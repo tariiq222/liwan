@@ -1,0 +1,52 @@
+{
+  "basis_digest": "9e04f848f0c59cdfb93f43c408da479439d20c482f9ce5dbd2f55ef9c833a3b8",
+  "by_currency": [
+    {
+      "currency": "USD",
+      "gain": 25.0,
+      "loss": 0.0,
+      "net": 25.0
+    }
+  ],
+  "can_cancel": true,
+  "cancel_move_ids": [],
+  "cancel_reason": null,
+  "cancelled_by": null,
+  "date": "2025-01-31",
+  "gain": 25.0,
+  "id": 1,
+  "lines": {
+    "items": [
+      {
+        "account": {
+          "id": 2,
+          "name": "102011 Accounts Receivable"
+        },
+        "adjustment": 25.0,
+        "currency": "USD",
+        "date_maturity": "2025-01-01",
+        "item_id": 441,
+        "partner": {
+          "id": 3,
+          "name": "Al Noor Trading"
+        },
+        "previous": 0.0,
+        "rate": 4.0,
+        "residual_company": 375.0,
+        "residual_currency": 100.0,
+        "target": 25.0
+      }
+    ],
+    "total": 1
+  },
+  "loss": 0.0,
+  "method": "open_items",
+  "move_id": 193,
+  "release_move_ids": [],
+  "reversal": "next_day",
+  "reversal_date": "2025-02-01",
+  "reversal_move_id": 194,
+  "revision": 1,
+  "stale": true,
+  "state": "posted"
+}

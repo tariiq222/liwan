@@ -129,7 +129,8 @@ class LiwanFinanceActions(models.AbstractModel):
         write_block = self._liwan_write_block() if write_block is UNSET else write_block
         locked = 'period_locked' if is_period_locked(entry.date, entry.journal_id, company=entry.company_id) else None
         offers = []
-        if source_managed(entry):
+        # Generated FX entries are read-only evidence: their routes refuse every manual action.
+        if source_managed(entry) or entry.liwan_fx_role:
             return self._liwan_resolve(entry.company_id, [], write_block)
         if entry.state == 'draft':
             frozen = 'approval_frozen' if entry.liwan_approval_request_id else None

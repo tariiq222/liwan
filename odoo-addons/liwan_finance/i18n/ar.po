@@ -18,6 +18,60 @@ msgstr ""
 
 #. module: liwan_finance
 #. odoo-python
+#: code:addons/liwan_finance/models/fx_revaluation.py:0
+msgid "Currency revaluation %(date)s"
+msgstr "إعادة تقييم العملات في %(date)s"
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fx_settlement.py:0
+msgid "Manage this entry through its currency revaluation."
+msgstr "يمكنك إدارة هذا القيد من خلال عملية إعادة تقييم العملات المرتبطة به."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fx_revaluation.py:0
+msgid "Managing revaluations requires currency management and entry posting rights."
+msgstr "تتطلب إعادة التقييم صلاحيتَي إدارة العملات وترحيل القيود."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fx_revaluation.py:0
+msgid "Use the revaluation action."
+msgstr "استخدم إجراء إعادة تقييم العملات."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fx_revaluation.py:0
+msgid "Revaluation evidence cannot be supplied."
+msgstr "لا يمكن إدخال بيانات إعادة التقييم يدويًا."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fx_revaluation.py:0
+msgid "Revaluation evidence cannot be edited."
+msgstr "لا يمكن تعديل بيانات إعادة التقييم."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/controllers/finance_fx_revaluation.py:0
+msgid "Revaluation not found."
+msgstr "لم يتم العثور على عملية إعادة التقييم."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/controllers/finance_currency.py:0
+msgid "Currency not found"
+msgstr "لم يتم العثور على العملة"
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/controllers/finance_currency.py:0
+msgid "Rate not found"
+msgstr "لم يتم العثور على سعر الصرف"
+
+#. module: liwan_finance
+#. odoo-python
 #: code:addons/liwan_finance/controllers/finance_budgets.py:0
 #: code:addons/liwan_finance/models/zatca_service.py:0
 msgid "%(model)s %(id)s does not exist"

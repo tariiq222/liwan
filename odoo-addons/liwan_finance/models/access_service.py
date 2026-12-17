@@ -5,6 +5,7 @@ from .res_company import ZATCA_ENVIRONMENT_PERMISSION
 from odoo.addons.liwan_core.models.access_branch import BranchStrictCapabilities
 
 FINANCE_PERMISSIONS = frozenset({
+    'finance.currency.read', 'finance.currency.manage',
     'finance.invoices.read', 'finance.payments.read',
     'finance.accounts.read', 'finance.accounts.manage', 'finance.journals.read', 'finance.journals.manage',
     'finance.partners.read', 'finance.partners.manage',
@@ -25,6 +26,7 @@ FINANCE_PERMISSIONS = frozenset({
     'finance.payment_terms.read', 'finance.payment_terms.manage',
 })
 FINANCE_PERMISSION_DEPENDENCIES = {
+    'finance.currency.manage': {'finance.currency.read'},
     'finance.zakat.review': {'finance.zakat.read'},
     'finance.zakat.manage': {'finance.zakat.read'},
     'finance.accounts.manage': {'finance.accounts.read'},
@@ -54,6 +56,7 @@ FINANCE_PERMISSION_DEPENDENCIES = {
 # reconciles them (including write-offs); it never posts invoices or journal entries, closes years, changes
 # setup or onboards ZATCA.
 FINANCE_ACCOUNTANT_PERMISSIONS = frozenset({
+    'finance.currency.read',
     'finance.invoices.read', 'finance.invoices.manage',
     'finance.payments.read', 'finance.payments.manage', 'finance.payments.post',
     'finance.partners.read', 'finance.partners.manage',
@@ -66,6 +69,7 @@ FINANCE_ACCOUNTANT_PERMISSIONS = frozenset({
 })
 # Read-only by construction: a new read capability is added here by an explicit decision.
 FINANCE_AUDITOR_PERMISSIONS = frozenset({
+    'finance.currency.read',
     'finance.invoices.read', 'finance.payments.read', 'finance.partners.read',
     'finance.accounts.read', 'finance.journals.read', 'finance.entries.read',
     'finance.bank.read', 'finance.statements.read', 'finance.zakat.read',

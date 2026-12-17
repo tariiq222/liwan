@@ -24,6 +24,8 @@ from . import (
     finance_approval_request,
     finance_settings,
     fiscal_position,
+    fx_revaluation,
+    fx_settlement,
     idempotency,
     integration_registry,
     ir_attachment,

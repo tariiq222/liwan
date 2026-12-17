@@ -59,6 +59,8 @@ def _find_entry(entry_id):
     entry = request.env['account.move'].search([('id', '=', entry_id), *manual_entries_domain()], limit=1)
     if not entry:
         raise MissingError(request.env._('account.move %(id)s does not exist', id=entry_id))
+    if entry.liwan_fx_role and request.httprequest.method not in ('GET', 'HEAD'):
+        raise ApiError(422, 'fx_revaluation_managed', 'Manage this entry through its currency revaluation.')
     return entry
 
 
