@@ -5,6 +5,7 @@ from odoo.addons.liwan_finance.models.vendor_withholding import (
     DEDUCTED,
     GROSS,
     evaluate_lines,
+    is_non_resident,
     line_nature,
     mode_for,
     withholding_options,
@@ -31,7 +32,7 @@ def dump_invoice_withholding(env, company, move_type, partner, lines):
         (index, line['_resolved_taxes'], line_nature(line.get('product'), line.get('_resolved_nature')))
         for index, line in enumerate(lines)
     ]
-    issue, qualifying, missing, options = evaluate_lines(env, company, move_type, partner, facts)
+    issue, qualifying, missing, options = evaluate_lines(env, company, move_type, is_non_resident(partner), facts)
     applicable = mode != 'off' and bool(qualifying)
     return issue, {
         'mode': mode,
@@ -39,6 +40,44 @@ def dump_invoice_withholding(env, company, move_type, partner, lines):
         'options': [dump_option(option) for option in options.values()] if applicable else [],
         'missing_line_indexes': missing if applicable else [],
     }
+
+
+class WithholdingFacts:
+    """What the withholding rows of a page of payments read once for the whole page: each company's options, the
+    Withholding Return tags and the posted cash-basis entries of the reconciliations ``partials``, by partial."""
+
+    def __init__(self, env, partials):
+        self.env = env
+        self._options = {}
+        self._tags = None
+        caba = env['account.move'].search([('tax_cash_basis_rec_id', 'in', partials.ids), ('state', '=', 'posted')]) if partials else env['account.move']
+        self._caba = caba.grouped('tax_cash_basis_rec_id')
+
+    def options(self, company):
+        if company.id not in self._options:
+            self._options[company.id] = withholding_options(self.env, company)
+        return self._options[company.id]
+
+    @property
+    def tags(self):
+        if self._tags is None:
+            self._tags = self.env['liwan.finance.withholding.report']._liwan_withholding_tags()
+        return self._tags
+
+    def cash_basis_moves(self, partials):
+        moves = self.env['account.move']
+        for partial in partials:
+            moves |= self._caba.get(partial, moves)
+        return moves
+
+
+def _partials(counterpart):
+    return counterpart.matched_debit_ids | counterpart.matched_credit_ids
+
+
+def withholding_facts(counterpart):
+    """The ``WithholdingFacts`` of the payments whose receivable/payable journal items are ``counterpart``."""
+    return WithholdingFacts(counterpart.env, _partials(counterpart))
 
 
 def _row(tax, kind, base, amount, currency, stage):
@@ -62,17 +101,18 @@ def _owed(line, tags):
     return bool(line.tax_repartition_line_id.tag_ids & tags)
 
 
-def gross_estimate_rows(allocations, currency):
+def gross_estimate_rows(allocations, currency, facts=None):
     """Estimated G rows of an intended settlement: ``allocations`` is ``[(bill, amount in the bill currency)]``.
 
     The cash-basis entry recognises the bill's G tax in proportion to the amount settled against the bill total."""
     totals = {}
-    tags = currency.env['liwan.finance.withholding.report']._liwan_withholding_tags()
+    facts = facts or WithholdingFacts(currency.env, currency.env['account.partial.reconcile'])
+    tags = facts.tags
     for bill, amount in allocations:
         total = abs(bill.amount_total_in_currency_signed)
         if not total:
             continue
-        options = withholding_options(bill.env, bill.company_id)
+        options = facts.options(bill.company_id)
         factor = amount / total
         for tax_line in bill.line_ids.filtered(
             lambda item: item.tax_line_id.id in options and options[item.tax_line_id.id].kind == GROSS and _owed(item, tags),
@@ -85,12 +125,13 @@ def gross_estimate_rows(allocations, currency):
     return [_row(tax, GROSS, base, amount, currency, 'estimated') for tax, (base, amount) in sorted(totals.items(), key=lambda item: item[0].id)]
 
 
-def gross_posted_rows(payment, counterpart):
+def gross_posted_rows(payment, counterpart, facts):
     """The G rows realised by the payment's reconciliations: the tagged tax lines of the cash-basis entries of its partials."""
-    partials = counterpart.matched_debit_ids | counterpart.matched_credit_ids
-    caba = payment.env['account.move'].search([('tax_cash_basis_rec_id', 'in', partials.ids), ('state', '=', 'posted')])
-    options = withholding_options(payment.env, payment.company_id)
-    tags = payment.env['liwan.finance.withholding.report']._liwan_withholding_tags()
+    caba = facts.cash_basis_moves(_partials(counterpart))
+    if not caba:
+        return []
+    options = facts.options(payment.company_id)
+    tags = facts.tags
     totals = {}
     for move in caba:
         for line in move.line_ids:
@@ -103,8 +144,9 @@ def gross_posted_rows(payment, counterpart):
             for tax, (base, amount, currency) in sorted(totals.items(), key=lambda item: item[0].id)]
 
 
-def dump_payment_withholding(payment, counterpart):
-    """``(withholding_lines, net_amount)`` of a payment; ``counterpart`` are its receivable/payable journal items.
+def dump_payment_withholding(payment, counterpart, facts=None):
+    """``(withholding_lines, net_amount)`` of a payment; ``counterpart`` are its receivable/payable journal items and
+    ``facts`` what a page of payments reads once (``withholding_facts``), read for this payment alone when not given.
 
     D rows are the stock payment withholding lines: estimated on a draft, posted once posted, reversed once cancelled.
     G rows are the company-borne tax of the bills a posted payment settles (realised cash-basis lines), or the estimate of
@@ -116,10 +158,11 @@ def dump_payment_withholding(payment, counterpart):
         stage = 'reversed'
     else:
         stage = 'estimated'
+    facts = facts or withholding_facts(counterpart)
     rows = deducted_rows(payment.withholding_line_ids, currency, stage)
     deducted = sum(row['amount'] for row in rows) if stage != 'reversed' else 0.0
     if payment.state in POSTED_STATES:
-        rows += gross_posted_rows(payment, counterpart)
+        rows += gross_posted_rows(payment, counterpart, facts)
     elif payment.state == 'draft' and payment.liwan_intent_ids:
-        rows += gross_estimate_rows([(row.move_line_id.move_id, row.amount) for row in payment.liwan_intent_ids], currency)
+        rows += gross_estimate_rows([(row.move_line_id.move_id, row.amount) for row in payment.liwan_intent_ids], currency, facts)
     return rows, currency.round(payment.amount - deducted) + 0.0

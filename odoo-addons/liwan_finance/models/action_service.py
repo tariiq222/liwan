@@ -13,7 +13,13 @@ from odoo import api, models
 from .approval_control import canonical, post_block
 from .posting_source import source_managed
 from .purchase_tax import invoice_tax_post_block
-from .vendor_withholding import REQUIRED, advance_blocked, missing_coverage
+from .vendor_withholding import (
+    BILL_FIRST,
+    REALLOCATION,
+    REQUIRED,
+    advance_blocked,
+    missing_coverage,
+)
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_finance.models.posting_gate import (
     accounting_date,
@@ -169,11 +175,13 @@ class LiwanFinanceActions(models.AbstractModel):
         frozen = 'approval_frozen' if payment.state == 'draft' and canonical(payment).liwan_approval_request_id else None
         # The same evaluator as the posting: a staged settlement of an uncovered bill, or a withholding payment that
         # would settle something it was not registered for.
-        uncovered = REQUIRED if payment.state == 'draft' and (
-            (payment.liwan_intent_ids and missing_coverage(payment.liwan_intent_ids.move_line_id.move_id))
-            or advance_blocked(payment)
-        ) else None
-        reused = REQUIRED if payment.withholding_line_ids else None
+        uncovered = None
+        if payment.state == 'draft':
+            if payment.liwan_intent_ids and missing_coverage(payment.liwan_intent_ids.move_line_id.move_id):
+                uncovered = REQUIRED
+            elif advance_blocked(payment):
+                uncovered = BILL_FIRST
+        reused = REALLOCATION if payment.withholding_line_ids else None
         # A cancelled withholding payment stays final (its lines were computed for the bills it settled).
         revival_block = 'payment_intent_stale' if payment.withholding_line_ids else None
         offers = [

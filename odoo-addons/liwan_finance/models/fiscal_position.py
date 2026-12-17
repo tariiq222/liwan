@@ -362,10 +362,18 @@ def tax_edit_guard_reason(tax, changed_fields):
 
 
 def withholding_tax_in_use(tax):
-    """Whether an open document uses the withholding ``tax``: a draft vendor bill, or a posted one not yet settled."""
+    """Whether an open document uses the withholding ``tax``: a draft vendor bill, or a posted one not yet settled.
+
+    Searched in the tax's company and every branch under it the caller belongs to, active or not: a branch bill may
+    carry its root's tax while the caller works in the root alone."""
     if not is_wht_tax(tax):
         return False
-    return bool(tax.env['account.move.line'].search_count([
+    env = tax.env
+    owner = tax.company_id
+    companies = env.user.company_ids.filtered(lambda company: company == owner or owner in company.parent_ids)
+    allowed = [*(env.company & companies).ids, *(companies - env.company).ids]
+    lines = env['account.move.line'].with_context(allowed_company_ids=allowed) if allowed else env['account.move.line']
+    return bool(lines.search_count([
         ('tax_ids', 'in', tax.ids), ('move_id.move_type', 'in', ('in_invoice', 'in_refund')),
         '|', ('parent_state', '=', 'draft'),
         '&', ('parent_state', '=', 'posted'), ('move_id.payment_state', 'not in', ('paid', 'reversed', 'in_payment')),

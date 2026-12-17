@@ -37,8 +37,17 @@ describe('vendor withholding contracts', () => {
   it('previews a registration with its blockers and never accepts typed withholding on the register body', () => {
     const preview = { amount: 1000, net_amount: 950, currency: 'SAR', withholding_lines: [DEDUCTED], blockers: [] }
     expect(FinancePaymentWithholdingPreviewSchema.parse(preview)).toEqual(preview)
-    expect(FinancePaymentWithholdingPreviewSchema.parse({ ...preview, blockers: ['withholding_required'] }).blockers).toEqual(['withholding_required'])
-    expect(() => FinancePaymentWithholdingPreviewSchema.parse({ ...preview, blockers: ['period_locked'] })).toThrow()
+    const details = { invoice_ids: [4], lines: { 4: [1] }, setup: [], full_amount: null }
+    const required = { code: 'withholding_required', details }
+    expect(FinancePaymentWithholdingPreviewSchema.parse({ ...preview, blockers: [required] }).blockers).toEqual([required])
+    const split = { code: 'withholding_split_required', details: { invoice_ids: [4, 5], lines: {}, setup: [], full_amount: 2000 } }
+    expect(FinancePaymentWithholdingPreviewSchema.parse({ ...preview, blockers: [split] }).blockers).toEqual([split])
+    const setup = { code: 'withholding_setup_missing', details: { ...details, lines: {}, setup: ['tax_active', 'tax_cash_basis_journal_id'] } }
+    expect(FinancePaymentWithholdingPreviewSchema.parse({ ...preview, blockers: [setup] }).blockers).toEqual([setup])
+    expect(() => FinancePaymentWithholdingPreviewSchema.parse({ ...preview, blockers: ['withholding_required'] })).toThrow()
+    expect(() => FinancePaymentWithholdingPreviewSchema.parse({ ...preview, blockers: [{ ...required, code: 'period_locked' }] })).toThrow()
+    expect(() => FinancePaymentWithholdingPreviewSchema.parse({ ...preview, blockers: [{ ...setup, details: { ...setup.details, setup: ['journal'] } }] })).toThrow()
+    expect(() => FinancePaymentWithholdingPreviewSchema.parse({ ...preview, blockers: [{ ...required, details: { invoice_ids: [4] } }] })).toThrow()
     const register = { invoice_ids: [1], amount: 1000, payment_date: '2026-10-10', journal_id: 3 }
     expect(() => FinancePaymentRegisterSchema.parse({ ...register, withholding_lines: [DEDUCTED] })).toThrow()
   })
@@ -53,7 +62,10 @@ describe('vendor withholding contracts', () => {
   })
 
   it('explains withholding refusals as blocked actions', () => {
-    for (const reason of ['withholding_required', 'withholding_setup_missing', 'withholding_split_required', 'withholding_mixed']) {
+    for (const reason of [
+      'withholding_required', 'withholding_bill_first', 'withholding_registration_required', 'withholding_payment_reallocation',
+      'withholding_setup_missing', 'withholding_split_required', 'withholding_mixed',
+    ]) {
       expect(FinanceActionBlockReasonSchema.parse(reason)).toBe(reason)
     }
   })

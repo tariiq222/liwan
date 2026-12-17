@@ -24131,6 +24131,9 @@
           "withholding_tax_invalid",
           "withholding_not_service",
           "withholding_required",
+          "withholding_bill_first",
+          "withholding_registration_required",
+          "withholding_payment_reallocation",
           "withholding_setup_missing",
           "withholding_split_required"
         ],
@@ -25452,6 +25455,9 @@
                     "withholding_tax_invalid",
                     "withholding_not_service",
                     "withholding_required",
+                    "withholding_bill_first",
+                    "withholding_registration_required",
+                    "withholding_payment_reallocation",
                     "withholding_setup_missing",
                     "withholding_split_required"
                   ],
@@ -27010,6 +27016,9 @@
                     "withholding_tax_invalid",
                     "withholding_not_service",
                     "withholding_required",
+                    "withholding_bill_first",
+                    "withholding_registration_required",
+                    "withholding_payment_reallocation",
                     "withholding_setup_missing",
                     "withholding_split_required"
                   ],
@@ -27424,6 +27433,9 @@
                     "withholding_tax_invalid",
                     "withholding_not_service",
                     "withholding_required",
+                    "withholding_bill_first",
+                    "withholding_registration_required",
+                    "withholding_payment_reallocation",
                     "withholding_setup_missing",
                     "withholding_split_required"
                   ],
@@ -30890,6 +30902,9 @@
                     "withholding_tax_invalid",
                     "withholding_not_service",
                     "withholding_required",
+                    "withholding_bill_first",
+                    "withholding_registration_required",
+                    "withholding_payment_reallocation",
                     "withholding_setup_missing",
                     "withholding_split_required"
                   ],
@@ -34506,6 +34521,9 @@
                         "withholding_tax_invalid",
                         "withholding_not_service",
                         "withholding_required",
+                        "withholding_bill_first",
+                        "withholding_registration_required",
+                        "withholding_payment_reallocation",
                         "withholding_setup_missing",
                         "withholding_split_required"
                       ],
@@ -34807,6 +34825,9 @@
                     "withholding_tax_invalid",
                     "withholding_not_service",
                     "withholding_required",
+                    "withholding_bill_first",
+                    "withholding_registration_required",
+                    "withholding_payment_reallocation",
                     "withholding_setup_missing",
                     "withholding_split_required"
                   ],
@@ -35879,6 +35900,9 @@
                               "withholding_tax_invalid",
                               "withholding_not_service",
                               "withholding_required",
+                              "withholding_bill_first",
+                              "withholding_registration_required",
+                              "withholding_payment_reallocation",
                               "withholding_setup_missing",
                               "withholding_split_required"
                             ],
@@ -36367,6 +36391,9 @@
                         "withholding_tax_invalid",
                         "withholding_not_service",
                         "withholding_required",
+                        "withholding_bill_first",
+                        "withholding_registration_required",
+                        "withholding_payment_reallocation",
                         "withholding_setup_missing",
                         "withholding_split_required"
                       ],
@@ -36668,6 +36695,9 @@
                     "withholding_tax_invalid",
                     "withholding_not_service",
                     "withholding_required",
+                    "withholding_bill_first",
+                    "withholding_registration_required",
+                    "withholding_payment_reallocation",
                     "withholding_setup_missing",
                     "withholding_split_required"
                   ],
@@ -37448,6 +37478,9 @@
                         "withholding_tax_invalid",
                         "withholding_not_service",
                         "withholding_required",
+                        "withholding_bill_first",
+                        "withholding_registration_required",
+                        "withholding_payment_reallocation",
                         "withholding_setup_missing",
                         "withholding_split_required"
                       ],
@@ -40027,6 +40060,9 @@
                         "withholding_tax_invalid",
                         "withholding_not_service",
                         "withholding_required",
+                        "withholding_bill_first",
+                        "withholding_registration_required",
+                        "withholding_payment_reallocation",
                         "withholding_setup_missing",
                         "withholding_split_required"
                       ],
@@ -40323,6 +40359,9 @@
                     "withholding_tax_invalid",
                     "withholding_not_service",
                     "withholding_required",
+                    "withholding_bill_first",
+                    "withholding_registration_required",
+                    "withholding_payment_reallocation",
                     "withholding_setup_missing",
                     "withholding_split_required"
                   ],
@@ -40689,6 +40728,9 @@
                               "withholding_tax_invalid",
                               "withholding_not_service",
                               "withholding_required",
+                              "withholding_bill_first",
+                              "withholding_registration_required",
+                              "withholding_payment_reallocation",
                               "withholding_setup_missing",
                               "withholding_split_required"
                             ],
@@ -40803,6 +40845,9 @@
                           "withholding_tax_invalid",
                           "withholding_not_service",
                           "withholding_required",
+                          "withholding_bill_first",
+                          "withholding_registration_required",
+                          "withholding_payment_reallocation",
                           "withholding_setup_missing",
                           "withholding_split_required"
                         ],
@@ -41198,6 +41243,9 @@
                         "withholding_tax_invalid",
                         "withholding_not_service",
                         "withholding_required",
+                        "withholding_bill_first",
+                        "withholding_registration_required",
+                        "withholding_payment_reallocation",
                         "withholding_setup_missing",
                         "withholding_split_required"
                       ],
@@ -41312,6 +41360,9 @@
                     "withholding_tax_invalid",
                     "withholding_not_service",
                     "withholding_required",
+                    "withholding_bill_first",
+                    "withholding_registration_required",
+                    "withholding_payment_reallocation",
                     "withholding_setup_missing",
                     "withholding_split_required"
                   ],
@@ -42014,6 +42065,9 @@
                             "withholding_tax_invalid",
                             "withholding_not_service",
                             "withholding_required",
+                            "withholding_bill_first",
+                            "withholding_registration_required",
+                            "withholding_payment_reallocation",
                             "withholding_setup_missing",
                             "withholding_split_required"
                           ],
@@ -42310,6 +42364,9 @@
                         "withholding_tax_invalid",
                         "withholding_not_service",
                         "withholding_required",
+                        "withholding_bill_first",
+                        "withholding_registration_required",
+                        "withholding_payment_reallocation",
                         "withholding_setup_missing",
                         "withholding_split_required"
                       ],
@@ -42671,6 +42728,9 @@
                             "withholding_tax_invalid",
                             "withholding_not_service",
                             "withholding_required",
+                            "withholding_bill_first",
+                            "withholding_registration_required",
+                            "withholding_payment_reallocation",
                             "withholding_setup_missing",
                             "withholding_split_required"
                           ],
@@ -42967,6 +43027,9 @@
                         "withholding_tax_invalid",
                         "withholding_not_service",
                         "withholding_required",
+                        "withholding_bill_first",
+                        "withholding_registration_required",
+                        "withholding_payment_reallocation",
                         "withholding_setup_missing",
                         "withholding_split_required"
                       ],
@@ -43297,6 +43360,80 @@
         ],
         "type": "object"
       },
+      "FinancePaymentWithholdingBlockerSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              "withholding_required",
+              "withholding_bill_first",
+              "withholding_registration_required",
+              "withholding_payment_reallocation",
+              "withholding_setup_missing",
+              "withholding_split_required"
+            ],
+            "type": "string"
+          },
+          "details": {
+            "additionalProperties": false,
+            "properties": {
+              "full_amount": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "invoice_ids": {
+                "items": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "lines": {
+                "additionalProperties": {
+                  "items": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "propertyNames": {
+                  "pattern": "^\\d+$",
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "setup": {
+                "items": {
+                  "enum": [
+                    "tax_active",
+                    "withholding_sequence_id",
+                    "tax_cash_basis_journal_id"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "invoice_ids",
+              "lines",
+              "setup",
+              "full_amount"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "code",
+          "details"
+        ],
+        "type": "object"
+      },
       "FinancePaymentWithholdingLineSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -43364,12 +43501,77 @@
           },
           "blockers": {
             "items": {
-              "enum": [
-                "withholding_required",
-                "withholding_setup_missing",
-                "withholding_split_required"
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "enum": [
+                    "withholding_required",
+                    "withholding_bill_first",
+                    "withholding_registration_required",
+                    "withholding_payment_reallocation",
+                    "withholding_setup_missing",
+                    "withholding_split_required"
+                  ],
+                  "type": "string"
+                },
+                "details": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "full_amount": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "invoice_ids": {
+                      "items": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "type": "array"
+                    },
+                    "lines": {
+                      "additionalProperties": {
+                        "items": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "type": "array"
+                      },
+                      "propertyNames": {
+                        "pattern": "^\\d+$",
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
+                    "setup": {
+                      "items": {
+                        "enum": [
+                          "tax_active",
+                          "withholding_sequence_id",
+                          "tax_cash_basis_journal_id"
+                        ],
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "invoice_ids",
+                    "lines",
+                    "setup",
+                    "full_amount"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "code",
+                "details"
               ],
-              "type": "string"
+              "type": "object"
             },
             "type": "array"
           },
@@ -100091,6 +100293,9 @@
                         "withholding_tax_invalid",
                         "withholding_not_service",
                         "withholding_required",
+                        "withholding_bill_first",
+                        "withholding_registration_required",
+                        "withholding_payment_reallocation",
                         "withholding_setup_missing",
                         "withholding_split_required"
                       ],
@@ -100386,6 +100591,9 @@
                     "withholding_tax_invalid",
                     "withholding_not_service",
                     "withholding_required",
+                    "withholding_bill_first",
+                    "withholding_registration_required",
+                    "withholding_payment_reallocation",
                     "withholding_setup_missing",
                     "withholding_split_required"
                   ],
@@ -100809,6 +101017,9 @@
                               "withholding_tax_invalid",
                               "withholding_not_service",
                               "withholding_required",
+                              "withholding_bill_first",
+                              "withholding_registration_required",
+                              "withholding_payment_reallocation",
                               "withholding_setup_missing",
                               "withholding_split_required"
                             ],
@@ -101097,6 +101308,9 @@
                         "withholding_tax_invalid",
                         "withholding_not_service",
                         "withholding_required",
+                        "withholding_bill_first",
+                        "withholding_registration_required",
+                        "withholding_payment_reallocation",
                         "withholding_setup_missing",
                         "withholding_split_required"
                       ],

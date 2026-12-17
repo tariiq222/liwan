@@ -10,7 +10,7 @@ from .parsing import (
     reject_unknown,
     require_keys,
 )
-from .withholding import dump_payment_withholding
+from .withholding import dump_payment_withholding, withholding_facts
 from odoo.addons.liwan_api.controllers.common import ApiError
 
 REGISTER_FIELDS = frozenset({'invoice_ids', 'amount', 'payment_date', 'journal_id', 'payment_method_line_id', 'memo'})
@@ -58,12 +58,13 @@ def exchange_difference(payment):
     return company.currency_id.round(total)
 
 
-def dump_payment(payment, write_block=UNSET, *, detail=True):
-    """``write_block`` is the tenant's write refusal when the caller already knows it (a list asks once)."""
+def dump_payment(payment, write_block=UNSET, *, detail=True, withholding=None):
+    """``write_block`` is the tenant's write refusal when the caller already knows it (a list asks once), and
+    ``withholding`` the withholding facts of the page (``withholding_facts``), read once by a list."""
     draft = payment.state == 'draft'
     unallocated = 0 if draft else payment.currency_id.round(unallocated_amount(payment))
     invoices = payment.env['account.move'] if draft else allocated_invoices(payment)
-    withholding_lines, net_amount = dump_payment_withholding(payment, counterpart_lines(payment))
+    withholding_lines, net_amount = dump_payment_withholding(payment, counterpart_lines(payment), withholding)
     result = {
         'id': payment.id,
         'name': dump_number(payment.name),
@@ -96,7 +97,8 @@ def dump_payment(payment, write_block=UNSET, *, detail=True):
 
 def dump_payments(payments):
     write_block = payments.env['liwan.finance.actions']._liwan_write_block()
-    return [dump_payment(payment, write_block, detail=False) for payment in payments]
+    withholding = withholding_facts(payments.move_id.line_ids.filtered(lambda line: line.account_id.account_type in RECEIVABLE_PAYABLE))
+    return [dump_payment(payment, write_block, detail=False, withholding=withholding) for payment in payments]
 
 
 def parse_payment_register(payload):

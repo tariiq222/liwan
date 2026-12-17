@@ -1,6 +1,15 @@
 import { z } from 'zod'
 import { FinanceApprovalDetailSchema, FinanceApprovalSummarySchema } from './approvals'
-import { currency, day, FinanceRefSchema, financeActions, id, list } from './shared'
+import {
+  currency,
+  day,
+  FinanceRefSchema,
+  financeActions,
+  financeWithholdingSettlementReasons,
+  FinanceWithholdingRefusalDetailsSchema,
+  id,
+  list,
+} from './shared'
 
 export const FinanceWithholdingKindSchema = z.enum(['D', 'G'])
 
@@ -71,14 +80,20 @@ export const FinancePaymentTransferResultSchema = z.object({
   inbound: FinancePaymentDetailSchema,
 }).strict()
 
+/** A refusal a withholding registration would meet: its code and the details its error would carry. */
+export const FinancePaymentWithholdingBlockerSchema = z.object({
+  code: z.enum(financeWithholdingSettlementReasons),
+  details: FinanceWithholdingRefusalDetailsSchema,
+}).strict()
+
 /** POST /finance/payments/withholding-preview (`finance.payments.manage`): the registration body, nothing persisted. */
 export const FinancePaymentWithholdingPreviewSchema = z.object({
   amount: z.number(),
   net_amount: z.number(),
   currency,
   withholding_lines: z.array(FinancePaymentWithholdingLineSchema),
-  /** The refusal codes the registration would meet now (`withholding_required`, `withholding_setup_missing`, `withholding_split_required`). */
-  blockers: z.array(z.enum(['withholding_required', 'withholding_setup_missing', 'withholding_split_required'])),
+  /** The withholding refusal the registration would meet now, with the bills, lines or setup it concerns. */
+  blockers: z.array(FinancePaymentWithholdingBlockerSchema),
 }).strict()
 
 export type FinancePaymentAction = z.infer<typeof FinancePaymentActionSchema>
@@ -89,4 +104,5 @@ export type FinancePaymentPost = z.infer<typeof FinancePaymentPostSchema>
 export type FinancePaymentTransferResult = z.infer<typeof FinancePaymentTransferResultSchema>
 export type FinanceWithholdingKind = z.infer<typeof FinanceWithholdingKindSchema>
 export type FinancePaymentWithholdingLine = z.infer<typeof FinancePaymentWithholdingLineSchema>
+export type FinancePaymentWithholdingBlocker = z.infer<typeof FinancePaymentWithholdingBlockerSchema>
 export type FinancePaymentWithholdingPreview = z.infer<typeof FinancePaymentWithholdingPreviewSchema>

@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Two registrations of one withholding bill in separate transactions: the second waits for nothing and settles nothing."""
+"""Two registrations of one withholding bill, or two refunds of one open credit, in separate transactions: the second
+waits for nothing and settles nothing."""
 from contextlib import contextmanager
 from uuid import uuid4
 
@@ -12,7 +13,10 @@ from odoo.addons.liwan_finance.models.account_tax import WITHHOLDING_SEQUENCE_CO
 from odoo.addons.liwan_finance.models.approval_control import lock
 from odoo.addons.liwan_finance.models.fiscal_position import resolve_template_record
 from odoo.addons.liwan_finance.models.payment_intent import pin_withholding_outstanding
-from odoo.addons.liwan_finance.models.vendor_withholding import check_register
+from odoo.addons.liwan_finance.models.vendor_withholding import (
+    check_advance_payment,
+    check_register,
+)
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -97,3 +101,54 @@ class TestFinanceWithholdingRaces(TransactionCase):
                 self.assertEqual(len(payments.withholding_line_ids), 1)
                 self.assertTrue(payments.withholding_line_ids.name.startswith('WHT/'))
                 self.assertEqual(payments.withholding_line_ids.amount, 50)
+
+    @contextmanager
+    def committed_credit(self):
+        """A non-resident customer with an open credit note of 500 under ``enforce``, committed, removed afterwards."""
+        self.assertTrue(self.env.cr.dbname.startswith('liwan_scratch_'), 'committed fixtures require a scratch database')
+        tag = uuid4().hex[:8]
+        with self.registry.cursor() as cursor:
+            env = self._env(cursor)
+            settings = env['liwan.finance.settings']._liwan_current()
+            mode = settings.vendor_withholding
+            settings.vendor_withholding = 'enforce'
+            partner = env['res.partner'].create({'name': f'Race customer {tag}', 'liwan_party': True, 'liwan_non_resident': True})
+            credit = env['account.move'].create({
+                'move_type': 'out_refund', 'partner_id': partner.id, 'invoice_date': '2026-10-05', 'date': '2026-10-05',
+                'invoice_line_ids': [Command.create({
+                    'name': f'Returned {tag}', 'quantity': 1, 'price_unit': 500, 'tax_ids': [Command.clear()],
+                })],
+            })
+            credit.action_post()
+            cursor.commit()
+        try:
+            yield partner.id
+        finally:
+            with self.registry.cursor() as cursor:
+                env = self._env(cursor)
+                payments = env['account.payment'].search([('partner_id', '=', partner.id)])
+                Model.unlink(payments)
+                Model.unlink(env['account.move'].browse(credit.id).with_context(force_delete=True))
+                env['res.partner'].browse(partner.id).unlink()
+                env['liwan.finance.settings'].browse(settings.id).vendor_withholding = mode
+                cursor.commit()
+
+    def _refund(self, env, partner_id):
+        """What ``POST /payments/standalone`` does for a refund of 300 to the customer, in ``env``'s transaction."""
+        journal = env['account.journal'].search([('company_id', '=', env.company.id), ('type', '=', 'bank')], limit=1)
+        payment = env['account.payment'].create({
+            'payment_type': 'outbound', 'partner_type': 'customer', 'partner_id': partner_id, 'amount': 300,
+            'date': '2026-10-10', 'journal_id': journal.id,
+        })
+        check_advance_payment(payment)
+        return payment
+
+    def test_the_second_refund_of_one_open_credit_is_refused_while_the_first_is_checked(self):
+        with self.committed_credit() as partner_id:
+            with self.registry.cursor() as first, self.registry.cursor() as second:
+                self._refund(self._env(first), partner_id)
+                with self.assertRaises(LiwanAccessRule) as caught:
+                    self._refund(self._env(second), partner_id)
+                self.assertEqual((caught.exception.status, caught.exception.code), (409, 'conflict'))
+                second.rollback()
+                first.rollback()

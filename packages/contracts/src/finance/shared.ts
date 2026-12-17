@@ -29,11 +29,44 @@ export const financeTaxBlockReasons = [
   'invalid_tax_mapping',
 ] as const
 
+/**
+ * The refusals of a settlement under vendor withholding, each with its own remedy:
+ * - `withholding_required`: a service line of a non-resident vendor's bill carries no withholding tax (add it to the bill);
+ * - `withholding_bill_first`: money to a non-resident vendor with no bill, an advance, a refund beyond the open credit or
+ *   an entry booked by hand on the payable (register the vendor bill first);
+ * - `withholding_registration_required`: a bill with a deducted tax settled by anything but a payment registered
+ *   against it, such as a bank line or a plain payment (register a payment on the bill);
+ * - `withholding_payment_reallocation`: a payment that carries withholding set against what it was not registered for
+ *   (cancel it and register it again against the bills);
+ * - `withholding_setup_missing`: the company lacks what the bills' withholding taxes need (`details.setup`);
+ * - `withholding_split_required`: a partial payment of several bills with a deducted tax (register bill by bill, or pay
+ *   `details.full_amount` together).
+ */
+export const financeWithholdingSettlementReasons = [
+  'withholding_required', 'withholding_bill_first', 'withholding_registration_required',
+  'withholding_payment_reallocation', 'withholding_setup_missing', 'withholding_split_required',
+] as const
+
 /** Vendor withholding: a wrong selection on a line, and the refusals of a settlement. */
 export const financeWithholdingBlockReasons = [
   'withholding_duplicate', 'withholding_mixed', 'withholding_tax_invalid', 'withholding_not_service',
-  'withholding_required', 'withholding_setup_missing', 'withholding_split_required',
+  ...financeWithholdingSettlementReasons,
 ] as const
+
+/** What the setup a withholding settlement needs lacks (`withholding_setup_missing`). */
+export const FinanceWithholdingSetupProblemSchema = z.enum(['tax_active', 'withholding_sequence_id', 'tax_cash_basis_journal_id'])
+
+/**
+ * The `details` of every withholding settlement refusal, as the error of a route and as a preview blocker: the bills it
+ * concerns, the uncovered line indexes per bill (`withholding_required`), the missing setup (`withholding_setup_missing`)
+ * and the amount that pays the bills in full together (`withholding_split_required`, else null).
+ */
+export const FinanceWithholdingRefusalDetailsSchema = z.object({
+  invoice_ids: z.array(id),
+  lines: z.record(z.string().regex(/^\d+$/), z.array(z.number().int().nonnegative())),
+  setup: z.array(FinanceWithholdingSetupProblemSchema),
+  full_amount: z.number().nullable(),
+}).strict()
 
 /**
  * Why an action a record's state and the caller's role offer is refused right now. Each is the `code` of the refusal the

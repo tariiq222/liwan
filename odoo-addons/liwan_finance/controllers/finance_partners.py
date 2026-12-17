@@ -148,10 +148,14 @@ def _require_shared_party_authority(partner):
 
 
 def _write_non_resident(partner, parsed):
-    """Declare the tax residence through the customers service, the one writer of a party."""
+    """Declare the tax residence through the customers service, the one writer of a party.
+
+    Only a declaration needs the shared party authority: setting the flag, or changing it. A value that changes nothing
+    (``false`` on a new party included) is accepted from a branch alone."""
     if 'non_resident' not in parsed:
         return
-    _require_shared_party_authority(partner)
+    if parsed['non_resident'] or partner.liwan_non_resident != parsed['non_resident']:
+        _require_shared_party_authority(partner)
     request.env['liwan.customers.service']._liwan_set_non_resident(partner, parsed['non_resident'])
 
 

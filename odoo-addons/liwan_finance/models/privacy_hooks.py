@@ -116,6 +116,16 @@ class LiwanFinancePrivacyHooks(models.AbstractModel):
         ]
 
     @api.model
+    def _liwan_subject_retained_tax_residence(self, partners):
+        """A party Finance holds documents of keeps its declared tax residence with them (owner decision 2): its open
+        bills are still paid under the withholding they were posted with."""
+        subject = self._liwan_finance_subject(partners)
+        holders = self.env['res.partner']
+        for key in (DOCUMENT_KEY, LINE_KEY, PAYMENT_KEY, STATEMENT_KEY):
+            holders |= subject[key].partner_id
+        return super()._liwan_subject_retained_tax_residence(partners) | (partners & (holders | holders.commercial_partner_id))
+
+    @api.model
     def _liwan_subject_erase(self, partners):
         drafts = self._liwan_finance_search('account.move', draft_domain(partners))
         service = self.env['liwan.access.service']

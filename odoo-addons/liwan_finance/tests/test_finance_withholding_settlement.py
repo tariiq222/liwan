@@ -4,12 +4,22 @@ from odoo import Command
 from odoo.exceptions import AccessError, UserError
 from odoo.tests import tagged
 
+from .common import MANAGER_LOGIN, MANAGER_PASSWORD, company_values
 from .test_finance_vendor_withholding import VendorWithholdingCase
 from .write_common import INVOICES, PASSWORD, PAYMENTS
+from odoo.addons.liwan_api.tests.tenant_export_support import (
+    assert_contribution,
+    column,
+    rows_of,
+)
+from odoo.addons.liwan_finance.serializers.payment import dump_payments
 
 REPORT = '/api/v1/finance/reports/withholding'
 PREVIEW = f'{PAYMENTS}/withholding-preview'
 OCTOBER = '?date_from=2026-10-01&date_to=2026-10-31'
+# What a further row of the payment list costs in queries: its own records only (7 measured). Before the page read the
+# withholding setup once, each row resolved the company's 16 withholding taxes and the return tags again.
+PER_ROW_QUERIES = 10
 NOVEMBER = '?date_from=2026-11-01&date_to=2026-11-30'
 
 
@@ -101,11 +111,75 @@ class TestFinanceWithholdingSettlement(VendorWithholdingCase):
     def test_a_grouped_partial_payment_of_deducted_bills_must_be_split(self):
         first = self.bill(self.service_line(self.rent_d))
         second = self.bill(self.service_line(self.rent_d))
-        result = self.api('POST', PAYMENTS, json=self.pay_body([first, second], amount=1500, payment_date='2026-10-10'))
+        body = self.pay_body([first, second], amount=1500, payment_date='2026-10-10')
+        result = self.api('POST', PAYMENTS, json=body)
         self.assertRefused(result, 422, 'withholding_split_required')
+        split = {'invoice_ids': sorted([first['id'], second['id']]), 'lines': {}, 'setup': [], 'full_amount': 2000}
+        self.assertEqual({key: value for key, value in result.json()['details'].items() if key != 'detail'}, split)
+        self.assertEqual(self.api('POST', PREVIEW, json=body).json()['blockers'], [{'code': 'withholding_split_required', 'details': split}])
         full = self.api('POST', PAYMENTS, json=self.pay_body([first, second], payment_date='2026-10-10'))
         self.assertEqual(full.status_code, 201, full.text)
         self.assertEqual(full.json()['net_amount'], 1900)
+
+    def test_a_grouped_payment_at_the_early_discount_is_a_partial_payment_and_is_split(self):
+        """Stock books no discount write-off on a payment with withholding lines, so the discounted amount settles part."""
+        term = self.env['account.payment.term'].create({
+            'name': 'Two percent in ten days', 'early_discount': True, 'discount_percentage': 2, 'discount_days': 10,
+            'line_ids': [Command.create({'value': 'percent', 'value_amount': 100, 'nb_days': 30})],
+        })
+        first = self.bill(self.service_line(self.rent_d), payment_term_id=term.id)
+        second = self.bill(self.service_line(self.rent_d), payment_term_id=term.id)
+        wizard = self.env['account.payment.register'].with_context(
+            active_model='account.move', active_ids=[first['id'], second['id']],
+        ).create({'payment_date': '2026-10-10', 'journal_id': self.bank.id, 'group_payment': True})
+        self.assertTrue(wizard.early_payment_discount_mode)
+        self.assertLess(wizard.amount, 2000)
+        result = self.api('POST', PAYMENTS, json=self.pay_body([first, second], amount=wizard.amount, payment_date='2026-10-10'))
+        self.assertRefused(result, 422, 'withholding_split_required')
+        self.assertEqual((self.residual(first), self.residual(second)), (1000, 1000))
+
+    # ---- credit notes ----
+
+    def test_a_credit_note_of_a_withheld_bill_offsets_it_and_the_rest_withholds_in_proportion(self):
+        self.set_mode('enforce')
+        bill = self.bill(self.service_line(self.rent_d))
+        credit = self.bill(self.service_line(self.rent_d, price=400), move_type='in_refund')
+        moves = self.env['account.move'].browse([bill['id'], credit['id']])
+        moves.line_ids.filtered(lambda line: line.account_id.account_type == 'liability_payable').with_user(self.manager).with_company(self.company).reconcile()
+        self.assertEqual(self.residual(bill), 600)
+        payment = self.paid({**bill, 'amount_residual': 600})
+        self.assertEqual([(row['base'], row['amount']) for row in payment['withholding_lines']], [(600, 30)])
+        self.assertEqual((payment['net_amount'], self.residual(bill)), (570, 0))
+
+    def test_a_vendor_refund_of_a_withheld_credit_note_is_registered(self):
+        self.set_mode('enforce')
+        credit = self.bill(self.service_line(self.rent_d, price=400), move_type='in_refund')
+        result = self.pay(credit)
+        self.assertEqual(result.status_code, 201, result.text)
+        self.assertEqual(result.json()['payment_type'], 'inbound')
+        self.assertEqual(self.residual(credit), 0)
+
+    # ---- who may register ----
+
+    def test_payments_manage_alone_registers_a_deducted_payment(self):
+        """The smallest roles that pay bills withhold: ``finance.payments.manage`` (with the keys it requires) stages a
+        draft whose withholding lines stock creates, and with ``finance.payments.post`` it pays at once."""
+        keys = ['finance.payments.manage', 'finance.payments.read', 'finance.invoices.read']
+        stager = self.user_with('wht_payer_only', keys)
+        poster = self.user_with('wht_payer_poster', [*keys, 'finance.payments.post'])
+        self.payment_mode('draft_then_post')
+        staged_bill = self.bill(self.service_line(self.rent_d))
+        self.authenticate(stager.login, PASSWORD)
+        draft = self.paid(staged_bill)
+        self.assertEqual((draft['state'], draft['net_amount']), ('draft', 950))
+        self.assertEqual(len(self.env['account.payment'].browse(draft['id']).withholding_line_ids), 1)
+        self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
+        self.payment_mode('immediate')
+        bill = self.bill(self.service_line(self.rent_d))
+        self.authenticate(poster.login, PASSWORD)
+        payment = self.paid(bill)
+        self.assertEqual((payment['net_amount'], [row['stage'] for row in payment['withholding_lines']]), (950, ['posted']))
+        self.assertEqual(self.residual(bill), 0)
 
     # ---- G: company-borne ----
 
@@ -126,6 +200,15 @@ class TestFinanceWithholdingSettlement(VendorWithholdingCase):
         self.assertEqual(october, (400, 21.05))
         self.assertEqual(november, (600, 31.58))
         self.assertAlmostEqual(october[1] + november[1], 52.63)
+
+    def test_undoing_a_partial_gross_settlement_after_its_period_locked_nets_the_next_period(self):
+        bill = self.bill(self.service_line(self.rent_g))
+        payment = self.env['account.payment'].browse(self.paid(bill, amount=400)['id'])
+        self.company.tax_lock_date = '2026-10-31'
+        payment.move_id.line_ids.filtered(lambda line: line.account_id.account_type == 'liability_payable').remove_move_reconcile()
+        # The closed period keeps the 40% it reported; the reversal of the cash-basis entry lands in the next one.
+        self.assertEqual(self.report_rows()[self.rent_g.id], (400, 21.05))
+        self.assertEqual(self.report_rows(NOVEMBER)[self.rent_g.id], (-400, -21.05))
 
     def test_vat_and_withholding_on_the_same_line_keep_both_reports(self):
         bill = self.bill(self.service_line(self.rent_d))
@@ -191,7 +274,7 @@ class TestFinanceWithholdingSettlement(VendorWithholdingCase):
         body = {'payment_type': 'outbound', 'partner_id': self.overseas.id, 'amount': 100,
                 'payment_date': '2026-10-10', 'journal_id': self.bank.id}
         self.set_mode('enforce')
-        self.assertRefused(self.api('POST', f'{PAYMENTS}/standalone', json=body), 422, 'withholding_required', 'partner_id')
+        self.assertRefused(self.api('POST', f'{PAYMENTS}/standalone', json=body), 422, 'withholding_bill_first', 'partner_id')
         resident = self.api('POST', f'{PAYMENTS}/standalone', json={**body, 'partner_id': self.resident_foreign.id})
         self.assertEqual(resident.status_code, 201, resident.text)
         self.set_mode('suggest')
@@ -208,7 +291,7 @@ class TestFinanceWithholdingSettlement(VendorWithholdingCase):
         self.set_mode('enforce')
         allocate = f"{PAYMENTS}/{advance['id']}/allocate"
         self.assertRefused(self.api('POST', allocate, json={'invoice_ids': [uncovered['id']]}), 422, 'withholding_required')
-        self.assertRefused(self.api('POST', allocate, json={'invoice_ids': [deducted['id']]}), 422, 'withholding_required')
+        self.assertRefused(self.api('POST', allocate, json={'invoice_ids': [deducted['id']]}), 422, 'withholding_registration_required')
         self.assertEqual(self.residual(deducted), 1000)
         result = self.api('POST', allocate, json={'invoice_ids': [gross['id']]})
         self.assertEqual(result.status_code, 200, result.text)
@@ -220,9 +303,9 @@ class TestFinanceWithholdingSettlement(VendorWithholdingCase):
         path = f"{PAYMENTS}/{payment['id']}"
         unallocated = self.api('POST', f'{path}/unallocate')
         self.assertEqual(unallocated.status_code, 200, unallocated.text)
-        self.assertIn({'action': 'allocate', 'reason': 'withholding_required'}, unallocated.json()['blocked_actions'])
+        self.assertIn({'action': 'allocate', 'reason': 'withholding_payment_reallocation'}, unallocated.json()['blocked_actions'])
         other = self.bill(self.service_line(self.rent_d))
-        self.assertRefused(self.api('POST', f'{path}/allocate', json={'invoice_ids': [other['id']]}), 422, 'withholding_required')
+        self.assertRefused(self.api('POST', f'{path}/allocate', json={'invoice_ids': [other['id']]}), 422, 'withholding_payment_reallocation')
 
     def test_cancelling_a_deducted_payment_nets_the_report_and_reverses_its_rows(self):
         payment = self.paid(self.bill(self.service_line(self.rent_d)))
@@ -243,7 +326,7 @@ class TestFinanceWithholdingSettlement(VendorWithholdingCase):
         payable = (bill | payment.move_id).line_ids.filtered(lambda line: line.account_id.account_type == 'liability_payable')
         with self.assertRaises(UserError) as caught:
             payable.reconcile()
-        self.assertEqual(caught.exception.code, 'withholding_required')
+        self.assertEqual(caught.exception.code, 'withholding_registration_required')
 
     # ---- setup ----
 
@@ -252,7 +335,10 @@ class TestFinanceWithholdingSettlement(VendorWithholdingCase):
         self.royalty_d.active = False
         result = self.pay(bill)
         self.assertRefused(result, 422, 'withholding_setup_missing')
-        self.assertEqual(result.json()['details']['setup'], ['tax_active'])
+        setup = {'invoice_ids': [bill['id']], 'lines': {}, 'setup': ['tax_active'], 'full_amount': None}
+        self.assertEqual({key: value for key, value in result.json()['details'].items() if key != 'detail'}, setup)
+        blockers = self.api('POST', PREVIEW, json=self.pay_body([bill], payment_date='2026-10-10')).json()['blockers']
+        self.assertEqual(blockers, [{'code': 'withholding_setup_missing', 'details': setup}])
         self.managerial_d.active = True
         unnumbered = self.bill(self.service_line(self.managerial_d))
         # The chart load numbered it; a sequence removed later is refused as missing setup, the safety net.
@@ -282,7 +368,9 @@ class TestFinanceWithholdingSettlement(VendorWithholdingCase):
         self.assertEqual(self.env['account.payment'].search_count([]), count)
         uncovered = self.bill(self.service_line())
         blocked = self.api('POST', PREVIEW, json=self.pay_body([uncovered], payment_date='2026-10-10')).json()
-        self.assertEqual(blocked['blockers'], ['withholding_required'])
+        self.assertEqual(blocked['blockers'], [{'code': 'withholding_required', 'details': {
+            'invoice_ids': [uncovered['id']], 'lines': {str(uncovered['id']): [0]}, 'setup': [], 'full_amount': None,
+        }}])
 
     def test_the_preview_is_scoped_and_needs_payments_manage(self):
         other = self.api('POST', PREVIEW, json={
@@ -313,3 +401,48 @@ class TestFinanceWithholdingSettlement(VendorWithholdingCase):
             line.write({'base_amount': 1})
         with self.assertRaises(AccessError):
             line.unlink()
+
+    # ---- tenant export ----
+
+    def test_the_tenant_export_carries_the_payment_withholding_of_every_company(self):
+        root_line = self.env['account.payment'].browse(self.paid(self.bill(self.service_line(self.rent_d)))['id']).withholding_line_ids
+        branch = self.env['res.company'].create(company_values(
+            'Withholding export branch', parent_id=self.company.id, country_id=self.env.ref('base.sa').id,
+            currency_id=self.env.ref('base.SAR').id,
+        ))
+        branch_payment = self.env['account.payment'].with_company(branch).create({
+            'payment_type': 'outbound', 'partner_type': 'supplier', 'partner_id': self.overseas.id, 'amount': 100,
+            'date': '2026-10-10', 'journal_id': self._journal(branch, 'bank').id,
+        })
+        branch_line = self.env['account.payment.withholding.line'].create({
+            'payment_id': branch_payment.id, 'tax_id': self.rent_d.id, 'name': 'Branch withholding', 'base_amount': 100,
+            'account_id': self.company.withholding_tax_base_account_id.id,
+        })
+        dataset = assert_contribution(self, ('finance_payment_withholding',))['finance_payment_withholding']
+        rows = rows_of(dataset)
+        self.assertFalse(dataset.get('filter'))
+        self.assertEqual(len(rows), self.env['account.payment.withholding.line'].search_count([]))
+        exported = dict(zip(column(dataset, rows, 'id'), column(dataset, rows, 'company_id')))
+        self.assertEqual((exported[root_line.id], exported[branch_line.id]), (self.company.id, branch.id))
+        for name in ('payment_id', 'tax_id', 'base_amount', 'amount', 'account_id'):
+            self.assertIn(name, dataset['header'])
+
+    # ---- list query load ----
+
+    def test_a_payment_list_reads_the_withholding_setup_once_per_page(self):
+        payments = self.env['account.payment']
+        for _index in range(5):
+            payments |= self.env['account.payment'].browse(self.paid(self.bill(self.service_line(self.rent_g)))['id'])
+        manager = payments.with_user(self.manager).with_company(self.company)
+
+        def queries(page):
+            self.env.invalidate_all()
+            before = self.env.cr.sql_log_count
+            rows = dump_payments(page)
+            self.assertTrue(all(row['withholding_lines'] for row in rows))
+            return self.env.cr.sql_log_count - before
+
+        queries(manager)  # the registry caches (settings, accounts) are warm for both counts
+        one, five = queries(manager[:1]), queries(manager)
+        # Each further row costs its own records only, never the company's withholding options (16 lookups) again.
+        self.assertLessEqual((five - one) / 4, PER_ROW_QUERIES, (one, five))

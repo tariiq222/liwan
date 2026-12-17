@@ -33,10 +33,10 @@ class TestFinanceWithholdingGuards(VendorWithholdingCase):
             lambda line: line.account_id.account_type == 'liability_payable',
         )
 
-    def statement_line(self, amount=-1000, ref='Overseas rent'):
+    def statement_line(self, amount=-1000, ref='Overseas rent', partner=None):
         result = self.api('POST', STATEMENTS, json={
             'journal_id': self.bank.id, 'date': '2026-10-10',
-            'lines': [{'date': '2026-10-10', 'payment_ref': ref, 'amount': amount, 'partner_id': self.overseas.id}],
+            'lines': [{'date': '2026-10-10', 'payment_ref': ref, 'amount': amount, 'partner_id': (partner or self.overseas).id}],
         })
         self.assertEqual(result.status_code, 201, result.text)
         return self.env['account.bank.statement'].browse(result.json()['id'])
@@ -61,6 +61,22 @@ class TestFinanceWithholdingGuards(VendorWithholdingCase):
         entry.action_post()
         return entry.line_ids.filtered(lambda line: line.account_id == payable)
 
+    def manual_payable_payment(self, amount=1000):
+        """Money out booked by hand to the vendor's payable: a debit on it against the bank, no payment, no bill."""
+        payable = self.overseas.with_company(self.company).property_account_payable_id
+        entry = self.env['account.move'].with_company(self.company).create({
+            'move_type': 'entry', 'journal_id': self._journal(self.company, 'general').id, 'date': '2026-10-08',
+            'line_ids': [
+                Command.create({'account_id': payable.id, 'debit': amount, 'partner_id': self.overseas.id}),
+                Command.create({'account_id': self.bank.default_account_id.id, 'credit': amount}),
+            ],
+        })
+        entry.action_post()
+        return entry.line_ids.filtered(lambda line: line.account_id == payable)
+
+    def allocate(self, payment, bill):
+        return self.api('POST', f"{PAYMENTS}/{payment['id']}/allocate", json={'invoice_ids': [bill['id']]})
+
     # ---- bank: manual and automatic matching ----
 
     def test_a_bank_line_settles_a_covered_bill_but_never_a_deducted_or_uncovered_one(self):
@@ -69,14 +85,20 @@ class TestFinanceWithholdingGuards(VendorWithholdingCase):
         result = self.reconcile(self.statement_line(), self.payable(covered))
         self.assertEqual(result.status_code, 200, result.text)
         self.assertEqual(self.env['account.move'].browse(covered['id']).payment_state in ('paid', 'in_payment'), True)
-        for bill in (self.bill(self.service_line(self.rent_d)), self.bill(self.service_line())):
-            with self.subTest(bill=bill['id']):
-                self.assertRefused(self.reconcile(self.statement_line(), self.payable(bill)), 422, 'withholding_required')
+        deducted, uncovered = self.bill(self.service_line(self.rent_d)), self.bill(self.service_line())
+        for bill, code in ((deducted, 'withholding_registration_required'), (uncovered, 'withholding_required')):
+            with self.subTest(code=code):
+                refused = self.reconcile(self.statement_line(), self.payable(bill))
+                self.assertRefused(refused, 422, code)
+                self.assertEqual(refused.json()['details']['invoice_ids'], [bill['id']])
 
     def test_a_bank_line_booked_to_the_vendor_payable_without_a_bill_is_an_advance(self):
         self.set_mode('enforce')
         item = self.manual_payable_entry()
-        self.assertRefused(self.reconcile(self.statement_line(), item), 422, 'withholding_required')
+        refused = self.reconcile(self.statement_line(), item)
+        self.assertRefused(refused, 422, 'withholding_bill_first')
+        # Owner decision 1: an entry on the payable is never paid; the message sends the user to the bill.
+        self.assertIn('register the vendor bill', refused.json()['message'])
         self.set_mode('suggest')
         self.assertEqual(self.reconcile(self.statement_line(), item).status_code, 200)
 
@@ -96,12 +118,44 @@ class TestFinanceWithholdingGuards(VendorWithholdingCase):
         self.assertEqual(len(matched['matched']), 1)
         self.assertTrue(statement.line_ids.is_reconciled)
 
+    def test_a_deducted_bill_is_never_settled_at_gross_in_suggest_or_off_nor_for_a_resident(self):
+        for mode in ('suggest', 'off'):
+            self.set_mode(mode)
+            for partner in (self.overseas, self.resident_foreign):
+                with self.subTest(mode=mode, partner=partner.name):
+                    bill = self.bill(self.service_line(self.rent_d), partner=partner)
+                    self.assertRefused(
+                        self.reconcile(self.statement_line(partner=partner), self.payable(bill)), 422, 'withholding_registration_required',
+                    )
+                    advance = self.advance(partner=partner, amount=1000)
+                    self.assertEqual(advance.status_code, 201, advance.text)
+                    self.assertRefused(self.allocate(advance.json(), bill), 422, 'withholding_registration_required')
+                    self.assertEqual(self.env['account.move'].browse(bill['id']).amount_residual, 1000)
+                    # A gross (company-borne) bill is settled by the same routes.
+                    gross = self.bill(self.service_line(self.rent_g), partner=partner)
+                    self.assertEqual(self.allocate(advance.json(), gross).status_code, 200)
+
+    def test_a_payable_debit_booked_by_hand_settles_no_bill_of_a_non_resident_under_enforce(self):
+        self.set_mode('enforce')
+        debit = self.manual_payable_payment()
+        for bill in (self.bill(self.service_line(self.rent_g)), self.bill(self.goods_line(price=1000))):
+            with self.subTest(bill=bill['id']):
+                payable = self.payable(bill).with_user(self.manager).with_company(self.company)
+                with self.assertRaises(PostingRefused) as caught, self.env.cr.savepoint():
+                    (payable | debit.with_env(payable.env)).reconcile()
+                self.assertEqual(caught.exception.code, 'withholding_bill_first')
+                self.assertIn('register the vendor bill', caught.exception.args[0])
+        self.set_mode('suggest')
+        gross = self.bill(self.service_line(self.rent_g))
+        (self.payable(gross) | debit).reconcile()
+        self.assertEqual(self.env['account.move'].browse(gross['id']).payment_state in ('paid', 'in_payment', 'partial'), True)
+
     # ---- advances and refunds: decided by the party and the direction ----
 
     def test_a_customer_label_does_not_turn_an_advance_into_a_refund(self):
         self.set_mode('enforce')
-        self.assertRefused(self.advance(partner_type='customer'), 422, 'withholding_required', 'partner_id')
-        self.assertRefused(self.advance(), 422, 'withholding_required', 'partner_id')
+        self.assertRefused(self.advance(partner_type='customer'), 422, 'withholding_bill_first', 'partner_id')
+        self.assertRefused(self.advance(), 422, 'withholding_bill_first', 'partner_id')
         self.assertEqual(self.advance(partner_type='customer', payment_type='inbound').status_code, 201)
 
     def test_a_refund_to_a_non_resident_customer_fits_its_open_credit(self):
@@ -112,7 +166,34 @@ class TestFinanceWithholdingGuards(VendorWithholdingCase):
         credit.action_post()
         self.set_mode('enforce')
         self.assertEqual(self.advance(partner_type='customer', amount=300).status_code, 201)
-        self.assertRefused(self.advance(partner_type='customer', amount=600), 422, 'withholding_required')
+        self.assertRefused(self.advance(partner_type='customer', amount=600), 422, 'withholding_bill_first')
+
+    def test_refunds_to_a_non_resident_customer_never_exceed_the_net_open_credit(self):
+        def credit_note(amount, move_type='out_refund'):
+            move = self.env['account.move'].with_company(self.company).create({
+                'move_type': move_type, 'partner_id': self.overseas.id, 'invoice_date': '2026-10-05',
+                'invoice_line_ids': [Command.create({'name': 'Service', 'quantity': 1, 'price_unit': amount, 'tax_ids': [Command.set([])]})],
+            })
+            move.action_post()
+            return move
+
+        credit_note(500)
+        self.set_mode('enforce')
+        # An earlier refund left unallocated already used 300 of the 500.
+        self.assertEqual(self.advance(partner_type='customer', amount=300).status_code, 201)
+        self.assertRefused(self.advance(partner_type='customer', amount=300), 422, 'withholding_bill_first')
+        self.assertEqual(self.advance(partner_type='customer', amount=200).status_code, 201)
+        # A refund waiting to post counts too.
+        credit_note(500)
+        self.payment_mode('draft_then_post')
+        draft = self.advance(partner_type='customer', amount=300)
+        self.assertEqual((draft.status_code, draft.json()['state']), (201, 'draft'))
+        self.assertRefused(self.advance(partner_type='customer', amount=300), 422, 'withholding_bill_first')
+        self.assertEqual(self.api('POST', f"{PAYMENTS}/{draft.json()['id']}/post").status_code, 200)
+        # What the customer owes on an open invoice nets the credit away.
+        credit_note(200)
+        credit_note(1000, 'out_invoice')
+        self.assertRefused(self.advance(partner_type='customer', amount=100), 422, 'withholding_bill_first')
 
     def test_a_draft_made_before_enforce_is_refused_at_post_by_route_offer_and_orm(self):
         self.payment_mode('draft_then_post')
@@ -120,19 +201,19 @@ class TestFinanceWithholdingGuards(VendorWithholdingCase):
         self.assertEqual(draft['state'], 'draft')
         self.set_mode('enforce')
         detail = self.api('GET', f"{PAYMENTS}/{draft['id']}").json()
-        self.assertIn({'action': 'post', 'reason': 'withholding_required'}, detail['blocked_actions'])
-        self.assertRefused(self.api('POST', f"{PAYMENTS}/{draft['id']}/post"), 422, 'withholding_required')
+        self.assertIn({'action': 'post', 'reason': 'withholding_bill_first'}, detail['blocked_actions'])
+        self.assertRefused(self.api('POST', f"{PAYMENTS}/{draft['id']}/post"), 422, 'withholding_bill_first')
         payment = self.env['account.payment'].browse(draft['id']).with_user(self.manager).with_company(self.company)
         with self.assertRaises(PostingRefused) as caught:
             payment.action_post()
-        self.assertEqual(caught.exception.code, 'withholding_required')
+        self.assertEqual(caught.exception.code, 'withholding_bill_first')
 
     def test_a_draft_whose_party_is_flagged_later_is_refused_at_post(self):
         self.payment_mode('draft_then_post')
         self.set_mode('enforce')
         draft = self.advance(partner=self.resident_foreign).json()
         self.resident_foreign.liwan_non_resident = True
-        self.assertRefused(self.api('POST', f"{PAYMENTS}/{draft['id']}/post"), 422, 'withholding_required')
+        self.assertRefused(self.api('POST', f"{PAYMENTS}/{draft['id']}/post"), 422, 'withholding_bill_first')
 
     def test_an_edit_that_makes_a_draft_an_advance_is_refused(self):
         self.payment_mode('draft_then_post')
@@ -140,12 +221,12 @@ class TestFinanceWithholdingGuards(VendorWithholdingCase):
         draft = self.env['account.payment'].browse(self.advance(partner=self.resident_foreign).json()['id'])
         manager = draft.with_user(self.manager).with_company(self.company)
         for values in ({'partner_id': self.overseas.id}, ):
-            with self.subTest(values=values), self.assertRaises(PostingRefused):
+            with self.subTest(values=values), self.assertRaises(PostingRefused), self.env.cr.savepoint():
                 manager.write(values)
         inbound = self.env['account.payment'].browse(
             self.advance(partner=self.overseas, payment_type='inbound', partner_type='customer').json()['id'],
         ).with_user(self.manager).with_company(self.company)
-        with self.assertRaises(PostingRefused):
+        with self.assertRaises(PostingRefused), self.env.cr.savepoint():
             inbound.write({'payment_type': 'outbound'})
         refund = self.env['account.move'].with_company(self.company).create({
             'move_type': 'out_refund', 'partner_id': self.overseas.id, 'invoice_date': '2026-10-05',
@@ -153,7 +234,7 @@ class TestFinanceWithholdingGuards(VendorWithholdingCase):
         })
         refund.action_post()
         small = self.advance(partner_type='customer', amount=150).json()
-        self.assertRefused(self.api('PATCH', f"{PAYMENTS}/{small['id']}", json={'amount': 500}), 422, 'withholding_required')
+        self.assertRefused(self.api('PATCH', f"{PAYMENTS}/{small['id']}", json={'amount': 500}), 422, 'withholding_bill_first')
 
     # ---- revival, archiving, numbering ----
 
@@ -172,7 +253,7 @@ class TestFinanceWithholdingGuards(VendorWithholdingCase):
         self.assertEqual(self.api('POST', f'{path}/cancel').status_code, 200)
         self.assertEqual(self.api('POST', f'{path}/reset-to-draft').status_code, 200)
         self.set_mode('enforce')
-        self.assertRefused(self.api('POST', f'{path}/post'), 422, 'withholding_required')
+        self.assertRefused(self.api('POST', f'{path}/post'), 422, 'withholding_bill_first')
         self.set_mode('suggest')
         self.assertEqual(self.api('POST', f'{path}/post').status_code, 200)
 
@@ -187,6 +268,33 @@ class TestFinanceWithholdingGuards(VendorWithholdingCase):
         self.assertEqual(self.pay(bill).status_code, 201)
         settled = self.api('POST', f'{TAXES}/{self.royalty_d.id}/archive')
         self.assertEqual(settled.json()['details']['reason'], 'protected_position')
+        self.assertTrue(self.royalty_d.active)
+
+    def test_a_root_tax_used_by_a_branch_bill_is_not_archived_from_the_root_alone(self):
+        branch = self.env['res.company'].create(company_values(
+            'Withholding archive branch', parent_id=self.company.id, country_id=self.env.ref('base.sa').id,
+            currency_id=self.env.ref('base.SAR').id,
+        ))
+        self.env['account.move'].with_company(branch).create({
+            'move_type': 'in_invoice', 'partner_id': self.overseas.id, 'invoice_date': '2026-10-05',
+            'invoice_line_ids': [Command.create({
+                'name': 'Branch licence', 'quantity': 1, 'price_unit': 100, 'liwan_purchase_nature': 'service',
+                'tax_ids': [Command.set(self.royalty_d.ids)],
+            })],
+        })
+        role = self.env.ref('liwan_finance.role_finance_manager').id
+        user = new_test_user(
+            self.env, login='wht_root_archiver', password=PASSWORD, groups='liwan_core.group_employee',
+            company_id=branch.id, company_ids=[Command.set((branch | self.company).ids)],
+        )
+        self.env['liwan.access.service']._liwan_replace_assignments(user, [{'role_id': role, 'company_id': branch.id}])
+        user.company_id = self.company
+        self.env['liwan.access.service']._liwan_replace_assignments(user, [{'role_id': role, 'company_id': self.company.id}])
+        # The session works in the root alone; the branch bill still holds the root's tax.
+        self.authenticate('wht_root_archiver', PASSWORD)
+        result = self.api('POST', f'{TAXES}/{self.royalty_d.id}/archive')
+        self.assertRefused(result, 422, 'invalid')
+        self.assertEqual(result.json()['details']['reason'], 'withholding_in_use')
         self.assertTrue(self.royalty_d.active)
 
     def test_a_clean_company_numbers_its_deducted_withholding_out_of_the_box(self):
@@ -235,7 +343,7 @@ class TestFinanceWithholdingGuards(VendorWithholdingCase):
 
     # ---- shared party ----
 
-    def test_a_branch_manager_alone_cannot_declare_a_shared_party(self):
+    def test_a_branch_manager_alone_cannot_declare_a_shared_party_but_may_send_a_value_that_changes_nothing(self):
         branch = self.env['res.company'].create(company_values(
             'Withholding branch office', parent_id=self.company.id, country_id=self.env.ref('base.sa').id,
             currency_id=self.env.ref('base.SAR').id,
@@ -258,6 +366,16 @@ class TestFinanceWithholdingGuards(VendorWithholdingCase):
         self.authenticate('wht_branch_only', PASSWORD)
         self.assertRefused(self.api('PATCH', f'{PARTNERS}/{self.overseas.id}', json={'non_resident': False}), 403, 'forbidden')
         self.assertTrue(self.overseas.liwan_non_resident)
+        # Owner decision 3: a value that changes nothing needs no root authority, a declaration does.
+        self.assertEqual(self.api('PATCH', f'{PARTNERS}/{self.overseas.id}', json={'non_resident': True}).status_code, 403)
+        unchanged = self.api('PATCH', f'{PARTNERS}/{self.resident_foreign.id}', json={'non_resident': False, 'name': 'London Office'})
+        self.assertEqual(unchanged.status_code, 200, unchanged.text)
+        self.assertRefused(self.api('PATCH', f'{PARTNERS}/{self.resident_foreign.id}', json={'non_resident': True}), 403, 'forbidden')
+        created = self.api('POST', PARTNERS, json={'name': 'Branch vendor', 'vendor': True, 'non_resident': False})
+        self.assertEqual(created.status_code, 201, created.text)
+        self.assertFalse(created.json()['non_resident'])
+        self.assertRefused(self.api('POST', PARTNERS, json={'name': 'Declared vendor', 'vendor': True, 'non_resident': True}), 403, 'forbidden')
+        self.assertFalse(self.env['res.partner'].search([('name', '=', 'Declared vendor')]))
         self.authenticate('wht_branch_root', PASSWORD)
         result = self.api('PATCH', f'{PARTNERS}/{self.overseas.id}', json={'non_resident': False})
         self.assertEqual(result.status_code, 200, result.text)

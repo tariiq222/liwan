@@ -33,6 +33,7 @@ from odoo.addons.liwan_finance.models.posting_source import source_managed
 from odoo.addons.liwan_finance.models.vendor_withholding import (
     check_advance_payment,
     check_register,
+    reallocation_refusal,
 )
 from odoo.addons.liwan_finance.serializers.parsing import parse_id_list, reject_unknown
 from odoo.addons.liwan_finance.serializers.payment import (
@@ -197,11 +198,12 @@ class _PreviewRollback(Exception):
 
 
 def _withholding_blockers(wizard, invoices):
-    """The refusal codes a registration of ``invoices`` through ``wizard`` would meet for withholding, without raising."""
+    """The withholding refusal a registration of ``invoices`` through ``wizard`` would meet, without raising: its code
+    and its details (``vendor_withholding.refusal_details``), so the screen names the bills, lines or setup concerned."""
     try:
         check_register(wizard, invoices)
     except PostingRefused as error:
-        return [error.code]
+        return [{'code': error.code, 'details': error.details}]
     return []
 
 
@@ -499,10 +501,8 @@ class FinancePaymentController(http.Controller):
             raise ApiError(422, 'invalid_state', 'a source owns this payment')
         if payment.withholding_line_ids:
             # Its withholding was computed from the bills it was registered against; another settlement needs its own.
-            raise ApiError(
-                422, 'withholding_required', 'cancel this payment and register it again against the bills',
-                field='payment_ids', details={'invoice_ids': [], 'lines': {}},
-            )
+            refusal = reallocation_refusal(request.env)
+            raise ApiError(422, refusal.code, refusal.args[0], field=refusal.field, details=refusal.details)
         own = _open_counterpart(payment)
         if 'invoice_ids' in parsed:
             invoices = _find_payment_invoices(parsed['invoice_ids'])

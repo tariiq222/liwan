@@ -59,7 +59,7 @@ class LiwanFinanceWithholdingReport(models.AbstractModel):
         totals = {}
         for (withheld_sign, balance_operator), base_operator in product(((1, '<'), (-1, '>')), ('<', '>')):
             groups = Line._read_group(
-                [*tax_lines, ('move_id.tax_cash_basis_rec_id', '=', False),
+                [*tax_lines, ('move_id.tax_cash_basis_origin_move_id', '=', False),
                  ('balance', balance_operator, 0), ('tax_base_amount', base_operator, 0)],
                 ['tax_line_id'], ['tax_base_amount:sum', 'balance:sum'],
             )
@@ -67,7 +67,9 @@ class LiwanFinanceWithholdingReport(models.AbstractModel):
                 row = totals.setdefault(tax, {'base': 0.0, 'withheld': 0.0})
                 row['base'] += withheld_sign * abs(base)
                 row['withheld'] -= balance
-        cash_basis = ('move_id.tax_cash_basis_rec_id', '!=', False)
+        # A cash-basis entry and its reversal both name the bill they come from; the reconciliation they were made for is
+        # cleared on both when it is undone (stock ``account.partial.reconcile.unlink``).
+        cash_basis = ('move_id.tax_cash_basis_origin_move_id', '!=', False)
         cash_basis_taxes = self.env['account.tax']
         for tax, balance in Line._read_group([*tax_lines, cash_basis], ['tax_line_id'], ['balance:sum']):
             totals.setdefault(tax, {'base': 0.0, 'withheld': 0.0})['withheld'] -= balance

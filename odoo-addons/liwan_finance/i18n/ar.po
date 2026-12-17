@@ -2239,14 +2239,26 @@ msgstr "أكمل إعداد الاستقطاع قبل الدفع: %(fields)s."
 #. module: liwan_finance
 #. odoo-python
 #: code:addons/liwan_finance/models/vendor_withholding.py:0
-msgid "A partial payment of bills with deducted withholding is registered one bill at a time."
-msgstr "الدفع الجزئي لفواتير عليها استقطاع مخصوم يُسجَّل لكل فاتورة على حدة."
+msgid "A partial payment of several bills with deducted withholding is registered one bill at a time; paying them in full together is allowed."
+msgstr "الدفع الجزئي لعدة فواتير عليها استقطاع مخصوم يُسجَّل لكل فاتورة على حدة، ويجوز دفعها كاملة معًا."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "This payment carries the withholding of the bills it was registered against: cancel it and register it again against the bills."
+msgstr "هذه الدفعة تحمل استقطاع الفواتير التي سُجّلت عليها: ألغها وسجّلها من جديد على الفواتير."
 
 #. module: liwan_finance
 #. odoo-python
 #: code:addons/liwan_finance/models/vendor_withholding.py:0
 msgid "The withholding of this payment does not match the withholding taxes of the bills."
 msgstr "استقطاع هذه الدفعة لا يطابق ضرائب الاستقطاع في الفواتير."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "A journal entry on the payable of a non-resident vendor is not a bill: register the vendor bill and pay it, so its withholding is checked."
+msgstr "القيد اليومي على حساب الدائنين لمورد غير مقيم ليس فاتورة: سجّل فاتورة المورد وادفعها ليُتحقق من استقطاعها."
 
 #. module: liwan_finance
 #. odoo-python

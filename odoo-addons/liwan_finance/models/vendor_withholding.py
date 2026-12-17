@@ -16,6 +16,7 @@ routes, the deferred payment intent and the payable reconciliation guard.
 from typing import NamedTuple
 
 from .fiscal_position import (
+    _lock_rows,
     _repartition_tag_names,
     ancestor_company_ids,
     is_saudi_company,
@@ -40,8 +41,19 @@ CATEGORIES = (
 )
 NOT_SERVICE = ('goods', 'customs_vat')
 BILL_TYPES = ('in_invoice',)
+# The refusals of a settlement, each with its own remedy:
+# a service line of a non-resident vendor's bill carries no withholding tax (add it to the bill);
 REQUIRED = 'withholding_required'
+# money to a non-resident vendor with no bill: an advance, a refund beyond the open credit, an entry booked by hand on
+# the payable (owner decision ``bill_first``: register the vendor bill first);
+BILL_FIRST = 'withholding_bill_first'
+# a bill with a deducted tax settled by anything but a payment registered against it (register a payment on the bill);
+REGISTRATION_REQUIRED = 'withholding_registration_required'
+# a payment carrying withholding set against what it was not registered for (cancel it and register again);
+REALLOCATION = 'withholding_payment_reallocation'
+# the company lacks what the bills' withholding taxes need (``setup`` names each problem);
 SETUP_MISSING = 'withholding_setup_missing'
+# a partial payment of several bills with a deducted tax (register bill by bill, or pay ``full_amount`` together).
 SPLIT_REQUIRED = 'withholding_split_required'
 # The payments the stock register wizard created in this transaction: settlements of bills, never advances.
 REGISTERED = 'liwan.finance.registered_payments'
@@ -60,7 +72,16 @@ def mode_for(company):
 
 
 def is_non_resident(partner):
-    return bool(partner and partner.commercial_partner_id.liwan_non_resident)
+    """Whether ``partner`` is declared non-resident: its current commercial party is, or it is itself (a declared
+    commercial party that was later given a parent keeps its own declaration)."""
+    return bool(partner) and bool(partner.liwan_non_resident or partner.commercial_partner_id.liwan_non_resident)
+
+
+def document_non_resident(move):
+    """Whether the vendor of ``move`` is non-resident: its partner's current commercial party, or the commercial party
+    the document stored when its partner was set (stock ``commercial_partner_id`` follows ``partner_id`` only). Either
+    flagged counts, so detaching or re-parenting the contact a bill names never lifts its withholding."""
+    return is_non_resident(move.partner_id) or is_non_resident(move.commercial_partner_id)
 
 
 def _valid(tax, kind, rate, company):
@@ -114,15 +135,15 @@ def line_option(env, options, taxes, nature, move_type, field):
     return option, None
 
 
-def evaluate_lines(env, company, move_type, partner, lines):
-    """Evaluate ``lines`` (``[(index, taxes, nature)]``) of one document.
+def evaluate_lines(env, company, move_type, non_resident, lines):
+    """Evaluate ``lines`` (``[(index, taxes, nature)]``) of one document whose vendor is ``non_resident`` or not.
 
     Returns ``(issue, qualifying, missing, options)``: the first wrong selection (``(reason, message, field)`` or
     ``None``), the indexes of the service lines of a non-resident vendor's bill, those without a withholding tax, and
     the company's options."""
     options = withholding_options(env, company)
     qualifying, missing = [], []
-    non_resident = move_type in BILL_TYPES and is_non_resident(partner)
+    non_resident = move_type in BILL_TYPES and non_resident
     for index, taxes, nature in lines:
         option, issue = line_option(env, options, taxes, nature, move_type, f'lines[{index}].tax_ids')
         if issue:
@@ -145,7 +166,7 @@ def move_lines(move):
 def move_issue(move):
     """The first wrong withholding selection of ``move`` as ``(reason, message, field)``, else ``None``."""
     issue, _qualifying, _missing, _options = evaluate_lines(
-        move.env, move.company_id, move.move_type, move.partner_id, move_lines(move),
+        move.env, move.company_id, move.move_type, document_non_resident(move), move_lines(move),
     )
     return issue
 
@@ -153,7 +174,7 @@ def move_issue(move):
 def move_missing(move):
     """The indexes of the service lines of a non-resident vendor's bill that carry no withholding tax."""
     _issue, _qualifying, missing, _options = evaluate_lines(
-        move.env, move.company_id, move.move_type, move.partner_id, move_lines(move),
+        move.env, move.company_id, move.move_type, document_non_resident(move), move_lines(move),
     )
     return missing
 
@@ -162,8 +183,12 @@ def bill_taxes(bills, kind):
     """The withholding taxes of ``kind`` the product lines of ``bills`` carry."""
     taxes = bills.env['account.tax']
     for bill in bills:
+        lines = bill.invoice_line_ids.filtered(lambda item: item.display_type == 'product')
+        if not lines.with_context(active_test=False).tax_ids.filtered(is_wht_tax):
+            # Most bills carry no withholding tax: the company's options are not resolved for them.
+            continue
         options = withholding_options(bill.env, bill.company_id)
-        for line in bill.invoice_line_ids.filtered(lambda item: item.display_type == 'product'):
+        for line in lines:
             taxes |= line.with_context(active_test=False).tax_ids.filtered(
                 lambda tax: tax.id in options and options[tax.id].kind == kind,
             )
@@ -181,11 +206,19 @@ def missing_coverage(bills):
     return missing
 
 
-def required_refusal(env, missing, message=None):
+def refusal_details(invoice_ids=(), lines=None, setup=(), full_amount=None):
+    """The ``details`` of every withholding refusal, one shape for all codes: the bills concerned, the uncovered line
+    indexes per bill, the missing setup and, for a split, the amount that pays the bills in full together."""
+    return {
+        'invoice_ids': sorted(invoice_ids), 'lines': {str(key): value for key, value in sorted((lines or {}).items())},
+        'setup': list(setup), 'full_amount': full_amount,
+    }
+
+
+def required_refusal(env, missing):
     return PostingRefused(
-        message or env._('A service line of a non-resident vendor needs its withholding tax before it is paid.'),
-        REQUIRED, 'invoice_ids',
-        details={'invoice_ids': sorted(missing), 'lines': {str(key): value for key, value in sorted(missing.items())}},
+        env._('A service line of a non-resident vendor needs its withholding tax before it is paid.'),
+        REQUIRED, 'invoice_ids', details=refusal_details(missing, lines=missing),
     )
 
 
@@ -229,97 +262,155 @@ def check_register(wizard, invoices):
     if problems:
         raise PostingRefused(
             env._('Complete the withholding setup before paying: %(fields)s.', fields=', '.join(problems)),
-            SETUP_MISSING, 'invoice_ids', details={'setup': problems},
+            SETUP_MISSING, 'invoice_ids', details=refusal_details(invoices.ids, setup=problems),
         )
     deducted = bill_taxes(invoices, DEDUCTED)
+    # Stock drops an early payment discount write-off once a payment carries withholding lines
+    # (account/models/account_payment.py ``_prepare_move_lines_per_type``): a discounted amount is a partial payment.
     if deducted and len(invoices) > 1:
+        currency = invoices.currency_id
         residual = sum(invoices.mapped('amount_residual'))
-        if invoices.currency_id.compare_amounts(wizard.amount, residual) < 0:
+        if currency.compare_amounts(wizard.amount, residual) < 0:
             raise PostingRefused(
-                env._('A partial payment of bills with deducted withholding is registered one bill at a time.'),
-                SPLIT_REQUIRED, 'invoice_ids',
+                env._('A partial payment of several bills with deducted withholding is registered one bill at a time; paying them in full together is allowed.'),
+                SPLIT_REQUIRED, 'invoice_ids', details=refusal_details(invoices.ids, full_amount=currency.round(residual)),
             )
     if (deducted or wizard.withholding_line_ids) and payment_lines_problem(invoices, wizard.withholding_line_ids):
-        raise required_refusal(env, {invoice.id: [] for invoice in invoices},
-                               env._('The withholding of this payment does not match the withholding taxes of the bills.'))
+        raise PostingRefused(
+            env._('The withholding of this payment does not match the withholding taxes of the bills.'),
+            REQUIRED, 'invoice_ids', details=refusal_details(invoices.ids),
+        )
+
+
+def _manual_payable_entry(item):
+    """Whether ``item`` sits on a payable in a journal entry booked by hand: no bill, payment, statement line or
+    cash-basis entry made it."""
+    move = item.move_id
+    return (item.account_id.account_type == 'liability_payable' and move.move_type == 'entry'
+            and not (move.origin_payment_id or move.statement_line_id or move.tax_cash_basis_origin_move_id))
 
 
 def _unclassified_payable_settlement(item, other):
     """Whether ``other`` (a payment or a bank statement line) settles ``item``, a credit on a vendor's payable that is
     no bill or credit note: money out booked to the vendor without a document, an unclassified advance."""
-    return (item.account_id.account_type == 'liability_payable' and item.balance < 0
-            and item.move_id.move_type == 'entry' and not item.move_id.origin_payment_id
-            and not item.move_id.statement_line_id
+    return (item.balance < 0 and _manual_payable_entry(item)
             and bool(other.move_id.origin_payment_id or other.move_id.statement_line_id))
 
 
 def check_partial(partial):
-    """Refuse a payable reconciliation that would settle an uncovered non-resident service bill without its withholding.
+    """Refuse a payable reconciliation that would settle a bill without its withholding.
 
-    Applies when the company enforces withholding and the vendor is declared non-resident. The counterpart of a bill
-    carrying a D tax must be a payment whose withholding lines name that tax (a registered payment); credit notes, other
-    bills and exchange entries offset freely. A payment or a bank statement line that settles a payable credit which is
-    no bill (a manual entry on the vendor) is an unclassified advance and is refused like one."""
+    In every mode and for every vendor, the counterpart of a bill carrying a D tax must be a payment whose withholding
+    lines name that tax (a registered payment): a bank line, a plain payment or an entry would settle it at gross.
+    Credit notes, other bills and exchange entries offset freely. When the company enforces withholding and the vendor
+    is non-resident (``document_non_resident``), an uncovered service bill is refused, and so are the entries booked by
+    hand on its payable (owner decision ``bill_first``): a payment or a bank statement line that settles a payable
+    credit which is no bill, and a payable debit which is no payment (money out without a document) set against a bill."""
     for bill_line, other in ((partial.debit_move_id, partial.credit_move_id), (partial.credit_move_id, partial.debit_move_id)):
         bill = bill_line.move_id
         company = bill.company_id
-        if (other.journal_id == company.currency_exchange_journal_id or not is_non_resident(bill_line.partner_id or bill.partner_id)
-                or mode_for(company) != 'enforce'):
+        if other.journal_id == company.currency_exchange_journal_id:
             continue
-        if _unclassified_payable_settlement(bill_line, other):
-            raise advance_refusal(company)
+        enforced = ((is_non_resident(bill_line.partner_id) or document_non_resident(bill))
+                    and mode_for(company) == 'enforce')
+        if enforced and _unclassified_payable_settlement(bill_line, other):
+            raise manual_entry_refusal(company)
         if (bill.move_type not in BILL_TYPES or bill_line.account_id.account_type != 'liability_payable'
                 or other.move_id.move_type in ('in_invoice', 'in_refund', 'in_receipt')):
             continue
-        missing = move_missing(bill)
-        if missing:
-            raise required_refusal(bill.env, {bill.id: missing})
+        if enforced:
+            if _manual_payable_entry(other):
+                raise manual_entry_refusal(company)
+            missing = move_missing(bill)
+            if missing:
+                raise required_refusal(bill.env, {bill.id: missing})
         deducted = bill_taxes(bill, DEDUCTED)
         payment = other.move_id.origin_payment_id
         if deducted and (not payment or deducted - payment.withholding_line_ids.tax_id):
-            raise required_refusal(
-                bill.env, {bill.id: []},
+            if payment.withholding_line_ids:
+                raise reallocation_refusal(bill.env, bill.ids)
+            raise PostingRefused(
                 bill.env._('Register the payment against the bill so its withholding is deducted.'),
+                REGISTRATION_REQUIRED, 'invoice_ids', details=refusal_details(bill.ids),
             )
+
+
+def reallocation_refusal(env, invoice_ids=()):
+    return PostingRefused(
+        env._('This payment carries the withholding of the bills it was registered against: cancel it and register it again against the bills.'),
+        REALLOCATION, 'payment_ids', details=refusal_details(invoice_ids),
+    )
 
 
 def advance_refusal(company):
     return PostingRefused(
         company.env._('Register the vendor bill first: an advance to a non-resident vendor cannot carry its withholding.'),
-        REQUIRED, 'partner_id', details={'invoice_ids': [], 'lines': {}},
+        BILL_FIRST, 'partner_id', details=refusal_details(),
     )
 
 
-def open_customer_credit(partner, company, currency):
-    """What ``company`` owes back to the commercial ``partner`` on its receivable, in ``currency``: open credit notes and
-    unallocated receipts, the only source a refund to a flagged party can be traced to."""
-    lines = company.env['account.move.line'].search([
-        ('company_id', '=', company.id), ('partner_id', 'child_of', partner.commercial_partner_id.id),
+def manual_entry_refusal(company):
+    return PostingRefused(
+        company.env._('A journal entry on the payable of a non-resident vendor is not a bill: register the vendor bill and pay it, so its withholding is checked.'),
+        BILL_FIRST, 'partner_id', details=refusal_details(),
+    )
+
+
+def open_customer_credit(payment):
+    """What the company owes back to the commercial party of the refund ``payment`` on its receivable, in the payment
+    currency, the only source a refund to a flagged party can be traced to: the net of every open receivable item
+    (invoices, credit notes, unallocated receipts and earlier refunds), less the other refunds not yet booked (drafts),
+    never below zero."""
+    env, company, currency = payment.env, payment.company_id, payment.currency_id
+    party = payment.partner_id.commercial_partner_id
+    lines = env['account.move.line'].search([
+        ('company_id', '=', company.id), ('partner_id', 'child_of', party.id),
         ('account_id.account_type', '=', 'asset_receivable'), ('parent_state', '=', 'posted'),
-        ('reconciled', '=', False), ('amount_residual', '<', 0), ('currency_id', '=', currency.id),
+        ('reconciled', '=', False), ('currency_id', '=', currency.id),
     ])
-    return -sum(lines.mapped('amount_residual_currency'))
+    pending = env['account.payment'].search([
+        ('company_id', '=', company.id), ('partner_id', 'child_of', party.id), ('id', 'not in', payment.ids),
+        ('payment_type', '=', 'outbound'), ('partner_type', '=', 'customer'), ('currency_id', '=', currency.id),
+        ('move_id', '=', False), ('state', 'not in', ('canceled', 'rejected')),
+    ])
+    return max(0.0, -sum(lines.mapped('amount_residual_currency')) - sum(pending.mapped('amount')))
+
+
+def _refund_checked(payment):
+    """Whether ``payment`` is an outgoing payment to a non-resident party that ``enforce`` checks: ``None`` when not, else
+    whether it is a refund to a customer (checked against the open credit) rather than an advance.
+
+    Decided by the commercial partner and the money direction, never by the payment's ``partner_type`` label. A payment
+    registered against bills (immediately or through a staged intent) and a transfer leg are settlements, not advances."""
+    if (payment.payment_type != 'outbound' or payment.paired_internal_transfer_payment_id or payment.liwan_intent_ids
+            or payment.id in payment.env.cr.precommit.data.get(REGISTERED, ()) or not is_non_resident(payment.partner_id)
+            or mode_for(payment.company_id) != 'enforce'):
+        return None
+    return payment.partner_type == 'customer'
+
+
+def _exceeds_credit(payment):
+    return payment.currency_id.compare_amounts(payment.amount, open_customer_credit(payment)) > 0
 
 
 def advance_blocked(payment):
-    """Whether ``payment`` is an outgoing payment to a non-resident party that ``enforce`` refuses.
-
-    Decided by the commercial partner and the money direction, never by the payment's ``partner_type`` label. A payment
-    registered against bills (immediately or through a staged intent) and a transfer leg are settlements, not advances.
-    A refund to a non-resident customer passes only while it fits that customer's open credit."""
-    company = payment.company_id
-    if (payment.payment_type != 'outbound' or payment.paired_internal_transfer_payment_id or payment.liwan_intent_ids
-            or payment.id in payment.env.cr.precommit.data.get(REGISTERED, ()) or not is_non_resident(payment.partner_id)
-            or mode_for(company) != 'enforce'):
-        return False
-    if payment.partner_type == 'customer':
-        credit = open_customer_credit(payment.partner_id, company, payment.currency_id)
-        return payment.currency_id.compare_amounts(payment.amount, credit) > 0
-    return True
+    """Whether ``payment`` is an outgoing payment to a non-resident party that ``enforce`` refuses: an advance, or a
+    refund to a non-resident customer beyond that customer's open credit."""
+    refund = _refund_checked(payment)
+    return refund is not None and (not refund or _exceeds_credit(payment))
 
 
 def check_advance_payment(payment):
-    """Refuse an outgoing payment ``advance_blocked`` names (owner decision ``bill_first``)."""
+    """Refuse an outgoing payment ``advance_blocked`` names (owner decision ``bill_first``).
+
+    A refund is checked with its commercial party locked, so two refunds of one open credit are never both let through
+    (the second waits for nothing and is refused as busy)."""
     for record in payment:
-        if advance_blocked(record):
-            raise advance_refusal(record.company_id)
+        refund = _refund_checked(record)
+        if refund is None:
+            continue
+        if refund:
+            _lock_rows(record.partner_id.commercial_partner_id)
+            if not _exceeds_credit(record):
+                continue
+        raise advance_refusal(record.company_id)
