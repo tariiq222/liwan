@@ -25,6 +25,17 @@ RULES = '/api/v1/finance/reconcile-models'
 SETTINGS = '/api/v1/finance/settings'
 
 
+def refresh_statistics(env):
+    """ANALYZE the accounting tables inside the test transaction, which alone holds the rows a test writes.
+
+    Statistics taken before the test (an autoanalyze of the nearly empty template tables) make PostgreSQL plan stock's
+    payment-state query (``account.move._compute_reconciled_payment_ids``, run when lines are created) as nested loops
+    over its OR joins: minutes for a statement of two thousand lines, or not at all, depending on when autoanalyze ran.
+    """
+    env.flush_all()
+    env.cr.execute('ANALYZE account_move, account_move_line, account_partial_reconcile, account_payment')
+
+
 @contextmanager
 def slow_patterns(seconds):
     """Every rule pattern takes one second on the clock the matching time of a request reads, and a request has ``seconds``:
@@ -328,10 +339,13 @@ class TestFinanceBankRules(LiwanFinanceOcaCase):
     def test_two_thousand_worst_case_lines_are_answered_within_the_time_of_a_request(self):
         self.review()
         self.rule(match_label='match_regex', match_label_param='a*a*b', name='Worst accepted')
-        statement = self.env['account.bank.statement'].with_company(self.company).create({
-            'date': '2026-10-31',
-            'line_ids': [Command.create({'journal_id': self.bank.id, 'date': '2026-10-28', 'payment_ref': 'a' * 128, 'amount': -10 - number}) for number in range(2000)],
-        })
+        lines = [
+            Command.create({'journal_id': self.bank.id, 'date': '2026-10-28', 'payment_ref': 'a' * 128, 'amount': -10 - number})
+            for number in range(2000)
+        ]
+        statement = self.env['account.bank.statement'].with_company(self.company).create({'date': '2026-10-31', 'line_ids': lines[:100]})
+        refresh_statistics(self.env)
+        statement.write({'line_ids': lines[100:]})
         started = monotonic()
         with patch.object(bank_rule_engine, 'MATCH_SECONDS', 1.0):
             plan = self.auto(statement.id)

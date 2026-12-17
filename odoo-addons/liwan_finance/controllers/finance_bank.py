@@ -242,17 +242,20 @@ def _match_items(line, items, rule=None):
     """Puts ``items`` in the reconciliation of ``line``, in their order: OCA caps each at what the earlier ones leave of the
     line and leaves the rest over (its suspense line).
 
-    OCA reads nothing left (a cap of zero) as no cap at all: it would take the next item whole, settle a document nobody
-    paid and leave its amount over (on the partner's receivable or payable when the line has a partner). Such an item is
-    refused instead: 422 ``invalid`` on ``move_line_ids`` with ``details.move_line_id``. 422 ``period_locked`` when a lock
-    date covers the line (the tax lock too when the rule books a tax).
+    OCA reads nothing left (a cap of zero), or a leftover that has passed the line's sign, as no cap at all: it would take
+    the next item whole, settle a document nobody paid and leave its amount over (on the partner's receivable or payable
+    when the line has a partner). Such an item is refused instead: 422 ``invalid`` on ``move_line_ids`` with
+    ``details.move_line_id``. A cent the last item leaves on the wrong side stays visible as the leftover, which needs an
+    account to book. 422 ``period_locked`` when a lock date covers the line (the tax lock too when the rule books a tax).
     """
     _require_fx_ready(line, items)
     require_open_period(line.date, line.journal_id, has_tax=bool(rule and rule.has_tax), company=line.company_id)
     line.reconcile_data_info = line._default_reconcile_data()
     for item in items:
         currency, left = _left_to_settle(line)
-        if currency.is_zero(left):
+        # the cap is skipped as well when what is left has passed the line's sign, which the conversions of an item in a
+        # third currency can leave by a cent; the line's amount is in the same (journal) currency
+        if currency.is_zero(left) or (left > 0) != (line.amount > 0):
             raise ApiError(
                 422, 'invalid', f'the items before item {item.id} already settle the line: nothing is left for it',
                 field='move_line_ids', details={'move_line_id': item.id},

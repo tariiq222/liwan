@@ -440,3 +440,66 @@ class TestFinanceBankFx(FxRevaluationCase):
         line = {'date': PAID, 'payment_ref': 'USD journal receipt', 'partner_id': self.partner.id, 'amount': 100}
         line_id = self.statement([line], journal=self.usd_journal())['lines'][0]['id']
         self.assert_refused_after_settled(line_id, first, extra)
+
+    # --- a third-currency item whose conversions pass the line's sign by a cent ----------------------------
+
+    def eur_at(self, quotation):
+        """The EUR quoted at ``quotation`` SAR on the day the lines are paid."""
+        eur = self.env.ref('base.EUR')
+        eur.active = True
+        self.env['res.currency.rate'].create({'currency_id': eur.id, 'company_id': self.company.id, 'name': PAID, 'rate': 1 / quotation})
+        return eur
+
+    def overshot_line(self, sign):
+        """A USD journal line of 100.07 USD (at 4.10) and a larger EUR item (at 4.05): OCA caps the item at 101.31 EUR, worth
+        410.31 SAR, which is 100.08 USD back, one cent past the line. ``sign`` is 1 for a receipt, -1 for a payment."""
+        eur = self.eur_at(4.05)
+        account = None if sign > 0 else self.partner.with_company(self.company).property_account_payable_id
+        item = self.entry(sign * 200, sign * 810, OPENED, currency=eur, account=account)
+        extra = self.entry(sign * 50, sign * 50, OPENED, currency=self.company.currency_id, account=account)
+        line = {'date': PAID, 'payment_ref': 'USD journal', 'partner_id': self.partner.id, 'amount': sign * 100.07}
+        return self.statement([line], journal=self.usd_journal())['lines'][0]['id'], item, extra
+
+    def check_overshot(self, sign):
+        line_id, item, extra = self.overshot_line(sign)
+        answer = self.reconcile_preview(line_id, move_line_ids=item.ids)
+        [settled] = answer['items']
+        # reproduced: what is left has passed the line's sign, in USD and in SAR
+        self.assertEqual((settled['settled'], settled['open_residual']), (sign * 100.08, sign * 98.69))
+        self.assertEqual((answer['left'], answer['left_company'], answer['balanced']), (sign * -0.01, sign * -0.02, False))
+        # the item alone: the cent is not put on the partner silently, the booking asks for an account
+        refused = self.api('POST', f'{BANK_LINES}/{line_id}/reconcile', json={'move_line_ids': item.ids})
+        self.assertRefused(refused, 422, 'not_balanced')
+        # a further item would be taken whole by OCA: it is refused, in the preview and the booking
+        self.assert_refused_after_settled(line_id, item, extra)
+        self.book(line_id, move_line_ids=item.ids, account_id=self.fees.id)
+        self.assertEqual((self.residuals(item), self.write_off(line_id)), ([sign * 98.69], sign * 0.02))
+
+    def test_a_receipt_a_third_currency_item_passes_by_a_cent_shows_the_cent_and_refuses_a_further_item(self):
+        self.check_overshot(1)
+
+    def test_a_payment_a_third_currency_item_passes_by_a_cent_shows_the_cent_and_refuses_a_further_item(self):
+        self.check_overshot(-1)
+
+    # --- a SAR journal with a line paid in USD -------------------------------------------------------------
+
+    def test_a_sar_item_of_the_banks_sar_amount_settles_what_the_table_rate_gives(self):
+        # 420 SAR paid as 100 USD, a table rate of 4.10, against a 420 SAR invoice
+        item = self.entry(420, 420, OPENED, currency=self.company.currency_id)
+        line_id = self.statement([self.usd_line()])['lines'][0]['id']
+        answer = self.reconcile_preview(line_id, move_line_ids=item.ids)
+        self.assertEqual(self.settled(answer), {item.id: (100, 410, 10)})
+        self.assertEqual((answer['left'], answer['left_company'], answer['balanced']), (0, 10, False))
+        self.book(line_id, move_line_ids=item.ids, account_id=self.fees.id)
+        self.assertEqual((self.residuals(item), self.write_off(line_id)), ([10], -10))
+
+    def test_two_sar_items_settle_a_line_paid_in_usd_in_the_order_given(self):
+        sar = self.company.currency_id
+        first, second = self.entry(205, 205, OPENED, currency=sar), self.entry(300, 300, OPENED, currency=sar)
+        line_id = self.statement([self.usd_line()])['lines'][0]['id']
+        answer = self.reconcile_preview(line_id, move_line_ids=[first.id, second.id])
+        figures = self.settled(answer)
+        self.assertEqual([figures[first.id][1:], figures[second.id][1:]], [(205, 0), (205, 95)])
+        self.assertEqual((answer['left_company'], answer['balanced']), (10, False))
+        self.book(line_id, move_line_ids=[first.id, second.id], account_id=self.fees.id)
+        self.assertEqual((self.residuals(first, second), self.write_off(line_id)), ([0, 95], -10))
