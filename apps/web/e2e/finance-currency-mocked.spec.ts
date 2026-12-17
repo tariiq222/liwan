@@ -422,10 +422,19 @@ test.describe('Finance M1 currencies and FX revaluation (mocked)', () => {
     await page.goto(`${baseUrl}/settings/apps/finance/currencies/USD/rates/101/edit?date=2025-01-15`)
     const editInput = page.getByTestId('finance-rate-input')
     await expect(editInput).toBeEnabled()
+    // CurrencyRateForm renders its own SharedFormSection panel; edit.vue must not wrap it in a second panel.
+    await expect(page.locator('[data-testid="finance-rate-form"] [data-slot="record-section"][data-variant="panel"]')).toHaveCount(1)
+    await expect(page.locator('[data-slot="record-section"][data-variant="panel"] [data-testid="finance-rate-form"]')).toHaveCount(0)
     await editInput.fill('3.85')
     await page.getByTestId('finance-rate-submit').click()
     await expect.poll(() => rateUpdates.length).toBe(1)
     expect(rateUpdates[0]).toEqual({ id: 101, rate: 3.85, expected_rate: 3.75 })
+
+    // Unknown currency on the create-rate slideover renders a not-found state instead of a blank panel.
+    await page.goto(`${baseUrl}/settings/apps/finance/currencies/ZZZ/rates/new`)
+    const panel = page.locator('.liwan-create-panel')
+    await expect(panel).toBeVisible()
+    await expect(panel.locator('[data-slot="not-found-state"]')).toBeVisible()
   })
 
   test('previews, posts and cancels an FX revaluation run in Arabic RTL', async ({ page }) => {

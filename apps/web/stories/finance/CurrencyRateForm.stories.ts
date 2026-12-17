@@ -9,7 +9,7 @@ const meta = {
   parameters: {
     layout: 'padded',
     a11y: { test: 'error' },
-    ...storyContext('apps/web/app/pages/settings/apps/finance/currencies/[code]/rates/new.vue:24', 'نموذج سعر صرف جديد لدولار أمريكي مقابل الريال السعودي داخل لوحة الإنشاء، أو تعديل سعر قائم.'),
+    ...storyContext('apps/web/app/pages/settings/apps/finance/currencies/[code]/rates/new.vue:25', 'نموذج سعر صرف جديد لدولار أمريكي مقابل الريال السعودي داخل لوحة الإنشاء، أو تعديل سعر قائم.'),
   },
   args: { code: 'USD', companyCurrency: 'SAR', backTo: '/settings/apps/finance/currencies/USD' },
   render: args => ({ components: { CurrencyRateForm }, setup: () => ({ args }), template: '<div class="max-w-2xl"><CurrencyRateForm v-bind="args" /></div>' }),

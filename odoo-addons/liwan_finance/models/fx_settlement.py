@@ -41,12 +41,13 @@ def exchange_date(company, day):
     return company.currency_exchange_journal_id.with_context(move_date=day).accounting_date
 
 
-def sync_releases(items, *, replay=False):
+def sync_releases(items, *, replay=False, created=None):
     """Sync each partial separately so removing one settlement can undo just its share.
 
     A backdated run must catch up with partials already on the books. Replaying takes
     credit for any releases already made against an older basis for the same item.
     """
+    created = created or items.env['account.partial.reconcile']
     for company, group in items.grouped('company_id').items():
         evidence = items.env[LINE].search([
             ('company_id', '=', company.id), ('item_id', 'in', group.ids), ('run_id.state', '=', 'posted'),
@@ -60,10 +61,10 @@ def sync_releases(items, *, replay=False):
             last = history[0]
             if last.run_id.reversal != 'none':
                 continue
-            _sync_item(last, by_item.get(item.id, items.browse()), replay)
+            _sync_item(last, by_item.get(item.id, items.browse()), replay, created)
 
 
-def _sync_item(last, rows, replay):
+def _sync_item(last, rows, replay, created):
     item, run, company = last.item_id, last.run_id, last.company_id
     currency = company.currency_id
     matches = partials(item).sorted(lambda p: (p.max_date, p.id))
@@ -71,10 +72,11 @@ def _sync_item(last, rows, replay):
         return
     outstanding = sum(rows.mapped('balance'))
     later = matches.filtered(lambda p: p.max_date > run.date)
+    added = matches & created
     if not later and replay:
         return
     # Include backdated settlements entered after the run; its changed basis also blocks locking.
-    events = later or matches[-1:]
+    events = (later | added).sorted(lambda p: (p.max_date, p.id)) or matches[-1:]
     released = defaultdict(float)
     for row in rows:
         if row.move_id.liwan_fx_partial_id in events and row.move_id.liwan_fx_revaluation_id.state == 'posted':
@@ -146,10 +148,13 @@ class FxMove(models.Model):
             return super()._post(soft)
         if not authorized(self.env) and (self.env.user != self.env.ref('base.user_root') or any(move.liwan_fx_role != 'reversal' for move in fx)):
             refuse(self.env)
+        other = self - fx
+        posted = super(FxMove, other)._post(soft) if other else self.browse()
         with operation(self.env):
-            posted = super()._post(soft)
-            match_positions((posted & fx).line_ids)
-            return posted
+            posted_fx = super(FxMove, fx)._post(soft)
+            match_positions((posted_fx & fx).line_ids)
+        combined = posted | posted_fx
+        return self.filtered(lambda move: move in combined) | (combined - self)
 
 
 class FxMoveLine(models.Model):
@@ -189,7 +194,7 @@ class FxMoveLine(models.Model):
         created = partials(foreign) - before
         if created:
             with operation(self.env):
-                sync_releases(foreign & (created.debit_move_id | created.credit_move_id))
+                sync_releases(foreign & (created.debit_move_id | created.credit_move_id), created=created)
         return result
 
 

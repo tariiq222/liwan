@@ -15,9 +15,10 @@ export function useFxRevaluationRecord() {
   const router = useRouter()
   const { t } = useI18n()
   const { can } = useAccess()
+  const allowed = computed(() => can('finance.currency.read'))
   const id = computed(() => queryPositiveInt(route.params.id))
   const page = computed(() => pageOf(route.query.page, FX_PAGE_SIZE))
-  const query = useFinanceFxRevaluation(id, page)
+  const query = useFinanceFxRevaluation(id, page, allowed)
   const run = computed(() => query.data.value ?? null)
   const backTo = computed(() => safeReturnTo(route.query.returnTo, FX_REVALUATIONS_PATH, [FX_REVALUATIONS_PATH]))
   const error = computed(() => query.error.value ?? (id.value ? null : new ApiError(404, 'not_found', t('errors.generic'))))
@@ -41,7 +42,7 @@ export function useFxRevaluationRecord() {
       backTo,
       backLabel: t('financeCurrency.fx.title'),
       loading: query.isLoading,
-      error,
+      error: computed(() => allowed.value ? error.value : new ApiError(403, 'forbidden', t('financeCurrency.forbidden'))),
     }),
     retry: () => { void query.refetch() },
     run,

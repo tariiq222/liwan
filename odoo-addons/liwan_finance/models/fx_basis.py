@@ -96,15 +96,54 @@ def missing_config(company):
     return None
 
 
+def cross_rates(company, currencies, day):
+    """As-of-day conversion rates from each foreign currency into ``company.currency_id``.
+
+    Rates live on ``company.root_id`` (CE res_currency.py:126-129). ``root.currency_id`` defaults to technical
+    rate ``1.0`` when unquoted, while a branch with a different currency requires an explicit ``<= day`` rate
+    for its own currency so no 1:1 or future fallback can corrupt carrying values.
+    """
+    if not currencies:
+        return {}, []
+    root_currency = company.root_id.currency_id
+    company_currency = company.currency_id
+    rows = effective_rates(company, currencies | company_currency | root_currency, day)
+    missing = set()
+    if company_currency == root_currency:
+        company_row = rows.get(company_currency.id)
+        company_rate = company_row.rate if company_row else 1.0
+    elif company_currency.id in rows:
+        company_row = rows[company_currency.id]
+        company_rate = company_row.rate
+    else:
+        company_row = None
+        company_rate = None
+        missing.add(company_currency.name)
+    quotes = {}
+    for currency in sorted(currencies, key=lambda item: item.name):
+        foreign_row = rows.get(currency.id)
+        if foreign_row:
+            foreign_rate = foreign_row.rate
+        elif currency == root_currency:
+            foreign_rate = 1.0
+        else:
+            missing.add(currency.name)
+            continue
+        if company_rate is None:
+            continue
+        dates = [row.name for row in (company_row, foreign_row) if row]
+        quotes[currency.id] = {
+            'currency': currency.name,
+            'date': max(dates),
+            'rate': company_rate / foreign_rate,
+        }
+    return quotes, sorted(missing)
+
+
 def snapshot(company, day, method, reversal, *, run=None, sources=None):
     if sources is None:
         sources = source_lines(company, day, method)
     rows = positions(company, sources, day)
-    currencies = company.env['res.currency'].browse(sorted({row['currency_id'] for row in rows}))
-    rates = effective_rates(company, currencies, day)
-    missing = sorted(c.name for c in currencies if c.id not in rates)
-    quotes = [{'currency': row.currency_id.name, 'date': row.name, 'rate': row.inverse_company_rate}
-              for row in sorted(rates.values(), key=lambda rate: rate.currency_id.name)]
     previous = defaultdict(float)
     if run:
         # Later runs and releases do not retroactively change the amount carried INTO this run.
@@ -112,12 +151,22 @@ def snapshot(company, day, method, reversal, *, run=None, sources=None):
     else:
         for aml in outstanding(company):
             previous[key(aml.liwan_fx_line_id)] += aml.balance
-    ready = []
     currency = company.currency_id
+    rows = [
+        row for row in rows
+        if row['item_id']
+        or row['residual_currency']
+        or row['residual_company']
+        or money(currency, previous[row['item_id'], row['account_id'], row['currency_id']])
+    ]
+    currencies = company.env['res.currency'].browse(sorted({row['currency_id'] for row in rows}))
+    rates, missing = cross_rates(company, currencies, day)
+    quotes = list(rates.values())
+    ready = []
     for row in rows:
         if row['currency_id'] not in rates:
             continue
-        rate = rates[row['currency_id']].inverse_company_rate
+        rate = rates[row['currency_id']]['rate']
         target = money(currency, money(currency, row['residual_currency'] * rate) - row['residual_company'])
         prior = money(currency, previous[row['item_id'], row['account_id'], row['currency_id']])
         ready.append({**row, 'rate': rate, 'target': target, 'previous': prior, 'adjustment': money(currency, target - prior)})

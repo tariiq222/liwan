@@ -36,9 +36,7 @@ const pageError = computed(() => missing.value ? new ApiError(404, 'not_found', 
       :error="pageError"
       @retry="rates.refetch()"
     >
-      <SharedFormSection v-if="rate && code" panel>
-        <CurrencyRateForm :key="rate.id" :code="code" :company-currency="record.companyCurrency" :rate="rate" :back-to="backTo" @saved="router.replace(backTo)" @conflict="rates.refetch()" />
-      </SharedFormSection>
+      <CurrencyRateForm v-if="rate && code" :key="rate.id" :code="code" :company-currency="record.companyCurrency" :rate="rate" :back-to="backTo" @saved="router.replace(backTo)" @conflict="rates.refetch()" />
     </SharedPageState>
   </SharedPageContainer>
 </template>

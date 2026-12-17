@@ -34,10 +34,13 @@ def require_unused_currency(company, currency):
     env = company.sudo().env
     base = [('currency_id', '=', currency.id)]
     scope = [('company_id', 'child_of', company.ids), *base]
-    if (env['account.move.line'].search_count([
-            *scope, '|', ('parent_state', '=', 'draft'), '&', ('parent_state', '=', 'posted'),
-            ('amount_residual_currency', '!=', 0),
-    ], limit=1) or env['account.move'].search_count([*scope, ('state', '=', 'draft')], limit=1)
+    if (env['res.company'].search_count(base, limit=1)
+            or env['account.move.line'].search_count([
+                *scope, '|', ('parent_state', '=', 'draft'),
+                '&', '&', '&', ('parent_state', '=', 'posted'), ('reconciled', '=', False),
+                ('account_id.reconcile', '=', True), ('amount_residual_currency', '!=', 0),
+            ], limit=1)
+            or env['account.move'].search_count([*scope, ('state', '=', 'draft')], limit=1)
             or env['account.journal'].search_count(scope, limit=1)
             or env['account.account'].search_count([*base, ('company_ids', 'child_of', company.ids)], limit=1)):
         raise ApiError(422, 'currency_in_use', 'Settle open items and remove currency references before deactivation.')

@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from datetime import date
+from unittest.mock import patch
 
 from odoo import Command
 from odoo.tests import new_test_user, tagged
@@ -239,3 +240,103 @@ class TestFinanceCurrency(LiwanFinanceWriteCase):
         })
         result = self.api('PATCH', f'{CURRENCIES}/USD', json={'active': False, 'expected_active': True})
         self.assertRefused(result, 422, 'currency_in_use')
+
+    def test_catalog_routes_check_capability_before_lookup_and_module_switch(self):
+        rate = self.api('POST', RATES, json={'date': DAY, 'rate': 3.75}).json()
+        rate_url = f'/api/v1/finance/currency-rates/{rate["id"]}'
+        foreign = self.env['res.currency.rate'].create({
+            'currency_id': self.usd.id, 'company_id': self.other_company.id, 'name': DAY, 'rate': 1,
+        })
+        foreign_url = f'/api/v1/finance/currency-rates/{foreign.id}'
+        missing_rate_url = '/api/v1/finance/currency-rates/999999'
+        revision = self.api('GET', SETTINGS).json()['revision']
+        self.assertEqual(self.api('PATCH', SETTINGS, json={'modules': {'multi_currency': False}, 'revision': revision}).status_code, 200)
+
+        # Authorized user: missing/foreign records answer 404 even while multi_currency is off; existing records answer 403 module_disabled.
+        for method, path, body in (
+            ('PATCH', f'{CURRENCIES}/ZZZ', {'active': True, 'expected_active': False}),
+            ('GET', f'{CURRENCIES}/ZZZ/rates', None),
+            ('POST', f'{CURRENCIES}/ZZZ/rates', {'date': LATER, 'rate': 3.8}),
+            ('PATCH', missing_rate_url, {'rate': 3.9, 'expected_rate': 3.75}),
+            ('DELETE', missing_rate_url, None),
+            ('PATCH', foreign_url, {'rate': 3.9, 'expected_rate': 1}),
+            ('DELETE', foreign_url, None),
+        ):
+            with self.subTest(role='manager-missing', method=method, path=path):
+                self.assertRefused(self.api(method, path, json=body), 404, 'not_found')
+        self.assertRefused(self.api('PATCH', rate_url, json={'rate': 3.9, 'expected_rate': 3.75}), 403, 'module_disabled')
+
+        # Reader on write routes and outsider on all routes must get 403 forbidden even when off or target is missing/invalid.
+        self.user_with('catalog_reader_gate', ['finance.currency.read'])
+        self.authenticate('catalog_reader_gate', PASSWORD)
+        self.assertRefused(self.api('GET', CURRENCIES), 403, 'module_disabled')
+        self.assertRefused(self.api('GET', f'{CURRENCIES}/ZZZ/rates'), 404, 'not_found')
+        for method, path, body in (
+            ('PATCH', f'{CURRENCIES}/ZZZ', {'active': True, 'expected_active': False}),
+            ('PATCH', f'{CURRENCIES}/bad', {'active': True, 'expected_active': False}),
+            ('POST', f'{CURRENCIES}/ZZZ/rates', {'date': LATER, 'rate': 3.8}),
+            ('PATCH', rate_url, {'rate': 3.9, 'expected_rate': 3.75}),
+            ('PATCH', missing_rate_url, {'rate': 3.9, 'expected_rate': 3.75}),
+            ('DELETE', missing_rate_url, None),
+        ):
+            with self.subTest(role='reader-write', method=method, path=path):
+                self.assertRefused(self.api(method, path, json=body), 403, 'forbidden')
+
+        self.authenticate(OUTSIDER_LOGIN, OUTSIDER_PASSWORD)
+        for method, path, body in (
+            ('GET', CURRENCIES, None),
+            ('GET', RATES, None),
+            ('GET', f'{CURRENCIES}/ZZZ/rates', None),
+            ('GET', f'{CURRENCIES}/bad/rates', None),
+            ('PATCH', f'{CURRENCIES}/ZZZ', {'active': True, 'expected_active': False}),
+            ('POST', f'{CURRENCIES}/ZZZ/rates', {'date': LATER, 'rate': 3.8}),
+            ('PATCH', rate_url, {'rate': 3.9, 'expected_rate': 3.75}),
+            ('PATCH', missing_rate_url, {'rate': 3.9, 'expected_rate': 3.75}),
+            ('DELETE', missing_rate_url, None),
+        ):
+            with self.subTest(role='outsider', method=method, path=path):
+                self.assertRefused(self.api(method, path, json=body), 403, 'forbidden')
+
+    def test_deactivation_allows_archived_zeroed_non_reconcilable_and_blocks_branch_company_currency(self):
+        eur = self.env.ref('base.EUR')
+        eur.active = True
+        cash = self.env['account.account'].with_company(self.company).create({
+            'code': '11009912', 'name': 'EUR cash', 'account_type': 'asset_cash', 'currency_id': eur.id,
+        })
+        counter = self._journal(self.company, 'bank').default_account_id
+        for amount, balance in ((50, 200), (-50, -200)):
+            move = self.env['account.move'].with_company(self.company).create({
+                'date': DAY, 'journal_id': self._journal(self.company, 'general').id,
+                'line_ids': [
+                    Command.create({'account_id': cash.id, 'currency_id': eur.id, 'amount_currency': amount, 'balance': balance}),
+                    Command.create({'account_id': counter.id, 'balance': -balance}),
+                ],
+            })
+            move.action_post()
+        # Active foreign account still blocks deactivation; archiving the zeroed account allows it despite non-reconcilable lines.
+        self.assertRefused(self.api('PATCH', f'{CURRENCIES}/EUR', json={'active': False, 'expected_active': True}), 422, 'currency_in_use')
+        cash.active = False
+        deactivated = self.api('PATCH', f'{CURRENCIES}/EUR', json={'active': False, 'expected_active': True})
+        self.assertEqual(deactivated.status_code, 200, deactivated.text)
+        self.assertFalse(deactivated.json()['active'])
+
+        # A branch whose own company currency is USD blocks deactivation even for a root-only currency manager.
+        companies = self.env['res.company']
+        delegated = [key for key in companies._get_company_root_delegated_field_names() if key != 'currency_id']
+        with patch.object(type(companies), '_get_company_root_delegated_field_names', return_value=delegated):
+            usd_branch = companies.create({
+                'name': 'USD Currency Branch', 'parent_id': self.company.id, 'currency_id': self.usd.id,
+            })
+            self.env.cr.precommit.run()
+            self.env.flush_all()
+        self.assertEqual(usd_branch.currency_id, self.usd)
+        root_only = new_test_user(
+            self.env, login='fx_root_only_cur_mgr', password=PASSWORD, name='Root Only Currency Manager',
+            groups='liwan_core.group_employee', company_id=self.company.id, company_ids=[Command.set(self.company.ids)],
+        )
+        self.env['liwan.access.service']._liwan_replace_assignments(root_only, [{
+            'role_id': self.env.ref('liwan_finance.role_finance_manager').id, 'company_id': self.company.id,
+        }])
+        self.authenticate(root_only.login, PASSWORD)
+        refused = self.api('PATCH', f'{CURRENCIES}/USD', json={'active': False, 'expected_active': True})
+        self.assertRefused(refused, 422, 'currency_in_use')

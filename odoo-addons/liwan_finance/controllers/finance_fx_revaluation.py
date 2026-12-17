@@ -27,17 +27,23 @@ from odoo.addons.liwan_finance.serializers.parsing import reject_unknown
 def _company():
     env = request.env
     company = env.company
-    require_finance_module('multi_currency', company)
     if not env['liwan.access.service']._liwan_has_capability(env.user, 'finance.currency.read', company=company):
         raise ApiError(403, 'forbidden', 'Currency access is required in this company.')
+    require_finance_module('multi_currency', company)
     return company
+
+
+def _require_manage(company):
+    access = request.env['liwan.access.service']
+    if (not access._liwan_has_capability(request.env.user, 'finance.currency.manage', company=company)
+            or not access._liwan_has_capability(request.env.user, 'finance.entries.post', company=company)):
+        raise ApiError(403, 'forbidden', 'Managing revaluations requires currency management and entry posting rights.')
 
 
 def _find_run(run_id):
     run = request.env[FX].search([('id', '=', run_id), ('company_id', 'in', request.env.companies.ids)], limit=1)
     if not run:
         raise MissingError(request.env._('Revaluation not found.'))
-    require_finance_module('multi_currency', run.company_id)
     return run
 
 
@@ -45,15 +51,14 @@ def _run(run_id):
     run = _find_run(run_id)
     if not request.env['liwan.access.service']._liwan_has_capability(request.env.user, 'finance.currency.read', company=run.company_id):
         raise ApiError(403, 'forbidden', 'Currency access is required in this company.')
+    require_finance_module('multi_currency', run.company_id)
     return run
 
 
 def _run_manage(run_id):
     run = _find_run(run_id)
-    access = request.env['liwan.access.service']
-    if (not access._liwan_has_capability(request.env.user, 'finance.currency.manage', company=run.company_id)
-            or not access._liwan_has_capability(request.env.user, 'finance.entries.post', company=run.company_id)):
-        raise ApiError(403, 'forbidden', 'Managing revaluations requires currency management and entry posting rights.')
+    _require_manage(run.company_id)
+    require_finance_module('multi_currency', run.company_id)
     return run
 
 
@@ -89,8 +94,8 @@ class FinanceFxController(http.Controller):
     @requires_feature('finance.enabled', operation='write')
     def post_run(self, **payload):
         company = request.env.company
+        _require_manage(company)
         require_finance_module('multi_currency', company)
-        require_capabilities(*MANAGE)
         reject_unknown(payload, ('date', 'basis_digest'))
         day = _day(company, payload.get('date'))
         digest = payload.get('basis_digest')

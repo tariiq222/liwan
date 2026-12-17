@@ -21,7 +21,9 @@ const allowed = computed(() => can('finance.currency.manage') && !!record.curren
     <CurrencyRecordBody :record="record" background />
   </SharedRecordPage>
   <SharedCreatePanel :title="t('financeCurrency.rates.new')" :back-to="backTo">
-    <CurrencyRateForm v-if="allowed && record.code" :code="record.code" :company-currency="record.companyCurrency" :back-to="backTo" @saved="router.replace(backTo)" />
-    <SharedForbiddenState v-else-if="record.currency" :description="t('financeCurrency.forbidden')" />
+    <SharedPageState :loading="record.header.loading" :error="record.header.error" @retry="record.retry">
+      <CurrencyRateForm v-if="allowed && record.code" :code="record.code" :company-currency="record.companyCurrency" :back-to="backTo" @saved="router.replace(backTo)" />
+      <SharedForbiddenState v-else-if="record.currency" :description="t('financeCurrency.forbidden')" />
+    </SharedPageState>
   </SharedCreatePanel>
 </template>

@@ -16,7 +16,7 @@ const { t } = useI18n()
 
 <template>
   <div class="grid gap-(--liwan-gap-card)" data-testid="finance-fx-summary">
-    <div class="liwan-auto-grid gap-3">
+    <div class="liwan-auto-grid gap-(--liwan-gap-card)">
       <SharedMetricTile density="compact" tone="success" icon="i-lucide-trending-up" :label="t('financeCurrency.fx.totals.gain')" :value="formatAmount(totals.gain)" value-dir="ltr" data-testid="finance-fx-gain" />
       <SharedMetricTile density="compact" tone="danger" icon="i-lucide-trending-down" :label="t('financeCurrency.fx.totals.loss')" :value="formatAmount(totals.loss)" value-dir="ltr" data-testid="finance-fx-loss" />
       <SharedMetricTile density="compact" :tone="totals.net < 0 ? 'danger' : 'neutral'" icon="i-lucide-scale" :label="t('financeCurrency.fx.totals.net')" :value="formatAmount(totals.net)" value-dir="ltr" data-testid="finance-fx-net" />

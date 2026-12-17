@@ -46,11 +46,15 @@ export function useFinanceFxPreview(date: MaybeRefOrGetter<string | null>, page:
   })
 }
 
-export function useFinanceFxRevaluation(id: MaybeRefOrGetter<number | null>, page: MaybeRefOrGetter<FxPage>) {
+export function useFinanceFxRevaluation(
+  id: MaybeRefOrGetter<number | null>,
+  page: MaybeRefOrGetter<FxPage>,
+  enabled: MaybeRefOrGetter<boolean> = true,
+) {
   const { $api } = useApi()
   return useQuery({
     queryKey: computed(() => financeFxKeys.record(toValue(id) ?? 0, toValue(page))),
-    enabled: computed(() => !!toValue(id)),
+    enabled: computed(() => !!toValue(id) && toValue(enabled)),
     placeholderData: keepPreviousData,
     queryFn: () => $api(`/api/v1/finance/fx-revaluations/${toValue(id)}`, { query: { ...toValue(page) }, schema: FxRevaluationDetailSchema }),
   })

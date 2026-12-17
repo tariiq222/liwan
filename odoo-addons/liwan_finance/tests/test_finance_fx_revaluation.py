@@ -7,10 +7,12 @@ from freezegun import freeze_time
 from odoo import Command, fields
 from odoo.tests import new_test_user, tagged
 
-from .common import MANAGER_PASSWORD
+from .common import MANAGER_PASSWORD, OUTSIDER_LOGIN, OUTSIDER_PASSWORD
 from .fx_common import DAY, FISCAL, LATER, RUNS, SETTINGS, FxRevaluationCase
 from .oca_common import BANK_LINES
 from .write_common import PASSWORD
+from odoo.addons.account.models.account_move import AccountMove
+from odoo.addons.liwan_finance.models import fx_basis, fx_revaluation, fx_settlement
 from odoo.addons.liwan_finance.models.posting_gate import PostingRefused
 
 
@@ -428,3 +430,283 @@ class TestFinanceFxRevaluation(FxRevaluationCase):
         after = self.api('GET', '/api/v1/finance/fiscal-years/2025/closing-preview')
         self.assertEqual(after.status_code, 200, after.text)
         self.assertNotIn('fx_revaluation_stale', [b['code'] for b in after.json()['blockers']])
+
+    def _make_usd_branch(self, name, code_prefix):
+        companies = self.env['res.company']
+        delegated = [key for key in companies._get_company_root_delegated_field_names() if key != 'currency_id']
+        with patch.object(type(companies), '_get_company_root_delegated_field_names', return_value=delegated):
+            branch = companies.create({
+                'name': name, 'parent_id': self.company.id,
+                'country_id': self.company.country_id.id, 'currency_id': self.usd.id,
+            })
+            self.env.cr.precommit.run()
+            self.env.flush_all()
+        self.assertEqual(branch.currency_id, self.usd)
+        self._unlink_zatca(branch)
+        accounts = self.env['account.account'].with_company(branch)
+        receivable = accounts.create({
+            'name': f'{name} receivable', 'code': f'{code_prefix}100', 'account_type': 'asset_receivable',
+            'reconcile': True, 'company_ids': [Command.set(branch.ids)],
+        })
+        income = accounts.create({
+            'name': f'{name} fx gain', 'code': f'{code_prefix}200', 'account_type': 'income',
+            'company_ids': [Command.set(branch.ids)],
+        })
+        expense = accounts.create({
+            'name': f'{name} fx loss', 'code': f'{code_prefix}300', 'account_type': 'expense_other',
+            'company_ids': [Command.set(branch.ids)],
+        })
+        branch.write({
+            'currency_exchange_journal_id': self._journal(branch, 'general').id,
+            'income_currency_exchange_account_id': income.id,
+            'expense_currency_exchange_account_id': expense.id,
+        })
+        return branch, receivable
+
+    def test_branch_with_different_currency_uses_as_of_day_cross_rate_and_matches_ce(self):
+        eur = self.env.ref('base.EUR')
+        eur.active = True
+        sar = self.company.currency_id
+        # Root (SAR) rates on DAY: 1 USD = 4.00 SAR, 1 EUR = 4.40 SAR -> in USD branch: 1 EUR = 1.10 USD, 1 SAR = 0.25 USD.
+        self.env['res.currency.rate'].create({
+            'currency_id': eur.id, 'company_id': self.company.id, 'name': DAY, 'rate': 1 / 4.4,
+        })
+        branch, receivable = self._make_usd_branch('USD Branch Reval', '996')
+        baseline, base_recv = self._make_usd_branch('USD Branch Base', '995')
+
+        eur_item = self.entry(100, 105.0, '2025-01-01', company=branch, account=receivable, currency=eur)
+        sar_item = self.entry(400, 106.67, '2025-01-01', company=branch, account=receivable, currency=sar)
+        base_eur = self.entry(100, 105.0, '2025-01-01', company=baseline, account=base_recv, currency=eur)
+        base_sar = self.entry(400, 106.67, '2025-01-01', company=baseline, account=base_recv, currency=sar)
+
+        self.manager.company_ids = [Command.link(branch.id), Command.link(baseline.id)]
+        for target in (branch, baseline):
+            self.env['liwan.access.assignment']._liwan_access_create({
+                'user_id': self.manager.id, 'role_id': self.env.ref('liwan_finance.role_finance_manager').id,
+                'company_id': target.id,
+            })
+        self.authenticate(self.manager.login, MANAGER_PASSWORD)
+        self.assertEqual(self.api('POST', '/api/v1/me/company', {'company_id': branch.id}).status_code, 200)
+        self.settings(fx_reversal='none')
+
+        # Without a <= DAY rate for the branch's own currency (USD), preview must report USD as missing.
+        self.rate.name = LATER
+        blocked = self.preview()
+        self.assertEqual(blocked['blockers'], [{'code': 'missing_exchange_rate', 'details': {'currencies': ['USD']}}])
+        self.assertEqual(blocked['lines']['total'], 0)
+        self.assertRefused(self.api('POST', RUNS, json={'date': DAY, 'basis_digest': blocked['basis_digest']}), 422, 'missing_exchange_rate')
+
+        # Restore USD rate on DAY and verify cross rates match Odoo 19 CE _convert on DAY.
+        self.rate.name = DAY
+        preview = self.preview()
+        self.assertFalse(preview['blockers'])
+        quotes = {q['currency']: q for q in preview['rates']}
+        self.assertEqual(list(quotes), ['EUR', 'SAR'])
+        self.assertAlmostEqual(quotes['EUR']['rate'], 1.1, places=6)
+        self.assertAlmostEqual(quotes['SAR']['rate'], 0.25, places=6)
+        self.assertEqual(eur._convert(100, branch.currency_id, branch, date.fromisoformat(DAY)), 110.0)
+        self.assertEqual(sar._convert(400, branch.currency_id, branch, date.fromisoformat(DAY)), 100.0)
+        self.assertAlmostEqual(preview['totals']['gain'], 5.0, places=2)
+        self.assertAlmostEqual(preview['totals']['loss'], 6.67, places=2)
+
+        run = self.post()
+        self.assertAlmostEqual(run['gain'], 5.0, places=2)
+        self.assertAlmostEqual(run['loss'], 6.67, places=2)
+
+        # Settle both items in both USD branches and verify realized FX matches CE with zero remaining carrying balance.
+        for item, recv, comp, cur, amt, bal in (
+            (eur_item, receivable, branch, eur, -100, -112.0),
+            (sar_item, receivable, branch, sar, -400, -96.0),
+            (base_eur, base_recv, baseline, eur, -100, -112.0),
+            (base_sar, base_recv, baseline, sar, -400, -96.0),
+        ):
+            settlement = self.entry(amt, bal, LATER, company=comp, account=recv, currency=cur)
+            (item | settlement).reconcile()
+
+        def pnl(comp):
+            accs = comp.income_currency_exchange_account_id | comp.expense_currency_exchange_account_id
+            lines = self.env['account.move.line'].search([
+                ('company_id', '=', comp.id), ('parent_state', '=', 'posted'), ('account_id', 'in', accs.ids),
+            ])
+            return comp.currency_id.round(sum(lines.mapped('balance'))) + 0.0
+
+        self.assertAlmostEqual(pnl(branch), pnl(baseline), places=2)
+        self.assertAlmostEqual(pnl(branch), 3.67, places=2)  # -7.00 gain + 10.67 loss
+        fx_lines = self.fx_lines(branch)
+        self.assertEqual(branch.currency_id.round(sum(fx_lines.mapped('balance'))), 0.0)
+        self.assertTrue(all(fx_lines.mapped('reconciled')))
+
+    def test_fx_routes_check_capabilities_before_module_switch_and_payload_validation(self):
+        run = self.post()
+        branch = self.env['res.company'].create({
+            'name': 'FX Gate Branch', 'parent_id': self.company.id,
+            'country_id': self.company.country_id.id, 'currency_id': self.company.currency_id.id,
+        })
+        branch_only = new_test_user(
+            self.env, login='fx_branch_only_post_gate', password=PASSWORD, name='FX Branch Only Gate',
+            groups='liwan_core.group_employee', company_id=self.company.id,
+            company_ids=[Command.set((self.company | branch).ids)],
+        )
+        self.env['liwan.access.assignment']._liwan_access_create({
+            'user_id': branch_only.id, 'role_id': self.env.ref('liwan_finance.role_finance_manager').id,
+            'company_id': branch.id,
+        })
+        # Branch-only manager working in parent with multi_currency=True and invalid payload still gets 403 forbidden (not 422).
+        self.authenticate(branch_only.login, PASSWORD)
+        self.assertRefused(self.api('POST', RUNS, json={'date': 'bad', 'basis_digest': 'short', 'extra': 1}), 403, 'forbidden')
+
+        # Disable multi_currency in parent: unprivileged users must still get 403 forbidden (not module_disabled / 422).
+        self.env['liwan.finance.settings']._liwan_row(self.company).module_multi_currency = False
+        self.assertRefused(self.api('GET', RUNS), 403, 'forbidden')
+        self.assertRefused(self.api('GET', f'{RUNS}/preview?date=bad'), 403, 'forbidden')
+        self.assertRefused(self.api('POST', RUNS, json={'extra': 1}), 403, 'forbidden')
+
+        # Auditor in parent who manages only branch cannot cancel parent's run (scoped out -> 404, never revealing module_disabled),
+        # while reading parent's run sees 403 module_disabled.
+        self.env['liwan.access.assignment']._liwan_access_create({
+            'user_id': branch_only.id, 'role_id': self.env.ref('liwan_finance.role_finance_auditor').id,
+            'company_id': self.company.id,
+        })
+        self.assertRefused(self.api('POST', f'{RUNS}/{run["id"]}/cancel', json={'revision': 1, 'reason': 'x'}), 404, 'not_found')
+        self.assertRefused(self.api('GET', f'{RUNS}/{run["id"]}'), 403, 'module_disabled')
+
+        # User with currency.manage but missing entries.post gets 403 forbidden on post/cancel even when off and body invalid.
+        self.user_with('fx_manage_no_post', ['finance.currency.read', 'finance.currency.manage'])
+        self.authenticate('fx_manage_no_post', PASSWORD)
+        self.assertRefused(self.api('POST', RUNS, json={'date': 'bad', 'extra': 1}), 403, 'forbidden')
+        self.assertRefused(self.api('POST', f'{RUNS}/{run["id"]}/cancel', json={'revision': 0}), 403, 'forbidden')
+
+        # Outsider gets 403 forbidden everywhere even when multi_currency is off or target run does not exist.
+        self.authenticate(OUTSIDER_LOGIN, OUTSIDER_PASSWORD)
+        for method, path, body in (
+            ('GET', RUNS, None),
+            ('GET', f'{RUNS}/preview?date=bad', None),
+            ('POST', RUNS, {'date': 'bad', 'basis_digest': 'short', 'extra': 1}),
+            ('GET', f'{RUNS}/{run["id"]}', None),
+            ('GET', f'{RUNS}/999999', None),
+            ('POST', f'{RUNS}/{run["id"]}/cancel', {'revision': 1, 'reason': 'x'}),
+            ('POST', f'{RUNS}/999999/cancel', {'revision': 1, 'reason': 'x'}),
+        ):
+            with self.subTest(role='outsider', method=method, path=path):
+                self.assertRefused(self.api(method, path, json=body), 403, 'forbidden')
+
+        # Authorized manager still gets 404 on missing run while module is off.
+        self.authenticate(self.manager.login, MANAGER_PASSWORD)
+        self.assertRefused(self.api('GET', f'{RUNS}/999999'), 404, 'not_found')
+        self.assertRefused(self.api('POST', f'{RUNS}/999999/cancel', json={'revision': 1, 'reason': 'x'}), 404, 'not_found')
+
+    def test_mixed_post_batch_only_authorizes_fx_moves(self):
+        # Scheduled next_day reversal on today in self.company.
+        today = fields.Date.today()
+        today_run = self.post(today.isoformat())
+        reversal = self.env['account.move'].browse(today_run['reversal_move_id'])
+        self.assertEqual(reversal.state, 'draft')
+
+        # Separate company with a none-mode revalued item and a draft reversing entry for its source move.
+        self.rate_row(self.other_company, DAY, 4.0)
+        self.env['liwan.finance.settings']._liwan_row(self.other_company).fx_reversal = 'none'
+        other_item = self.entry(100, 375, '2025-01-01', company=self.other_company)
+        digest = fx_basis.preview(self.other_company, date.fromisoformat(DAY))['basis_digest']
+        with patch.object(fx_revaluation, 'can_manage', return_value=True):
+            self.env[fx_revaluation.FX].with_company(self.other_company)._liwan_run(
+                self.other_company, date.fromisoformat(DAY), digest,
+            )
+        non_fx = other_item.move_id.with_company(self.other_company)._reverse_moves(
+            default_values_list=[{'date': today}], cancel=False,
+        )
+        self.assertEqual((non_fx.state, non_fx.liwan_fx_role), ('draft', False))
+
+        seen = []
+        original_post = AccountMove._post
+
+        def spy_post(moves, soft=True):
+            seen.append((moves.ids, fx_revaluation.authorized(moves.env)))
+            return original_post(moves, soft=soft)
+
+        batch = (non_fx | reversal).with_user(self.env.ref('base.user_root'))
+        with freeze_time(today + timedelta(days=2)), patch.object(AccountMove, '_post', spy_post):
+            posted = batch._post(soft=False)
+
+        self.assertEqual(posted[:2].ids, [non_fx.id, reversal.id])
+        self.assertEqual((non_fx.state, reversal.state), ('posted', 'posted'))
+        self.assertTrue(reversal.line_ids.filtered('liwan_fx_line_id').reconciled)
+        # non_fx must post with authorized=False while reversal posts with authorized=True.
+        non_fx_calls = [auth for ids, auth in seen if non_fx.id in ids]
+        reversal_calls = [auth for ids, auth in seen if reversal.id in ids]
+        self.assertTrue(non_fx_calls and not any(non_fx_calls))
+        self.assertTrue(reversal_calls and all(reversal_calls))
+        # Because non_fx ran outside operation(), FxMoveLine.reconcile fired and released other_item's carrying adjustment.
+        self.assertTrue(other_item.reconciled)
+        other_fx = self.env['account.move.line'].search([('liwan_fx_line_id.item_id', '=', other_item.id)])
+        self.assertEqual(self.other_company.currency_id.round(sum(other_fx.mapped('balance'))), 0.0)
+
+    def test_backdated_partial_after_later_partial_links_own_release_and_unreconciles_cleanly(self):
+        self.settings(fx_reversal='none')
+        run = self.post(DAY)
+        self.assertEqual(run['gain'], 25)
+
+        # Partial P1 after run.date (40 USD -> releases -10 SAR, carrying +15 SAR).
+        pay1 = self.entry(-40, -164, LATER)
+        (self.item | pay1).reconcile()
+        p1 = self.item.matched_credit_ids
+        self.assertEqual(len(p1), 1)
+        r1 = self.env['account.move'].search([('liwan_fx_partial_id', '=', p1.id), ('liwan_fx_role', '=', 'release')])
+        self.assertEqual(len(r1), 1)
+        self.assertAlmostEqual(sum(r1.line_ids.filtered('liwan_fx_line_id').mapped('balance')), -10.0, places=2)
+
+        # Backdated partial P2 on/before run.date (20 USD -> must book its own -5 SAR release on P2, leaving R1 intact).
+        pay2 = self.entry(-20, -79, '2025-01-20')
+        (self.item | pay2).reconcile()
+        p2 = self.item.matched_credit_ids - p1
+        self.assertEqual(len(p2), 1)
+        r2 = self.env['account.move'].search([('liwan_fx_partial_id', '=', p2.id), ('liwan_fx_role', '=', 'release')])
+        self.assertEqual(len(r2), 1)
+        self.assertEqual(r2.date, fx_settlement.exchange_date(self.company, p2.max_date))
+        self.assertNotEqual(r2.date, r1.date)
+        self.assertAlmostEqual(sum(r2.line_ids.filtered('liwan_fx_line_id').mapped('balance')), -5.0, places=2)
+        self.assertAlmostEqual(self.preview('2025-03-31')['lines']['items'][0]['previous'], 10.0, places=2)
+
+        # Unreconcile ONLY P2: P2's release reverses (+5 SAR), P1's release stays untouched, carrying returns to +15 SAR.
+        p2.unlink()
+        cancels = self.env['account.move'].search([
+            ('liwan_fx_revaluation_id', '=', run['id']), ('liwan_fx_role', '=', 'cancellation'),
+        ])
+        self.assertEqual(len(cancels), 1)
+        self.assertAlmostEqual(sum(cancels.line_ids.filtered('liwan_fx_line_id').mapped('balance')), 5.0, places=2)
+        self.assertEqual(r1.state, 'posted')
+        self.assertAlmostEqual(self.preview('2025-03-31')['lines']['items'][0]['previous'], 15.0, places=2)
+
+        # Settle remaining 60 USD: carrying reaches zero and every FX line reconciles.
+        (self.item | self.entry(-60, -246, LATER)).reconcile()
+        fx = self.env['account.move.line'].search([('liwan_fx_line_id.item_id', '=', self.item.id)])
+        self.assertAlmostEqual(sum(fx.mapped('balance')), 0.0, places=2)
+        self.assertTrue(all(fx.mapped('reconciled')))
+
+    def test_zeroed_non_reconcilable_account_is_skipped_in_account_balances_mode(self):
+        account = self.env['account.account'].with_company(self.company).create({
+            'code': '11009892', 'name': 'USD cash zeroed', 'account_type': 'asset_cash', 'currency_id': self.usd.id,
+        })
+        self.entry(50, 185, DAY, account=account)
+        self.entry(-50, -185, DAY, account=account)
+        self.settings(fx_revaluation_method='account_balances', fx_reversal='none')
+        # Even without any USD rate on DAY, the zeroed cash account requires no rate and produces no line.
+        self.rate.unlink()
+        preview = self.preview()
+        self.assertEqual(preview['lines']['total'], 0)
+        self.assertEqual(preview['rates'], [])
+        self.assertEqual(preview['blockers'], [])
+        run = self.post()
+        self.assertIsNone(run['move_id'])
+        self.assertEqual(run['lines']['total'], 0)
+
+        # When a non-reconcilable account DOES have a carried prior adjustment, zeroing it still keeps the row to unwind previous.
+        self.rate = self.rate_row(self.company, LATER, 4.0)
+        self.entry(20, 74, LATER, account=account)
+        carried = self.post(LATER)
+        self.assertAlmostEqual(carried['gain'], 6.0, places=2)
+        self.entry(-20, -74, '2025-03-15', account=account)
+        unwind = self.post('2025-03-31')
+        self.assertEqual(unwind['lines']['total'], 1)
+        self.assertAlmostEqual(unwind['lines']['items'][0]['previous'], 6.0, places=2)
+        self.assertAlmostEqual(unwind['lines']['items'][0]['adjustment'], -6.0, places=2)
+        self.assertAlmostEqual(unwind['loss'], 6.0, places=2)
