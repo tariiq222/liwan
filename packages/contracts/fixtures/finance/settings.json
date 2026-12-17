@@ -1,9 +1,11 @@
 {
+  "account_default_credit_limit": 0.0,
   "approved_invoice_max_age_days": null,
   "branch_policy": "inherit_parent",
   "can_manage": true,
   "cheques_postdated": "off",
-  "effective_source_revision": 103079215105,
+  "credit_limit_mode": "off",
+  "effective_source_revision": 4294967297,
   "locked_bill_date": "first_open_period",
   "locked_depreciation": "carry_forward",
   "modules": {

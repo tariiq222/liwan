@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { FinanceCreditLimitAmountSchema } from './creditLimit'
 import { FinanceRefSchema, id, PATCH_MESSAGE, revision } from './shared'
 
 /**
@@ -46,6 +47,12 @@ export const FinanceLockedBillDateSchema = z.enum(['first_open_period', 'refuse'
 
 /** Whether the company accepts cheque dates later than the payment date. */
 export const FinanceChequesPostdatedSchema = z.enum(['off', 'on'])
+
+/**
+ * Customer credit limit enforcement for the exact company (`off` disabled, `warn` warn on SO confirm & customer invoice
+ * post, `block` refuse SO confirm & warn on customer invoice post; credit notes are excluded).
+ */
+export const FinanceCreditLimitModeSchema = z.enum(['off', 'warn', 'block'])
 
 export const FinancePostingKindSchema = z.enum(['customer_invoice', 'vendor_bill', 'payment', 'entry', 'payroll_entry', 'salary_payment'])
 export const FinanceSegregationModeSchema = z.enum(['off', 'creator_cannot_post', 'create_approve_post'])
@@ -116,6 +123,8 @@ export const FinanceSettingsSchema = FinanceApprovalSettingsSchema.extend({
   locked_depreciation: FinanceLockedDepreciationSchema,
   locked_bill_date: FinanceLockedBillDateSchema,
   cheques_postdated: FinanceChequesPostdatedSchema,
+  credit_limit_mode: FinanceCreditLimitModeSchema,
+  account_default_credit_limit: FinanceCreditLimitAmountSchema,
   can_manage: z.boolean(),
   revision: z.number().int().positive(),
 }).strict()
@@ -128,6 +137,8 @@ const settingsChanges = z.object({
   locked_depreciation: FinanceLockedDepreciationSchema.optional(),
   locked_bill_date: FinanceLockedBillDateSchema.optional(),
   cheques_postdated: FinanceChequesPostdatedSchema.optional(),
+  credit_limit_mode: FinanceCreditLimitModeSchema.optional(),
+  account_default_credit_limit: FinanceCreditLimitAmountSchema.optional(),
   branch_policy: FinanceBranchPolicySchema.optional(),
   payment_posting_mode: FinancePaymentPostingModeSchema.optional(),
   approved_invoice_max_age_days: inheritableSettings.shape.approved_invoice_max_age_days.optional(),
@@ -188,6 +199,7 @@ export const FinanceSettingsPresetSchema = z.object({
   values: z.object({
     modules: modules.pick({ cheques: true, multi_currency: true }).partial().strict().optional(),
     cheques_postdated: FinanceChequesPostdatedSchema.optional(),
+    credit_limit_mode: FinanceCreditLimitModeSchema.optional(),
     policy: z.object({
       vendor_bill: z.object({ segregation: z.enum(['off', 'creator_cannot_post']) }).strict(),
     }).strict().optional(),
@@ -207,6 +219,7 @@ export type FinanceStatementLockedLines = z.infer<typeof FinanceStatementLockedL
 export type FinanceLockedDepreciation = z.infer<typeof FinanceLockedDepreciationSchema>
 export type FinanceLockedBillDate = z.infer<typeof FinanceLockedBillDateSchema>
 export type FinanceChequesPostdated = z.infer<typeof FinanceChequesPostdatedSchema>
+export type FinanceCreditLimitMode = z.infer<typeof FinanceCreditLimitModeSchema>
 export type FinancePostingKind = z.infer<typeof FinancePostingKindSchema>
 export type FinanceSegregationMode = z.infer<typeof FinanceSegregationModeSchema>
 export type FinanceApprovalMode = z.infer<typeof FinanceApprovalModeSchema>

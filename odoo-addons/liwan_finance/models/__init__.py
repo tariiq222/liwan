@@ -18,6 +18,7 @@ from . import (
     budget_guard,
     cash_flow_report,
     closing_service,
+    credit_limit,
     customers_service,
     edi_document,
     feature_registry,

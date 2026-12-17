@@ -5,6 +5,7 @@
       "matches": true,
       "values": {
         "cheques_postdated": "off",
+        "credit_limit_mode": "off",
         "modules": {
           "cheques": false,
           "multi_currency": true
@@ -16,6 +17,7 @@
       "matches": false,
       "values": {
         "cheques_postdated": "on",
+        "credit_limit_mode": "block",
         "modules": {
           "cheques": true,
           "multi_currency": true
@@ -32,6 +34,7 @@
       "matches": false,
       "values": {
         "cheques_postdated": "on",
+        "credit_limit_mode": "warn",
         "modules": {
           "cheques": true,
           "multi_currency": true
@@ -48,6 +51,7 @@
       "matches": false,
       "values": {
         "cheques_postdated": "on",
+        "credit_limit_mode": "block",
         "modules": {
           "cheques": true,
           "multi_currency": true

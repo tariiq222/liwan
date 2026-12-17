@@ -3,6 +3,11 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError
 
 from .approval_control import lock, lock_documents
+from .credit_limit import (
+    CREDIT_LIMIT_MODES,
+    credit_limit_mode_for,
+    default_credit_limit,
+)
 from .posting_policy import invalid, validate_patch
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_finance.models.posting_gate import locked_through
@@ -100,9 +105,23 @@ class LiwanFinanceSettings(models.Model):
         help='What posting a purchase document does when its invoice date lies in a locked period.',
     )
     cheques_postdated = fields.Selection(CHEQUES_POSTDATED, required=True, default=CHOICE_DEFAULTS['cheques_postdated'])
+    # Only new stored fact for customer credit limits: CE res.company.account_use_credit_limit is the switch.
+    credit_limit_block = fields.Boolean(default=False, copy=False)
+    credit_limit_mode = fields.Selection(CREDIT_LIMIT_MODES, compute='_compute_credit_limit_settings', store=False)
+    account_default_credit_limit = fields.Float(compute='_compute_credit_limit_settings', store=False)
 
     _company_unique = models.Constraint('UNIQUE(company_id)', 'one finance settings record per company')
     _revision_positive = models.Constraint('CHECK(revision > 0)', 'the revision is a positive number')
+
+    def _compute_credit_limit_settings(self):
+        for row in self:
+            company = row.company_id
+            if not company:
+                row.credit_limit_mode = 'off'
+                row.account_default_credit_limit = 0.0
+                continue
+            row.credit_limit_mode = credit_limit_mode_for(company, row)
+            row.account_default_credit_limit = default_credit_limit(self.env, company)
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -197,16 +216,50 @@ class LiwanFinanceSettings(models.Model):
                 values['branch_policy'] = 'own'
         return super().create([{'company_id': company.id, **values}])
 
+    @staticmethod
+    def _liwan_write_ce_credit_limit(local, *, use_credit_limit=None, default_limit=None):
+        """Bounded elevated write of CE's credit-limit toggle and company default on verified ``local``."""
+        local.ensure_one()
+        if not local.env.su:
+            raise AccessError(local.env._('Use Finance settings to change credit limit settings.'))
+        company = local.company_id
+        if use_credit_limit is not None:
+            company.write({'account_use_credit_limit': bool(use_credit_limit)})
+        if default_limit is not None:
+            local.env['ir.default'].set('res.partner', 'credit_limit', float(default_limit), company_id=company.id)
+
     @api.model
-    def _liwan_provision(self, companies):
+    def _liwan_copy_parent_credit_limit(self, local, company, explicit_switch):
+        """One-time copy of parent credit-limit mode and CE default onto a newly created branch."""
+        parent = company.parent_id
+        parent_row = self._liwan_row(parent)
+        if not explicit_switch:
+            parent_mode = credit_limit_mode_for(parent, parent_row)
+            use_limit = parent_mode != 'off'
+            block_limit = parent_mode == 'block'
+            if bool(company.account_use_credit_limit) != use_limit:
+                self._liwan_write_ce_credit_limit(local, use_credit_limit=use_limit)
+            if bool(local.credit_limit_block) != block_limit:
+                super(LiwanFinanceSettings, local).write({'credit_limit_block': block_limit})
+        parent_default = default_credit_limit(self.env, parent)
+        branch_default = default_credit_limit(self.env, company)
+        if company.currency_id.compare_amounts(parent_default, branch_default) != 0:
+            self._liwan_write_ce_credit_limit(local, default_limit=parent_default)
+
+    @api.model
+    def _liwan_provision(self, companies, *, copy_credit_limit=False, explicit_credit_company_ids=()):
         """Give every new company its record, a branch with a copy of its parent's values (the parent's own record is
         provisioned first when it is missing). ``res.company.create`` calls it for every company it creates; the
         companies of the product are created as the superuser (tenant provisioning and branch creation), so each one
         starts with its record and a branch never reads through an ancestor's record."""
+        explicit = set(explicit_credit_company_ids)
         for company in companies:
+            existed = bool(self._liwan_row(company))
             if company.parent_id:
                 self._liwan_ensure(company.parent_id)
             local = self._liwan_ensure(company)
+            if company.parent_id and copy_credit_limit and not existed:
+                self._liwan_copy_parent_credit_limit(local, company, company.id in explicit)
             if company.parent_id:
                 self._liwan_effective(company).policy_ids._liwan_validate_effective(local)
 
@@ -369,15 +422,17 @@ class LiwanFinanceSettings(models.Model):
             refusals['cheques_postdated'] = ('postdated_cheques_open', 'settle open postdated cheques before switching postdating off')
         return refusals
 
-    def _liwan_apply(self, revision, modules=None, choices=None, policy=None, effective_source_revision=None, confirm_own=False):
+    def _liwan_apply(self, revision, modules=None, choices=None, policy=None, effective_source_revision=None, confirm_own=False, credit_limit=None):
         self.ensure_one()
         if self.company_id != self.env.company or not self._liwan_can_manage():
             code = 'forbidden'
             raise LiwanAccessRule(code, 'Company and parent setup rights are required.', status=403)
         with self.env.cr.savepoint():
-            return self._liwan_apply_locked(revision, modules or {}, choices or {}, policy, effective_source_revision, confirm_own)
+            return self._liwan_apply_locked(
+                revision, modules or {}, choices or {}, policy, effective_source_revision, confirm_own, credit_limit or {},
+            )
 
-    def _liwan_apply_locked(self, revision, modules, choices, policy, effective_source_revision, confirm_own):
+    def _liwan_apply_locked(self, revision, modules, choices, policy, effective_source_revision, confirm_own, credit_limit=None):
         """Write the switches ``modules`` (``{key: bool}``) and/or the choice values ``choices`` (``{key: str}``) read at
         ``revision``; the record after the write is ``self``.
 
@@ -385,8 +440,11 @@ class LiwanFinanceSettings(models.Model):
         switched off or a choice transition refused by existing data. A refusal changes nothing and leaves no audit
         event; a write that changes nothing leaves the revision as it was.
         """
+        credit_limit = credit_limit or {}
         chain = self._liwan_policy_chain(self.company_id)
         local = chain[0]
+        if local.id != self.id or local.company_id != self.company_id:
+            invalid('company_id')
         descendants = local.search([('company_id', 'child_of', self.company_id.id)])
         affected = descendants.filtered(lambda row: local in row._liwan_policy_chain(row.company_id))
         # Lock the incoming policy too, but compare the client's revision to the source it read.
@@ -396,6 +454,8 @@ class LiwanFinanceSettings(models.Model):
         lock(locked)
         lock(locked.policy_ids)
         lock(locked.policy_ids.process_id)
+        local.company_id.invalidate_recordset(['account_use_credit_limit'])
+        local.invalidate_recordset(['credit_limit_block'])
         if self.revision != revision or (effective_source_revision is not None and effective_source_revision != chain[-1]._liwan_source_revision()):
             code = 'conflict'
             raise LiwanAccessRule(code, 'the finance settings changed since they were read', status=409)
@@ -425,12 +485,32 @@ class LiwanFinanceSettings(models.Model):
                 raise LiwanAccessRule(code, message, field=key, status=422)
         changes = {f'modules.{key}': (self[f'module_{key}'], value) for key, value in changed.items()}
         changes.update({key: (self[key], value) for key, value in choices_changed.items()})
+        written = {f'module_{key}': value for key, value in changed.items()}
+        ce_use = None
+        ce_default = None
+        if 'credit_limit_mode' in credit_limit:
+            before_mode = credit_limit_mode_for(local.company_id, local)
+            after_mode = credit_limit['credit_limit_mode']
+            if after_mode != before_mode:
+                changes['credit_limit_mode'] = (before_mode, after_mode)
+                written['credit_limit_block'] = after_mode == 'block'
+                if bool(local.company_id.account_use_credit_limit) != (after_mode != 'off'):
+                    ce_use = after_mode != 'off'
+        if 'account_default_credit_limit' in credit_limit:
+            before_default = default_credit_limit(local.env, local.company_id)
+            after_default = credit_limit['account_default_credit_limit']
+            if local.company_id.currency_id.compare_amounts(after_default, before_default) != 0:
+                changes['account_default_credit_limit'] = (before_default, after_default)
+                ce_default = after_default
         if policy:
             local.policy_ids._liwan_update_policy(policy, changes)
         if not changes:
             return self
-        written = {f'module_{key}': value for key, value in changed.items()}
         super().write({**written, **choices_changed, 'revision': revision + 1})
+        if ce_use is not None or ce_default is not None:
+            self._liwan_write_ce_credit_limit(local, use_credit_limit=ce_use, default_limit=ce_default)
+            self.company_id.invalidate_recordset(['account_use_credit_limit'])
+            self.invalidate_recordset(['credit_limit_block', 'credit_limit_mode', 'account_default_credit_limit'])
         if policy or 'approvals' in changed or {'payment_posting_mode', 'branch_policy'} & choices_changed.keys():
             affected._liwan_sync_controls()
 

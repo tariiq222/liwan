@@ -732,7 +732,7 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         for key, item in items.items():
             with self.subTest(key=key):
                 self.assertTrue(item['values']['modules']['multi_currency'])
-                keys = {'modules', 'cheques_postdated'}
+                keys = {'modules', 'cheques_postdated', 'credit_limit_mode'}
                 self.assertEqual(set(item['values']), keys if key == 'services' else keys | {'policy'})
                 self.assertEqual(item['values'], SECTOR_PRESETS[key])
         # Services leave the defaults as they are; the others also switch cheques on.
@@ -745,8 +745,9 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         body = self.api('PATCH', SETTINGS, json={'revision': 1, **trading['values']}).json()
         self.assertTrue(body['modules']['cheques'])
         self.assertEqual(body['cheques_postdated'], 'on')
+        self.assertEqual(body['credit_limit_mode'], 'block')
         after = {item['key']: item['matches'] for item in self.api('GET', PRESETS).json()['items']}
-        self.assertEqual(after, {'services': False, 'trading': True, 'contracting': True, 'import_distribution': True})
+        self.assertEqual(after, {'services': False, 'trading': True, 'contracting': False, 'import_distribution': True})
 
     # --- AI tool ---------------------------------------------------------------------------------------
 
@@ -755,4 +756,5 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         self.assertEqual((tool['kind'], tool['capability']), ('read', 'finance.setup.read'))
         self.assertEqual(tool['route'], {'method': 'GET', 'path': SETTINGS})
         self.assertEqual(tool['result_summary'], [*(f'modules.{key}' for key in MODULE_KEYS), *CHOICE_KEYS,
+                                                 'credit_limit_mode', 'account_default_credit_limit',
                                                  'approved_invoice_max_age_days', 'policy', 'policy_inherited'])

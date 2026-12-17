@@ -48,6 +48,8 @@ const baseSettings: FinanceSettings = {
   effective_source_revision: 3,
   own_policy: null,
   pending_approval_count: 0,
+  credit_limit_mode: 'off',
+  account_default_credit_limit: 0,
   can_manage: true,
   revision: 3,
 }

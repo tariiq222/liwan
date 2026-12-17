@@ -12,6 +12,8 @@ const settings = FinanceSettingsSchema.parse({
   statement_locked_lines: 'refuse_file',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
+  credit_limit_mode: 'off',
+  account_default_credit_limit: 0,
   payment_posting_mode: 'immediate',
   approved_invoice_max_age_days: null,
   policy: {
@@ -37,7 +39,7 @@ const meta = {
   parameters: {
     layout: 'padded',
     a11y: { test: 'error' },
-    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:143', 'مفتاح الشيكات المؤجلة في تبويب أقسام إعدادات المالية، بجانب بطاقة قفل الفترة.'),
+    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:144', 'مفتاح الشيكات المؤجلة في تبويب أقسام إعدادات المالية، بجانب بطاقة قفل الفترة.'),
   },
   render: args => ({
     components: { FinanceChequesSettingsCard },

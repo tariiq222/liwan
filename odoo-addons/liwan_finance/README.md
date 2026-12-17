@@ -36,6 +36,7 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 | `GET /setup` | `finance.setup.read` |
 | `GET /settings` (the optional-section switches), `GET /settings/presets` | `finance.setup.read`, `finance.setup.manage` |
 | `PATCH /settings` | `finance.setup.manage` (working company and its parent) |
+| `GET /partners/<id>/credit-limit`, `PATCH /partners/<id>/credit-limit` | `finance.partners.read` + `finance.setup.read` in the working company (`PATCH` also requires `finance.partners.manage` + `finance.setup.manage` here and in the parent) |
 | `PATCH /setup/fiscal` | `finance.setup.manage` |
 | `POST /setup/fiscal/lock` | `finance.setup.manage` |
 | `GET /reports/vat?date_from&date_to`, `GET /reports/vat-return?date_from&date_to`, `GET /reports/vat-return/items?code&column&date_from&date_to`, `GET /reports/withholding?date_from&date_to` | `finance.reports.read` |
@@ -1171,3 +1172,25 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   The report then compares each cost center's budget with the analytic lines of that cost center, so no data is stored twice.
 - Not covered: budget by KPI, account-group lines, copying a budget, commitments (purchase orders), budget control on
   postings, and several analytic accounts or shares on one line.
+
+## Customer credit limits
+
+- **Single source of truth.** Enabling (`res.company.account_use_credit_limit`), the company fallback ceiling
+  (`ir.default` on `res.partner.credit_limit` per company), and per-partner ceilings (`res.partner.credit_limit`,
+  `use_partner_credit_limit`) stay in stock `account`. The only new stored field is
+  `liwan.finance.settings.credit_limit_block` (`False` → `warn` when enabled, `True` → `block`; disabled → `off`).
+  Zero means no ceiling, not cash-only.
+- **Exact company scope and CE receivable semantics.** Settings (`credit_limit_mode`, `account_default_credit_limit`)
+  and partner limits apply to the exact company (`document.company_id`). Per stock `account`, posted unreconciled
+  receivables (`res.partner.credit`) aggregate across the root and its branches while unbilled confirmed sales orders
+  (`credit_to_invoice`) and the configured ceiling are exact-company. New branches receive a one-time copy of parent
+  mode and default at creation; subsequent edits are independent.
+- **Verdict, alerts and rights.** `models/credit_limit.py::credit_verdict` returns only `'allow' | 'warn' | 'block'`
+  and never exposes balances, ceilings or CE's warning text. `POST /api/v1/finance/invoices/<id>/post` evaluates
+  draft `out_invoice` moves only (never `out_refund`, vendor bills or entries), never blocks, and returns
+  `warnings: ['credit_limit_exceeded'] | []`. Sales-order confirmation enforcement (`block` raises 422
+  `credit_limit_exceeded`; `warn` returns action-only `warnings`; fully collected non-staff online orders are exempt
+  under `exempt_paid`) lives in `liwan_sales_finance`. Partner limit reads require `finance.partners.read` +
+  `finance.setup.read` in the exact working company; edits require both manage grants here plus `finance.setup.manage`
+  in the immediate parent and target only active shared or exact-company commercial parties.
+

@@ -7,6 +7,10 @@ from odoo.tools.image import image_data_uri
 
 from . import approval_control as control
 from .account_payment_cheque import CHEQUE_BOUNCE
+from .credit_limit import (
+    commit_collected_invoice_post_warning,
+    evaluate_collected_invoice_post,
+)
 from .payment_transaction import remember_invoices
 from odoo.addons.liwan_core.models.protected_write import marked
 from odoo.addons.liwan_finance.models.posting_gate import (
@@ -296,9 +300,13 @@ class AccountMove(models.Model):
                 move.write({'invoice_date': day, 'date': day})
                 control.validate_rewrite(move, day)
             self._liwan_require_postable(soft)
+            warned = {move.id for move in ready if evaluate_collected_invoice_post(move)}
             posted = super()._post(soft)
             for move in (posted & ready).filtered('liwan_approval_request_id'):
                 control.consume(move)
+            for move in posted:
+                if move.id in warned:
+                    commit_collected_invoice_post_warning(move)
             return posted
 
     def _liwan_is_asset_linked_entry(self):

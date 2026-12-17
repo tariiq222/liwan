@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { owningListBack, recordChildTo } from '@/utils/recordListOrigin'
 import PartnerBankAccounts from '@/components/finance/PartnerBankAccounts.vue'
+import PartnerCreditLimitSection from '@/components/finance/PartnerCreditLimitSection.vue'
 import PartnerProperties from '@/components/finance/PartnerProperties.vue'
 import type { PageHeaderTag } from '@liwan/ui/app/utils/pageHeaderTag'
 import type { RowAction } from '@liwan/ui/app/components/shared/data/RowActions.vue'
@@ -17,6 +18,8 @@ const validId = computed(() => Number.isSafeInteger(id.value) && id.value > 0)
 const isDetail = computed(() => route.path === `/finance/partners/${route.params.partnerId}`)
 const query = useFinancePartner(computed(() => isDetail.value && validId.value ? id.value : null))
 const partner = computed(() => query.data.value)
+const canReadCreditLimit = computed(() => can('finance.partners.read') && can('finance.setup.read'))
+const creditLimitEditTo = computed(() => recordChildTo(`/finance/partners/${id.value}/credit-limit`, route.query, sourcePaths.value, route.hash))
 // Invalid ids have no record to load and use the same not-found state as an unknown positive id.
 const pageError = computed(() => query.error.value ?? (validId.value ? null : new ApiError(404, 'not_found', t('errors.generic'))))
 const backTo = computed(() => owningListBack(route.query, sourcePaths.value, route.hash))
@@ -82,6 +85,7 @@ const menuActions = computed<RowAction[]>(() => {
     />
     <SharedIdentityCard v-if="partner" :id="partner.id" :name="partner.name" :subtitle="t(partner.is_company ? 'finance.partners.form.company' : 'finance.partners.form.individual')" />
     <PartnerBankAccounts v-if="partner && can('finance.partners.read')" :partner-id="partner.id" :can-manage="can('finance.partners.manage')" />
+    <PartnerCreditLimitSection v-if="partner && partner.active && canReadCreditLimit" :partner-id="partner.id" :partner-name="partner.name" :edit-to="creditLimitEditTo" />
     <template v-if="partner" #aside>
       <PartnerProperties :partner="partner" />
     </template>

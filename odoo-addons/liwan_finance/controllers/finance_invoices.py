@@ -20,6 +20,7 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
+from odoo.addons.liwan_finance.models.credit_limit import collect_invoice_post_warnings
 from odoo.addons.liwan_finance.models.posting_gate import (
     accounting_date,
     attempt,
@@ -472,11 +473,12 @@ class FinanceInvoiceController(http.Controller):
         if invoice.invoice_line_ids.filtered(lambda line: line.asset_profile_id and not line.asset_id):
             # Posting creates the assets of the capitalised lines.
             require_capability('finance.assets.manage')
-        attempt(invoice.action_post, move=invoice, **lock)
+        with collect_invoice_post_warnings(invoice) as warnings:
+            attempt(invoice.action_post, move=invoice, **lock)
         request.env['liwan.finance.audit.event']._liwan_log(
             'invoice_posted', invoice, fields_written=('state',), outcome=invoice.state,
         )
-        return dump_invoice_detail(invoice)
+        return {**dump_invoice_detail(invoice), 'warnings': warnings}
 
     @http.route('/api/v1/finance/invoices/<int:invoice_id>/cancel', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
