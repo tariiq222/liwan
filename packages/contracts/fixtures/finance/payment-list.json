@@ -5,6 +5,16 @@
         "unallocate"
       ],
       "amount": 1150.0,
+      "approval": {
+        "allowed_actions": [],
+        "blocked_actions": [],
+        "document_revision": 2,
+        "frozen": false,
+        "request_id": null,
+        "required": false,
+        "revision": null,
+        "status": "not_required"
+      },
       "blocked_actions": [
         {
           "action": "cancel",
@@ -41,6 +51,16 @@
         "unallocate"
       ],
       "amount": 400.0,
+      "approval": {
+        "allowed_actions": [],
+        "blocked_actions": [],
+        "document_revision": 2,
+        "frozen": false,
+        "request_id": null,
+        "required": false,
+        "revision": null,
+        "status": "not_required"
+      },
       "blocked_actions": [
         {
           "action": "cancel",

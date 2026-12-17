@@ -77,4 +77,12 @@ describe('end of service calls', () => {
     expect(spy).toHaveBeenCalledWith({ queryKey: hrPayrollKeys.eosProvisions })
     expect(spy).toHaveBeenCalledWith({ queryKey: hrPayrollKeys.runs })
   })
+
+  it('accepts a staged draft EOS provision response when Finance approval is required', async () => {
+    const qc = new QueryClient()
+    const staged = { month: '2026-10', entry_id: 12, entry_name: null, amount: 500, state: 'draft' as const }
+    const api = vi.fn().mockResolvedValue(staged)
+    const result = await postHrEosProvision(api, qc, '2026-10')
+    expect(result).toEqual(staged)
+  })
 })

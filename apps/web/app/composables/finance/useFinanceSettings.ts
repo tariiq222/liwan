@@ -6,15 +6,19 @@ import {
   FinanceSectionsSchema,
   FinanceSettingsPresetListSchema,
   FinanceSettingsSchema,
+  type FinanceModuleKey,
   type FinanceModules,
   type FinanceSections,
+  type FinanceSegregationMode,
   type FinanceSettings,
   type FinanceSettingsPatch,
   type FinanceSettingsPreset,
 } from '@liwan/contracts'
 import { financeSetupScopeToken, type FinanceSetupScope } from './financeFiscalSetup'
 import { financeClosingKeys } from './useFinanceClosing'
+import { financeEntryKeys } from './useFinanceEntries'
 import { financeInvoiceKeys } from './useFinanceInvoices'
+import { financePaymentKeys } from './useFinancePayments'
 import { hasFeature } from '../../modules/registry'
 import { useFinanceSetupScope } from './useFinanceSetup'
 import { EXPECTED_COMPANY_HEADER } from '../useApi'
@@ -84,28 +88,61 @@ export function useSaveFinanceSettings() {
       qc.setQueryData(scopeLeaf(financeSettingsKey, savedScope ?? null), saved)
       const owner = scopeOwner(savedScope ?? null)
       if (owner) publish(owner, saved)
+      const approvalChanged = body.modules?.approvals !== undefined
+        || body.policy !== undefined
+        || body.payment_posting_mode !== undefined
+        || body.approved_invoice_max_age_days !== undefined
+        || body.branch_policy !== undefined
       await Promise.all([
         qc.invalidateQueries({ queryKey: financePresetsKey }),
         // The depreciation policy changes year-end blockers even before any assets are posted.
         ...(body.locked_depreciation !== undefined ? [qc.invalidateQueries({ queryKey: financeClosingKeys.all })] : []),
-        // The bill date policy can change which posting actions a cached draft offers.
-        ...(body.locked_bill_date !== undefined ? [qc.invalidateQueries({ queryKey: financeInvoiceKeys.all })] : []),
+        // The bill date policy or approval policies can change which actions cached drafts offer.
+        ...(body.locked_bill_date !== undefined || approvalChanged ? [qc.invalidateQueries({ queryKey: financeInvoiceKeys.all })] : []),
+        ...(approvalChanged ? [
+          qc.invalidateQueries({ queryKey: financeEntryKeys.all }),
+          qc.invalidateQueries({ queryKey: financePaymentKeys.all }),
+          qc.invalidateQueries({ queryKey: ['finance', 'approvals'] }),
+        ] : []),
       ])
     },
   })
 }
 
-/** What applying a preset writes: its values, at the revision the screen holds. */
+export type FinancePresetChange =
+  | { kind: 'module'; key: FinanceModuleKey; from: boolean; to: boolean }
+  | { kind: 'vendor_bill_segregation'; key: 'vendor_bill_segregation'; from: FinanceSegregationMode; to: 'off' | 'creator_cannot_post' }
+
+/** What applying a preset writes: its module switches and (when editable locally) vendor bill segregation, at the screen's revision. */
 export function financePresetPatch(preset: FinanceSettingsPreset, settings: FinanceSettings): FinanceSettingsPatch {
-  return { modules: preset.values.modules, revision: settings.revision }
+  const modules = preset.values.modules && Object.keys(preset.values.modules).length ? preset.values.modules : undefined
+  const policy = !settings.policy_read_only && !settings.policy_inherited && preset.values.policy?.vendor_bill
+    ? { vendor_bill: { segregation: preset.values.policy.vendor_bill.segregation } }
+    : undefined
+  return {
+    ...(modules ? { modules } : {}),
+    ...(policy ? { policy } : {}),
+    revision: settings.revision,
+    effective_source_revision: settings.effective_source_revision,
+  }
 }
 
-/** The modules a preset would change, with the value it would write. */
-export function financePresetChanges(preset: FinanceSettingsPreset, settings: FinanceSettings) {
-  return FINANCE_MODULE_KEYS.flatMap((key) => {
-    const to = preset.values.modules[key]
-    return to === undefined || to === settings.modules[key] ? [] : [{ key, from: settings.modules[key], to }]
+/** The settings a preset would change, with the current and target values. */
+export function financePresetChanges(preset: FinanceSettingsPreset, settings: FinanceSettings): FinancePresetChange[] {
+  const moduleChanges: FinancePresetChange[] = FINANCE_MODULE_KEYS.flatMap((key) => {
+    const to = preset.values.modules?.[key as keyof NonNullable<FinanceSettingsPreset['values']['modules']>]
+    return to === undefined || to === settings.modules[key] ? [] : [{ kind: 'module', key, from: settings.modules[key], to }]
   })
+  const targetSegregation = preset.values.policy?.vendor_bill?.segregation
+  const segregationChange: FinancePresetChange[] = (
+    targetSegregation !== undefined
+    && !settings.policy_read_only
+    && !settings.policy_inherited
+    && targetSegregation !== settings.policy.vendor_bill.segregation
+  )
+    ? [{ kind: 'vendor_bill_segregation', key: 'vendor_bill_segregation', from: settings.policy.vendor_bill.segregation, to: targetSegregation }]
+    : []
+  return [...moduleChanges, ...segregationChange]
 }
 
 type SessionIdentity = { id: number; company: { id: number }; capabilities: readonly string[]; entitlements?: Record<string, boolean | number | null> }

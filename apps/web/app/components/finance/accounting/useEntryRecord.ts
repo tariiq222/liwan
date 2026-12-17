@@ -8,6 +8,7 @@ import {
   type FinanceEntryTransition,
 } from '@/composables/finance/useFinanceEntries'
 import { financeErrorMessage } from '../financeErrors'
+import { FINANCE_APPROVAL_STATUS_TONE } from '../approvalErrors'
 import { offeredMenuItems, readFinanceActions } from '../financeActions'
 import { entryErrorKey } from './entryErrors'
 import { ENTRIES_PATH, entryTitle } from './entryPaths'
@@ -43,14 +44,15 @@ export function useEntryRecord() {
     if (!record) return []
     return [
       statusTag({ tone: ENTRY_STATE_TONE[record.state], label: t(`financeAccounting.states.${record.state}`) }, 'finance-entry-state'),
+      ...(record.approval.status !== 'not_required' ? [statusTag({ tone: FINANCE_APPROVAL_STATUS_TONE[record.approval.status], label: t(`finance.approval.status.${record.approval.status}`) }, 'finance-entry-approval-state')] : []),
       { label: record.journal.name, kind: 'category', icon: 'i-lucide-book-open', testId: 'finance-entry-journal' },
     ]
   })
 
   const confirming = ref<EntryConfirmation | null>(null)
   const editing = ref(false)
-  // A draft posted elsewhere while it is open here leaves edit mode, so the posted entry's actions come back.
-  watch(() => actions.value?.can('edit'), canEdit => { if (!canEdit) editing.value = false })
+  // A draft posted or frozen elsewhere while it is open here leaves edit mode.
+  watch(() => !actions.value?.can('edit') || entry.value?.approval.frozen, blocked => { if (blocked) editing.value = false })
   const actionError = ref('')
   const transition = useFinanceEntryTransition()
   const removal = useDeleteJournalEntry()

@@ -73,6 +73,11 @@ class TestFinanceStatementsParity(LiwanFinanceOcaCase):
     def _model(self):
         return self.env['liwan.finance.statement.report'].with_company(self.company)
 
+    def _warm_partner_metadata(self):
+        # Partner display names use the translated partner type. Four cold registry queries
+        # after an ACL cache clear are not part of either report's warmed query budget.
+        self.env['res.partner']._fields['type']._description_selection(self.env)
+
     # --- general ledger ---------------------------------------------------------------------------------
 
     def _oca_ledger(self, date_from, date_to, only_posted, **filters):
@@ -286,6 +291,7 @@ class TestFinanceStatementsParity(LiwanFinanceOcaCase):
         model = self._model()
         args = (self.company, date(2026, 1, 1), date(2026, 12, 31), True, account, None)
         model._liwan_general_ledger(*args, 2, 2)    # warm what the routes share
+        self._warm_partner_metadata()
         # the opening and period sums, the page and the sum before it, whatever the number of lines
         with self.assertQueryCount(QUERIES_OF_A_LEDGER_PAGE):
             rows = model._liwan_general_ledger(*args, 2, 2)
@@ -295,6 +301,7 @@ class TestFinanceStatementsParity(LiwanFinanceOcaCase):
         model = self._model()
         args = (self.company, date(2026, 10, 18), True, RECEIVABLE)
         model._liwan_aged_partner_balance(*args)    # warm what the routes share
+        self._warm_partner_metadata()
         # one sum per bucket, the two sums of the later reconciliations and the few items they touched
         with self.assertQueryCount(QUERIES_OF_AN_AGED_BALANCE):
             [(account.code, partner.display_name) for account, partner, _buckets in model._liwan_aged_partner_balance(*args)]

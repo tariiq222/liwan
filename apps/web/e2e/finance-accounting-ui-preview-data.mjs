@@ -49,6 +49,9 @@ const accountRef = id => {
 // A line is [account id, partner or null, label, debit, credit].
 const line = (id, [account, partner, name, debit, credit]) => ({ id, account: accountRef(account), partner, name, debit, credit, analytic_distribution: [] })
 
+const APPROVAL_SUMMARY = { required: false, status: 'not_required', frozen: false, request_id: null, revision: null, document_revision: 0, allowed_actions: [], blocked_actions: [] }
+const APPROVAL_DETAIL = { ...APPROVAL_SUMMARY, steps: null, events: null, cycle: null, process_revision: null }
+
 function entry(id, state, date, ref, lines, name = undefined) {
   return {
     id,
@@ -59,6 +62,7 @@ function entry(id, state, date, ref, lines, name = undefined) {
     journal: MISC,
     currency: CURRENCY,
     amount_total: lines.reduce((sum, item) => sum + item[3], 0),
+    approval: APPROVAL_SUMMARY,
     lines: lines.map((item, index) => line(id * 10 + index + 1, item)),
   }
 }
@@ -116,6 +120,7 @@ function withEntryActions(item) {
   const posted = item.state === 'posted'
   return {
     ...item,
+    approval: APPROVAL_DETAIL,
     allowed_actions: [...(draft ? ['edit', 'delete', 'post'] : []), ...(posted ? ['reset_to_draft'] : [])],
     blocked_actions: [],
   }

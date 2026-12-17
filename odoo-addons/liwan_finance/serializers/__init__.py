@@ -2,6 +2,7 @@
 from . import (
     account,
     analytic,
+    approval,
     asset,
     audit,
     bank,

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { RouteLocationRaw } from 'vue-router'
-import type { FinanceInvoice } from '@liwan/contracts'
+import type { FinanceInvoice, FinancePaymentDetail } from '@liwan/contracts'
 import { refDebounced } from '@vueuse/core'
 import { useFinanceInvoicesByIds, useFinanceOpenInvoices } from '@/composables/finance/useFinanceInvoices'
 import { useFinancePaymentJournals, useRegisterFinancePayment } from '@/composables/finance/useFinancePayments'
@@ -22,7 +22,7 @@ import {
 // come from the link (the record page's "register payment") or from the picker; the amount starts as what is due and
 // may be lower (a partial payment) but never higher.
 const props = defineProps<{ backTo: RouteLocationRaw; invoiceIds: number[] }>()
-const emit = defineEmits<{ saved: [] }>()
+const emit = defineEmits<{ saved: [payment: FinancePaymentDetail] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const register = useRegisterFinancePayment()
@@ -69,10 +69,10 @@ async function submit() {
   error.value = ''
   if (!ready.value || Object.keys(errors.value).length) return
   try {
-    await register.mutateAsync(buildPaymentRegister(selectedIds.value, draft))
+    const created = await register.mutateAsync(buildPaymentRegister(selectedIds.value, draft))
     saved.value = true
     await nextTick()
-    emit('saved')
+    emit('saved', created)
   } catch (cause) {
     error.value = financeErrorMessage(cause, financeErrorKey, t)
   }

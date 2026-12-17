@@ -208,6 +208,7 @@ SETTINGS_FIELDS = (
     'revision',
     *(f'module_{key}' for key in MODULE_KEYS),
     *CHOICE_KEYS,
+    'approved_invoice_max_age_days',
     'create_date',
     'write_date',
 )
@@ -265,6 +266,15 @@ class LiwanFinanceTenantExport(models.AbstractModel):
             ),
             model_dataset(
                 self.env, APP, 'finance_settings', 'Settings', 'liwan.finance.settings', fields=SETTINGS_FIELDS,
+            ),
+            model_dataset(
+                self.env, APP, 'finance_posting_policies', 'Posting policies', 'liwan.finance.posting.policy',
+                fields=('id', 'company_id', 'settings_id', 'kind', 'approval', 'threshold', 'currency_id',
+                        'process_id', 'segregation', 'invoice_date_on_post', 'write_date'),
+            ),
+            model_dataset(
+                self.env, APP, 'finance_payment_intents', 'Payment allocations', 'liwan.finance.payment.intent',
+                fields=('id', 'company_id', 'payment_id', 'move_line_id', 'amount', 'currency_id', 'residual', 'residual_currency'),
             ),
             model_dataset(
                 self.env, APP, 'finance_zakat_adjustments', 'Zakat adjustments', 'liwan.finance.zakat.adjustment',

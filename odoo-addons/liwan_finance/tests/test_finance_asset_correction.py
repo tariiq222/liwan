@@ -2,11 +2,13 @@
 from datetime import timedelta
 
 from odoo import Command, fields
+from odoo.exceptions import AccessError
 from odoo.tests import tagged
 
 from .common import MANAGER_PASSWORD
 from .oca_common import ASSETS, LiwanFinanceOcaCase
 from .write_common import INVOICES, PASSWORD
+from odoo.addons.liwan_finance.models.posting_gate import PostingRefused
 
 ENTRIES = '/api/v1/finance/entries'
 
@@ -520,6 +522,69 @@ class TestFinanceAssetCorrection(LiwanFinanceOcaCase):
 
     # --- 6. LIFO open-period reversal & entry reset guard ----------------------------------------------
 
+    def _set_entry_policy(self, **policy):
+        path = '/api/v1/finance/settings'
+        result = self.api('PATCH', path, json={
+            'revision': self.api('GET', path).json()['revision'], 'modules': {'approvals': True},
+        })
+        self.assertEqual(result.status_code, 200, result.text)
+        if policy.get('approval') == 'always':
+            bound = self.api('POST', '/api/v1/finance/approval-processes/entry/default', json={
+                'revision': result.json()['revision'],
+            })
+            self.assertEqual(bound.status_code, 201, bound.text)
+        result = self.api('PATCH', path, json={
+            'revision': self.api('GET', path).json()['revision'], 'policy': {'entry': policy},
+        })
+        self.assertEqual(result.status_code, 200, result.text)
+
+    def _assert_asset_reversal_ignores_entry_policy(self, **policy):
+        self._set_entry_policy(**policy)
+        asset = self.create_asset(depreciate_until='2023-12-31')
+        line = next(line for line in self.deprec_lines(asset) if line['posted'])
+        original = self.env['account.move'].browse(line['entry']['id'])
+        asset_mgr = self.user_with('as1_asset_mgr_policy', ['finance.assets.read', 'finance.assets.manage'])
+        self.authenticate(asset_mgr.login, PASSWORD)
+        view = self.api('GET', f'{ASSETS}/{asset["id"]}')
+        self.assertEqual(view.status_code, 200, view.text)
+        self.assertIn('reverse_last_depreciation', view.json()['allowed_actions'])
+
+        result = self.reverse_line(asset, line['id'], date='2024-01-10')
+        self.assertEqual(result.status_code, 200, result.text)
+        reversal = original.reversal_move_ids
+        self.assertEqual(len(reversal), 1)
+        self.assertEqual(reversal.state, 'posted')
+        self.assertFalse(self.env['liwan.operation.request'].search_count([('finance_move_id', '=', reversal.id)]))
+
+        # A manual entry with the same origin but no server-side marker still follows the entry rules.
+        manual = original.with_user(self.manager).copy({'reversed_entry_id': original.id, 'date': '2024-01-10'})
+        self.assertFalse(manual.line_ids.asset_id)
+        self.assertEqual(manual._liwan_posting_kind().name, 'entry')
+        with self.assertRaisesRegex(AccessError, 'requires its posting permission'), self.env.cr.savepoint():
+            manual.with_user(asset_mgr)._post(soft=False)
+        self.authenticate(self.manager.login, MANAGER_PASSWORD)
+        status, code = (422, 'approval_required') if policy.get('approval') == 'always' else (403, 'segregation_violation')
+        self.assertRefused(self.api('POST', f'{ENTRIES}/{manual.id}/post', json={}), status, code)
+        self.assertEqual(manual.state, 'draft')
+
+    def test_asset_reversal_ignores_required_entry_approval(self):
+        self._assert_asset_reversal_ignores_entry_policy(approval='always')
+
+    def test_asset_reversal_ignores_entry_creator_segregation(self):
+        self._assert_asset_reversal_ignores_entry_policy(segregation='creator_cannot_post')
+
+    def test_asset_reversal_posting_gate_refuses_a_locked_reversal_date(self):
+        asset = self.create_asset(depreciate_until='2023-12-31')
+        line = self.env['account.asset.line'].browse(next(line['id'] for line in self.deprec_lines(asset) if line['posted']))
+        original = line.move_id
+        asset_mgr = self.user_with('as1_asset_mgr_locked', ['finance.assets.read', 'finance.assets.manage'])
+        self.force_lock('2024-01-10')
+        with self.assertRaises(PostingRefused) as raised, self.env.cr.savepoint():
+            line.with_user(asset_mgr)._liwan_reverse_move(fields.Date.to_date('2024-01-10'))
+        self.assertEqual(raised.exception.code, 'period_locked')
+        self.assertFalse(original.reversal_move_ids)
+        self.assertEqual(line.move_id, original)
+
     def test_lifo_open_period_reversal_and_asset_linked_entry_guard(self):
         # 2-year asset (2023, 2024) posted fully -> state == 'close'.
         two_year = self.env['account.asset.profile'].with_company(self.company).create({
@@ -592,7 +657,7 @@ class TestFinanceAssetCorrection(LiwanFinanceOcaCase):
         locked_view = self.api('GET', f'{ASSETS}/{asset["id"]}').json()
         self.assertNotIn('reverse_last_depreciation', locked_view['allowed_actions'])
         self.assertIn({'action': 'reverse_last_depreciation', 'reason': 'period_locked'}, locked_view['blocked_actions'])
-        self.assertRefused(self.reverse_line(asset, line1['id']), 422, 'period_locked', 'date')
+        self.assertRefused(self.reverse_line(asset, line1['id'], date='2023-12-31'), 422, 'period_locked', 'date')
 
         # Unlock -> reversing line1 succeeds (defaulting reversal date to move1.date) and enables reset-to-draft!
         self.company.fiscalyear_lock_date = False

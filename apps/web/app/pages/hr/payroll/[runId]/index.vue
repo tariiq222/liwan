@@ -66,6 +66,9 @@ const failure = ref<unknown>(null)
 // The provision of the run's month, read only where the finance bridge answered for this run (its `finance` block exists).
 const provisions = useHrEosProvisions(() => !!run.value?.finance)
 const provisionEntry = computed(() => provisions.data.value?.items.find(item => item.month === run.value?.month)?.entry_name ?? '')
+const stagedProvisionDraft = ref<{ entryId: number; month: string } | null>(null)
+watch(provisionEntry, (posted) => { if (posted) stagedProvisionDraft.value = null })
+watch(runId, () => { stagedProvisionDraft.value = null })
 // A missing-IBAN refusal names employees the loaded page may not hold: their names are read once, after the refusal.
 const refusedNames = ref<ReadonlyMap<number, string>>(new Map())
 // The provision's own refusal is kept apart: its codes (`duplicate`, `invalid`) mean something else on the run.
@@ -120,7 +123,14 @@ async function postProvision() {
   if (!hydrated.value || pendingAction.value || !run.value) return
   failure.value = null
   provisionFailure.value = null
-  try { await provision.mutateAsync(run.value.month) } catch (error) { provisionFailure.value = error }
+  try {
+    const result = await provision.mutateAsync(run.value.month)
+    if ('state' in result && result.state === 'draft') {
+      stagedProvisionDraft.value = { entryId: result.entry_id, month: result.month }
+    } else {
+      stagedProvisionDraft.value = null
+    }
+  } catch (error) { provisionFailure.value = error }
 }
 async function recordPayment(body: HrPayrollPaymentCreate) {
   if (!hydrated.value || pendingAction.value) return
@@ -275,8 +285,20 @@ const partial = computed(() => !!run.value && !payslips.isLoading.value && rows.
       <PayrollRunTotals :totals="run.totals" :employee-count="run.employee_count" :currency="run.currency" />
       <p v-if="approval" class="text-sm text-muted" data-testid="hr-payroll-approval">{{ approval }}</p>
       <p v-if="run.finance?.entry_name" class="text-sm text-muted" data-testid="hr-payroll-entry">{{ t('hrPayroll.finance.entryName', { name: run.finance.entry_name }) }}</p>
+      <p v-else-if="run.finance?.draft_entry_id" class="flex flex-wrap items-center gap-2 text-sm text-muted" data-testid="hr-payroll-draft-entry">
+        <span>{{ t('hrPayroll.finance.draftEntry', { id: run.finance.draft_entry_id }) }}</span>
+        <NuxtLink v-if="can('finance.entries.read')" :to="`/finance/accounting/entries/${run.finance.draft_entry_id}`" class="font-semibold text-primary hover:underline">{{ t('hrPayroll.finance.openDraft') }}</NuxtLink>
+      </p>
       <p v-if="provisionEntry" class="text-sm text-muted" data-testid="hr-payroll-eos-provision-entry">{{ t('hrPayroll.eosProvisions.posted', { name: provisionEntry }) }}</p>
+      <p v-else-if="stagedProvisionDraft && stagedProvisionDraft.month === run.month" class="flex flex-wrap items-center gap-2 text-sm text-muted" data-testid="hr-payroll-eos-provision-draft">
+        <span>{{ t('hrPayroll.eosProvisions.draft', { id: stagedProvisionDraft.entryId }) }}</span>
+        <NuxtLink v-if="can('finance.entries.read')" :to="`/finance/accounting/entries/${stagedProvisionDraft.entryId}`" class="font-semibold text-primary hover:underline">{{ t('hrPayroll.finance.openDraft') }}</NuxtLink>
+      </p>
       <p v-if="run.finance?.payment_name" class="text-sm text-muted" data-testid="hr-payroll-payment">{{ t('hrPayroll.finance.paymentName', { name: run.finance.payment_name }) }}</p>
+      <p v-else-if="run.finance?.draft_payment_id" class="flex flex-wrap items-center gap-2 text-sm text-muted" data-testid="hr-payroll-draft-payment">
+        <span>{{ t('hrPayroll.finance.draftPayment', { id: run.finance.draft_payment_id }) }}</span>
+        <NuxtLink v-if="can('finance.payments.read')" :to="`/finance/payments/${run.finance.draft_payment_id}`" class="font-semibold text-primary hover:underline">{{ t('hrPayroll.finance.openDraft') }}</NuxtLink>
+      </p>
 
       <UAlert
         v-if="warnings.length"

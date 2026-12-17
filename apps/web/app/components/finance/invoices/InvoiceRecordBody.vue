@@ -2,6 +2,7 @@
 import type { FinanceMoveType } from './invoiceKinds'
 import { invoiceDraftFromRecord } from './invoiceLines'
 import InvoiceForm from './InvoiceForm.vue'
+import FinanceApprovalPanel from '../FinanceApprovalPanel.vue'
 import FinanceBlockedNotice from '../FinanceBlockedNotice.vue'
 import InvoiceLinesPanel from './InvoiceLinesPanel.vue'
 import type { InvoiceRecordState } from './useInvoiceRecord'
@@ -29,6 +30,14 @@ const { can } = useAccess()
 
     <FinanceBlockedNotice :reasons="record.actions.reasons.filter(reason => reason !== 'has_payments')" />
 
+    <FinanceApprovalPanel
+      family="invoices"
+      :record-id="record.invoice.id"
+      :approval="record.invoice.approval"
+      :disabled="record.busy"
+      @conflict="record.retry()"
+    />
+
     <SharedInlineConfirm v-if="record.confirming === 'delete'" :title="t('financeDocuments.confirm.delete', { name: record.title })" :description="t('financeDocuments.confirm.deleteHint')" :confirm-label="t('financeDocuments.actions.delete')" :pending="record.removing" :disabled="!record.hydrated" color="error" @confirm="record.remove()" @cancel="record.confirming = null" />
     <SharedInlineConfirm v-if="record.confirming === 'cancel'" :title="t('financeDocuments.confirm.cancel', { name: record.title })" :description="t('financeDocuments.confirm.cancelHint')" :confirm-label="t('financeDocuments.actions.cancel')" :pending="record.posting" :disabled="!record.hydrated" color="error" @confirm="record.change('cancel')" @cancel="record.confirming = null" />
     <SharedInlineConfirm v-if="record.confirming === 'reset'" :title="t('financeDocuments.confirm.reset', { name: record.title })" :description="t('financeDocuments.confirm.resetHint')" :confirm-label="t('financeDocuments.actions.resetToDraft')" :pending="record.posting" :disabled="!record.hydrated" color="warning" @confirm="record.change('reset-to-draft')" @cancel="record.confirming = null" />
@@ -45,7 +54,7 @@ const { can } = useAccess()
     </SharedInlineConfirm>
 
     <InvoiceForm
-      v-if="record.editing && record.actions.can('edit')"
+      v-if="record.editing && record.actions.can('edit') && !record.invoice.approval.frozen"
       :move-type="moveType"
       :record-id="record.invoice.id"
       :initial="invoiceDraftFromRecord(record.invoice)"

@@ -124,10 +124,13 @@ class TestFinanceIdempotency(KeyedPost, LiwanFinanceWriteCase):
         })
         assignments = {}
         for kind in ('payments', 'invoices', 'entries'):
+            keys = [f'finance.{kind}.manage', f'finance.{kind}.read', 'finance.invoices.read']
+            if kind == 'payments':
+                keys.append('finance.payments.post')
             role = self.env['liwan.access.role'].with_company(branch)._liwan_access_create({
                 'key': f'replay_branch_{kind}_manager', 'name_ar': f'Branch {kind} manager',
                 'permission_ids': [Command.set(self.env['liwan.access.permission'].search([
-                    ('key', 'in', [f'finance.{kind}.manage', f'finance.{kind}.read', 'finance.invoices.read']),
+                    ('key', 'in', keys),
                 ]).ids)],
             })
             assignments[kind] = self.env['liwan.access.assignment']._liwan_access_create({

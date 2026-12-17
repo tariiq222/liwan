@@ -17,6 +17,11 @@
         "modules": {
           "cheques": true,
           "multi_currency": true
+        },
+        "policy": {
+          "vendor_bill": {
+            "segregation": "creator_cannot_post"
+          }
         }
       }
     },
@@ -27,6 +32,11 @@
         "modules": {
           "cheques": true,
           "multi_currency": true
+        },
+        "policy": {
+          "vendor_bill": {
+            "segregation": "creator_cannot_post"
+          }
         }
       }
     },
@@ -37,6 +47,11 @@
         "modules": {
           "cheques": true,
           "multi_currency": true
+        },
+        "policy": {
+          "vendor_bill": {
+            "segregation": "creator_cannot_post"
+          }
         }
       }
     }

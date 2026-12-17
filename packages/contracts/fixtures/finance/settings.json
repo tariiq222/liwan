@@ -1,5 +1,8 @@
 {
+  "approved_invoice_max_age_days": null,
+  "branch_policy": "inherit_parent",
   "can_manage": true,
+  "effective_source_revision": 405874409473,
   "locked_bill_date": "first_open_period",
   "locked_depreciation": "carry_forward",
   "modules": {
@@ -11,6 +14,72 @@
     "multi_currency": true,
     "recurring": false
   },
-  "revision": 2,
-  "statement_locked_lines": "import_open_lines"
+  "own_policy": {
+    "approved_invoice_max_age_days": null,
+    "payment_posting_mode": "immediate",
+    "policy": {
+      "customer_invoice": {
+        "approval": "off",
+        "invoice_date_on_post": "keep",
+        "process_id": null,
+        "segregation": "off",
+        "threshold": 0.0
+      },
+      "entry": {
+        "approval": "off",
+        "process_id": null,
+        "segregation": "off",
+        "threshold": 0.0
+      },
+      "payment": {
+        "approval": "off",
+        "process_id": null,
+        "segregation": "off",
+        "threshold": 0.0
+      },
+      "vendor_bill": {
+        "approval": "off",
+        "process_id": null,
+        "segregation": "off",
+        "threshold": 0.0
+      }
+    }
+  },
+  "payment_posting_mode": "immediate",
+  "pending_approval_count": 0,
+  "policy": {
+    "customer_invoice": {
+      "approval": "off",
+      "invoice_date_on_post": "keep",
+      "process_id": null,
+      "segregation": "off",
+      "threshold": 0.0
+    },
+    "entry": {
+      "approval": "off",
+      "process_id": null,
+      "segregation": "off",
+      "threshold": 0.0
+    },
+    "payment": {
+      "approval": "off",
+      "process_id": null,
+      "segregation": "off",
+      "threshold": 0.0
+    },
+    "vendor_bill": {
+      "approval": "off",
+      "process_id": null,
+      "segregation": "off",
+      "threshold": 0.0
+    }
+  },
+  "policy_inherited": true,
+  "policy_read_only": true,
+  "policy_source": {
+    "id": 1,
+    "name": "Finance Company A"
+  },
+  "revision": 1,
+  "statement_locked_lines": "refuse_file"
 }

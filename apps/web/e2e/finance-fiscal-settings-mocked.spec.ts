@@ -68,8 +68,29 @@ function me() {
 }
 
 const SECTION_MODULES = { assets: true, budgets: true, analytic: true, multi_currency: false, recurring: false, cheques: false, approvals: false }
+const DEFAULT_POLICY_ROW = { segregation: 'off' as const, approval: 'off' as const, threshold: 0, process_id: null }
 const INITIAL_SETTINGS: FinanceSettings = {
-  modules: SECTION_MODULES, statement_locked_lines: 'refuse_file', locked_depreciation: 'carry_forward', locked_bill_date: 'first_open_period', can_manage: true, revision: 1,
+  modules: SECTION_MODULES,
+  statement_locked_lines: 'refuse_file',
+  locked_depreciation: 'carry_forward',
+  locked_bill_date: 'first_open_period',
+  payment_posting_mode: 'immediate',
+  approved_invoice_max_age_days: null,
+  policy: {
+    customer_invoice: { ...DEFAULT_POLICY_ROW, invoice_date_on_post: 'keep' },
+    vendor_bill: { ...DEFAULT_POLICY_ROW },
+    payment: { ...DEFAULT_POLICY_ROW },
+    entry: { ...DEFAULT_POLICY_ROW },
+  },
+  branch_policy: 'own',
+  policy_source: COMPANY,
+  policy_inherited: false,
+  policy_read_only: false,
+  effective_source_revision: 1,
+  own_policy: null,
+  pending_approval_count: 0,
+  can_manage: true,
+  revision: 1,
 }
 let settings = INITIAL_SETTINGS
 let settingsPatches: FinanceSettingsPatch[] = []

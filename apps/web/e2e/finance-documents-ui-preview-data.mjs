@@ -35,6 +35,8 @@ const line = (id, name, quantity, price, discount = 0, taxed = true) => {
 }
 
 const submission = (state, extra = {}) => ({ state, mode: state === 'not_applicable' ? null : 'clearance', errors: [], warnings: [], qr_present: state === 'accepted', retry_count: 0, last_attempt_at: null, next_retry_at: null, environment: state === 'not_applicable' ? null : 'sandbox', ...extra })
+const APPROVAL_SUMMARY = { required: false, status: 'not_required', frozen: false, request_id: null, revision: null, document_revision: 0, allowed_actions: [], blocked_actions: [] }
+const APPROVAL_DETAIL = { ...APPROVAL_SUMMARY, steps: null, events: null, cycle: null, process_revision: null }
 
 function document(id, moveType, state, paymentState, partner, lines, extra = {}) {
   const untaxed = lines.reduce((sum, item) => sum + item.price_subtotal, 0)
@@ -65,6 +67,7 @@ function document(id, moveType, state, paymentState, partner, lines, extra = {})
     debit_origin: null,
     credit_origin: null,
     zatca: sale ? { qr_code: posted ? 'AQ==' : null, confirmation_datetime: posted ? '2026-09-15T07:00:00Z' : null, submission: submission(posted ? 'pending' : 'not_applicable') } : null,
+    approval: APPROVAL_SUMMARY,
     lines,
     ...extra,
   }
@@ -125,16 +128,19 @@ function withDocumentActions(item) {
   ]
   return {
     ...item,
+    approval: APPROVAL_DETAIL,
     allowed_actions: offered.filter(action => !blocked.includes(action)),
     blocked_actions: blocked.map(action => ({ action, reason: 'has_payments' })),
   }
 }
 
-function withPaymentActions(payment) {
+function withPaymentActions(payment, detail = false) {
   const posted = payment.state === 'in_process' || payment.state === 'paid'
   const revivable = payment.state === 'canceled' || payment.state === 'rejected'
   return {
     ...payment,
+    approval: detail ? APPROVAL_DETAIL : APPROVAL_SUMMARY,
+    ...(detail ? { intended_allocations: [], paired_payment: null } : {}),
     allowed_actions: [
       ...(revivable ? ['reset_to_draft'] : ['cancel']),
       ...(payment.state === 'draft' ? ['post', 'edit'] : []),
@@ -237,7 +243,7 @@ function transferLeg(kind, journal, body) {
     id, name: `${journal.code}/2026/${String(id).padStart(4, '0')}`, payment_type: kind, partner_type: 'customer', state: 'paid',
     partner: null, journal: { id: journal.id, name: journal.name }, date: body.payment_date, memo: body.memo ?? '', currency: CURRENCY, amount: body.amount,
     unallocated: 0, exchange_difference: 0, invoices: [],
-  })
+  }, true)
 }
 
 function transfer(body) {
@@ -309,7 +315,11 @@ export function financeDocumentsPreviewData(path, url) {
     const found = financeDocuments.find(item => item.id === recordId(route, '/api/v1/finance/invoices'))
     return found && withDocumentActions(found)
   }
-  if (route === '/api/v1/finance/payments') return page(filterPayments(url).map(withPaymentActions), url)
+  if (route === '/api/v1/finance/payments') return page(filterPayments(url).map(item => withPaymentActions(item)), url)
+  if (route.startsWith('/api/v1/finance/payments/')) {
+    const found = financePayments.find(item => item.id === recordId(route, '/api/v1/finance/payments'))
+    return found && withPaymentActions(found, true)
+  }
   if (route === '/api/v1/finance/journals') return page(journals.filter(item => !url.searchParams.get('type') || item.type === url.searchParams.get('type')), url)
   if (route.startsWith('/api/v1/finance/journals/')) {
     return journals.find(item => item.id === recordId(route, '/api/v1/finance/journals'))

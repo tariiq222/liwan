@@ -185,7 +185,7 @@ def _post_closing_entry(plan):
 
 
 def _create_and_post(plan, name):
-    entry = request.env['account.move'].create({
+    entry = request.env['account.move']._liwan_closing_entry({
         'move_type': 'entry',
         'journal_id': plan['journal'].id,
         'date': plan['date_to'],

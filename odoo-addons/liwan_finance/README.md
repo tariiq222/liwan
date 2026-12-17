@@ -15,7 +15,11 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 | `POST /invoices/<id>/post`, `/cancel`, `/reset-to-draft` | `finance.invoices.post` |
 | `GET /invoices/<id>` also carries `source_order` (`{id, number}`, else `null`) when `liwan_sales_finance` is installed, for a caller who reads that order in Sales | `finance.invoices.read` |
 | `GET /payments` | `finance.payments.read` |
-| `POST /payments` (201), `POST /payments/standalone` (201), `POST /payments/transfer` (201), `PATCH /payments/<id>`, `POST /payments/<id>/cancel`, `/reset-to-draft`, `/post`, `/allocate`, `/unallocate` | `finance.payments.manage` |
+| `POST /payments`, `/payments/standalone`, `/payments/transfer` (201); `PATCH /payments/<id>`, `POST /payments/<id>/cancel`, `/reset-to-draft`, `/allocate`, `/unallocate` | `finance.payments.manage`; immediate creation and cancelling or resetting a booked payment also require `finance.payments.post` |
+| `POST /payments/<id>/post` | `finance.payments.post` |
+| `GET /{invoices,entries,payments}/<id>/approval`, `POST …/approval/submit`, `…/withdraw` | Matching read; submit and withdraw require manage. Only the requester or a setup manager may withdraw, with a reason. |
+| `POST /{invoices,entries,payments}/<id>/approval/approve`, `…/reject` | Current reviewer with matching read and `finance.approvals.review` |
+| `GET /approval-processes/<kind>`, `GET …/editor`, `GET …/editor/resolvers`, `POST …/default`, `PATCH …/editor`, `DELETE …/<process_id>` | `finance.setup.read` for binding; `finance.setup.manage` in the governing company for editing |
 | `GET /accounts` (`archived=true\|false`, `account_type`, `q`), `GET /accounts/<id>` | `finance.accounts.read` |
 | `POST /accounts` (201), `PATCH /accounts/<id>`, `POST /accounts/<id>/archive`, `/unarchive` | `finance.accounts.manage` |
 | `GET /taxes` (`type_tax_use`, `archived`, `q`), `GET /taxes/<id>` | `finance.taxes.read` |
@@ -61,10 +65,10 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 Every route also requires the `finance.enabled` feature (writes check it as a write). There is
 no partner delete: archive instead. Capability dependencies: `partners.manage` needs
 `partners.read`; `invoices.manage` needs `invoices.read`; `invoices.post` needs `invoices.manage`;
-`payments.manage` needs `payments.read` and `invoices.read`; `setup.manage` needs `setup.read`; `entries.manage` needs
+`payments.manage` needs `payments.read` and `invoices.read`; `payments.post` needs `payments.manage`; `setup.manage` needs `setup.read`; `entries.manage` needs
 `entries.read`; `entries.post` needs `entries.manage`; `assets.manage` needs `assets.read`; `bank.manage` needs
 `bank.read`; `analytic.manage` needs `analytic.read`; `budgets.manage` needs `budgets.read`; `zatca.read` needs `invoices.read`; `zatca.manage` and `zatca.submit` need `zatca.read`; `closing.manage` needs `closing.read` and `setup.manage`. The built-in
-`finance_manager` role (and `liwan_core`'s vendor support role) holds all thirty-nine capabilities.
+`finance_manager` role holds the full catalogue. Posting payments never implies the right to review them.
 
 Two more built-in roles (sets defined once in `models/access_service.py`):
 
@@ -651,7 +655,8 @@ from its parent, on its first write.
 | `budgets` | on | allowed; the data stays and `models/budget_guard.py` keeps guarding it |
 | `analytic` | on | allowed; the data stays, and a draft keeps saving the distribution its lines already hold |
 | `multi_currency` | on | refused (422 `foreign_currency_items_open`) while a posted, unreconciled item of a reconcilable account is in a foreign currency, (422 `foreign_currency_drafts`) while a draft document is in a foreign currency, (422 `foreign_currency_journals`) while an active journal carries a foreign currency, and (422 `foreign_currency_accounts`) while an active account does; a foreign-currency sales order cannot be invoiced while it is off (403 `module_disabled`, and its invoicing hints say false) |
-| `recurring`, `cheques`, `approvals` | off | stored, editable and returned; their features do not exist yet, so no route is gated by them |
+| `recurring`, `cheques` | off | stored, editable and returned; no route is gated by them |
+| `approvals` | off | closes pending requests and releases approved drafts in this company, preserving evidence. Review and segregation stop; payment mode, invoice dating and statutory locks remain. |
 
 - `statement_locked_lines` (company scope, default `refuse_file`; a branch copies its parent's value) is what a bank
   statement import does with lines dated inside a locked period, for future imports only. `refuse_file` refuses the whole
@@ -675,14 +680,14 @@ from its parent, on its first write.
   entries and payments in a locked period are always refused (ZATCA).
 - `GET /sections` (signed-in working-company member, `finance.enabled`): `{modules}`, the on/off map alone. Finance
   navigation and connected app screens use it without gaining access to the settings or Finance records.
-- `GET /settings` (`finance.setup.read`, held in the working company): `{modules, statement_locked_lines,
-  locked_depreciation, locked_bill_date, can_manage, revision}`. `PATCH /settings` `{modules?: {<key>: bool},
-  statement_locked_lines?, locked_depreciation?, locked_bill_date?, revision}` with at least one field
+- `GET /settings` (`finance.setup.read`, held in the working company) returns the local switches, locked-period choices,
+  approval controls and policy source, `can_manage` and `revision`. `PATCH /settings` requires `revision` and at least one field
   (`finance.setup.manage` in the working company and in its parent, else 403
   `forbidden`; a stale `revision` is 409 `conflict`; a write that changes no switch keeps the revision and writes nothing).
   `GET /settings/presets` (`finance.setup.manage`): the sectors `services`, `trading`, `contracting`, `import_distribution`
   with the switches each writes (`cheques` off for services, on for the others; `multi_currency` on) and whether the
-  settings already hold them; applying one is an ordinary `PATCH`.
+  settings already hold them; applying one is an ordinary `PATCH`. Except for services they also separate bill creation
+  from posting when the policy is locally editable. No preset enables review or selects reviewers.
 - A section is open when its entitlement (`finance.enabled`, `requires_feature`, 403 `feature_not_included`) and its switch
   (`require_finance_module(key, company)` in `controllers/common.py`, 403 `module_disabled`) both hold, in that order.
   Record routes use the record's company after resolving it in the caller's scope (an unseen record stays 404).
@@ -696,6 +701,35 @@ from its parent, on its first write.
 - Each write that changes a switch or a policy choice is one `finance_settings_changed` audit event naming the keys and `old>new`; a refused
   write leaves none. The export carries the `finance_settings` dataset and the AI agent reads the settings with
   `finance.get_settings`.
+
+## Approval and posting controls
+
+`branch_policy` defaults to `inherit_parent`. Branches use the nearest governing company's live policy,
+`payment_posting_mode` and `approved_invoice_max_age_days`, not its approvals switch. A branch switching to `own`
+confirms the displayed local policy with `confirm_own`; returning to inheritance keeps local rows dormant. Send the
+`effective_source_revision` with edits based on inherited choices so a changed parent produces 409 `conflict`.
+
+Each registered policy has `approval` (`off`, `always`, `above_threshold`), `threshold` in company currency, an optional
+published `process_id` and `segregation` (`off`, `creator_cannot_post`, `create_approve_post`). The last mode requires
+active review. Thresholds use magnitudes and exclude equality. Credits and receipts follow the corresponding invoice or
+bill policy. Only customer invoices can use `invoice_date_on_post: set_at_post`; `keep` is the default. For approved
+customer invoices of VAT-registered establishments the original date is checked before any rewrite: a null age limit
+disables the age test, zero permits no prior day. Saudi companies use the Riyadh calendar. Locks still apply.
+
+The shared service snapshots each submitted process. A pending or approved request freezes the draft, lines and
+attachments. Rejection or withdrawal releases it. The final decision does not post. The post action rechecks content,
+the current company policy, actual approvers, posting rights and accounting locks. Resetting a posted document to draft
+requires a new approval. Payroll documents are resumed only through the originating application.
+
+Recording a completed gateway refund requires `payments.refund` in the order's company. The refund service locks
+the order and checks the amount and replay rules before generating any credits. Only those new credit notes linked
+to its completed refund children use that authorization instead of manual invoice posting and approval. Accounting
+locks, VAT and ZATCA checks still apply. A gateway callback cannot adopt a draft invoice or a manual credit note.
+
+`payment_posting_mode` defaults to `immediate`, incompatible with active payment review or separation. Choose
+`draft_then_post` in the same settings write to enable them. Registering against invoices then records the intended
+allocations without settling invoices. Posting compares outstanding amounts and recalculates the settlement before
+booking it. A stale allocation must be cancelled and registered again. Transfer legs share one decision and post together.
 
 ## Setup elevation (documented `sudo()` cases)
 

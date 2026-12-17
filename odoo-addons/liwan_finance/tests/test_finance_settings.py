@@ -1,4 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from unittest.mock import patch
+
 from odoo import Command
 from odoo.tests import new_test_user, tagged
 
@@ -6,6 +8,7 @@ from .common import OUTSIDER_LOGIN, OUTSIDER_PASSWORD
 from .oca_common import ASSETS, LiwanFinanceOcaCase
 from .write_common import PASSWORD
 from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_finance.models import finance_settings
 from odoo.addons.liwan_finance.models.finance_presets import SECTOR_PRESETS
 from odoo.addons.liwan_finance.models.finance_settings import (
     CHOICE_DEFAULTS,
@@ -115,11 +118,16 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
                 self.assertIs(self.row()[f'module_{key}'], default)
 
     def test_the_read_carries_the_revision_and_whether_the_caller_may_manage(self):
-        self.assertEqual(self.read(), {'modules': MODULE_DEFAULTS, **CHOICE_DEFAULTS, 'can_manage': True, 'revision': 1})
+        self.assert_defaults(1)
+
+    def assert_defaults(self, revision):
+        actual = self.read()
+        expected = {'modules': MODULE_DEFAULTS, **CHOICE_DEFAULTS, 'can_manage': True, 'revision': revision}
+        self.assertEqual({key: actual[key] for key in expected}, expected)
 
     def test_a_company_without_a_record_reads_the_defaults_and_its_first_write_creates_the_record(self):
         self.row().unlink()
-        self.assertEqual(self.read(), {'modules': MODULE_DEFAULTS, **CHOICE_DEFAULTS, 'can_manage': True, 'revision': 1})
+        self.assert_defaults(1)
         self.assertFalse(self.row())
         self.assertEqual(self.write_ok({'cheques': True})['revision'], 2)
         self.assertTrue(self.row().module_cheques)
@@ -184,7 +192,7 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         ):
             with self.subTest(payload=payload):
                 self.assertRefused(self.api('PATCH', SETTINGS, json=payload), 422, 'invalid', field)
-        self.assertEqual(self.read(), {'modules': MODULE_DEFAULTS, **CHOICE_DEFAULTS, 'can_manage': True, 'revision': revision})
+        self.assert_defaults(revision)
 
     # --- the locked-lines choice ------------------------------------------------------------------------
 
@@ -382,6 +390,37 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         self.assertEqual(self.write_ok({'cheques': True})['modules']['cheques'], True)
         self.assertTrue(self.row(branch).module_cheques)
         self.assertFalse(self.row(self.company).module_cheques)
+
+    def test_own_posting_policy_requires_confirmation_and_preserves_dormant_values(self):
+        branch = self.branch_of(self.company)
+        self.grantee(BOTH_MANAGER_LOGIN, [self.company, branch], member=[self.company, branch])
+        self.authenticate(BOTH_MANAGER_LOGIN, PASSWORD)
+        self.switch_to(branch)
+        inherited = self.read()
+        self.assertTrue(inherited['policy_read_only'])
+        self.assertEqual(inherited['policy_source']['id'], self.company.id)
+
+        def apply(status, **params):
+            body = self.read()
+            result = self.api('PATCH', SETTINGS, json={
+                'revision': body['revision'], 'effective_source_revision': body['effective_source_revision'], **params,
+            })
+            self.assertEqual(result.status_code, status, result.text)
+            return result.json()
+
+        apply(422, approved_invoice_max_age_days=2)
+        apply(422, branch_policy='own')
+        own = apply(200, branch_policy='own', confirm_own=True, approved_invoice_max_age_days=2)
+        self.assertFalse(own['policy_read_only'])
+        self.assertEqual(own['policy_source']['id'], branch.id)
+        with patch.object(finance_settings, 'lock', wraps=finance_settings.lock) as locked:
+            again = apply(200, branch_policy='inherit_parent')
+        rows = locked.call_args_list[0].args[0].with_env(self.env)
+        self.assertEqual(set(rows.company_id.ids), {self.company.id, branch.id})
+        self.assertEqual(again['own_policy']['approved_invoice_max_age_days'], 2)
+        self.assertIsNone(again['approved_invoice_max_age_days'])
+        restored = apply(200, branch_policy='own', confirm_own=True)
+        self.assertEqual(restored['approved_invoice_max_age_days'], 2)
 
     def test_a_grant_held_only_in_a_branch_does_not_open_the_parent_settings(self):
         branch = self.branch_of(self.company)
@@ -693,7 +732,7 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         for key, item in items.items():
             with self.subTest(key=key):
                 self.assertTrue(item['values']['modules']['multi_currency'])
-                self.assertEqual(set(item['values']), {'modules'})
+                self.assertEqual(set(item['values']), {'modules'} if key == 'services' else {'modules', 'policy'})
                 self.assertEqual(item['values'], SECTOR_PRESETS[key])
         # Services leave the defaults as they are; the others also switch cheques on.
         self.assertEqual({key: item['matches'] for key, item in items.items()}, {
@@ -702,7 +741,7 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
 
     def test_applying_a_preset_is_an_ordinary_write_and_it_then_matches(self):
         trading = next(item for item in self.api('GET', PRESETS).json()['items'] if item['key'] == 'trading')
-        body = self.write_ok(trading['values']['modules'])
+        body = self.api('PATCH', SETTINGS, json={'revision': 1, **trading['values']}).json()
         self.assertTrue(body['modules']['cheques'])
         after = {item['key']: item['matches'] for item in self.api('GET', PRESETS).json()['items']}
         self.assertEqual(after, {'services': False, 'trading': True, 'contracting': True, 'import_distribution': True})
@@ -713,4 +752,5 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         tool = self.env['liwan.ai.tool.registry']._liwan_ai_tool_map()['finance.get_settings']
         self.assertEqual((tool['kind'], tool['capability']), ('read', 'finance.setup.read'))
         self.assertEqual(tool['route'], {'method': 'GET', 'path': SETTINGS})
-        self.assertEqual(tool['result_summary'], [*(f'modules.{key}' for key in MODULE_KEYS), *CHOICE_KEYS])
+        self.assertEqual(tool['result_summary'], [*(f'modules.{key}' for key in MODULE_KEYS), *CHOICE_KEYS,
+                                                 'approved_invoice_max_age_days', 'policy', 'policy_inherited'])

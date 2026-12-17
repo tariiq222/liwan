@@ -56,6 +56,24 @@ class TestPayrollEosProvision(PayrollFinanceCase):
     def _accrual(self):
         return self.env['liwan.hr.payroll.eos.accrual'].search([('employee_id', '=', self.employee.id)])
 
+    def test_a_provision_draft_neither_advances_the_accrual_nor_allows_skipping_it(self):
+        self._posted_run('2026-10')
+        self._posted_run('2026-11')
+        self.configure_payroll_approvals(review=True)
+        draft = self._provision('2026-10')
+        self.assertEqual(draft.status_code, 201, draft.text)
+        self.assertEqual(draft.json()['state'], 'draft')
+        self.assertFalse(self._accrual())
+        self.assertEqual(self.api('GET', PROVISIONS).json()['total'], 0)
+        self.assertEqual(self._provision('2026-11').status_code, 422)
+        self.review_payroll(self.env['account.move'].browse(draft.json()['entry_id']))
+        self.assertFalse(self._accrual())
+        self.login_as(self.user_with('pe_finisher', [*PAYROLL_READ, *POSTING]))
+        result = self.api('POST', PROVISIONS, json={'month': '2026-10'})
+        self.assertEqual(result.status_code, 201, result.text)
+        self.assertEqual(result.json()['entry_id'], draft.json()['entry_id'])
+        self.assertEqual(self._accrual().month, date(2026, 10, 1))
+
     def _second_leaver(self, departure):
         """A second employee who leaves on ``departure`` in the no-award case.
 

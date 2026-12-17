@@ -263,6 +263,17 @@
         "submit": "Register payment"
       },
       "post": "Post payment",
+      "record": "Payment details",
+      "memo": "Memo",
+      "unallocated": "Unallocated balance",
+      "pairedPayment": "Paired transfer payment",
+      "settledInvoices": "Settled documents",
+      "intendedAllocations": {
+        "title": "Intended allocations on posting",
+        "hint": "These documents will be settled only when the draft payment is posted.",
+        "document": "Document",
+        "amount": "Intended amount"
+      },
       "standalone": {
         "link": "Receipt or advance",
         "title": "Receipt or advance",
@@ -309,6 +320,8 @@
         "submit": "Make the transfer",
         "done": "Transfer made",
         "doneHint": "Both payments are posted and the transfer account is settled between them.",
+        "draftDone": "Transfer drafts saved",
+        "draftDoneHint": "Both transfer legs were created as drafts awaiting approval and posting.",
         "resulting": "Resulting payments",
         "legs": {
           "outbound": "Out of the journal",

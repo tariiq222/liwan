@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from .analytic import distribution_shares, parse_distribution
+from .approval import dump_approval
 from .common import collapse_guarded_lines, dump_day, dump_number, dump_ref
 from .parsing import (
     parse_day,
@@ -15,8 +16,9 @@ LINE_FIELDS = frozenset({'account_id', 'partner_id', 'name', 'debit', 'credit', 
 EDITABLE_FIELDS = frozenset({'journal_id', 'date', 'ref', 'lines'})
 
 
-def dump_entry(move):
+def dump_entry(move, *, detail=False):
     return {
+        'approval': dump_approval(move, detail=detail),
         'id': move.id,
         'name': dump_number(move.name),
         'state': move.state,
@@ -43,7 +45,7 @@ def dump_entry_line(line, shares):
 def dump_entry_detail(move):
     shares = distribution_shares(move.line_ids)
     return {
-        **dump_entry(move),
+        **dump_entry(move, detail=True),
         'lines': collapse_guarded_lines(
             move.line_ids, lambda line: dump_entry_line(line, shares), ('debit', 'credit'), 'name',
         ),

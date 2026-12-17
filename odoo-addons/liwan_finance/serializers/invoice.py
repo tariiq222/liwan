@@ -2,6 +2,7 @@
 from odoo.http import request
 
 from .analytic import distribution_shares, parse_distribution
+from .approval import dump_approval
 from .common import dump_day, dump_number, dump_ref
 from .parsing import (
     parse_day,
@@ -23,8 +24,9 @@ EDITABLE_FIELDS = frozenset({'partner_id', 'invoice_date', 'invoice_date_due', '
 CREATE_FIELDS = EDITABLE_FIELDS | {'move_type', 'journal_id'}
 
 
-def dump_invoice(move):
+def dump_invoice(move, *, detail=False):
     return {
+        'approval': dump_approval(move, detail=detail),
         'id': move.id,
         'name': dump_number(move.name),
         'move_type': move.move_type,
@@ -96,7 +98,7 @@ def dump_invoice_zatca(move):
 def dump_invoice_detail(move):
     shares = distribution_shares(move.invoice_line_ids)
     return {
-        **dump_invoice(move),
+        **dump_invoice(move, detail=True),
         'ref': move.ref or '',
         'debit_origin': dump_ref(move.debit_origin_id),
         'credit_origin': dump_ref(move.reversed_entry_id),
