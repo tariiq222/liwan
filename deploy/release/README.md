@@ -40,12 +40,15 @@ GitHub is the only system for source, CI, image build and release. The GitHub Ac
 to the private GHCR registry under `ghcr.io/tariiq222` and publishes the release document image
 `ghcr.io/tariiq222/liwan-release:<commit>`.
 
-A push to `main` builds and publishes nothing. A `release/**` tag builds arm64 only for its commit and publishes the
-document `liwan-release:<commit>` covering `linux/arm64`; only then does the workflow start staging. Documents
-published earlier may list both `linux/amd64` and `linux/arm64` and are still accepted. The command never reuses a
-local copy: it pulls the document fresh for the candidate commit on every run and removes the image afterwards.
+A push to `main` builds and publishes nothing. A `release/**` tag builds the images for `linux/arm64` and `linux/amd64`
+on two native legs and publishes one document `liwan-release:<commit>` covering both, only when both legs pass; a failed
+leg leaves no document and no staging call. A valid document that exists is final, so a tag published before amd64 was
+added keeps its arm64-only document. A host requires only its own platform, so an amd64 host refuses an arm64-only
+release and needs a new tag on a new commit (the document is keyed by commit and final). The carrier image is always pulled and created with `--platform linux/arm64` (every carrier
+has it; it is a scratch image that is never run), so reading the document does not depend on the host's architecture. The command never reuses a local copy: it pulls the document fresh for the candidate
+commit on every run and removes the image afterwards.
 
-- staging: waits for the arm64 build that the release tag starts; the workflow's hook starts the job after it.
+- staging: waits for the build that the release tag starts; the workflow's hook starts the job after it. The x86 staging host is stopped when unused (row A6.7 of the bring-up guide), so start it through OCI and wait until it answers before the release tag is pushed, because the hook calls it.
 - production: only the owner starts the job from Openship, with the tag named in the command. There is no hook.
 
 ## Candidate and release document
@@ -93,8 +96,8 @@ reference (`ghcr.io/tariiq222/liwan-<name>@sha256:...`; any other host or namesp
 validation. The digest the proof signs is `sha256` of the file's own bytes, exactly as published (`sha256sum` of that
 file), so the CRLF or LF endings it was stored with are part of it; the file is decoded only to be parsed.
 Each image is pulled by the digest of the host's architecture from the `platforms` map. A document
-without that architecture is refused: an Arm server given an amd64-only document refuses with
-`RESULT: refused document_invalid` (`has no linux/arm64 image`). Staging and production also refuse a tag whose commit is not part of GitHub `main`, a document without `linux/arm64` digests (even on an amd64 host), and refuse
+without that architecture is refused: an amd64 server given an arm64-only document refuses with
+`RESULT: refused document_invalid` (`has no linux/amd64 image`). Staging and production also refuse a tag whose commit is not part of GitHub `main` and refuse
 a candidate that does not contain the served commit or whose release version is not above the served one.
 
 ## Credential
