@@ -34,11 +34,21 @@ def _can_manage_partner_credit_limit():
     )
 
 
+def _can_read_open_cheques():
+    """``open_cheque_amount`` covers the root company and all its branches, so only a holder of ``finance.payments.read``
+    in the root company itself (a member of it) sees it: the root's grant is read from the root's own session, as
+    ``_liwan_can_manage`` reads the parent's."""
+    root = request.env.company.root_id
+    if root not in request.env.user.company_ids:
+        return False
+    return bool(request.env['liwan.access.service'].with_company(root)._liwan_has_capability(
+        request.env.user, PAYMENTS_READ, company=root,
+    ))
+
+
 def _dump(partner, can_manage):
-    """The cheque amount is a payments fact: only a holder of ``finance.payments.read`` here sees it."""
     company = request.env.company
-    holds_cheques = request.env['liwan.finance.settings']._liwan_holds(PAYMENTS_READ)
-    open_cheques = partner_open_cheque_amount(partner, company) if holds_cheques else None
+    open_cheques = partner_open_cheque_amount(partner, company) if _can_read_open_cheques() else None
     return dump_partner_credit_limit(partner, company, can_manage, open_cheques)
 
 

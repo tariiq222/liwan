@@ -1,7 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """A received customer cheque stays in the credit exposure until the bank collects it (``credit_open_cheques``)."""
+from unittest.mock import patch
+
 from odoo import Command
-from odoo.tests import tagged
+from odoo.tests import new_test_user, tagged
 
 from .cheque_common import CHEQUES, DAY, DEPOSITS, ChequeCase
 from .common import MANAGER_PASSWORD
@@ -78,13 +80,24 @@ class TestFinanceCreditOpenCheques(ChequeCase):
         return deposit
 
     def _model_cheque(self, partner, amount, company, journal, *, number='M-1'):
-        payment = self.env['account.payment'].with_company(company).create({
+        values = {
             'liwan_is_cheque': True, 'liwan_cheque_number': number, 'liwan_cheque_bank_name': 'Drawer Bank', 'amount': amount,
             'date': DAY, 'journal_id': journal.id, 'partner_id': partner.id, 'payment_type': 'inbound', 'partner_type': 'customer',
             'payment_method_line_id': cheque_method(journal, 'inbound').id,
-        })
+        }
+        payment = self.env['account.payment'].with_company(company).create(values)
         payment.action_post()
         return payment
+
+    def _settle(self, invoice, payment):
+        """Reconcile the cheque's receivable line with ``invoice`` as the cheque route does (a contact's cheque too)."""
+        lines = (invoice.line_ids | payment.move_id.line_ids).filtered(lambda line: line.account_id.account_type == 'asset_receivable')
+        lines.reconcile()
+
+    def _credit(self, partner=None):
+        partner = (partner or self.customer).with_company(self.company)
+        partner.invalidate_recordset(['credit'])
+        return partner.credit
 
     def _exposure(self, partner=None):
         partner = (partner or self.customer).with_company(self.company)
@@ -232,20 +245,143 @@ class TestFinanceCreditOpenCheques(ChequeCase):
         self.assertEqual(self._open(), 400.0)
         self.assertEqual(self._open(), payment.amount_company_currency_signed)
 
-    def test_child_contact_and_branch_cheques_group_like_the_receivable(self):
+    def test_branch_cheques_group_with_the_main_company_and_a_stranger_stays_out(self):
         branch = self.env['res.company'].create({'name': 'Credit Cheque Branch', 'parent_id': self.company.id})
         self._unlink_zatca(branch)
         self.env['liwan.finance.settings']._liwan_ensure(branch)
-        child = self.env['res.partner'].create({'name': 'Customer Contact', 'parent_id': self.customer.id})
         stranger = self.env['res.partner'].create({'name': 'Other Customer', 'liwan_party': True})
-        self._model_cheque(child, 120, self.company, self.receiving, number='K-1')
         branch_journal = self.env['account.journal'].with_company(branch)._liwan_setup_cheque_journal()
         self.env['liwan.finance.settings']._liwan_ensure(branch).write({'module_cheques': True, 'cheques_postdated': 'on'})
+        self._model_cheque(self.customer, 120, self.company, self.receiving, number='K-1')
         self._model_cheque(self.customer, 80, branch, branch_journal, number='K-2')
         self._model_cheque(stranger, 999, self.company, self.receiving, number='K-3')
         self.assertEqual(self._open(), 200.0)
         self.assertEqual(self._open(company=branch), 200.0)
         self.assertEqual(self._open(stranger), 999.0)
+
+    def test_the_cheques_section_is_judged_by_each_cheques_own_company(self):
+        branch = self.env['res.company'].create({'name': 'Credit Cheque Branch Off', 'parent_id': self.company.id})
+        self._unlink_zatca(branch)
+        branch_settings = self.env['liwan.finance.settings']._liwan_ensure(branch)
+        branch_journal = self.env['account.journal'].with_company(branch)._liwan_setup_cheque_journal()
+        branch_settings.write({'module_cheques': True, 'cheques_postdated': 'on'})
+        self._model_cheque(self.customer, 120, self.company, self.receiving, number='B-1')
+        self._model_cheque(self.customer, 80, branch, branch_journal, number='B-2')
+        self.assertEqual(self._open(), 200.0)
+        branch_settings.write({'module_cheques': False})
+        self.assertEqual(self._open(), 120.0)
+        self.assertEqual(self._open(company=branch), 120.0)
+        self.settings.write({'module_cheques': False})
+        branch_settings.write({'module_cheques': True})
+        self.assertEqual(self._open(), 80.0)
+
+    # --- what the cheque took out of the customer's credit ---
+
+    def test_a_contacts_unallocated_cheque_never_lowered_the_credit_so_it_adds_nothing(self):
+        contact = self.env['res.partner'].create({'name': 'Customer Contact', 'parent_id': self.customer.id})
+        self._model_cheque(contact, 120, self.company, self.receiving, number='U-1')
+        self.assertEqual(self._credit(), 0.0)
+        self.assertEqual((self._open(), self._exposure()), (0.0, 0.0))
+        self.assertEqual(self._verdict(amount=LIMIT), 'allow')
+
+    def test_a_contacts_partly_allocated_cheque_adds_back_only_the_reconciled_part(self):
+        contact = self.env['res.partner'].create({'name': 'Customer Contact', 'parent_id': self.customer.id})
+        invoice = self._invoice(amount=300)
+        cheque = self._model_cheque(contact, 500, self.company, self.receiving, number='P-1')
+        self._settle(invoice, cheque)
+        self.assertEqual(self._credit(), 0.0)  # the invoice closed; the contact's 200 left over is not the customer's credit
+        self.assertEqual((self._open(), self._exposure()), (300.0, 300.0))
+
+    def test_a_contacts_fully_allocated_cheque_and_an_archived_contact_count_their_invoices(self):
+        contact = self.env['res.partner'].create({'name': 'Customer Contact', 'parent_id': self.customer.id})
+        invoice = self._invoice(amount=300)
+        cheque = self._model_cheque(contact, 300, self.company, self.receiving, number='A-1')
+        self._settle(invoice, cheque)
+        self.assertEqual((self._open(), self._exposure()), (300.0, 300.0))
+        contact.active = False
+        self.assertEqual((self._open(), self._exposure()), (300.0, 300.0))
+
+    def test_the_customers_own_partly_allocated_cheque_adds_back_its_whole_amount(self):
+        invoice = self._invoice(amount=300)
+        cheque = self._model_cheque(self.customer, 500, self.company, self.receiving, number='O-1')
+        self._settle(invoice, cheque)
+        self.assertEqual(self._credit(), -200.0)
+        self.assertEqual((self._open(), self._exposure()), (500.0, 300.0))
+
+    def test_an_early_payment_discount_keeps_the_whole_invoice_in_the_exposure(self):
+        term = self.env['account.payment.term'].create({
+            'name': '2/10 net 30', 'early_discount': True, 'discount_percentage': 2.0, 'discount_days': 10,
+            'line_ids': [Command.create({'value': 'percent', 'value_amount': 100.0, 'delay_type': 'days_after', 'nb_days': 30})],
+        })
+        invoice = self._invoice(amount=1000, invoice_payment_term_id=term.id)
+        cheque = self._cheque_for(invoice, amount=980)
+        payment = self.env['account.payment'].browse(cheque['id'])
+        self.assertEqual(sum(payment.move_id.line_ids.filtered(lambda line: line.account_id.account_type == 'asset_receivable').mapped('balance')), -1000.0)
+        self.assertEqual(self._credit(), 0.0)
+        self.assertEqual((self._open(), self._exposure()), (1000.0, 1000.0))
+
+    def test_a_contacts_foreign_currency_cheque_counts_its_booked_reconciled_part(self):
+        usd = self.env.ref('base.USD')
+        usd.active = True
+        self.env['res.currency.rate'].create({'name': DAY, 'rate': 0.25, 'currency_id': usd.id, 'company_id': self.company.id})
+        account = self.env['account.account'].create({
+            'code': '102096', 'name': 'USD contact checks', 'account_type': 'asset_current', 'reconcile': True,
+            'company_ids': [Command.set(self.company.ids)],
+        })
+        journal = self.env['account.journal'].with_company(self.company).create({
+            'name': 'USD cheques contact', 'code': 'CQD', 'type': 'bank', 'currency_id': usd.id, 'company_id': self.company.id,
+        })
+        cheque_method(journal, 'inbound').payment_account_id = account
+        contact = self.env['res.partner'].create({'name': 'Customer Contact USD', 'parent_id': self.customer.id})
+        unallocated = self._model_cheque(contact, 100, self.company, journal, number='X-1')
+        self.assertEqual(unallocated.currency_id, usd)
+        self.assertEqual(self._open(), 0.0)
+        invoice = self._invoice(amount=50, currency_id=usd.id, invoice_date=DAY)
+        self._settle(invoice, unallocated)
+        self.assertEqual(self._open(), 200.0)  # 50 USD of the 100 USD cheque at the booked 4 SAR per USD
+
+    # --- cleared history, partial bank matching ---
+
+    def test_cleared_history_is_not_loaded_again_and_again(self):
+        def checked_after(history):
+            partner = self.env['res.partner'].create({'name': f'History {history}', 'liwan_party': True})
+            for index in range(history):
+                self._clear({'id': self._model_cheque(partner, 10, self.company, self.receiving, number=f'H{history}-{index}').id})
+            self._model_cheque(partner, 25, self.company, self.receiving, number=f'H{history}-open')
+            seen = []
+            original = type(self.env['account.payment'])._liwan_cheque_status
+
+            def spy(record):
+                seen.append(record.id)
+                return original(record)
+
+            with patch.object(type(self.env['account.payment']), '_liwan_cheque_status', spy):
+                self.assertEqual(self._open(partner), 25.0)
+            return len(seen)
+
+        self.assertEqual(checked_after(1), checked_after(3))
+        self.assertEqual(checked_after(3), 1)
+
+    def test_a_partly_matched_batch_deposit_keeps_all_its_cheques_counted(self):
+        payments = self.env['account.payment']
+        for index in range(2):
+            payments |= self._model_cheque(self.customer, 100, self.company, self.receiving, number=f'BD-{index}')
+        batch = self.env['account.check.deposit'].with_company(self.company).create({
+            'journal_id': self.receiving.id, 'bank_journal_id': self.bank.id, 'deposit_date': DAY,
+        })
+        batch._liwan_edit_batch({}, payments)
+        batch.validate_deposit()
+        counterpart = batch._liwan_deposit_counterpart()
+        matching = self.env['account.move'].with_company(self.company).create({
+            'journal_id': self.bank.id, 'date': DAY, 'line_ids': [
+                Command.create({'account_id': counterpart.account_id.id, 'credit': 120, 'name': 'part of the deposit'}),
+                Command.create({'account_id': self.bank.default_account_id.id, 'debit': 120, 'name': 'part of the deposit'}),
+            ],
+        })
+        matching.action_post()
+        (counterpart | matching.line_ids.filtered(lambda line: line.account_id == counterpart.account_id)).reconcile()
+        self.assertEqual({payment._liwan_cheque_status() for payment in payments}, {'deposited'})
+        self.assertEqual(self._open(), 200.0)
 
     def test_query_count_does_not_grow_with_the_number_of_cheques(self):
         def measure(partner):
@@ -315,15 +451,65 @@ class TestFinanceCreditOpenCheques(ChequeCase):
 
     # --- credit-limit API: the figure on its own ---
 
-    def test_partner_credit_limit_api_shows_the_open_cheque_amount_to_payments_readers_only(self):
+    def _reader(self, login, company, caps, *, companies=None):
+        user = new_test_user(
+            self.env, login=login, password='finance_write_pass_123', name=login, groups='liwan_core.group_employee',
+            company_id=company.id, company_ids=[Command.set((companies or company).ids)],
+        )
+        role = self.env['liwan.access.role'].with_company(company)._liwan_access_create({
+            'key': f'role_{login}', 'name_ar': login, 'name_en': login,
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([('key', 'in', caps)]).ids)],
+        })
+        self.env['liwan.access.assignment']._liwan_access_create({'user_id': user.id, 'role_id': role.id, 'company_id': company.id})
+        return user
+
+    def test_partner_credit_limit_api_shows_the_open_cheque_amount_only_where_a_check_applies(self):
         self._cheque_for(self._invoice(amount=250))
-        body = self.api('GET', _partner_credit_url(self.customer.id)).json()
-        self.assertEqual(body['open_cheque_amount'], 250.0)
+        url = _partner_credit_url(self.customer.id)
+        self.assertEqual(self.api('GET', url).json()['open_cheque_amount'], 250.0)
         self.settings.write({'credit_open_cheques': 'ignore'})
-        self.assertEqual(self.api('GET', _partner_credit_url(self.customer.id)).json()['open_cheque_amount'], 0.0)
+        self.assertEqual(self.api('GET', url).json()['open_cheque_amount'], 0.0)
         self.settings.write({'credit_open_cheques': 'count'})
-        user = self.user_with('open_cheque_no_payments', ('finance.partners.read', 'finance.setup.read'))
-        self.authenticate(user.login, 'finance_write_pass_123')
+        # No check applies when the mode is off or the customer has no ceiling.
+        self.company.write({'account_use_credit_limit': False})
+        self.assertEqual(self.api('GET', url).json()['open_cheque_amount'], 0.0)
+        self.company.write({'account_use_credit_limit': True})
+        self.assertEqual(self.api('GET', url).json()['open_cheque_amount'], 250.0)
+        self.env['ir.default'].set('res.partner', 'credit_limit', 0.0, company_id=self.company.id)
+        self.assertEqual(self.api('GET', url).json()['open_cheque_amount'], 0.0)
+        self.env['ir.default'].set('res.partner', 'credit_limit', LIMIT, company_id=self.company.id)
+        self.assertEqual(self.api('GET', url).json()['open_cheque_amount'], 250.0)
+
+    def test_the_open_cheque_amount_needs_payments_read_in_the_main_company(self):
+        self._cheque_for(self._invoice(amount=250))
+        url = _partner_credit_url(self.customer.id)
+        caps = ('finance.partners.read', 'finance.setup.read')
+        no_payments = self.user_with('open_cheque_no_payments', caps)
+        self.authenticate(no_payments.login, 'finance_write_pass_123')
+        answer = self.api('GET', url)
+        self.assertEqual(answer.status_code, 200, answer.text)
+        self.assertIsNone(answer.json()['open_cheque_amount'])
+        reader = self.user_with('open_cheque_reader_all', (*caps, 'finance.payments.read'))
+        self.authenticate(reader.login, 'finance_write_pass_123')
+        self.assertEqual(self.api('GET', url).json()['open_cheque_amount'], 250.0)
+
+    def test_a_branch_only_reader_does_not_see_the_open_cheque_amount_of_the_whole_group(self):
+        branch = self.env['res.company'].create({'name': 'Credit Cheque Reader Branch', 'parent_id': self.company.id})
+        self._unlink_zatca(branch)
+        self.env['liwan.finance.settings']._liwan_ensure(branch)
+        self._cheque_for(self._invoice(amount=250))
+        caps = ('finance.partners.read', 'finance.setup.read', 'finance.payments.read')
+        branch_reader = self._reader('open_cheque_branch_reader', branch, caps)
+        self.authenticate(branch_reader.login, 'finance_write_pass_123')
         answer = self.api('GET', _partner_credit_url(self.customer.id))
         self.assertEqual(answer.status_code, 200, answer.text)
         self.assertIsNone(answer.json()['open_cheque_amount'])
+        # Payments rights in the branch and the main company, a member of both: the main company's grant decides.
+        both = self._reader('open_cheque_both_reader', branch, caps, companies=self.company | branch)
+        parent_role = self.env['liwan.access.role'].with_company(self.company)._liwan_access_create({
+            'key': 'role_open_cheque_both_parent', 'name_ar': 'p', 'name_en': 'p',
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([('key', 'in', caps)]).ids)],
+        })
+        self.env['liwan.access.assignment']._liwan_access_create({'user_id': both.id, 'role_id': parent_role.id, 'company_id': self.company.id})
+        self.authenticate(both.login, 'finance_write_pass_123')
+        self.assertEqual(self.api('GET', _partner_credit_url(self.customer.id)).json()['open_cheque_amount'], 250.0)

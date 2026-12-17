@@ -16,6 +16,7 @@ import {
   type FinanceChequePatch,
 } from '@liwan/contracts'
 import { financeInvoiceKeys } from './useFinanceInvoices'
+import { financePartnerCreditLimitKeys } from './useFinancePartnerCreditLimit'
 import { financePaymentKeys } from './useFinancePayments'
 import { financeRecordKeys } from './useFinanceRecords'
 
@@ -35,6 +36,8 @@ function refreshCheques(qc: ReturnType<typeof useQueryClient>, keep?: (key: read
     qc.invalidateQueries({ queryKey: financeChequeKeys.all, ...(keep ? { predicate: q => !keep(q.queryKey) } : {}) }),
     qc.invalidateQueries({ queryKey: financePaymentKeys.all }),
     qc.invalidateQueries({ queryKey: financeInvoiceKeys.all }),
+    // A received, deposited, returned or cancelled cheque moves the uncollected cheque amount a partner's credit page shows.
+    qc.invalidateQueries({ queryKey: financePartnerCreditLimitKeys.all }),
   ])
 }
 

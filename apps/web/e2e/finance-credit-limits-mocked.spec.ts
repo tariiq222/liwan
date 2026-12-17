@@ -713,7 +713,7 @@ test('the partner record shows the uncollected cheque amount as its own figure o
   await expect(partnerSection(page)).toBeVisible({ timeout: 15_000 })
   const figure = page.getByTestId('finance-partner-credit-limit-open-cheques')
   await expect(figure).toContainText('2,500.00')
-  await expect(page.getByTestId('finance-partner-credit-limit-open-cheques-hint')).toContainText('حتى يحصّلها البنك')
+  await expect(page.getByTestId('finance-partner-credit-limit-open-cheques-hint')).toContainText('لم يحصّلها البنك بعد')
   creditLimit = { ...creditLimit, open_cheque_amount: 0 }
   await page.reload({ waitUntil: 'domcontentloaded' })
   await expect(partnerSection(page)).toBeVisible({ timeout: 15_000 })

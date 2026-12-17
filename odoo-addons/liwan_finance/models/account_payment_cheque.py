@@ -139,24 +139,49 @@ class AccountPaymentCheque(models.Model):
         return 'cleared' if self.is_matched else 'issued'
 
     @api.model
-    def _liwan_open_cheque_amount(self, partner, company):
-        """Company-currency amount of ``partner``'s incoming cheques that the bank has not collected yet.
+    def _liwan_open_cheque_domain(self, partner, company):
+        """Posted incoming cheques of ``partner`` in the root company and its branches that the bank may not hold yet.
 
-        A posted cheque is in hand, or in a deposit that is not matched at the bank, until it clears. Each one already
-        lowered the receivable, so this is what the receivable hides while the money is not in the bank. The scope is the
-        one of stock ``res.partner.credit``: the commercial party's receivable across the root company and its
-        branches. The amount is what the cheque booked on its liquidity line, at the rate of its own date. A draft
-        cheque settles nothing; a cleared one is collected; a bounced or cancelled one reopened its invoice already.
+        The search is narrowed to cheques whose transit line is still open (not matched) or whose deposit still has an
+        open reconcilable line, so cleared history is never loaded; ``_liwan_cheque_status`` decides the rest.
         """
-        partner.ensure_one()
-        cheques = self.search([
+        open_deposit = [('check_deposit_id.move_id.line_ids', 'any', [('reconciled', '=', False), ('account_id.reconcile', '=', True)])]
+        return [
             ('company_id', 'child_of', company.root_id.id), ('liwan_is_cheque', '=', True), ('payment_type', '=', 'inbound'),
             ('partner_type', '=', 'customer'), ('partner_id.commercial_partner_id', '=', partner.id),
             ('destination_account_id.account_type', '=', 'asset_receivable'),
             ('state', 'in', LIVE_PAYMENT_STATES), ('liwan_cheque_bounced_move_id', '=', False),
+            '|', ('is_matched', '=', False), ('move_id.line_ids', 'any', open_deposit),
+        ]
+
+    @api.model
+    def _liwan_open_cheque_amount(self, partner, company):
+        """Company-currency amount that ``partner``'s uncollected incoming cheques took out of its receivable (``credit``).
+
+        A posted cheque is in hand, or in a deposit that is not matched at the bank, until it clears. Stock
+        ``res.partner.credit`` sums the open residual of the receivable lines whose partner is the customer itself, so a
+        cheque lowered it by the part it reconciled with invoices (discounts and write-offs included, as the invoices
+        were closed by that amount) plus its own open residual (an unallocated credit) only when its line belongs to the
+        customer and not to a contact. That exact amount is added back, so exposure is what it was before the cheque
+        and a contact's unallocated cheque is not counted twice. The scope is that of ``credit``: the commercial party's
+        receivable across the root company and its branches, at the booked company amounts. A draft cheque settles
+        nothing; a cleared one is collected; a bounced or cancelled one reopened its invoices already. A cheque counts
+        only while the cheques section of its own company is on.
+        """
+        partner.ensure_one()
+        settings = self.env['liwan.finance.settings']
+        cheques = self.with_context(active_test=False).search(self._liwan_open_cheque_domain(partner, company))
+        sections = {company.id: settings._liwan_module_enabled('cheques', company) for company in cheques.company_id}
+        counted = cheques.filtered(
+            lambda row: sections[row.company_id.id] and row._liwan_cheque_status() in OPEN_INCOMING_CHEQUES,
+        )
+        # One read of the cheques' receivable lines: stock `credit` counts a line's open residual only for its own partner.
+        lines = self.env['account.move.line'].search([
+            ('payment_id', 'in', counted.ids), ('account_id.account_type', '=', 'asset_receivable'),
         ])
-        uncollected = cheques.filtered(lambda cheque: cheque._liwan_cheque_status() in OPEN_INCOMING_CHEQUES)
-        return company.currency_id.round(sum(uncollected.mapped('amount_company_currency_signed'))) + 0.0
+        reconciled = sum(line.balance - line.amount_residual for line in lines)
+        open_residual = sum(line.amount_residual for line in lines if line.partner_id == partner)
+        return company.currency_id.round(-(reconciled + open_residual)) + 0.0
 
     def _liwan_has_open_cheques(self, company, *, postdated=False, journals=None, direction=None):
         domain = [('company_id', '=', company.id), ('liwan_is_cheque', '=', True), ('state', 'not in', ('canceled', 'rejected')),

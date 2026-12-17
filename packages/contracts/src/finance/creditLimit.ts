@@ -12,8 +12,9 @@ export const FinanceCreditLimitWarningSchema = z.literal('credit_limit_exceeded'
 
 /**
  * `GET/PATCH /finance/partners/{partner_id}/credit-limit`: configured limit and the uncollected incoming cheque amount
- * (`open_cheque_amount`, company currency) that the exposure adds on top of the receivable; never balances. `null` when the
- * caller cannot read cheques, `0` when none count (none open, the section off, or `credit_open_cheques` is `ignore`).
+ * (`open_cheque_amount`, company currency, main company and its branches) that the exposure adds on top of the receivable;
+ * never balances. `null` unless the caller holds `finance.payments.read` in the main company; `0` when no check applies
+ * (mode off, partner exempt), none are open, the cheques section is off or `credit_open_cheques` is `ignore`.
  */
 export const FinancePartnerCreditLimitSchema = z.object({
   partner_id: id,

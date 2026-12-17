@@ -12,8 +12,9 @@ OVERRIDE_KEYS = RESET_KEYS | {'credit_limit'}
 def dump_partner_credit_limit(partner, company, can_manage, open_cheque_amount):
     """Strict configured partner credit limit shape; never includes balances, exposure or CE warning text.
 
-    ``open_cheque_amount`` is the uncollected incoming cheque amount that raises the exposure above the receivable
-    (``null`` when the caller cannot read cheques).
+    ``open_cheque_amount`` is the uncollected incoming cheque amount of the main company and its branches that the exposure
+    adds on top of the receivable; it is 0 when no credit check applies to the partner and ``null`` unless the caller holds
+    ``finance.payments.read`` in the main company.
     """
     partner.ensure_one()
     company.ensure_one()

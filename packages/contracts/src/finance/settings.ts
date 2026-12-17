@@ -59,7 +59,8 @@ export const FinanceCreditLimitModeSchema = z.enum(['off', 'warn', 'block'])
 /**
  * Whether a received customer cheque stays in the credit exposure until the bank collects it: `count` (default) adds
  * the posted incoming cheques that are in hand or deposited and not yet matched at the bank, `ignore` leaves the stock
- * exposure. Same company scope as `credit_limit_mode`.
+ * exposure. A company setting read in the company of the document being checked; a new branch starts with a copy of
+ * its parent's value. The cheques counted are the customer's across the main company and its branches.
  */
 export const FinanceCreditOpenChequesSchema = z.enum(['count', 'ignore'])
 

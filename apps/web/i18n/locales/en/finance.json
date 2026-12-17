@@ -229,7 +229,7 @@
         "editorTitle": "Edit credit limit",
         "editorHint": "Follow the company default limit or set a custom limit. The change applies to future checks and never edits existing documents.",
         "openCheques": "Uncollected cheques",
-        "openChequesHint": "Counted toward the exposure until the bank collects them, so the exposure is higher than the receivable by this amount.",
+        "openChequesHint": "Cheques of the main company and its branches that settled invoices but the bank has not collected yet. They stay in the exposure, so it is higher than the receivable by this amount.",
         "currencyNote": "Amounts are in the company currency: {currency}.",
         "modeLabel": "Limit applied to this customer",
         "defaultOption": "Follow the company default ({amount} {currency})",
@@ -530,7 +530,7 @@
         },
         "openCheques": {
           "label": "Cheques received but not yet collected",
-          "hint": "A cheque settles the invoice at once, so a post-dated one could free credit the bank may never pay. This decides whether such cheques still count as owed.",
+          "hint": "A cheque settles the invoice at once, so a post-dated one could free credit the bank may never pay. This decides whether such cheques still count as owed. It applies to this company's checks and a new branch starts with a copy of its parent's choice.",
           "options": {
             "count": "Count until the bank collects",
             "countHint": "Posted incoming cheques in hand, in a deposit or deposited but not matched at the bank count toward the customer's exposure until they clear. A returned or cancelled cheque is not counted twice.",

@@ -6,8 +6,10 @@ import { useSaveFinanceSettings } from '@/composables/finance/useFinanceSettings
 import { formatCreditLimitInput, parseCreditLimitInput, type CreditLimitAmountIssue } from '../creditLimitAmount'
 
 // The company's customer credit-limit policy: off, warn or block on sales-order confirmation (invoices only ever warn),
-// whether a received cheque stays in the exposure until the bank collects it, and the fallback limit customers follow unless a partner overrides it. `can_manage` alone governs editing; the
-// approval flow's inherited-policy controls do not apply here because this setting is per company and never inherited.
+// whether a received cheque stays in the exposure until the bank collects it, and the fallback limit customers follow
+// unless a partner overrides it. `can_manage` alone governs editing; the approval flow's inherited-policy controls do not
+// apply here. Each setting belongs to the company that owns the document and a new branch starts with a copy of its
+// parent's; the counted cheques themselves are the customer's across the main company and its branches.
 const props = defineProps<{
   settings: FinanceSettings
   currency: string

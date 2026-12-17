@@ -49,22 +49,26 @@ def default_credit_limit(env, company):
 def open_cheque_exposure(partner, company):
     """Company-currency amount of ``partner``'s uncollected incoming cheques that count toward its credit exposure.
 
-    Zero while the cheques section is off or ``credit_open_cheques`` is ``ignore``. Run it on the elevated environment
-    of ``credit_verdict`` (``_scoped_elevated``): it adds no elevation of its own.
+    Zero while ``credit_open_cheques`` of ``company`` is ``ignore``; a cheque of a company whose cheques section is off
+    counts nothing (judged per cheque). Run it on the elevated environment of ``credit_verdict`` (``_scoped_elevated``):
+    it adds no elevation of its own.
     """
-    settings = partner.env['liwan.finance.settings']
-    if (
-        not settings._liwan_module_enabled('cheques', company)
-        or settings._liwan_choice('credit_open_cheques', company) != 'count'
-    ):
+    if partner.env['liwan.finance.settings']._liwan_choice('credit_open_cheques', company) != 'count':
         return 0.0
     return partner.env['account.payment']._liwan_open_cheque_amount(partner, company)
 
 
 def partner_open_cheque_amount(partner, company):
-    """``open_cheque_exposure`` of a checked commercial party, for the partner credit page and the API."""
+    """``open_cheque_exposure`` of a checked commercial party, for the partner credit page and the API.
+
+    Zero when no check applies to it: the company mode is off or the party has no ceiling (exempt, zero limit).
+    """
     elevated_company = _scoped_elevated(company)
-    return open_cheque_exposure(elevated_company.env['res.partner'].browse(partner.id), elevated_company)
+    elevated_partner = elevated_company.env['res.partner'].browse(partner.id)
+    row = elevated_company.env['liwan.finance.settings']._liwan_row(elevated_company)
+    if credit_limit_mode_for(elevated_company, row) == 'off' or not elevated_partner.credit_limit:
+        return 0.0
+    return open_cheque_exposure(elevated_partner, elevated_company)
 
 
 def credit_limit_mode_for(company, settings_row):
