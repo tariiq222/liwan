@@ -162,15 +162,17 @@ def prepare_confirm_credit_check(order):
         return 'allow', None
     if mode == 'block':
         # Serialize concurrent block-mode admissions: local settings row, commercial party, SO, lines.
+        checked.env.flush_all()
         lock(row)
+        company.invalidate_recordset(['account_use_credit_limit'])
+        row.invalidate_recordset(['credit_limit_block'])
         partner = checked.partner_id.commercial_partner_id
         lock(partner)
         lock(checked)
-        lock(checked.order_line)
-        company.invalidate_recordset(['account_use_credit_limit'])
-        row.invalidate_recordset(['credit_limit_block'])
         checked.invalidate_recordset()
-        checked.order_line.invalidate_recordset()
+        lines = checked.order_line
+        lock(lines)
+        lines.invalidate_recordset()
         partner.invalidate_recordset(['credit', 'credit_to_invoice', 'credit_limit', 'use_partner_credit_limit'])
         mode = credit_limit_mode_for(company, row)
         if mode == 'off' or checked.state not in ('draft', 'sent'):

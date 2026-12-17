@@ -396,3 +396,31 @@ class TestExemptPaidCreditLimit(GatewayBillingCase):
         })
         o_ref_ok.invalidate_recordset()
         self.assertEqual(o_ref_ok.state, 'sale')
+
+    def test_paymob_auth_only_notification_does_not_exempt_until_captured(self):
+        partner = self.party('Paymob AuthOnly Online')
+        partner.with_company(self.fin).write({'credit_limit': 50.0})
+        _set_company_credit_mode(self.env, self.fin, 'block', default_limit=0.0)
+
+        order = self._online_order(partner, price=115.0)
+        tx = self._done_tx(order, 115.0, ref='987654', state='draft')
+        # Real Paymob auth-only notification (success=true, is_auth=true, is_capture=false) stays pending, never done.
+        tx._process('paymob', self.paymob_notification(
+            tx, 11500, is_auth='true', is_capture='false', is_standalone_payment='false',
+        ))
+        self.assertEqual(tx.state, 'pending')
+        self.assertFalse(order._liwan_exempt_paid())
+        with self.assertRaises(ConfirmationHeld):
+            order.action_confirm()
+        self.assertEqual(order.state, 'draft')
+
+        # Subsequent explicit capture settles tx to done and exempts the fully collected online order in block mode.
+        tx._process('paymob', self.paymob_notification(
+            tx, 11500, is_auth='false', is_capture='true', is_standalone_payment='false',
+        ))
+        self.assertEqual(tx.state, 'done')
+        with patch.object(f_cl, 'credit_verdict', wraps=f_cl.credit_verdict) as spy:
+            tx._post_process()
+        spy.assert_not_called()
+        order.invalidate_recordset()
+        self.assertEqual(order.state, 'sale')

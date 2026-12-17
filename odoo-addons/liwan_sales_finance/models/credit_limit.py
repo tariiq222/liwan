@@ -39,16 +39,18 @@ class SaleOrderCreditLimit(models.Model):
             return False
         if self.state not in ('draft', 'sent') or self.currency_id.compare_amounts(self.amount_total, 0.0) <= 0:
             return False
+        self.env.flush_all()
         lock(self)
-        lock(self.order_line)
+        self.invalidate_recordset()
+        lines = self.order_line
+        lock(lines)
+        lines.invalidate_recordset()
         txs = self.transaction_ids
         lock(txs)
-        lock(txs.child_transaction_ids)
-        self.env.flush_all()
-        self.invalidate_recordset()
-        self.order_line.invalidate_recordset()
         txs.invalidate_recordset()
-        txs.child_transaction_ids.invalidate_recordset()
+        children = txs.child_transaction_ids
+        lock(children)
+        children.invalidate_recordset()
         if self.liwan_staff_document or not (self.liwan_payment_deadline and self.require_payment):
             return False
         if self.state not in ('draft', 'sent') or self.currency_id.compare_amounts(self.amount_total, 0.0) <= 0:

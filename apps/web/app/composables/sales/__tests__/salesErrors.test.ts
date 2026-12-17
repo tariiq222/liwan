@@ -34,6 +34,7 @@ describe('salesRefusalKey', () => {
   it('names the refusals of sending and confirming a quotation', () => {
     expect(salesRefusalKey(new ApiError(422, 'customer_email_missing', 'no email'))).toBe('sales.errors.customerEmailMissing')
     expect(salesRefusalKey(new ApiError(422, 'quotation_expired', 'expired'))).toBe('sales.errors.quotationExpired')
+    expect(salesRefusalKey(new ApiError(422, 'credit_limit_exceeded', 'held'))).toBe('sales.errors.creditLimitExceeded')
     expect(salesRefusalKey(new ApiError(422, 'invalid', 'needs a product line', 'lines'))).toBe('sales.errors.linesRequired')
     expect(salesRefusalKey(new ApiError(422, 'invalid', 'bad', 'lines.0'))).toBeNull()
     expect(salesRefusalKey(new ApiError(422, 'invalid', 'bad', 'lines.0.quantity'))).toBeNull()
