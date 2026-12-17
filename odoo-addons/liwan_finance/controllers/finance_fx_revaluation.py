@@ -33,13 +33,27 @@ def _company():
     return company
 
 
-def _run(run_id):
+def _find_run(run_id):
     run = request.env[FX].search([('id', '=', run_id), ('company_id', 'in', request.env.companies.ids)], limit=1)
     if not run:
         raise MissingError(request.env._('Revaluation not found.'))
     require_finance_module('multi_currency', run.company_id)
+    return run
+
+
+def _run(run_id):
+    run = _find_run(run_id)
     if not request.env['liwan.access.service']._liwan_has_capability(request.env.user, 'finance.currency.read', company=run.company_id):
-        raise MissingError(request.env._('Revaluation not found.'))
+        raise ApiError(403, 'forbidden', 'Currency access is required in this company.')
+    return run
+
+
+def _run_manage(run_id):
+    run = _find_run(run_id)
+    access = request.env['liwan.access.service']
+    if (not access._liwan_has_capability(request.env.user, 'finance.currency.manage', company=run.company_id)
+            or not access._liwan_has_capability(request.env.user, 'finance.entries.post', company=run.company_id)):
+        raise ApiError(403, 'forbidden', 'Managing revaluations requires currency management and entry posting rights.')
     return run
 
 
@@ -55,8 +69,8 @@ class FinanceFxController(http.Controller):
     @api_handler
     @requires_feature('finance.enabled', operation='read')
     def list_runs(self, **_):
-        require_capability('finance.currency.read')
-        domain = [('company_id', '=', _company().id)]
+        company = _company()
+        domain = [('company_id', '=', company.id)]
         model = request.env[FX]
         limit, offset = parse_page(request.httprequest.args)
         runs = model.search(domain, limit=limit, offset=offset)
@@ -66,7 +80,6 @@ class FinanceFxController(http.Controller):
     @api_handler
     @requires_feature('finance.enabled', operation='read')
     def preview_run(self, **_):
-        require_capability('finance.currency.read')
         company = _company()
         args = request.httprequest.args
         return dump_preview(company, preview(company, _day(company, args.get('date'))), *parse_page(args))
@@ -75,8 +88,9 @@ class FinanceFxController(http.Controller):
     @api_handler
     @requires_feature('finance.enabled', operation='write')
     def post_run(self, **payload):
+        company = request.env.company
+        require_finance_module('multi_currency', company)
         require_capabilities(*MANAGE)
-        company = _company()
         reject_unknown(payload, ('date', 'basis_digest'))
         day = _day(company, payload.get('date'))
         digest = payload.get('basis_digest')
@@ -97,7 +111,7 @@ class FinanceFxController(http.Controller):
     @requires_feature('finance.enabled', operation='write')
     def cancel_run(self, run_id, **payload):
         require_capabilities(*MANAGE)
-        run = _run(run_id)
+        run = _run_manage(run_id)
         reject_unknown(payload, ('revision', 'reason'))
         reason, revision = payload.get('reason'), payload.get('revision')
         if not isinstance(reason, str) or not reason.strip():

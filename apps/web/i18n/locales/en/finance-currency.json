@@ -137,6 +137,7 @@
         "residualCurrency": "Residual in currency",
         "rate": "Rate",
         "residualCompany": "Residual at cost",
+        "target": "Target adjustment",
         "previous": "Outstanding earlier revaluation",
         "adjustment": "Posted difference"
       },

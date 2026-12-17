@@ -79,7 +79,7 @@ const meta = {
   parameters: {
     layout: 'padded',
     a11y: { test: 'error' },
-    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:139', 'بطاقة سياسات الموافقات وفصل المهام لكل نوع مستند في تبويب الأقسام بإعدادات المالية.'),
+    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:140', 'بطاقة سياسات الموافقات وفصل المهام لكل نوع مستند في تبويب الأقسام بإعدادات المالية.'),
     ...handlers,
   },
   args: {

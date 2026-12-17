@@ -137,6 +137,7 @@
         "residualCurrency": "المتبقي بالعملة",
         "rate": "السعر",
         "residualCompany": "المتبقي بالتكلفة",
+        "target": "فرق التقييم المستهدف",
         "previous": "تقييم سابق قائم",
         "adjustment": "الفرق المرحَّل"
       },

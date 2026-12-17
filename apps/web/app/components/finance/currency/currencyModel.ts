@@ -54,6 +54,11 @@ export function rateCreateBody(draft: RateDraft): CurrencyRateCreate | null {
   return draft.date && rate !== null ? { date: draft.date, rate } : null
 }
 
+/** Whether a rate draft differs from what the screen first showed and has not been saved yet. */
+export function rateIsDirty(draft: RateDraft, initial: RateDraft, saved: boolean): boolean {
+  return !saved && (draft.date !== initial.date || draft.rate !== initial.rate)
+}
+
 /** A rate the company may change: global rates (no company) are read-only. */
 export const rateEditable = (rate: FinanceCurrencyRate) => rate.company_id !== null
 

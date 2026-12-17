@@ -5,7 +5,8 @@ import Money from '../invoices/Money.vue'
 import { FX_PAGE_SIZE, formatRate } from './currencyModel'
 
 // The basis of a revaluation, one row per revalued item or account, ordered by currency then account: the foreign residual,
-// the rate, the historical company amount, the target, what earlier runs left outstanding and this run's adjustment.
+// the rate, the historical company amount, the target carrying adjustment, what earlier runs left outstanding and this
+// run's adjustment.
 const props = defineProps<{ lines: { items: FxRevaluationLine[]; total: number }; page: number; loading?: boolean; disabled?: boolean }>()
 const emit = defineEmits<{ 'update:page': [page: number] }>()
 const { t } = useI18n()
@@ -13,11 +14,12 @@ const pages = computed(() => Math.max(1, Math.ceil(props.lines.total / FX_PAGE_S
 const end = { class: { th: 'text-end', td: 'text-end' } }
 const columns = computed<TableColumn<FxRevaluationLine>[]>(() => [
   { id: 'currency', header: t('financeCurrency.fx.lines.currency') },
-  { id: 'account', header: t('financeCurrency.fx.lines.account'), meta: { title: true } },
+  { id: 'account', header: t('financeCurrency.fx.lines.account'), meta: { title: true } as TableColumn<FxRevaluationLine>['meta'] },
   { id: 'partner', header: t('financeCurrency.fx.lines.partner') },
   { id: 'residual_currency', header: t('financeCurrency.fx.lines.residualCurrency'), meta: end },
   { id: 'rate', header: t('financeCurrency.fx.lines.rate'), meta: end },
   { id: 'residual_company', header: t('financeCurrency.fx.lines.residualCompany'), meta: end },
+  { id: 'target', header: t('financeCurrency.fx.lines.target'), meta: end },
   { id: 'previous', header: t('financeCurrency.fx.lines.previous'), meta: end },
   { id: 'adjustment', header: t('financeCurrency.fx.lines.adjustment'), meta: end },
 ])
@@ -41,6 +43,7 @@ const rowKey = (line: FxRevaluationLine) => `${line.currency}-${line.account.id}
         <template #residual_currency-cell="{ row }"><Money :amount="row.original.residual_currency" :currency="row.original.currency" /></template>
         <template #rate-cell="{ row }"><bdi dir="ltr" class="tabular-nums">{{ formatRate(row.original.rate) }}</bdi></template>
         <template #residual_company-cell="{ row }"><Money :amount="row.original.residual_company" /></template>
+        <template #target-cell="{ row }"><Money :amount="row.original.target" /></template>
         <template #previous-cell="{ row }"><Money :amount="row.original.previous" /></template>
         <template #adjustment-cell="{ row }"><span :class="row.original.adjustment < 0 ? 'text-error' : 'text-highlighted'" class="font-semibold"><Money :amount="row.original.adjustment" /></span></template>
         <template #mobile-row="{ row }">

@@ -6,7 +6,8 @@ from odoo.addons.liwan_api.controllers.common import ApiError
 
 def effective_rates(company, currencies, day):
     """Last actual rate by currency, preferring the root's series over global rates, like CE."""
-    rows = company.env['res.currency.rate'].search([
+    # Rates live on the root company (CE res_currency.py:126-129); a branch session still reads root rates.
+    rows = company.env['res.currency.rate'].sudo().search([
         ('company_id', 'in', [company.root_id.id, False]), ('currency_id', 'in', currencies.ids), ('name', '<=', day),
     ], order='company_id.id, name desc, id desc')
     chosen = {}
@@ -29,7 +30,8 @@ def require_rate_open(company, currency, day):
 
 def require_unused_currency(company, currency):
     require_foreign(company, currency)
-    env = company.env
+    # Currency active status is shared across the root and all descendant branches; inspect existence only.
+    env = company.sudo().env
     base = [('currency_id', '=', currency.id)]
     scope = [('company_id', 'child_of', company.ids), *base]
     if (env['account.move.line'].search_count([

@@ -12,7 +12,6 @@ from .common import (
     filter_domain,
     parse_choice,
     parse_day,
-    require_capability,
     require_finance_module,
 )
 from odoo.addons.liwan_api.controllers.common import (
@@ -35,12 +34,15 @@ from odoo.addons.liwan_finance.serializers.parsing import parse_bool, reject_unk
 
 
 def require_root(key):
+    """The root company the catalog belongs to, after its section switch and the caller's capability there."""
     env = request.env
     root = env.company.root_id
-    if not env['liwan.access.service']._liwan_has_capability(env.user, key, company=root):
-        raise ApiError(403, 'forbidden', 'This permission is required in the root company.')
     require_finance_module('multi_currency', root)
-    return root
+    if root not in env.user.company_ids:
+        raise ApiError(403, 'forbidden', 'This permission is required in the root company.')
+    if not env['liwan.access.service'].with_company(root)._liwan_has_capability(env.user, key, company=root):
+        raise ApiError(403, 'forbidden', 'This permission is required in the root company.')
+    return root.with_company(root)
 
 
 def _currency(code):
@@ -52,19 +54,28 @@ def _currency(code):
     return currency
 
 
-def _rate(rate_id):
-    row = request.env['res.currency.rate'].search([
-        ('id', '=', rate_id), ('company_id', 'in', [False, request.env.company.root_id.id]),
+def _rate(rate_id, root):
+    model = request.env['res.currency.rate']
+    if root in request.env.user.company_ids:
+        model = model.with_company(root)
+    row = model.search([
+        ('id', '=', rate_id), ('company_id', 'in', [False, root.id]),
     ], limit=1)
     if not row:
         raise MissingError(request.env._('Rate not found'))
-    root = require_root('finance.currency.manage')
+    return row
+
+
+def _audit_rate(value):
+    return f'{value:.12g}'
+
+
+def _require_editable_rate(row, root):
     if not row.company_id:
         raise ApiError(403, 'forbidden', 'Global rates are read-only.')
     lock(row.currency_id)
     lock(row)
     require_rate_open(root, row.currency_id, row.name)
-    return row
 
 
 class FinanceCurrencyController(http.Controller):
@@ -72,7 +83,6 @@ class FinanceCurrencyController(http.Controller):
     @api_handler
     @requires_feature('finance.enabled', operation='read')
     def currencies(self, **_):
-        require_capability('finance.currency.read')
         root = require_root('finance.currency.read')
         active = parse_choice(request.httprequest.args.get('active'), ('true', 'false'), 'active')
         domain = [('active', '=', active == 'true')] if active else []
@@ -83,7 +93,6 @@ class FinanceCurrencyController(http.Controller):
     @api_handler
     @requires_feature('finance.enabled', operation='write')
     def patch_currency(self, code, **payload):
-        require_capability('finance.currency.manage')
         currency = _currency(code)
         root = require_root('finance.currency.manage')
         reject_unknown(payload, ('active', 'expected_active'))
@@ -94,8 +103,8 @@ class FinanceCurrencyController(http.Controller):
         if active != currency.active:
             if not active:
                 require_unused_currency(root, currency)
-            currency.active = active
-            request.env['liwan.finance.audit.event']._liwan_log(
+            currency.with_company(root).active = active
+            request.env['liwan.finance.audit.event'].with_company(root)._liwan_log(
                 'fx_currency_activated' if active else 'fx_currency_deactivated', currency, ('active',), company=root,
             )
         return dump_currencies(root, currency)[0]
@@ -104,14 +113,13 @@ class FinanceCurrencyController(http.Controller):
     @api_handler
     @requires_feature('finance.enabled', operation='read')
     def rates(self, code, **_):
-        require_capability('finance.currency.read')
         currency = _currency(code)
         root = require_root('finance.currency.read')
         args = request.httprequest.args
         limit, offset = parse_page(args)
         domain = [('currency_id', '=', currency.id), ('company_id', 'in', [root.id, False]),
                   *filter_domain({key: args.get(key) for key in ('date_from', 'date_to')}, 'name')]
-        model = request.env['res.currency.rate']
+        model = request.env['res.currency.rate'].with_company(root)
         rows = model.search(domain, order='name desc, company_id.id, id desc', limit=limit, offset=offset)
         return {'items': [dump_rate(row) for row in rows], 'total': model.search_count(domain)}
 
@@ -119,7 +127,6 @@ class FinanceCurrencyController(http.Controller):
     @api_handler
     @requires_feature('finance.enabled', operation='write')
     def create_rate(self, code, **payload):
-        require_capability('finance.currency.manage')
         currency = _currency(code)
         root = require_root('finance.currency.manage')
         reject_unknown(payload, ('date', 'rate'))
@@ -136,31 +143,39 @@ class FinanceCurrencyController(http.Controller):
                 row = model.create({'currency_id': currency.id, 'company_id': root.id, 'name': day, 'inverse_company_rate': rate})
         except UniqueViolation as exc:
             raise duplicate from exc
-        request.env['liwan.finance.audit.event']._liwan_log('fx_rate_created', row, ('date', 'rate'), outcome=str(rate))
+        request.env['liwan.finance.audit.event'].with_company(root)._liwan_log(
+            'fx_rate_created', row, ('date', 'rate'), outcome=_audit_rate(rate), company=root,
+        )
         return request.make_json_response(dump_rate(row), status=201)
 
     @http.route('/api/v1/finance/currency-rates/<int:rate_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
     def patch_rate(self, rate_id, **payload):
-        require_capability('finance.currency.manage')
-        row = _rate(rate_id)
+        row = _rate(rate_id, request.env.company.root_id)
+        root = require_root('finance.currency.manage')
+        _require_editable_rate(row, root)
         reject_unknown(payload, ('rate', 'expected_rate'))
         rate = parse_rate(payload.get('rate'))
         before = row.inverse_company_rate
         if not isclose(before, parse_rate(payload.get('expected_rate'), 'expected_rate'), rel_tol=1e-14):
             raise ApiError(409, 'conflict', 'The exchange rate has changed.')
-        row.inverse_company_rate = rate
-        request.env['liwan.finance.audit.event']._liwan_log('fx_rate_updated', row, ('rate',), outcome=f'{before}>{rate}')
+        row.with_company(root).inverse_company_rate = rate
+        request.env['liwan.finance.audit.event'].with_company(root)._liwan_log(
+            'fx_rate_updated', row, ('rate',), outcome=f'{_audit_rate(before)}>{_audit_rate(rate)}', company=root,
+        )
         return dump_rate(row)
 
     @http.route('/api/v1/finance/currency-rates/<int:rate_id>', type='json2', auth='user', methods=['DELETE'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
     def delete_rate(self, rate_id, **payload):
-        require_capability('finance.currency.manage')
-        row = _rate(rate_id)
+        row = _rate(rate_id, request.env.company.root_id)
+        root = require_root('finance.currency.manage')
+        _require_editable_rate(row, root)
         reject_unknown(payload, ())
-        request.env['liwan.finance.audit.event']._liwan_log('fx_rate_deleted', row, ('rate',), outcome=str(row.inverse_company_rate))
-        row.unlink()
+        request.env['liwan.finance.audit.event'].with_company(root)._liwan_log(
+            'fx_rate_deleted', row, ('rate',), outcome=_audit_rate(row.inverse_company_rate), company=root,
+        )
+        row.with_company(root).unlink()
         return request.make_json_response('', status=204)

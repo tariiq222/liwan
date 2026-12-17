@@ -6,6 +6,7 @@ import type { FinanceSettings, FinanceSettingsPreset } from '@liwan/contracts'
 import { FinanceSettingsPatchSchema, FinanceSettingsPresetListSchema, FinanceSettingsSchema } from '@liwan/contracts'
 import { financePresetChanges, financePresetPatch, financeSectionsOf, financeSettingsKey, usePublishFinanceSections, useLoadFinanceSections, useSaveFinanceSettings } from '../useFinanceSettings'
 import { financeClosingKeys } from '../useFinanceClosing'
+import { financeFxKeys } from '../useFinanceFxRevaluations'
 import { financeInvoiceKeys } from '../useFinanceInvoices'
 import { useTenantSections } from '../../useTenantSections'
 
@@ -93,10 +94,12 @@ describe('finance settings', () => {
   })
 
   it.each([
-    { change: { locked_depreciation: 'refuse' }, closingInvalidated: true, invoiceInvalidated: false },
-    { change: { locked_bill_date: 'refuse' }, closingInvalidated: false, invoiceInvalidated: true },
-    { change: { statement_locked_lines: 'import_open_lines' }, closingInvalidated: false, invoiceInvalidated: false },
-  ] as const)('caches $change and invalidates only the affected finance data', async ({ change, closingInvalidated, invoiceInvalidated }) => {
+    { change: { locked_depreciation: 'refuse' }, closingInvalidated: true, invoiceInvalidated: false, fxInvalidated: false },
+    { change: { locked_bill_date: 'refuse' }, closingInvalidated: false, invoiceInvalidated: true, fxInvalidated: false },
+    { change: { statement_locked_lines: 'import_open_lines' }, closingInvalidated: false, invoiceInvalidated: false, fxInvalidated: false },
+    { change: { fx_revaluation_method: 'account_balances' }, closingInvalidated: false, invoiceInvalidated: false, fxInvalidated: true },
+    { change: { fx_reversal: 'none' }, closingInvalidated: false, invoiceInvalidated: false, fxInvalidated: true },
+  ] as const)('caches $change and invalidates only the affected finance data', async ({ change, closingInvalidated, invoiceInvalidated, fxInvalidated }) => {
     const patch = { ...change, revision: settings.revision }
     const saved = { ...settings, ...patch, revision: 5 }
     const api = vi.fn().mockResolvedValue(saved)
@@ -110,6 +113,8 @@ describe('finance settings', () => {
     client.setQueryData(previewKey, { blockers: [] })
     const invoiceKey = financeInvoiceKeys.record(7)
     client.setQueryData(invoiceKey, { allowed_actions: ['post'] })
+    const fxKey = financeFxKeys.preview('2026-01-31', { limit: 25, offset: 0 })
+    client.setQueryData(fxKey, { blockers: [] })
     const app = createSSRApp({
       async setup() {
         await useSaveFinanceSettings().mutateAsync(patch)
@@ -122,6 +127,7 @@ describe('finance settings', () => {
       expect(client.getQueryData([...financeSettingsKey, 'scope', '7:3:0'])).toEqual(saved)
       expect(client.getQueryState(previewKey)?.isInvalidated).toBe(closingInvalidated)
       expect(client.getQueryState(invoiceKey)?.isInvalidated).toBe(invoiceInvalidated)
+      expect(client.getQueryState(fxKey)?.isInvalidated).toBe(fxInvalidated)
     } finally {
       client.clear()
     }

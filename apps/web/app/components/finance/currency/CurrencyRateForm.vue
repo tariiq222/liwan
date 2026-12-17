@@ -2,8 +2,9 @@
 import type { RouteLocationRaw } from 'vue-router'
 import type { FinanceCurrencyRate } from '@liwan/contracts'
 import { ApiError } from '@/composables/useApi'
+import { financeToday } from '@/composables/finance/financeFiscalSetup'
 import { useCreateCurrencyRate, useUpdateCurrencyRate } from '@/composables/finance/useFinanceCurrency'
-import { currencyErrorMessage, formatRate, parseRate, rateCreateBody, rateIssues, type RateDraft } from './currencyModel'
+import { currencyErrorMessage, formatRate, parseRate, rateCreateBody, rateIsDirty, rateIssues, type RateDraft } from './currencyModel'
 
 // One rate of a currency: how many company units one foreign unit is worth on a day. Creating takes the day and the rate;
 // editing changes the rate only and sends the rate it was read with, so a change made meanwhile is refused (409) and the
@@ -15,14 +16,14 @@ const hydrated = useHydrated()
 const create = useCreateCurrencyRate()
 const updateRate = useUpdateCurrencyRate()
 const editing = computed(() => !!props.rate)
-const draft = reactive<RateDraft>({ date: props.rate?.date ?? new Date().toLocaleDateString('en-CA'), rate: props.rate ? String(props.rate.rate) : '' })
+const draft = reactive<RateDraft>({ date: props.rate?.date ?? financeToday(), rate: props.rate ? String(props.rate.rate) : '' })
 const initial = { ...draft }
 const attempted = ref(false)
 const saved = ref(false)
 const refused = ref<unknown>(null)
 const pending = computed(() => create.isPending.value || updateRate.isPending.value)
 const issues = computed(() => rateIssues(draft, editing.value))
-const dirty = computed(() => !saved.value && (draft.date !== initial.date || draft.rate !== initial.rate))
+const dirty = computed(() => rateIsDirty(draft, initial, saved.value))
 const preview = computed(() => {
   const rate = parseRate(draft.rate)
   return rate === null ? '' : t('financeCurrency.rates.equation', { code: props.code, rate: formatRate(rate), company: props.companyCurrency })

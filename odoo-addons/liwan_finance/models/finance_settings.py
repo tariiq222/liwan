@@ -57,8 +57,9 @@ class LiwanFinanceSettings(models.Model):
     One record per company, and a new branch starts with a copy of its parent's. The section is open for a company when its
     entitlement (``finance.enabled``) and its switch both hold. Switching a section off keeps its data and hides it; two
     sections refuse it while the data is still in use (``_liwan_switch_off_refusals``). The choice settings in
-    ``CHOICES`` (``statement_locked_lines``, ``locked_depreciation``, ``locked_bill_date``) govern future operations in
-    locked periods; ``_liwan_choice_refusals`` guards disallowed transitions. ``revision`` refuses a write based on a
+    ``CHOICES`` (``statement_locked_lines``, ``locked_depreciation``, ``locked_bill_date``, ``fx_revaluation_method``,
+    ``fx_reversal``) govern future operations in locked periods and future revaluations; ``_liwan_choice_refusals``
+    guards disallowed transitions. ``revision`` refuses a write based on a
     stale read. Changed by a holder of ``finance.setup.manage`` in the working company and in its parent.
     """
     _name = 'liwan.finance.settings'

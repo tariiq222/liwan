@@ -4,13 +4,11 @@ from datetime import date
 from odoo import Command
 from odoo.tests import new_test_user, tagged
 
+from .common import OUTSIDER_LOGIN, OUTSIDER_PASSWORD
+from .fx_common import CURRENCIES, DAY, FISCAL, LATER, RATES, SETTINGS
 from .write_common import PASSWORD, LiwanFinanceWriteCase
-
-CURRENCIES = '/api/v1/finance/currencies'
-RATES = f'{CURRENCIES}/USD/rates'
-SETTINGS = '/api/v1/finance/settings'
-FISCAL = '/api/v1/finance/setup/fiscal'
-DAY = '2025-01-31'
+from odoo.addons.liwan_api.controllers.common import ApiError
+from odoo.addons.liwan_finance.serializers.currency import parse_rate
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -113,3 +111,131 @@ class TestFinanceCurrency(LiwanFinanceWriteCase):
         branch.currency_exchange_journal_id = False
         response = self.api('GET', f'{path}/preview?date={DAY}')
         self.assertEqual(response.json()['blockers'][0]['code'], 'exchange_config_missing')
+
+    def test_every_currency_route_follows_the_root_section_switch(self):
+        rate = self.api('POST', RATES, json={'date': DAY, 'rate': 3.75}).json()
+        rate_url = f'/api/v1/finance/currency-rates/{rate["id"]}'
+        routes = (
+            ('GET', CURRENCIES, None), ('GET', RATES, None),
+            ('PATCH', f'{CURRENCIES}/JPY', {'active': True, 'expected_active': False}),
+            ('POST', RATES, {'date': LATER, 'rate': 3.8}),
+            ('PATCH', rate_url, {'rate': 3.9, 'expected_rate': 3.75}),
+            ('DELETE', rate_url, None),
+        )
+        revision = self.api('GET', SETTINGS).json()['revision']
+        switched = self.api('PATCH', SETTINGS, json={'modules': {'multi_currency': False}, 'revision': revision})
+        self.assertEqual(switched.status_code, 200, switched.text)
+        for method, path, body in routes:
+            with self.subTest(method=method, path=path):
+                self.assertRefused(self.api(method, path, json=body), 403, 'module_disabled')
+
+    def test_capability_matrix_of_the_catalog_routes(self):
+        rate = self.api('POST', RATES, json={'date': DAY, 'rate': 3.75}).json()
+        rate_url = f'/api/v1/finance/currency-rates/{rate["id"]}'
+        self.env.ref('base.JPY').active = False
+        writes = (
+            ('PATCH', f'{CURRENCIES}/JPY', {'active': True, 'expected_active': False}),
+            ('POST', RATES, {'date': LATER, 'rate': 3.8}),
+            ('PATCH', rate_url, {'rate': 3.9, 'expected_rate': 3.75}),
+            ('DELETE', rate_url, None),
+        )
+        self.user_with('catalog_reader', ['finance.currency.read'])
+        self.authenticate('catalog_reader', PASSWORD)
+        for path in (CURRENCIES, RATES):
+            self.assertEqual(self.api('GET', path).status_code, 200, path)
+        for method, path, body in writes:
+            with self.subTest(role='reader', method=method, path=path):
+                self.assertRefused(self.api(method, path, json=body), 403, 'forbidden')
+        self.authenticate(OUTSIDER_LOGIN, OUTSIDER_PASSWORD)
+        for method, path, body in (('GET', CURRENCIES, None), ('GET', RATES, None), *writes):
+            with self.subTest(role='outsider', method=method, path=path):
+                self.assertRefused(self.api(method, path, json=body), 403, 'forbidden')
+        self.user_with('catalog_manager', ['finance.currency.read', 'finance.currency.manage'])
+        self.authenticate('catalog_manager', PASSWORD)
+        for method, path, body in writes:
+            with self.subTest(role='manager', method=method, path=path):
+                self.assertNotEqual(self.api(method, path, json=body).status_code, 403, path)
+
+    def test_root_capability_is_read_in_the_root_of_a_branch_session(self):
+        branch = self.env['res.company'].create({'name': 'FX Root Session Branch', 'parent_id': self.company.id})
+        user = new_test_user(
+            self.env, login='fx_root_in_branch', password=PASSWORD, name='FX root in branch',
+            groups='liwan_core.group_employee', company_id=branch.id,
+            company_ids=[Command.set((self.company | branch).ids)],
+        )
+        self.env['liwan.access.assignment']._liwan_access_create({
+            'user_id': user.id, 'role_id': self.env.ref('liwan_finance.role_finance_manager').id, 'company_id': self.company.id,
+        })
+        self.authenticate(user.login, PASSWORD)
+        self.assertEqual(self.api('GET', CURRENCIES).status_code, 200)
+        created = self.api('POST', RATES, json={'date': DAY, 'rate': 3.75})
+        self.assertEqual(created.status_code, 201, created.text)
+        self.assertEqual(self.env['res.currency.rate'].browse(created.json()['id']).company_id, self.company)
+
+    def test_rate_audit_before_and_after_and_currency_status_events(self):
+        created = self.api('POST', RATES, json={'date': DAY, 'rate': 3.75})
+        self.assertEqual(created.status_code, 201, created.text)
+        url = f'/api/v1/finance/currency-rates/{created.json()["id"]}'
+        self.assertEqual(self.api('PATCH', url, json={'rate': 3.8, 'expected_rate': 3.75}).status_code, 200)
+        self.assertEqual(self.api('DELETE', url).status_code, 204)
+        currency = self.env.ref('base.JPY')
+        currency.active = False
+        for body in ({'active': True, 'expected_active': False}, {'active': False, 'expected_active': True}):
+            self.assertEqual(self.api('PATCH', f'{CURRENCIES}/JPY', json=body).status_code, 200)
+        events = self.env['liwan.finance.audit.event'].search([
+            ('company_id', '=', self.company.id), ('action', 'in', (
+                'fx_rate_created', 'fx_rate_updated', 'fx_rate_deleted',
+                'fx_currency_activated', 'fx_currency_deactivated',
+            )),
+        ], order='id')
+        self.assertEqual(
+            [(event.action, event.fields_written, event.outcome) for event in events],
+            [
+                ('fx_rate_created', 'date, rate', '3.75'),
+                ('fx_rate_updated', 'rate', '3.75>3.8'),
+                ('fx_rate_deleted', 'rate', '3.8'),
+                ('fx_currency_activated', 'active', False),
+                ('fx_currency_deactivated', 'active', False),
+            ],
+        )
+
+    def test_rates_list_filters_pages_and_global_rows(self):
+        self.api('POST', RATES, json={'date': '2025-01-15', 'rate': 3.7})
+        self.api('POST', RATES, json={'date': DAY, 'rate': 3.75})
+        self.env['res.currency.rate'].create({
+            'currency_id': self.usd.id, 'company_id': False, 'name': '2025-01-20', 'rate': 1 / 3.72,
+        })
+        listed = self.api('GET', f'{RATES}?date_from=2025-01-20&date_to={DAY}').json()
+        self.assertEqual(listed['total'], 2)
+        self.assertEqual([(row['date'], row['company_id']) for row in listed['items']], [(DAY, self.company.id), ('2025-01-20', None)])
+        page = self.api('GET', f'{RATES}?limit=1&offset=1').json()
+        self.assertEqual((page['total'], len(page['items']), page['items'][0]['date']), (3, 1, '2025-01-20'))
+        self.assertRefused(self.api('GET', f'{RATES}?date_from=2025-02-01&date_to=2025-01-01'), 422, 'invalid', 'date_to')
+        self.assertRefused(self.api('GET', f'{CURRENCIES}?active=yes'), 422, 'invalid', 'active')
+
+    def test_rate_payload_validation(self):
+        for bad in (float('inf'), float('nan')):
+            with self.subTest(bad=bad), self.assertRaises(ApiError) as err:
+                parse_rate(bad)
+            self.assertEqual((err.exception.status, err.exception.code, err.exception.field), (422, 'invalid', 'rate'))
+        for body, field in (
+            ({'date': DAY, 'rate': 1e-320}, 'rate'),
+            ({'date': DAY, 'rate': 1.0, 'extra': 1}, 'extra'),
+            ({'date': '2025-02-30', 'rate': 1.0}, 'date'),
+            ({'date': DAY}, 'rate'),
+        ):
+            with self.subTest(body=body):
+                self.assertRefused(self.api('POST', RATES, json=body), 422, 'invalid', field)
+        rate = self.api('POST', RATES, json={'date': DAY, 'rate': 3.75}).json()
+        url = f'/api/v1/finance/currency-rates/{rate["id"]}'
+        self.assertRefused(self.api('PATCH', url, json={'rate': 3.9}), 422, 'invalid', 'expected_rate')
+        self.assertRefused(self.api('PATCH', url, json={'rate': 3.9, 'expected_rate': 0}), 422, 'invalid', 'expected_rate')
+        self.assertRefused(self.api('DELETE', url, json={'force': True}), 422, 'invalid', 'force')
+
+    def test_deactivation_refuses_a_branch_journal_in_the_currency(self):
+        branch = self.env['res.company'].create({'name': 'FX Branch Journal', 'parent_id': self.company.id})
+        self.env['account.journal'].with_company(branch).create({
+            'name': 'Branch USD bank', 'code': 'FXB', 'type': 'bank', 'currency_id': self.usd.id,
+        })
+        result = self.api('PATCH', f'{CURRENCIES}/USD', json={'active': False, 'expected_active': True})
+        self.assertRefused(result, 422, 'currency_in_use')
