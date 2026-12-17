@@ -35,6 +35,7 @@ export function useInvoiceRecord(moveType: FinanceMoveType) {
   const router = useRouter()
   const { t } = useI18n()
   const hydrated = useHydrated()
+  const { me } = useMe()
 
   const kind = INVOICE_KINDS[moveType]
   const id = computed(() => Number(route.params.id))
@@ -78,6 +79,13 @@ export function useInvoiceRecord(moveType: FinanceMoveType) {
   const creditReason = ref('')
   const actionError = ref('')
   const zatcaMessages = ref<ReturnType<typeof zatcaSubmissionFromDetails>>(null)
+  // The non-blocking warning of a successful customer-invoice post in warn mode; action-only, never read from the record.
+  const creditWarning = ref(false)
+  // Another document or another session starts without the previous post's warning.
+  watch(id, () => { creditWarning.value = false })
+  watch(() => me.value ? `${me.value.company.id}:${me.value.id}` : null, (identity, previous) => {
+    if (previous && identity !== previous) creditWarning.value = false
+  })
 
   const transition = useFinanceInvoiceTransition()
   const removal = useDeleteFinanceInvoice()
@@ -91,6 +99,7 @@ export function useInvoiceRecord(moveType: FinanceMoveType) {
     if (!hydrated.value || busy.value) return false
     actionError.value = ''
     zatcaMessages.value = null
+    creditWarning.value = false
     try {
       await work()
       confirming.value = null
@@ -101,7 +110,10 @@ export function useInvoiceRecord(moveType: FinanceMoveType) {
       return false
     }
   }
-  const change = (action: FinanceInvoiceTransition) => attempt(() => transition.mutateAsync({ id: id.value, action }))
+  const change = (action: FinanceInvoiceTransition) => attempt(async () => {
+    const saved = await transition.mutateAsync({ id: id.value, action })
+    if (action === 'post' && saved.warnings.includes('credit_limit_exceeded')) creditWarning.value = true
+  })
   async function remove() {
     if (await attempt(() => removal.mutateAsync(id.value))) await navigateTo(backTo.value, { replace: true })
   }
@@ -170,6 +182,7 @@ export function useInvoiceRecord(moveType: FinanceMoveType) {
     creditReason,
     actionError,
     zatcaMessages,
+    creditWarning,
     paymentTo: computed(() => registerPaymentLink([id.value], route.fullPath)),
     pdfHref: computed(() => `/api/v1/finance/invoices/${id.value}/pdf`),
     // A credit note reverses an invoice or a bill, so its origin opens under the invoice's own type.

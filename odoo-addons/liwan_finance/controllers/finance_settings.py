@@ -52,7 +52,7 @@ class FinanceSettingsController(http.Controller):
     def write_settings(self, **payload):
         require_capability(SETUP_MANAGE)
         _require_held_here(SETUP_MANAGE)
-        changes = parse_settings_patch(payload)
+        changes = parse_settings_patch(payload, request.env.company)
         request.env['liwan.finance.settings']._liwan_current()._liwan_apply(**changes)
         return dump_current()
 

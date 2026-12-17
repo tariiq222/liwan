@@ -49,9 +49,16 @@ FINANCE_AI_TOOLS = (
     ),
     read_tool(
         OWNER, FEATURE, 'finance.get_settings', 'finance.setup.read',
-        ('يعرض أقسام المالية وسياسات الفترة المقفلة بما فيها القيود المتكررة', 'Show Finance sections and locked-period policies, including recurring entries'),
+        (
+            'يعرض أقسام المالية وسياسات الفترة المقفلة وإعدادات حد الائتمان والقيود المتكررة',
+            'Show Finance sections, locked-period policies, credit limit settings and recurring entry lock behavior',
+        ),
         '/api/v1/finance/settings', {}, {},
-        [*(f'modules.{key}' for key in MODULE_KEYS), *CHOICE_KEYS, 'approved_invoice_max_age_days', 'policy', 'policy_inherited'],
+        [
+            *(f'modules.{key}' for key in MODULE_KEYS), *CHOICE_KEYS,
+            'credit_limit_mode', 'account_default_credit_limit',
+            'approved_invoice_max_age_days', 'policy', 'policy_inherited',
+        ],
     ),
 )
 

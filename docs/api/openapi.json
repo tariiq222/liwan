@@ -32371,6 +32371,26 @@
         ],
         "type": "object"
       },
+      "FinanceCreditLimitAmountSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "maximum": 999999999999.99,
+        "minimum": 0,
+        "type": "number"
+      },
+      "FinanceCreditLimitModeSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "off",
+          "warn",
+          "block"
+        ],
+        "type": "string"
+      },
+      "FinanceCreditLimitWarningSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "const": "credit_limit_exceeded",
+        "type": "string"
+      },
       "FinanceCreditNoteCreateSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -36241,6 +36261,1151 @@
         },
         "type": "object"
       },
+      "FinanceInvoicePostSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "allowed_actions": {
+            "items": {
+              "enum": [
+                "schedule",
+                "unschedule",
+                "edit",
+                "delete",
+                "post",
+                "reset_to_draft",
+                "cancel",
+                "debit_note",
+                "credit_note",
+                "register_payment",
+                "pdf",
+                "zatca_submit",
+                "zatca_retry"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "amount_residual": {
+            "type": "number"
+          },
+          "amount_tax": {
+            "type": "number"
+          },
+          "amount_total": {
+            "type": "number"
+          },
+          "amount_untaxed": {
+            "type": "number"
+          },
+          "approval": {
+            "additionalProperties": false,
+            "properties": {
+              "allowed_actions": {
+                "items": {
+                  "enum": [
+                    "submit",
+                    "approve",
+                    "reject",
+                    "withdraw"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "blocked_actions": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "action": {
+                      "enum": [
+                        "submit",
+                        "approve",
+                        "reject",
+                        "withdraw"
+                      ],
+                      "type": "string"
+                    },
+                    "reason": {
+                      "enum": [
+                        "tenant_read_only",
+                        "tenant_suspended",
+                        "feature_not_included",
+                        "module_disabled",
+                        "period_locked",
+                        "has_payments",
+                        "has_reconciliations",
+                        "zatca_not_onboarded",
+                        "has_posted_depreciation",
+                        "approval_required",
+                        "approval_frozen",
+                        "approval_stale",
+                        "segregation_violation",
+                        "approved_invoice_too_old",
+                        "payment_intent_stale"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "action",
+                    "reason"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "cycle": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "document_revision": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "events": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "actor": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "user_id": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name",
+                            "user_id"
+                          ],
+                          "type": "object"
+                        },
+                        "comment": {
+                          "type": "string"
+                        },
+                        "created_at": {
+                          "type": "string"
+                        },
+                        "cycle": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "kind": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "kind",
+                        "actor",
+                        "comment",
+                        "cycle",
+                        "created_at"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "frozen": {
+                "type": "boolean"
+              },
+              "process_revision": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "request_id": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "revision": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "enum": [
+                  "not_required",
+                  "not_submitted",
+                  "pending",
+                  "approved",
+                  "rejected",
+                  "withdrawn"
+                ],
+                "type": "string"
+              },
+              "steps": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "resolver": {
+                          "anyOf": [
+                            {
+                              "const": "finance_reviewers",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "resolver_label": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "reviewers": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991,
+                                "type": "integer"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "user_id": {
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991,
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "user_id"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "sequence": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "status": {
+                          "enum": [
+                            "waiting",
+                            "pending",
+                            "approved",
+                            "rejected",
+                            "cancel",
+                            "skipped"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "sequence",
+                        "name",
+                        "resolver",
+                        "resolver_label",
+                        "reviewers",
+                        "status"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "required",
+              "status",
+              "frozen",
+              "request_id",
+              "revision",
+              "document_revision",
+              "allowed_actions",
+              "blocked_actions",
+              "steps",
+              "events",
+              "cycle",
+              "process_revision"
+            ],
+            "type": "object"
+          },
+          "blocked_actions": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "enum": [
+                    "schedule",
+                    "unschedule",
+                    "edit",
+                    "delete",
+                    "post",
+                    "reset_to_draft",
+                    "cancel",
+                    "debit_note",
+                    "credit_note",
+                    "register_payment",
+                    "pdf",
+                    "zatca_submit",
+                    "zatca_retry"
+                  ],
+                  "type": "string"
+                },
+                "reason": {
+                  "enum": [
+                    "tenant_read_only",
+                    "tenant_suspended",
+                    "feature_not_included",
+                    "module_disabled",
+                    "period_locked",
+                    "has_payments",
+                    "has_reconciliations",
+                    "zatca_not_onboarded",
+                    "has_posted_depreciation",
+                    "approval_required",
+                    "approval_frozen",
+                    "approval_stale",
+                    "segregation_violation",
+                    "approved_invoice_too_old",
+                    "payment_intent_stale"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action",
+                "reason"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "credit_origin": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "currency": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "date": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "debit_origin": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "invoice_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "invoice_date_due": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "journal": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "account": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "analytic_distribution": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "account": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991,
+                            "type": "integer"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "code"
+                        ],
+                        "type": "object"
+                      },
+                      "percent": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "account",
+                      "percent"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "asset": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "asset_profile": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "discount": {
+                  "type": "number"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "price_subtotal": {
+                  "type": "number"
+                },
+                "price_total": {
+                  "type": "number"
+                },
+                "price_unit": {
+                  "type": "number"
+                },
+                "product": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "quantity": {
+                  "type": "number"
+                },
+                "taxes": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "product",
+                "account",
+                "quantity",
+                "price_unit",
+                "discount",
+                "taxes",
+                "price_subtotal",
+                "price_total",
+                "analytic_distribution",
+                "asset_profile",
+                "asset"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "move_type": {
+            "enum": [
+              "out_invoice",
+              "out_refund",
+              "in_invoice",
+              "in_refund",
+              "out_receipt",
+              "in_receipt"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "partner": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payment_state": {
+            "enum": [
+              "not_paid",
+              "in_payment",
+              "paid",
+              "partial",
+              "reversed",
+              "blocked",
+              "invoicing_legacy"
+            ],
+            "type": "string"
+          },
+          "payment_term": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ref": {
+            "type": "string"
+          },
+          "schedule": {
+            "additionalProperties": false,
+            "properties": {
+              "author": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "auto_post": {
+                "enum": [
+                  "no",
+                  "at_date",
+                  "monthly",
+                  "quarterly",
+                  "yearly"
+                ],
+                "type": "string"
+              },
+              "held": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "reason": {
+                        "enum": [
+                          "period_locked",
+                          "approval_required",
+                          "approval_stale",
+                          "approved_invoice_too_old",
+                          "poster_required",
+                          "author_unauthorized",
+                          "invoice_date_past",
+                          "zatca_not_onboarded",
+                          "supplier_invoice_required",
+                          "feature_not_included",
+                          "module_disabled",
+                          "posting_failed"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "reason"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "origin_id": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "until": {
+                "anyOf": [
+                  {
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "auto_post",
+              "until",
+              "origin_id",
+              "author",
+              "held"
+            ],
+            "type": "object"
+          },
+          "source_order": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "number": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "number"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "enum": [
+              "draft",
+              "posted",
+              "cancel"
+            ],
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "const": "credit_limit_exceeded",
+              "type": "string"
+            },
+            "maxItems": 1,
+            "type": "array"
+          },
+          "zatca": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "confirmation_datetime": {
+                    "anyOf": [
+                      {
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "qr_code": {
+                    "anyOf": [
+                      {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "submission": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "environment": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "sandbox",
+                              "preprod",
+                              "prod"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "errors": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "code": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "last_attempt_at": {
+                        "anyOf": [
+                          {
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "mode": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "clearance",
+                              "reporting"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "next_retry_at": {
+                        "anyOf": [
+                          {
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "qr_present": {
+                        "type": "boolean"
+                      },
+                      "retry_count": {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "state": {
+                        "enum": [
+                          "not_applicable",
+                          "pending",
+                          "retry",
+                          "rejected",
+                          "blocked",
+                          "unauthorized",
+                          "accepted"
+                        ],
+                        "type": "string"
+                      },
+                      "warnings": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "code": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "state",
+                      "mode",
+                      "errors",
+                      "warnings",
+                      "qr_present",
+                      "retry_count",
+                      "last_attempt_at",
+                      "next_retry_at",
+                      "environment"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "qr_code",
+                  "confirmation_datetime",
+                  "submission"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "zatca_environment": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sandbox",
+                  "preprod",
+                  "prod"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "move_type",
+          "state",
+          "payment_state",
+          "partner",
+          "journal",
+          "date",
+          "invoice_date",
+          "invoice_date_due",
+          "payment_term",
+          "currency",
+          "amount_untaxed",
+          "amount_tax",
+          "amount_total",
+          "amount_residual",
+          "zatca_environment",
+          "schedule",
+          "approval",
+          "ref",
+          "debit_origin",
+          "credit_origin",
+          "zatca",
+          "lines",
+          "allowed_actions",
+          "blocked_actions",
+          "warnings"
+        ],
+        "type": "object"
+      },
       "FinanceInvoiceSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -37564,6 +38729,107 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "FinancePartnerCreditLimitPatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "expected_credit_limit": {
+                "maximum": 999999999999.99,
+                "minimum": 0,
+                "type": "number"
+              },
+              "expected_default_credit_limit": {
+                "maximum": 999999999999.99,
+                "minimum": 0,
+                "type": "number"
+              },
+              "use_partner_credit_limit": {
+                "const": false,
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "expected_credit_limit",
+              "expected_default_credit_limit",
+              "use_partner_credit_limit"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "credit_limit": {
+                "maximum": 999999999999.99,
+                "minimum": 0,
+                "type": "number"
+              },
+              "expected_credit_limit": {
+                "maximum": 999999999999.99,
+                "minimum": 0,
+                "type": "number"
+              },
+              "expected_default_credit_limit": {
+                "maximum": 999999999999.99,
+                "minimum": 0,
+                "type": "number"
+              },
+              "use_partner_credit_limit": {
+                "const": true,
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "expected_credit_limit",
+              "expected_default_credit_limit",
+              "use_partner_credit_limit",
+              "credit_limit"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "FinancePartnerCreditLimitSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "account_default_credit_limit": {
+            "maximum": 999999999999.99,
+            "minimum": 0,
+            "type": "number"
+          },
+          "can_manage": {
+            "type": "boolean"
+          },
+          "credit_limit": {
+            "maximum": 999999999999.99,
+            "minimum": 0,
+            "type": "number"
+          },
+          "currency": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "partner_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "use_partner_credit_limit": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "partner_id",
+          "currency",
+          "credit_limit",
+          "use_partner_credit_limit",
+          "account_default_credit_limit",
+          "can_manage"
         ],
         "type": "object"
       },
@@ -41646,6 +42912,11 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "account_default_credit_limit": {
+            "maximum": 999999999999.99,
+            "minimum": 0,
+            "type": "number"
+          },
           "approved_invoice_max_age_days": {
             "anyOf": [
               {
@@ -41667,6 +42938,14 @@
           },
           "confirm_own": {
             "type": "boolean"
+          },
+          "credit_limit_mode": {
+            "enum": [
+              "off",
+              "warn",
+              "block"
+            ],
+            "type": "string"
           },
           "effective_source_revision": {
             "maximum": 9007199254740991,
@@ -42020,6 +43299,14 @@
                 "values": {
                   "additionalProperties": false,
                   "properties": {
+                    "credit_limit_mode": {
+                      "enum": [
+                        "off",
+                        "warn",
+                        "block"
+                      ],
+                      "type": "string"
+                    },
                     "modules": {
                       "additionalProperties": false,
                       "properties": {
@@ -42101,6 +43388,14 @@
           "values": {
             "additionalProperties": false,
             "properties": {
+              "credit_limit_mode": {
+                "enum": [
+                  "off",
+                  "warn",
+                  "block"
+                ],
+                "type": "string"
+              },
               "modules": {
                 "additionalProperties": false,
                 "properties": {
@@ -42153,6 +43448,11 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "account_default_credit_limit": {
+            "maximum": 999999999999.99,
+            "minimum": 0,
+            "type": "number"
+          },
           "approved_invoice_max_age_days": {
             "anyOf": [
               {
@@ -42174,6 +43474,14 @@
           },
           "can_manage": {
             "type": "boolean"
+          },
+          "credit_limit_mode": {
+            "enum": [
+              "off",
+              "warn",
+              "block"
+            ],
+            "type": "string"
           },
           "effective_source_revision": {
             "maximum": 9007199254740991,
@@ -42913,6 +44221,8 @@
           "locked_bill_date",
           "recurring_on_lock",
           "scheduled_document_count",
+          "credit_limit_mode",
+          "account_default_credit_limit",
           "can_manage",
           "revision"
         ],
@@ -120802,6 +122112,701 @@
         ],
         "type": "object"
       },
+      "SalesOrderConfirmSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "actions": {
+            "additionalProperties": false,
+            "properties": {
+              "assign": {
+                "type": "boolean"
+              },
+              "cancel": {
+                "type": "boolean"
+              },
+              "confirm": {
+                "type": "boolean"
+              },
+              "duplicate": {
+                "type": "boolean"
+              },
+              "edit": {
+                "type": "boolean"
+              },
+              "lock": {
+                "type": "boolean"
+              },
+              "reopen": {
+                "type": "boolean"
+              },
+              "send": {
+                "type": "boolean"
+              },
+              "unlock": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "edit",
+              "confirm",
+              "cancel",
+              "reopen",
+              "lock",
+              "unlock",
+              "duplicate",
+              "assign",
+              "send"
+            ],
+            "type": "object"
+          },
+          "amount_tax": {
+            "type": "number"
+          },
+          "amount_total": {
+            "type": "number"
+          },
+          "amount_untaxed": {
+            "type": "number"
+          },
+          "currency": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "symbol": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "symbol"
+            ],
+            "type": "object"
+          },
+          "customer": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "customer_answer": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "acceptance_confirms": {
+                    "type": "boolean"
+                  },
+                  "answer": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "accepted",
+                          "declined"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "answered_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "decline_reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "mode": {
+                    "enum": [
+                      "none",
+                      "accept",
+                      "accept_and_sign"
+                    ],
+                    "type": "string"
+                  },
+                  "signature_method": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "drawn",
+                          "typed"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "signed_by": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "mode",
+                  "acceptance_confirms",
+                  "answer",
+                  "answered_at",
+                  "signed_by",
+                  "signature_method",
+                  "decline_reason"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "date": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "expired": {
+            "type": "boolean"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "invoicing": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "amount_credited": {
+                    "type": "number"
+                  },
+                  "amount_drafted": {
+                    "type": "number"
+                  },
+                  "amount_invoiced": {
+                    "type": "number"
+                  },
+                  "amount_paid": {
+                    "type": "number"
+                  },
+                  "amount_to_invoice": {
+                    "type": "number"
+                  },
+                  "can_down_payment": {
+                    "type": "boolean"
+                  },
+                  "can_invoice": {
+                    "type": "boolean"
+                  },
+                  "invoices": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "amount_residual": {
+                          "type": "number"
+                        },
+                        "amount_total": {
+                          "type": "number"
+                        },
+                        "currency": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "invoice_date": {
+                          "anyOf": [
+                            {
+                              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "invoice_date_due": {
+                          "anyOf": [
+                            {
+                              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "kind": {
+                          "enum": [
+                            "invoice",
+                            "down_payment",
+                            "credit_note"
+                          ],
+                          "type": "string"
+                        },
+                        "number": {
+                          "anyOf": [
+                            {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "payment_state": {
+                          "enum": [
+                            "not_paid",
+                            "in_payment",
+                            "paid",
+                            "partial",
+                            "reversed",
+                            "blocked",
+                            "invoicing_legacy"
+                          ],
+                          "type": "string"
+                        },
+                        "state": {
+                          "enum": [
+                            "draft",
+                            "posted",
+                            "cancel"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "number",
+                        "state",
+                        "kind",
+                        "payment_state",
+                        "invoice_date",
+                        "invoice_date_due",
+                        "amount_total",
+                        "amount_residual",
+                        "currency"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "status": {
+                    "enum": [
+                      "none",
+                      "to_invoice",
+                      "partial",
+                      "invoiced"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "status",
+                  "amount_invoiced",
+                  "amount_credited",
+                  "amount_drafted",
+                  "amount_to_invoice",
+                  "amount_paid",
+                  "invoices",
+                  "can_invoice",
+                  "can_down_payment"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "amount_tax": {
+                  "type": "number"
+                },
+                "amount_total": {
+                  "type": "number"
+                },
+                "amount_untaxed": {
+                  "type": "number"
+                },
+                "discount_percent": {
+                  "maximum": 100,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "kind": {
+                  "enum": [
+                    "product",
+                    "section",
+                    "note"
+                  ],
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "product": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "quantity": {
+                  "type": "number"
+                },
+                "unit": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "unit_price": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "product",
+                "name",
+                "quantity",
+                "unit",
+                "unit_price",
+                "discount_percent",
+                "amount_untaxed",
+                "amount_tax",
+                "amount_total"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "locked": {
+            "type": "boolean"
+          },
+          "number": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "opportunity": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "active": {
+                    "type": "boolean"
+                  },
+                  "contact_name": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "status": {
+                    "enum": [
+                      "pending",
+                      "won",
+                      "lost"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "contact_name",
+                  "status",
+                  "active"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payment": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "amount_due": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "amount_received": {
+                    "type": "number"
+                  },
+                  "amount_refundable": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "amount_required": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "amount_to_refund": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "attention": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "payment_not_recorded",
+                          "payment_reversed",
+                          "payment_awaits_confirmation"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "can_refund": {
+                    "type": "boolean"
+                  },
+                  "currency": {
+                    "maxLength": 3,
+                    "minLength": 3,
+                    "type": "string"
+                  },
+                  "held": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "expired",
+                          "reopened",
+                          "cancelled",
+                          "awaiting_signature"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "link": {
+                    "enum": [
+                      "none",
+                      "ready",
+                      "awaiting_signature",
+                      "no_gateway",
+                      "unavailable"
+                    ],
+                    "type": "string"
+                  },
+                  "mode": {
+                    "enum": [
+                      "off",
+                      "full",
+                      "percent"
+                    ],
+                    "type": "string"
+                  },
+                  "needs_attention": {
+                    "type": "boolean"
+                  },
+                  "percent": {
+                    "maximum": 100,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "status": {
+                    "enum": [
+                      "none",
+                      "payable",
+                      "processing",
+                      "paid",
+                      "not_payable",
+                      "cancelled"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "mode",
+                  "percent",
+                  "currency",
+                  "amount_required",
+                  "amount_received",
+                  "amount_due",
+                  "amount_to_refund",
+                  "amount_refundable",
+                  "can_refund",
+                  "status",
+                  "link",
+                  "held",
+                  "needs_attention",
+                  "attention"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resend_refused": {
+            "type": "boolean"
+          },
+          "salesperson": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "user_id": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "user_id"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "enum": [
+              "staff",
+              "online"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "draft",
+              "sent",
+              "confirmed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "terms": {
+            "type": "string"
+          },
+          "validity_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "warnings": {
+            "items": {
+              "const": "credit_limit_exceeded",
+              "type": "string"
+            },
+            "maxItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "state",
+          "locked",
+          "expired",
+          "source",
+          "customer_answer",
+          "customer",
+          "salesperson",
+          "validity_date",
+          "date",
+          "terms",
+          "currency",
+          "amount_untaxed",
+          "amount_tax",
+          "amount_total",
+          "lines",
+          "actions",
+          "resend_refused",
+          "warnings"
+        ],
+        "type": "object"
+      },
       "SalesOrderCreateSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -155190,6 +157195,110 @@
           ],
           "feature_operation": "write",
           "handler": "unarchive_bank_account",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/partners/{partner_id}/credit-limit": {
+      "get": {
+        "operationId": "liwan_finance.FinanceCreditLimitsController.get_partner_credit_limit.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "partner_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Read a commercial party's configured credit limit in the exact working company.",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceCreditLimitsController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_partner_credit_limit",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_finance.FinanceCreditLimitsController.patch_partner_credit_limit.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "partner_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Set a custom override or reset to the company fallback credit limit for a commercial party.",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinanceCreditLimitsController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_partner_credit_limit",
           "readonly": false,
           "route_type": "json2"
         }

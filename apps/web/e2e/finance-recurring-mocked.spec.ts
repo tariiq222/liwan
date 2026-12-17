@@ -85,6 +85,8 @@ const makeInitialSettings = (): FinanceSettings => ({
   locked_bill_date: 'first_open_period',
   recurring_on_lock: 'refuse_notify',
   scheduled_document_count: 2,
+  credit_limit_mode: 'off',
+  account_default_credit_limit: 0,
   payment_posting_mode: 'immediate',
   approved_invoice_max_age_days: null,
   policy: {

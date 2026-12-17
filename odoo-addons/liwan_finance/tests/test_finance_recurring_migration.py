@@ -6,7 +6,7 @@ from odoo.tests import tagged
 
 from .test_finance_recurring_cron import RecurringCase
 
-MIGRATION = Path(__file__).parents[1] / 'migrations' / '19.0.1.17.0' / 'end-recurring.py'
+MIGRATION = Path(__file__).parents[1] / 'migrations' / '19.0.1.21.0' / 'end-recurring.py'
 
 
 def migrate(cr, version):

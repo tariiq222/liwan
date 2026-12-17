@@ -6,6 +6,7 @@ import {
   FinanceSectionsSchema,
   FinanceSettingsPresetListSchema,
   FinanceSettingsSchema,
+  type FinanceCreditLimitMode,
   type FinanceModuleKey,
   type FinanceModules,
   type FinanceSections,
@@ -18,6 +19,7 @@ import { financeSetupScopeToken, type FinanceSetupScope } from './financeFiscalS
 import { financeClosingKeys } from './useFinanceClosing'
 import { financeEntryKeys } from './useFinanceEntries'
 import { financeInvoiceKeys } from './useFinanceInvoices'
+import { financePartnerCreditLimitKeys } from './useFinancePartnerCreditLimit'
 import { financePaymentKeys } from './useFinancePayments'
 import { hasFeature } from '../../modules/registry'
 import { useFinanceSetupScope } from './useFinanceSetup'
@@ -94,6 +96,7 @@ export function useSaveFinanceSettings() {
         || body.approved_invoice_max_age_days !== undefined
         || body.branch_policy !== undefined
       const recurringChanged = body.modules?.recurring !== undefined || body.recurring_on_lock !== undefined
+      const creditLimitChanged = body.credit_limit_mode !== undefined || body.account_default_credit_limit !== undefined
       await Promise.all([
         qc.invalidateQueries({ queryKey: financePresetsKey }),
         // The depreciation policy changes year-end blockers even before any assets are posted.
@@ -106,6 +109,8 @@ export function useSaveFinanceSettings() {
           qc.invalidateQueries({ queryKey: financePaymentKeys.all }),
           qc.invalidateQueries({ queryKey: ['finance', 'approvals'] }),
         ] : []),
+        // The partner editor shows the company default beside each override; a mode or default change is read there too.
+        ...(creditLimitChanged ? [qc.invalidateQueries({ queryKey: financePartnerCreditLimitKeys.all })] : []),
       ])
     },
   })
@@ -114,15 +119,18 @@ export function useSaveFinanceSettings() {
 export type FinancePresetChange =
   | { kind: 'module'; key: FinanceModuleKey; from: boolean; to: boolean }
   | { kind: 'vendor_bill_segregation'; key: 'vendor_bill_segregation'; from: FinanceSegregationMode; to: 'off' | 'creator_cannot_post' }
+  | { kind: 'credit_limit_mode'; key: 'credit_limit_mode'; from: FinanceCreditLimitMode; to: FinanceCreditLimitMode }
 
-/** What applying a preset writes: its module switches and (when editable locally) vendor bill segregation, at the screen's revision. */
+/** What applying a preset writes: its module switches, credit-limit mode and (when editable locally) vendor bill segregation, at the screen's revision. */
 export function financePresetPatch(preset: FinanceSettingsPreset, settings: FinanceSettings): FinanceSettingsPatch {
   const modules = preset.values.modules && Object.keys(preset.values.modules).length ? preset.values.modules : undefined
+  const creditLimitMode = preset.values.credit_limit_mode
   const policy = !settings.policy_read_only && !settings.policy_inherited && preset.values.policy?.vendor_bill
     ? { vendor_bill: { segregation: preset.values.policy.vendor_bill.segregation } }
     : undefined
   return {
     ...(modules ? { modules } : {}),
+    ...(creditLimitMode !== undefined ? { credit_limit_mode: creditLimitMode } : {}),
     ...(policy ? { policy } : {}),
     revision: settings.revision,
     effective_source_revision: settings.effective_source_revision,
@@ -135,6 +143,10 @@ export function financePresetChanges(preset: FinanceSettingsPreset, settings: Fi
     const to = preset.values.modules?.[key as keyof NonNullable<FinanceSettingsPreset['values']['modules']>]
     return to === undefined || to === settings.modules[key] ? [] : [{ kind: 'module', key, from: settings.modules[key], to }]
   })
+  const targetCreditLimitMode = preset.values.credit_limit_mode
+  const creditLimitChange: FinancePresetChange[] = targetCreditLimitMode !== undefined && targetCreditLimitMode !== settings.credit_limit_mode
+    ? [{ kind: 'credit_limit_mode', key: 'credit_limit_mode', from: settings.credit_limit_mode, to: targetCreditLimitMode }]
+    : []
   const targetSegregation = preset.values.policy?.vendor_bill?.segregation
   const segregationChange: FinancePresetChange[] = (
     targetSegregation !== undefined
@@ -144,7 +156,7 @@ export function financePresetChanges(preset: FinanceSettingsPreset, settings: Fi
   )
     ? [{ kind: 'vendor_bill_segregation', key: 'vendor_bill_segregation', from: settings.policy.vendor_bill.segregation, to: targetSegregation }]
     : []
-  return [...moduleChanges, ...segregationChange]
+  return [...moduleChanges, ...creditLimitChange, ...segregationChange]
 }
 
 type SessionIdentity = { id: number; company: { id: number }; capabilities: readonly string[]; entitlements?: Record<string, boolean | number | null> }

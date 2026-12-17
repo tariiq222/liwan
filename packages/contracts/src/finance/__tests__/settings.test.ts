@@ -21,6 +21,8 @@ const SETTINGS = {
   locked_bill_date: 'first_open_period',
   recurring_on_lock: 'refuse_notify',
   scheduled_document_count: 0,
+  credit_limit_mode: 'off',
+  account_default_credit_limit: 0,
   branch_policy: 'inherit_parent',
   payment_posting_mode: 'immediate',
   approved_invoice_max_age_days: null,
@@ -172,7 +174,45 @@ describe('finance settings contract', () => {
         { modules: { approvals: true } }, { policy: { entry: { segregation: 'off' } } },
         { policy: { vendor_bill: { segregation: 'create_approve_post' } } },
         { policy: { vendor_bill: { segregation: 'off', approval: 'off', process_id: null } } },
+        { account_default_credit_limit: 5000 },
+        { credit_limit_mode: 'enforce' },
       ]) expect(() => FinanceSettingsPresetListSchema.parse({ items: [{ ...item, values }], total: 1 })).toThrow()
     }
+  })
+
+  it('validates credit_limit_mode and account_default_credit_limit on GET, PATCH and presets', () => {
+    for (const credit_limit_mode of ['off', 'warn', 'block'] as const) {
+      const settings = { ...SETTINGS, credit_limit_mode, account_default_credit_limit: 25000.5 }
+      expect(FinanceSettingsSchema.parse(settings)).toEqual(settings)
+      const patch = { revision: 2, credit_limit_mode }
+      expect(FinanceSettingsPatchSchema.parse(patch)).toEqual(patch)
+      const preset = { key: 'trading' as const, values: { credit_limit_mode }, matches: false }
+      expect(FinanceSettingsPresetListSchema.parse({ items: [preset], total: 1 }).items[0]).toEqual(preset)
+    }
+    expect(FinanceSettingsPatchSchema.parse({ revision: 2, account_default_credit_limit: 0 })).toEqual({
+      revision: 2,
+      account_default_credit_limit: 0,
+    })
+    expect(FinanceSettingsPatchSchema.parse({ revision: 2, account_default_credit_limit: 999_999_999_999.99 })).toEqual({
+      revision: 2,
+      account_default_credit_limit: 999_999_999_999.99,
+    })
+    for (const bad of [
+      { credit_limit_mode: 'enforce' },
+      { credit_limit_mode: true },
+      { credit_limit_mode: null },
+      { account_default_credit_limit: -0.01 },
+      { account_default_credit_limit: 1e12 },
+      { account_default_credit_limit: Number.POSITIVE_INFINITY },
+      { account_default_credit_limit: Number.NaN },
+      { account_default_credit_limit: '100' },
+      { account_default_credit_limit: false },
+      { account_default_credit_limit: null },
+    ]) {
+      expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, ...bad })).toThrow()
+      expect(() => FinanceSettingsPatchSchema.parse({ revision: 2, ...bad })).toThrow()
+    }
+    expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, credit_limit_block: false })).toThrow()
+    expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, credit: 100 })).toThrow()
   })
 })
