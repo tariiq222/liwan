@@ -1,7 +1,7 @@
 import type { MaybeRefOrGetter } from 'vue'
 import { computed, toValue } from 'vue'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { SalesOrderInvoiceBodySchema, SalesOrderListSchema, SalesOrderRefundBodySchema, SalesOrderSchema, SalesOrderShareLinkSchema, type SalesOrder, type SalesOrderCreate, type SalesOrderInvoiceBody, type SalesOrderPatch, type SalesOrderRefundBody } from '@liwan/contracts'
+import { SalesOrderConfirmSchema, SalesOrderInvoiceBodySchema, SalesOrderListSchema, SalesOrderRefundBodySchema, SalesOrderSchema, SalesOrderShareLinkSchema, type SalesOrder, type SalesOrderConfirm, type SalesOrderCreate, type SalesOrderInvoiceBody, type SalesOrderPatch, type SalesOrderRefundBody } from '@liwan/contracts'
 import { createInvoiceAttempts } from '../../utils/salesInvoicing'
 import { salesKeys } from './salesKeys'
 import { salesApiQuery, type SalesListState } from './salesListParams'
@@ -33,12 +33,22 @@ export function useSalesOrder(id: MaybeRefOrGetter<number | null>) {
  * stays pending until the server answers, so a transition button cannot be pressed twice. A refused write on an existing
  * document refetches it, so its actions show what the server now allows.
  */
-function useSalesWrite<Args>(send: (api: ReturnType<typeof useApi>['$api'], args: Args) => Promise<SalesOrder>, target?: (args: Args) => number, alsoRefetch: readonly (readonly string[])[] = []) {
+type SalesWriteAnswer = SalesOrder | SalesOrderConfirm
+
+/** The record detail alone: action-only warnings never enter the cache, so a later read of the order cannot inherit them. */
+function withoutWarnings(answer: SalesWriteAnswer): SalesOrder {
+  if (!('warnings' in answer)) return answer
+  const { warnings: _warnings, ...order } = answer
+  return order
+}
+
+function useSalesWrite<Args, Answer extends SalesWriteAnswer = SalesOrder>(send: (api: ReturnType<typeof useApi>['$api'], args: Args) => Promise<Answer>, target?: (args: Args) => number, alsoRefetch: readonly (readonly string[])[] = []) {
   const { $api } = useApi()
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (args: Args) => send($api, args),
-    onSuccess: async (saved) => {
+    onSuccess: async (answer) => {
+      const saved = withoutWarnings(answer)
       qc.setQueryData(salesKeys.detail(saved.id), saved)
       await qc.invalidateQueries({ queryKey: salesKeys.all, predicate: query => query.queryKey[1] === 'list' })
       for (const queryKey of alsoRefetch) await qc.invalidateQueries({ queryKey })
@@ -58,8 +68,16 @@ export const useUpdateSalesOrder = () => useSalesWrite<{ id: number; patch: Sale
   ({ id }) => id,
 )
 
-export const useSalesTransition = () => useSalesWrite<{ id: number; transition: SalesTransition }>(
-  (api, { id, transition }) => api(`/api/v1/sales/orders/${id}/${transition}`, { method: 'POST', schema: SalesOrderSchema }),
+// Only confirmation carries action warnings (`warnings: ['credit_limit_exceeded']` when warn mode confirms above the
+// limit); the other moves keep the plain detail, and every write caches the detail without the warnings.
+export const useSalesTransition = () => useSalesWrite<{ id: number; transition: SalesTransition }, SalesOrderConfirm>(
+  async (api, { id, transition }) => {
+    if (transition === 'confirm') {
+      return api(`/api/v1/sales/orders/${id}/confirm`, { method: 'POST', schema: SalesOrderConfirmSchema })
+    }
+    const order = await api(`/api/v1/sales/orders/${id}/${transition}`, { method: 'POST', schema: SalesOrderSchema })
+    return { ...order, warnings: [] }
+  },
   ({ id }) => id,
 )
 

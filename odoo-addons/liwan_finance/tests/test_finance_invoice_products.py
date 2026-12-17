@@ -324,7 +324,9 @@ class TestFinanceInvoiceProducts(LiwanFinanceWriteCase):
             self.products_service(self.catalog)._liwan_archive(product)
             self.assertFalse(product.active)
             after = self.api('GET', f'{INVOICES}/{posted["id"]}').json()
-            self.assertEqual(after, posted)
+            self.assertEqual(posted.get('warnings'), [])
+            self.assertNotIn('warnings', after)
+            self.assertEqual(after, {k: v for k, v in posted.items() if k != 'warnings'})
             self.assertEqual(after['lines'][0]['product'], {'id': product.id, 'name': 'Archived later'})
             self.assertEqual((after['amount_untaxed'], after['amount_tax'], after['amount_total']), (400, 60, 460))
 

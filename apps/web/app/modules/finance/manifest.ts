@@ -118,6 +118,7 @@ const manifest: AppManifest = {
       { id: 'payment-terms', labelKey: 'finance.nav.paymentTermsSettings', icon: 'i-lucide-calendar-clock', capability: 'finance.payment_terms.read', to: '/settings/apps/finance/payment-terms' },
       { id: 'asset-profiles', labelKey: 'finance.nav.assetProfilesSettings', icon: 'i-lucide-layers', capability: 'finance.assets.read', to: '/settings/apps/finance/asset-profiles' },
       { id: 'analytic', labelKey: 'finance.nav.analyticSettings', icon: 'i-lucide-chart-pie', capability: 'finance.analytic.read', section: 'finance.analytic' },
+      { id: 'credit-limits', labelKey: 'finance.settings.creditLimits.title', icon: 'i-lucide-gauge', capability: 'finance.setup.read' },
       { id: 'closing', labelKey: 'finance.nav.closing', icon: 'i-lucide-calendar-check', capability: 'finance.closing.read' },
       { id: 'zatca', labelKey: 'finance.nav.zatca', icon: 'i-lucide-qr-code', capability: 'finance.zatca.read' },
       { id: 'audit', labelKey: 'finance.nav.audit', icon: 'i-lucide-history', capability: 'finance.audit.read', within: '/settings/apps/finance/audit' },
@@ -127,7 +128,7 @@ const manifest: AppManifest = {
     groups: [
       { id: 'setup', labelKey: 'finance.settingsGroups.setup', parts: ['setup'] },
       { id: 'sections', labelKey: 'finance.settingsGroups.sections', parts: ['modules', 'approvals', 'presets'] },
-      { id: 'accounting', labelKey: 'finance.settingsGroups.accounting', parts: ['analytic', 'closing'] },
+      { id: 'accounting', labelKey: 'finance.settingsGroups.accounting', parts: ['analytic', 'credit-limits', 'closing'] },
       { id: 'zatca', labelKey: 'finance.settingsGroups.zatca', parts: ['zatca'] },
       { id: 'audit', labelKey: 'finance.settingsGroups.audit', parts: ['audit'] },
     ],
@@ -150,6 +151,7 @@ const manifest: AppManifest = {
     { path: '/finance/reports/vat', capability: 'finance.reports.read' },
   ],
   routeCapabilities: [
+    { pattern: /^\/finance\/partners\/[^/]+\/credit-limit$/, capability: 'finance.partners.read', requiredCapabilities: ['finance.setup.read'] },
     { pattern: /^\/finance\/partners\/(new|[^/]+\/edit)$/, capability: 'finance.partners.manage' },
     { pattern: /^\/finance\/partners(?:\/|$)/, capability: 'finance.partners.read' },
     { pattern: /^\/finance\/sales\/(invoices|credit-notes)\/(new|[^/]+\/edit)$/, capability: 'finance.invoices.manage' },

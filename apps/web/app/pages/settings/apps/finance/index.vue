@@ -13,6 +13,7 @@ import FinanceModulesCard from '@/components/finance/settings/FinanceModulesCard
 import FinancePresetsCard from '@/components/finance/settings/FinancePresetsCard.vue'
 import FinanceApprovalPolicyCard from '@/components/finance/settings/FinanceApprovalPolicyCard.vue'
 import FinanceBankImportCard from '@/components/finance/settings/FinanceBankImportCard.vue'
+import FinanceCreditLimitCard from '@/components/finance/settings/FinanceCreditLimitCard.vue'
 import FinanceLockedPeriodCard from '@/components/finance/settings/FinanceLockedPeriodCard.vue'
 import { financeSetupProgress } from '@/composables/finance/financeSetupSteps'
 import { financeSetupScopeToken } from '@/composables/finance/financeFiscalSetup'
@@ -145,6 +146,13 @@ const ZATCA_TONE = { not_started: 'neutral', compliance_checked: 'info', onboard
     <section v-if="shows('analytic')" v-show="inTab('analytic')" id="analytic" class="liwan-settings-anchor grid gap-(--liwan-gap-card)">
       <AnalyticPlansSection />
       <AnalyticAccountsSection />
+    </section>
+    <section v-if="shows('credit-limits')" v-show="inTab('credit-limits')" class="grid gap-(--liwan-gap-card)">
+      <SharedPageState empty-icon="i-lucide-gauge" :loading="settings.isLoading.value" :error="settings.data.value ? null : settings.error.value" :empty="!settings.data.value" @retry="settings.refetch">
+        <template v-if="settings.data.value">
+          <FinanceCreditLimitCard :settings="settings.data.value" :currency="data?.company.currency ?? 'SAR'" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
+        </template>
+      </SharedPageState>
     </section>
     <section v-if="shows('closing')" v-show="inTab('closing')" id="closing" class="liwan-settings-anchor"><ClosingView /></section>
     <section v-if="shows('zatca')" v-show="inTab('zatca')" id="zatca" class="liwan-settings-anchor"><ZatcaView /></section>

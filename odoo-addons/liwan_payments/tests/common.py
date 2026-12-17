@@ -151,12 +151,15 @@ class LiwanPayerCase(LiwanPaymentsCase):
         })
 
     @staticmethod
-    def paymob_notification(tx, amount_cents, success=True):
+    def paymob_notification(tx, amount_cents, success=True, **flags):
         """A Paymob notification after the stock controller's normalization."""
         return {
             'merchant_order_id': tx.reference, 'order': '987654', 'amount_cents': str(amount_cents),
             'currency': 'SAR', 'success': 'true' if success else 'false', 'pending': 'false',
+            'is_auth': 'false', 'is_capture': 'false', 'is_standalone_payment': 'true',
+            'is_voided': 'false', 'is_refunded': 'false',
             'data.message': 'Approved' if success else 'Declined',
+            **flags,
         }
 
     def age(self, transactions, delta=timedelta(), **parts):

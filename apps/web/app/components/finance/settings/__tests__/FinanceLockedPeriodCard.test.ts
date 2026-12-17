@@ -32,6 +32,8 @@ const settings: FinanceSettings = {
   effective_source_revision: 4,
   own_policy: null,
   pending_approval_count: 0,
+  credit_limit_mode: 'off',
+  account_default_credit_limit: 0,
   can_manage: true,
   revision: 4,
 }

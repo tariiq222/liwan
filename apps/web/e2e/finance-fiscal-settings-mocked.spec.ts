@@ -89,6 +89,8 @@ const INITIAL_SETTINGS: FinanceSettings = {
   effective_source_revision: 1,
   own_policy: null,
   pending_approval_count: 0,
+  credit_limit_mode: 'off',
+  account_default_credit_limit: 0,
   can_manage: true,
   revision: 1,
 }
@@ -419,10 +421,11 @@ test('reverting sends nothing and drops the draft', async ({ page }) => {
   await page.getByTestId('settings-save-bar-revert').click()
   await expect(day).toHaveValue('31')
   await expect(saveBar(page)).toBeHidden()
-  // The manager holds `finance.setup.manage` besides the setup and section reads, and the strip offers exactly those two tabs.
-  await expect(page.locator('[data-testid^="settings-tab-"]')).toHaveCount(2)
+  // The manager holds `finance.setup.manage` besides the setup, section and credit-limit reads, so the strip offers setup, sections and accounting.
+  await expect(page.locator('[data-testid^="settings-tab-"]')).toHaveCount(3)
   await expect(page.getByTestId('settings-tab-setup')).toHaveAttribute('aria-current', 'page')
   await expect(page.getByTestId('settings-tab-sections')).toBeVisible()
+  await expect(page.getByTestId('settings-tab-accounting')).toBeVisible()
   expect(fiscalPatches).toHaveLength(0)
 })
 

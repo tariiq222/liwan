@@ -86,7 +86,7 @@ const meta = {
   parameters: {
     layout: 'padded',
     a11y: { test: 'error' },
-    ...storyContext('apps/web/app/components/finance/invoices/InvoiceRecordBody.vue:33', 'لوحة حالة الاعتماد والمراحل والإجراءات المضمّنة على سجلات الفواتير والقيود والمدفوعات.'),
+    ...storyContext('apps/web/app/components/finance/invoices/InvoiceRecordBody.vue:34', 'لوحة حالة الاعتماد والمراحل والإجراءات المضمّنة على سجلات الفواتير والقيود والمدفوعات.'),
   },
   args: {
     family: 'invoices',

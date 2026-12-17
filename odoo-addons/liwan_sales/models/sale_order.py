@@ -1,4 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import NamedTuple
+
 from odoo import api, fields, models
 from odoo.exceptions import LockError
 
@@ -46,6 +50,47 @@ NO_MAIL_NOTE = (
     'The order was confirmed by its payment, but no confirmation e-mail was sent: the customer has no usable e-mail '
     'address, or no sender address is configured, or the sending domain may not send now.'
 )
+
+
+class ConfirmationHeld(LiwanAccessRule):
+    """Raised by a confirmation policy bridge when an order must stay unconfirmed (HTTP 422)."""
+
+    def __init__(self, code, message):
+        super().__init__(code, message, status=422)
+
+
+class _ConfirmWarningCollector(NamedTuple):
+    cursor: object
+    action: str
+    order_id: int
+    warnings: list
+
+
+_CONFIRM_WARNINGS = ContextVar('liwan_sales_confirm_warnings', default=None)
+
+
+@contextmanager
+def collect_confirm_warnings(env, order_id):
+    """Collect action-only confirmation warnings for one exact ``sale.order`` confirm on this cursor."""
+    warnings = []
+    token = _CONFIRM_WARNINGS.set(_ConfirmWarningCollector(env.cr, 'confirm', order_id, warnings))
+    try:
+        yield warnings
+    finally:
+        _CONFIRM_WARNINGS.reset(token)
+
+
+def record_confirm_warning(order, code):
+    """Record one warning ``code`` for ``order`` only when its exact confirm collector is active."""
+    collector = _CONFIRM_WARNINGS.get()
+    if (
+        collector
+        and collector.cursor is order.env.cr
+        and collector.action == 'confirm'
+        and order.id == collector.order_id
+        and code not in collector.warnings
+    ):
+        collector.warnings.append(code)
 
 
 def valid_discount(value):
@@ -404,7 +449,12 @@ class SaleOrder(models.Model):
         if not order._liwan_reached() or reason:
             return nothing
         order._liwan_record_payment_answer()
-        self.env['liwan.sales.service'].with_company(order.company_id)._liwan_move(order, 'confirm')
+        try:
+            with self.env.cr.savepoint():
+                self.env['liwan.sales.service'].with_company(order.company_id)._liwan_move(order, 'confirm')
+        except ConfirmationHeld:
+            order.invalidate_recordset()
+            return nothing
         if not self.env['liwan.sales.document']._liwan_queue_confirmation_mail(order):
             order.message_post(body=NO_MAIL_NOTE, subtype_xmlid='mail.mt_note')
         return self

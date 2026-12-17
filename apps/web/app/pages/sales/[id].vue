@@ -64,6 +64,9 @@ watch(canShareLink, allowed => {
   if (!allowed) clearShareLink()
 })
 const actionError = ref<unknown>(null)
+// The non-blocking warning of a successful confirmation in warn mode; it belongs to this attempt only and is never
+// read from the record (GET/list responses carry no warnings).
+const creditWarning = ref(false)
 const actionMessage = computed(() => {
   const key = salesRefusalKey(actionError.value)
   return key ? t(key) : saveErrorMessage(actionError.value, t('errors.generic'), t('errors.saveUncertain'))
@@ -77,6 +80,14 @@ const confirmation = computed(() => {
   return { move: 'send', color: 'warning', title: t('sales.record.resendConfirm', { number: current.number }), description: t(current.customer_answer?.answer ? 'sales.record.resendAnsweredHint' : 'sales.record.resendHint'), action: t('sales.record.resendConfirmAction') } as const
 })
 const toggleConfirm = (kind: 'cancel' | 'resend') => { confirming.value = confirming.value === kind ? null : kind }
+// A new attempt, another record or another session starts without the previous confirmation's warning or refusal.
+watch(id, () => { creditWarning.value = false; actionError.value = null })
+watch(() => me.value ? `${me.value.company.id}:${me.value.id}` : null, (identity, previous) => {
+  if (previous && identity !== previous) {
+    creditWarning.value = false
+    actionError.value = null
+  }
+})
 const assigning = ref(false)
 // The refund form opens from the record's actions while the server says a refund may be recorded.
 const refunding = ref(false)
@@ -109,9 +120,11 @@ const cancelBlock = computed<'posted' | 'draft' | null>(() => {
 async function move(name: SalesTransition) {
   if (!order.value || busy.value) return
   actionError.value = null
+  creditWarning.value = false
   try {
-    await transition({ id: order.value.id, transition: name })
+    const saved = await transition({ id: order.value.id, transition: name })
     confirming.value = null
+    if (name === 'confirm' && saved.warnings.includes('credit_limit_exceeded')) creditWarning.value = true
     if (name === 'cancel' || name === 'reopen') clearShareLink()
   } catch (failure) { actionError.value = failure }
 }
@@ -120,6 +133,7 @@ const send = () => order.value?.state === 'sent' ? toggleConfirm('resend') : mov
 async function copy() {
   if (!order.value || busy.value) return
   actionError.value = null
+  creditWarning.value = false
   try {
     const created = await duplicate(order.value.id)
     // The copy keeps the way back to the same list.
@@ -141,6 +155,7 @@ async function copyShareText(url: string) {
 async function copyShareLink() {
   if (!order.value || busy.value) return
   actionError.value = null
+  creditWarning.value = false
   try {
     const { path } = await requestShareLink(order.value.id)
     const fullUrl = `${window.location.origin}${path}`
@@ -284,6 +299,7 @@ const headerTags = computed<PageHeaderTag[]>(() => {
     </template>
     <UAlert v-if="order?.source === 'online'" color="info" variant="subtle" icon="i-lucide-globe" :title="t('sales.record.onlineTitle')" :description="t('sales.record.online')" data-testid="sales-online" />
     <UAlert v-if="sendRefused" color="info" variant="subtle" icon="i-lucide-info" :title="t('sales.record.sendRefused')" data-testid="sales-send-refused" />
+    <UAlert v-if="creditWarning" role="status" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="t('sales.record.creditWarningTitle')" :description="t('sales.record.creditWarningBody')" data-testid="sales-credit-warning" />
     <UAlert v-if="actionError" role="alert" color="error" variant="subtle" :title="t('sales.record.actionError')" :description="actionMessage" data-testid="sales-action-error" />
     <SharedInlineConfirm
       v-if="confirmation"

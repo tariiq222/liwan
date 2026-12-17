@@ -34,12 +34,16 @@ const options = computed(() => props.presets.map(item => ({
   description: t(`finance.sections.presets.${item.key}Hint`),
 })))
 const message = computed(() => error.value ? saveErrorMessage(error.value, t('errors.generic'), t('errors.saveUncertain')) : '')
-const changeLabel = (change: FinancePresetChange) => change.kind === 'module'
-  ? t(`finance.sections.modules.${change.key}.title`)
-  : t('finance.sections.presets.vendorBillSegregation')
-const changeValue = (change: FinancePresetChange, side: 'from' | 'to') => change.kind === 'module'
-  ? t(change[side] ? 'finance.sections.on' : 'finance.sections.off')
-  : t(`finance.settings.approvals.segregation.${change[side]}`)
+const changeLabel = (change: FinancePresetChange) => {
+  if (change.kind === 'module') return t(`finance.sections.modules.${change.key}.title`)
+  return t(change.kind === 'credit_limit_mode' ? 'finance.sections.presets.creditLimitMode' : 'finance.sections.presets.vendorBillSegregation')
+}
+const changeValue = (change: FinancePresetChange, side: 'from' | 'to') => {
+  if (change.kind === 'module') return t(change[side] ? 'finance.sections.on' : 'finance.sections.off')
+  return t(change.kind === 'credit_limit_mode'
+    ? `finance.settings.creditLimits.mode.options.${change[side]}`
+    : `finance.settings.approvals.segregation.${change[side]}`)
+}
 
 function revert() { selected.value = null; confirming.value = false; error.value = null }
 async function reload() {
