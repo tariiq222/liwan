@@ -6,11 +6,10 @@ import type { AppSearchApi, AppSidebarMenu, AppSidebarRoute } from '../types'
 const onPath = (route: AppSidebarRoute, path: string) => normalizedPath(route.path) === path
 
 /**
- * The operations sidebar: one flat level with the pinned create action and capability-gated live totals
+ * The operations sidebar: one flat level with capability-gated live totals
  * for mine (work), pending review, and monitoring. No recent-records section.
  */
 export const operationsSidebar: AppSidebarMenu = {
-  create: 'new-operation',
   rows: [
     {
       id: 'operation-mine',

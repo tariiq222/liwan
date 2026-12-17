@@ -16,7 +16,6 @@ from .common import RUNS, VALID_IBAN, PayrollFinanceCase
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_hr.rules import LiwanHrRule
 from odoo.addons.liwan_hr.tests.common import set_hr_feature
-from odoo.addons.liwan_hr_finance.models.account_move import AccountMove as PayrollMove
 
 MONTH = '2026-11'
 PAYROLL_READ = ('hr.payroll.read', 'hr.employees.read')
@@ -261,7 +260,29 @@ class TestPayrollPosting(PayrollFinanceCase):
         kinds = self.env['account.move']._liwan_posting_kinds()
         self.assertEqual({'payroll_run', 'payroll_payment', 'payroll_eos_provision'} - set(kinds), set())
         self.assertFalse(any(kinds[name].system for name in kinds if name.startswith('payroll_')))
+        self.assertEqual(kinds['payroll_run'].policy, 'payroll_entry')
+        self.assertEqual(kinds['payroll_eos_provision'].policy, 'payroll_entry')
+        self.assertEqual(kinds['payroll_payment'].policy, 'salary_payment')
         self.assertIn('entry', kinds)
+
+    def test_separated_run_uses_the_same_draft_and_requires_the_bridge_to_post(self):
+        self.configure_payroll_approvals()
+        run = self._approved_run([self.e1, self.e2], MONTH)
+        first = self._post(run['id'])
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(first.json()['state'], 'approved')
+        draft = self.env['account.move'].browse(first.json()['finance']['draft_entry_id'])
+        self.assertEqual((draft.state, draft._liwan_posting_kind().name), ('draft', 'payroll_run'))
+        self.assertFalse(self.env['hr.payslip.run'].browse(run['id']).liwan_move_id)
+        with self.assertRaises(UserError):
+            draft.write({'ref': 'Not from the run'})
+        self.assertEqual(self._post(run['id']).status_code, 403)
+        finisher = self.user_with('pp_finisher', [*PAYROLL_READ, *POSTING])
+        self.login_as(finisher)
+        self.assertIn(self.api('POST', f'/api/v1/finance/entries/{draft.id}/post').status_code, (403, 422))
+        finished = self._post(run['id'], finisher)
+        self.assertEqual(finished.status_code, 200, finished.text)
+        self.assertEqual((finished.json()['state'], finished.json()['finance']['entry_id']), ('posted', draft.id))
 
     def test_a_run_posts_as_the_payroll_run_kind(self):
         run = self.env['hr.payslip.run'].browse(self._approved_run([self.e1, self.e2], MONTH)['id'])
@@ -486,7 +507,7 @@ class TestPayrollAccountingRace(TransactionCase):
                 Model.unlink(env['account.partial.reconcile'].search([
                     '|', ('debit_move_id.move_id', 'in', moves.ids), ('credit_move_id.move_id', 'in', moves.ids),
                 ]))
-                super(PayrollMove, moves.with_context(force_delete=True)).unlink()
+                Model.unlink(moves.with_context(force_delete=True))
             if run:
                 # The engine refuses to delete a payslip that is not draft; its own reset action lifts that.
                 run.slip_ids.action_payslip_draft()

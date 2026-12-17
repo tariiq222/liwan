@@ -35,6 +35,15 @@ function options(query: Record<string, string> = {}, patch: SharedRenderOptions 
 const showView = { default: slot<{ view?: string }>(({ view }) => h('p', `view:${view}`)) }
 
 describe('SharedListPage', () => {
+  it('uses the shell icon unless the page supplies its own', async () => {
+    const opts = options({}, { globals: { usePageApp: () => Vue.ref({ icon: 'i-lucide-layout-grid' }) } })
+    const props = { title: 'Notifications' }
+    expect(await renderShared('ListPage', props, {}, opts)).toContain('i-lucide-layout-grid')
+    const html = await renderShared('ListPage', { ...props, icon: 'i-lucide-bell' }, {}, opts)
+    expect(html).toContain('i-lucide-bell')
+    expect(html).not.toContain('i-lucide-layout-grid')
+  })
+
   it('passes backTo and backLabel to the header for a back link', async () => {
     const html = await renderShared('ListPage', { title: 'أرشيف', backTo: '/tasks', backLabel: 'عودة' }, {}, options())
     expect(html).toContain('href="/tasks"')

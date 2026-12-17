@@ -2,6 +2,7 @@
 import EntryForm from './EntryForm.vue'
 import EntryLinesPanel from './EntryLinesPanel.vue'
 import { entryDraftFromRecord } from './entryLines'
+import FinanceApprovalPanel from '../FinanceApprovalPanel.vue'
 import FinanceBlockedNotice from '../FinanceBlockedNotice.vue'
 import type { EntryRecordState } from './useEntryRecord'
 
@@ -14,6 +15,13 @@ defineProps<{ record: EntryRecordState }>()
   <UAlert v-if="record.actionError" role="alert" color="error" variant="subtle" :title="record.actionError" data-testid="finance-entry-action-error" />
   <template v-if="record.entry">
     <FinanceBlockedNotice v-if="record.actions" :reasons="record.actions.reasons" />
+    <FinanceApprovalPanel
+      family="entries"
+      :record-id="record.entry.id"
+      :approval="record.entry.approval"
+      :disabled="record.busy"
+      @conflict="record.retry()"
+    />
     <SharedInlineConfirm
       v-if="record.confirmation"
       :title="record.confirmation.title"
@@ -26,7 +34,7 @@ defineProps<{ record: EntryRecordState }>()
       @cancel="record.confirming = null"
     />
     <EntryForm
-      v-if="record.editing && record.actions?.can('edit')"
+      v-if="record.editing && record.actions?.can('edit') && !record.entry.approval.frozen"
       :record-id="record.entry.id"
       :initial="entryDraftFromRecord(record.entry)"
       :back-to="record.backTo"

@@ -10,3 +10,10 @@ class TestFinanceAiAgent(AiAgentCase):
 
     def test_the_agent_and_its_tools_follow_the_capabilities(self):
         self.assert_agent_follows_capabilities()
+
+    def test_cheque_tool_exposes_status_not_bank_details(self):
+        tool = self.env['liwan.ai.tool.registry']._liwan_ai_tool_map()['finance.list_cheques']
+        self.assertEqual((tool['kind'], tool['capability']), ('read', 'finance.payments.read'))
+        self.assertEqual(tool['route'], {'method': 'GET', 'path': '/api/v1/finance/cheques'})
+        self.assertIn('items[].cheque_status', tool['result_summary'])
+        self.assertNotIn('items[].cheque_bank_name', tool['result_summary'])

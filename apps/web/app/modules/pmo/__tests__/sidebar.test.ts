@@ -7,9 +7,8 @@ const route = (path: string, query: Record<string, unknown> = {}): AppSidebarRou
 const activeRows = (current: AppSidebarRoute) => projectsSidebar.rows.filter(item => item.active(current)).map(item => item.id)
 
 describe('the projects sidebar menu', () => {
-  it('is the pmo manifest menu: a create link, four flat rows and the recent projects', () => {
+  it('is the pmo manifest menu: four flat rows and the recent projects', () => {
     expect(manifest.sidebar).toBe(projectsSidebar)
-    expect(manifest.contextLinks?.('/projects').find(link => link.id === projectsSidebar.create)).toMatchObject({ pinned: true, capability: 'pmo.projects.create' })
     expect(projectsSidebar.rows.map(item => [item.id, item.capability])).toEqual([
       ['project-dashboard', 'pmo.projects.read'], ['projects', 'pmo.projects.read'], ['tasks', 'pmo.tasks.read'], ['projects-attention', 'pmo.projects.read'],
     ])

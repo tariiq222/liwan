@@ -130,7 +130,7 @@ def _fiscal_years(company):
 
 def _blockers(company, plan):
     """Why the year cannot be closed now, in the order a close reports them: ``[(code, message, details)]``."""
-    blockers = []
+    blockers = request.env['liwan.finance.fx.revaluation']._liwan_lock_blockers(company, plan['date_to'])
     if plan['date_to'] >= fields.Date.context_today(request.env.user):
         blockers.append(('year_not_ended', f'fiscal year {plan["year"]} has not ended yet', {}))
     drafts = request.env['account.move'].search_count([
@@ -185,7 +185,7 @@ def _post_closing_entry(plan):
 
 
 def _create_and_post(plan, name):
-    entry = request.env['account.move'].create({
+    entry = request.env['account.move']._liwan_closing_entry({
         'move_type': 'entry',
         'journal_id': plan['journal'].id,
         'date': plan['date_to'],

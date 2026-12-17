@@ -1,4 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from .approval import dump_approval
 from .common import UNSET, dump_day, dump_number, dump_ref
 from .parsing import (
     parse_day,
@@ -56,14 +57,16 @@ def exchange_difference(payment):
     return company.currency_id.round(total)
 
 
-def dump_payment(payment, write_block=UNSET):
+def dump_payment(payment, write_block=UNSET, *, detail=True):
     """``write_block`` is the tenant's write refusal when the caller already knows it (a list asks once)."""
-    unallocated = payment.currency_id.round(unallocated_amount(payment))
-    invoices = allocated_invoices(payment)
-    return {
+    draft = payment.state == 'draft'
+    unallocated = 0 if draft else payment.currency_id.round(unallocated_amount(payment))
+    invoices = payment.env['account.move'] if draft else allocated_invoices(payment)
+    result = {
         'id': payment.id,
         'name': dump_number(payment.name),
         'payment_type': payment.payment_type,
+        'is_cheque': payment.liwan_is_cheque,
         'partner_type': payment.partner_type,
         'state': payment.state,
         'partner': dump_ref(payment.partner_id),
@@ -73,15 +76,24 @@ def dump_payment(payment, write_block=UNSET):
         'currency': payment.currency_id.name,
         'amount': payment.amount,
         'unallocated': unallocated,
-        'exchange_difference': exchange_difference(payment),
+        'exchange_difference': 0 if draft else exchange_difference(payment),
+        'approval': dump_approval(payment, detail=detail),
         'invoices': [dump_ref(invoice) for invoice in invoices],
         **payment.env['liwan.finance.actions']._liwan_payment_actions(payment, unallocated, invoices, write_block),
     }
+    if detail:
+        pair = payment.paired_internal_transfer_payment_id
+        result['paired_payment'] = {'id': pair.id, 'name': dump_number(pair.name)} if pair else None
+        result['intended_allocations'] = [
+            {'invoice': dump_ref(row.move_line_id.move_id), 'amount': row.amount, 'currency': row.currency_id.name}
+            for row in payment.liwan_intent_ids
+        ]
+    return result
 
 
 def dump_payments(payments):
     write_block = payments.env['liwan.finance.actions']._liwan_write_block()
-    return [dump_payment(payment, write_block) for payment in payments]
+    return [dump_payment(payment, write_block, detail=False) for payment in payments]
 
 
 def parse_payment_register(payload):

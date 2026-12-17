@@ -29,6 +29,9 @@ const VALUES = {
   purchase_lock_date: null as string | null,
   hard_lock_date: '2026-01-01' as string | null,
   transfer_account: null as { id: number; name: string } | null,
+  currency_exchange_journal: null as { id: number; name: string } | null,
+  income_currency_exchange_account: null as { id: number; name: string } | null,
+  expense_currency_exchange_account: null as { id: number; name: string } | null,
 }
 
 const baseline = () => financeFiscalDraftFromValues(VALUES)
@@ -43,6 +46,7 @@ describe('the fiscal draft and its delta', () => {
     expect(baseline()).toEqual({
       fiscalyear_last_day: '31', fiscalyear_last_month: '12', transfer_account_id: null,
       fiscalyear_lock_date: '2026-06-30', tax_lock_date: null, sale_lock_date: null, purchase_lock_date: null,
+      currency_exchange_journal_id: null, income_currency_exchange_account_id: null, expense_currency_exchange_account_id: null,
     })
     expect(financeFiscalDelta(baseline(), baseline())).toBeNull()
   })
@@ -78,6 +82,35 @@ describe('the transfer account', () => {
     expect(financeFiscalIssues(cleared, withAccount())).toEqual([{ field: 'transfer_account_id', code: 'transferAccountCannotClear' }])
     expect(financeFiscalDelta(cleared, withAccount())).toBeNull()
     expect(financeFiscalIssues(baseline(), baseline())).toEqual([])
+  })
+})
+
+describe('the exchange setup fields', () => {
+  const withExchange = () => financeFiscalDraftFromValues({
+    ...VALUES,
+    currency_exchange_journal: { id: 5, name: 'MISC' },
+    income_currency_exchange_account: { id: 11, name: 'Gain' },
+    expense_currency_exchange_account: { id: 12, name: 'Loss' },
+  })
+
+  it('are read from the saved setup and sent only when they changed', () => {
+    expect(withExchange().currency_exchange_journal_id).toBe(5)
+    expect(withExchange().income_currency_exchange_account_id).toBe(11)
+    expect(withExchange().expense_currency_exchange_account_id).toBe(12)
+    expect(financeFiscalDelta(withExchange(), withExchange())).toBeNull()
+    expect(financeFiscalDelta({ ...baseline(), currency_exchange_journal_id: 5 }, baseline())).toEqual({ currency_exchange_journal_id: 5 })
+    expect(financeFiscalDelta({ ...withExchange(), income_currency_exchange_account_id: 13 }, withExchange()))
+      .toEqual({ income_currency_exchange_account_id: 13 })
+  })
+
+  it('can be cleared and travel with the other changed fields', () => {
+    expect(financeFiscalIssues({ ...withExchange(), expense_currency_exchange_account_id: null }, withExchange())).toEqual([])
+    expect(financeFiscalDelta({ ...withExchange(), expense_currency_exchange_account_id: null }, withExchange()))
+      .toEqual({ expense_currency_exchange_account_id: null })
+    expect(financeFiscalDelta({ ...withExchange(), currency_exchange_journal_id: null, tax_lock_date: '2026-07-31' }, withExchange()))
+      .toEqual({ tax_lock_date: '2026-07-31', currency_exchange_journal_id: null })
+    expect(financeFiscalDelta(baseline(), withExchange()))
+      .toEqual({ currency_exchange_journal_id: null, income_currency_exchange_account_id: null, expense_currency_exchange_account_id: null })
   })
 })
 

@@ -96,6 +96,44 @@ class PayrollFinanceCase(AnalyticCase):
         """The ``accounts`` body of the settings route with every role set (``overrides`` replace ids)."""
         return {**{role: account.id for role, account in self.accounts.items()}, **overrides}
 
+    def configure_payroll_approvals(self, kind='payroll_entry', *, review=False):
+        self.reviewer = self.user_with('pf_policy', [
+            'hr.employees.read', 'hr.payroll.read', 'finance.setup.read', 'finance.setup.manage',
+            'finance.entries.read', 'finance.payments.read', 'finance.invoices.read', 'finance.approvals.review',
+        ])
+        self.login_as(self.reviewer)
+        settings = '/api/v1/finance/settings'
+        revision = self.api('GET', settings).json()['revision']
+        change = self.api('PATCH', settings, json={
+            'revision': revision, 'modules': {'approvals': True}, 'payment_posting_mode': 'draft_then_post',
+        })
+        self.assertEqual(change.status_code, 200, change.text)
+        row = {'segregation': 'creator_cannot_post'}
+        if review:
+            path = f'/api/v1/finance/approval-processes/{kind}/default'
+            process = self.api('POST', path, json={'revision': change.json()['revision']})
+            self.assertEqual(process.status_code, 201, process.text)
+            row.update(approval='always', segregation='create_approve_post')
+        response = self.api('PATCH', settings, json={
+            'revision': self.api('GET', settings).json()['revision'], 'policy': {kind: row},
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def review_payroll(self, doc, action='approve'):
+        self.login_as(self.reviewer)
+        family = 'entries' if doc._name == 'account.move' else 'payments'
+        path = f'/api/v1/finance/{family}/{doc.id}/approval'
+        current = self.api('GET', path)
+        self.assertEqual(current.status_code, 200, current.text)
+        review = current.json()
+        self.assertEqual(review['status'], 'pending')
+        result = self.api('POST', f'{path}/{action}', json={
+            'request_id': review['request_id'], 'revision': review['revision'], 'comment': 'Checked against payroll',
+        })
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()['state'], 'draft')
+        return review['request_id']
+
     @classmethod
     def full_settings(cls):
         """A stored settings record with every account, as the finance manager would save it."""

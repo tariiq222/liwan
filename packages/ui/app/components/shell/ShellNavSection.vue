@@ -3,13 +3,14 @@ import { createReusableTemplate } from '@vueuse/core'
 import type { ShellNavigationLink, ShellQuickItem } from '../../types/shell'
 
 // A run of sidebar rows under an optional heading. A row with `children` is a branch: its button opens and closes
-// the nested rows, and the branch that holds the current page opens by itself. Props only: the app supplies the rows.
+// the nested rows, and the branch that holds the current page opens by itself. In the icon strip a branch opens a
+// flyout beside its icon instead, and a small arrow on the icon's corner says so. Props only: the app supplies the rows.
 const props = withDefaults(defineProps<{
   /** Accessible name of the group (the heading when there is one). */
   label: string
   title?: string
-  /** An icon-only link at the end of the heading (the pinned list's edit link); `label` is its accessible name and tooltip. */
-  action?: { label: string; to: string; icon: string }
+  /** Text action beside the heading, used for editing pinned applications. */
+  action?: { label: string; to: string }
   items: ShellNavigationLink[]
   /** Prefix of every row's test id, so the drawer copy and the column never share one. */
   testIdPrefix?: string
@@ -65,9 +66,11 @@ const testId = (row: ShellNavigationLink) => `${props.testIdPrefix ?? ''}${row.t
                 :data-testid="testId(row)"
                 :disabled="!props.hydrated"
               >
-                <span data-slot="icon" aria-hidden="true"><UIcon :name="row.icon" class="liwan-shell-icon" /></span>
+                <span data-slot="icon" aria-hidden="true">
+                  <UIcon :name="row.icon" class="liwan-shell-icon" />
+                  <span class="liwan-side-marker"><UIcon name="i-lucide-chevron-right" class="rtl:rotate-180" /></span>
+                </span>
                 <span data-slot="label">{{ row.label }}</span>
-                <UIcon data-slot="chevron" name="i-lucide-chevron-down" class="size-4 shrink-0" aria-hidden="true" />
               </button>
             </ShellTip>
           </template>
@@ -106,8 +109,8 @@ const testId = (row: ShellNavigationLink) => `${props.testIdPrefix ?? ''}${row.t
   <div class="liwan-side-group" role="group" :aria-label="props.title || props.label">
     <div v-if="props.title" class="liwan-side-heading">
       <h3>{{ props.title }}</h3>
-      <NuxtLink v-if="props.action" :to="props.action.to" class="liwan-side-action" :aria-label="props.action.label" :title="props.action.label" data-testid="side-section-action">
-        <UIcon :name="props.action.icon" class="size-4" aria-hidden="true" />
+      <NuxtLink v-if="props.action" :to="props.action.to" class="liwan-side-action" data-testid="side-section-action">
+        {{ props.action.label }}
       </NuxtLink>
     </div>
     <ReuseRows :rows="props.items" :path="[]" />

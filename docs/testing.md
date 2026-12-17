@@ -395,7 +395,9 @@ a disposable PostgreSQL database:
 
 The route probe (`deploy/ci/odoo_route_probe.py`, run inside `odoo-bin shell`) calls every parameterless
 `GET /api/v1` route of the probed modules through the real HTTP dispatch as a user holding every
-assignable role. An answering module's routes must return 2xx (400 or 422 when a route needs a query input
+assignable role. The entitlement features are switched on, and so are the tenant's own section switches of the
+working company (`SECTION_SETTINGS` in the probe: the finance sections), so a route behind a section answers instead of
+refusing with 403 `module_disabled`. An answering module's routes must return 2xx (400 or 422 when a route needs a query input
 the probe does not invent) and it must serve at least one such route; the routes of a switched-off side must
 refuse with 403 `feature_not_included`, and a module asked to answer needs at least one 2xx; a bridge's routes with one side off, and a shared service's routes
 (gated by the keys applications register, so closed with the application side) may refuse but never fail

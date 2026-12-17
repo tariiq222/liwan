@@ -33,7 +33,14 @@ async function archiveProcess() {
 </script>
 
 <template>
-  <SharedRecordSection variant="panel" :title="t('hr.leaveApproval.title')" :description="t('hr.leaveApproval.hint')">
+  <SharedRecordSection
+    variant="panel"
+    :title="t('hr.leaveApproval.title')"
+    :description="approval.process ? t('hr.leaveApproval.hint') : t('hr.leaveApproval.directHint')"
+  >
+    <template v-if="approval.can_manage && !approval.process && !confirming" #actions>
+      <UButton type="button" size="sm" color="neutral" variant="outline" icon="i-lucide-plus" :disabled="!hydrated" :label="t('hr.leaveApproval.default')" data-testid="hr-leave-approval-default" @click="confirming = true" />
+    </template>
     <UAlert v-if="message" role="alert" color="error" variant="subtle" :title="t('hr.leaveApproval.saveError')" :description="message" />
     <template v-if="approval.process">
       <ol class="space-y-3">
@@ -42,14 +49,15 @@ async function archiveProcess() {
           <p class="mt-1 truncate text-sm text-muted">{{ step.resolver_label ?? joinList(step.reviewers.map(person => person.name), t) }}</p>
         </SharedSubCard>
       </ol>
-      <UButton v-if="approval.can_manage && approval.href" class="mt-3" color="neutral" variant="outline" icon="i-lucide-pencil" :to="approval.href" :label="t('hr.leaveApproval.edit')" data-testid="hr-leave-approval-edit" />
-      <SharedInlineConfirm v-if="confirmingArchive" color="error" :title="t('hr.leaveApproval.disable')" :description="t('hr.leaveApproval.disableHint')" :confirm-label="t('hr.leaveApproval.disable')" :cancel-label="t('hr.leaveApproval.cancel')" :pending="archive.isPending.value" @confirm="archiveProcess" @cancel="confirmingArchive = false" />
-      <UButton v-else-if="approval.can_manage" class="mt-3" color="neutral" variant="outline" :disabled="!hydrated" :label="t('hr.leaveApproval.disable')" @click="confirmingArchive = true" />
+      <div v-if="approval.can_manage" class="mt-3 flex flex-wrap items-center gap-2">
+        <UButton v-if="approval.href" size="sm" color="neutral" variant="outline" icon="i-lucide-pencil" :to="approval.href" :label="t('hr.leaveApproval.edit')" data-testid="hr-leave-approval-edit" />
+        <UButton v-if="!confirmingArchive" type="button" size="sm" color="neutral" variant="outline" :disabled="!hydrated" :label="t('hr.leaveApproval.disable')" @click="confirmingArchive = true" />
+      </div>
+      <SharedInlineConfirm v-if="confirmingArchive" class="mt-3" color="error" :title="t('hr.leaveApproval.disable')" :description="t('hr.leaveApproval.disableHint')" :confirm-label="t('hr.leaveApproval.disable')" :cancel-label="t('hr.leaveApproval.cancel')" :pending="archive.isPending.value" @confirm="archiveProcess" @cancel="confirmingArchive = false" />
     </template>
     <template v-else>
       <p class="text-sm text-muted">{{ t('hr.leaveApproval.empty') }}</p>
-      <SharedInlineConfirm v-if="confirming" color="primary" :title="t('hr.leaveApproval.defaultConfirm')" :description="t('hr.leaveApproval.defaultHint')" :confirm-label="t('hr.leaveApproval.confirm')" :cancel-label="t('hr.leaveApproval.cancel')" :pending="isPending" @confirm="useDefault" @cancel="confirming = false" />
-      <UButton v-else-if="approval.can_manage" class="mt-3" color="neutral" variant="outline" icon="i-lucide-plus" :disabled="!hydrated" :label="t('hr.leaveApproval.default')" data-testid="hr-leave-approval-default" @click="confirming = true" />
+      <SharedInlineConfirm v-if="confirming" class="mt-3" color="primary" :title="t('hr.leaveApproval.defaultConfirm')" :description="t('hr.leaveApproval.defaultHint')" :confirm-label="t('hr.leaveApproval.confirm')" :cancel-label="t('hr.leaveApproval.cancel')" :pending="isPending" @confirm="useDefault" @cancel="confirming = false" />
     </template>
   </SharedRecordSection>
 </template>

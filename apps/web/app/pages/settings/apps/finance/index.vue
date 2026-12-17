@@ -11,8 +11,12 @@ import FiscalHardLockCard from '@/components/finance/FiscalHardLockCard.vue'
 import FiscalSetupCard from '@/components/finance/FiscalSetupCard.vue'
 import FinanceModulesCard from '@/components/finance/settings/FinanceModulesCard.vue'
 import FinancePresetsCard from '@/components/finance/settings/FinancePresetsCard.vue'
+import FinanceApprovalPolicyCard from '@/components/finance/settings/FinanceApprovalPolicyCard.vue'
 import FinanceBankImportCard from '@/components/finance/settings/FinanceBankImportCard.vue'
+import FinanceChequesSettingsCard from '@/components/finance/settings/FinanceChequesSettingsCard.vue'
+import FinanceCreditLimitCard from '@/components/finance/settings/FinanceCreditLimitCard.vue'
 import FinanceLockedPeriodCard from '@/components/finance/settings/FinanceLockedPeriodCard.vue'
+import FinanceCurrencyCard from '@/components/finance/settings/FinanceCurrencyCard.vue'
 import { financeSetupProgress } from '@/composables/finance/financeSetupSteps'
 import { financeSetupScopeToken } from '@/composables/finance/financeFiscalSetup'
 import { useFinanceSetup } from '@/composables/finance/useFinanceSetup'
@@ -93,7 +97,7 @@ const ZATCA_TONE = { not_started: 'neutral', compliance_checked: 'info', onboard
 
         <BranchStrictCard scope="finance" path="/api/v1/finance/branch-strictness" :can-read="can('finance.setup.read')" :can-edit="canManage" />
 
-        <FiscalSetupCard v-if="fiscalScope" :key="financeSetupScopeToken(fiscalScope)" :setup="data" :scope="fiscalScope" :can-edit="canManage" :context-changed="contextChanged" :reload-setup="reloadSetup" @context-changed="onContextChanged" @saved="contextChanged = false" />
+        <FiscalSetupCard v-if="fiscalScope" :key="financeSetupScopeToken(fiscalScope)" :setup="data" :scope="fiscalScope" :can-edit="canManage" :context-changed="contextChanged" :multi-currency="settings.data.value?.modules.multi_currency ?? false" :reload-setup="reloadSetup" @context-changed="onContextChanged" @saved="contextChanged = false" />
         <FiscalHardLockCard v-if="fiscalScope" :key="`hard-lock-${financeSetupScopeToken(fiscalScope)}`" :setup="data" :scope="fiscalScope" :can-edit="canManage" @context-changed="onContextChanged" @saved="contextChanged = false" />
 
         <SharedRecordSection variant="panel" :title="t('finance.setup.chart.title')" :description="t('finance.setup.chart.hint')" data-testid="finance-setup-chart">
@@ -135,14 +139,24 @@ const ZATCA_TONE = { not_started: 'neutral', compliance_checked: 'info', onboard
           <UAlert v-if="!settings.data.value.can_manage" color="info" variant="subtle" icon="i-lucide-lock" :title="t('finance.sections.readOnlyTitle')" :description="t('finance.sections.readOnly')" data-testid="finance-sections-readonly" />
           <FinancePresetsCard v-if="shows('presets') && presets.data.value" :settings="settings.data.value" :presets="presets.data.value.items" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" :reload-presets="reloadPresets" />
           <FinanceModulesCard :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
+          <FinanceApprovalPolicyCard :settings="settings.data.value" :currency="data?.company.currency ?? 'SAR'" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
           <FinanceBankImportCard :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
           <FinanceLockedPeriodCard :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
+          <FinanceChequesSettingsCard :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
+          <FinanceCurrencyCard v-if="shows('currency') && settings.data.value.modules.multi_currency" :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
         </template>
       </SharedPageState>
     </section>
     <section v-if="shows('analytic')" v-show="inTab('analytic')" id="analytic" class="liwan-settings-anchor grid gap-(--liwan-gap-card)">
       <AnalyticPlansSection />
       <AnalyticAccountsSection />
+    </section>
+    <section v-if="shows('credit-limits')" v-show="inTab('credit-limits')" class="grid gap-(--liwan-gap-card)">
+      <SharedPageState empty-icon="i-lucide-gauge" :loading="settings.isLoading.value" :error="settings.data.value ? null : settings.error.value" :empty="!settings.data.value" @retry="settings.refetch">
+        <template v-if="settings.data.value">
+          <FinanceCreditLimitCard :settings="settings.data.value" :currency="data?.company.currency ?? 'SAR'" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
+        </template>
+      </SharedPageState>
     </section>
     <section v-if="shows('closing')" v-show="inTab('closing')" id="closing" class="liwan-settings-anchor"><ClosingView /></section>
     <section v-if="shows('zatca')" v-show="inTab('zatca')" id="zatca" class="liwan-settings-anchor"><ZatcaView /></section>

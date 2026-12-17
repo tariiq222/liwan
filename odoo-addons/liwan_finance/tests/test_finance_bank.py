@@ -480,8 +480,6 @@ class TestFinanceBank(LiwanFinanceOcaCase):
         currency = self.company.currency_id
         branch = self.env['res.company'].create({'name': 'Bank Branch', 'parent_id': self.company.id, 'currency_id': currency.id})
         sibling = self.env['res.company'].create({'name': 'Bank Sibling', 'parent_id': self.company.id, 'currency_id': currency.id})
-        self._unlink_zatca(branch)
-        self._unlink_zatca(sibling)
         partner = self.env['res.partner'].create({'name': 'Branch scope customer', 'liwan_party': True})
         accounts = self.env['account.account'].search([('company_ids', 'in', self.company.ids)])
         receivable = self.partner.with_company(self.company).property_account_receivable_id
@@ -503,6 +501,8 @@ class TestFinanceBank(LiwanFinanceOcaCase):
                     'name': 'Branch scope', 'quantity': 1, 'price_unit': 333, 'account_id': income.id, 'tax_ids': [Command.clear()],
                 })],
             })
+            # A branch's journal can regain its EDI format when the first invoice is created.
+            self._unlink_zatca(company)
             invoice.action_post()
             return invoice
 
@@ -540,8 +540,6 @@ class TestFinanceBank(LiwanFinanceOcaCase):
         (in_parent | in_sibling).invalidate_recordset()
         self.assertEqual((in_parent.amount_residual, in_sibling.amount_residual), (333, 333))
 
-        # Standalone (l10n_sa_edi present), the branch journals carry the ZATCA format again here; take it off as above.
-        self._unlink_zatca(branch)
         in_branch = open_item(branch)
         # The branch item is a candidate in principle: reconcilable, open and readable by the branch user.
         item = self.receivable(in_branch)

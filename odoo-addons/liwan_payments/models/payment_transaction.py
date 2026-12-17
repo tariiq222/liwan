@@ -33,6 +33,7 @@ PAYMOB_CHECKOUT = Domain([
 ])
 INQUIRY_ORDER = 'liwan_gateway_checked_at asc nulls first, create_date, id'
 INQUIRY_MISMATCHES = {'order_mismatch', 'amount_mismatch', 'currency_mismatch', 'checkout_changed', 'company_mismatch'}
+PAYMOB_CAPTURE_FLAGS = ('is_auth', 'is_capture', 'is_standalone_payment', 'is_voided', 'is_refunded')
 
 
 class PaymobCheckout(NamedTuple):
@@ -106,6 +107,39 @@ class PaymentTransaction(models.Model):
         if collector is not None:
             collector.items.append(processed)
         return processed
+
+    def _apply_updates(self, payment_data):
+        """Ensure Paymob only marks a transaction ``done`` when signed flags prove capture.
+
+        Stock ``payment_paymob`` maps any non-pending ``success=true`` notification to ``done``, which would treat
+        an uncaptured authorization, voided or refunded notification as collected funds.
+        """
+        if (
+            self.provider_code == 'paymob'
+            and payment_data.get('pending') != 'true'
+            and payment_data.get('success') == 'true'
+        ):
+            is_voided = payment_data.get('is_voided') == 'true'
+            is_refunded = payment_data.get('is_refunded') == 'true'
+            is_auth = payment_data.get('is_auth') == 'true'
+            is_capture = payment_data.get('is_capture') == 'true'
+            is_standalone = payment_data.get('is_standalone_payment') == 'true'
+            if is_voided or is_refunded:
+                self._set_error(self.env._('Paymob transaction is voided or refunded and cannot confirm capture.'))
+                return None
+            if is_auth and not is_capture:
+                if self.provider_id.support_manual_capture:
+                    self._set_authorized()
+                else:
+                    self._set_pending(
+                        state_message=self.env._('Paymob transaction is authorized and awaiting capture.'),
+                        extra_allowed_states=('error',),
+                    )
+                return None
+            if not (is_capture or is_standalone):
+                self._set_error(self.env._('Paymob transaction does not confirm capture.'))
+                return None
+        return super()._apply_updates(payment_data)
 
     def _liwan_payments_rejects(self, payment_data):
         """Whether the stock amount/currency validation rejects ``payment_data`` for this transaction."""
@@ -241,8 +275,9 @@ class PaymentTransaction(models.Model):
                     return reason
 
                 # Stock normalizes a webhook; pass only the fields necessary to settle an inquiry.
+                inquiry_fields = ('id', 'order', 'amount_cents', 'currency', 'success', 'pending', *PAYMOB_CAPTURE_FLAGS)
                 normalized = PaymobController._normalize_response({
-                    key: data[key] for key in ('id', 'order', 'amount_cents', 'currency', 'success', 'pending')
+                    key: data[key] for key in inquiry_fields if key in data
                 } | {'data': {}}, None)
                 tx = self.with_company(identity.company_id)
                 tx._process('paymob', normalized)
@@ -265,6 +300,7 @@ class PaymentTransaction(models.Model):
             or type(data.get('success')) is not bool or type(data.get('pending')) is not bool
             or type(data.get('amount_cents')) is not int or data['amount_cents'] < 0
             or not isinstance(data.get('currency'), str) or not data['currency']
+            or any(key in data and type(data[key]) is not bool for key in PAYMOB_CAPTURE_FLAGS)
         ):
             return 'invalid_response'
         if str(order['id']) != self.provider_reference or order['merchant_order_id'] != self.reference:
@@ -276,5 +312,11 @@ class PaymentTransaction(models.Model):
         if data['pending']:
             return 'pending'
         if not data['success']:
+            return 'not_captured'
+        if data.get('is_voided') or data.get('is_refunded'):
+            return 'not_captured'
+        if data.get('is_auth') and not data.get('is_capture'):
+            return 'not_captured'
+        if not (data.get('is_capture') or data.get('is_standalone_payment')):
             return 'not_captured'
         return None

@@ -2,8 +2,8 @@
 import { formatDate } from '@liwan/ui/app/utils/formatDate'
 import { useForgetDevices, useRememberedDevices } from './rememberedDevices'
 
-// The browsers that skip the code step, with one inline confirmation to forget every other one. Nothing here is a
-// secret: the server never sends a device token to page code, and the device in use is always kept.
+// The browsers that skip the code step, with one inline confirmation to forget the remembered devices. Nothing here is a
+// secret: the server never sends a device token to page code and has no current-device flag, so any listed device may be another one.
 const { t } = useI18n()
 const toast = useToast()
 const hydrated = useHydrated()
@@ -47,7 +47,7 @@ async function forgetOthers() {
       />
       <UButton
         v-else-if="devices.length" type="button" color="error" variant="outline" icon="i-lucide-shield-off"
-        class="self-start" :label="t('account.devicesForgetAll')" :disabled="!hydrated"
+        class="justify-self-start" :label="t('account.devicesForgetAll')" :disabled="!hydrated"
         data-testid="account-devices-forget" @click="confirming = true"
       />
     </div>

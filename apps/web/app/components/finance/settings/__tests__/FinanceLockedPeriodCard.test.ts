@@ -11,9 +11,34 @@ vi.mock('@/composables/finance/useFinanceSettings', () => ({
   useSaveFinanceSettings: () => ({ mutateAsync: save, isPending: ref(false) }),
 }))
 
+const defaultRow = { segregation: 'off' as const, approval: 'off' as const, threshold: 0, process_id: null }
 const settings: FinanceSettings = {
   modules: { assets: true, budgets: true, analytic: true, multi_currency: false, recurring: false, cheques: false, approvals: false },
-  statement_locked_lines: 'refuse_file', locked_depreciation: 'carry_forward', locked_bill_date: 'first_open_period', can_manage: true, revision: 4,
+  cheques_postdated: 'off',
+  statement_locked_lines: 'refuse_file',
+  locked_depreciation: 'carry_forward',
+  locked_bill_date: 'first_open_period',
+  fx_revaluation_method: 'open_items',
+  fx_reversal: 'next_day',
+  payment_posting_mode: 'immediate',
+  approved_invoice_max_age_days: null,
+  policy: {
+    customer_invoice: { ...defaultRow, invoice_date_on_post: 'keep' },
+    vendor_bill: { ...defaultRow },
+    payment: { ...defaultRow },
+    entry: { ...defaultRow },
+  },
+  branch_policy: 'own',
+  policy_source: { id: 1, name: 'شركة المثال' },
+  policy_inherited: false,
+  policy_read_only: false,
+  effective_source_revision: 4,
+  own_policy: null,
+  pending_approval_count: 0,
+  credit_limit_mode: 'off',
+  account_default_credit_limit: 0,
+  can_manage: true,
+  revision: 4,
 }
 
 afterEach(() => {

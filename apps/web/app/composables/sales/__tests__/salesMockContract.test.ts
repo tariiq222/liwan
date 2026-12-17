@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { CrmOpportunitySchema, FinanceInvoiceDetailSchema, PersonRefSchema, SalesOrderListSchema, SalesOrderSchema, SalesPublicQuotationSchema, SalesQuotationAcceptSchema, SalesQuotationDeclineSchema, SalesSettingsSchema } from '@liwan/contracts'
+import { CrmOpportunitySchema, FinanceInvoiceDetailSchema, PersonRefSchema, SalesOrderConfirmSchema, SalesOrderListSchema, SalesOrderSchema, SalesPublicQuotationSchema, SalesQuotationAcceptSchema, SalesQuotationDeclineSchema, SalesSettingsSchema } from '@liwan/contracts'
 import { crmPreviewData, crmPreviewWrite } from '../../../../e2e/crm-ui-preview-data.mjs'
 import { handlePublicSales, handleSales } from '../../../../e2e/sales-mock-routes.mjs'
 
@@ -69,7 +69,10 @@ describe('sales mock', () => {
   })
 
   it('moves documents through the state table and refuses any other move', async () => {
-    expect(SalesOrderSchema.parse((await call('POST', '/api/v1/sales/orders/1/confirm')).body).state).toBe('confirmed')
+    const confirmed = SalesOrderConfirmSchema.parse((await call('POST', '/api/v1/sales/orders/1/confirm')).body)
+    expect(confirmed.state).toBe('confirmed')
+    expect(confirmed.warnings).toEqual([])
+    expect((await call('GET', '/api/v1/sales/orders/1')).body).not.toHaveProperty('warnings')
     expect(SalesOrderSchema.parse((await call('POST', '/api/v1/sales/orders/1/lock')).body).locked).toBe(true)
     expect((await call('POST', '/api/v1/sales/orders/1/cancel')).body).toMatchObject({ code: 'transition_forbidden' })
     expect(SalesOrderSchema.parse((await call('POST', '/api/v1/sales/orders/1/unlock')).body).locked).toBe(false)
@@ -443,7 +446,7 @@ describe('sales mock', () => {
       turnOn()
       const first = SalesOrderSchema.parse((await quote(2)).body)
       const confirmed = await confirm(first.id)
-      expect(SalesOrderSchema.parse(confirmed.body)).toMatchObject({ state: 'confirmed', opportunity: { status: 'won' } })
+      expect(SalesOrderConfirmSchema.parse(confirmed.body)).toMatchObject({ state: 'confirmed', opportunity: { status: 'won' }, warnings: [] })
       expect(lead(2)).toMatchObject({ status: 'won', final_price: 240, expected_revenue: 240, package: null })
       const second = SalesOrderSchema.parse((await quote(2)).body)
       await confirm(second.id, [{ kind: 'product', product_id: 1, quantity: 1 }])

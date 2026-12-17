@@ -77,7 +77,29 @@
         "currency": "Currency",
         "currencyHelp": "Leave empty for the company currency.",
         "defaultAccount": "Cash or bank account",
-        "defaultAccountHelp": "The account whose balance this journal is. Create it in the chart of accounts first."
+        "defaultAccountHelp": "The account whose balance this journal is. Create it in the chart of accounts first.",
+        "bankSection": "Bank and cheque settings",
+        "bankAccNumber": "Bank account number",
+        "bankAccNumberHelp": "Links the journal to a bank account and is used when printing issued cheques.",
+        "bankName": "Bank name",
+        "methodsHelp": "Choose the transit account of every payment method this journal uses.",
+        "methodAccount": "{method} account",
+        "methodManualHelp": "The reconcilable transit account that received cheques post into.",
+        "methodCheckPrintingHelp": "The reconcilable transit account that issued cheques post into.",
+        "checkManualSequencing": "Manual cheque numbering",
+        "checkManualSequencingHelp": "When on, an issued cheque takes its sequence number from the journal when it posts.",
+        "checkNextNumber": "Next cheque number",
+        "checkNextNumberHelp": "Digits only. Leave empty to keep the current sequence.",
+        "errors": {
+          "bankAccountRequired": "Enter the bank account number before naming the bank.",
+          "checkNextNumber": "Use digits only, from 1 to 18.",
+          "bankAccountUnsettled": "A bank account cannot be added to this journal while it has unsettled incoming cheques or draft deposits. Settle or delete them first.",
+          "bankAccountInvalid": "The bank account number could not be linked to this journal. Check the number and try again.",
+          "currencyUnsettled": "The currency of this journal cannot change while it has unsettled cheques or draft deposits. Settle or delete them first.",
+          "currencyInvalid": "Choose a currency that is available for this company.",
+          "methodUnsettled": "This payment method account cannot change while unsettled cheques or draft deposits of this journal depend on it. Settle or delete them first.",
+          "methodInvalid": "Choose a current asset or current liability account that allows reconciliation, or the journal's default account."
+        }
       },
       "confirm": {
         "archiveTitle": "Archive the journal \"{name}\"?",
@@ -102,7 +124,8 @@
       },
       "amountTypes": {
         "percent": "Percent",
-        "fixed": "Fixed amount"
+        "fixed": "Fixed amount",
+        "division": "Tax included (division)"
       },
       "columns": {
         "name": "Name",
@@ -240,8 +263,76 @@
         "unarchiveDescription": "It comes back to the asset form."
       }
     },
+    "fiscalPositions": {
+      "title": "Fiscal positions",
+      "description": "Automatic or manual tax mapping rules by partner. Automatic localization positions stay protected from renaming or archival; you can create manual positions for the current company.",
+      "new": "New fiscal position",
+      "recordTitle": "Fiscal position",
+      "editTitle": "Edit fiscal position",
+      "empty": "No fiscal positions yet.",
+      "search": "Search by name",
+      "actionsNamed": "Actions for fiscal position {name}",
+      "protectedBadge": "Protected",
+      "protectedEdge": "Protected localization edge",
+      "editableEdge": "Editable",
+      "protectedEditNote": "This is an automatic localization fiscal position: its name, detection rules and protected localization mappings cannot be changed or archived. You may add additional mappings that leave stock treatment intact.",
+      "ancestorReadOnly": "This fiscal position belongs to an ancestor company and can only be modified or archived from its owning company.",
+      "footer": "Showing {shown} of {total} fiscal position | Showing {shown} of {total} fiscal positions",
+      "modes": {
+        "automatic": "Automatic",
+        "manual": "Manual"
+      },
+      "columns": {
+        "name": "Name",
+        "mode": "Application",
+        "company": "Owning company"
+      },
+      "actions": {
+        "view": "View details",
+        "createDedicatedTax": "Create dedicated tax in Taxes",
+        "reloadLatest": "Reload latest version"
+      },
+      "detail": {
+        "mappingsTitle": "Tax mappings",
+        "noMappings": "No tax replacement mappings configured for this position.",
+        "protection": "Protection",
+        "mappingCount": "Mappings",
+        "memberTaxesTitle": "Membership-only taxes",
+        "memberTaxesHint": "Taxes linked to this position without an original tax; preserved unchanged when mappings are edited.",
+        "memberTaxesPreserved": "{count} membership-only tax stays linked unchanged when you save. | {count} membership-only taxes stay linked unchanged when you save."
+      },
+      "form": {
+        "name": "Fiscal position name",
+        "mappings": "Tax mappings",
+        "mappingsHint": "Pick a domestic source tax and a dedicated destination tax of the same use (sales or purchases).",
+        "mappingsEmpty": "No tax mappings yet. Add a mapping or save the position without mappings.",
+        "sourceTax": "Source tax",
+        "destinationTax": "Destination tax",
+        "selectTax": "Choose a tax",
+        "addMapping": "Add tax mapping",
+        "removeMapping": "Remove mapping {row}"
+      },
+      "validation": {
+        "self": "A tax cannot map to itself.",
+        "duplicate": "This source and destination tax pair is duplicated.",
+        "cycle": "Tax mappings cannot chain or form cycles where a destination also appears as a source."
+      },
+      "confirm": {
+        "archiveTitle": "Archive the fiscal position \"{name}\"?",
+        "archiveDescription": "It disappears from pickers while preserving its links. Automatic positions or positions assigned to partners or open drafts cannot be archived.",
+        "unarchiveTitle": "Restore the fiscal position \"{name}\"?",
+        "unarchiveDescription": "It comes back to the pickers."
+      }
+    },
     "errors": {
-      "journal_has_drafts": "This journal still has draft entries. Post or delete them before archiving the journal."
+      "journal_has_drafts": "This journal still has draft entries. Post or delete them before archiving the journal.",
+      "cheques_unsettled": "This journal cannot be archived while it has unsettled cheques or draft deposits. Settle or delete them first.",
+      "protected_position": "This protected localization record or tax mapping cannot be changed or archived.",
+      "shared_tax_mapping": "This destination tax is already used or shared by another fiscal position with different source taxes. Create a dedicated unused destination tax in Taxes.",
+      "position_in_use": "This record is currently assigned to partners, open drafts, or active fiscal position mappings and cannot be changed or archived yet.",
+      "invalid_tax_mapping": "Invalid tax mapping: both taxes must be active, share the same use and country, use a domestic source, avoid cycles, and not generically remap required import VAT or withholding taxes.",
+      "tax_setup_missing": "One of the mapped taxes is archived or missing. Restore the archived tax in Taxes before unarchiving this fiscal position.",
+      "conflict": "This fiscal position changed after you opened it. Reload the latest version and apply your edit again."
     }
   }
 }

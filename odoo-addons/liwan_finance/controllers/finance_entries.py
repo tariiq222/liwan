@@ -9,6 +9,7 @@ from .common import (
     list_page,
     parse_choice,
     require_capability,
+    require_finance_module,
     state_summary,
 )
 from .finance_partners import company_partners_domain
@@ -46,6 +47,8 @@ def manual_entries_domain():
         ('company_id', 'in', request.env.companies.ids),
         ('move_type', '=', 'entry'),
         ('origin_payment_id', '=', False),
+        ('liwan_check_deposit_id', '=', False),
+        ('liwan_bounced_payment_id', '=', False),
         ('statement_line_id', '=', False),
         ('tax_cash_basis_origin_move_id', '=', False),
         ('tax_cash_basis_rec_id', '=', False),
@@ -59,7 +62,20 @@ def _find_entry(entry_id):
     entry = request.env['account.move'].search([('id', '=', entry_id), *manual_entries_domain()], limit=1)
     if not entry:
         raise MissingError(request.env._('account.move %(id)s does not exist', id=entry_id))
+    if entry.liwan_fx_role and request.httprequest.method not in ('GET', 'HEAD'):
+        raise ApiError(422, 'fx_revaluation_managed', 'Manage this entry through its currency revaluation.')
     return entry
+
+
+def _find_readable_entry(entry_id):
+    cheque_entry = request.env['account.move'].search([
+        ('id', '=', entry_id), ('company_id', 'in', request.env.companies.ids), ('move_type', '=', 'entry'),
+        '|', ('liwan_check_deposit_id', '!=', False), ('liwan_bounced_payment_id', '!=', False),
+    ], limit=1)
+    if cheque_entry:
+        require_finance_module('cheques', cheque_entry.company_id)
+        return cheque_entry
+    return _find_entry(entry_id)
 
 
 def _line_command(line, index, company, stored):
@@ -151,7 +167,7 @@ class FinanceEntryController(http.Controller):
     @requires_feature('finance.enabled', operation='read')
     def get_entry(self, entry_id):
         require_capability('finance.entries.read')
-        return dump_entry_detail(_find_entry(entry_id))
+        return dump_entry_detail(_find_readable_entry(entry_id))
 
     @http.route('/api/v1/finance/entries', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { FinanceAnalyticDistributionInputSchema, FinanceAnalyticShareSchema } from './analytic'
+import { FinanceApprovalDetailSchema, FinanceApprovalSummarySchema } from './approvals'
 import { currency, day, FinanceRefSchema, financeActions, id, list, money, PATCH_MESSAGE, requirePatchField, text } from './shared'
 
 export const JournalEntryActionSchema = z.enum(['edit', 'delete', 'post', 'reset_to_draft', 'unreconcile'])
@@ -14,6 +15,7 @@ export const JournalEntrySchema = z.object({
   journal: FinanceRefSchema,
   currency,
   amount_total: z.number(),
+  approval: FinanceApprovalSummarySchema,
 }).strict()
 
 export const JournalEntryLineSchema = z.object({
@@ -27,6 +29,7 @@ export const JournalEntryLineSchema = z.object({
 }).strict()
 
 export const JournalEntryDetailSchema = JournalEntrySchema.extend({
+  approval: FinanceApprovalDetailSchema,
   lines: z.array(JournalEntryLineSchema),
   ...financeActions(JournalEntryActionSchema),
 }).strict()

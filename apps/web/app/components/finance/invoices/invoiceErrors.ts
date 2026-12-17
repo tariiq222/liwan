@@ -1,4 +1,5 @@
 import { FinanceZatcaSubmissionSchema, type FinanceZatcaSubmission } from '@liwan/contracts'
+import { financeApprovalErrorKey } from '../approvalErrors'
 
 /** API error codes the Finance pages explain in the user's language; any other code shows the server's own message. */
 const CODE_KEYS = {
@@ -20,11 +21,31 @@ const CODE_KEYS = {
   amount_exceeds_residual: 'amountExceedsResidual',
   journal_currency_mismatch: 'journalCurrencyMismatch',
   no_journal: 'noJournal',
+  module_disabled: 'moduleDisabled',
+  postdated_cheques_disabled: 'postdatedChequesDisabled',
+  cheque_account_not_reconcilable: 'chequeAccountNotReconcilable',
+  cheques_unsettled: 'chequesUnsettled',
+  postdated_cheques_open: 'postdatedChequesOpen',
+  cheque_not_mature: 'chequeNotMature',
+  cheque_bounced: 'chequeBounced',
+  cheque_in_deposit: 'chequeInDeposit',
+  cheque_already_cleared: 'chequeAlreadyCleared',
+  cheque_number_missing: 'chequeNumberMissing',
+  empty_deposit: 'emptyDeposit',
+  invalid_deposit_accounts: 'invalidDepositAccounts',
+  deposit_has_bounced_cheques: 'depositHasBouncedCheques',
+  deposit_already_cleared: 'depositAlreadyCleared',
+  purchase_nature_required: 'purchaseNatureRequired',
+  import_tax_mismatch: 'importTaxMismatch',
+  tax_setup_missing: 'taxSetupMissing',
+  fiscal_position_changed: 'fiscalPositionChanged',
+  invalid_tax_mapping: 'invalidTaxMapping',
 } as const
 
 export function financeErrorKey(code: string): string | null {
   const key = (CODE_KEYS as Record<string, string>)[code]
-  return key ? `financeDocuments.errors.${key}` : null
+  if (key) return `financeDocuments.errors.${key}`
+  return financeApprovalErrorKey(code)
 }
 
 /** The submission a failed ZATCA call carries in `details.submission`, with ZATCA's own codes and messages. */

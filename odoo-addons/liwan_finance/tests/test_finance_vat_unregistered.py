@@ -8,7 +8,7 @@ import importlib.util
 from pathlib import Path
 
 from odoo import Command
-from odoo.exceptions import UserError, ValidationError
+from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tests import tagged
 
 from .common import SAUDI_VAT, LiwanFinanceCase
@@ -174,7 +174,11 @@ class TestFinanceVatUnregistered(LiwanFinanceCase):
         with self.assertRaises(ValidationError):
             invoice.copy()
         untaxed = self.orm_invoice({})
-        untaxed.reversed_entry_id = note
+        with self.assertRaises(AccessError):
+            untaxed.reversed_entry_id = note
+        # Reversals carry their immutable origin from creation, not a later draft edit.
+        untaxed = untaxed.copy({'reversed_entry_id': note.id})
+        self.assertEqual(untaxed.reversed_entry_id, note)
         self.assertFalse(untaxed._liwan_credited_invoice())
         with self.assertRaises(ValidationError):
             untaxed.invoice_line_ids.tax_ids = [Command.set(self.sale_vat.ids)]

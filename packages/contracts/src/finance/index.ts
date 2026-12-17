@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import { FinanceAnalyticShareSchema } from './analytic'
+import { FinanceApprovalDetailSchema, FinanceApprovalSummarySchema } from './approvals'
+import { FinancePurchaseNatureSchema } from './fiscal-positions'
 import { currency, day, FinanceActionBlockReasonSchema, FinanceRefSchema, financeActions, id, list, money, PATCH_MESSAGE, requirePatchField, text } from './shared'
 import { FinanceZatcaModeSchema } from './setup'
 import { FinanceZatcaSubmissionSchema } from './zatca'
@@ -17,7 +19,6 @@ export const FinancePaymentStateSchema = z.enum([
 export const FinanceInvoiceActionSchema = z.enum([
   'edit', 'delete', 'post', 'reset_to_draft', 'cancel', 'debit_note', 'credit_note', 'register_payment', 'pdf', 'zatca_submit', 'zatca_retry',
 ])
-export const FinancePaymentActionSchema = z.enum(['cancel', 'reset_to_draft', 'post', 'edit', 'allocate', 'unallocate'])
 
 export const FinanceInvoiceSchema = z.object({
   id,
@@ -41,6 +42,7 @@ export const FinanceInvoiceSchema = z.object({
   amount_residual: z.number(),
   /** The ZATCA environment the document was created in; a sandbox or simulation one is a test document. Null for a document with no ZATCA submission. */
   zatca_environment: FinanceZatcaModeSchema.nullable(),
+  approval: FinanceApprovalSummarySchema,
 }).strict()
 
 export const FinanceInvoiceLineSchema = z.object({
@@ -59,6 +61,8 @@ export const FinanceInvoiceLineSchema = z.object({
   /** The asset profile and the asset a vendor-bill line capitalises into; null for a caller who cannot read fixed assets. */
   asset_profile: FinanceRefSchema.nullable(),
   asset: FinanceRefSchema.nullable(),
+  /** Explicit purchase nature for vendor bills/refunds (`goods`, `service`, `customs_vat`); null when unset or on sale documents. */
+  purchase_nature: FinancePurchaseNatureSchema.nullable(),
 }).strict()
 
 /** ZATCA facts of a Saudi sale document; the QR payload is base64 TLV, null until the document is posted. */
@@ -72,7 +76,10 @@ export const FinanceInvoiceZatcaSchema = z.object({
 export const FinanceSourceOrderSchema = z.object({ id, number: z.string().min(1) }).strict()
 
 export const FinanceInvoiceDetailSchema = FinanceInvoiceSchema.extend({
+  approval: FinanceApprovalDetailSchema,
   ref: z.string(),
+  /** Fiscal position applied on the document; null when none applies. */
+  fiscal_position: FinanceRefSchema.nullable(),
   /** The sales order it was made from; present only with the sales bridge, null for a caller who cannot read that order. */
   source_order: FinanceSourceOrderSchema.nullable().optional(),
   debit_origin: FinanceRefSchema.nullable(),
@@ -83,26 +90,9 @@ export const FinanceInvoiceDetailSchema = FinanceInvoiceSchema.extend({
   ...financeActions(FinanceInvoiceActionSchema),
 }).strict()
 
-export const FinancePaymentSchema = z.object({
-  id,
-  /** Null until a number is assigned. */
-  name: z.string().nullable(),
-  payment_type: z.enum(['inbound', 'outbound']),
-  partner_type: z.enum(['customer', 'supplier']),
-  state: z.enum(['draft', 'in_process', 'paid', 'canceled', 'rejected']),
-  partner: FinanceRefSchema.nullable(),
-  journal: FinanceRefSchema,
-  date: day,
-  memo: z.string(),
-  currency,
-  amount: z.number(),
-  /** What a posted payment still holds open on the partner's account (an advance, an overpayment); zero otherwise. */
-  unallocated: z.number(),
-  /** The exchange gain (positive) or loss (negative) in the company currency that settling foreign-currency items produced. */
-  exchange_difference: z.number(),
-  /** The invoices it is set against now. */
-  invoices: z.array(FinanceRefSchema),
-  ...financeActions(FinancePaymentActionSchema),
+/** `POST /finance/invoices/{id}/post`: full invoice detail plus action-only warnings (never cached on GET/list). */
+export const FinanceInvoicePostSchema = FinanceInvoiceDetailSchema.extend({
+  warnings: z.array(z.literal('credit_limit_exceeded')).max(1),
 }).strict()
 
 export const FinanceAccountTypeSchema = z.enum([
@@ -122,6 +112,13 @@ export const FinanceAccountSchema = z.object({
   active: z.boolean(),
 }).strict()
 
+export const FinanceJournalPaymentMethodSchema = z.object({
+  id,
+  code: z.string().min(1),
+  name: z.string(),
+  payment_account: FinanceRefSchema.nullable(),
+}).strict()
+
 export const FinanceJournalSchema = z.object({
   id,
   name: z.string(),
@@ -129,6 +126,12 @@ export const FinanceJournalSchema = z.object({
   type: z.enum(['sale', 'purchase', 'cash', 'bank', 'credit', 'general']),
   currency,
   default_account: FinanceRefSchema.nullable(),
+  bank_acc_number: z.string().nullable(),
+  bank_name: z.string().nullable(),
+  check_manual_sequencing: z.boolean().nullable(),
+  check_next_number: z.string().nullable(),
+  inbound_payment_methods: z.array(FinanceJournalPaymentMethodSchema),
+  outbound_payment_methods: z.array(FinanceJournalPaymentMethodSchema),
   active: z.boolean(),
 }).strict()
 
@@ -136,7 +139,7 @@ export const FinanceTaxSchema = z.object({
   id,
   name: z.string(),
   type_tax_use: z.enum(['sale', 'purchase']),
-  amount_type: z.enum(['percent', 'fixed']),
+  amount_type: z.enum(['percent', 'fixed', 'division']),
   amount: z.number(),
   /** The computed answer: a sale tax follows the company's price mode, a purchase tax its own stored answer. */
   price_include: z.boolean(),
@@ -166,7 +169,6 @@ export const FinancePaymentTermSchema = z.object({
 }).strict()
 
 export const FinanceInvoiceListSchema = list(FinanceInvoiceSchema)
-export const FinancePaymentListSchema = list(FinancePaymentSchema)
 export const FinanceAccountListSchema = list(FinanceAccountSchema)
 export const FinanceJournalListSchema = list(FinanceJournalSchema)
 export const FinanceTaxListSchema = list(FinanceTaxSchema)
@@ -176,19 +178,16 @@ export type FinanceSourceOrder = z.infer<typeof FinanceSourceOrderSchema>
 export type FinanceRef = z.infer<typeof FinanceRefSchema>
 export type FinanceActionBlockReason = z.infer<typeof FinanceActionBlockReasonSchema>
 export type FinanceInvoiceAction = z.infer<typeof FinanceInvoiceActionSchema>
-export type FinancePaymentAction = z.infer<typeof FinancePaymentActionSchema>
 export type FinanceInvoice = z.infer<typeof FinanceInvoiceSchema>
 export type FinanceInvoiceLine = z.infer<typeof FinanceInvoiceLineSchema>
 export type FinanceInvoiceZatca = z.infer<typeof FinanceInvoiceZatcaSchema>
 export type FinanceInvoiceDetail = z.infer<typeof FinanceInvoiceDetailSchema>
-export type FinancePayment = z.infer<typeof FinancePaymentSchema>
 export type FinanceAccount = z.infer<typeof FinanceAccountSchema>
 export type FinanceJournal = z.infer<typeof FinanceJournalSchema>
 export type FinanceTax = z.infer<typeof FinanceTaxSchema>
 export type FinancePaymentTerm = z.infer<typeof FinancePaymentTermSchema>
 export type FinancePaymentTermLine = z.infer<typeof FinancePaymentTermLineSchema>
 export type FinanceInvoiceList = z.infer<typeof FinanceInvoiceListSchema>
-export type FinancePaymentList = z.infer<typeof FinancePaymentListSchema>
 export type FinanceAccountList = z.infer<typeof FinanceAccountListSchema>
 export type FinanceJournalList = z.infer<typeof FinanceJournalListSchema>
 export type FinanceTaxList = z.infer<typeof FinanceTaxListSchema>
@@ -211,6 +210,19 @@ export const FinanceAccountPatchSchema = FinanceAccountCreateSchema.partial().st
   .refine(requirePatchField, PATCH_MESSAGE)
 
 const JournalTypeSchema = z.enum(['sale', 'purchase', 'cash', 'bank', 'credit', 'general'])
+const journalMethodAccounts = z.array(z.object({
+  code: z.string().min(1),
+  payment_account_id: id.nullable(),
+}).strict()).refine(methods => new Set(methods.map(method => method.code)).size === methods.length, 'Payment methods must be unique')
+
+const journalBankFields = {
+  bank_acc_number: text.trim().min(1).nullable().optional(),
+  bank_name: z.string().trim().min(1).max(120).nullable().optional(),
+  check_manual_sequencing: z.boolean().optional(),
+  check_next_number: z.string().regex(/^[0-9]{1,18}$/).refine(number => Number(number) >= 1 && Number(number) <= 2147483647).optional(),
+  inbound_payment_methods: journalMethodAccounts.optional(),
+  outbound_payment_methods: journalMethodAccounts.optional(),
+}
 
 /** POST /finance/journals (`finance.journals.manage`). A bank or cash journal names its default account. */
 export const FinanceJournalCreateSchema = z.object({
@@ -219,6 +231,7 @@ export const FinanceJournalCreateSchema = z.object({
   type: JournalTypeSchema,
   currency: currencyCode.optional(),
   default_account_id: id.optional(),
+  ...journalBankFields,
 }).strict().refine(
   body => !['bank', 'cash'].includes(body.type) || body.default_account_id !== undefined,
   'a bank or cash journal needs default_account_id',
@@ -230,6 +243,7 @@ export const FinanceJournalPatchSchema = z.object({
   code: text.min(1).optional(),
   currency: currencyCode.optional(),
   default_account_id: id.optional(),
+  ...journalBankFields,
 }).strict().refine(requirePatchField, PATCH_MESSAGE)
 
 /**
@@ -297,17 +311,24 @@ export type FinanceTaxCreate = z.infer<typeof FinanceTaxCreateSchema>
 export type FinanceTaxPatch = z.infer<typeof FinanceTaxPatchSchema>
 export type FinancePaymentTermCreate = z.infer<typeof FinancePaymentTermCreateSchema>
 export type FinancePaymentTermPatch = z.infer<typeof FinancePaymentTermPatchSchema>
+export type FinanceInvoicePost = z.infer<typeof FinanceInvoicePostSchema>
 
 export * from './analytic'
+export * from './approvals'
 export * from './assets'
 export * from './audit'
 export * from './bell'
 export * from './bank'
 export * from './budgets'
+export * from './cheques'
 export * from './closing'
+export * from './creditLimit'
+export * from './currency'
+export * from './fiscal-positions'
 export * from './journal-entries'
 export * from './lookups'
 export * from './partners'
+export * from './payments'
 export * from './report'
 export * from './settings'
 export * from './setup'
@@ -315,10 +336,3 @@ export * from './statements'
 export * from './summary'
 export * from './write'
 export * from './zatca'
-
-/** POST /finance/payments/transfer: the two posted payments of one transfer. */
-export const FinancePaymentTransferResultSchema = z.object({
-  outbound: FinancePaymentSchema,
-  inbound: FinancePaymentSchema,
-}).strict()
-export type FinancePaymentTransferResult = z.infer<typeof FinancePaymentTransferResultSchema>

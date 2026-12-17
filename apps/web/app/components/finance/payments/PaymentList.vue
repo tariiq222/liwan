@@ -96,6 +96,7 @@ const CONFIRM_KEYS = {
   unallocate: { title: 'financeDocuments.payments.unallocate.confirm', hint: 'financeDocuments.payments.unallocate.hint', label: 'financeDocuments.payments.unallocate.action' },
 } as const
 const createTo = computed(() => can('finance.payments.manage') && !props.background ? { path: `${PAYMENTS_PATH}/new`, query: { returnTo: route.fullPath } } : undefined)
+const recordTo = (payment: FinancePayment) => ({ path: `${PAYMENTS_PATH}/${payment.id}`, query: { returnTo: route.fullPath } })
 const label = (payment: FinancePayment) => payment.name || `${t('financeDocuments.payments.draftNumber')} #${payment.id}`
 function rowActions(payment: FinancePayment) {
   return offeredMenuItems(readFinanceActions(payment), [
@@ -179,7 +180,7 @@ const dash = computed(() => t('app.notAvailable'))
         <div v-else class="min-w-0 [&_table]:w-full [&_table]:min-w-[max(100%,820px)]">
           <SharedDataTable bare :rows="items" :columns="columns" row-key="id" :loading="query.isPending.value" :caption="t('financeDocuments.payments.title')">
             <template #record_number-cell="{ row }"><SharedRecordNumber :value="row.original.id" /></template>
-            <template #name-cell="{ row }"><span class="font-semibold text-highlighted" :data-testid="`finance-payment-row-${row.original.id}`"><bdi>{{ label(row.original) }}</bdi></span></template>
+            <template #name-cell="{ row }"><NuxtLink :to="recordTo(row.original)" class="font-semibold text-primary hover:underline" :data-testid="`finance-payment-row-${row.original.id}`"><bdi>{{ label(row.original) }}</bdi></NuxtLink></template>
             <template #partner-cell="{ row }">{{ row.original.partner?.name ?? dash }}</template>
             <template #payment_type-cell="{ row }">{{ t(`financeDocuments.payments.types.${row.original.payment_type}`) }}</template>
             <template #journal-cell="{ row }">{{ row.original.journal.name }}</template>
@@ -193,7 +194,7 @@ const dash = computed(() => t('app.notAvailable'))
             <template #mobile-row="{ row }">
               <div class="flex min-w-0 flex-col gap-2">
                 <span class="flex items-center justify-between gap-2">
-                  <span class="min-w-0 truncate font-semibold text-highlighted"><bdi>{{ label(row) }}</bdi></span>
+                  <NuxtLink :to="recordTo(row)" class="min-w-0 truncate font-semibold text-primary hover:underline"><bdi>{{ label(row) }}</bdi></NuxtLink>
                   <SharedStatusBadge size="sm" :tone="PAYMENT_STATE_TONE[row.state]" :label="t(`financeDocuments.payments.states.${row.state}`)" />
                 </span>
                 <span class="truncate text-sm text-muted">{{ row.partner?.name ?? dash }} · {{ t(`financeDocuments.payments.types.${row.payment_type}`) }}</span>

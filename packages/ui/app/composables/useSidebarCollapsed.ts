@@ -1,4 +1,7 @@
 import { useMediaQuery } from '@vueuse/core'
+import { inject } from 'vue'
+
+export const SIDEBAR_DRAWER = Symbol('sidebar-drawer')
 
 /** The widths where the sidebar is the icon-only strip (shell.css: 84px between 768px and 1099px). */
 export const SIDEBAR_COLLAPSED_QUERY = '(min-width: 768px) and (max-width: 1099px)'
@@ -9,6 +12,7 @@ export const SIDEBAR_COLLAPSED_QUERY = '(min-width: 768px) and (max-width: 1099p
  * branch next to the popover that replaces it.
  */
 export function useSidebarCollapsed() {
+  if (inject(SIDEBAR_DRAWER, false)) return computed(() => false)
   const matches = useMediaQuery(SIDEBAR_COLLAPSED_QUERY)
   const hydrated = useHydrated()
   return computed(() => hydrated.value && matches.value)

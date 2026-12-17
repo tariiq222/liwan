@@ -15,7 +15,16 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 | `POST /invoices/<id>/post`, `/cancel`, `/reset-to-draft` | `finance.invoices.post` |
 | `GET /invoices/<id>` also carries `source_order` (`{id, number}`, else `null`) when `liwan_sales_finance` is installed, for a caller who reads that order in Sales | `finance.invoices.read` |
 | `GET /payments` | `finance.payments.read` |
-| `POST /payments` (201), `POST /payments/standalone` (201), `POST /payments/transfer` (201), `PATCH /payments/<id>`, `POST /payments/<id>/cancel`, `/reset-to-draft`, `/post`, `/allocate`, `/unallocate` | `finance.payments.manage` |
+| `POST /payments`, `/payments/standalone`, `/payments/transfer` (201); `PATCH /payments/<id>`, `POST /payments/<id>/cancel`, `/reset-to-draft`, `/allocate`, `/unallocate` | `finance.payments.manage`; immediate creation and cancelling or resetting a booked payment also require `finance.payments.post` |
+| `POST /payments/<id>/post` | `finance.payments.post` |
+| `GET /cheques`, `/cheques/summary`, `/cheques/<id>`, `/cheques/<id>/pdf`, `/cheques/deposits`, `/cheques/deposits/eligible`, `/cheques/deposits/<id>[/pdf]` | `finance.payments.read`, cheques enabled |
+| `POST /cheques` (201), `PATCH /cheques/<id>`, `POST /cheques/<id>/mark-printed`, `POST /cheques/deposits` (201), `PATCH/DELETE /cheques/deposits/<id>` | `finance.payments.manage`; immediate creation also requires `finance.payments.post` |
+| `POST /cheques/<id>/{post,bounce}`, `POST /cheques/deposits/<id>/{validate,reset-to-draft}` | `finance.payments.post` |
+| `POST /cheques/<id>/{cancel,reset-to-draft}` | `finance.payments.manage` for drafts; `finance.payments.post` for booked cheques |
+| `POST /cheques/setup-journal` | `finance.journals.manage` and `finance.accounts.manage` |
+| `GET /{invoices,entries,payments}/<id>/approval`, `POST …/approval/submit`, `…/withdraw` | Matching read; submit and withdraw require manage. Only the requester or a setup manager may withdraw, with a reason. |
+| `POST /{invoices,entries,payments}/<id>/approval/approve`, `…/reject` | Current reviewer with matching read and `finance.approvals.review` |
+| `GET /approval-processes/<kind>`, `GET …/editor`, `GET …/editor/resolvers`, `POST …/default`, `PATCH …/editor`, `DELETE …/<process_id>` | `finance.setup.read` for binding; `finance.setup.manage` in the governing company for editing |
 | `GET /accounts` (`archived=true\|false`, `account_type`, `q`), `GET /accounts/<id>` | `finance.accounts.read` |
 | `POST /accounts` (201), `PATCH /accounts/<id>`, `POST /accounts/<id>/archive`, `/unarchive` | `finance.accounts.manage` |
 | `GET /taxes` (`type_tax_use`, `archived`, `q`), `GET /taxes/<id>` | `finance.taxes.read` |
@@ -25,8 +34,13 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 | `GET /journals` (`type`, `archived=true\|false`), `GET /journals/<id>` | `finance.journals.read` |
 | `POST /journals` (201), `PATCH /journals/<id>`, `POST /journals/<id>/archive`, `/unarchive` | `finance.journals.manage` |
 | `GET /setup` | `finance.setup.read` |
+| `GET /currencies`, `/currencies/<code>/rates` | `finance.currency.read` in the root company |
+| `PATCH /currencies/<code>`, `POST /currencies/<code>/rates`, `PATCH` or `DELETE /currency-rates/<id>` | `finance.currency.manage` in the root company |
+| `GET /fx-revaluations`, `/fx-revaluations/preview?date=YYYY-MM-DD`, `/fx-revaluations/<id>` | `finance.currency.read` in the run company |
+| `POST /fx-revaluations` (201), `POST /fx-revaluations/<id>/cancel` | `finance.currency.manage` and `finance.entries.post` in the run company |
 | `GET /settings` (the optional-section switches), `GET /settings/presets` | `finance.setup.read`, `finance.setup.manage` |
 | `PATCH /settings` | `finance.setup.manage` (working company and its parent) |
+| `GET /partners/<id>/credit-limit`, `PATCH /partners/<id>/credit-limit` | `finance.partners.read` + `finance.setup.read` in the working company (`PATCH` also requires `finance.partners.manage` + `finance.setup.manage` here and in the parent) |
 | `PATCH /setup/fiscal` | `finance.setup.manage` |
 | `POST /setup/fiscal/lock` | `finance.setup.manage` |
 | `GET /reports/vat?date_from&date_to`, `GET /reports/vat-return?date_from&date_to`, `GET /reports/vat-return/items?code&column&date_from&date_to`, `GET /reports/withholding?date_from&date_to` | `finance.reports.read` |
@@ -61,19 +75,39 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 Every route also requires the `finance.enabled` feature (writes check it as a write). There is
 no partner delete: archive instead. Capability dependencies: `partners.manage` needs
 `partners.read`; `invoices.manage` needs `invoices.read`; `invoices.post` needs `invoices.manage`;
-`payments.manage` needs `payments.read` and `invoices.read`; `setup.manage` needs `setup.read`; `entries.manage` needs
+`payments.manage` needs `payments.read` and `invoices.read`; `payments.post` needs `payments.manage`; `setup.manage` needs `setup.read`; `entries.manage` needs
 `entries.read`; `entries.post` needs `entries.manage`; `assets.manage` needs `assets.read`; `bank.manage` needs
-`bank.read`; `analytic.manage` needs `analytic.read`; `budgets.manage` needs `budgets.read`; `zatca.read` needs `invoices.read`; `zatca.manage` and `zatca.submit` need `zatca.read`; `closing.manage` needs `closing.read` and `setup.manage`. The built-in
-`finance_manager` role (and `liwan_core`'s vendor support role) holds all thirty-nine capabilities.
+`bank.read`; `analytic.manage` needs `analytic.read`; `budgets.manage` needs `budgets.read`; `currency.manage` needs `currency.read`; `zatca.read` needs `invoices.read`; `zatca.manage` and `zatca.submit` need `zatca.read`; `closing.manage` needs `closing.read` and `setup.manage`. The built-in
+`finance_manager` role holds the full catalogue. Posting payments never implies the right to review them.
 
 Two more built-in roles (sets defined once in `models/access_service.py`):
 
 - `finance_accountant` (محاسب): invoices, payments, partners, entries, bank each `read` + `manage`; `zatca.read` + `zatca.submit`;
-  `accounts`, `journals`, `reports`, `statements`, `budgets`, `assets`, `analytic` `read`. It registers payments (Odoo posts the
+  `accounts`, `journals`, `reports`, `statements`, `budgets`, `assets`, `analytic`, `currency` `read`. It registers payments (Odoo posts the
   payment move), cancels payments, enters bank statements and reconciles them (including write-offs to accounts other than
   receivable, payable and liquidity). It does not post invoices or journal entries, close years, change setup or onboard ZATCA,
   and cannot manage budgets, assets or cost centers, or read the audit trail or zakat.
-- `finance_auditor` (مدقق): the nineteen `.read` capabilities, listed literally and nothing that changes data.
+- `finance_auditor` (مدقق): the twenty `.read` capabilities, listed literally and nothing that changes data.
+
+## Cheques
+
+`modules.cheques` opens the section for each company. It cannot be closed while an unsettled cheque or an unmatched
+deposit exists. `cheques_postdated` defaults to `off`; enabling it permits a maturity date later than the payment date,
+not deposit before that maturity. A company cannot turn off postdating while it has unsettled postdated cheques.
+
+Cheques use standard `account.payment` accounting and approval. Incoming cheques use an unlinked bank journal's manual
+inbound method and a separate, reconcilable Checks-in-Hand account. Outgoing cheques use the Community check-printing
+method and its outstanding account. Deposits use OCA's posted journal entry; clearing follows reconciliation, not the
+invoice's paid state. A returned cheque creates a separate reversal, reopens the invoice, and leaves other cheques in
+its deposit intact. Deposit and return journal entries follow the Payments posting permission and the period lock.
+The PDF routes only render documents; `mark-printed` assigns a pre-printed number and records printing explicitly.
+
+An incoming cheque must be in the currency of its journal (the company's when the journal has none), because a deposit
+takes one currency only: otherwise 422 `journal_currency_mismatch` on `journal_id`, at creation, when the cheque's
+journal or currency changes and when it posts. Bouncing, cancelling or unallocating a settlement made at another rate
+than its document reverses the exchange-difference entry as the system `exchange_difference` kind, so the Payments
+posting permission is enough and entry segregation or approval does not apply to it; an ordinary manual entry still needs
+the entries right.
 
 ## Record actions (`allowed_actions`, `blocked_actions`)
 
@@ -272,6 +306,15 @@ create/write ACL rows on `account.journal` and no `sudo()`. `POST {name, code, t
 a `bank` or `cash` journal must name its `default_account_id` (an account of the company, made through the accounts
 routes), so the journals route never creates an account. The type is chosen at creation and `PATCH` refuses it. The
 code is unique per company (422 `invalid` on `code`). Odoo refuses to archive a journal that holds draft entries.
+
+A bank journal's payment methods name a `payment_account_id`. The route enforces what stock offers in its view only: an
+active account of the journal's company that is a current asset or current liability (or the journal's own default
+account), and reconcilable unless it is that default account; anything else is 422 `invalid` on `inbound_payment_methods`
+or `outbound_payment_methods`. While an unsettled cheque or a draft deposit depends on a cheque journal, changing the
+account of its cheque method, giving it its first bank account, changing its currency or archiving it is 422
+`cheques_unsettled`. The check follows the direction that changes: the incoming `manual` account and the first bank
+account look at incoming cheques and draft deposits, the outgoing `check_printing` account at outgoing cheques, and the
+currency and the archive at both.
 
 ## Taxes and payment terms
 
@@ -651,7 +694,8 @@ from its parent, on its first write.
 | `budgets` | on | allowed; the data stays and `models/budget_guard.py` keeps guarding it |
 | `analytic` | on | allowed; the data stays, and a draft keeps saving the distribution its lines already hold |
 | `multi_currency` | on | refused (422 `foreign_currency_items_open`) while a posted, unreconciled item of a reconcilable account is in a foreign currency, (422 `foreign_currency_drafts`) while a draft document is in a foreign currency, (422 `foreign_currency_journals`) while an active journal carries a foreign currency, and (422 `foreign_currency_accounts`) while an active account does; a foreign-currency sales order cannot be invoiced while it is off (403 `module_disabled`, and its invoicing hints say false) |
-| `recurring`, `cheques`, `approvals` | off | stored, editable and returned; their features do not exist yet, so no route is gated by them |
+| `recurring`, `cheques` | off | stored, editable and returned; no route is gated by them |
+| `approvals` | off | closes pending requests and releases approved drafts in this company, preserving evidence. Review and segregation stop; payment mode, invoice dating and statutory locks remain. |
 
 - `statement_locked_lines` (company scope, default `refuse_file`; a branch copies its parent's value) is what a bank
   statement import does with lines dated inside a locked period, for future imports only. `refuse_file` refuses the whole
@@ -675,14 +719,14 @@ from its parent, on its first write.
   entries and payments in a locked period are always refused (ZATCA).
 - `GET /sections` (signed-in working-company member, `finance.enabled`): `{modules}`, the on/off map alone. Finance
   navigation and connected app screens use it without gaining access to the settings or Finance records.
-- `GET /settings` (`finance.setup.read`, held in the working company): `{modules, statement_locked_lines,
-  locked_depreciation, locked_bill_date, can_manage, revision}`. `PATCH /settings` `{modules?: {<key>: bool},
-  statement_locked_lines?, locked_depreciation?, locked_bill_date?, revision}` with at least one field
+- `GET /settings` (`finance.setup.read`, held in the working company) returns the local switches, locked-period choices,
+  approval controls and policy source, `can_manage` and `revision`. `PATCH /settings` requires `revision` and at least one field
   (`finance.setup.manage` in the working company and in its parent, else 403
   `forbidden`; a stale `revision` is 409 `conflict`; a write that changes no switch keeps the revision and writes nothing).
   `GET /settings/presets` (`finance.setup.manage`): the sectors `services`, `trading`, `contracting`, `import_distribution`
   with the switches each writes (`cheques` off for services, on for the others; `multi_currency` on) and whether the
-  settings already hold them; applying one is an ordinary `PATCH`.
+  settings already hold them; applying one is an ordinary `PATCH`. Except for services they also separate bill creation
+  from posting when the policy is locally editable. No preset enables review or selects reviewers.
 - A section is open when its entitlement (`finance.enabled`, `requires_feature`, 403 `feature_not_included`) and its switch
   (`require_finance_module(key, company)` in `controllers/common.py`, 403 `module_disabled`) both hold, in that order.
   Record routes use the record's company after resolving it in the caller's scope (an unseen record stays 404).
@@ -696,6 +740,83 @@ from its parent, on its first write.
 - Each write that changes a switch or a policy choice is one `finance_settings_changed` audit event naming the keys and `old>new`; a refused
   write leaves none. The export carries the `finance_settings` dataset and the AI agent reads the settings with
   `finance.get_settings`.
+
+## Exchange rates and period-end revaluation
+
+The `multi_currency` switch gates the routes above for the **record company**. Rates belong to
+the root. A branch uses its root's rates but has its own revaluations, lock dates, journals and
+switch. A manager gets both permissions; accountants and auditors get read only. Custom roles
+receive neither on upgrade. Managing currencies requires read. Running and cancelling also
+require entry posting rights; changing exchange accounts requires setup management instead.
+
+A quote is the number of company currency units for **one** foreign unit. Enter `date` and a
+positive finite `rate`, send `expected_rate` on an edit or `expected_active` to toggle a currency.
+Global rates are read-only. The last root rate on or before the date takes priority over global
+rates. A missing rate blocks posting; there is no future or one-for-one fallback. A date covered
+by the root's lock is immutable. Currency status is shared in Odoo; do not deactivate the company
+currency or currencies needed by open items, drafts, active accounts or journals.
+
+`PATCH /setup/fiscal` sets the company's `currency_exchange_journal_id` (active general journal),
+`income_currency_exchange_account_id` and `expense_currency_exchange_account_id`. A missing
+reference blocks posting with `exchange_config_missing`. The following `/settings` choices have
+company scope; a new branch copies its parent's choices. A setup manager in that company and
+its parent can change them. A change applies only to future runs.
+
+- `fx_revaluation_method`: `open_items` (default) includes foreign items on all reconcilable
+  accounts. `account_balances` restricts them to accounts denominated in foreign currency. Both
+  include non-reconcilable foreign accounts by balance. Reconcilable positions are always tracked
+  individually so partner, maturity and settlement remain attributable to the right item.
+- `fx_reversal`: `next_day` (default) reverses the target carrying adjustment on the following
+  day. Odoo posts a future reversal on its due date even if the section is later switched off.
+  `none` carries the adjustment until the next run or settlement. Partial payments release the
+  corresponding share; removing a reconciliation offsets its release. A late run and cancellation
+  both take account of later payments already recorded.
+
+Preview a date no later than today. Send that date and `basis_digest` to post. One posted run is
+allowed per company and date, including zero adjustments. A new run cannot predate another
+posted run. After a stale preview, refresh before retrying. The adjustment equals the rounded
+foreign residual at the closing rate less the historical book residual and any carrying amount
+already outstanding. Only generated lines are matched, never customer items. The lines have
+zero foreign amount. They remain readable as entries but cannot be reset, edited or matched
+through manual entry or bank reconciliation routes. The dedicated `fx_revaluation` kind is not
+subject to manual-entry review; posting still checks the lock. A company-row fence serializes
+posting and cancellation with foreign settlements without changing the public settings revision.
+
+Corrections to rates or backdated settlements can make a run stale. Before locking or closing,
+post any pending reversal due in the period, cancel affected runs newest first (`revision` and
+`reason`), then preview and post again in date order. The lock check counts descendants even
+outside the manager's company rules; only counts are returned. Audit events record rate/status
+changes and posting/cancellation. The tenant export includes runs, basis lines and CE rate rows
+(`rate` there is Odoo's stored rate, not the inverse quotation on the API).
+
+## Approval and posting controls
+
+`branch_policy` defaults to `inherit_parent`. Branches use the nearest governing company's live policy,
+`payment_posting_mode` and `approved_invoice_max_age_days`, not its approvals switch. A branch switching to `own`
+confirms the displayed local policy with `confirm_own`; returning to inheritance keeps local rows dormant. Send the
+`effective_source_revision` with edits based on inherited choices so a changed parent produces 409 `conflict`.
+
+Each registered policy has `approval` (`off`, `always`, `above_threshold`), `threshold` in company currency, an optional
+published `process_id` and `segregation` (`off`, `creator_cannot_post`, `create_approve_post`). The last mode requires
+active review. Thresholds use magnitudes and exclude equality. Credits and receipts follow the corresponding invoice or
+bill policy. Only customer invoices can use `invoice_date_on_post: set_at_post`; `keep` is the default. For approved
+customer invoices of VAT-registered establishments the original date is checked before any rewrite: a null age limit
+disables the age test, zero permits no prior day. Saudi companies use the Riyadh calendar. Locks still apply.
+
+The shared service snapshots each submitted process. A pending or approved request freezes the draft, lines and
+attachments. Rejection or withdrawal releases it. The final decision does not post. The post action rechecks content,
+the current company policy, actual approvers, posting rights and accounting locks. Resetting a posted document to draft
+requires a new approval. Payroll documents are resumed only through the originating application.
+
+Recording a completed gateway refund requires `payments.refund` in the order's company. The refund service locks
+the order and checks the amount and replay rules before generating any credits. Only those new credit notes linked
+to its completed refund children use that authorization instead of manual invoice posting and approval. Accounting
+locks, VAT and ZATCA checks still apply. A gateway callback cannot adopt a draft invoice or a manual credit note.
+
+`payment_posting_mode` defaults to `immediate`, incompatible with active payment review or separation. Choose
+`draft_then_post` in the same settings write to enable them. Registering against invoices then records the intended
+allocations without settling invoices. Posting compares outstanding amounts and recalculates the settlement before
+booking it. A stale allocation must be cancelled and registered again. Transfer legs share one decision and post together.
 
 ## Setup elevation (documented `sudo()` cases)
 
@@ -1119,3 +1240,46 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   The report then compares each cost center's budget with the analytic lines of that cost center, so no data is stored twice.
 - Not covered: budget by KPI, account-group lines, copying a budget, commitments (purchase orders), budget control on
   postings, and several analytic accounts or shares on one line.
+
+## Customer credit limits
+
+- **Single source of truth.** Enabling (`res.company.account_use_credit_limit`), the company fallback ceiling
+  (`ir.default` on `res.partner.credit_limit` per company), and per-partner ceilings (`res.partner.credit_limit`,
+  `use_partner_credit_limit`) stay in stock `account`. The only new stored field is
+  `liwan.finance.settings.credit_limit_block` (`False` → `warn` when enabled, `True` → `block`; disabled → `off`).
+  Zero means no ceiling, not cash-only.
+- **Exact company scope and CE receivable semantics.** Settings (`credit_limit_mode`, `account_default_credit_limit`)
+  and partner limits apply to the exact company (`document.company_id`). Per stock `account`, posted unreconciled
+  receivables (`res.partner.credit`) aggregate across the root and its branches while unbilled confirmed sales orders
+  (`credit_to_invoice`) and the configured ceiling are exact-company. New branches receive a one-time copy of parent
+  mode and default at creation; subsequent edits are independent.
+- **Verdict, alerts and rights.** `models/credit_limit.py::credit_verdict` returns only `'allow' | 'warn' | 'block'`
+  and never exposes balances, ceilings or CE's warning text. `POST /api/v1/finance/invoices/<id>/post` evaluates
+  draft `out_invoice` moves only (never `out_refund`, vendor bills or entries), never blocks, and returns
+  `warnings: ['credit_limit_exceeded'] | []`. Sales-order confirmation enforcement (`block` raises 422
+  `credit_limit_exceeded`; `warn` returns action-only `warnings`; fully collected non-staff online orders are exempt
+  under `exempt_paid`) lives in `liwan_sales_finance`. Partner limit reads require `finance.partners.read` +
+  `finance.setup.read` in the exact working company; edits require both manage grants here plus `finance.setup.manage`
+  in the immediate parent and target only active shared or exact-company commercial parties.
+
+## Fiscal positions and Saudi import VAT
+
+- `GET /fiscal-positions[?q=&archived=&limit=&offset=]` and `GET /fiscal-positions/<id>` (`finance.taxes.read`), plus
+  `POST /fiscal-positions`, `PATCH /fiscal-positions/<id>` and `POST /fiscal-positions/<id>/archive|unarchive`
+  (`finance.taxes.manage`, owning company only; never delete). Automatic `l10n_sa` fiscal positions (`ksa`, `gcc`) stay
+  active and immutable in their detection criteria; CE computes `account.move.fiscal_position_id` natively.
+- Partner overrides use stock company-dependent `res.partner.property_account_position_id` through `POST /partners` and
+  `PATCH /partners/<id>` (`fiscal_position_id`, requiring both `finance.partners.manage` and `finance.taxes.manage`,
+  commercial party only). `GET /partners/<id>` exposes `fiscal_position_override` and `effective_fiscal_position` under
+  `finance.taxes.read` (null otherwise).
+- Vendor bills and vendor refunds carry nullable `purchase_nature` (`goods`, `service`, `customs_vat`) on lines and
+  `fiscal_position` on invoice detail, with non-persisting `POST /invoices/tax-preview` (`finance.invoices.manage`)
+  sharing the same resolver as draft save and model posting.
+- Worked Saudi import goods example (SAR 1,000): supplier bill (`purchase_nature='goods'`) uses
+  `sa_import_tax_paid_15_paid_to_customs` (0%): box `sa_8` base +1,000, payable 1,000. Separate actual customs VAT bill
+  (`purchase_nature='customs_vat'`, even for a domestic collector) uses `sa_import_tax_paid_15_paid_to_customs_vat`
+  (100% division, included) on the actual VAT paid (e.g. 150): box `sa_8` tax +150, debit `101060` +150, zero additional
+  taxable base.
+- Worked Saudi import services example (SAR 1,000): supplier bill (`purchase_nature='service'`) uses `sa_rcp_tax_15`:
+  box `sa_9` base +1,000, box `sa_9` tax has both posted legs (`104043` +150 and `201017` -150, net 0), payable 1,000.
+  Refunds reverse signs.

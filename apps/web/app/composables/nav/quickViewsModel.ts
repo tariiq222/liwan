@@ -6,16 +6,12 @@ import type { AppIcon } from '../../modules/types'
 
 /** A preset of the page's list: a link whose query the page already understands. */
 export interface QuickViewLink { id: string; labelKey: string; icon: AppIcon; to: RouteLocationRaw; active: boolean }
-/** An action of the page; the primary one is the create action, rendered with a plus chip. */
-export interface QuickActionLink extends QuickViewLink { primary: boolean }
-export interface QuickViewsModel { views: QuickViewLink[]; actions: QuickActionLink[] }
+export interface QuickViewsModel { views: QuickViewLink[] }
 
 export interface QuickViewsInput {
   path: string
   query: Record<string, unknown>
   can: (capability: string) => boolean
-  /** The shell's create target (carries the return path); the same function the sidebar uses. */
-  createTo: (link: { id: string; to: string }) => RouteLocationRaw
 }
 
 type Preset = Record<string, string>
@@ -27,7 +23,7 @@ interface ListSpec {
   views: ViewSpec[]
 }
 
-const EMPTY: QuickViewsModel = { views: [], actions: [] }
+const EMPTY: QuickViewsModel = { views: [] }
 
 function firstValue(value: unknown): string | undefined {
   const first = Array.isArray(value) ? value[0] : value
@@ -39,7 +35,7 @@ function presetActive(query: Record<string, unknown>, keys: readonly string[], p
   return keys.every(key => firstValue(query[key]) === preset[key])
 }
 
-function listModel(spec: ListSpec, query: Record<string, unknown>): Pick<QuickViewsModel, 'views'> {
+function listModel(spec: ListSpec, query: Record<string, unknown>): QuickViewsModel {
   const views = spec.views.map(view => ({
     id: view.id,
     labelKey: view.labelKey,
@@ -48,11 +44,6 @@ function listModel(spec: ListSpec, query: Record<string, unknown>): Pick<QuickVi
     active: presetActive(query, spec.presetKeys, view.preset),
   }))
   return { views }
-}
-
-function createAction(input: QuickViewsInput, capability: string, id: string, labelKey: string, to: string, primary: boolean): QuickActionLink[] {
-  if (!input.can(capability)) return []
-  return [{ id, labelKey, icon: 'i-lucide-plus', to: input.createTo({ id, to }), active: false, primary }]
 }
 
 const MEETING_LIST: ListSpec = {
@@ -75,49 +66,17 @@ const USER_LIST: ListSpec = {
   ],
 }
 
-const MEETING_PATHS: ReadonlySet<string> = new Set(['/meetings', '/meetings/calendar', '/meetings/series', '/meetings/follow-up'])
-const OPERATION_PATHS: ReadonlySet<string> = new Set(['/operations', '/operations/pending', '/operations/monitoring', '/settings/apps/operations/processes'])
-
 /**
- * The second shell card: quick views (presets of the current list, each a route the page already understands)
- * and actions (create and archive), by path. A page without either gets an empty model and the shell shows no card.
+ * The quick views of a page: presets of the current list, each a route the page already understands, by path. The sidebar
+ * lists navigation only, so there are no create actions here. A page without views gets an empty model.
  */
 export function quickViewsModel(input: QuickViewsInput): QuickViewsModel {
   const path = normalizedPath(input.path)
 
-  if (MEETING_PATHS.has(path)) {
-    const views = path === '/meetings' ? listModel(MEETING_LIST, input.query).views : []
-    return {
-      views,
-      actions: [
-        ...createAction(input, 'meetings.create', 'new-meeting', 'nav.newMeeting', '/meetings/new', true),
-        ...createAction(input, 'meetings.create', 'new-meeting-series', 'meetingsUi.newSeries', '/meetings/series/new', false),
-      ],
-    }
+  if (path === '/meetings') return listModel(MEETING_LIST, input.query)
+  if (path === '/documents') {
+    return { views: input.can('documents.items.archive') ? [{ id: 'archived-documents', labelKey: 'documents.archived', icon: 'i-lucide-archive' as AppIcon, to: { path: '/documents', query: { archived: '1' } }, active: firstValue(input.query.archived) === '1' }] : [] }
   }
-
-  if (path === '/documents') return {
-    views: [], actions: [
-      ...createAction(input, 'documents.items.manage', 'new-document', 'documents.new', '/documents/new', true),
-      ...(input.can('documents.items.archive') ? [{ id: 'archived-documents', labelKey: 'documents.archived', icon: 'i-lucide-archive' as AppIcon, to: { path: '/documents', query: { archived: '1' } }, active: input.query.archived === '1', primary: false }] : []),
-    ],
-  }
-  if (OPERATION_PATHS.has(path)) {
-    const onProcesses = path === '/settings/apps/operations/processes'
-    return {
-      views: [],
-      actions: [
-        ...createAction(input, 'operations.requests.create', 'new-operation', 'operations.newRequest', '/operations/new', !onProcesses),
-        ...createAction(input, 'operations.processes.manage', 'new-operation-process', 'operations.newProcess', '/settings/apps/operations/processes/new', onProcesses),
-      ].sort((a, b) => Number(b.primary) - Number(a.primary)),
-    }
-  }
-
-  if (path === '/settings/team/users') {
-    return { views: listModel(USER_LIST, input.query).views, actions: createAction(input, 'access.users.grant', 'new-user', 'access.users.grantAccount', '/settings/team/users/new', true) }
-  }
-  if (path === '/settings/team/roles') {
-    return { views: [], actions: createAction(input, 'access.roles.manage', 'new-role', 'access.roles.create', '/settings/team/roles/new', true) }
-  }
+  if (path === '/settings/team/users') return listModel(USER_LIST, input.query)
   return EMPTY
 }

@@ -2,15 +2,25 @@
   "items": [
     {
       "active": true,
+      "bank_acc_number": null,
+      "bank_name": null,
+      "check_manual_sequencing": null,
+      "check_next_number": null,
       "code": "TA",
       "currency": "SAR",
       "default_account": null,
       "id": 1,
+      "inbound_payment_methods": [],
       "name": "Tax Adjustments",
+      "outbound_payment_methods": [],
       "type": "general"
     },
     {
       "active": true,
+      "bank_acc_number": null,
+      "bank_name": null,
+      "check_manual_sequencing": null,
+      "check_next_number": null,
       "code": "INV",
       "currency": "SAR",
       "default_account": {
@@ -18,11 +28,17 @@
         "name": "500001 Sales Account"
       },
       "id": 2,
+      "inbound_payment_methods": [],
       "name": "Sales",
+      "outbound_payment_methods": [],
       "type": "sale"
     },
     {
       "active": true,
+      "bank_acc_number": null,
+      "bank_name": null,
+      "check_manual_sequencing": null,
+      "check_next_number": null,
       "code": "BILL",
       "currency": "SAR",
       "default_account": {
@@ -30,11 +46,17 @@
         "name": "400001 Cost of Goods Sold in Trading"
       },
       "id": 4,
+      "inbound_payment_methods": [],
       "name": "Purchases",
+      "outbound_payment_methods": [],
       "type": "purchase"
     },
     {
       "active": true,
+      "bank_acc_number": null,
+      "bank_name": null,
+      "check_manual_sequencing": null,
+      "check_next_number": null,
       "code": "BNK1",
       "currency": "SAR",
       "default_account": {
@@ -42,52 +64,98 @@
         "name": "101001 Bank"
       },
       "id": 6,
+      "inbound_payment_methods": [
+        {
+          "code": "manual",
+          "id": 8,
+          "name": "Manual Payment",
+          "payment_account": null
+        }
+      ],
       "name": "Bank",
+      "outbound_payment_methods": [
+        {
+          "code": "manual",
+          "id": 9,
+          "name": "Manual Payment",
+          "payment_account": null
+        }
+      ],
       "type": "bank"
     },
     {
       "active": true,
+      "bank_acc_number": null,
+      "bank_name": null,
+      "check_manual_sequencing": null,
+      "check_next_number": null,
       "code": "MISC",
       "currency": "SAR",
       "default_account": null,
-      "id": 8,
+      "id": 10,
+      "inbound_payment_methods": [],
       "name": "Miscellaneous Operations",
+      "outbound_payment_methods": [],
       "type": "general"
     },
     {
       "active": true,
+      "bank_acc_number": null,
+      "bank_name": null,
+      "check_manual_sequencing": null,
+      "check_next_number": null,
       "code": "CABA",
       "currency": "SAR",
       "default_account": null,
-      "id": 9,
+      "id": 11,
+      "inbound_payment_methods": [],
       "name": "Cash Basis Taxes",
+      "outbound_payment_methods": [],
       "type": "general"
     },
     {
       "active": true,
+      "bank_acc_number": null,
+      "bank_name": null,
+      "check_manual_sequencing": null,
+      "check_next_number": null,
       "code": "EXCH",
       "currency": "SAR",
       "default_account": null,
-      "id": 10,
+      "id": 12,
+      "inbound_payment_methods": [],
       "name": "Exchange Difference",
+      "outbound_payment_methods": [],
       "type": "general"
     },
     {
       "active": true,
+      "bank_acc_number": null,
+      "bank_name": null,
+      "check_manual_sequencing": null,
+      "check_next_number": null,
       "code": "IFRS",
       "currency": "SAR",
       "default_account": null,
-      "id": 11,
+      "id": 13,
+      "inbound_payment_methods": [],
       "name": "IFRS 16 Right of Use Asset",
+      "outbound_payment_methods": [],
       "type": "general"
     },
     {
       "active": true,
+      "bank_acc_number": null,
+      "bank_name": null,
+      "check_manual_sequencing": null,
+      "check_next_number": null,
       "code": "ZAKAT",
       "currency": "SAR",
       "default_account": null,
-      "id": 12,
+      "id": 14,
+      "inbound_payment_methods": [],
       "name": "Zakat",
+      "outbound_payment_methods": [],
       "type": "general"
     }
   ],

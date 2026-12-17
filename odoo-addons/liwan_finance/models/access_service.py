@@ -5,10 +5,12 @@ from .res_company import ZATCA_ENVIRONMENT_PERMISSION
 from odoo.addons.liwan_core.models.access_branch import BranchStrictCapabilities
 
 FINANCE_PERMISSIONS = frozenset({
+    'finance.currency.read', 'finance.currency.manage',
     'finance.invoices.read', 'finance.payments.read',
     'finance.accounts.read', 'finance.accounts.manage', 'finance.journals.read', 'finance.journals.manage',
     'finance.partners.read', 'finance.partners.manage',
     'finance.invoices.manage', 'finance.invoices.post', 'finance.payments.manage',
+    'finance.payments.post', 'finance.approvals.review',
     'finance.setup.read', 'finance.setup.manage', 'finance.reports.read',
     'finance.entries.read', 'finance.entries.manage', 'finance.entries.post',
     'finance.statements.read', 'finance.zakat.read', 'finance.bank.read', 'finance.bank.manage',
@@ -24,6 +26,7 @@ FINANCE_PERMISSIONS = frozenset({
     'finance.payment_terms.read', 'finance.payment_terms.manage',
 })
 FINANCE_PERMISSION_DEPENDENCIES = {
+    'finance.currency.manage': {'finance.currency.read'},
     'finance.zakat.review': {'finance.zakat.read'},
     'finance.zakat.manage': {'finance.zakat.read'},
     'finance.accounts.manage': {'finance.accounts.read'},
@@ -34,6 +37,7 @@ FINANCE_PERMISSION_DEPENDENCIES = {
     'finance.invoices.manage': {'finance.invoices.read'},
     'finance.invoices.post': {'finance.invoices.manage'},
     'finance.payments.manage': {'finance.payments.read', 'finance.invoices.read'},
+    'finance.payments.post': {'finance.payments.manage'},
     'finance.setup.manage': {'finance.setup.read'},
     'finance.entries.manage': {'finance.entries.read'},
     'finance.entries.post': {'finance.entries.manage'},
@@ -52,8 +56,9 @@ FINANCE_PERMISSION_DEPENDENCIES = {
 # reconciles them (including write-offs); it never posts invoices or journal entries, closes years, changes
 # setup or onboards ZATCA.
 FINANCE_ACCOUNTANT_PERMISSIONS = frozenset({
+    'finance.currency.read',
     'finance.invoices.read', 'finance.invoices.manage',
-    'finance.payments.read', 'finance.payments.manage',
+    'finance.payments.read', 'finance.payments.manage', 'finance.payments.post',
     'finance.partners.read', 'finance.partners.manage',
     'finance.entries.read', 'finance.entries.manage',
     'finance.bank.read', 'finance.bank.manage',
@@ -64,6 +69,7 @@ FINANCE_ACCOUNTANT_PERMISSIONS = frozenset({
 })
 # Read-only by construction: a new read capability is added here by an explicit decision.
 FINANCE_AUDITOR_PERMISSIONS = frozenset({
+    'finance.currency.read',
     'finance.invoices.read', 'finance.payments.read', 'finance.partners.read',
     'finance.accounts.read', 'finance.journals.read', 'finance.entries.read',
     'finance.bank.read', 'finance.statements.read', 'finance.zakat.read',
@@ -71,6 +77,17 @@ FINANCE_AUDITOR_PERMISSIONS = frozenset({
     'finance.assets.read', 'finance.analytic.read', 'finance.closing.read',
     'finance.setup.read', 'finance.zatca.read', 'finance.taxes.read', 'finance.payment_terms.read',
 })
+
+# The shared chart models a branch reads from its ancestors, besides ``account.account`` (which every user of the
+# fence reads): stock opens them to every internal user, so the widening is limited to the holders below.
+SHARED_SETUP_MODELS = frozenset({
+    'account.fiscal.position', 'account.tax', 'account.tax.group', 'account.tax.repartition.line',
+})
+# The finance capabilities whose routes read those models: the tax and fiscal-position routes (``finance.taxes.*``;
+# the partner serializer shows a partner's fiscal position only to its holders) and the invoice routes, which resolve
+# and serialize the taxes and the fiscal position of a document (``finance.invoices.*``; ``zatca``, payments and
+# posting depend on them). A ``manage`` or ``post`` key implies its ``read`` key.
+SHARED_SETUP_READERS = ('finance.taxes.read', 'finance.invoices.read')
 
 
 class LiwanFinanceAccessService(models.AbstractModel):
@@ -88,18 +105,39 @@ class LiwanFinanceAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_model_company_ids(self, model_name, operation):
-        """A branch shares the chart of accounts of its ancestors: their accounts are inside the fence of its users.
+        """A branch shares the chart, taxes and fiscal positions of its ancestors: reading them stays inside the fence.
 
         The core fence admits a record whose ``company_ids`` meets the companies the user holds a capability in, so
         the chart the branch shares (owned by its root company) was hidden from the branch's own finance staff, with
-        native ``parent_of`` rules and domains all agreeing it should be visible. Only reading the accounts is widened:
-        a branch uses its parent's chart and never changes it, and entries, journals and taxes belong to one company.
+        native ``parent_of`` rules and domains all agreeing it should be visible. Only reading is widened. The
+        accounts follow every user the core fence admits. Taxes, tax groups, repartition lines and fiscal positions are
+        finance setup that stock opens to every internal user, so their ancestors are added only for the companies
+        where the user holds a finance capability whose routes read them (``SHARED_SETUP_READERS``); any other branch
+        user keeps the core fence and reads the root's taxes through an elevated read of the owning addon. A branch
+        uses its parent's chart and localization setup and never changes them, while entries and journals stay per
+        company.
         """
         companies = super()._liwan_model_company_ids(model_name, operation)
-        if model_name != 'account.account' or operation != 'read' or not companies:
+        if operation != 'read' or not companies:
             return companies
-        ancestors = {int(part) for company in self.env['res.company'].browse(companies) for part in company.parent_path.split('/') if part}
+        if model_name == 'account.account':
+            holders = companies
+        elif model_name in SHARED_SETUP_MODELS:
+            holders = self._liwan_shared_setup_reader_company_ids(companies)
+        else:
+            return companies
+        ancestors = {int(part) for company in self.env['res.company'].browse(holders) for part in company.parent_path.split('/') if part}
         return sorted(ancestors | set(companies))
+
+    @api.model
+    def _liwan_shared_setup_reader_company_ids(self, companies):
+        """The ``companies`` where the user holds a capability that reads the taxes and fiscal positions of the chart."""
+        cache = self._liwan_branch_cache()
+        cache_key = ('finance_shared_setup_readers', self.env.uid, self.env.su, self.env.company.id, tuple(companies))
+        if cache_key not in cache:
+            readers = set(self._liwan_capability_company_ids(SHARED_SETUP_READERS, match='any'))
+            cache[cache_key] = tuple(company_id for company_id in companies if company_id in readers)
+        return cache[cache_key]
 
     @api.model
     def _liwan_capability_definitions(self):

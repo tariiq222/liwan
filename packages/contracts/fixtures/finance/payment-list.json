@@ -5,6 +5,16 @@
         "unallocate"
       ],
       "amount": 1150.0,
+      "approval": {
+        "allowed_actions": [],
+        "blocked_actions": [],
+        "document_revision": 2,
+        "frozen": false,
+        "request_id": null,
+        "required": false,
+        "revision": null,
+        "status": "not_required"
+      },
       "blocked_actions": [
         {
           "action": "cancel",
@@ -21,6 +31,7 @@
           "name": "INV/2026/00004"
         }
       ],
+      "is_cheque": false,
       "journal": {
         "id": 3,
         "name": "Bank"
@@ -41,6 +52,16 @@
         "unallocate"
       ],
       "amount": 400.0,
+      "approval": {
+        "allowed_actions": [],
+        "blocked_actions": [],
+        "document_revision": 2,
+        "frozen": false,
+        "request_id": null,
+        "required": false,
+        "revision": null,
+        "status": "not_required"
+      },
       "blocked_actions": [
         {
           "action": "cancel",
@@ -57,6 +78,7 @@
           "name": "INV/2026/00001"
         }
       ],
+      "is_cheque": false,
       "journal": {
         "id": 3,
         "name": "Bank"

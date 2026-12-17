@@ -138,7 +138,7 @@ const meta = {
   component: ShellCallChip,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/components/shell/AppTopBar.vue:54'),
+    ...storyContext('apps/web/app/components/shell/AppTopBar.vue:62'),
   },
 } satisfies Meta<typeof ShellCallChip>
 

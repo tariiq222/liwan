@@ -92,6 +92,11 @@ project-charter.spec.ts
 project-charter-catalogs.spec.ts
 login.spec.ts
 finance-fiscal-settings-mocked.spec.ts
+finance-cheques-mocked.spec.ts
+finance-fiscal-positions-mocked.spec.ts
+finance-approvals-mocked.spec.ts
+finance-credit-limits-mocked.spec.ts
+finance-currency-mocked.spec.ts
 finance-pr8-screens-mocked.spec.ts
 legacy-finance-navigation.spec.ts
 shell-design.spec.ts

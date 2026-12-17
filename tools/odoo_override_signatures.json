@@ -526,7 +526,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_journal.py",
-      "line": 9,
+      "line": 66,
       "class": "AccountJournal",
       "model": "account.journal",
       "method": "_compute_compatible_edi_ids",
@@ -547,7 +547,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_journal.py",
-      "line": 13,
+      "line": 70,
       "class": "AccountJournal",
       "model": "account.journal",
       "method": "_compute_edi_format_ids",
@@ -567,8 +567,74 @@
     },
     {
       "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/account_journal.py",
+      "line": 83,
+      "class": "AccountChartTemplate",
+      "model": "account.chart.template",
+      "method": "_setup_utility_bank_accounts",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/chart_template.py",
+          "line": 891,
+          "class": "AccountChartTemplate",
+          "decorators": [],
+          "params": "self, template_code, company, template_data",
+          "body_sha256": "f54da30b096c5fab"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move.py",
-      "line": 119,
+      "line": 40,
+      "class": "AccountPartialReconcile",
+      "model": "account.partial.reconcile",
+      "method": "_create_tax_cash_basis_moves",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/account_partial_reconcile.py",
+          "line": 534,
+          "class": "AccountPartialReconcile",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "0f6ae694a797a095"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/account_move.py",
+      "line": 74,
+      "class": "AccountMove",
+      "model": "account.move",
+      "method": "_reverse_moves",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/account_move.py",
+          "line": 5501,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self, default_values_list ~ None, cancel ~ False",
+          "body_sha256": "95e1a3b25f437ab7"
+        },
+        {
+          "module": "sale",
+          "file": "addons/sale/models/account_move.py",
+          "line": 71,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self, default_values_list ~ None, cancel ~ False",
+          "body_sha256": "cab6ffcdc49534f8"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/account_move.py",
+      "line": 283,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_post",
@@ -614,7 +680,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move_line.py",
-      "line": 44,
+      "line": 85,
       "class": "AccountMoveLine",
       "model": "account.move.line",
       "method": "_create_exchange_difference_moves",
@@ -635,7 +701,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move_line.py",
-      "line": 55,
+      "line": 96,
       "class": "AccountMoveLine",
       "model": "account.move.line",
       "method": "_compute_tax_ids",
@@ -655,8 +721,139 @@
     },
     {
       "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/account_payment.py",
+      "line": 30,
+      "class": "AccountPaymentRegister",
+      "model": "account.payment.register",
+      "method": "_init_payments",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/wizard/account_payment_register.py",
+          "line": 1111,
+          "class": "AccountPaymentRegister",
+          "decorators": [],
+          "params": "self, to_process, edit_mode ~ False",
+          "body_sha256": "14e70858a5881555"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/fx_settlement.py",
+      "line": 143,
+      "class": "FxMove",
+      "model": "account.move",
+      "method": "_reverse_moves",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/account_move.py",
+          "line": 5501,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self, default_values_list ~ None, cancel ~ False",
+          "body_sha256": "95e1a3b25f437ab7"
+        },
+        {
+          "module": "sale",
+          "file": "addons/sale/models/account_move.py",
+          "line": 71,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self, default_values_list ~ None, cancel ~ False",
+          "body_sha256": "cab6ffcdc49534f8"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/fx_settlement.py",
+      "line": 147,
+      "class": "FxMove",
+      "model": "account.move",
+      "method": "_post",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/account_move.py",
+          "line": 5575,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self, soft ~ True",
+          "body_sha256": "614c0ce5b4c1cfed"
+        },
+        {
+          "module": "account_edi",
+          "file": "addons/account_edi/models/account_move.py",
+          "line": 233,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self, soft ~ True",
+          "body_sha256": "ef48edb160cf5f5c"
+        },
+        {
+          "module": "l10n_sa",
+          "file": "addons/l10n_sa/models/account_move.py",
+          "line": 83,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self, soft ~ True",
+          "body_sha256": "92d9d7459bae78e3"
+        },
+        {
+          "module": "sale",
+          "file": "addons/sale/models/account_move.py",
+          "line": 120,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self, soft ~ True",
+          "body_sha256": "6f25d525f3ecf3a4"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/payment_transaction.py",
-      "line": 8,
+      "line": 76,
+      "class": "PaymentTransaction",
+      "model": "payment.transaction",
+      "method": "_get_processing_values",
+      "stock": [
+        {
+          "module": "payment",
+          "file": "addons/payment/models/payment_transaction.py",
+          "line": 465,
+          "class": "PaymentTransaction",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "1316d8e29dbb4ece"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/payment_transaction.py",
+      "line": 80,
+      "class": "PaymentTransaction",
+      "model": "payment.transaction",
+      "method": "_charge_with_token",
+      "stock": [
+        {
+          "module": "payment",
+          "file": "addons/payment/models/payment_transaction.py",
+          "line": 561,
+          "class": "PaymentTransaction",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "dcd40087086d3213"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/payment_transaction.py",
+      "line": 84,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_post_process",
@@ -1180,7 +1377,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_transaction.py",
-      "line": 78,
+      "line": 79,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_process",
@@ -1199,7 +1396,35 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_transaction.py",
-      "line": 117,
+      "line": 111,
+      "class": "PaymentTransaction",
+      "model": "payment.transaction",
+      "method": "_apply_updates",
+      "stock": [
+        {
+          "module": "payment",
+          "file": "addons/payment/models/payment_transaction.py",
+          "line": 858,
+          "class": "PaymentTransaction",
+          "decorators": [],
+          "params": "self, payment_data",
+          "body_sha256": "59c998881ab8db05"
+        },
+        {
+          "module": "payment_paymob",
+          "file": "addons/payment_paymob/models/payment_transaction.py",
+          "line": 138,
+          "class": "PaymentTransaction",
+          "decorators": [],
+          "params": "self, payment_data",
+          "body_sha256": "de75603a19c440c4"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_payments",
+      "file": "odoo-addons/liwan_payments/models/payment_transaction.py",
+      "line": 151,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_set_error",
@@ -1788,7 +2013,7 @@
     {
       "addon": "liwan_sales",
       "file": "odoo-addons/liwan_sales/models/sale_order.py",
-      "line": 91,
+      "line": 136,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_get_order_lines_to_report",
@@ -1807,7 +2032,7 @@
     {
       "addon": "liwan_sales",
       "file": "odoo-addons/liwan_sales/models/sale_order.py",
-      "line": 209,
+      "line": 254,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_is_confirmation_amount_reached",
@@ -1873,7 +2098,7 @@
     {
       "addon": "liwan_sales_finance",
       "file": "odoo-addons/liwan_sales_finance/models/sale_order.py",
-      "line": 125,
+      "line": 127,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_prepare_invoice",

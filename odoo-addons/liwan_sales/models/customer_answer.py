@@ -4,7 +4,7 @@ from odoo.exceptions import LockError, MissingError
 from odoo.tools import consteq
 
 from .notification_types import KIND
-from .sale_order import confirm_or_conflict
+from .sale_order import ConfirmationHeld, confirm_or_conflict
 from .sales_service import QUIET
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
@@ -77,7 +77,11 @@ class LiwanSalesAnswer(models.AbstractModel):
             values.update(signed_by=signature[0], signature=signature[1], liwan_signature_method=signature[2], signed_on=now)
         order.write(values)
         if order._liwan_acceptance_confirms():
-            self.env['liwan.sales.service']._liwan_move(order, 'confirm')
+            try:
+                with self.env.cr.savepoint():
+                    self.env['liwan.sales.service']._liwan_move(order, 'confirm')
+            except ConfirmationHeld:
+                order.invalidate_recordset()
         self._liwan_notify_salesperson(order, 'signed' if signature else 'accepted')
         confirm_or_conflict(order)
         return order

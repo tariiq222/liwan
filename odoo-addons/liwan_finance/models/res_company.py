@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo import api, models
+from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 
 PRODUCTION_API_MODE = 'prod'
@@ -21,6 +21,21 @@ OUTSTANDING_PAYMENTS = 'account_journal_payment_credit_account_id'
 class ResCompany(models.Model):
     _inherit = 'res.company'
 
+    account_check_printing_layout = fields.Selection(
+        selection_add=[('liwan_finance.action_report_cheque_voucher', 'LiwanOS Cheque Voucher')],
+        ondelete={'liwan_finance.action_report_cheque_voucher': 'set default'},
+    )
+
+    liwan_descendant_company_count = fields.Integer(
+        compute='_compute_liwan_descendant_company_count', store=True, recursive=True, copy=False,
+    )
+
+    @api.depends('all_child_ids', 'all_child_ids.liwan_descendant_company_count')
+    def _compute_liwan_descendant_company_count(self):
+        for company in self:
+            children = company.all_child_ids
+            company.liwan_descendant_company_count = len(children) + sum(children.mapped('liwan_descendant_company_count'))
+
     @api.model_create_multi
     def create(self, vals_list):
         # A value left out is filled from the context default (``default_l10n_sa_api_mode``), so that counts too.
@@ -37,8 +52,15 @@ class ResCompany(models.Model):
                 vals['tax_calculation_rounding_method'] = GLOBAL_TAX_ROUNDING
         companies = super().create(vals_list)
         companies._liwan_provision_branch_journals()
+        explicit_credit = {
+            company.id
+            for company, vals in zip(companies, vals_list)
+            if 'account_use_credit_limit' in vals
+        }
         # The record is a system-owned side effect of an authorized company create: the creator holds no finance ACL.
-        self.env['liwan.finance.settings'].sudo()._liwan_provision(companies)
+        self.env['liwan.finance.settings'].sudo()._liwan_provision(
+            companies, copy_credit_limit=True, explicit_credit_company_ids=explicit_credit,
+        )
         return companies
 
     def _liwan_provision_branch_journals(self):
@@ -48,6 +70,7 @@ class ResCompany(models.Model):
         branch's own finance staff cannot read, so a branch-only user could not invoice or pay. The sale and purchase
         journals keep the root's default account; bank and cash journals get a liquidity account of their own, as
         stock makes for any new bank journal, and their payment method lines point at the root's outstanding accounts.
+        The general journal also becomes the branch's exchange journal so stock chart loading does not link the parent's.
         """
         Journal = self.env['account.journal']
         for branch in self.filtered('parent_id'):
@@ -64,6 +87,8 @@ class ResCompany(models.Model):
                 if journal_type in ('sale', 'purchase'):
                     values['default_account_id'] = source.default_account_id.id
                 journal = Journal.with_company(branch).create(values)
+                if journal_type == 'general':
+                    branch.currency_exchange_journal_id = journal
                 for line in journal.inbound_payment_method_line_ids.filtered(lambda line: not line.payment_account_id and receipts):
                     line.payment_account_id = receipts
                 for line in journal.outbound_payment_method_line_ids.filtered(lambda line: not line.payment_account_id and payments):

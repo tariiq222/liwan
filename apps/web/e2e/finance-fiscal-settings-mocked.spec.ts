@@ -41,6 +41,7 @@ const SETUP = {
     fiscalyear_last_day: 31, fiscalyear_last_month: 12, fiscalyear_lock_date: '2025-12-31',
     tax_lock_date: null, sale_lock_date: null, purchase_lock_date: null, hard_lock_date: null,
     transfer_account: { id: 7, name: '100001 Liquidity Transfer' },
+    currency_exchange_journal: null, income_currency_exchange_account: null, expense_currency_exchange_account: null,
   },
   journals: { sale: 1, purchase: 1, bank: 1, cash: 1 },
   taxes: { sale_count: 4, purchase_count: 4, vat_15_present: true },
@@ -68,8 +69,34 @@ function me() {
 }
 
 const SECTION_MODULES = { assets: true, budgets: true, analytic: true, multi_currency: false, recurring: false, cheques: false, approvals: false }
+const DEFAULT_POLICY_ROW = { segregation: 'off' as const, approval: 'off' as const, threshold: 0, process_id: null }
 const INITIAL_SETTINGS: FinanceSettings = {
-  modules: SECTION_MODULES, statement_locked_lines: 'refuse_file', locked_depreciation: 'carry_forward', locked_bill_date: 'first_open_period', can_manage: true, revision: 1,
+  modules: SECTION_MODULES,
+  cheques_postdated: 'off',
+  statement_locked_lines: 'refuse_file',
+  locked_depreciation: 'carry_forward',
+  locked_bill_date: 'first_open_period',
+  fx_revaluation_method: 'open_items',
+  fx_reversal: 'next_day',
+  payment_posting_mode: 'immediate',
+  approved_invoice_max_age_days: null,
+  policy: {
+    customer_invoice: { ...DEFAULT_POLICY_ROW, invoice_date_on_post: 'keep' },
+    vendor_bill: { ...DEFAULT_POLICY_ROW },
+    payment: { ...DEFAULT_POLICY_ROW },
+    entry: { ...DEFAULT_POLICY_ROW },
+  },
+  branch_policy: 'own',
+  policy_source: COMPANY,
+  policy_inherited: false,
+  policy_read_only: false,
+  effective_source_revision: 1,
+  own_policy: null,
+  pending_approval_count: 0,
+  credit_limit_mode: 'off',
+  account_default_credit_limit: 0,
+  can_manage: true,
+  revision: 1,
 }
 let settings = INITIAL_SETTINGS
 let settingsPatches: FinanceSettingsPatch[] = []
@@ -398,10 +425,11 @@ test('reverting sends nothing and drops the draft', async ({ page }) => {
   await page.getByTestId('settings-save-bar-revert').click()
   await expect(day).toHaveValue('31')
   await expect(saveBar(page)).toBeHidden()
-  // The manager holds `finance.setup.manage` besides the setup and section reads, and the strip offers exactly those two tabs.
-  await expect(page.locator('[data-testid^="settings-tab-"]')).toHaveCount(2)
+  // The manager holds `finance.setup.manage` besides the setup, section and credit-limit reads, so the strip offers setup, sections and accounting.
+  await expect(page.locator('[data-testid^="settings-tab-"]')).toHaveCount(3)
   await expect(page.getByTestId('settings-tab-setup')).toHaveAttribute('aria-current', 'page')
   await expect(page.getByTestId('settings-tab-sections')).toBeVisible()
+  await expect(page.getByTestId('settings-tab-accounting')).toBeVisible()
   expect(fiscalPatches).toHaveLength(0)
 })
 

@@ -7,11 +7,13 @@ and portal access tokens are never exported.
 from odoo import api, models
 
 from odoo.addons.liwan_api.models.tenant_export_hooks import (
+    BATCH_ROWS,
     REASON_CREDENTIALS,
     REASON_LOG,
     REASON_RUNTIME,
     model_dataset,
 )
+from odoo.addons.liwan_finance.models.credit_limit import CREDIT_LIMIT_KEYS
 from odoo.addons.liwan_finance.models.finance_settings import CHOICE_KEYS, MODULE_KEYS
 
 APP = 'finance'
@@ -33,6 +35,7 @@ JOURNAL_FIELDS = (
     'profit_account_id',
     'loss_account_id',
     'bank_account_id',
+    'check_manual_sequencing',
     'bank_statements_source',
     'sequence',
     'refund_sequence',
@@ -77,7 +80,22 @@ TAX_FIELDS = (
     'tax_exigibility',
     'l10n_sa_is_retention',
     'l10n_sa_exemption_reason_code',
+    'fiscal_position_ids',
+    'original_tax_ids',
     'description',
+    'create_date',
+    'write_date',
+)
+FISCAL_POSITION_FIELDS = (
+    'id',
+    'name',
+    'active',
+    'company_id',
+    'auto_apply',
+    'sequence',
+    'country_id',
+    'country_group_id',
+    'tax_ids',
     'create_date',
     'write_date',
 )
@@ -150,6 +168,7 @@ MOVE_LINE_FIELDS = (
     'tax_ids',
     'tax_line_id',
     'tax_base_amount',
+    'liwan_purchase_nature',
     'analytic_distribution',
     'date_maturity',
     'reconciled',
@@ -157,6 +176,7 @@ MOVE_LINE_FIELDS = (
     'amount_residual',
     'amount_residual_currency',
     'payment_id',
+    'check_deposit_id',
     'create_date',
     'write_date',
 )
@@ -180,6 +200,15 @@ PAYMENT_FIELDS = (
     'payment_method_id',
     'is_reconciled',
     'is_matched',
+    'is_sent',
+    'liwan_is_cheque',
+    'check_number',
+    'liwan_cheque_number',
+    'liwan_cheque_bank_name',
+    'liwan_cheque_maturity_date',
+    'liwan_cheque_bounced_move_id',
+    'liwan_cheque_bounce_date',
+    'liwan_cheque_bounce_reason',
     'create_date',
     'write_date',
 )
@@ -195,6 +224,7 @@ PARTNER_FIELDS = (
     'city',
     'state_id',
     'country_id',
+    'property_account_position_id',
     'email',
     'phone',
     'active',
@@ -208,6 +238,8 @@ SETTINGS_FIELDS = (
     'revision',
     *(f'module_{key}' for key in MODULE_KEYS),
     *CHOICE_KEYS,
+    *CREDIT_LIMIT_KEYS,
+    'approved_invoice_max_age_days',
     'create_date',
     'write_date',
 )
@@ -249,6 +281,10 @@ class LiwanFinanceTenantExport(models.AbstractModel):
             model_dataset(self.env, APP, 'finance_accounts', 'Chart of accounts', 'account.account', fields=ACCOUNT_FIELDS),
             model_dataset(self.env, APP, 'finance_taxes', 'Taxes', 'account.tax', fields=TAX_FIELDS),
             model_dataset(
+                self.env, APP, 'finance_fiscal_positions', 'Fiscal positions', 'account.fiscal.position',
+                fields=FISCAL_POSITION_FIELDS,
+            ),
+            model_dataset(
                 self.env, APP, 'finance_moves', 'Journal entries & invoices', 'account.move',
                 fields=MOVE_FIELDS, attachments=True,
             ),
@@ -257,14 +293,42 @@ class LiwanFinanceTenantExport(models.AbstractModel):
                 fields=MOVE_LINE_FIELDS, domain=line_domain, scope=line_filter_scope,
             ),
             model_dataset(self.env, APP, 'finance_payments', 'Payments', 'account.payment', fields=PAYMENT_FIELDS),
+            model_dataset(self.env, APP, 'finance_check_deposits', 'Cheque deposits', 'account.check.deposit',
+                          fields=('id', 'company_id', 'name', 'state', 'deposit_date', 'journal_id', 'bank_journal_id',
+                                  'currency_id', 'move_id', 'check_payment_ids', 'total_amount', 'check_count')),
             model_dataset(
                 self.env, APP, 'finance_partners', 'Finance partners', 'res.partner',
                 fields=PARTNER_FIELDS,
                 domain=['|', ('supplier_rank', '>', 0), ('customer_rank', '>', 0)],
                 scope=PARTNER_SCOPE,
             ),
+            self._liwan_export_partner_credit_limits(),
             model_dataset(
                 self.env, APP, 'finance_settings', 'Settings', 'liwan.finance.settings', fields=SETTINGS_FIELDS,
+            ),
+            model_dataset(
+                self.env, APP, 'finance_currency_rates', 'Currency rates', 'res.currency.rate',
+                fields=('id', 'company_id', 'currency_id', 'name', 'rate'),
+            ),
+            model_dataset(
+                self.env, APP, 'finance_fx_revaluations', 'Currency revaluations', 'liwan.finance.fx.revaluation',
+                fields=('id', 'company_id', 'date', 'state', 'method', 'reversal', 'move_id', 'reversal_move_id',
+                        'basis_digest', 'rate_digest', 'cancel_reason', 'cancelled_by_id', 'revision'),
+            ),
+            model_dataset(
+                self.env, APP, 'finance_fx_revaluation_lines', 'Currency revaluation bases', 'liwan.finance.fx.revaluation.line',
+                fields=('id', 'company_id', 'run_id', 'account_id', 'partner_id', 'item_id', 'currency_id', 'date_maturity',
+                        'residual_currency', 'residual_company', 'rate', 'target', 'previous', 'adjustment'),
+                domain=[('item_id.move_id', 'not any', line_scope[0])] if line_scope else (), scope=line_filter_scope,
+            ),
+            model_dataset(
+                self.env, APP, 'finance_posting_policies', 'Posting policies', 'liwan.finance.posting.policy',
+                fields=('id', 'company_id', 'settings_id', 'kind', 'approval', 'threshold', 'currency_id',
+                        'process_id', 'segregation', 'invoice_date_on_post', 'write_date'),
+            ),
+            model_dataset(
+                self.env, APP, 'finance_payment_intents', 'Payment allocations', 'liwan.finance.payment.intent',
+                fields=('id', 'company_id', 'payment_id', 'move_line_id', 'amount', 'currency_id', 'residual', 'residual_currency'),
             ),
             model_dataset(
                 self.env, APP, 'finance_zakat_adjustments', 'Zakat adjustments', 'liwan.finance.zakat.adjustment',
@@ -275,6 +339,54 @@ class LiwanFinanceTenantExport(models.AbstractModel):
                 fields=ZAKAT_REVIEW_FIELDS,
             ),
         ]
+
+    @api.model
+    def _liwan_export_partner_credit_limits(self):
+        """Per-company commercial party credit-limit overrides (configured limits only, never balances)."""
+        env = self.env
+        domain = ['|', ('liwan_party', '=', True), '|', ('supplier_rank', '>', 0), ('customer_rank', '>', 0)]
+
+        def rows(after, limit):
+            companies = env['res.company'].with_context(active_test=False).search([], order='id')
+            company_count = max(1, len(companies))
+            partner_limit = max(1, min(BATCH_ROWS, limit // company_count))
+            out, last, done = [], after, False
+            while (not out or len(out) + company_count <= limit) and not done:
+                partners = env['res.partner'].with_context(active_test=False).search(
+                    [*domain, ('id', '>', last)], order='id', limit=partner_limit,
+                )
+                if not partners:
+                    done = True
+                    break
+                last = partners[-1].id
+                done = len(partners) < partner_limit
+                commercial = partners.filtered(lambda partner: partner.commercial_partner_id == partner)
+                if commercial:
+                    for company in companies:
+                        scoped_partners = commercial.filtered(
+                            lambda partner, cid=company.id: not partner.company_id or partner.company_id.id == cid,
+                        ).with_company(company).with_context(allowed_company_ids=[company.id], active_test=False)
+                        currency = company.currency_id
+                        for partner in scoped_partners:
+                            if partner.use_partner_credit_limit:
+                                out.append([company.id, partner.id, currency.name, currency.round(partner.credit_limit) + 0.0])
+                env.invalidate_all()
+            return out, last, done
+
+        return {
+            'app': APP,
+            'key': 'finance_partner_credit_limits',
+            'title': 'Partner credit limits',
+            'models': ('res.partner',),
+            'header': ['company_id', 'partner_id', 'currency', 'credit_limit'],
+            'rows': rows,
+            'files': None,
+            'filter': {
+                'model': 'res.partner',
+                'domain': domain,
+                'scope': 'Only per-company credit-limit overrides of commercial parties (active and archived).',
+            },
+        }
 
     @api.model
     def _liwan_export_technical_models(self):

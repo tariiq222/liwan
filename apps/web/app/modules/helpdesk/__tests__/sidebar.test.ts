@@ -8,13 +8,8 @@ const route = (path: string, query: Record<string, unknown> = {}): AppSidebarRou
 const activeRows = (current: AppSidebarRoute) => helpdeskSidebar.rows.filter(item => item.active(current)).map(item => item.id)
 
 describe('the helpdesk sidebar menu', () => {
-  it('is wired into the manifest with a pinned create link, queue rows, and reports', () => {
+  it('is wired into the manifest with queue rows and reports', () => {
     expect(manifest.sidebar).toBe(helpdeskSidebar)
-    expect(manifest.contextLinks?.('/helpdesk').find(link => link.id === helpdeskSidebar.create)).toMatchObject({
-      pinned: true,
-      to: '/helpdesk/new',
-      capability: 'helpdesk.requests.create',
-    })
     expect(helpdeskSidebar.rows.map(item => [item.id, item.capability, item.to])).toEqual([
       ['helpdesk-tickets', 'helpdesk.requests.read', { path: '/helpdesk' }],
       ['helpdesk-unassigned', 'helpdesk.tickets.read', { path: '/helpdesk', query: { assignee: 'none' } }],
@@ -29,7 +24,6 @@ describe('the helpdesk sidebar menu', () => {
       menu: helpdeskSidebar,
       route: route('/helpdesk'),
       canOpen,
-      create: null,
       counts: {},
       recents: [],
       translate: key => key,

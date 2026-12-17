@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { RouteLocationRaw } from 'vue-router'
+import type { FinancePaymentDetail } from '@liwan/contracts'
 import { useCreateStandalonePayment, useFinancePaymentJournals } from '@/composables/finance/useFinancePayments'
 import { financeErrorMessage } from '../financeErrors'
 import { financeErrorKey } from '../invoices/invoiceErrors'
@@ -15,7 +16,7 @@ import {
 // A receipt or payment that names no document: an advance, or money to allocate later from the payment's row.
 // The retry key lives in the create hook, so pressing save again after a lost answer never books a second payment.
 defineProps<{ backTo: RouteLocationRaw }>()
-const emit = defineEmits<{ saved: [] }>()
+const emit = defineEmits<{ saved: [payment: FinancePaymentDetail] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const create = useCreateStandalonePayment()
@@ -58,10 +59,10 @@ async function submit() {
   error.value = ''
   if (Object.keys(errors.value).length) return
   try {
-    await create.mutateAsync(buildStandalonePayment(draft))
+    const created = await create.mutateAsync(buildStandalonePayment(draft))
     saved.value = true
     await nextTick()
-    emit('saved')
+    emit('saved', created)
   } catch (cause) {
     error.value = financeErrorMessage(cause, financeErrorKey, t)
   }

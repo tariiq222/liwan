@@ -12,8 +12,8 @@ PAID_MONTH = '2026-09'
 PAY_DAY = '2026-12-01'
 # ``finance.entries.post`` requires the rest of its family; the poster holds no payroll management.
 POSTING = ('finance.entries.read', 'finance.entries.manage', 'finance.entries.post')
-# ``finance.payments.manage`` requires its own family; the payer holds no payroll management either.
-PAYING = ('finance.invoices.read', 'finance.payments.read', 'finance.payments.manage')
+# ``finance.payments.post`` requires its own family; the payer holds no payroll management either.
+PAYING = ('finance.invoices.read', 'finance.payments.read', 'finance.payments.manage', 'finance.payments.post')
 # The payroll reader every finance step needs; none of them holds payroll management.
 PAYROLL_READ = ('hr.payroll.read', 'hr.employees.read')
 
@@ -103,7 +103,6 @@ class TestPayrollRunWriteGuard(PayrollFinanceCase):
         move = self.env['account.move'].create({
             'move_type': 'entry',
             'journal_id': self._journal(self.other_company, 'general').id,
-            'liwan_payroll_origin': 'run',
             'line_ids': [
                 Command.create({'account_id': self.foreign_account.id, 'debit': 100, 'credit': 0}),
                 Command.create({'account_id': self.foreign_account.id, 'debit': 0, 'credit': 100}),

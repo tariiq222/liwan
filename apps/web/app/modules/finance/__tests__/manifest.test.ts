@@ -87,6 +87,10 @@ describe('finance manifest', () => {
     ['/settings/apps/finance/taxes', 'finance.taxes.read'],
     ['/settings/apps/finance/taxes/new', 'finance.taxes.manage'],
     ['/settings/apps/finance/taxes/4/edit', 'finance.taxes.manage'],
+    ['/settings/apps/finance/fiscal-positions', 'finance.taxes.read'],
+    ['/settings/apps/finance/fiscal-positions/new', 'finance.taxes.manage'],
+    ['/settings/apps/finance/fiscal-positions/4', 'finance.taxes.read'],
+    ['/settings/apps/finance/fiscal-positions/4/edit', 'finance.taxes.manage'],
     ['/settings/apps/finance/payment-terms', 'finance.payment_terms.read'],
     ['/settings/apps/finance/payment-terms/new', 'finance.payment_terms.manage'],
     ['/settings/apps/finance/payment-terms/7/edit', 'finance.payment_terms.manage'],
@@ -107,7 +111,7 @@ describe('finance manifest', () => {
     expect(canReachPath(reader, '/finance/partners/new')).toBe(false)
     expect(canReachPath(reader, '/finance/sales/invoices/new')).toBe(false)
     expect(canReachPath(reader, '/finance/payments/2')).toBe(true)
-    for (const slug of ['accounts', 'journals', 'taxes', 'payment-terms', 'asset-profiles']) {
+    for (const slug of ['accounts', 'journals', 'taxes', 'fiscal-positions', 'payment-terms', 'asset-profiles']) {
       expect(canReachPath(reader, `/settings/apps/finance/${slug}`), slug).toBe(true)
       expect(canReachPath(reader, `/settings/apps/finance/${slug}/new`), `${slug}/new`).toBe(false)
       expect(canReachPath(reader, `/settings/apps/finance/${slug}/1/edit`), `${slug}/edit`).toBe(false)
@@ -148,15 +152,15 @@ describe('finance manifest', () => {
 
   it('registers its commands with the capability of the route they open', () => {
     const commands = appCommands().filter(command => command.id.startsWith('finance.'))
-    expect(commands.map(command => command.to)).toEqual(['/finance/sales/invoices/new', '/finance/purchases/bills/new', '/finance/partners/new', '/finance/accounting/entries/new', '/finance/budgets/new', '/finance/assets/new', '/finance/bank/statements/new'])
+    expect(commands.map(command => command.to)).toEqual(['/finance/sales/invoices/new', '/finance/purchases/bills/new', '/finance/partners/new', '/finance/accounting/entries/new', '/finance/budgets/new', '/finance/assets/new', '/finance/cheques/new', '/finance/bank/statements/new'])
     for (const command of commands) expect(requiredCapabilityForPath(command.to), command.id).toBe(command.capability)
   })
 })
 
 describe('finance sidebar links', () => {
-  const top = ['finance-overview', 'finance-sales', 'finance-purchases', 'finance-payments', 'finance-partners', 'finance-accounting', 'finance-bank', 'finance-budgets', 'finance-assets', 'finance-reports']
+  const top = ['finance-overview', 'finance-sales', 'finance-purchases', 'finance-payments', 'finance-partners', 'finance-accounting', 'finance-bank', 'finance-budgets', 'finance-assets', 'finance-cheques', 'finance-reports']
 
-  it('keeps the ten top links in every section', () => {
+  it('keeps the top links in every section', () => {
     for (const path of ['/finance', '/finance/sales/invoices', '/finance/purchases/bills', '/finance/payments', '/finance/partners', '/finance/accounting/entries', '/finance/bank/statements/2', '/finance/budgets/3', '/finance/assets', '/finance/reports/vat']) {
       expect(ids(path).filter(id => top.includes(id)), path).toEqual(top)
     }

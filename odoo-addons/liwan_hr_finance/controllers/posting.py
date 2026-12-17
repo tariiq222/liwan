@@ -16,7 +16,7 @@ from odoo.addons.liwan_hr_finance.serializers.posting import dump_posting_previe
 
 FEATURES = ('hr.enabled', 'hr.payroll', 'finance.enabled')
 CAPABILITIES = ('hr.payroll.read', 'finance.entries.post')
-PAYMENT_CAPABILITIES = ('hr.payroll.read', 'finance.payments.manage')
+PAYMENT_CAPABILITIES = ('hr.payroll.read', 'finance.payments.post')
 
 
 class HrPayrollPostingController(http.Controller):

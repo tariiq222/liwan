@@ -21,12 +21,14 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
+from odoo.addons.liwan_finance.models.approval_control import lock_policies
 from odoo.addons.liwan_finance.models.posting_gate import (
     attempt,
     is_period_locked,
     period_locked,
 )
-from odoo.addons.liwan_finance.serializers.parsing import parse_id_list
+from odoo.addons.liwan_finance.models.posting_source import source_managed
+from odoo.addons.liwan_finance.serializers.parsing import parse_id_list, reject_unknown
 from odoo.addons.liwan_finance.serializers.payment import (
     counterpart_lines,
     dump_payment,
@@ -77,20 +79,28 @@ def _transfer_legs(payment):
     return (payment | visible).sorted('id')
 
 
-def _reconcile_transfer(legs):
-    """Match the items of two posted legs on the transfer account the legs were created against.
+def _immediate(company):
+    company.ensure_one()
+    lock_policies(company)
+    if request.env['liwan.finance.settings']._liwan_choice('payment_posting_mode', company) == 'draft_then_post':
+        return False
+    require_delivery_capability(company, 'finance.payments.post')
+    return True
 
-    The account is the one saved on the legs, not the company's current setting: a later change of that
-    setting must not redirect an entry already booked. A pair whose items do not net to zero and match
-    is refused, never reported as a transfer.
-    """
-    account = legs.destination_account_id
-    lines = legs.move_id.line_ids.filtered(lambda line: line.account_id == account)
-    if len(account) != 1 or len(lines) != 2 or legs.company_id.currency_id.compare_amounts(sum(lines.mapped('balance')), 0):
-        raise ApiError(422, 'invalid', 'the transfer legs do not share one transfer account that nets to zero')
-    lines.reconcile()
-    if not all(lines.mapped('reconciled')):
-        raise ApiError(422, 'invalid', 'the transfer items could not be reconciled')
+
+def _guard_payment(body, **_):
+    payment = _find_payment(delivery_id(body))
+    require_delivery_capability(payment.company_id, 'finance.payments.manage')
+    if body.get('state') != 'draft':
+        require_delivery_capability(payment.company_id, 'finance.payments.post')
+    return payment
+
+
+def _guard_transfer(body, **_):
+    outbound = _guard_payment(body.get('outbound'))
+    inbound = _guard_payment(body.get('inbound'))
+    if inbound not in _transfer_legs(outbound):
+        raise delivery_forbidden()
 
 
 def _find_payment_invoices(invoice_ids):
@@ -98,7 +108,7 @@ def _find_payment_invoices(invoice_ids):
 
 
 def _guard_registered_payment(body, **payload):
-    payment = _find_payment(delivery_id(body))
+    payment = _guard_payment(body)
     invoice_ids = parse_id_list(payload.get('invoice_ids'), 'invoice_ids')
     references = body.get('invoices')
     if not invoice_ids or not isinstance(references, list):
@@ -205,8 +215,8 @@ def _transfer_journal(journal_id, field, company):
 
 
 def _transfer_leg(payment_type, journal, transfer_account, parsed):
-    """One posted payment of a transfer: money leaves or enters ``journal`` against the company's transfer account."""
-    payment = request.env['account.payment'].create({
+    """One draft against the company's transfer account; the pair posts as a unit."""
+    return request.env['account.payment'].create({
         'payment_type': payment_type,
         'journal_id': journal.id,
         'amount': parsed['amount'],
@@ -214,12 +224,11 @@ def _transfer_leg(payment_type, journal, transfer_account, parsed):
         'memo': parsed.get('memo') or False,
         'destination_account_id': transfer_account.id,
     })
-    payment.action_post()
-    return payment
 
 
 def _open_counterpart(payment):
     """The unreconciled receivable or payable items of a posted payment: what can be set against documents."""
+    attempt(lambda: payment._liwan_guard_cheque_action('allocate'))
     if payment.state not in ('in_process', 'paid'):
         raise ApiError(422, 'invalid_state', 'only a posted payment can be allocated')
     lines = counterpart_lines(payment).filtered(lambda line: not line.reconciled)
@@ -260,6 +269,13 @@ class FinancePaymentController(http.Controller):
             domain += ['|', '|', ('name', 'ilike', query), ('memo', 'ilike', query), ('partner_id.name', 'ilike', query)]
         return list_page('account.payment', domain, dump_payments)
 
+    @http.route('/api/v1/finance/payments/<int:payment_id>', type='json2', auth='user', methods=['GET'], readonly=True)
+    @api_handler
+    @requires_feature('finance.enabled', operation='read')
+    def payment_detail(self, payment_id, **_):
+        require_capability('finance.payments.read')
+        return dump_payment(_find_payment(payment_id))
+
     @http.route('/api/v1/finance/payments', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
@@ -271,18 +287,23 @@ class FinancePaymentController(http.Controller):
             lambda: _find_payment_invoices(parsed['invoice_ids']), 'finance.payments.manage',
         )
         _require_payable_invoices(invoices)
+        if len(invoices.company_id) != 1:
+            raise ApiError(422, 'invalid', 'use a single company per payment', field='invoice_ids')
+        immediate = _immediate(invoices.company_id)
         values, journal = _wizard_values(parsed, invoices)
 
         def register():
-            wizard = request.env['account.payment.register'].with_context(
+            wizard = request.env['account.payment.register'].with_company(invoices.company_id).with_context(
                 active_model='account.move', active_ids=invoices.ids,
             ).create(values)
-            return wizard.action_create_payments()
+            if immediate:
+                return _created_payments(wizard.action_create_payments())
+            return wizard.env['liwan.finance.payment.intent']._liwan_prepare(wizard, invoices)
 
-        payments = _created_payments(attempt(
+        payments = attempt(
             register, day=parsed['payment_date'], journal=journal,
             company=invoices.company_id,
-        ))
+        )
         if len(payments) != 1:
             raise ApiError(422, 'invalid', 'these invoices cannot be paid with a single payment', field='invoice_ids')
         request.env['liwan.finance.audit.event']._liwan_log('payment_created', payments, outcome=payments.state)
@@ -294,16 +315,22 @@ class FinancePaymentController(http.Controller):
     def cancel_payment(self, payment_id, **_):
         require_capability('finance.payments.manage')
         payment = _find_payment(payment_id)
+        return self._cancel_payment(payment)
+
+    def _cancel_payment(self, payment, dump=dump_payment):
+        attempt(lambda: payment._liwan_guard_cheque_action('cancel'))
         legs = _transfer_legs(payment)
         for leg in legs:
+            if leg.state in ('paid', 'in_process'):
+                require_delivery_capability(leg.company_id, 'finance.payments.post')
             if leg.state in REVIVABLE_STATES:
                 raise ApiError(422, 'invalid_state', f'the payment is already {leg.state}')
+        attempt(lambda: legs._liwan_change_legs('action_cancel'), day=payment.date, journal=payment.journal_id, company=payment.company_id)
         for leg in legs:
-            attempt(leg.action_cancel, day=leg.date, journal=leg.journal_id, company=leg.company_id)
             request.env['liwan.finance.audit.event']._liwan_log(
                 'payment_cancelled', leg, fields_written=('state',), outcome=leg.state,
             )
-        return dump_payment(payment)
+        return dump(payment)
 
     @http.route('/api/v1/finance/payments/<int:payment_id>/reset-to-draft', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
@@ -311,27 +338,34 @@ class FinancePaymentController(http.Controller):
     def reset_payment_to_draft(self, payment_id, **_):
         require_capability('finance.payments.manage')
         payment = _find_payment(payment_id)
+        return self._reset_payment(payment)
+
+    def _reset_payment(self, payment, dump=dump_payment):
+        attempt(lambda: payment._liwan_guard_cheque_action('reset_to_draft'))
         legs = _transfer_legs(payment)
         for leg in legs:
+            if leg.move_id:
+                require_delivery_capability(leg.company_id, 'finance.payments.post')
             if leg.state not in REVIVABLE_STATES:
                 raise ApiError(422, 'invalid_state', 'only a cancelled or rejected payment can be reset to draft')
             if is_period_locked(leg.date, leg.journal_id, company=leg.company_id):
                 raise period_locked(field='date')
+        attempt(lambda: legs._liwan_change_legs('action_draft'), day=payment.date, journal=payment.journal_id, company=payment.company_id)
         for leg in legs:
-            attempt(leg.action_draft, day=leg.date, journal=leg.journal_id, company=leg.company_id)
             request.env['liwan.finance.audit.event']._liwan_log(
                 'payment_reset_to_draft', leg, fields_written=('state',), outcome=leg.state,
             )
-        return dump_payment(payment)
+        return dump(payment)
 
     @http.route('/api/v1/finance/payments/standalone', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
     @requires_capability('finance.payments.manage')
-    @idempotent
+    @idempotent(guard=_guard_payment)
     def create_standalone_payment(self, **payload):
         """A receipt or payment voucher that names no invoice: an advance, or money kept to be allocated later."""
         parsed = parse_payment_standalone(payload)
+        immediate = _immediate(request.env.company)
         partner = company_records('res.partner', [parsed['partner_id']], 'partner_id', company_partners_domain(request.env.company))
         journal = _payment_journal(parsed['journal_id'])
         values = _payment_values(parsed, journal, request.env.company)
@@ -342,7 +376,8 @@ class FinancePaymentController(http.Controller):
 
         def create():
             payment = request.env['account.payment'].create(values)
-            payment.action_post()
+            if immediate:
+                payment.action_post()
             return payment
 
         payment = attempt(create, day=parsed['payment_date'], journal=journal, company=request.env.company)
@@ -353,15 +388,15 @@ class FinancePaymentController(http.Controller):
     @api_handler
     @requires_feature('finance.enabled', operation='write')
     @requires_capability('finance.payments.manage')
-    @idempotent
+    @idempotent(guard=_guard_transfer)
     def create_transfer(self, **payload):
         """Moves money between two bank or cash journals through the company's transfer account.
 
-        Two posted payments (out of one journal, into the other) are paired and their transfer-account items
-        are reconciled, so the transfer account nets to zero.
+        Both legs are paired before posting; their transfer-account items reconcile only at post.
         """
         parsed = parse_payment_transfer(payload)
         company = request.env.company
+        immediate = _immediate(company)
         source = _transfer_journal(parsed['from_journal_id'], 'from_journal_id', company)
         target = _transfer_journal(parsed['to_journal_id'], 'to_journal_id', company)
         for journal in (source, target):
@@ -377,9 +412,9 @@ class FinancePaymentController(http.Controller):
         def create():
             outbound = _transfer_leg('outbound', source, transfer_account, parsed)
             inbound = _transfer_leg('inbound', target, transfer_account, parsed)
-            outbound.paired_internal_transfer_payment_id = inbound
-            inbound.paired_internal_transfer_payment_id = outbound
-            _reconcile_transfer(outbound | inbound)
+            outbound._liwan_pair(inbound)
+            if immediate:
+                (outbound | inbound).action_post()
             return outbound, inbound
 
         outbound, inbound = attempt(create, day=parsed['payment_date'], journal=source, company=company)
@@ -394,6 +429,8 @@ class FinancePaymentController(http.Controller):
         """Correct a draft payment (for example one reset to draft) before it is posted again."""
         require_capability('finance.payments.manage')
         payment = _find_payment(payment_id)
+        if payment.liwan_is_cheque:
+            payment._liwan_require_cheques()
         if payment.state != 'draft':
             raise ApiError(422, 'not_draft', 'only a draft payment can be edited')
         if payment.paired_internal_transfer_payment_id:
@@ -411,9 +448,15 @@ class FinancePaymentController(http.Controller):
     @http.route('/api/v1/finance/payments/<int:payment_id>/post', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
-    def post_payment(self, payment_id, **_):
-        require_capability('finance.payments.manage')
+    def post_payment(self, payment_id, **payload):
+        require_capability('finance.payments.post')
         payment = _find_payment(payment_id)
+        reject_unknown(payload, set())
+        return self._post_payment(payment)
+
+    def _post_payment(self, payment, dump=dump_payment):
+        if payment.liwan_is_cheque:
+            payment._liwan_require_cheques()
         legs = _transfer_legs(payment)
         for leg in legs:
             if leg.state != 'draft':
@@ -421,15 +464,10 @@ class FinancePaymentController(http.Controller):
             if is_period_locked(leg.date, leg.journal_id, company=leg.company_id):
                 raise period_locked(field='date')
 
-        def post():
-            legs.action_post()
-            if len(legs) > 1:
-                _reconcile_transfer(legs)
-
-        attempt(post, day=payment.date, journal=payment.journal_id, company=payment.company_id)
+        attempt(legs.with_company(payment.company_id).action_post, day=payment.date, journal=payment.journal_id, company=payment.company_id)
         for leg in legs:
             request.env['liwan.finance.audit.event']._liwan_log('payment_posted', leg, outcome=leg.state)
-        return dump_payment(payment)
+        return dump(payment)
 
     @http.route('/api/v1/finance/payments/<int:payment_id>/allocate', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
@@ -439,6 +477,10 @@ class FinancePaymentController(http.Controller):
         require_capability('finance.payments.manage')
         payment = _find_payment(payment_id)
         parsed = parse_payment_allocation(payload)
+        if payment.liwan_is_cheque:
+            lock_policies(payment.company_id)
+        if source_managed(payment):
+            raise ApiError(422, 'invalid_state', 'a source owns this payment')
         own = _open_counterpart(payment)
         if 'invoice_ids' in parsed:
             invoices = _find_payment_invoices(parsed['invoice_ids'])
@@ -450,6 +492,8 @@ class FinancePaymentController(http.Controller):
                 raise ApiError(422, 'invalid', 'a payment cannot be allocated to itself', field='payment_ids')
             open_lines = request.env['account.move.line']
             for other in others:
+                if source_managed(other):
+                    raise ApiError(422, 'invalid_state', 'a source owns this payment')
                 open_lines |= _open_counterpart(other)
             targets = _lines_to_settle(own, open_lines.move_id, 'payment_ids') & open_lines
         attempt((own | targets).reconcile, day=payment.date, journal=payment.journal_id, company=(own | targets).company_id)
@@ -463,6 +507,11 @@ class FinancePaymentController(http.Controller):
         """Undo what the payment was set against, so its whole amount is open again."""
         require_capability('finance.payments.manage')
         payment = _find_payment(payment_id)
+        if payment.liwan_is_cheque:
+            lock_policies(payment.company_id)
+        attempt(lambda: payment._liwan_guard_cheque_action('unallocate'))
+        if source_managed(payment):
+            raise ApiError(422, 'invalid', 'a source owns this payment')
         if payment.state not in ('in_process', 'paid'):
             raise ApiError(422, 'invalid_state', 'only a posted payment can be unallocated')
         reconciled = counterpart_lines(payment).filtered('matched_debit_ids') | counterpart_lines(payment).filtered('matched_credit_ids')
