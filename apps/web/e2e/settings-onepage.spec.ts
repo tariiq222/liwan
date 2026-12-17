@@ -134,37 +134,41 @@ test.describe('settings page of cards', () => {
   })
 
   test.describe('projects settings', () => {
-    const projectLink = (id: string) => (page: Page) => page.locator(`[data-testid="application-navigation"] a[href="/settings/apps/projects#${id}"]`)
-
     test('cold client navigation from the settings entry: the spy follows the cards that render after the data arrives', async ({ page }) => {
       await open(page, '/settings')
-      // The sidebar entry opens its sub-list; the page itself is the sub-list's first link.
+      // Projects settings groups its cards into tabs, so the sidebar lists a direct page link without part anchors.
       await page.getByTestId('settings-projects-tab').click()
-      await page.locator('[data-testid="application-navigation"] a[href="/settings/apps/projects"]').first().click()
       await expect(page).toHaveURL(/\/settings\/apps\/projects/)
+      await expect(page.getByTestId('settings-tab-basics')).toHaveAttribute('aria-current', 'page')
+      await expect(page.locator('[data-testid="application-navigation"] a[href*="/settings/apps/projects#"]')).toHaveCount(0)
       await expect(page.locator('#project-defaults')).toBeVisible({ timeout: 15_000 })
-      await page.evaluate(() => window.scrollTo({ top: document.getElementById('project-defaults')!.getBoundingClientRect().top + scrollY - 80, behavior: 'instant' }))
-      await expect(projectLink('project-defaults')(page)).toHaveAttribute('aria-current', 'page', { timeout: 15_000 })
+      await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }))
+      await expect.poll(() => new URL(page.url()).hash, { timeout: 15_000 }).toBe('#project-defaults')
     })
 
     test('a deep link with a hash after a cold navigation lands on its card', async ({ page }) => {
       await open(page, '/settings')
-      await page.evaluate(() => (window as unknown as { useNuxtApp: () => { $router: { push: (to: string) => Promise<unknown> } } }).useNuxtApp().$router.push('/settings/apps/projects#project-defaults'))
-      await expect(page.locator('#project-defaults')).toBeVisible({ timeout: 15_000 })
-      await expect.poll(async () => Math.abs((await cardTop(page, 'project-defaults')) - 88), { timeout: 15_000 }).toBeLessThan(40)
-      await expect(projectLink('project-defaults')(page)).toHaveAttribute('aria-current', 'page')
+      // `#project-approval` sits on the governance tab, so a cold deep link must switch tabs and land on the card.
+      await page.evaluate(() => (window as unknown as { useNuxtApp: () => { $router: { push: (to: string) => Promise<unknown> } } }).useNuxtApp().$router.push('/settings/apps/projects#project-approval'))
+      await expect(page.getByTestId('settings-tab-governance')).toHaveAttribute('aria-current', 'page', { timeout: 15_000 })
+      await expect(page.locator('#project-approval')).toBeVisible({ timeout: 15_000 })
+      await expect.poll(async () => Math.abs((await cardTop(page, 'project-approval')) - 88), { timeout: 15_000 }).toBeLessThan(40)
+      await expect.poll(() => new URL(page.url()).hash, { timeout: 15_000 }).toBe('#project-approval')
     })
 
     test('a round trip through the catalogs keeps the spy working', async ({ page }) => {
-      await open(page, '/settings/apps/projects')
+      // Two cards fit a tall desktop viewport without scrolling; use a 500px viewport so the tab scrolls to #catalogs.
+      await page.setViewportSize({ width: 1440, height: 500 })
+      await open(page, '/settings/apps/projects?tab=reminders')
       await expect(page.locator('#catalogs')).toBeVisible({ timeout: 15_000 })
       await page.getByTestId('catalog-types-link').click()
       await expect(page).toHaveURL(/\/catalogs\/types/)
       await page.goBack()
+      await expect(page.getByTestId('settings-tab-reminders')).toHaveAttribute('aria-current', 'page', { timeout: 15_000 })
       await expect(page.locator('#catalogs')).toBeVisible({ timeout: 15_000 })
       await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
       await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }))
-      await expect(projectLink('catalogs')(page)).toHaveAttribute('aria-current', 'page', { timeout: 15_000 })
+      await expect.poll(() => new URL(page.url()).hash, { timeout: 15_000 }).toBe('#catalogs')
     })
   })
 
@@ -194,7 +198,7 @@ test.describe('settings page of cards', () => {
     page.on('request', request => {
       if (request.method() === 'PATCH' && request.url().endsWith('/api/v1/admin/company/tax')) bodies.push(request.postDataJSON())
     })
-    await choice('السعر شامل الضريبة').click()
+    await choice('مسجّلة في ضريبة القيمة المضافة').click()
     await page.getByTestId('settings-save-bar-save').click()
     await expect(page.getByTestId('settings-save-bar')).toBeHidden()
     expect(bodies).toEqual([{ registered: true }])
