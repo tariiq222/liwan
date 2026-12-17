@@ -9,6 +9,7 @@ import { sectionOpen } from '../../registry'
 const CAPABILITIES = [
   'finance.invoices.read', 'finance.budgets.read', 'finance.budgets.manage', 'finance.assets.read', 'finance.assets.manage',
   'finance.analytic.read', 'finance.analytic.manage', 'finance.setup.read', 'finance.setup.manage', 'finance.statements.read',
+  'finance.currency.read', 'finance.currency.manage', 'finance.entries.read',
 ]
 const identity = (opts: { entitled: boolean; sections?: Record<string, boolean> }) => ({
   capabilities: CAPABILITIES,
@@ -28,11 +29,18 @@ const GATED: Array<[string, string, string]> = [
   ['assets', '/settings/apps/finance/asset-profiles/new', 'finance.assets.manage'],
   ['analytic', '/finance/reports/analytic', 'finance.analytic.read'],
   ['analytic', '/settings/apps/finance/analytic-plans/new', 'finance.analytic.manage'],
+  ['multi_currency', '/finance/accounting/fx-revaluations', 'finance.currency.read'],
+  ['multi_currency', '/finance/accounting/fx-revaluations/new', 'finance.currency.manage'],
+  ['multi_currency', '/finance/accounting/fx-revaluations/3', 'finance.currency.read'],
+  ['multi_currency', '/settings/apps/finance/currencies', 'finance.currency.read'],
+  ['multi_currency', '/settings/apps/finance/currencies/USD', 'finance.currency.read'],
+  ['multi_currency', '/settings/apps/finance/currencies/USD/rates/new', 'finance.currency.manage'],
+  ['multi_currency', '/settings/apps/finance/currencies/USD/rates/4/edit', 'finance.currency.manage'],
 ]
 
 describe('finance optional sections: entitlement and switch together', () => {
   it('declares one section per switch it has screens for, each pointing at the settings card', () => {
-    expect(manifest.sections?.map(section => section.key)).toEqual(['finance.budgets', 'finance.assets', 'finance.analytic'])
+    expect(manifest.sections?.map(section => section.key)).toEqual(['finance.budgets', 'finance.assets', 'finance.analytic', 'finance.multi_currency'])
     for (const section of manifest.sections ?? []) {
       expect(FINANCE_MODULE_KEYS).toContain(section.key.replace('finance.', ''))
       expect(section.settingsTo).toBe('/settings/apps/finance#modules')
@@ -50,7 +58,7 @@ describe('finance optional sections: entitlement and switch together', () => {
   })
 
   describe.each([[true, true], [true, false], [false, true], [false, false]])('entitled=%s switched on=%s', (entitled, on) => {
-    const me = identity({ entitled, sections: sectionsWith(on ? [] : ['budgets', 'assets', 'analytic']) })
+    const me = identity({ entitled, sections: sectionsWith(on ? [] : ['budgets', 'assets', 'analytic', 'multi_currency']) })
     const open = entitled && on
 
     it.each(GATED)('%s: %s', (_section, path, capability) => {
@@ -106,6 +114,10 @@ describe('finance optional sections: entitlement and switch together', () => {
     const off = parts(identity({ entitled: true, sections: sectionsWith(['analytic', 'assets']) }))
     expect(off).not.toContain('analytic')
     expect(off).not.toContain('asset-profiles')
+    expect(parts(identity({ entitled: true, sections: sectionsWith([]) }))).toEqual(expect.arrayContaining(['currency', 'currencies']))
+    const currencyOff = parts(identity({ entitled: true, sections: sectionsWith(['multi_currency']) }))
+    expect(currencyOff).not.toContain('currency')
+    expect(currencyOff).not.toContain('currencies')
     // The switches themselves stay reachable: that is where the section is turned back on.
     expect(off).toEqual(expect.arrayContaining(['modules', 'presets']))
   })

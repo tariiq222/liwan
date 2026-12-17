@@ -272,6 +272,21 @@ class LiwanFinanceTenantExport(models.AbstractModel):
                 self.env, APP, 'finance_settings', 'Settings', 'liwan.finance.settings', fields=SETTINGS_FIELDS,
             ),
             model_dataset(
+                self.env, APP, 'finance_currency_rates', 'Currency rates', 'res.currency.rate',
+                fields=('id', 'company_id', 'currency_id', 'name', 'rate'),
+            ),
+            model_dataset(
+                self.env, APP, 'finance_fx_revaluations', 'Currency revaluations', 'liwan.finance.fx.revaluation',
+                fields=('id', 'company_id', 'date', 'state', 'method', 'reversal', 'move_id', 'reversal_move_id',
+                        'basis_digest', 'rate_digest', 'cancel_reason', 'cancelled_by_id', 'revision'),
+            ),
+            model_dataset(
+                self.env, APP, 'finance_fx_revaluation_lines', 'Currency revaluation bases', 'liwan.finance.fx.revaluation.line',
+                fields=('id', 'company_id', 'run_id', 'account_id', 'partner_id', 'item_id', 'currency_id', 'date_maturity',
+                        'residual_currency', 'residual_company', 'rate', 'target', 'previous', 'adjustment'),
+                domain=[('item_id.move_id', 'not any', line_scope[0])] if line_scope else (), scope=line_filter_scope,
+            ),
+            model_dataset(
                 self.env, APP, 'finance_posting_policies', 'Posting policies', 'liwan.finance.posting.policy',
                 fields=('id', 'company_id', 'settings_id', 'kind', 'approval', 'threshold', 'currency_id',
                         'process_id', 'segregation', 'invoice_date_on_post', 'write_date'),

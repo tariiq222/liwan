@@ -170,6 +170,16 @@
       "kind": "required",
       "reason": "_liwan_policy_chain: `self.sudo().with_context(active_test=False)` resolves only the checked target company's ancestors and validates affected inheriting branches, including mirror publication, withdrawal on disable, and bounded credit-limit CE writes (`company.write({'account_use_credit_limit': ...})` and `ir.default.set('res.partner', 'credit_limit', ...)` via `_liwan_write_ce_credit_limit`) on the verified `local = chain[0]` row inside locked `_liwan_apply_locked`. `rule_finance_settings_company` and `rule_finance_posting_policy_company` exclude a branch-only poster's parent and inactive descendants of setup managers; `access_finance_policy_read` excludes non-setup actors; `access_res_company_group_erp_manager` restricts `res.company` write to `base.group_erp_manager` and personal `ir.default` rules (`base_security.xml`) do not grant shared company-default writes. The gate consumes policy internally; setup serialization projects typed values only."
     },
+    "odoo-addons/liwan_finance/models/fx_rate.py": {
+      "count": 2,
+      "kind": "required",
+      "reason": "fx_rate cross-company root/branch boundaries: (1) effective_rates runs company.env['res.currency.rate'].sudo().search pinned to [company.root_id.id, False] because Odoo stores exchange rates on the root company (CE res_currency.py:126-129) while the branch ACL fence (liwan_core/models/ir_rule.py) excludes root_id from a branch session's company_ids; and (2) require_unused_currency runs company.sudo().env search_count(limit=1) on res.company and across child_of root on account.move.line, account.move, account.journal and account.account because stock company record rules (res_company_rule_employee, account_comp_rule, account_move_comp_rule, account_move_line_comp_rule, journal_comp_rule) hide descendant branches from a root-only currency manager when deactivating a shared currency. Neither elevation leaks another company's ledger; effective_rates returns only root/global quotations and require_unused_currency raises only a boolean currency_in_use refusal."
+    },
+    "odoo-addons/liwan_finance/models/fx_revaluation.py": {
+      "count": 1,
+      "kind": "required",
+      "reason": "_liwan_lock_blockers: self.sudo().with_context(active_test=False).search counts pending reversals and stale bases under an inherited lock. rule_finance_fx_revaluation_company and rule_finance_fx_revaluation_line_company hide child companies from a root-only setup manager or closing reader. The search is pinned to this company's subtree and lock date; only counts leave the method."
+    },
     "odoo-addons/liwan_finance/models/res_company.py": {
       "count": 1,
       "kind": "required",

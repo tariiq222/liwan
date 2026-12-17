@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="rule_finance_fx_revaluation_company" model="ir.rule">
+        <field name="name">Currency revaluations in the allowed companies</field>
+        <field name="model_id" ref="model_liwan_finance_fx_revaluation"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_finance_fx_revaluation_line_company" model="ir.rule">
+        <field name="name">Currency revaluation lines in the allowed companies</field>
+        <field name="model_id" ref="model_liwan_finance_fx_revaluation_line"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+</odoo>

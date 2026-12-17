@@ -49,6 +49,7 @@ const SUB_LISTS: Partial<Record<FinanceSection, AppContextLink[]>> = {
   accounting: [
     { id: 'accounting-entries', labelKey: 'finance.nav.entries', icon: 'i-lucide-notebook-pen', to: '/finance/accounting/entries', capability: 'finance.entries.read', section: 'finance.nav.accounting' },
     { id: 'accounting-accounts', labelKey: 'finance.nav.accounts', icon: 'i-lucide-list-tree', to: '/finance/accounting/accounts', capability: 'finance.accounts.read', section: 'finance.nav.accounting' },
+    { id: 'accounting-fx-revaluations', labelKey: 'finance.nav.fxRevaluations', icon: 'i-lucide-arrow-left-right', to: '/finance/accounting/fx-revaluations', capability: 'finance.currency.read', section: 'finance.nav.accounting' },
   ],
   reports: [
     report('profit-loss', 'profit-loss', 'finance.nav.profitLoss', 'i-lucide-trending-up-down', 'finance.statements.read'),
@@ -69,14 +70,15 @@ const SUB_LISTS: Partial<Record<FinanceSection, AppContextLink[]>> = {
 
 // The optional sections a tenant switches in the finance settings. `01.finance-sections.global.ts` loads the switches from
 // `GET /finance/sections` into the tenant sections map (`finance.<module>`), and the access checks read them from there.
-// Budgets, assets and analytic accounting have screens; the other switches (multi-currency, recurring, cheques, approvals)
-// have none yet. Each key matches a module of the contract.
+// Budgets, assets, analytic accounting and multi-currency (rates and revaluation) have screens; the other switches
+// (recurring, cheques, approvals) have none yet. Each key matches a module of the contract.
 const SETTINGS_TO = '/settings/apps/finance#modules'
 const MANAGE_SETTINGS = 'finance.setup.manage'
 const FINANCE_SECTIONS: AppSection[] = [
   { key: 'finance.budgets', labelKey: 'finance.nav.budgets', settingsTo: SETTINGS_TO, capability: MANAGE_SETTINGS },
   { key: 'finance.assets', labelKey: 'finance.nav.assets', settingsTo: SETTINGS_TO, capability: MANAGE_SETTINGS },
   { key: 'finance.analytic', labelKey: 'finance.nav.analyticSettings', settingsTo: SETTINGS_TO, capability: MANAGE_SETTINGS },
+  { key: 'finance.multi_currency', labelKey: 'finance.sections.modules.multi_currency.title', settingsTo: SETTINGS_TO, capability: MANAGE_SETTINGS },
 ]
 
 const manifest: AppManifest = {
@@ -112,6 +114,9 @@ const manifest: AppManifest = {
       { id: 'modules', labelKey: 'finance.sections.title', icon: 'i-lucide-toggle-right', capability: 'finance.setup.read' },
       { id: 'approvals', labelKey: 'finance.settings.approvals.title', icon: 'i-lucide-shield-check', capability: 'finance.setup.read' },
       { id: 'presets', labelKey: 'finance.sections.presets.title', icon: 'i-lucide-wand-sparkles', capability: 'finance.setup.manage' },
+      // The revaluation policies (a card of the sections tab) and the currency rates (a list page of their own).
+      { id: 'currency', labelKey: 'finance.sections.currency.title', icon: 'i-lucide-coins', capability: 'finance.setup.read', section: 'finance.multi_currency' },
+      { id: 'currencies', labelKey: 'finance.nav.currenciesSettings', icon: 'i-lucide-banknote', capability: 'finance.currency.read', to: '/settings/apps/finance/currencies', section: 'finance.multi_currency' },
       { id: 'accounts', labelKey: 'finance.nav.accountsSettings', icon: 'i-lucide-list-tree', capability: 'finance.accounts.read', to: '/settings/apps/finance/accounts' },
       { id: 'journals', labelKey: 'finance.nav.journalsSettings', icon: 'i-lucide-notebook', capability: 'finance.journals.read', to: '/settings/apps/finance/journals' },
       { id: 'taxes', labelKey: 'finance.nav.taxesSettings', icon: 'i-lucide-percent', capability: 'finance.taxes.read', to: '/settings/apps/finance/taxes' },
@@ -127,7 +132,7 @@ const manifest: AppManifest = {
     // in the sidebar.
     groups: [
       { id: 'setup', labelKey: 'finance.settingsGroups.setup', parts: ['setup'] },
-      { id: 'sections', labelKey: 'finance.settingsGroups.sections', parts: ['modules', 'approvals', 'presets'] },
+      { id: 'sections', labelKey: 'finance.settingsGroups.sections', parts: ['modules', 'approvals', 'presets', 'currency'] },
       { id: 'accounting', labelKey: 'finance.settingsGroups.accounting', parts: ['analytic', 'credit-limits', 'closing'] },
       { id: 'zatca', labelKey: 'finance.settingsGroups.zatca', parts: ['zatca'] },
       { id: 'audit', labelKey: 'finance.settingsGroups.audit', parts: ['audit'] },
@@ -162,6 +167,9 @@ const manifest: AppManifest = {
     { pattern: /^\/finance\/accounting\/entries\/new$/, capability: 'finance.entries.manage' },
     { pattern: /^\/finance\/accounting\/entries(?:\/|$)/, capability: 'finance.entries.read' },
     { pattern: /^\/finance\/accounting\/accounts$/, capability: 'finance.accounts.read' },
+    // Posting a revaluation also needs finance.entries.post; the create panel says so when it is missing.
+    { pattern: /^\/finance\/accounting\/fx-revaluations\/new$/, capability: 'finance.currency.manage', section: 'finance.multi_currency' },
+    { pattern: /^\/finance\/accounting\/fx-revaluations(?:\/|$)/, capability: 'finance.currency.read', section: 'finance.multi_currency' },
     { pattern: /^\/finance\/bank\/statements\/new$/, capability: 'finance.bank.manage' },
     { pattern: /^\/finance\/bank\/statements\/[^/]+\/lines\/[^/]+$/, capability: 'finance.bank.manage' },
     { pattern: /^\/finance\/bank\/statements(?:\/|$)/, capability: 'finance.bank.read' },
@@ -184,6 +192,8 @@ const manifest: AppManifest = {
     { pattern: /^\/settings\/apps\/finance\/asset-profiles(?:\/|$)/, capability: 'finance.assets.read', section: 'finance.assets' },
     { pattern: /^\/settings\/apps\/finance\/analytic-(?:plans|accounts)\/(new|[^/]+\/edit)$/, capability: 'finance.analytic.manage', section: 'finance.analytic' },
     { pattern: /^\/settings\/apps\/finance\/analytic-(?:plans|accounts)(?:\/|$)/, capability: 'finance.analytic.read', section: 'finance.analytic' },
+    { pattern: /^\/settings\/apps\/finance\/currencies\/[A-Z]{3}\/rates\/(?:new|[^/]+\/edit)$/, capability: 'finance.currency.manage', section: 'finance.multi_currency' },
+    { pattern: /^\/settings\/apps\/finance\/currencies(?:\/|$)/, capability: 'finance.currency.read', section: 'finance.multi_currency' },
   ],
   search: [partnersSearch, invoicesSearch],
   recordPickers: [costCenterPicker],

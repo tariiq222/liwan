@@ -11,6 +11,7 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_feature,
 )
 from odoo.addons.liwan_finance.models.finance_settings import SETUP_MANAGE, SETUP_READ
+from odoo.addons.liwan_finance.models.setup_service import EXCHANGE_FIELDS
 from odoo.addons.liwan_finance.serializers.setup import dump_setup
 
 # The soft locks move both ways. The hard lock date is irreversible in stock Odoo, so only its own route writes it.
@@ -51,8 +52,21 @@ def _transfer_account(value, company):
     )
 
 
+def _exchange_reference(company, field, value):
+    if value is None:
+        return False
+    if type(value) is not int or value <= 0:
+        raise ApiError(422, 'invalid', 'Expected an id or null', field=field)
+    if field == 'currency_exchange_journal_id':
+        domain = [('company_id', '=', company.id), ('type', '=', 'general')]
+        return company_records('account.journal', [value], field, domain).id
+    kind = ('internal_group', '=', 'income') if field == 'income_currency_exchange_account_id' else ('account_type', 'in', ('expense', 'expense_other'))
+    domain = [*request.env['account.account']._check_company_domain(company), kind]
+    return company_records('account.account', [value], field, domain).id
+
+
 def parse_fiscal_vals(payload, company):
-    _require_payload(payload, ('fiscalyear_last_day', 'fiscalyear_last_month', 'transfer_account_id', *LOCK_DATE_FIELDS))
+    _require_payload(payload, ('fiscalyear_last_day', 'fiscalyear_last_month', 'transfer_account_id', *LOCK_DATE_FIELDS, *EXCHANGE_FIELDS))
     vals = {}
     for field, value in payload.items():
         if field == 'fiscalyear_last_day':
@@ -61,6 +75,8 @@ def parse_fiscal_vals(payload, company):
             vals[field] = str(_parse_int_in(value, field, FISCAL_MONTHS))
         elif field == 'transfer_account_id':
             vals[field] = _transfer_account(value, company).id
+        elif field in EXCHANGE_FIELDS:
+            vals[field] = _exchange_reference(company, field, value)
         else:
             vals[field] = _parse_lock_date(value, field)
 
@@ -77,9 +93,16 @@ def parse_fiscal_vals(payload, company):
             422, 'fiscal_year_has_posted_entries',
             'the fiscal year end cannot be changed after journal entries have been posted',
         )
+    if vals.get('fiscalyear_lock_date'):
+        _require_fx_ready(company, 'fiscalyear_lock_date', vals['fiscalyear_lock_date'])
     _require_no_unreconciled_lines(vals, company)
     _require_no_unposted_depreciation(vals, company)
     return vals
+
+
+def _require_fx_ready(company, field, day):
+    for code, message, details in request.env['liwan.finance.fx.revaluation']._liwan_lock_blockers(company, day):
+        raise ApiError(422, code, message, field=field, details=details)
 
 
 def _lock_of(vals):
@@ -144,6 +167,7 @@ def parse_hard_lock_vals(payload, company):
     if company.hard_lock_date == lock:
         # Already in force: nothing to write and nothing to audit.
         return {}
+    _require_fx_ready(company, 'hard_lock_date', lock)
     drafts = request.env['account.move'].search_count([
         ('company_id', 'child_of', company.ids), ('state', '=', 'draft'), ('date', '<=', lock),
     ])

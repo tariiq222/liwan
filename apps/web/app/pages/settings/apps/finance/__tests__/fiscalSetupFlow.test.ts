@@ -17,10 +17,11 @@ import * as fiscalRules from '../../../../../composables/finance/financeFiscalSe
 const cardFile = resolve(import.meta.dirname, '../../../../../components/finance/FiscalSetupCard.vue')
 
 type Fiscal = { fiscalyear_last_day: number; fiscalyear_last_month: number; fiscalyear_lock_date: string | null
-  tax_lock_date: null; sale_lock_date: null; purchase_lock_date: null; hard_lock_date: null; transfer_account: { id: number; name: string } | null }
+  tax_lock_date: null; sale_lock_date: null; purchase_lock_date: null; hard_lock_date: null; transfer_account: { id: number; name: string } | null
+  currency_exchange_journal: null; income_currency_exchange_account: null; expense_currency_exchange_account: null }
 const fiscal = (day: number, lock: string | null = null): Fiscal => ({
   fiscalyear_last_day: day, fiscalyear_last_month: 12, fiscalyear_lock_date: lock,
-  tax_lock_date: null, sale_lock_date: null, purchase_lock_date: null, hard_lock_date: null, transfer_account: null,
+  tax_lock_date: null, sale_lock_date: null, purchase_lock_date: null, hard_lock_date: null, transfer_account: null, currency_exchange_journal: null, income_currency_exchange_account: null, expense_currency_exchange_account: null,
 })
 type Call = { url: string; method: string; body: unknown; resolve: (value: unknown) => void; reject: (cause: unknown) => void }
 
@@ -59,6 +60,7 @@ function mountCard() {
     useSettingsForm, ApiError,
     // The template is not rendered here; the script only names the picker it imports.
     AccountPicker: {}, useAccess: () => ({ can: () => true }),
+    useFinanceGeneralJournals: () => ({ data: Vue.ref(null), isFetching: Vue.ref(false) }),
     ...setupComposables, ...fiscalRules,
   }
   const component = new Function(...Object.keys(bindings), js)(...Object.values(bindings))
@@ -76,6 +78,7 @@ function mountCard() {
       scope: setup.scope.value,
       canEdit: true,
       contextChanged: false,
+      multiCurrency: false,
       reloadSetup: async () => { throw new Error('not used') },
     })
     const card = app.runWithContext(() => scope.run(() => component.setup(props, { expose: () => undefined, attrs: {}, slots: {}, emit: (...args: unknown[]) => emitted.push(args) }))) as Record<string, Vue.Ref | ((...args: never[]) => unknown)>
