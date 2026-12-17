@@ -12,6 +12,9 @@ const toast = useToast()
 const current = ref('')
 const next = ref('')
 const confirm = ref('')
+const showCurrent = ref(false)
+const showNext = ref(false)
+const showConfirm = ref(false)
 const currentError = ref<string | null>(null)
 const newError = ref<string | null>(null)
 const confirmError = ref<string | null>(null)
@@ -24,6 +27,9 @@ const disabled = computed(() => !hydrated.value || pending.value)
 
 function clearSecrets() {
   clearPasswordRefs(fields)
+  showCurrent.value = false
+  showNext.value = false
+  showConfirm.value = false
 }
 
 function clearMessages() {
@@ -82,30 +88,100 @@ onBeforeUnmount(() => {
     <UAlert v-if="formError" role="alert" color="error" variant="subtle" :title="formError" data-testid="pw-form-error" />
 
     <UFormField :label="t('account.currentPassword')" name="pw-current" required :error="currentError ?? undefined">
-      <UInput
-        id="pw-current" v-model="current" data-testid="pw-current" type="password"
-        autocomplete="current-password" dir="ltr" class="w-full text-start"
-        :disabled="disabled"
-      />
-      <template #error><span v-if="currentError" role="alert">{{ currentError }}</span></template>
+      <div dir="ltr" class="w-full">
+        <UInput
+          id="pw-current" v-model="current" data-testid="pw-current" :type="showCurrent ? 'text' : 'password'"
+          autocomplete="current-password" dir="ltr" class="w-full text-start"
+          :ui="{ trailing: 'pe-1' }"
+          :disabled="disabled"
+        >
+          <template #trailing>
+            <UButton
+              type="button"
+              color="neutral"
+              variant="ghost"
+              size="xs"
+              square
+              :ui="{ leadingIcon: 'size-4' }"
+              :icon="showCurrent ? 'i-lucide-eye-off' : 'i-lucide-eye'"
+              :aria-pressed="Boolean(showCurrent)"
+              :aria-label="t(showCurrent ? 'auth.hidePassword' : 'auth.showPassword')"
+              :disabled="disabled"
+              class="size-8 justify-center pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+              data-testid="pw-current-toggle"
+              @click="showCurrent = !showCurrent"
+            />
+          </template>
+        </UInput>
+      </div>
+      <template v-if="currentError" #error><span role="alert">{{ currentError }}</span></template>
     </UFormField>
 
-    <UFormField :label="t('account.newPassword')" name="pw-new" required :help="t('account.passwordTooShort')" :error="newError ?? undefined">
-      <UInput
-        id="pw-new" v-model="next" data-testid="pw-new" type="password"
-        autocomplete="new-password" dir="ltr" class="w-full text-start"
-        :disabled="disabled"
-      />
-      <template #error><span v-if="newError" role="alert">{{ newError }}</span></template>
+    <UFormField
+      :label="t('account.newPassword')"
+      name="pw-new"
+      required
+      :help="t('account.passwordTooShort')"
+      :ui="{ help: 'text-xs text-toned' }"
+      :error="newError ?? undefined"
+    >
+      <div dir="ltr" class="w-full">
+        <UInput
+          id="pw-new" v-model="next" data-testid="pw-new" :type="showNext ? 'text' : 'password'"
+          autocomplete="new-password" dir="ltr" class="w-full text-start"
+          :ui="{ trailing: 'pe-1' }"
+          :disabled="disabled"
+        >
+          <template #trailing>
+            <UButton
+              type="button"
+              color="neutral"
+              variant="ghost"
+              size="xs"
+              square
+              :ui="{ leadingIcon: 'size-4' }"
+              :icon="showNext ? 'i-lucide-eye-off' : 'i-lucide-eye'"
+              :aria-pressed="Boolean(showNext)"
+              :aria-label="t(showNext ? 'auth.hidePassword' : 'auth.showPassword')"
+              :disabled="disabled"
+              class="size-8 justify-center pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+              data-testid="pw-new-toggle"
+              @click="showNext = !showNext"
+            />
+          </template>
+        </UInput>
+      </div>
+      <template v-if="newError" #error><span role="alert">{{ newError }}</span></template>
     </UFormField>
 
     <UFormField :label="t('account.confirmPassword')" name="pw-confirm" required :error="confirmError ?? undefined">
-      <UInput
-        id="pw-confirm" v-model="confirm" data-testid="pw-confirm" type="password"
-        autocomplete="new-password" dir="ltr" class="w-full text-start"
-        :disabled="disabled"
-      />
-      <template #error><span v-if="confirmError" role="alert">{{ confirmError }}</span></template>
+      <div dir="ltr" class="w-full">
+        <UInput
+          id="pw-confirm" v-model="confirm" data-testid="pw-confirm" :type="showConfirm ? 'text' : 'password'"
+          autocomplete="new-password" dir="ltr" class="w-full text-start"
+          :ui="{ trailing: 'pe-1' }"
+          :disabled="disabled"
+        >
+          <template #trailing>
+            <UButton
+              type="button"
+              color="neutral"
+              variant="ghost"
+              size="xs"
+              square
+              :ui="{ leadingIcon: 'size-4' }"
+              :icon="showConfirm ? 'i-lucide-eye-off' : 'i-lucide-eye'"
+              :aria-pressed="Boolean(showConfirm)"
+              :aria-label="t(showConfirm ? 'auth.hidePassword' : 'auth.showPassword')"
+              :disabled="disabled"
+              class="size-8 justify-center pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+              data-testid="pw-confirm-toggle"
+              @click="showConfirm = !showConfirm"
+            />
+          </template>
+        </UInput>
+      </div>
+      <template v-if="confirmError" #error><span role="alert">{{ confirmError }}</span></template>
     </UFormField>
 
     <UAlert v-if="success" role="status" color="success" variant="subtle" :title="t('account.success')" />

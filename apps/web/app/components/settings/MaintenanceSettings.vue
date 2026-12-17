@@ -7,11 +7,24 @@ import {
   type MaintenanceBooking, type MaintenancePreference, type MaintenancePreferencePatch, type MaintenanceSnapshot,
 } from '@liwan/contracts'
 
-const COMMON_TIMEZONES = [
-  'Asia/Riyadh', 'Asia/Dubai', 'Asia/Kuwait', 'Asia/Qatar', 'Asia/Bahrain', 'Asia/Muscat',
-  'Asia/Baghdad', 'Asia/Amman', 'Asia/Beirut', 'Africa/Cairo', 'Africa/Casablanca',
-  'Europe/London', 'Europe/Istanbul', 'America/New_York', 'UTC',
-] as const
+const COMMON_TIMEZONE_KEYS: Record<string, string> = {
+  'Asia/Riyadh': 'settings.maintenance.timezones.riyadh',
+  'Asia/Dubai': 'settings.maintenance.timezones.dubai',
+  'Asia/Kuwait': 'settings.maintenance.timezones.kuwait',
+  'Asia/Qatar': 'settings.maintenance.timezones.qatar',
+  'Asia/Bahrain': 'settings.maintenance.timezones.bahrain',
+  'Asia/Muscat': 'settings.maintenance.timezones.muscat',
+  'Asia/Baghdad': 'settings.maintenance.timezones.baghdad',
+  'Asia/Amman': 'settings.maintenance.timezones.amman',
+  'Asia/Beirut': 'settings.maintenance.timezones.beirut',
+  'Africa/Cairo': 'settings.maintenance.timezones.cairo',
+  'Africa/Casablanca': 'settings.maintenance.timezones.casablanca',
+  'Europe/Istanbul': 'settings.maintenance.timezones.istanbul',
+  'Europe/London': 'settings.maintenance.timezones.london',
+  'America/New_York': 'settings.maintenance.timezones.newYork',
+  UTC: 'settings.maintenance.timezones.utc',
+}
+const COMMON_TIMEZONES = Object.keys(COMMON_TIMEZONE_KEYS)
 
 const props = withDefaults(defineProps<{
   snapshot: MaintenanceSnapshot
@@ -65,11 +78,44 @@ const startTimeItems = computed(() => {
 })
 // The saved window's zone formats the release deadlines; the draft only counts once it is saved.
 const timezone = computed(() => props.snapshot.preference?.timezone ?? defaultTimezone.value)
+const referenceDate = new Date()
+const utcOffsetCache = new Map<string, string | null>()
+function utcOffset(tz: string): string | null {
+  if (utcOffsetCache.has(tz)) return utcOffsetCache.get(tz) ?? null
+  let offset: string | null = null
+  if (tz === 'UTC') {
+    offset = 'UTC'
+  } else {
+    try {
+      const part = new Intl.DateTimeFormat('en-US', {
+        timeZone: tz,
+        timeZoneName: 'shortOffset',
+      }).formatToParts(referenceDate).find(entry => entry.type === 'timeZoneName')?.value
+      if (part === 'GMT' || part === 'UTC') offset = 'UTC+0'
+      else if (part) offset = part.replace(/^GMT/, 'UTC')
+    } catch {
+      offset = null
+    }
+  }
+  utcOffsetCache.set(tz, offset)
+  return offset
+}
+function formatTimezoneLabel(tz: string): string {
+  const offset = utcOffset(tz)
+  const key = COMMON_TIMEZONE_KEYS[tz]
+  if (key) {
+    const name = t(key)
+    return offset ? `${name} (${offset})` : name
+  }
+  const readable = tz.replace(/_/g, ' ').replace(/\//g, ' / ')
+  return offset ? `${readable} (${offset})` : readable
+}
 const timezoneItems = computed(() => {
+  void locale?.value
   const intlZones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []
   const set = new Set<string>([...COMMON_TIMEZONES, ...intlZones])
   if (draft.value.timezone) set.add(draft.value.timezone)
-  return [...set]
+  return [...set].map(value => ({ value, label: formatTimezoneLabel(value) }))
 })
 const cancelTarget = ref<MaintenanceBooking | null>(null)
 const error = ref('')
@@ -114,7 +160,7 @@ function formatDate(value: string, zone = timezone.value) {
 <template>
   <div class="grid gap-(--liwan-gap-card)">
     <UAlert v-if="error" data-testid="maintenance-bookings-error" color="error" :title="error" />
-    <SharedSettingsCard id="maintenance" v-bind="state" data-testid="maintenance-preference-form" :title="t('settings.maintenance.preference')" :description="t('settings.maintenance.preferenceHint')" :can-edit="props.canEdit" @save="savePreferenceDraft" @revert="revert" @reload="reloadPreference">
+    <SharedSettingsCard id="maintenance" v-bind="state" data-testid="maintenance-preference-form" :title="t('settings.maintenance.preference')" :description="t('settings.maintenance.preferenceHint')" :can-edit="props.canEdit" :default-pending="!props.snapshot.preference" @save="savePreferenceDraft" @revert="revert" @reload="reloadPreference">
       <template v-if="props.canEdit && !props.snapshot.preference && !state.dirty" #actions>
         <UButton type="button" size="sm" color="neutral" variant="outline" :loading="savingDefault" :disabled="locked" data-testid="maintenance-preference-confirm-default" @click="confirmDefaultPreference">
           {{ t('settings.maintenance.saveDefault') }}
@@ -122,7 +168,7 @@ function formatDate(value: string, zone = timezone.value) {
       </template>
       <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
         <UFormField :label="t('settings.maintenance.timezone')" name="timezone">
-          <USelectMenu v-model="draft.timezone" :items="timezoneItems" class="w-full" data-testid="maintenance-timezone" :disabled="locked" />
+          <USelectMenu v-model="draft.timezone" :items="timezoneItems" value-key="value" class="w-full" data-testid="maintenance-timezone" :disabled="locked" />
         </UFormField>
         <UFormField :label="t('settings.maintenance.weekday')" name="weekday">
           <USelect v-model="draft.weekday" class="w-full" :items="weekdays" :disabled="locked" />
@@ -152,7 +198,7 @@ function formatDate(value: string, zone = timezone.value) {
                 <SharedStatusBadge v-if="notice.urgency === 'security'" tone="warning" :label="t('settings.maintenance.security')" />
                 <SharedStatusBadge v-if="deadlinePassed(notice)" tone="destructive" :label="t('settings.maintenance.deadlinePassed')" />
               </div>
-              <p class="text-sm">{{ t('settings.maintenance.deadline', { date: formatDate(notice.deadlineAt), zone: timezone }) }}</p>
+              <p class="text-sm">{{ t('settings.maintenance.deadline', { date: formatDate(notice.deadlineAt), zone: formatTimezoneLabel(timezone) }) }}</p>
               <p class="text-sm">{{ t('settings.maintenance.estimate', { seconds: notice.estimatedSeconds }) }}</p>
               <p class="whitespace-pre-wrap text-sm">{{ notice.policy }}</p>
               <p v-if="notice.scope !== 'tenant'" class="text-sm text-muted">{{ t('settings.maintenance.sharedScope') }}</p>
@@ -168,7 +214,7 @@ function formatDate(value: string, zone = timezone.value) {
                 <h4 class="font-semibold">{{ snapshot.releases.items.find(item => item.id === booking.releaseId)?.releaseId ?? booking.releaseId }}</h4>
                 <SharedStatusBadge tone="neutral" :label="t(`settings.maintenance.status.${booking.status}`)" />
               </div>
-              <p class="text-sm">{{ formatDate(booking.scheduledAt, booking.timezone) }} · {{ booking.timezone }}</p>
+              <p class="text-sm">{{ formatDate(booking.scheduledAt, booking.timezone) }} · {{ formatTimezoneLabel(booking.timezone) }}</p>
               <p class="text-sm text-muted">{{ t('settings.maintenance.windowMinutes', { minutes: booking.durationMinutes }) }}</p>
               <div v-if="props.canEdit && booking.status === 'scheduled'" class="flex flex-wrap gap-2">
                 <UButton :to="`/settings/system/maintenance/${booking.id}/edit`" size="sm" color="neutral" variant="outline" :data-testid="`maintenance-edit-${booking.id}`">{{ t('settings.maintenance.editBooking') }}</UButton>

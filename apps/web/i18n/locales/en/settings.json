@@ -39,7 +39,8 @@
       "summaryUsedOfLimit": "Used: {used} of {limit}",
       "summaryUsedUnlimited": "Used: {used} (unlimited)",
       "summaryFiles": "{count} file | {count} files",
-      "summaryNoFiles": "No files uploaded yet"
+      "summaryNoFiles": "No files uploaded yet",
+      "systemDataOnly": "Includes stored system data and attachments (no uploaded files in the list yet)."
     },
     "branding": {
       "colorLabel": "Color",
@@ -56,7 +57,10 @@
         "amber": "Amber"
       },
       "documentPreview": {
-        "title": "Document header preview"
+        "title": "Document header preview",
+        "caption": "Invoice and report header preview",
+        "sampleType": "Tax invoice",
+        "sampleAccent": "Applied to documents only"
       },
       "managedIdentity": "Name and logo are on the Company profile page. Here is the company colour for documents and reports only, not the interface."
     },
@@ -148,9 +152,9 @@
         "employees": "All employees",
         "hint": "The people allowed to start a new project in the company."
       },
-      "defaultStages": {
-        "label": "Default stages for new projects",
-        "hint": "Copied into every new project; existing ones are not affected."
+      "switchState": {
+        "on": "Enabled",
+        "off": "Disabled"
       },
       "saved": "Settings saved",
       "createRequirements": {
@@ -285,8 +289,8 @@
         "hint": "Rules for starting a new project. Existing projects are not changed."
       },
       "defaults": {
-        "title": "Project defaults",
-        "hint": "These stages are copied into each new project; existing projects are unchanged.",
+        "title": "Default project stages",
+        "hint": "Copied into every new project; existing projects are unchanged.",
         "autoSaved": "Saved automatically"
       },
       "tools": {
@@ -391,6 +395,23 @@
         "4": "Friday",
         "5": "Saturday",
         "6": "Sunday"
+      },
+      "timezones": {
+        "riyadh": "Riyadh — Saudi Arabia",
+        "dubai": "Dubai — UAE",
+        "kuwait": "Kuwait",
+        "qatar": "Doha — Qatar",
+        "bahrain": "Manama — Bahrain",
+        "muscat": "Muscat — Oman",
+        "baghdad": "Baghdad — Iraq",
+        "amman": "Amman — Jordan",
+        "beirut": "Beirut — Lebanon",
+        "cairo": "Cairo — Egypt",
+        "casablanca": "Casablanca — Morocco",
+        "istanbul": "Istanbul — Turkey",
+        "london": "London — United Kingdom",
+        "newYork": "New York — United States",
+        "utc": "Coordinated Universal Time"
       }
     },
     "mail": {
@@ -492,6 +513,7 @@
     "preview": {
       "latest": "Latest records",
       "latestOf": "Latest {shown} of {total}",
+      "clearSearch": "Clear search",
       "allUsers": "All users",
       "allRoles": "All roles",
       "allAccessLog": "Full log",

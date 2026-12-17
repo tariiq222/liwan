@@ -30,9 +30,28 @@ const primaryCards = computed(() => (customize.value ? orderedCards.value : orde
 const quietCards = computed(() => (customize.value ? [] : orderedCards.value.filter(card => !isPrimaryCard(card))))
 const primaryGridClass = computed(() => (!customize.value && primaryCards.value.length === 4 ? 'grid gap-(--liwan-gap-card) sm:grid-cols-2 xl:grid-cols-4' : 'liwan-card-grid'))
 
-function quietCaption(card: OverviewCard): string {
-  if (card.data?.value?.trim() === '0') return t(card.entry.descriptionKey)
-  return card.data?.caption?.trim() || t(card.entry.descriptionKey)
+function emptyServiceStatus(card: OverviewCard): string {
+  switch (card.entry.id) {
+    case 'hr-insurance':
+      return t('account.emptyInsurance')
+    case 'hr-assets':
+      return t('account.emptyAssets')
+    case 'hr-documents':
+    case 'documents':
+      return t('account.emptyDocuments')
+    case 'hr-onboarding':
+      return t('account.emptyOnboarding')
+    case 'hr-warnings':
+      return t('account.emptyWarnings')
+  }
+  if (card.entry.section === 'assets') return t('account.emptyAssets')
+  if (card.entry.section === 'documents') return t('account.emptyDocuments')
+  return t('account.emptyService')
+}
+
+function quietStatus(card: OverviewCard): string {
+  if (card.data?.value?.trim() === '0') return emptyServiceStatus(card)
+  return card.data?.caption?.trim() || emptyServiceStatus(card)
 }
 
 const identitySubtitle = computed(() => {
@@ -81,7 +100,7 @@ const identitySubtitle = computed(() => {
           <span class="grid size-9 shrink-0 place-items-center rounded-tile bg-primary/10 text-primary" aria-hidden="true"><UIcon :name="card.entry.icon" class="size-4" /></span>
           <span class="min-w-0 flex-1">
             <span class="block truncate text-sm font-semibold text-highlighted">{{ t(card.entry.labelKey) }}</span>
-            <span class="mt-0.5 block truncate text-xs text-muted">{{ quietCaption(card) }}</span>
+            <span class="mt-0.5 block truncate text-xs text-muted">{{ quietStatus(card) }}</span>
           </span>
           <UIcon name="i-lucide-chevron-left" class="size-4 shrink-0 text-muted ltr:rotate-180" aria-hidden="true" />
         </NuxtLink>

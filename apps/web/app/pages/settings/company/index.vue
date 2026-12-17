@@ -62,7 +62,7 @@ async function reloadTax() {
       </template>
       <span v-if="shows('branding') && !branding" id="branding" class="liwan-settings-anchor block h-0" />
       <SharedPageState v-if="shows('branding')" :loading="brandingLoading" :error="brandingError" @retry="refetchBranding()">
-        <BrandingForm v-if="branding" :branding="branding" />
+        <BrandingForm v-if="branding" :branding="branding" :company-name="profile?.name" :logo-url="profile?.logo_url" />
       </SharedPageState>
     </template>
     <MailDomainCard v-if="mailShown" />

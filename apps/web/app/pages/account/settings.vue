@@ -42,7 +42,7 @@ async function logout() {
           <dd class="flex min-w-0 flex-wrap items-center gap-2">
             <bdi v-if="me.mobile" dir="ltr" class="text-sm font-medium text-highlighted">{{ me.mobile }}</bdi>
             <span v-else class="text-sm text-muted">{{ t('account.noMobile') }}</span>
-            <UButton to="/account/mobile" color="neutral" variant="outline" size="xs" :label="t(me.mobile ? 'account.changeMobile' : 'account.addMobile')" />
+            <UButton to="/account/mobile" color="neutral" variant="outline" size="sm" :label="t(me.mobile ? 'account.changeMobile' : 'account.addMobile')" />
           </dd>
         </div>
         <div class="flex min-w-0 flex-col items-start gap-1.5">
@@ -72,6 +72,16 @@ async function logout() {
     </SharedFormSection>
     <SharedFormSection panel :title="t('account.passwordTitle')"><PasswordForm /></SharedFormSection>
     <RememberedDevicesSection />
-    <UButton type="button" color="neutral" variant="outline" icon="i-lucide-log-out" class="justify-self-start" :label="t('nav.logout')" :disabled="!hydrated" @click="logout" />
+    <SharedRecordSection
+      variant="panel"
+      :title="t('account.sessionTitle')"
+      :description="t('account.sessionHint')"
+      class="[&>div]:hidden [&>header]:border-b-0 [&>header]:py-(--liwan-card-pad)"
+      data-testid="account-session-card"
+    >
+      <template #actions>
+        <UButton type="button" color="neutral" variant="outline" size="sm" icon="i-lucide-log-out" :label="t('nav.logout')" :disabled="!hydrated" @click="logout" />
+      </template>
+    </SharedRecordSection>
   </SharedSettingsPage>
 </template>

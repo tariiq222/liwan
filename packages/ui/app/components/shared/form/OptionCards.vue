@@ -42,8 +42,8 @@ const group = props.name ?? useId()
         <span class="liwan-option-dot" aria-hidden="true" />
         <span class="min-w-0 text-sm font-medium text-highlighted">{{ option.label }}</span>
       </span>
-      <span v-if="option.description" class="block text-[0.8125rem] leading-5 text-toned">{{ option.description }}</span>
-      <span v-if="option.disabledReason" class="block text-[0.8125rem] leading-5 text-status-warning-foreground">{{ option.disabledReason }}</span>
+      <span v-if="option.description" class="block text-sm leading-6 text-toned">{{ option.description }}</span>
+      <span v-if="option.disabledReason" class="block text-sm leading-6 text-status-warning-foreground">{{ option.disabledReason }}</span>
     </label>
   </div>
 </template>

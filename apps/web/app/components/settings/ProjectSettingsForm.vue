@@ -17,6 +17,7 @@ const { refetch } = useProjectSettings()
 const { mutateAsync: updateSettings, isPending } = useUpdateProjectSettings()
 const locked = computed(() => !hydrated.value || !props.canEdit)
 const visible = (id: string) => (props.inTab ? props.inTab(id) : true)
+const switchStateLabel = (value: unknown) => (value ? t('settings.projects.switchState.on') : t('settings.projects.switchState.off'))
 
 type Fields = Record<string, unknown>
 type ToolDraft = Pick<ProjectSettings, 'planning_tool_policy' | 'governance_tool_policy' | 'finance_tool_policy'>
@@ -220,10 +221,16 @@ function onDeleteStage(id: number | string) {
       <SharedSegmentedControl v-model="creation.draft.value.project_creators" :items="creatorItems" :label="t('settings.projects.creators.label')" :disabled="creationLocked" />
     </SharedSettingRow>
     <SharedSettingRow :label="t('settings.projects.createRequirements.manager')" :description="t('settings.projects.createRequirements.hint')">
-      <USwitch id="settings-require-manager" v-model="creation.draft.value.require_manager_on_create" :aria-label="t('settings.projects.createRequirements.manager')" :disabled="creationLocked" />
+      <div class="flex items-center gap-2.5">
+        <span class="text-xs font-medium text-toned" aria-hidden="true">{{ switchStateLabel(creation.draft.value.require_manager_on_create) }}</span>
+        <USwitch id="settings-require-manager" v-model="creation.draft.value.require_manager_on_create" :aria-label="t('settings.projects.createRequirements.manager')" :disabled="creationLocked" />
+      </div>
     </SharedSettingRow>
     <SharedSettingRow :label="t('settings.projects.createRequirements.endDate')" :description="t('settings.projects.createRequirements.endDateHint')">
-      <USwitch id="settings-require-end-date" v-model="creation.draft.value.require_end_date_on_create" :aria-label="t('settings.projects.createRequirements.endDate')" :disabled="creationLocked" />
+      <div class="flex items-center gap-2.5">
+        <span class="text-xs font-medium text-toned" aria-hidden="true">{{ switchStateLabel(creation.draft.value.require_end_date_on_create) }}</span>
+        <USwitch id="settings-require-end-date" v-model="creation.draft.value.require_end_date_on_create" :aria-label="t('settings.projects.createRequirements.endDate')" :disabled="creationLocked" />
+      </div>
     </SharedSettingRow>
   </SharedSettingsCard>
 
@@ -237,10 +244,8 @@ function onDeleteStage(id: number | string) {
       <UAlert v-if="stageError" role="alert" color="error" variant="subtle" :title="t('app.saveFailed')" :description="stageError" data-testid="stage-save-feedback">
         <template #actions><UButton v-if="failedStages" type="button" color="neutral" variant="outline" :label="t('app.retry')" @click="persist(failedStages)" /></template>
       </UAlert>
-      <div class="liwan-setting-rows">
-        <UFormField id="project-stages" :label="t('settings.projects.defaultStages.label')" :description="t('settings.projects.defaultStages.hint')">
-          <StageListEditor ref="stageEditor" :stages="rows" :busy="isPending || locked" @add="onAddStage" @rename="onRenameStage" @fold="onFoldStage" @reorder="onReorderStages" @delete="onDeleteStage" />
-        </UFormField>
+      <div id="project-stages">
+        <StageListEditor ref="stageEditor" :stages="rows" :busy="isPending || locked" @add="onAddStage" @rename="onRenameStage" @fold="onFoldStage" @reorder="onReorderStages" @delete="onDeleteStage" />
       </div>
     </div>
   </SharedRecordSection>
@@ -257,7 +262,10 @@ function onDeleteStage(id: number | string) {
       <SharedSegmentedControl v-model="approval.draft.value.default_completion_approval" :items="completionApprovalItems" :label="t('settings.projects.approval.label')" :disabled="approvalLocked" />
     </SharedSettingRow>
     <SharedSettingRow :label="t('settings.projects.charterApproval.label')" :description="t('settings.projects.charterApproval.hint')">
-      <USwitch id="settings-require-charter-approval" v-model="approval.draft.value.require_charter_approval" data-testid="settings-require-charter-approval" :aria-label="t('settings.projects.charterApproval.label')" :disabled="approvalLocked" />
+      <div class="flex items-center gap-2.5">
+        <span class="text-xs font-medium text-toned" aria-hidden="true">{{ switchStateLabel(approval.draft.value.require_charter_approval) }}</span>
+        <USwitch id="settings-require-charter-approval" v-model="approval.draft.value.require_charter_approval" data-testid="settings-require-charter-approval" :aria-label="t('settings.projects.charterApproval.label')" :disabled="approvalLocked" />
+      </div>
     </SharedSettingRow>
     <SharedSettingRow id="project-close-open-tasks" :label="t('settings.projects.closeWithOpenTasks.label')" :description="t('settings.projects.closeWithOpenTasks.hint')">
       <SharedSegmentedControl v-model="approval.draft.value.close_with_open_tasks" data-testid="settings-close-with-open-tasks" :items="closeWithOpenTasksItems" :label="t('settings.projects.closeWithOpenTasks.label')" :disabled="approvalLocked" />
@@ -288,8 +296,9 @@ function onDeleteStage(id: number | string) {
     <!-- The switch gates one field: the days field opens in the next cell. -->
     <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
       <UFormField name="deadline_reminders_enabled" :label="t('settings.projects.reminders.enabled')" :help="t('settings.projects.reminders.enabledHint')">
-        <div class="flex min-h-(--liwan-control-h) items-center">
+        <div class="flex min-h-(--liwan-control-h) items-center gap-2.5">
           <USwitch id="settings-deadline-reminders" v-model="reminders.draft.value.deadline_reminders_enabled" :aria-label="t('settings.projects.reminders.enabled')" :disabled="remindersLocked" />
+          <span class="text-xs font-medium text-toned" aria-hidden="true">{{ switchStateLabel(reminders.draft.value.deadline_reminders_enabled) }}</span>
         </div>
       </UFormField>
       <UFormField name="deadline_reminders_days_before" :label="t('settings.projects.reminders.daysBefore')" :help="t('settings.projects.reminders.daysBeforeHint')" :error="daysError || undefined">
@@ -297,7 +306,10 @@ function onDeleteStage(id: number | string) {
       </UFormField>
     </div>
     <SharedSettingRow :label="t('settings.projects.reminders.digest')">
-      <USwitch id="settings-overdue-digest" v-model="reminders.draft.value.overdue_digest_enabled" :aria-label="t('settings.projects.reminders.digest')" :disabled="remindersLocked" />
+      <div class="flex items-center gap-2.5">
+        <span class="text-xs font-medium text-toned" aria-hidden="true">{{ switchStateLabel(reminders.draft.value.overdue_digest_enabled) }}</span>
+        <USwitch id="settings-overdue-digest" v-model="reminders.draft.value.overdue_digest_enabled" :aria-label="t('settings.projects.reminders.digest')" :disabled="remindersLocked" />
+      </div>
     </SharedSettingRow>
   </SharedSettingsCard>
 
@@ -307,7 +319,10 @@ function onDeleteStage(id: number | string) {
         <SharedSegmentedControl :model-value="(extensions.draft.value[extension.name] as string | null) ?? undefined" :items="extension.options" :label="extension.label" :data-testid="`settings-extension-${extension.name}`" :disabled="extensionsLocked" @update:model-value="extensions.draft.value[extension.name] = $event" />
       </SharedSettingRow>
       <SharedSettingRow v-else :label="extension.label" :description="extension.help ?? undefined">
-        <USwitch v-model="extensions.draft.value[extension.name]" :id="`project-extension-${extension.name}`" :data-testid="`settings-extension-${extension.name}`" :aria-label="extension.label" :disabled="extensionsLocked" />
+        <div class="flex items-center gap-2.5">
+          <span class="text-xs font-medium text-toned" aria-hidden="true">{{ switchStateLabel(extensions.draft.value[extension.name]) }}</span>
+          <USwitch v-model="extensions.draft.value[extension.name]" :id="`project-extension-${extension.name}`" :data-testid="`settings-extension-${extension.name}`" :aria-label="extension.label" :disabled="extensionsLocked" />
+        </div>
       </SharedSettingRow>
     </template>
   </SharedSettingsCard>

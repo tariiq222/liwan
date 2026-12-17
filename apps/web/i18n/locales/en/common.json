@@ -421,7 +421,14 @@
     "otherServicesHint": "No active items right now — open any service to view its details.",
     "emptyPay": "No approved payslips yet",
     "emptyRequests": "No open requests right now",
-    "emptyService": "No items right now"
+    "emptyInsurance": "No policy on file",
+    "emptyAssets": "No assets assigned",
+    "emptyDocuments": "No documents",
+    "emptyOnboarding": "No open tasks",
+    "emptyWarnings": "No warnings",
+    "emptyService": "No items right now",
+    "sessionTitle": "Current session",
+    "sessionHint": "End your current session on this browser."
   },
   "bus": {
     "connected": "Connected",
@@ -514,6 +521,7 @@
     "openShort": "Open",
     "pin": "Pin to the rail",
     "pinShort": "Pin",
+    "pinnedShort": "Pinned",
     "unpinShort": "Unpin",
     "alwaysPinned": "Always in sidebar",
     "unpin": "Remove from the rail",

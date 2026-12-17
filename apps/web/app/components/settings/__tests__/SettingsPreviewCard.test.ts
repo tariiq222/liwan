@@ -20,6 +20,7 @@ const recordSection = Vue.defineComponent({
   },
 })
 const passthrough = Vue.defineComponent({ inheritAttrs: false, setup(_, { attrs, slots }) { return () => Vue.h('div', attrs, slots.default?.()) } })
+const cardStubs = { ...DEFAULT_STUBS, SharedRecordSection: recordSection, UInput: passthrough }
 
 beforeEach(() => {
   vi.stubGlobal('useI18n', () => ({
@@ -35,7 +36,7 @@ describe('SettingsPreviewCard', () => {
       previewCardFile,
       { title: 'Users', allLabel: 'All users', allTo: '/settings/team/users', testId: 'users-card' },
       {},
-      { stubs: { ...DEFAULT_STUBS, SharedRecordSection: recordSection } },
+      { stubs: cardStubs },
     )
     expect(defaultHtml).toContain('data-description="settings.preview.latest"')
     expect(defaultHtml).not.toContain('data-slot="actions"')
@@ -51,7 +52,7 @@ describe('SettingsPreviewCard', () => {
         },
       ),
     })
-    for (const [name, stub] of Object.entries({ ...DEFAULT_STUBS, SharedRecordSection: recordSection })) app.component(name, stub)
+    for (const [name, stub] of Object.entries(cardStubs)) app.component(name, stub)
     const { renderToString } = await import('@vue/server-renderer')
     const customHtml = await renderToString(app)
     expect(customHtml).toContain('data-description="Latest 5 of 12"')
@@ -61,21 +62,24 @@ describe('SettingsPreviewCard', () => {
     expect(customHtml).not.toContain('justify-end')
   })
 
-  it('renders SettingsPreviewRow with a trailing directional chevron and toned secondary metadata', async () => {
+  it('renders SettingsPreviewRow with a trailing directional chevron, text-sm toned secondary metadata, and inline protection lock tag', async () => {
     const html = await renderShared(
       previewRowFile,
-      { item: { id: 1, name: 'Tariq', secondary: 'tariq@liwan.sa', to: '/settings/team/users/1', icon: 'i-lucide-user' } },
+      { item: { id: 1, name: 'Tariq', protectedLabel: 'Protected', secondary: 'tariq@liwan.sa', to: '/settings/team/users/1', icon: 'i-lucide-user' } },
       {},
       { stubs: { ...DEFAULT_STUBS, SharedPersonAvatar: passthrough, SharedStatusBadge: passthrough } },
     )
-    expect(html).toContain('text-[0.8125rem] text-toned')
+    expect(html).toContain('text-sm text-toned')
+    expect(html).toContain('data-testid="settings-preview-protected"')
+    expect(html).toContain('i-lucide-lock')
+    expect(html).toContain('Protected')
     expect(html).toContain('i-lucide-chevron-left')
     expect(html).toContain('ltr:rotate-180')
   })
 })
 
 describe('team settings overview page', () => {
-  function renderTeam({
+  async function renderTeam({
     capabilities = ['access.users.read', 'access.users.grant', 'access.roles.read', 'access.roles.manage', 'access.audit.read'],
     usersData = { items: [{ id: 1, name: 'Tariq', login: 't@x.sa', active: true, protected: false, assignments: [] }], total: 12 },
     rolesData = { items: [{ id: 2, name: { ar: 'مدير', en: 'Admin' }, code: 'system_admin', description: null, built_in: true, active: true, protected: true, user_count: 3 }], total: 8 },
@@ -84,19 +88,20 @@ describe('team settings overview page', () => {
     const messages = { 'settings.preview.latest': 'Latest records', 'settings.preview.latestOf': 'Latest {shown} of {total}' }
     const PreviewCard = loadShared(previewCardFile, { messages })
     const query = (data: unknown) => ({ data: Vue.ref(data), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() })
-    return renderShared(
+    const userParams: Array<Vue.MaybeRefOrGetter<Record<string, unknown>>> = []
+    const roleParams: Array<Vue.MaybeRefOrGetter<Record<string, unknown>>> = []
+    const html = await renderShared(
       teamPageFile,
       {},
       {},
       {
         messages,
         stubs: {
-          ...DEFAULT_STUBS,
+          ...cardStubs,
           SharedSettingsPage: passthrough,
           SharedPageHeader: passthrough,
           SharedForbiddenState: passthrough,
           SharedPageState: passthrough,
-          SharedRecordSection: recordSection,
         },
         globals: {
           useAccess: () => ({ can: (cap: string) => capabilities.includes(cap) }),
@@ -109,8 +114,8 @@ describe('team settings overview page', () => {
           '@/components/settings/SettingsPreviewCard.vue': { __esModule: true, default: PreviewCard },
           '@/components/settings/SettingsPreviewList.vue': { __esModule: true, default: passthrough },
           '@/components/access/SelfGrantPolicyCard.vue': { __esModule: true, default: passthrough },
-          '@/composables/useAdminUsers': { useAdminUsers: () => query(usersData) },
-          '@/composables/useAdminRoles': { useAdminRoles: () => query(rolesData) },
+          '@/composables/useAdminUsers': { useAdminUsers: (params: Vue.MaybeRefOrGetter<Record<string, unknown>>) => { userParams.push(params); return query(usersData) } },
+          '@/composables/useAdminRoles': { useAdminRoles: (params: Vue.MaybeRefOrGetter<Record<string, unknown>>) => { roleParams.push(params); return query(rolesData) } },
           '@/composables/useAdminAudit': { useAdminAuditLog: () => query(eventsData) },
           '@/composables/useBranchAccess': { useBranchPolicy: () => query(undefined) },
           '@/composables/useAccessPolicy': { useAccessPolicy: () => query({ mode: 'restricted', revision: 1 }) },
@@ -119,6 +124,9 @@ describe('team settings overview page', () => {
         },
       },
     )
+    expect(Vue.toValue(userParams[0])).toEqual({ limit: 5, q: undefined })
+    expect(Vue.toValue(roleParams[0])).toEqual({ limit: 5, q: undefined })
+    return html
   }
 
   it('orders sections to match the sidebar, shows exact counts and exposes capability-gated create actions', async () => {
@@ -134,6 +142,8 @@ describe('team settings overview page', () => {
     expect(html).toContain('to="/settings/team/users/new"')
     expect(html).toContain('data-testid="team-role-new"')
     expect(html).toContain('to="/settings/team/roles/new"')
+    expect(html).toContain('data-testid="team-users-search"')
+    expect(html).toContain('data-testid="team-roles-search"')
     expect(html).toMatch(/id="branches"[\s\S]*data-slot="actions"[\s\S]*data-testid="team-branches-configure"/)
   })
 

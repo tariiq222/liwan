@@ -18,7 +18,7 @@ const transpile = (source: string) => ts.transpileModule(source, {
 const BRANDING = { primary_color: '#0055ff' } as unknown as Branding
 
 // The card's script, compiled and run with the settings form stubbed to a plain draft, so the preset choice runs as wired.
-function run(color: string) {
+function run(color: string, extraProps: { companyName?: string | null; logoUrl?: string | null } = {}) {
   const script = compileScript(descriptor, { id: 'BrandingForm' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
   const draft = Vue.ref<{ primary_color: string }>({ primary_color: color })
@@ -30,18 +30,19 @@ function run(color: string) {
   }
   const component = new Function(...Object.keys(base), transpile(script))(...Object.values(base))
   const scope = Vue.effectScope()
-  const state = Vue.proxyRefs(scope.run(() => component.setup({ branding: BRANDING }, { expose: () => {}, emit: () => {} })))
-  return { state, draft, stop: () => scope.stop() }
+  const props = { branding: BRANDING, ...extraProps }
+  const state = Vue.proxyRefs(scope.run(() => component.setup(props, { expose: () => {}, emit: () => {} })))
+  return { state, draft, props, stop: () => scope.stop() }
 }
 
-async function renderHtml(color: string) {
-  const card = run(color)
+async function renderHtml(color: string, extraProps: { companyName?: string | null; logoUrl?: string | null } = {}) {
+  const card = run(color, extraProps)
   const compiled = compileTemplate({
     source: descriptor.template!.content, filename, id: 'BrandingForm', compilerOptions: { mode: 'function', expressionPlugins: ['typescript'] },
   })
   const render = new Function('Vue', transpile(compiled.code))(Vue) as (props: Record<string, unknown>, cache: number) => unknown
   const app = Vue.createSSRApp(Vue.defineComponent({
-    setup: () => ({ ...Object.fromEntries(Object.entries(card.state).filter(([key]) => !key.startsWith('$'))) }),
+    setup: () => ({ ...card.props, ...Object.fromEntries(Object.entries(card.state).filter(([key]) => !key.startsWith('$'))) }),
     render: render as never,
   }))
   for (const name of new Set([...descriptor.template!.content.matchAll(/<([A-Z]\w*)/g)].map(match => match[1]!))) {
@@ -124,12 +125,24 @@ describe('BrandingForm: the presets are one choice', () => {
     stop()
   })
 
-  it('renders a live document-header preview reflecting the selected color', async () => {
-    const html = await renderHtml('#0f766e')
-    expect(html).toContain('data-testid="branding-document-preview"')
-    expect(html).not.toContain('data-testid="branding-preview"')
-    expect(html).toContain('settings.branding.documentPreview.title')
-    expect(html).toContain('#001')
-    expect(html).toContain('background-color:#0f766e')
+  it('renders a live document-header preview reflecting the selected color, company name, and emblem', async () => {
+    const fallbackHtml = await renderHtml('#0f766e')
+    expect(fallbackHtml).toContain('data-testid="branding-document-preview"')
+    expect(fallbackHtml).not.toContain('data-testid="branding-preview"')
+    expect(fallbackHtml).toContain('settings.branding.documentPreview.title')
+    expect(fallbackHtml).toContain('settings.branding.documentPreview.caption')
+    expect(fallbackHtml).toContain('#001')
+    expect(fallbackHtml).toContain('background-color:#0f766e')
+
+    const monogramHtml = await renderHtml('#0f766e', { companyName: 'شركة المدار', logoUrl: null })
+    expect(monogramHtml).toContain('شركة المدار')
+    expect(monogramHtml).toContain('data-testid="branding-preview-monogram"')
+    expect(monogramHtml).toContain('<span>ش</span>')
+
+    const logoHtml = await renderHtml('#0f766e', { companyName: 'Almadar Co', logoUrl: '/api/v1/company/logo.png' })
+    expect(logoHtml).toContain('Almadar Co')
+    expect(logoHtml).toContain('data-testid="branding-preview-logo"')
+    expect(logoHtml).toContain('src="/api/v1/company/logo.png"')
+    expect(logoHtml).toContain('border-color:#0f766e')
   })
 })

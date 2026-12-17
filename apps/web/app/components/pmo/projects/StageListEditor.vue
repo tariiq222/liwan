@@ -138,10 +138,14 @@ function confirmDelete(stageId: StageRow['id']) {
 </script>
 
 <template>
-  <div class="grid gap-3">
+  <div class="grid max-w-3xl gap-3">
     <p v-if="stages.length === 0" class="text-sm text-muted">{{ t('projects.stages.empty') }}</p>
-    <p v-else id="stage-reorder-help" class="text-xs text-muted">
-      {{ t('projects.stages.reorderHelp') }}
+    <p v-else id="stage-reorder-help" class="text-xs leading-relaxed text-muted">
+      {{ t('projects.stages.reorderHelpPrefix') }}
+      <kbd dir="ltr" class="mx-0.5 inline-flex items-center rounded-inner border border-default bg-elevated px-1.5 py-0.5 font-mono text-xs font-medium text-default">Home</kbd>
+      {{ t('projects.stages.reorderHelpJoin') }}
+      <kbd dir="ltr" class="mx-0.5 inline-flex items-center rounded-inner border border-default bg-elevated px-1.5 py-0.5 font-mono text-xs font-medium text-default">End</kbd>
+      {{ t('projects.stages.reorderHelpSuffix') }}
     </p>
 
     <VueDraggable v-model="localStages" :disabled="disabled" handle=".stage-drag-handle" :animation="150" class="grid gap-2" @end="onDragEnd">

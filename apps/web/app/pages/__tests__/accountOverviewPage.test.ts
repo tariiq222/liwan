@@ -56,14 +56,25 @@ const messages = {
   'account.otherServicesHint': 'لا توجد عناصر نشطة حاليًا — يمكنك فتح أي خدمة للاطلاع على تفاصيلها.',
   'account.emptyPay': 'لا توجد قسائم راتب معتمدة بعد',
   'account.emptyRequests': 'لا توجد طلبات مفتوحة حاليًا',
+  'account.emptyInsurance': 'لا توجد وثيقة مسجّلة',
+  'account.emptyAssets': 'لا توجد عهد مسلّمة',
+  'account.emptyDocuments': 'لا توجد مستندات',
+  'account.emptyOnboarding': 'لا توجد مهام مفتوحة',
+  'account.emptyWarnings': 'لا توجد إنذارات',
   'account.emptyService': 'لا توجد عناصر حاليًا',
   'account.openSection': 'فتح {name}',
   'k.hr-insurance': 'تأميني',
   'd.hr-insurance': 'تغطيتك التأمينية الطبية',
   'k.hr-assets': 'عهدي',
   'd.hr-assets': 'الأصول المسلّمة إليك',
+  'k.documents': 'مستنداتي',
+  'd.documents': 'مستنداتك الوظيفية',
   'k.hr-onboarding': 'مهام التهيئة',
   'd.hr-onboarding': 'الخطوات المسندة إليك في تهيئتك للعمل',
+  'k.hr-warnings': 'إنذاراتي',
+  'd.hr-warnings': 'الإنذارات الإدارية المسجلة',
+  'k.custom-quiet': 'خدمة أخرى',
+  'd.custom-quiet': 'وصف خدمة أخرى',
   'k.hr-pay': 'راتبي وقسائم الرواتب',
   'd.hr-pay': 'قسائم راتبك المعتمدة',
   'k.operations-personal': 'طلباتي',
@@ -148,7 +159,7 @@ describe('account overview page', () => {
     expect(html).toContain('data-card-id="hr-leave"')
   })
 
-  it('renders the 4 everyday cards in a balanced 4-column desktop / 2x2 tablet grid and compacts empty read-only services into a single quiet panel', async () => {
+  it('renders the 4 everyday cards in a balanced 4-column desktop / 2x2 tablet grid and compacts empty read-only services with explicit per-service empty statuses', async () => {
     const html = await renderOverview({
       cards: [
         { id: 'hr-profile', section: 'profile', to: '/account/profile', data: { value: 'ريم العنزي', caption: 'مديرة عمليات' } },
@@ -158,7 +169,10 @@ describe('account overview page', () => {
         { id: 'hr-pay', section: 'pay', to: '/account/pay', data: { value: '0', rows: [] } },
         { id: 'hr-insurance', section: 'profile', to: '/account/insurance', data: { value: '0', caption: 'تغطيتك التأمينية الطبية', rows: [] } },
         { id: 'hr-assets', section: 'assets', to: '/account/assets', data: { value: '0', caption: 'الأصول المسلّمة إليك', rows: [] } },
+        { id: 'documents', section: 'documents', to: '/account/documents', data: { value: '0', rows: [] } },
         { id: 'hr-onboarding', section: 'profile', to: '/account/onboarding', data: { value: '0', caption: 'خطوات مفتوحة', rows: [] } },
+        { id: 'hr-warnings', section: 'profile', to: '/account/warnings', data: { value: '0', caption: 'الإنذارات الإدارية المسجلة', rows: [] } },
+        { id: 'custom-quiet', section: 'profile', to: '/account/custom', data: { value: '0', rows: [] } },
       ],
     })
     expect(html).toContain('data-testid="personal-primary-grid"')
@@ -169,16 +183,19 @@ describe('account overview page', () => {
     expect(html).toContain('data-card-id="hr-pay"')
     expect(html).not.toContain('data-card-id="hr-insurance"')
     expect(html).not.toContain('data-card-id="hr-assets"')
+    expect(html).not.toContain('data-card-id="documents"')
     expect(html).not.toContain('data-card-id="hr-onboarding"')
+    expect(html).not.toContain('data-card-id="hr-warnings"')
 
     expect(html).toContain('data-testid="personal-other-services"')
     expect(html).toContain('data-title="خدمات أخرى"')
     expect(html).toContain('data-description="لا توجد عناصر نشطة حاليًا — يمكنك فتح أي خدمة للاطلاع على تفاصيلها."')
-    expect(html).toContain('data-testid="personal-quiet-hr-insurance"')
-    expect(html).toContain('data-testid="personal-quiet-hr-assets"')
-    expect(html).toContain('data-testid="personal-quiet-hr-onboarding"')
-    // Quiet onboarding tile uses its full description rather than the dangling count caption ("خطوات مفتوحة") or a bare 0.
-    expect(html).toContain('الخطوات المسندة إليك في تهيئتك للعمل')
+    expect(html).toMatch(/data-testid="personal-quiet-hr-insurance"[^>]*>[\s\S]*?لا توجد وثيقة مسجّلة/)
+    expect(html).toMatch(/data-testid="personal-quiet-hr-assets"[^>]*>[\s\S]*?لا توجد عهد مسلّمة/)
+    expect(html).toMatch(/data-testid="personal-quiet-documents"[^>]*>[\s\S]*?لا توجد مستندات/)
+    expect(html).toMatch(/data-testid="personal-quiet-hr-onboarding"[^>]*>[\s\S]*?لا توجد مهام مفتوحة/)
+    expect(html).toMatch(/data-testid="personal-quiet-hr-warnings"[^>]*>[\s\S]*?لا توجد إنذارات/)
+    expect(html).toMatch(/data-testid="personal-quiet-custom-quiet"[^>]*>[\s\S]*?لا توجد عناصر حاليًا/)
     expect(html).not.toContain('خطوات مفتوحة')
     expect(html).toContain('i-lucide-chevron-left')
     expect(html).toContain('ltr:rotate-180')
@@ -265,5 +282,14 @@ describe('PersonalSummaryCard zero-value presentation', () => {
     expect(nonZeroPay).toContain('text-xl font-semibold')
     expect(nonZeroPay).toContain('>4</p>')
     expect(nonZeroPay).not.toContain('personal-summary-empty')
+  })
+
+  it('stretches SharedRecordSection body to full height and pins the action row to the bottom edge', async () => {
+    const html = await renderCard({
+      entry: { id: 'hr-pay', section: 'pay', labelKey: 'k.hr-pay', descriptionKey: 'd.hr-pay', icon: 'i-lucide-receipt', to: '/account/pay', capability: 'hr.employees.read' },
+      data: { value: '0', rows: [] },
+    })
+    expect(html).toContain('flex h-full flex-col [&amp;&gt;div]:flex [&amp;&gt;div]:flex-1 [&amp;&gt;div]:flex-col')
+    expect(html).toContain('mt-auto flex flex-wrap items-center gap-2')
   })
 })

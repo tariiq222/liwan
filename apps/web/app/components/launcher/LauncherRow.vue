@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import type { AppCardModel } from '@/composables/useAppCards'
 
-// One application on the all-applications page: compact single row on phones (stretched link + end pin control) and
-// a dense 2-row card on desktop (tile + title, 2-line description, distinct pin toggle and outline open button).
+// One application on the all-applications page: compact single row on phones (stretched link + labelled pin toggle +
+// trailing launch chevron) and a compact 3-column desktop card (tile + title, 2-line description, sm pin toggle and sm open button).
 const props = defineProps<{ card: AppCardModel; description?: string; pinned?: boolean; pinPending?: boolean }>()
 const emit = defineEmits<{ togglePin: [] }>()
 const { t } = useI18n()
@@ -13,7 +13,7 @@ const id = useId()
   <article
     :data-app="props.card.id"
     :aria-labelledby="`${id}-title`"
-    class="group relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[auto_auto] items-center gap-x-3 gap-y-0.5 rounded-card bg-default px-3.5 py-2.5 ring ring-default liwan-lift sm:grid-cols-[auto_minmax(0,1fr)] sm:grid-rows-[auto_1fr_auto] sm:items-start sm:gap-y-2.5 sm:p-4"
+    class="group relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[auto_auto] items-center gap-x-3 gap-y-0.5 rounded-card bg-default px-3.5 py-2.5 ring ring-default liwan-lift sm:grid-cols-[auto_minmax(0,1fr)] sm:grid-rows-[auto_1fr_auto] sm:items-start sm:gap-2.5 sm:p-4"
     data-testid="launcher-row"
   >
     <span
@@ -44,12 +44,12 @@ const id = useId()
         <UTooltip :text="t(props.pinned ? 'launcher.unpin' : 'launcher.pin')">
           <UButton
             type="button"
-            size="xs"
+            size="sm"
             :color="props.pinned ? 'primary' : 'neutral'"
             :variant="props.pinned ? 'soft' : 'outline'"
             :icon="props.pinned ? 'i-lucide-pin-off' : 'i-lucide-pin'"
             :class="[
-              'min-h-8 min-w-8 justify-center px-2 sm:min-h-0 sm:min-w-0 sm:px-2.5',
+              'min-h-10 px-2.5 sm:min-h-(--liwan-control-h-sm) sm:px-3.5',
               props.pinned && 'ring-1 ring-inset ring-primary/30',
             ]"
             :disabled="props.pinPending"
@@ -57,19 +57,30 @@ const id = useId()
             :aria-pressed="props.pinned"
             :aria-label="`${t(props.pinned ? 'launcher.unpin' : 'launcher.pin')}: ${t(props.card.labelKey)}`"
             @click="emit('togglePin')"
-          ><span class="hidden sm:inline">{{ t(props.pinned ? 'launcher.unpinShort' : 'launcher.pinShort') }}</span></UButton>
+          >
+            <template v-if="props.pinned"><span class="sm:hidden">{{ t('launcher.pinnedShort') }}</span><span class="hidden sm:inline">{{ t('launcher.unpinShort') }}</span></template>
+            <span v-else>{{ t('launcher.pinShort') }}</span>
+          </UButton>
         </UTooltip>
       </span>
-      <UBadge v-else color="neutral" variant="subtle" size="xs" data-testid="launcher-always-pinned">{{ t('launcher.alwaysPinned') }}</UBadge>
+      <span
+        v-else
+        class="inline-flex items-center gap-1 whitespace-nowrap text-xs text-muted"
+        data-testid="launcher-always-pinned"
+      >
+        <UIcon name="i-lucide-pin" class="size-3.5 shrink-0" aria-hidden="true" />
+        {{ t('launcher.alwaysPinned') }}
+      </span>
       <UButton
         :to="props.card.to"
-        size="xs"
+        size="sm"
         color="neutral"
         variant="outline"
         class="relative z-10 hidden sm:inline-flex"
         data-testid="launcher-open"
         :aria-label="`${t('launcher.open')}: ${t(props.card.labelKey)}`"
       >{{ t('launcher.openShort') }}</UButton>
+      <UIcon name="i-lucide-chevron-left" class="size-4 shrink-0 text-muted ltr:rotate-180 sm:hidden" aria-hidden="true" data-testid="launcher-mobile-chevron" />
     </div>
   </article>
 </template>

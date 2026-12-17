@@ -96,6 +96,14 @@ describe('StageListEditor SSR', () => {
     expect(html).toMatch(/data-tooltip-text="projects\.stages\.notEmpty:2"[\s\S]*data-testid="stage-delete"[^>]*disabled/)
   })
 
+  it('caps the stage list to max-w-3xl and isolates Home/End key chips as LTR kbd elements', async () => {
+    const html = await renderStages([{ id: 1, name: 'Empty', fold: false, task_count: 0 }])
+    expect(html).toContain('max-w-3xl')
+    expect(html).toContain('<kbd dir="ltr"')
+    expect(html).toContain('>Home</kbd>')
+    expect(html).toContain('>End</kbd>')
+  })
+
   it('caps the add-stage input width, shows a placeholder and uses a neutral outline button while empty', async () => {
     const html = await renderStages([])
     expect(html).toContain('max-w-md')

@@ -115,6 +115,9 @@ describe('ProjectSettingsForm production template', () => {
     expect(html).toContain('settings.projects.finance.hint')
     expect(html).toContain('settings.projects.reminders.digest')
     expect(html).toContain('data-testid="project-defaults-autosaved"')
+    expect(html).toContain('settings.projects.switchState.on')
+    expect(html).toContain('settings.projects.switchState.off')
+    expect(html).not.toContain('settings.projects.defaultStages.label')
     expect(html).not.toContain('data-card="project-extensions"')
   })
 

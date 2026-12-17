@@ -9,13 +9,32 @@ const emptyStatus = computed(() => {
   if (!isZeroValue.value) return null
   if (props.entry.section === 'pay') return t('account.emptyPay')
   if (props.entry.section === 'requests') return t('account.emptyRequests')
+  switch (props.entry.id) {
+    case 'hr-insurance':
+      return t('account.emptyInsurance')
+    case 'hr-assets':
+      return t('account.emptyAssets')
+    case 'hr-documents':
+    case 'documents':
+      return t('account.emptyDocuments')
+    case 'hr-onboarding':
+      return t('account.emptyOnboarding')
+    case 'hr-warnings':
+      return t('account.emptyWarnings')
+  }
+  if (props.entry.section === 'assets') return t('account.emptyAssets')
+  if (props.entry.section === 'documents') return t('account.emptyDocuments')
   return t('account.emptyService')
 })
 </script>
 
 <template>
-  <SharedRecordSection variant="panel" :data-testid="`personal-card-${entry.section}`">
-    <div class="flex h-full flex-col gap-4">
+  <SharedRecordSection
+    variant="panel"
+    class="flex h-full flex-col [&>div]:flex [&>div]:flex-1 [&>div]:flex-col"
+    :data-testid="`personal-card-${entry.section}`"
+  >
+    <div class="flex h-full flex-1 flex-col gap-4">
       <div class="flex items-center gap-3">
         <span class="grid size-10 shrink-0 place-items-center rounded-tile bg-primary/10 text-primary" aria-hidden="true"><UIcon :name="entry.icon" class="size-5" /></span>
         <h2 class="min-w-0 flex-1 font-semibold text-highlighted"><NuxtLink :to="entry.to" class="rounded-inner hover:underline focus-visible:ring-2 focus-visible:ring-primary">{{ t(entry.labelKey) }}</NuxtLink></h2>
@@ -44,7 +63,7 @@ const emptyStatus = computed(() => {
           </ul>
         </SharedPageState>
       </div>
-      <div class="flex flex-wrap items-center gap-2">
+      <div class="mt-auto flex flex-wrap items-center gap-2">
         <UButton v-if="action" :to="{ path: action.to, query: { returnTo: '/account' } }" :label="t(action.labelKey)" :icon="action.icon" :disabled="!hydrated" />
         <UButton :to="entry.to" color="neutral" variant="outline" :label="t('account.openSection', { name: t(entry.labelKey) })" :disabled="!hydrated" />
       </div>

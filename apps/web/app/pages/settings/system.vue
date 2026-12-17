@@ -45,6 +45,7 @@ function formatBytes(value: number) {
 }
 const storageSummary = computed(() => storage.data.value?.summary ?? null)
 const storageCount = computed(() => storage.data.value?.total ?? 0)
+const storageSystemOnly = computed(() => (storageSummary.value?.used_bytes ?? 0) > 0 && storageCount.value === 0)
 const storageUsedPercent = computed(() => {
   const summary = storageSummary.value
   if (!summary || !summary.limit_mb || summary.limit_mb <= 0) return null
@@ -77,10 +78,13 @@ const exportTz = computed(() => me.value?.tz || 'Asia/Riyadh')
                 ? t('settings.storage.summaryUsedUnlimited', { used: formatBytes(storageSummary.used_bytes) })
                 : t('settings.storage.summaryUsedOfLimit', { used: formatBytes(storageSummary.used_bytes), limit: mib(storageSummary.limit_mb) }) }}
             </span>
-            <span class="text-muted">
+            <span v-if="!storageSystemOnly" class="text-muted" data-testid="system-storage-files-count">
               {{ storageCount > 0 ? t('settings.storage.summaryFiles', { count: storageCount }, storageCount) : t('settings.storage.summaryNoFiles') }}
             </span>
           </div>
+          <p v-if="storageSystemOnly" class="text-xs text-muted" data-testid="system-storage-system-only">
+            {{ t('settings.storage.systemDataOnly') }}
+          </p>
           <SharedProgress v-if="storageUsedPercent !== null" size="sm" :value="storageUsedPercent" :tone="storageTone" :label="t('settings.storage.used')" />
         </div>
         <p v-else-if="storage.isLoading.value" class="text-sm text-muted">{{ t('app.loading') }}</p>

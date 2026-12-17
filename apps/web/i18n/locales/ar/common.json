@@ -421,7 +421,14 @@
     "otherServicesHint": "لا توجد عناصر نشطة حاليًا — يمكنك فتح أي خدمة للاطلاع على تفاصيلها.",
     "emptyPay": "لا توجد قسائم راتب معتمدة بعد",
     "emptyRequests": "لا توجد طلبات مفتوحة حاليًا",
-    "emptyService": "لا توجد عناصر حاليًا"
+    "emptyInsurance": "لا توجد وثيقة مسجّلة",
+    "emptyAssets": "لا توجد عهد مسلّمة",
+    "emptyDocuments": "لا توجد مستندات",
+    "emptyOnboarding": "لا توجد مهام مفتوحة",
+    "emptyWarnings": "لا توجد إنذارات",
+    "emptyService": "لا توجد عناصر حاليًا",
+    "sessionTitle": "الجلسة الحالية",
+    "sessionHint": "أنهِ جلستك الحالية على هذا المتصفح."
   },
   "bus": {
     "connected": "متصل",
@@ -514,6 +521,7 @@
     "openShort": "فتح",
     "pin": "تثبيت في الشريط",
     "pinShort": "تثبيت",
+    "pinnedShort": "مثبّت",
     "unpinShort": "إلغاء التثبيت",
     "alwaysPinned": "دائمًا في القائمة",
     "unpin": "إزالة من الشريط",

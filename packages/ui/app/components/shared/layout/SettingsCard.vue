@@ -23,6 +23,8 @@ const props = withDefaults(defineProps<{
   description?: string
   canEdit: boolean
   dirty?: boolean
+  /** True when the card displays system defaults that have not been explicitly saved yet. */
+  defaultPending?: boolean
   saving?: boolean
   reloading?: boolean
   conflict?: boolean
@@ -36,7 +38,7 @@ const props = withDefaults(defineProps<{
    * object share a revision, so the bar saves them one after another, each with the revision the previous save returned.
    */
   onSave?: () => unknown
-}>(), { dirty: false, saving: false, reloading: false, conflict: false, message: '', reloadFailed: false })
+}>(), { dirty: false, defaultPending: false, saving: false, reloading: false, conflict: false, message: '', reloadFailed: false })
 const emit = defineEmits<{ revert: []; reload: [] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
@@ -70,7 +72,8 @@ async function runSave(options?: { focus?: boolean }) {
 const registry = useSettingsSaveRegistry()
 // An action card with its own label owns its button and confirm, so it keeps its footer even inside a settings page.
 const managed = Boolean(registry) && !props.saveLabel
-const saved = computed(() => managed && props.canEdit && !busy.value && !props.dirty && !props.conflict && !props.message && !props.reloadFailed)
+const showingDefault = computed(() => props.canEdit && props.defaultPending && !props.dirty && !props.saving && !props.reloading && !props.conflict && !props.message && !props.reloadFailed)
+const saved = computed(() => managed && props.canEdit && !busy.value && !props.dirty && !props.defaultPending && !props.conflict && !props.message && !props.reloadFailed)
 const entry = reactive<SettingsSaveEntry>({
   id: props.id,
   dirty: props.dirty,
@@ -93,10 +96,11 @@ watchEffect(() => {
   <UForm ref="form" novalidate :state="{}" :loading-auto="false" class="liwan-form" method="post" data-slot="settings-card" @submit="runSave()">
     <SharedUnsavedChanges :dirty="canEdit && (dirty || saving)" />
     <SharedRecordSection :id="id" variant="panel" class="liwan-settings-anchor" :title="title" :description="description">
-      <template v-if="!canEdit || $slots.actions || (managed && dirty) || saved" #actions>
+      <template v-if="!canEdit || $slots.actions || (managed && dirty) || showingDefault || saved" #actions>
         <slot name="actions" />
         <UBadge v-if="!canEdit" color="neutral" variant="subtle" :label="t('app.viewOnly')" />
         <UBadge v-else-if="managed && dirty" color="warning" variant="subtle" :label="t('app.unsaved')" />
+        <UBadge v-else-if="showingDefault" color="neutral" variant="subtle" :label="t('app.defaultUnsaved')" data-testid="settings-card-default" />
         <UBadge v-else-if="saved" color="neutral" variant="soft" icon="i-lucide-check" :label="t('app.cardSaved')" data-testid="settings-card-saved" />
       </template>
       <div class="grid gap-4">

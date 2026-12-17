@@ -46,10 +46,10 @@ const alert = Vue.defineComponent({ inheritAttrs: false, props: ['title', 'descr
 // The real card draws a form and footer; the stub shows the state the form hands it and lets a test press «Save changes».
 const settingsCard = Vue.defineComponent({
   inheritAttrs: false,
-  props: ['message', 'dirty', 'canEdit'],
+  props: ['message', 'dirty', 'canEdit', 'defaultPending'],
   emits: ['save'],
   setup(props, { emit, slots }) {
-    return () => Vue.h('section', { 'data-testid': 'maintenance-preference-card', 'data-message': props.message, 'data-dirty': props.dirty, 'data-can-edit': props.canEdit }, [
+    return () => Vue.h('section', { 'data-testid': 'maintenance-preference-card', 'data-message': props.message, 'data-dirty': props.dirty, 'data-can-edit': props.canEdit, 'data-default-pending': props.defaultPending }, [
       slots.actions?.(),
       Vue.h('button', { 'data-testid': 'maintenance-preference-save', onClick: () => emit('save') }),
       slots.default?.(),
@@ -250,11 +250,22 @@ describe('maintenance settings', () => {
   it('starts clean when no window is saved yet, defaulting timezone to the user tz (or Asia/Riyadh) and allowing confirmation', async () => {
     const fresh = harness(null, true, null); fresh.hydrated.value = true; await Vue.nextTick()
     expect(fresh.find('maintenance-preference-card')!.props['data-dirty']).toBe(false)
-    expect(fresh.find('maintenance-timezone')!.props.modelValue).toBe('Asia/Riyadh')
+    expect(fresh.find('maintenance-preference-card')!.props['data-default-pending']).toBe(true)
+    const tzControl = fresh.find('maintenance-timezone')!
+    expect(tzControl.props.modelValue).toBe('Asia/Riyadh')
+    expect(tzControl.props['value-key']).toBe('value')
+    const tzItems = tzControl.props.items as Array<{ value: string; label: string }>
+    expect(tzItems.find(item => item.value === 'Asia/Riyadh')?.label).toBe('settings.maintenance.timezones.riyadh (UTC+3)')
+    expect(tzItems.find(item => item.value === 'UTC')?.label).toBe('settings.maintenance.timezones.utc (UTC)')
+    expect(tzItems.find(item => item.value === 'Asia/Tokyo')?.label).toBe('Asia / Tokyo (UTC+9)')
     fresh.props.savePreference.mockResolvedValueOnce({ id: 1, timezone: 'Asia/Riyadh', weekday: 4, startMinute: 120, durationMinutes: 60, revision: 1 } as never)
     fresh.find('maintenance-preference-confirm-default')!.props.onClick(); await settle()
     expect(fresh.props.savePreference).toHaveBeenCalledWith({ timezone: 'Asia/Riyadh', weekday: 4, startMinute: 120, durationMinutes: 60, revision: 0 })
     fresh.app.unmount()
+
+    const saved = harness(snapshot().preference, true, 'Asia/Riyadh'); saved.hydrated.value = true; await Vue.nextTick()
+    expect(saved.find('maintenance-preference-card')!.props['data-default-pending']).toBe(false)
+    saved.app.unmount()
 
     const customTz = harness(null, true, 'Asia/Dubai'); customTz.hydrated.value = true; await Vue.nextTick()
     expect(customTz.find('maintenance-timezone')!.props.modelValue).toBe('Asia/Dubai')
@@ -436,6 +447,28 @@ describe('maintenance booking routes', () => {
     const branchSession = pageHarness(wrapperFile, { route, canAccess: true, data: snapshot(), visibleParts: ['storage', 'export'], isRootCompany: false })
     expect(branchSession.exportEnabled).toBe(false)
     branchSession.app.unmount()
+
+    const systemOnly = pageHarness(wrapperFile, {
+      route,
+      canAccess: true,
+      data: snapshot(),
+      visibleParts: ['storage'],
+      storageData: { items: [], total: 0, summary: { limit_mb: null, used_bytes: 1_500_000, over_limit_bytes: 0 } },
+    })
+    expect(systemOnly.find('system-storage-system-only')).toBeDefined()
+    expect(systemOnly.find('system-storage-files-count')).toBeUndefined()
+    systemOnly.app.unmount()
+
+    const emptyStorage = pageHarness(wrapperFile, {
+      route,
+      canAccess: true,
+      data: snapshot(),
+      visibleParts: ['storage'],
+      storageData: { items: [], total: 0, summary: { limit_mb: null, used_bytes: 0, over_limit_bytes: 0 } },
+    })
+    expect(emptyStorage.find('system-storage-system-only')).toBeUndefined()
+    expect(emptyStorage.find('system-storage-files-count')).toBeDefined()
+    emptyStorage.app.unmount()
   })
   it('hosts the form in the create panel, gated on the maintenance capability and with the fetch held back otherwise', async () => {
     const route = Vue.reactive({ path: '/settings/system/maintenance/new', query: {} })

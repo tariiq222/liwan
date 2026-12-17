@@ -81,8 +81,26 @@ describe('SharedSettingsCard', () => {
 
   it('never labels unmanaged, view-only, saving or failed cards as saved', async () => {
     expect(await render({})).not.toContain('app.cardSaved')
-    for (const props of [{ canEdit: false }, { saving: true }, { conflict: true }, { message: 'failed' }, { saveLabel: 'Apply' }]) {
+    for (const props of [{ canEdit: false }, { saving: true }, { conflict: true }, { message: 'failed' }, { saveLabel: 'Apply' }, { defaultPending: true }]) {
       expect(await render(props, pageRegistry().registry)).not.toContain('app.cardSaved')
+    }
+  })
+
+  it('shows the default-setting badge instead of saved when defaultPending is true and clean', async () => {
+    const cleanDefault = await render({ defaultPending: true }, pageRegistry().registry)
+    expect(cleanDefault).toContain('data-testid="settings-card-default"')
+    expect(cleanDefault).toContain('app.defaultUnsaved')
+    expect(cleanDefault).not.toContain('data-testid="settings-card-saved"')
+    expect(cleanDefault).not.toContain('app.cardSaved')
+
+    for (const props of [
+      { defaultPending: true, dirty: true },
+      { defaultPending: true, saving: true },
+      { defaultPending: true, conflict: true },
+      { defaultPending: true, message: 'failed' },
+      { defaultPending: true, canEdit: false },
+    ]) {
+      expect(await render(props, pageRegistry().registry)).not.toContain('data-testid="settings-card-default"')
     }
   })
 

@@ -182,7 +182,7 @@ describe('apps page', () => {
     expect(failedHtml).toContain('تعذّر تحميل هذا القسم.')
   })
 
-  it('renders the inline search and All/Pinned filter toolbar and uses a compact 4-column desktop grid', async () => {
+  it('renders the inline search and All/Pinned filter toolbar and uses a compact 3-column desktop grid', async () => {
     const html = await renderShared(file, {}, {}, setup().opts)
     expect(html).toContain('data-testid="apps-toolbar"')
     expect(html).toContain('data-testid="apps-search"')
@@ -190,7 +190,8 @@ describe('apps page', () => {
     expect(html).toContain('data-testid="apps-filter"')
     expect(html).toContain('data-option="all">الكل</button>')
     expect(html).toContain('data-option="pinned">المثبّتة</button>')
-    expect(html).toContain('grid gap-2.5 sm:grid-cols-2 sm:gap-(--liwan-gap-card) lg:grid-cols-3 xl:grid-cols-4')
+    expect(html).toContain('grid gap-2.5 sm:grid-cols-2 sm:gap-(--liwan-gap-card) lg:grid-cols-3')
+    expect(html).not.toContain('xl:grid-cols-4')
   })
 
   it('hides the search/filter toolbar when there are no apps or available add-ons', async () => {

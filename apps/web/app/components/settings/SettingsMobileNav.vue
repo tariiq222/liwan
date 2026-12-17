@@ -1,22 +1,25 @@
 <script setup lang="ts">
+import type { DropdownMenuItem } from '@nuxt/ui'
 import type { AccessIdentity } from '@/utils/accessPolicy'
 import { normalizedPath } from '@/utils/routePath'
 import { settingsPageForPath, settingsPartTarget } from '@/composables/nav/settingsSections'
 import { visibleSettingsPages } from '@/composables/nav/shellModules'
 
-// Compact mobile settings switcher: a horizontally scrollable row of visible core and application settings pages,
-// plus a second row of in-page anchor chips whenever the open page has non-tabbed sections.
+// Compact single-row mobile settings switcher: one grouped page selector (core platform settings, then per-application
+// settings) paired on the same 44px row with an in-page sections menu whenever the open page has two or more anchors.
 const props = defineProps<{ identity?: AccessIdentity }>()
 
 const route = useRoute()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const activePart = useSettingsActivePart()
-const sectionStrip = ref<HTMLElement | null>(null)
 
 const pages = computed(() => visibleSettingsPages(props.identity))
 const currentPage = computed(() => settingsPageForPath(route.path))
 const currentEntry = computed(() => (currentPage.value ? pages.value.find(entry => entry.page.id === currentPage.value!.id) : undefined))
+
+const currentPageLabel = computed(() => currentEntry.value ? t(currentEntry.value.page.labelKey) : t('nav.settings'))
+const currentPageIcon = computed(() => currentEntry.value?.page.icon ?? 'i-lucide-settings')
 
 const anchorParts = computed(() => {
   const entry = currentEntry.value
@@ -33,71 +36,128 @@ const activeAnchorId = computed(() => {
   return [activePart.value, hashId].find(id => id && ids.includes(id)) ?? ids[0] ?? null
 })
 
-function revealActiveSection(smooth: boolean) {
-  if (typeof window === 'undefined') return
-  const strip = sectionStrip.value
-  const active = strip?.querySelector<HTMLElement>('[aria-current="page"]')
-  if (!strip || !active || strip.scrollWidth <= strip.clientWidth + 1) return
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  active.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: smooth && !reduced ? 'smooth' : 'auto' })
+const activeAnchor = computed(() => anchorParts.value.find(part => part.id === activeAnchorId.value) ?? anchorParts.value[0] ?? null)
+const activeAnchorLabel = computed(() => activeAnchor.value ? t(activeAnchor.value.labelKey) : t('app.sectionsNav'))
+
+type SettingsPageEntry = ReturnType<typeof visibleSettingsPages>[number]
+
+function toPageMenuItem(entry: SettingsPageEntry): DropdownMenuItem {
+  const isActive = currentPage.value?.id === entry.page.id
+  return {
+    label: t(entry.page.labelKey),
+    icon: entry.page.icon,
+    to: entry.parts[0]?.to ?? entry.page.to,
+    active: isActive,
+    ...(isActive ? { 'aria-current': 'page' as const } : {}),
+    'data-testid': `settings-mobile-nav-${entry.page.id}`,
+  }
 }
 
-function onAnchorClick(event: MouseEvent, partId: string) {
+const pageMenuItems = computed<DropdownMenuItem[][]>(() => {
+  const core = pages.value.filter(entry => !entry.page.group).map(toPageMenuItem)
+  const apps = pages.value.filter(entry => Boolean(entry.page.group)).map(toPageMenuItem)
+  const groups: DropdownMenuItem[][] = []
+  if (core.length) groups.push(core)
+  if (apps.length) groups.push([{ type: 'label', label: t('settings.sections.apps.title') }, ...apps])
+  return groups
+})
+
+function scrollToAnchor(partId: string) {
   if (typeof document === 'undefined' || typeof window === 'undefined') return
-  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
   const target = document.getElementById(partId)
   if (!target) return
-  event.preventDefault()
   activePart.value = partId
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  target.scrollIntoView({ block: 'start', behavior: reduced ? 'auto' : 'smooth' })
+  requestAnimationFrame(() => {
+    target.scrollIntoView({ block: 'start', behavior: reduced ? 'auto' : 'smooth' })
+  })
   history.replaceState(history.state, '', `${location.pathname}${location.search}#${partId}`)
 }
 
-onMounted(() => revealActiveSection(false))
-watch(() => currentPage.value?.id, () => nextTick(() => revealActiveSection(true)))
+const anchorMenuItems = computed<DropdownMenuItem[][]>(() => {
+  const entry = currentEntry.value
+  if (!entry || !anchorParts.value.length) return []
+  return [
+    anchorParts.value.map((part): DropdownMenuItem => {
+      const isActive = activeAnchorId.value === part.id
+      return {
+        label: t(part.labelKey),
+        icon: part.icon,
+        to: settingsPartTarget(entry.page, part),
+        active: isActive,
+        ...(isActive ? { 'aria-current': 'location' as const } : {}),
+        'data-testid': `settings-mobile-anchor-${part.id}`,
+        onSelect: () => scrollToAnchor(part.id),
+      }
+    }),
+  ]
+})
 </script>
 
 <template>
-  <div v-if="pages.length" data-testid="settings-mobile-nav" class="min-w-0 max-w-full space-y-2">
-    <nav
-      ref="sectionStrip"
-      :aria-label="t('nav.settings')"
-      class="liwan-thin-scroll flex min-w-0 max-w-full items-center gap-2 overflow-x-auto px-0.5 py-0.5"
-    >
-      <NuxtLink
-        v-for="{ page, parts } in pages"
-        :key="page.id"
-        :to="parts[0]?.to ?? page.to"
-        :aria-current="currentPage?.id === page.id ? 'page' : undefined"
-        :data-active="currentPage?.id === page.id ? 'true' : undefined"
-        :data-testid="`settings-mobile-nav-${page.id}`"
-        class="inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-control px-3.5 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none"
-        :class="currentPage?.id === page.id ? 'bg-(--liwan-ink) font-semibold text-(--liwan-on-ink)' : 'bg-default font-medium text-toned ring ring-default hover:bg-muted hover:text-highlighted'"
+  <nav
+    v-if="pages.length"
+    :aria-label="t('nav.settings')"
+    data-testid="settings-mobile-nav"
+    class="flex min-w-0 max-w-full items-center gap-2"
+  >
+    <div class="min-w-0 flex-1">
+      <UDropdownMenu
+        :items="pageMenuItems"
+        :modal="false"
+        :disabled="!hydrated"
+        :content="{ align: 'start', sideOffset: 6 }"
+        :ui="{
+          content: 'min-w-60 w-(--reka-dropdown-menu-trigger-width)',
+          item: 'min-h-11 items-center gap-2.5',
+          label: 'px-2 py-1.5 text-xs font-semibold text-muted',
+        }"
       >
-        <UIcon :name="page.icon" aria-hidden="true" class="size-4 shrink-0" />
-        <span>{{ t(page.labelKey) }}</span>
-      </NuxtLink>
-    </nav>
-    <nav
+        <UButton
+          type="button"
+          color="neutral"
+          variant="outline"
+          :icon="currentPageIcon"
+          :label="currentPageLabel"
+          trailing-icon="i-lucide-chevron-down"
+          :disabled="!hydrated"
+          :aria-label="`${t('nav.settings')}: ${currentPageLabel}`"
+          data-testid="settings-mobile-page-trigger"
+          class="min-h-11 w-full justify-between px-3.5"
+          :ui="{ label: 'min-w-0 flex-1 truncate text-start', trailingIcon: 'shrink-0 text-muted' }"
+        />
+        <template #item-trailing="{ active }">
+          <UIcon v-if="active" name="i-lucide-check" class="size-4 shrink-0 text-highlighted" aria-hidden="true" />
+        </template>
+      </UDropdownMenu>
+    </div>
+    <UDropdownMenu
       v-if="anchorParts.length && currentEntry"
-      :aria-label="t('app.sectionsNav')"
-      data-testid="settings-mobile-anchors"
-      class="liwan-thin-scroll flex min-w-0 max-w-full items-center gap-1.5 overflow-x-auto px-0.5 py-0.5"
+      :items="anchorMenuItems"
+      :modal="false"
+      :disabled="!hydrated"
+      :content="{ align: 'end', sideOffset: 6 }"
+      :ui="{
+        content: 'min-w-52',
+        item: 'min-h-11 items-center gap-2.5',
+      }"
     >
-      <NuxtLink
-        v-for="part in anchorParts"
-        :key="part.id"
-        :to="settingsPartTarget(currentEntry.page, part)"
-        :aria-current="activeAnchorId === part.id ? 'location' : undefined"
-        :data-active="activeAnchorId === part.id ? 'true' : undefined"
-        :data-testid="`settings-mobile-anchor-${part.id}`"
-        class="inline-flex min-h-9 shrink-0 items-center whitespace-nowrap rounded-inner px-2.5 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none"
-        :class="activeAnchorId === part.id ? 'bg-elevated font-semibold text-highlighted ring ring-default' : 'font-medium text-toned hover:bg-muted hover:text-highlighted'"
-        @click="onAnchorClick($event, part.id)"
-      >
-        {{ t(part.labelKey) }}
-      </NuxtLink>
-    </nav>
-  </div>
+      <UButton
+        type="button"
+        color="neutral"
+        variant="soft"
+        icon="i-lucide-list"
+        :label="activeAnchorLabel"
+        trailing-icon="i-lucide-chevron-down"
+        :disabled="!hydrated"
+        :aria-label="`${t('app.sectionsNav')}: ${activeAnchorLabel}`"
+        data-testid="settings-mobile-anchors"
+        class="min-h-11 min-w-0 shrink-0 max-w-[48%] justify-between px-3"
+        :ui="{ label: 'min-w-0 flex-1 truncate text-start', trailingIcon: 'shrink-0 text-muted' }"
+      />
+      <template #item-trailing="{ active }">
+        <UIcon v-if="active" name="i-lucide-check" class="size-4 shrink-0 text-highlighted" aria-hidden="true" />
+      </template>
+    </UDropdownMenu>
+  </nav>
 </template>

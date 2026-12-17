@@ -14,8 +14,16 @@ const SharedFormSection = Vue.defineComponent({
 
 const SharedRecordSection = Vue.defineComponent({
   inheritAttrs: false,
-  props: { title: String, variant: String },
-  setup: (props, { attrs, slots }) => () => Vue.h('section', { ...attrs, 'data-record-title': props.title ?? '', 'data-record-variant': props.variant ?? '' }, slots.default?.()),
+  props: { title: String, description: String, variant: String },
+  setup: (props, { attrs, slots }) => () => Vue.h('section', {
+    ...attrs,
+    'data-record-title': props.title ?? '',
+    'data-record-description': props.description ?? '',
+    'data-record-variant': props.variant ?? '',
+  }, [
+    slots.actions ? Vue.h('div', { 'data-testid': 'record-actions' }, slots.actions()) : null,
+    slots.default?.(),
+  ]),
 })
 
 const messages = {
@@ -32,6 +40,8 @@ const messages = {
   'account.preferencesHint': 'تُحفظ التفضيلات تلقائيًا فور اختيارها.',
   'account.passwordTitle': 'تغيير كلمة المرور',
   'account.fontPreviewGlyph': 'أ',
+  'account.sessionTitle': 'الجلسة الحالية',
+  'account.sessionHint': 'أنهِ جلستك الحالية على هذا المتصفح.',
   'nav.language': 'اللغة',
   'nav.logout': 'تسجيل الخروج',
   'settings.appearance.mode': 'وضع العرض',
@@ -70,7 +80,7 @@ function renderSettings(mobile: string | null = null) {
 }
 
 describe('account settings page', () => {
-  it('renders a 3-column identity card with an explicit outline mobile action button, matches the 3-column preferences layout, and sizes logout intrinsically', async () => {
+  it('renders a 3-column identity card with a size-sm mobile action button, matches the 3-column preferences layout, and places logout inside a session card #actions slot', async () => {
     const html = await renderSettings('+966501234567')
     expect(html).toContain('data-testid="account-identity-card"')
     expect(html).toContain('data-record-title="حسابي"')
@@ -78,17 +88,23 @@ describe('account settings page', () => {
     expect(html).toContain('reem@example.com')
     expect(html).toContain('+966501234567')
     expect(html).toContain('شركة الأفق')
-    expect(html).toMatch(/<a[^>]*color="neutral"[^>]*variant="outline"[^>]*size="xs"[^>]*label="تعديل الرقم"[^>]*href="\/account\/mobile"/)
+    expect(html).toMatch(/<a[^>]*color="neutral"[^>]*variant="outline"[^>]*size="sm"[^>]*label="تعديل الرقم"[^>]*href="\/account\/mobile"/)
     expect(html.match(/md:grid-cols-3/g)?.length).toBeGreaterThanOrEqual(2)
     expect(html).toContain('data-section-title="تفضيلاتي"')
     expect(html).toContain('data-section-description="تُحفظ التفضيلات تلقائيًا فور اختيارها."')
-    expect(html).toContain('justify-self-start')
-    expect(html).not.toContain('class="self-start"')
+
+    const sessionCard = html.match(/<section[^>]*data-testid="account-session-card"[^>]*>[\s\S]*?<\/section>/)?.[0] ?? ''
+    expect(sessionCard).toContain('data-record-variant="panel"')
+    expect(sessionCard).toContain('data-record-title="الجلسة الحالية"')
+    expect(sessionCard).toContain('data-record-description="أنهِ جلستك الحالية على هذا المتصفح."')
+    expect(sessionCard).toContain('data-testid="record-actions"')
+    expect(sessionCard).toMatch(/<button[^>]*color="neutral"[^>]*variant="outline"[^>]*size="sm"[^>]*icon="i-lucide-log-out"[^>]*label="تسجيل الخروج"/)
+    expect(html).not.toContain('justify-self-start')
   })
 
-  it('shows the add-mobile outline button when no mobile number is set', async () => {
+  it('shows the add-mobile size-sm outline button when no mobile number is set', async () => {
     const html = await renderSettings(null)
     expect(html).toContain('لم يُضف بعد')
-    expect(html).toMatch(/<a[^>]*color="neutral"[^>]*variant="outline"[^>]*size="xs"[^>]*label="إضافة رقم"[^>]*href="\/account\/mobile"/)
+    expect(html).toMatch(/<a[^>]*color="neutral"[^>]*variant="outline"[^>]*size="sm"[^>]*label="إضافة رقم"[^>]*href="\/account\/mobile"/)
   })
 })
