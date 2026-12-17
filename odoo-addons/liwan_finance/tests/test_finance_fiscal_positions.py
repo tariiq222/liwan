@@ -883,3 +883,71 @@ class TestFinanceFiscalPositions(LiwanFinanceWriteCase):
         }
         self.assertIn(self.sa_sales_15.id, root_only_ids)
         self.assertNotIn(branch_a_dst.id, root_only_ids)
+
+    def test_multi_company_manager_switched_to_branch_reads_root_fiscal_positions(self):
+        branch = self.env['res.company'].create({
+            'name': 'Switched Session Branch', 'parent_id': self.company.id, 'country_id': self.sa.id,
+        })
+        root_manual = self._create_fpos('Root Manual Position')
+        multi_mgr = new_test_user(
+            self.env, login='multi_co_fpos_mgr', password=PASSWORD, name='Multi-Company Finance Manager',
+            groups='liwan_core.group_employee', company_id=self.company.id,
+            company_ids=[Command.set((self.company | branch).ids)],
+        )
+        finance_role = self.env.ref('liwan_finance.role_finance_manager')
+        self.env['liwan.access.service']._liwan_replace_assignments(multi_mgr, [
+            {'role_id': finance_role.id, 'company_id': self.company.id},
+        ])
+        self.env['liwan.access.assignment']._liwan_access_create({
+            'user_id': multi_mgr.id, 'role_id': finance_role.id, 'company_id': branch.id,
+        })
+        self.authenticate('multi_co_fpos_mgr', PASSWORD)
+
+        # Switch the multi-company manager into a branch-only session (allowed_company_ids=[branch.id]),
+        # while env.user.company_ids still contains both root and branch.
+        switched = self.api('POST', '/api/v1/me/company', json={'company_id': branch.id})
+        self.assertEqual(switched.status_code, 200, switched.text)
+
+        listing = self.api('GET', f'{FPOS}?limit=200')
+        self.assertEqual(listing.status_code, 200, listing.text)
+        items = {row['id']: row for row in listing.json()['items']}
+        for pos_id, expected_protected in (
+            (root_manual['id'], False),
+            (self.ksa.id, True),
+            (self.gcc.id, True),
+        ):
+            self.assertIn(pos_id, items)
+            self.assertEqual(items[pos_id]['company'], {'id': self.company.id, 'name': ''})
+            self.assertEqual(items[pos_id]['protected'], expected_protected)
+
+        manual_detail = self.api('GET', f'{FPOS}/{root_manual["id"]}')
+        self.assertEqual(manual_detail.status_code, 200, manual_detail.text)
+        self.assertEqual(manual_detail.json()['company'], {'id': self.company.id, 'name': ''})
+        self.assertFalse(manual_detail.json()['protected'])
+
+        gcc_detail = self.api('GET', f'{FPOS}/{self.gcc.id}')
+        self.assertEqual(gcc_detail.status_code, 200, gcc_detail.text)
+        gcc_body = gcc_detail.json()
+        self.assertEqual(gcc_body['company'], {'id': self.company.id, 'name': ''})
+        self.assertTrue(gcc_body['protected'])
+        export_edges = [
+            edge for edge in gcc_body['mappings']
+            if edge['source']['id'] == self.sa_sales_15.id and edge['destination']['id'] == self.sa_export_0.id
+        ]
+        self.assertEqual(len(export_edges), 1)
+        self.assertTrue(export_edges[0]['protected'])
+
+        # Ancestor mutation from the branch session remains forbidden.
+        self.assertEqual(
+            self.api('PATCH', f'{FPOS}/{root_manual["id"]}', json={
+                'revision': manual_detail.json()['revision'], 'name': 'Forbidden Rename',
+            }).status_code,
+            403,
+        )
+
+        # Switching back to the root company restores the readable root company name.
+        back = self.api('POST', '/api/v1/me/company', json={'company_id': self.company.id})
+        self.assertEqual(back.status_code, 200, back.text)
+        root_detail = self.api('GET', f'{FPOS}/{root_manual["id"]}')
+        self.assertEqual(root_detail.status_code, 200, root_detail.text)
+        self.assertEqual(root_detail.json()['company'], {'id': self.company.id, 'name': self.company.name})

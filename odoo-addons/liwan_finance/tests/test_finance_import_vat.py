@@ -22,6 +22,7 @@ from odoo.addons.liwan_finance.models.fiscal_position import (
 from odoo.addons.liwan_finance.models.posting_gate import PostingRefused
 from odoo.addons.liwan_finance.models.purchase_tax import (
     TaxResolutionError,
+    _default_line_taxes,
     resolve_line_taxes,
 )
 
@@ -946,3 +947,68 @@ class TestFinanceImportVat(LiwanFinanceWriteCase):
         self.assertEqual(patched.status_code, 200, patched.text)
         self.assertEqual(patched.json()['fiscal_position']['id'], self.gcc.id)
         self.assertEqual(patched.json()['lines'][0]['taxes'], [{'id': self.sa_export_0.id, 'name': self.sa_export_0.name}])
+
+    def test_taxless_product_falls_back_to_account_default_taxes_in_preview_and_create(self):
+        taxless_product = self.env['product.template'].create({
+            'name': 'Taxless Advisory Service', 'type': 'service', 'list_price': 1000.0,
+            'company_id': self.company.id, 'liwan_product': True,
+            'taxes_id': [Command.clear()],
+        })
+        revenue = self.env['account.account'].with_company(self.company).create({
+            'code': '409987', 'name': 'Default Taxed Service Revenue', 'account_type': 'income',
+            'company_ids': [Command.set(self.company.ids)],
+            'tax_ids': [Command.set(self.sa_sales_15.ids)],
+        })
+        journal = self.env['account.journal'].with_company(self.company).create({
+            'name': 'Taxed Product Sales', 'code': 'TPS1', 'type': 'sale',
+            'company_id': self.company.id, 'default_account_id': revenue.id,
+        })
+        domestic_buyer = self.api('POST', PARTNERS, json={'name': 'Taxless Product Domestic', 'country_id': self.sa.id}).json()
+
+        for partner_id, expected_tax, expected_tax_amount, expected_total in (
+            (domestic_buyer['id'], self.sa_sales_15, 150.0, 1150.0),
+            (self.foreign_customer.id, self.sa_export_0, 0.0, 1000.0),
+        ):
+            for mode, extra_header, extra_line in (
+                ('explicit_account', {}, {'account_id': revenue.id}),
+                ('journal_default_account', {'journal_id': journal.id}, {}),
+            ):
+                with self.subTest(partner_id=partner_id, mode=mode):
+                    preview = self.api('POST', PREVIEW, json={
+                        'move_type': 'out_invoice', 'partner_id': partner_id,
+                        'invoice_date': '2026-10-18', **extra_header,
+                        'lines': [{'product_id': taxless_product.id, 'quantity': 1, 'price_unit': 1000, **extra_line}],
+                    })
+                    self.assertEqual(preview.status_code, 200, preview.text)
+                    pline = preview.json()['lines'][0]
+                    self.assertEqual(pline['taxes'], [{'id': expected_tax.id, 'name': expected_tax.name}])
+                    self.assertEqual(
+                        (pline['untaxed'], pline['tax'], pline['total']),
+                        (1000.0, expected_tax_amount, expected_total),
+                    )
+
+                    created = self.create_invoice({
+                        'move_type': 'out_invoice', 'partner_id': partner_id,
+                        'invoice_date': '2026-10-18', **extra_header,
+                        'lines': [{'product_id': taxless_product.id, 'quantity': 1, 'price_unit': 1000, **extra_line}],
+                    })
+                    self.assertEqual(created['lines'][0]['taxes'], pline['taxes'])
+                    self.assertEqual(
+                        (created['amount_untaxed'], created['amount_tax'], created['amount_total']),
+                        (pline['untaxed'], pline['tax'], pline['total']),
+                    )
+
+        # When a shared account carries both an ancestor tax and a branch tax, _filter_taxes_by_company picks the branch tax alone.
+        branch = self.env['res.company'].create({
+            'name': 'Account Tax Branch', 'parent_id': self.company.id, 'country_id': self.sa.id,
+        })
+        branch_tax = self.env['account.tax'].with_company(branch).create({
+            'name': 'Branch Sale Tax 5%', 'company_id': branch.id, 'type_tax_use': 'sale',
+            'amount_type': 'percent', 'amount': 5.0,
+        })
+        revenue.write({
+            'company_ids': [Command.link(branch.id)],
+            'tax_ids': [Command.link(branch_tax.id)],
+        })
+        resolved_branch = _default_line_taxes(self.env, branch, 'out_invoice', taxless_product, revenue)
+        self.assertEqual(resolved_branch, branch_tax)

@@ -12,7 +12,6 @@ from .fiscal_position import (
     SA_TAX_IMPORT_BASE,
     SA_TAX_IMPORT_VAT,
     SA_TAX_RCP_15,
-    ancestor_company_ids,
     is_saudi_company,
     is_wht_tax,
     sa_template_positions,
@@ -109,13 +108,13 @@ def _default_line_taxes(env, company, move_type, product, account):
     if tax_use == 'sale' and not company._liwan_vat_registered():
         return env['account.tax']
     if product:
-        taxes = product.taxes_id if tax_use == 'sale' else product.supplier_taxes_id
-        return taxes._filter_taxes_by_company(company).filtered('active')
+        product_taxes = product.taxes_id if tax_use == 'sale' else product.supplier_taxes_id
+        taxes = product_taxes.filtered('active')._filter_taxes_by_company(company)
+        if taxes:
+            return taxes
     if account:
-        ancestors = ancestor_company_ids(company)
-        return account.tax_ids.filtered(
-            lambda tax: tax.active and tax.type_tax_use == tax_use and tax.company_id.id in ancestors,
-        )
+        account_taxes = account.tax_ids.filtered(lambda tax: tax.active and tax.type_tax_use == tax_use)
+        return account_taxes._filter_taxes_by_company(company)
     return env['account.tax']
 
 

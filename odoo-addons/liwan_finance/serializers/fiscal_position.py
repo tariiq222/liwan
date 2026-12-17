@@ -24,7 +24,7 @@ def _dump_company_ref(position):
     company = position.company_id
     if not company:
         return None
-    if company in position.env.user.company_ids:
+    if position.env.su or company in position.env.companies:
         return {'id': company.id, 'name': company.name or ''}
     return {'id': company.id, 'name': ''}
 

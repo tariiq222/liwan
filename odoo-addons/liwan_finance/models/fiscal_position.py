@@ -248,12 +248,21 @@ def is_protected_localization_tax(env, company, tax):
     return any(resolved.get(key) == tax for key in PROTECTED_SA_TAX_KEYS)
 
 
+def _scoped_record_company(record):
+    """Company used for localization template lookup under caller scope without reading an unscoped ancestor."""
+    env = record.env
+    company = record.company_id
+    if company and (env.su or company in env.companies):
+        return company
+    return env.company
+
+
 def is_protected_position(position):
     """True for automatic positions and the two stock ``l10n_sa`` automatic positions."""
     if position.auto_apply:
         return True
     env = position.env
-    company = position.company_id if position.company_id in env.user.company_ids else env.company
+    company = _scoped_record_company(position)
     positions = sa_template_positions(env, company)
     return position in (positions.get(SA_FPOS_KSA), positions.get(SA_FPOS_GCC))
 
@@ -261,7 +270,7 @@ def is_protected_position(position):
 def protected_edges_for_position(position):
     """Set of ``(source_tax_id, dest_tax_id)`` localization edges that cannot be removed or replaced."""
     env = position.env
-    company = position.company_id if position.company_id in env.user.company_ids else env.company
+    company = _scoped_record_company(position)
     positions = sa_template_positions(env, company)
     taxes = sa_template_taxes(env, company)
     protected = set()
@@ -330,7 +339,7 @@ def tax_edit_guard_reason(tax, changed_fields):
     if not changed_fields:
         return None
     env = tax.env
-    company = tax.company_id
+    company = _scoped_record_company(tax)
     if is_protected_localization_tax(env, company, tax) or is_multi_leg_tax(tax):
         return (
             'protected_position',
@@ -355,7 +364,7 @@ def tax_edit_guard_reason(tax, changed_fields):
 def tax_archive_guard_reason(tax):
     """Return ``(reason, message)`` if archiving ``tax`` would break a protected localization tax or live mapping."""
     env = tax.env
-    company = tax.company_id
+    company = _scoped_record_company(tax)
     if is_protected_localization_tax(env, company, tax):
         return (
             'protected_position',
