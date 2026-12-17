@@ -7,9 +7,9 @@ const meta = {
   component: ShellTip,
   parameters: {
     a11y: { test: 'error' },
-    ...storyContext('packages/ui/app/components/shell/ShellCoreApps.vue:22', 'تلميح اسم التطبيق في صف الأيقونات؛ الزر يحتفظ باسمه المتاح عند غياب التلميح.'),
+    ...storyContext('packages/ui/app/components/shell/ShellCoreApps.vue:22', 'تلميح الاسم في شريط الأيقونات (768–1099px) فقط؛ في الشريط الموسّع والدرج الاسم ظاهر تحت الأيقونة. الزر يحتفظ باسمه المتاح دائمًا.'),
   },
-  args: { label: 'المشاريع', always: true },
+  args: { label: 'المشاريع' },
   render: args => ({
     components: { ShellTip },
     setup: () => ({ args }),

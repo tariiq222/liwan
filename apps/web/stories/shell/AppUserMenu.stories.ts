@@ -1,15 +1,13 @@
 import type { Meta, StoryObj } from '@storybook/vue3-vite'
 import AppUserMenu from '../../app/components/shell/AppUserMenu.vue'
 import { __getRouter } from '../../.storybook/nuxt-shims'
-import { http, HttpResponse } from 'msw'
 import { shellHandlers } from '../handlers/shell'
-import { multiCompanyShellMe } from '../fixtures/shell'
 import { storyContext } from '../support/context'
 
 const meta = {
   title: 'Shell/AppUserMenu',
   component: AppUserMenu,
-  parameters: { layout: 'centered', msw: { handlers: { api: shellHandlers } }, ...storyContext('apps/web/app/components/shell/AppTopBar.vue:58') },
+  parameters: { layout: 'centered', msw: { handlers: { api: shellHandlers } }, ...storyContext('apps/web/app/components/shell/AppTopBar.vue:66') },
 } satisfies Meta<typeof AppUserMenu>
 export default meta
 type Story = StoryObj<typeof meta>
@@ -22,14 +20,7 @@ const openMenu = async ({ canvasElement }: { canvasElement: HTMLElement }) => {
   canvasElement.querySelector<HTMLButtonElement>('[data-testid="account-menu"]')?.click()
 }
 export const Open: Story = {
-  name: 'مفتوح، شركة واحدة: حسابي والوضع الداكن واللغة وتسجيل الخروج',
-  loaders: [at('/tasks')],
-  render,
-  play: openMenu,
-}
-export const OpenSeveralCompanies: Story = {
-  name: 'مفتوح، عدة شركات: الحالية معلّمة والباقي يبدّل',
-  parameters: { msw: { handlers: { api: [http.get('/api/v1/me', () => HttpResponse.json(multiCompanyShellMe)), ...shellHandlers] } } },
+  name: 'مفتوح: حسابي والوضع الداكن واللغة وتسجيل الخروج',
   loaders: [at('/tasks')],
   render,
   play: openMenu,

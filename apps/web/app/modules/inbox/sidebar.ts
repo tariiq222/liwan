@@ -20,13 +20,12 @@ const settingsSection = { id: 'inbox-settings', titleKey: 'inbox.sidebar.setting
 const queueFilters = (assignee: 'unassigned' | 'me') => ({ state: 'open', assignee, limit: 1 })
 
 /**
- * The inbox sidebar: pinned create action (`inbox-new-campaign`), the conversations workspace with the agent's two
+ * The inbox sidebar: the conversations workspace with the agent's two
  * open queues (unassigned, mine), orders, outreach (campaigns, audiences, templates, forms), reply tools (canned
  * replies, catalog, automation rules), reports, and app settings. The numbers are the server's `limit: 1` totals of
  * the same queries the rows open, so a number always matches the list it leads to.
  */
 export const inboxSidebar: AppSidebarMenu = {
-  create: 'inbox-new-campaign',
   rows: [
     {
       id: 'inbox-conversations', labelKey: 'inbox.nav.conversations', icon: 'i-lucide-messages-square', to: { path: '/inbox' },

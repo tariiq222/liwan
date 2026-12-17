@@ -10,11 +10,10 @@ const underPath = (route: AppSidebarRoute, prefix: string) => {
 }
 
 /**
- * The appointments sidebar: pinned create action, the bookings list with today's booking total (limit=1),
+ * The appointments sidebar: the bookings list with today's booking total (limit=1),
  * calendar view, appointment types, bookable resources, and recently opened bookings.
  */
 export const appointmentsSidebar: AppSidebarMenu = {
-  create: 'appointments-new',
   rows: [
     {
       id: 'appointments-bookings',

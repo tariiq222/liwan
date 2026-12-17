@@ -11,8 +11,6 @@ const props = defineProps<{
   controls?: string
   /** Menu or panel the button opens, for assistive technology. */
   haspopup?: 'dialog' | 'menu'
-  /** Phones show only the notifications tool; the others hide. */
-  hideOnMobile?: boolean
   disabled?: boolean
   badgeTestId?: string
 }>()
@@ -27,7 +25,6 @@ const hasBadge = computed(() => props.badge === 'dot' || hasCount(props.badge))
     class="liwan-tool"
     data-slide-over-trigger
     :data-open="props.open ? 'true' : undefined"
-    :data-mobile="props.hideOnMobile ? 'hide' : undefined"
     :aria-label="props.badge === 'dot' || !hasBadge ? props.label : `${props.label} (${badgeText})`"
     :aria-expanded="props.controls ? !!props.open : undefined"
     :aria-controls="props.controls"

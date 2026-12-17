@@ -7,7 +7,7 @@ import { loadShared, renderShared } from '../../../../test/helpers/renderShared'
 
 const file = (name: string) => resolve(import.meta.dirname, `../${name}.vue`)
 const passthrough = (tag: string) => Vue.defineComponent({ inheritAttrs: false, setup(_, { attrs, slots }) { return () => Vue.h(tag, attrs, slots.default?.()) } })
-const slotOnly = Vue.defineComponent({ setup(_, { slots }) { return () => slots.default?.() } })
+const slotOnly = Vue.defineComponent({ props: { label: String, always: Boolean, disabled: Boolean }, setup(_, { slots }) { return () => slots.default?.() } })
 const countModule = { modules: { '../../utils/shellCount': shellCount } }
 const stubs = { ShellAppTile: passthrough('span'), ShellTip: slotOnly }
 // The real ShellTip over a UTooltip stand-in that draws its tooltip text (role=tooltip) only while the tooltip is enabled.
@@ -76,10 +76,9 @@ describe('ShellNavRow', () => {
     expect(await render(row('crm', { app: 'crm' }))).not.toContain('liwan-shell-icon')
   })
 
-  it('caps the count at 99+ and marks the create action', async () => {
+  it('caps the count at 99+', async () => {
     expect(await render(row('inbox', { count: 4 }))).toContain('>4<')
     expect(await render(row('inbox', { count: 250 }))).toContain('>99+<')
-    expect(await render(row('new', { primary: true }))).toContain('data-primary="true"')
   })
 
   it('draws no count for zero, and still draws a positive one', async () => {
@@ -108,12 +107,11 @@ describe('ShellNavSection', () => {
     })
 
   it('lists flat rows under a heading with an optional edit link', async () => {
-    const html = await render([row('a'), row('b')], { title: 'تطبيقاتي', action: { label: 'تخصيص الشريط', to: '/apps', icon: 'i-lucide-pencil' } })
+    const html = await render([row('a'), row('b')], { title: 'تطبيقاتي', action: { label: 'تعديل', to: '/apps' } })
     expect(html).toContain('role="group"')
     expect(html).toContain('<h3>تطبيقاتي</h3>')
-    expect(html).toContain('aria-label="تخصيص الشريط"')
+    expect(html).toContain('>تعديل<')
     expect(html).toContain('data-testid="side-section-action"')
-    expect(html).not.toContain('>تخصيص الشريط<')
   })
 
   it('opens the branch that holds the current page and shows its children', async () => {
@@ -122,6 +120,11 @@ describe('ShellNavSection', () => {
     expect(html).toContain('liwan-side-branch')
     expect(html).toContain('data-testid="submenu-planning"')
     expect(html).not.toContain('data-popover="true"')
+  })
+
+  it('draws the flyout arrow only on the icon strip, never on an inline branch', async () => {
+    expect(await render([branch])).not.toContain('liwan-side-marker')
+    expect(await render([branch], {}, { collapsed: true })).toContain('liwan-side-marker')
   })
 
   it('keeps a branch closed when the current page is elsewhere', async () => {
@@ -147,6 +150,8 @@ describe('ShellNavSection', () => {
     expect(rtl).toContain('<p class="liwan-side-branch-title">التخطيط</p>')
     expect(rtl).toContain('data-testid="submenu-planning"')
     expect(rtl).not.toContain('class="liwan-side-branch"')
+    // The trigger says on its icon that a flyout opens beside it: the arrow rides the icon's corner, mirrored in RTL.
+    expect(rtl).toMatch(/data-slot="icon"[^>]*>.*?liwan-side-marker[^>]*>.*?rtl:rotate-180/)
 
     const ltr = await render([branch], {}, { collapsed: true, dir: 'ltr' })
     expect(ltr).toContain('data-side="right"')
@@ -181,12 +186,12 @@ describe('ShellCoreApps', () => {
     expect(html).toContain('to="/tasks"')
   })
 
-  it('names each tile by its label, with the count in the name, and draws no visible label', async () => {
+  it('names each tile by its label, with the count in the name, and draws the label as a caption under the icon', async () => {
     const html = await render()
     expect(html).toContain('aria-label="يومي"')
     expect(html).toContain('aria-label="مهامي (4)"')
     expect(html).toContain('aria-label="المحادثات (99+)"')
-    expect(html).not.toContain('data-slot="label"')
+    expect([...html.matchAll(/data-slot="caption"[^>]*>([^<]+)</g)].map(match => match[1])).toEqual(['يومي', 'مهامي', 'المحادثات'])
   })
 
   it('marks the open application with aria-current and the active flag, and no other', async () => {
@@ -198,8 +203,13 @@ describe('ShellCoreApps', () => {
   it('draws the badge only for an item with a count, capped at 99+', async () => {
     const html = await render()
     expect(html.match(/data-slot="badge"/g)).toHaveLength(2)
-    expect(html).toContain('>4</span>')
-    expect(html).toContain('>99+</span>')
+    expect(html).toContain('>4</bdi>')
+    expect(html).toContain('>99+</bdi>')
+  })
+
+  it('puts the badge outside the glyph on the tile, before the caption', async () => {
+    const html = await render({ items: [row('chat', { label: 'المحادثات', count: 1 })] })
+    expect(html).toMatch(/data-slot="glyph"[^>]*>.*?<\/span><span data-slot="badge"[^>]*><bdi dir="ltr">1<\/bdi>.*?data-slot="caption"/)
   })
 
   it('draws no badge and no (0) in the name for a zero count, and still draws a positive one', async () => {
@@ -218,58 +228,56 @@ describe('ShellCoreApps', () => {
     expect(await render({ items: [] })).not.toContain('liwan-side-core')
   })
 
-  it('always shows the name tooltip, below the tile while the sidebar is expanded and on the inline-end side in the strip', async () => {
+  it('shows the name tooltip only in the icon strip, on the inline-end side, because the expanded row has captions', async () => {
     const withTips = (collapsed: boolean) => ({ stubs: { ...stubs, NuxtLink: passthrough('a'), UTooltip: tooltipStub, ShellTip: loadShared(resolve(import.meta.dirname, '../ShellTip.vue'), tipOptions(collapsed)) }, ...countModule }) as never
-    const expanded = await render({}, withTips(false))
-    expect(expanded).toContain('role="tooltip"')
-    expect(expanded).toContain('data-side="bottom"')
-    expect(expanded).toContain('>مهامي</span>')
+    expect(await render({}, withTips(false))).not.toContain('role="tooltip"')
     const strip = await render({}, withTips(true))
+    expect(strip).toContain('role="tooltip"')
     expect(strip).toContain('data-side="left"')
   })
 })
 
 describe('ShellFooterBar', () => {
   const tools = [
-    { id: 'documents', label: 'المستندات', icon: 'i-lucide-files', to: '/documents', active: false },
+    { id: 'apps', label: 'التطبيقات', tip: 'كل التطبيقات', icon: 'i-lucide-layout-grid', to: '/apps', active: false },
     { id: 'settings', label: 'الإعدادات', icon: 'i-lucide-settings', to: '/settings', active: true },
-    { id: 'support', label: 'الدعم الفني (قريبًا)', icon: 'i-lucide-life-buoy', disabled: true },
+    { id: 'help', label: 'المساعدة', tip: 'مركز المساعدة (قريبًا)', icon: 'i-lucide-circle-help', disabled: true },
   ]
   const render = (props: Record<string, unknown> = {}) =>
-    renderShared(file('ShellFooterBar'), { label: 'روابط عامة', tools, expandLabel: 'عرض القائمة', collapseLabel: 'إخفاء القائمة', ...props }, { default: () => Vue.h('p', 'القائمة الكاملة') }, { stubs })
+    renderShared(file('ShellFooterBar'), { label: 'اختصارات عامة', tools, ...props }, {}, { stubs: { ...stubs, NuxtLink: passthrough('a') } })
 
-  it('is a named group of icon-only tools in the order given, then the chevron, with no visible label', async () => {
+  it('is a named group of the tools in the order given, each with its name as a caption under the icon', async () => {
     const html = await render()
-    expect(html).toContain('aria-label="روابط عامة"')
-    expect([...html.matchAll(/data-testid="footer-(tool-\w+|toggle)"/g)].map(match => match[1])).toEqual(['tool-documents', 'tool-settings', 'tool-support', 'toggle'])
-    expect(html).toContain('aria-label="المستندات"')
-    expect(html).not.toContain('data-slot="label"')
+    expect(html).toContain('aria-label="اختصارات عامة"')
+    expect([...html.matchAll(/data-testid="footer-(tool-\w+)"/g)].map(match => match[1])).toEqual(['tool-apps', 'tool-settings', 'tool-help'])
+    expect(html).toContain('aria-label="كل التطبيقات"')
+    expect([...html.matchAll(/data-slot="caption"[^>]*>([^<]+)</g)].map(match => match[1])).toEqual(['التطبيقات', 'الإعدادات', 'المساعدة'])
   })
 
   it('makes a tool with a page a link and one without a page a plain button, the open page marked', async () => {
     const html = await render()
     expect(html).toContain('to="/settings"')
     expect(html.match(/aria-current="page"/g)).toHaveLength(1)
-    expect(html).toMatch(/<button[^>]*aria-label="الدعم الفني \(قريبًا\)"[^>]*aria-disabled="true"/)
-    expect(html).not.toMatch(/<button[^>]*aria-label="الدعم الفني \(قريبًا\)"[^>]*\sdisabled/)
-    expect(html).not.toMatch(/<a[^>]*aria-label="الدعم الفني/)
+    expect(html).toMatch(/<button[^>]*aria-label="مركز المساعدة \(قريبًا\)"[^>]*aria-disabled="true"/)
+    expect(html).not.toMatch(/<button[^>]*aria-label="مركز المساعدة \(قريبًا\)"[^>]*\sdisabled/)
+    expect(html).not.toMatch(/<a[^>]*aria-label="مركز المساعدة/)
   })
 
-  it('keeps the list closed until the chevron opens it, and names the chevron by what it does next', async () => {
-    const closed = await render()
-    expect(closed).toContain('aria-expanded="false"')
-    expect(closed).toContain('aria-label="عرض القائمة"')
-    expect(closed).not.toContain('القائمة الكاملة')
-    const open = await render({ expanded: true })
-    expect(open).toContain('aria-expanded="true"')
-    expect(open).toContain('aria-label="إخفاء القائمة"')
-    expect(open).toContain('القائمة الكاملة')
-    expect(open).toContain('data-testid="footer-list"')
+  it('names a button by its tip, and keeps the tooltip of the disabled one on at every width, while the others show theirs only in the strip', async () => {
+    const withTips = (collapsed: boolean) => ({ stubs: { ...stubs, NuxtLink: passthrough('a'), UTooltip: tooltipStub, ShellTip: loadShared(resolve(import.meta.dirname, '../ShellTip.vue'), tipOptions(collapsed)) } }) as never
+    const renderTips = (collapsed: boolean) => renderShared(file('ShellFooterBar'), { label: 'اختصارات عامة', tools }, {}, withTips(collapsed))
+    const expanded = await renderTips(false)
+    expect(expanded.match(/role="tooltip"/g)).toHaveLength(1)
+    expect(expanded).toContain('>مركز المساعدة (قريبًا)</span>')
+    expect((await renderTips(true)).match(/role="tooltip"/g)).toHaveLength(3)
   })
 
-  it('prefixes the test ids and disables the chevron until hydration', async () => {
-    expect(await render({ testIdPrefix: 'mobile-' })).toContain('data-testid="mobile-footer-tool-documents"')
-    expect(await render({ hydrated: false })).toMatch(/<button[^>]*disabled[^>]*data-testid="footer-toggle"|<button[^>]*data-testid="footer-toggle"[^>]*disabled/)
+  it('has no expand button and no vertical list, and prefixes the test ids for the drawer copy', async () => {
+    const html = await render({ testIdPrefix: 'mobile-' })
+    expect(html).toContain('data-testid="mobile-footer-tool-apps"')
+    expect(html).not.toContain('footer-toggle')
+    expect(html).not.toContain('footer-list')
+    expect(html).not.toContain('aria-expanded')
   })
 })
 
@@ -338,7 +346,13 @@ describe('ShellToolButton', () => {
 })
 
 describe('ShellSidebar motion', () => {
-  const render = (props: Record<string, unknown>, slots: Record<string, () => unknown>) => renderShared(file('ShellSidebar'), { label: 'التنقل', homeTo: '/', brandName: 'ليوان', ...props }, { default: () => Vue.h('p', 'صفوف'), ...slots }, { stubs: { NuxtLink: passthrough('a') }, modules: { '../shared/layout/BrandWordmark.vue': { __esModule: true, default: passthrough('span') } } })
+  const render = (props: Record<string, unknown>, slots: Record<string, () => unknown>) => renderShared(file('ShellSidebar'), { label: 'التنقل', homeTo: '/', brandName: 'ليوان', ...props }, { default: () => Vue.h('p', 'صفوف'), ...slots }, {
+    stubs: { NuxtLink: passthrough('a'), ShellTip: slotOnly },
+    modules: {
+      '../shared/layout/BrandWordmark.vue': { __esModule: true, default: passthrough('span') },
+      '../../composables/useSidebarCollapsed': { SIDEBAR_DRAWER: Symbol('drawer') },
+    },
+  })
 
   it('keys the body on the mode so switching it swaps the body and never the sidebar', async () => {
     const global = await render({ mode: 'global' }, {})
@@ -355,6 +369,25 @@ describe('ShellSidebar motion', () => {
       expect(html.indexOf('الأيقونات')).toBeLessThan(html.indexOf('liwan-side-body'))
     }
     expect(await render({}, {})).not.toContain('الأيقونات')
+  })
+
+  it('leaves the brand and the core row out of the phone drawer, which carries the tab bar instead, and keeps the organisation and the footer', async () => {
+    const slots = { org: () => Vue.h('div', 'المنشأة'), core: () => Vue.h('div', 'الأيقونات'), footer: () => Vue.h('div', 'التذييل') }
+    const drawer = await render({ surface: 'drawer' }, slots)
+    expect(drawer).not.toContain('liwan-side-brand')
+    expect(drawer).not.toContain('الأيقونات')
+    expect(drawer).toContain('المنشأة')
+    expect(drawer).toContain('liwan-side-footer')
+    const column = await render({ surface: 'sidebar' }, slots)
+    expect(column).toContain('liwan-side-brand')
+    expect(column).toContain('الأيقونات')
+  })
+
+  it('wraps the list in the scroller that carries the edge cue, with no cue while nothing is hidden', async () => {
+    const html = await render({}, {})
+    expect(html).toContain('liwan-side-scroll')
+    expect(html).not.toContain('liwan-side-more')
+    expect(html).not.toContain('data-hidden-')
   })
 
   it('keeps the brand and the organisation card at the top in either mode, never swapped with the body', async () => {

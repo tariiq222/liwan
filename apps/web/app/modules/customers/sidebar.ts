@@ -8,11 +8,10 @@ const insidePath = (route: AppSidebarRoute, path: string) => {
 }
 
 /**
- * The customers sidebar: pinned create action (`new-customer`), one row for the directory,
+ * The customers sidebar: one row for the directory,
  * and its live server count loaded with `limit: 1` under the `customers` query-key root.
  */
 export const customersSidebar: AppSidebarMenu = {
-  create: 'new-customer',
   rows: [
     {
       id: 'customers', labelKey: 'customers.title', icon: 'i-lucide-contact-round', to: { path: '/customers' },
