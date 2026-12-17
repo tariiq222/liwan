@@ -785,7 +785,8 @@
         "supplier_invoice_required": "Scheduled posting was held because taxed vendor bills require reviewing the supplier tax invoice and posting manually.",
         "feature_not_included": "Scheduled posting was held because the subscription does not include Finance writes.",
         "module_disabled": "Scheduled posting was held because the recurring transactions section is turned off.",
-        "posting_failed": "Scheduled posting was held due to an accounting validation error."
+        "posting_failed": "Scheduled posting was held due to an accounting validation error.",
+        "missing_exchange_rate": "There is no exchange rate for the document date."
       },
       "holdNextStep": {
         "period_locked": "Move the document date to an open period, or review locked-period settings, then post manually or reschedule.",
@@ -799,7 +800,8 @@
         "supplier_invoice_required": "Review the draft details and tax amounts against the supplier tax invoice, then post it manually.",
         "feature_not_included": "Review the subscription in account settings, then post or reschedule.",
         "module_disabled": "Turn on recurring transactions in Finance settings, or post the document manually.",
-        "posting_failed": "Review the document details and lines, then post manually or reschedule."
+        "posting_failed": "Review the document details and lines, then post manually or reschedule.",
+        "missing_exchange_rate": "Enter the exchange rate for this date, then reschedule or post the document manually."
       },
       "templates": {
         "title": "Entry templates",

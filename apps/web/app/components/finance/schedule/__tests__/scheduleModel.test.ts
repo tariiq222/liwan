@@ -91,6 +91,9 @@ describe('scheduleModel', () => {
       expect(ar.finance.actionBlocked[reason]).toBeTruthy()
       expect(en.finance.actionBlocked[reason]).toBeTruthy()
     }
+    expect(FinanceHoldReasonSchema.options).toContain('missing_exchange_rate')
+    expect(ar.finance.recurring.holdReasons.missing_exchange_rate).toBe('لا يوجد سعر صرف لتاريخ المستند.')
+    expect(ar.finance.recurring.holdNextStep.missing_exchange_rate).toBe('أدخل سعر الصرف لهذا التاريخ ثم أعد الجدولة أو رحّل المستند يدويًا.')
     expect(en.finance.recurring.holdNextStep.supplier_invoice_required).not.toMatch(/reschedule/i)
     expect(ar.finance.recurring.holdNextStep.supplier_invoice_required).not.toContain('أعد جدولتها')
   })
