@@ -9,6 +9,7 @@ FINANCE_PERMISSIONS = frozenset({
     'finance.accounts.read', 'finance.accounts.manage', 'finance.journals.read', 'finance.journals.manage',
     'finance.partners.read', 'finance.partners.manage',
     'finance.invoices.manage', 'finance.invoices.post', 'finance.payments.manage',
+    'finance.payments.post', 'finance.approvals.review',
     'finance.setup.read', 'finance.setup.manage', 'finance.reports.read',
     'finance.entries.read', 'finance.entries.manage', 'finance.entries.post',
     'finance.statements.read', 'finance.zakat.read', 'finance.bank.read', 'finance.bank.manage',
@@ -34,6 +35,7 @@ FINANCE_PERMISSION_DEPENDENCIES = {
     'finance.invoices.manage': {'finance.invoices.read'},
     'finance.invoices.post': {'finance.invoices.manage'},
     'finance.payments.manage': {'finance.payments.read', 'finance.invoices.read'},
+    'finance.payments.post': {'finance.payments.manage'},
     'finance.setup.manage': {'finance.setup.read'},
     'finance.entries.manage': {'finance.entries.read'},
     'finance.entries.post': {'finance.entries.manage'},
@@ -53,7 +55,7 @@ FINANCE_PERMISSION_DEPENDENCIES = {
 # setup or onboards ZATCA.
 FINANCE_ACCOUNTANT_PERMISSIONS = frozenset({
     'finance.invoices.read', 'finance.invoices.manage',
-    'finance.payments.read', 'finance.payments.manage',
+    'finance.payments.read', 'finance.payments.manage', 'finance.payments.post',
     'finance.partners.read', 'finance.partners.manage',
     'finance.entries.read', 'finance.entries.manage',
     'finance.bank.read', 'finance.bank.manage',

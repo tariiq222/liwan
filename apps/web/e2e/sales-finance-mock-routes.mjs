@@ -140,6 +140,7 @@ function financeDetail({ order, invoice }) {
     date: base.invoice_date ?? '2026-11-14', invoice_date: base.invoice_date, invoice_date_due: base.invoice_date_due, payment_term: null, currency: 'SAR',
     amount_untaxed: round2(invoice.total / 1.15), amount_tax: round2(invoice.total - invoice.total / 1.15), amount_total: invoice.total, amount_residual: base.amount_residual,
     ref: order.number, debit_origin: null, credit_origin: null, zatca: null, zatca_environment: null,
+    approval: { required: false, status: 'not_required', frozen: false, request_id: null, revision: null, document_revision: 0, allowed_actions: [], blocked_actions: [], steps: null, events: null, cycle: null, process_revision: null },
     lines: [{ id: invoice.id * 10, name: invoice.kind === 'down_payment' ? 'دفعة مقدمة' : order.number, product: null, account: null, quantity: 1, price_unit: invoice.total, discount: 0, taxes: [], price_subtotal: invoice.total, price_total: invoice.total, analytic_distribution: [], asset_profile: null, asset: null }],
     allowed_actions: FINANCE_ACTIONS[invoice.state], blocked_actions: [],
     source_order: { id: order.id, number: order.number },
@@ -160,7 +161,8 @@ export function handleSalesFinance(req, path, json) {
     if (found.invoice.state !== 'draft') json(422, { code: 'not_draft', message: 'the record must be in the draft state' })
     else {
       Object.assign(found.invoice, { state: 'posted', number: `INV/2026/${String(found.invoice.id).padStart(5, '0')}` })
-      json(200, financeDetail(found))
+      // Posting carries the action-only warnings array; the record read stays plain.
+      json(200, { ...financeDetail(found), warnings: [] })
     }
   } else return false
   return true

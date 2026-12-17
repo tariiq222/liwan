@@ -585,7 +585,12 @@ export async function handleSales(req, res, path, url, { json, readBody }) {
     const move = MOVES[action]
     if (action === 'confirm' && expiredOpen(order)) send(refusal(422, 'quotation_expired', 'the quotation has expired'))
     else if (!move.allowed(actionsOf(order, caps))) send(refusal(403, 'transition_forbidden', `${action} is not allowed now`))
-    else { move.apply(order); if (action === 'confirm') winOpportunity(order); send({ status: 200, body: dump(order, caps) }) }
+    else {
+      move.apply(order)
+      if (action === 'confirm') winOpportunity(order)
+      // Only confirmation carries the action-only warnings array, as the server does; GET and the other moves stay plain.
+      send({ status: 200, body: { ...dump(order, caps), ...(action === 'confirm' ? { warnings: [] } : {}) } })
+    }
     return true
   }
   if (!need('sales.quotations.manage')) return true

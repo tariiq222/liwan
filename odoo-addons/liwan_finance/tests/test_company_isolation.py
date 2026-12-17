@@ -40,6 +40,10 @@ RECORD_ROUTES = {
     'invoice': '/api/v1/finance/invoices/{}',
     'zatca': '/api/v1/finance/invoices/{}/zatca',
     'entry': '/api/v1/finance/entries/{}',
+    'invoice_review': '/api/v1/finance/invoices/{}/approval',
+    'entry_review': '/api/v1/finance/entries/{}/approval',
+    'payment_review': '/api/v1/finance/payments/{}/approval',
+    'payment': '/api/v1/finance/payments/{}',
     'statement': '/api/v1/finance/bank-statements/{}',
     'budget': '/api/v1/finance/budgets/{}',
     'asset': '/api/v1/finance/assets/{}',
@@ -52,7 +56,7 @@ RECORD_ROUTES = {
 }
 
 
-EXPECTED_GET_RECORD_ROUTES = 19
+EXPECTED_GET_RECORD_ROUTES = 27
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -170,6 +174,14 @@ class TestFinanceCompanyIsolation(CompanyIsolationCase):
                 'journal': bank,
                 'account': cls.chart_account('106002', company),
             })
+            cls.recs[tag].update({
+                'invoice_review': invoice,
+                'entry_review': cls.recs[tag]['entry'],
+                'payment_review': cls.env['account.payment'].with_company(company).create({
+                    'partner_id': partner.id, 'journal_id': bank.id, 'amount': 100, 'payment_type': 'inbound',
+                }),
+            })
+            cls.recs[tag]['payment'] = cls.recs[tag]['payment_review']
 
     def assert_hidden_every_way(self, path, hidden_id):
         """404 with not_found on the plain call and every company forgery.
@@ -203,6 +215,14 @@ class TestFinanceCompanyIsolation(CompanyIsolationCase):
 
     def test_entry_record_is_company_scoped(self):
         self.assert_matrix('entry')
+
+    def test_approval_details_are_company_scoped(self):
+        self.assert_matrix('payment')
+        self.env['liwan.finance.settings'].search([('company_id', 'in', (self.company_p | self.company_c).ids)]).write({
+            'module_approvals': True,
+        })
+        for key in ('invoice_review', 'entry_review', 'payment_review'):
+            self.assert_matrix(key)
 
     def test_bank_statement_record_is_company_scoped(self):
         self.assert_matrix('statement')
@@ -325,11 +345,31 @@ class TestFinanceCompanyIsolation(CompanyIsolationCase):
                 partner = self.recs[tag]['partner']
                 self.assert_hidden_every_way(f'/api/v1/finance/partners/{partner.id}/bank-accounts', partner.id)
 
+    def test_partner_credit_limit_follows_the_exact_working_company(self):
+        """Credit limits are configured per exact working company: only own and shared parties are visible."""
+        credit_limit_matrix = (
+            ('p', ('p', 'shared'), ('p1', 'p2', 'c')),
+            ('p1', ('p1', 'shared'), ('p', 'p2', 'c')),
+            ('c', ('c', 'shared'), ('p', 'p1', 'p2')),
+        )
+        for current, visible, hidden in credit_limit_matrix:
+            self.env_in(self.by_tag[current])
+            for tag in visible:
+                partner = self.shared_partner if tag == 'shared' else self.recs[tag]['partner']
+                self.assertVisible(f'/api/v1/finance/partners/{partner.id}/credit-limit')
+            for tag in hidden:
+                partner = self.recs[tag]['partner']
+                self.assert_hidden_every_way(f'/api/v1/finance/partners/{partner.id}/credit-limit', partner.id)
+
     def test_discovery_covers_every_get_record_route(self):
         assert_isolation_discovery(self, 'liwan_finance', EXPECTED_GET_RECORD_ROUTES)
 
 
 cover_isolation_routes((
+    '/api/v1/finance/invoices/<int:invoice_id>/approval',
+    '/api/v1/finance/entries/<int:entry_id>/approval',
+    '/api/v1/finance/payments/<int:payment_id>/approval',
+    '/api/v1/finance/payments/<int:payment_id>',
     '/api/v1/finance/invoices/<int:invoice_id>',
     '/api/v1/finance/invoices/<int:invoice_id>/zatca',
     '/api/v1/finance/entries/<int:entry_id>',
@@ -344,9 +384,15 @@ cover_isolation_routes((
     '/api/v1/finance/accounts/<int:account_id>',
     '/api/v1/finance/partners/<int:partner_id>',
     '/api/v1/finance/partners/<int:partner_id>/bank-accounts',
+    '/api/v1/finance/partners/<int:partner_id>/credit-limit',
     '/api/v1/finance/bank-statement-lines/<int:line_id>/reconcile-proposals',
     '/api/v1/finance/invoices/<int:invoice_id>/pdf',
 ), source='liwan_finance/tests/test_company_isolation.py')
+for suffix in ('', '/editor', '/editor/resolvers'):
+    exempt_isolation_route(
+        '/api/v1/finance/approval-processes/<string:kind>' + suffix,
+        'the path carries a registered posting kind, not a record id: process selection uses the working company',
+    )
 exempt_isolation_route(
     '/api/v1/finance/countries/<int:country_id>/states',
     'reference data shared by every company',

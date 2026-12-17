@@ -1,6 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
 
+from odoo.addons.liwan_finance.models.posting_source import draft_ref
+
 
 class LiwanHrPayrollFinanceLink(models.AbstractModel):
     """The finance bridge answers the hooks of the payroll run: the actions it offers and its entry."""
@@ -21,7 +23,7 @@ class LiwanHrPayrollFinanceLink(models.AbstractModel):
             return actions
         if run.liwan_state == 'approved' and self._liwan_can('finance.entries.post'):
             actions.append('post')
-        if run.liwan_state == 'posted' and self._liwan_can('finance.payments.manage'):
+        if run.liwan_state == 'posted' and self._liwan_can('finance.payments.post'):
             actions.append('record_payment')
         if run.liwan_state in ('posted', 'paid') and self._liwan_can('finance.entries.post'):
             actions.append('eos_provision')
@@ -29,10 +31,16 @@ class LiwanHrPayrollFinanceLink(models.AbstractModel):
 
     @api.model
     def _liwan_finance_refs(self, run):
-        refs = super()._liwan_finance_refs(run)
+        """Draft links are never substitutes for the run's posted or paid references."""
+        refs = {}
         if not run.liwan_move_id:
-            return refs
+            if run.liwan_state == 'approved' and self._liwan_can('finance.entries.read'):
+                refs.update(draft_ref(run, 'payroll_run', 'draft_entry_id'))
+            return dict.fromkeys(('entry_id', 'entry_name', 'payment_id', 'payment_name')) | refs if refs else None
+        if not run.liwan_payment_id and self._liwan_can('finance.payments.read'):
+            refs.update(draft_ref(run, 'payroll_payment', 'draft_payment_id'))
         return {
+            **refs,
             'entry_id': run.liwan_move_id.id,
             'entry_name': run.liwan_move_id.name if self._liwan_can('finance.entries.read') else None,
             'payment_id': run.liwan_payment_id.id or None,

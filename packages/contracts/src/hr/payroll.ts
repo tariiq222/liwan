@@ -87,12 +87,14 @@ export const HrPayrollRunListSchema = z.object({
 
 export const HrPayrollWarningSchema = z.object({ code: z.string(), employee: HrRefSchema }).strict()
 
-// The accounting records of a run, filled by the finance bridge only.
+// The accounting records of a run, filled by the finance bridge only. Staging never populates the posted links.
 export const HrPayrollFinanceSchema = z.object({
   entry_id: z.number().int().positive().nullable(),
   entry_name: z.string().nullable(),
   payment_id: z.number().int().positive().nullable(),
   payment_name: z.string().nullable(),
+  draft_entry_id: z.number().int().positive().nullable().optional(),
+  draft_payment_id: z.number().int().positive().nullable().optional(),
 }).strict()
 
 export const HrPayrollRunSchema = HrPayrollRunSummarySchema.extend({
@@ -509,6 +511,12 @@ export const HrEosProvisionListSchema = z.object({ items: z.array(HrEosProvision
 
 export const HrEosProvisionCreateSchema = z.object({ month: payrollMonth }).strict()
 
+/** POST may stage an entry before it becomes a monthly provision; GET lists posted provisions only. */
+export const HrEosProvisionResultSchema = z.union([
+  HrEosProvisionSchema,
+  HrEosProvisionSchema.extend({ state: z.literal('draft'), entry_name: z.string().nullable() }).strict(),
+])
+
 export type HrEosCase = z.infer<typeof HrEosCaseSchema>
 export type HrEosEstimate = z.infer<typeof HrEosEstimateSchema>
 export type HrSettlement = z.infer<typeof HrSettlementSchema>
@@ -519,3 +527,4 @@ export type HrEosCaseMapWrite = z.infer<typeof HrEosCaseMapWriteSchema>
 export type HrEosProvision = z.infer<typeof HrEosProvisionSchema>
 export type HrEosProvisionList = z.infer<typeof HrEosProvisionListSchema>
 export type HrEosProvisionCreate = z.infer<typeof HrEosProvisionCreateSchema>
+export type HrEosProvisionResult = z.infer<typeof HrEosProvisionResultSchema>

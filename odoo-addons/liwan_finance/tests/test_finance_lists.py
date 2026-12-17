@@ -4,6 +4,7 @@ from odoo.tests import tagged
 from .common import MANAGER_LOGIN, MANAGER_PASSWORD, LiwanFinanceCase
 
 PAYMENT_KEYS = {
+    'approval',
     'id', 'name', 'payment_type', 'partner_type', 'state', 'partner', 'journal', 'date', 'memo',
     'currency', 'amount', 'unallocated', 'exchange_difference', 'invoices', 'allowed_actions', 'blocked_actions',
 }

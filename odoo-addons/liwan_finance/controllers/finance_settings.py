@@ -26,7 +26,7 @@ def _require_held_here(capability):
 def dump_current():
     settings = request.env['liwan.finance.settings']
     modules, choices, revision = settings._liwan_snapshot()
-    return dump_settings(modules, choices, revision, settings._liwan_can_manage())
+    return dump_settings(settings, modules, choices, revision, settings._liwan_can_manage())
 
 
 class FinanceSettingsController(http.Controller):
@@ -52,8 +52,8 @@ class FinanceSettingsController(http.Controller):
     def write_settings(self, **payload):
         require_capability(SETUP_MANAGE)
         _require_held_here(SETUP_MANAGE)
-        revision, modules, choices = parse_settings_patch(payload)
-        request.env['liwan.finance.settings']._liwan_current()._liwan_apply(revision, modules, choices)
+        changes = parse_settings_patch(payload, request.env.company)
+        request.env['liwan.finance.settings']._liwan_current()._liwan_apply(**changes)
         return dump_current()
 
     @http.route('/api/v1/finance/settings/presets', type='json2', auth='user', methods=['GET'], readonly=True)
@@ -63,4 +63,4 @@ class FinanceSettingsController(http.Controller):
         """The sector presets: structured values the caller applies with an ordinary ``PATCH /settings``."""
         require_capability(SETUP_MANAGE)
         _require_held_here(SETUP_MANAGE)
-        return dump_presets(request.env['liwan.finance.settings']._liwan_modules())
+        return dump_presets(dump_current())

@@ -2,9 +2,11 @@
 from unittest.mock import patch
 
 from odoo.exceptions import UserError
+from odoo.models import Model
 from odoo.tests import tagged
 
 from .write_common import PASSWORD, PAYMENTS, LiwanFinanceWriteCase
+from odoo.addons.liwan_finance.models.posting_gate import PostingRefused
 
 TRANSFERS = f'{PAYMENTS}/transfer'
 
@@ -126,6 +128,45 @@ class TestFinanceTransfers(LiwanFinanceWriteCase):
         account = self.company.transfer_account_id
         return legs.move_id.line_ids.filtered(lambda line: line.account_id == account)
 
+    def test_inbound_backing_move_edits_fence_the_outbound_payment_and_freeze_with_it(self):
+        outbound, inbound = self.draft_transfer()
+        move = inbound.move_id
+        line = move.line_ids[0]
+        revision = outbound.liwan_control_revision
+        move.write({'ref': 'Transfer edit'})
+        self.assertGreater(outbound.liwan_control_revision, revision)
+        revision = outbound.liwan_control_revision
+        line.write({'name': 'Transfer line'})
+        self.assertGreater(outbound.liwan_control_revision, revision)
+        reviewer = self.user_with('transfer_approver', ['finance.payments.read', 'finance.approvals.review'])
+        settings = '/api/v1/finance/settings'
+        current = self.api('GET', settings).json()
+        enabled = self.api('PATCH', settings, json={
+            'revision': current['revision'], 'modules': {'approvals': True}, 'payment_posting_mode': 'draft_then_post',
+        })
+        self.assertEqual(enabled.status_code, 200, enabled.text)
+        created = self.api('POST', '/api/v1/finance/approval-processes/payment/default', json={'revision': enabled.json()['revision']})
+        self.assertEqual(created.status_code, 201, created.text)
+        configured = self.api('PATCH', settings, json={
+            'revision': self.api('GET', settings).json()['revision'], 'policy': {'payment': {'approval': 'always'}},
+        })
+        self.assertEqual(configured.status_code, 200, configured.text)
+        path = f'{PAYMENTS}/{outbound.id}/approval'
+        result = self.api('POST', f'{path}/submit', json={'document_revision': outbound.liwan_control_revision})
+        self.assertEqual(result.status_code, 201, result.text)
+        for status in ('pending', 'approved'):
+            with self.subTest(status=status):
+                approval = result.json()['approval']
+                self.assertEqual(approval['status'], status)
+                for doc, vals in ((move, {'ref': 'Changed'}), (line, {'name': 'Changed'})):
+                    with self.assertRaises(PostingRefused) as caught, self.env.cr.savepoint():
+                        doc.write(vals)
+                    self.assertEqual(caught.exception.code, 'approval_frozen')
+                if status == 'pending':
+                    self.authenticate(reviewer.login, PASSWORD)
+                    result = self.api('POST', f'{path}/approve', json={k: approval[k] for k in ('request_id', 'revision')})
+                    self.assertEqual(result.status_code, 200, result.text)
+
     def assert_refusal(self, result, status, code, field=None):
         """``assertRefused`` that reports an unexpected success by its status, not as a missing ``code`` key."""
         self.assertEqual(result.status_code, status, result.text)
@@ -157,22 +198,16 @@ class TestFinanceTransfers(LiwanFinanceWriteCase):
                 # Both legs are drafts now: neither is reset a second time.
                 self.assert_refusal(self.api('POST', f"{PAYMENTS}/{legs[1 - index].id}/reset-to-draft", json={}), 422, 'invalid_state')
 
-    def test_a_transfer_with_one_leg_still_posted_is_not_reset_and_nothing_changes(self):
+    def test_a_cancelled_leg_cannot_be_reset_independently(self):
         legs = self.cancelled_transfer()
-        outbound, inbound = legs
-        inbound.action_draft()
-        inbound.action_post()
-        self.assertEqual(inbound.state, 'in_process')
-        self.assert_refusal(self.api('POST', f"{PAYMENTS}/{outbound.id}/reset-to-draft", json={}), 422, 'invalid_state')
-        outbound.invalidate_recordset()
-        inbound.invalidate_recordset()
-        self.assertEqual((outbound.state, inbound.state), ('canceled', 'in_process'))
-        self.assertEqual((outbound.move_id.state, inbound.move_id.state), ('cancel', 'posted'))
+        with self.assertRaises(UserError):
+            legs[1].action_draft()
+        self.assert_unchanged(legs, 'canceled')
 
     def test_a_period_lock_on_one_leg_refuses_the_reset_of_both(self):
         legs = self.cancelled_transfer()
         outbound, inbound = legs
-        inbound.date = '2026-09-15'
+        Model.write(inbound, {'date': '2026-09-15'})  # malformed legacy pair
         self.company.fiscalyear_lock_date = '2026-09-30'
         self.assert_refusal(self.api('POST', f"{PAYMENTS}/{outbound.id}/reset-to-draft", json={}), 422, 'period_locked', 'date')
         self.assert_unchanged(legs, 'canceled')
@@ -198,7 +233,9 @@ class TestFinanceTransfers(LiwanFinanceWriteCase):
     def test_a_pair_that_is_not_a_visible_transfer_of_the_same_company_is_refused(self):
         legs = self.cancelled_transfer()
         outbound = legs[0]
-        outbound.paired_internal_transfer_payment_id = self.other_payment
+        with self.assertRaises(UserError):
+            outbound.paired_internal_transfer_payment_id = self.other_payment
+        Model.write(outbound, {'paired_internal_transfer_payment_id': self.other_payment.id})  # malformed legacy pair
         for action in ('reset-to-draft', 'cancel'):
             with self.subTest(action=action):
                 self.assert_refusal(self.api('POST', f"{PAYMENTS}/{outbound.id}/{action}", json={}), 422, 'invalid')
@@ -259,18 +296,22 @@ class TestFinanceTransfers(LiwanFinanceWriteCase):
     def test_a_split_pair_is_not_posted_and_nothing_changes(self):
         legs = self.draft_transfer()
         outbound, inbound = legs
-        inbound.action_post()
+        with self.assertRaises(UserError):
+            inbound.action_post()
+        Model.write(inbound, {'state': 'in_process'})  # malformed legacy pair
         self.assert_refusal(self.api('POST', f"{PAYMENTS}/{outbound.id}/post", json={}), 422, 'not_draft')
         self.assert_refusal(self.api('POST', f"{PAYMENTS}/{inbound.id}/post", json={}), 422, 'not_draft')
         outbound.invalidate_recordset()
         inbound.invalidate_recordset()
         self.assertEqual((outbound.state, inbound.state), ('draft', 'in_process'))
-        self.assertEqual((outbound.move_id.state, inbound.move_id.state), ('draft', 'posted'))
+        self.assertEqual((outbound.move_id.state, inbound.move_id.state), ('draft', 'draft'))
 
     def test_a_period_lock_on_one_leg_refuses_the_post_of_both(self):
         legs = self.draft_transfer()
         outbound, inbound = legs
-        inbound.date = '2026-09-15'
+        with self.assertRaises(UserError):
+            inbound.date = '2026-09-15'
+        Model.write(inbound, {'date': '2026-09-15'})
         self.company.fiscalyear_lock_date = '2026-09-30'
         self.assert_refusal(self.api('POST', f"{PAYMENTS}/{outbound.id}/post", json={}), 422, 'period_locked', 'date')
         legs.invalidate_recordset()

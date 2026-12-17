@@ -88,9 +88,6 @@ class FinanceCreditNoteController(http.Controller):
                 'journal_id': invoice.journal_id.id, **parsed,
             })
             credit_note = request.env['account.move'].browse(wizard.refund_moves()['res_id'])
-            # The wizard schedules a future-dated reversal to post itself; posting needs its own capability.
-            if credit_note.auto_post != 'no':
-                credit_note.auto_post = 'no'
             if moves_late:
                 credit_note.date = accounting_date(credit_note)
             return credit_note

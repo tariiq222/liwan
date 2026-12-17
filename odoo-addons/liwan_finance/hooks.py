@@ -8,6 +8,7 @@ def post_init_hook(env):
     It runs before stock loads the ``sa`` chart at the end of the install, whose company write the Saudi rounding
     constraint checks.
     """
+    env['liwan.finance.settings']._liwan_provision_all()
     companies = env['res.company'].search([])
     companies.filtered(lambda company: company.country_id.code == SAUDI_COUNTRY_CODE).write({
         'tax_calculation_rounding_method': GLOBAL_TAX_ROUNDING,

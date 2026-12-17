@@ -5,11 +5,21 @@
       "amount_tax": 150.0,
       "amount_total": 1150.0,
       "amount_untaxed": 1000.0,
+      "approval": {
+        "allowed_actions": [],
+        "blocked_actions": [],
+        "document_revision": 3,
+        "frozen": false,
+        "request_id": null,
+        "required": false,
+        "revision": null,
+        "status": "not_required"
+      },
       "currency": "SAR",
       "date": "2026-12-15",
       "id": 1,
       "invoice_date": "2026-12-15",
-      "invoice_date_due": "2026-12-15",
+      "invoice_date_due": "2026-12-16",
       "journal": {
         "id": 3,
         "name": "Sales"
@@ -30,11 +40,21 @@
       "amount_tax": 150.0,
       "amount_total": 1150.0,
       "amount_untaxed": 1000.0,
+      "approval": {
+        "allowed_actions": [],
+        "blocked_actions": [],
+        "document_revision": 3,
+        "frozen": false,
+        "request_id": null,
+        "required": false,
+        "revision": null,
+        "status": "not_required"
+      },
       "currency": "SAR",
       "date": "2026-10-31",
       "id": 4,
       "invoice_date": "2026-10-18",
-      "invoice_date_due": "2026-12-15",
+      "invoice_date_due": "2026-12-16",
       "journal": {
         "id": 6,
         "name": "Purchases"
@@ -55,6 +75,16 @@
       "amount_tax": 150.0,
       "amount_total": 1150.0,
       "amount_untaxed": 1000.0,
+      "approval": {
+        "allowed_actions": [],
+        "blocked_actions": [],
+        "document_revision": 3,
+        "frozen": false,
+        "request_id": null,
+        "required": false,
+        "revision": null,
+        "status": "not_required"
+      },
       "currency": "SAR",
       "date": "2026-10-18",
       "id": 7,

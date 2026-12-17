@@ -4,7 +4,8 @@ from datetime import date
 from psycopg2 import IntegrityError
 
 from odoo import Command
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
+from odoo.models import Model
 from odoo.tests import tagged
 from odoo.tools import mute_logger
 
@@ -249,14 +250,17 @@ class TestFinanceClosing(ClosingCase):
         entry = self.env['account.move'].browse(self.close().json()['closing_entry']['id'])
         self.assertEqual(entry.liwan_closing_year, 2025)
         duplicate = self._entry(self.company, '2025-12-30', self.expense, self.cash, 1, post=False)
-        with self.assertRaises(IntegrityError), mute_logger('odoo.sql_db'), self.env.cr.savepoint():
+        with self.assertRaises(AccessError):
             duplicate.liwan_closing_year = 2025
+        # Isolate the unique index below the ORM origin guard.
+        with self.assertRaises(IntegrityError), mute_logger('odoo.sql_db'), self.env.cr.savepoint():
+            Model.write(duplicate, {'liwan_closing_year': 2025})
             duplicate.flush_recordset()
         # Another company and another year are not constrained.
         other = self._entry(self.other_company, '2025-12-30', self._account(self.other_company, 'expense'),
                             self._account(self.other_company, 'asset_current'), 1)
-        other.liwan_closing_year = 2025
-        duplicate.liwan_closing_year = 2024
+        Model.write(other, {'liwan_closing_year': 2025})
+        Model.write(duplicate, {'liwan_closing_year': 2024})
         self.env['account.move'].flush_model()
 
     def test_the_close_leaves_a_log_record_and_audit_events(self):
@@ -277,7 +281,7 @@ class TestFinanceClosing(ClosingCase):
     def test_a_concurrent_close_of_the_same_year_is_a_422_already_closed(self):
         # A closing entry the plan cannot see (a draft dated outside the year) holds the unique index.
         hidden = self._entry(self.company, '2024-01-01', self.expense, self.cash, 1, post=False)
-        hidden.liwan_closing_year = 2025
+        Model.write(hidden, {'liwan_closing_year': 2025})
         hidden.flush_recordset()
         self.assertRefused(self.close(), 422, 'already_closed')
         self.assertFalse(self.company.fiscalyear_lock_date)

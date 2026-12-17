@@ -4,7 +4,7 @@ import type { FinancePaymentTransferResult } from '@liwan/contracts'
 import { useCreateFinanceTransfer, useFinancePaymentJournals } from '@/composables/finance/useFinancePayments'
 import { financeErrorMessage } from '../financeErrors'
 import Money from '../invoices/Money.vue'
-import { PAYMENT_STATE_TONE } from './paymentModel'
+import { PAYMENTS_PATH, PAYMENT_STATE_TONE } from './paymentModel'
 import {
   TRANSFER_ACCOUNT_SETUP_PATH,
   buildTransfer,
@@ -73,17 +73,22 @@ const legs = computed(() => result.value
       { key: 'inbound', payment: result.value.inbound },
     ] as const
   : [])
+const isDraftTransfer = computed(() => result.value?.outbound.state === 'draft' || result.value?.inbound.state === 'draft')
 </script>
 
 <template>
   <SharedUnsavedChanges :dirty="dirty" />
   <div v-if="result" class="liwan-form" data-testid="finance-transfer-result">
-    <UAlert color="success" variant="subtle" icon="i-lucide-circle-check" :title="t('financeDocuments.payments.transfer.done')" :description="t('financeDocuments.payments.transfer.doneHint')" />
+    <UAlert color="success" variant="subtle" icon="i-lucide-circle-check" :title="t(isDraftTransfer ? 'financeDocuments.payments.transfer.draftDone' : 'financeDocuments.payments.transfer.done')" :description="t(isDraftTransfer ? 'financeDocuments.payments.transfer.draftDoneHint' : 'financeDocuments.payments.transfer.doneHint')" />
     <SharedFormSection panel :title="t('financeDocuments.payments.transfer.resulting')">
       <ul class="grid gap-3">
         <li v-for="leg in legs" :key="leg.key" class="flex flex-wrap items-center justify-between gap-3 rounded-card bg-elevated p-3" :data-testid="`finance-transfer-${leg.key}`">
           <div class="min-w-0">
-            <p class="font-semibold text-highlighted"><bdi>{{ leg.payment.name || `${t('financeDocuments.payments.draftNumber')} #${leg.payment.id}` }}</bdi></p>
+            <p class="font-semibold text-highlighted">
+              <NuxtLink :to="`${PAYMENTS_PATH}/${leg.payment.id}`" class="text-primary hover:underline">
+                <bdi>{{ leg.payment.name || `${t('financeDocuments.payments.draftNumber')} #${leg.payment.id}` }}</bdi>
+              </NuxtLink>
+            </p>
             <p class="text-sm text-muted">{{ t(`financeDocuments.payments.transfer.legs.${leg.key}`) }} · {{ leg.payment.journal.name }} · <bdi class="tabular-nums" dir="ltr">{{ leg.payment.date }}</bdi></p>
           </div>
           <div class="flex items-center gap-3">

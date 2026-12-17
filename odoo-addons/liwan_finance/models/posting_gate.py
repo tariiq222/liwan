@@ -22,6 +22,13 @@ class PostingKind:
 
     name: str
     system: bool = False
+    policy: str | None = None
+    family: str | None = None
+    adapter: object = None
+
+    @property
+    def target(self):
+        return 'account.payment' if self.family == 'payments' else 'account.move'
 
 
 class PostingRefused(UserError):
@@ -84,7 +91,7 @@ def require_balanced(lines, company):
     if currency.compare_amounts(debit, credit):
         raise ApiError(
             422, 'unbalanced', 'the total debit must equal the total credit', field='lines',
-            details={'debit': currency.round(debit), 'credit': currency.round(credit)},
+            details={'debit': currency.round(debit) + 0.0, 'credit': currency.round(credit) + 0.0},
         )
 
 

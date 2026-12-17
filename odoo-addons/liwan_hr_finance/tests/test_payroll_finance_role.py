@@ -13,7 +13,7 @@ class TestPayrollFinanceRole(TransactionCase):
         self.assertLessEqual(
             {
                 'hr.payroll.read', 'hr.payroll.finance.manage', 'finance.entries.post', 'finance.payments.manage',
-                'finance.journals.read',
+                'finance.journals.read', 'finance.payments.post',
             }, keys,
         )
         self.assertFalse(keys & {

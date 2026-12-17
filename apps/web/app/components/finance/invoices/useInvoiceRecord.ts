@@ -12,6 +12,7 @@ import {
   type FinanceInvoiceTransition,
 } from '@/composables/finance/useFinanceInvoices'
 import { offeredMenuItems, readFinanceActions } from '../financeActions'
+import { FINANCE_APPROVAL_STATUS_TONE } from '../approvalErrors'
 import { registerPaymentLink } from '../payments/paymentModel'
 import { financeErrorMessage } from '../financeErrors'
 import { financeErrorKey, zatcaSubmissionFromDetails } from './invoiceErrors'
@@ -32,6 +33,7 @@ export function useInvoiceRecord(moveType: FinanceMoveType) {
   const router = useRouter()
   const { t } = useI18n()
   const hydrated = useHydrated()
+  const { me } = useMe()
 
   const kind = INVOICE_KINDS[moveType]
   const id = computed(() => Number(route.params.id))
@@ -56,6 +58,7 @@ export function useInvoiceRecord(moveType: FinanceMoveType) {
     if (!record) return []
     return [
       statusTag({ tone: INVOICE_STATE_TONE[record.state], label: t(`financeDocuments.states.${record.state}`) }, 'finance-invoice-state'),
+      ...(record.approval.status !== 'not_required' ? [statusTag({ tone: FINANCE_APPROVAL_STATUS_TONE[record.approval.status], label: t(`finance.approval.status.${record.approval.status}`) }, 'finance-invoice-approval-state')] : []),
       ...(record.state === 'posted' ? [statusTag({ tone: PAYMENT_STATE_TONE[record.payment_state], label: t(`financeDocuments.paymentStates.${record.payment_state}`) }, 'finance-invoice-payment-state')] : []),
       ...(record.zatca ? [statusTag({ tone: ZATCA_STATE_TONE[record.zatca.submission.state], label: `${t('financeDocuments.zatca.short')}: ${t(`financeDocuments.zatcaStates.${record.zatca.submission.state}`)}` }, 'finance-invoice-zatca-state')] : []),
       ...(record.partner ? [{ label: record.partner.name, kind: 'person' as const, icon: 'i-lucide-user', testId: 'finance-invoice-partner' }] : []),
@@ -63,12 +66,22 @@ export function useInvoiceRecord(moveType: FinanceMoveType) {
   })
 
   const editing = ref(false)
+  watch(() => !actions.value?.can('edit') || invoice.value?.approval.frozen, (blocked) => {
+    if (blocked) editing.value = false
+  })
   const confirming = ref<Confirmation>(null)
   const debitReason = ref('')
   const debitCopyLines = ref(true)
   const creditReason = ref('')
   const actionError = ref('')
   const zatcaMessages = ref<ReturnType<typeof zatcaSubmissionFromDetails>>(null)
+  // The non-blocking warning of a successful customer-invoice post in warn mode; action-only, never read from the record.
+  const creditWarning = ref(false)
+  // Another document or another session starts without the previous post's warning.
+  watch(id, () => { creditWarning.value = false })
+  watch(() => me.value ? `${me.value.company.id}:${me.value.id}` : null, (identity, previous) => {
+    if (previous && identity !== previous) creditWarning.value = false
+  })
 
   const transition = useFinanceInvoiceTransition()
   const removal = useDeleteFinanceInvoice()
@@ -82,6 +95,7 @@ export function useInvoiceRecord(moveType: FinanceMoveType) {
     if (!hydrated.value || busy.value) return false
     actionError.value = ''
     zatcaMessages.value = null
+    creditWarning.value = false
     try {
       await work()
       confirming.value = null
@@ -92,7 +106,10 @@ export function useInvoiceRecord(moveType: FinanceMoveType) {
       return false
     }
   }
-  const change = (action: FinanceInvoiceTransition) => attempt(() => transition.mutateAsync({ id: id.value, action }))
+  const change = (action: FinanceInvoiceTransition) => attempt(async () => {
+    const saved = await transition.mutateAsync({ id: id.value, action })
+    if (action === 'post' && saved.warnings.includes('credit_limit_exceeded')) creditWarning.value = true
+  })
   async function remove() {
     if (await attempt(() => removal.mutateAsync(id.value))) await navigateTo(backTo.value, { replace: true })
   }
@@ -161,6 +178,7 @@ export function useInvoiceRecord(moveType: FinanceMoveType) {
     creditReason,
     actionError,
     zatcaMessages,
+    creditWarning,
     paymentTo: computed(() => registerPaymentLink([id.value], route.fullPath)),
     pdfHref: computed(() => `/api/v1/finance/invoices/${id.value}/pdf`),
     // A credit note reverses an invoice or a bill, so its origin opens under the invoice's own type.

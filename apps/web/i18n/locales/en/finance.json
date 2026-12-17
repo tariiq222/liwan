@@ -9,7 +9,13 @@
       "has_payments": "It has registered payments: cancel them or reset them to draft first.",
       "has_reconciliations": "Its lines are reconciled: remove the reconciliation first.",
       "has_posted_depreciation": "The asset cannot return to draft while it has posted depreciation.",
-      "zatca_not_onboarded": "The sales journal is not onboarded to ZATCA."
+      "zatca_not_onboarded": "The sales journal is not onboarded to ZATCA.",
+      "approval_required": "This document requires approval before posting.",
+      "approval_frozen": "This document is frozen while an approval request is pending or approved. Withdraw the approval first to edit.",
+      "approval_stale": "The document changed after approval was requested. Withdraw and resubmit.",
+      "segregation_violation": "Segregation of duties prevents the same user from performing this action.",
+      "approved_invoice_too_old": "The approved invoice date exceeds the maximum allowed age before posting.",
+      "payment_intent_stale": "The open balances on the invoices intended for this draft payment changed. Review the allocation before posting."
     },
     "nav": {
       "overview": "Overview",
@@ -182,6 +188,43 @@
         "unarchiveHint": "The account returns to new choices and can be used in payments again.",
         "archiveAria": "Archive account {name}",
         "unarchiveAria": "Restore account {name}"
+      },
+      "creditLimit": {
+        "title": "Credit limit",
+        "hint": "The maximum outstanding balance allowed for this customer. Saved limits belong to this company only and are re-evaluated on the next order confirmation or invoice posting.",
+        "current": "Configured limit",
+        "companyDefault": "Company default limit",
+        "usesDefault": "Follows the company default",
+        "custom": "Custom limit",
+        "edit": "Edit credit limit",
+        "editAria": "Edit the credit limit of {name}",
+        "editorTitle": "Edit credit limit",
+        "editorHint": "Follow the company default limit or set a custom limit. The change applies to future checks and never edits existing documents.",
+        "currencyNote": "Amounts are in the company currency: {currency}.",
+        "modeLabel": "Limit applied to this customer",
+        "defaultOption": "Follow the company default ({amount} {currency})",
+        "defaultOptionHint": "Changes automatically when the default limit changes in Finance settings.",
+        "customOption": "Set a custom limit",
+        "customOptionHint": "A value different from the default; zero exempts the customer from a positive default.",
+        "amountLabel": "Custom credit limit",
+        "amountHint": "Enter a non-negative amount in the company currency. Zero means no ceiling (not cash-only).",
+        "amountPlaceholder": "0",
+        "save": "Save credit limit",
+        "conflictTitle": "The credit limit or default changed since the page opened",
+        "conflictBody": "The latest customer limit and company default are loaded. Review the values and save again if needed.",
+        "reload": "Reload current values",
+        "viewOnly": "View only: editing the credit limit needs both partner management and finance setup management.",
+        "errors": {
+          "required": "Enter an amount; use 0 for no ceiling.",
+          "invalid": "Enter a valid non-negative amount. Use 0 for no ceiling.",
+          "tooLarge": "The amount is above the allowed maximum.",
+          "sameAsDefault": "A custom limit must differ from the company default. Choose «Follow the company default» instead.",
+          "amountInvalid": "The amount is not valid. It must be non-negative, match the currency precision and differ from the company default.",
+          "conflict": "The credit limit or default changed since the page opened. Reload the latest values and try again.",
+          "forbidden": "You may not edit this customer's credit limit.",
+          "notFound": "The partner does not exist or is not eligible for a credit limit.",
+          "reloadFailed": "The latest values could not be loaded. Try again."
+        }
       }
     },
     "setup": {
@@ -292,7 +335,7 @@
     },
     "settingsGroups": {
       "setup": "Setup",
-      "accounting": "Analytics and closing",
+      "accounting": "Analytics, credit and closing",
       "zatca": "E-invoicing",
       "audit": "Audit log",
       "label": "Finance settings sections",
@@ -371,13 +414,13 @@
       },
       "presets": {
         "title": "Section presets by sector",
-        "hint": "A preset sets several sections at once. Choose one to see what would change; nothing is written until you confirm.",
+        "hint": "A preset sets several sections and customer credit limits at once. Choose one to see what would change; nothing is written until you confirm.",
         "apply": "Apply preset",
         "current": "Current",
         "nothingToChange": "The sections already match this preset.",
-        "preview": "Sections that would change: {count}",
+        "preview": "Changes: {count}",
         "confirmTitle": "Apply the «{name}» preset?",
-        "confirmBody": "Only the sections listed change. The data of switched-off sections is kept.",
+        "confirmBody": "Only the listed section switches and customer credit limits change. The data of switched-off sections is kept.",
         "services": "Services",
         "servicesHint": "Service and consulting companies.",
         "trading": "Trading",
@@ -385,7 +428,225 @@
         "contracting": "Contracting",
         "contractingHint": "Projects with budgets and cost centers.",
         "import_distribution": "Import and distribution",
-        "import_distributionHint": "Importing in several currencies, and distribution."
+        "import_distributionHint": "Importing in several currencies, and distribution.",
+        "vendorBillSegregation": "Vendor bill segregation of duties",
+        "creditLimitMode": "Customer credit limits",
+        "segregationInheritedNote": "Vendor bill segregation policy is inherited from {company}, so this preset applies only the module switches and customer credit limits.",
+        "approvalsHintOff": "To enable approval workflows after applying a preset, turn on the Approvals section below and create a default process.",
+        "approvalsHintOn": "You can create the default vendor bill approval process directly or customize policies below.",
+        "createDefaultProcess": "Create default vendor bill process",
+        "configureApprovals": "Configure approval policies"
+      },
+      "approvalsDisable": {
+        "title": "Turn off Approvals?",
+        "description": "There is 1 pending or unposted approved request. Turning this off closes it and unfreezes the document while keeping payment posting mode and invoice dating. | There are {count} pending or unposted approved requests. Turning this off closes them and unfreezes the documents while keeping payment posting mode and invoice dating.",
+        "confirm": "Turn off approvals"
+      }
+    },
+    "settings": {
+      "creditLimits": {
+        "title": "Customer credit limits",
+        "hint": "Control the credit-limit check on sales-order confirmation and customer invoice posting. Per-customer limits are set on each partner's page.",
+        "mode": {
+          "label": "What happens when the limit is exceeded",
+          "hint": "Applies to this company only and is evaluated on every later order confirmation and invoice posting, including existing drafts.",
+          "options": {
+            "off": "Off",
+            "offHint": "No credit-limit check on order confirmation or invoice posting. Saved limits stay as they are.",
+            "warn": "Warn only",
+            "warnHint": "The order confirms and the invoice posts, then a non-blocking warning shows on the record after success.",
+            "block": "Block order confirmation",
+            "blockHint": "Confirming a sales order above the limit is refused. Customer invoice posting is never blocked and only shows a warning."
+          }
+        },
+        "default": {
+          "label": "Company default credit limit",
+          "hint": "Applies to customers that follow the default. Zero means no credit ceiling (not cash-only)."
+        },
+        "scopeNoteTitle": "Scope",
+        "scopeNote": "This setting belongs to this company only; an independent branch has its own, and a new branch starts with a copy of the parent's setting and then owns it. The check counts the customer's receivables with the company and its branches, not this branch alone.",
+        "documentsNoteTitle": "Affected documents",
+        "documentsNote": "The setting never edits existing documents or blocks sending quotations. Only «Block» refuses order confirmation, and customer invoice posting is never blocked. Credit notes are outside the credit check.",
+        "readOnly": "View only: editing credit limits needs the finance setup management right in the current company and its parent.",
+        "errors": {
+          "modeInvalid": "Choose one of the available handling modes.",
+          "amountRequired": "Enter an amount; use 0 for no ceiling.",
+          "amountInvalid": "Enter a valid non-negative amount at the currency precision. Use 0 for no ceiling.",
+          "amountTooLarge": "The amount is above the allowed maximum."
+        }
+      },
+      "approvals": {
+        "title": "Approval and segregation policies",
+        "hint": "Configure segregation of duties and approval rules per document kind, along with payment posting mode and approved invoice age limits.",
+        "dormantNotice": "The Approvals section is currently off for this company. Approval and segregation checks are suspended, while payment posting mode and invoice dating remain active.",
+        "branchPolicy": {
+          "label": "Policy source",
+          "options": {
+            "inherit_parent": "Inherit from parent company",
+            "own": "Own policy for this branch"
+          },
+          "inheritedNotice": "This branch inherits approval policies from {company}. Edit on the parent company or switch to an own policy.",
+          "confirmOwnTitle": "Use an own policy for this branch?",
+          "confirmOwnDescription": "This branch will stop inheriting from {company} and activate its local stored policy values below.",
+          "confirmOwnAction": "Activate own policy",
+          "ownPreviewTitle": "Local values that will be activated:"
+        },
+        "paymentPostingMode": {
+          "label": "Payment posting mode",
+          "hint": "Controls whether new payments post immediately or start as drafts requiring explicit posting.",
+          "options": {
+            "immediate": "Post immediately on creation",
+            "draft_then_post": "Draft first, then post"
+          },
+          "conflictTitle": "Immediate posting conflicts with the selected payment policy",
+          "conflictDescription": "The payment policy requires another actor to approve or post, so payment posting mode must be «Draft first, then post».",
+          "switchToDraftAndSave": "Switch to draft-then-post and save"
+        },
+        "approvedInvoiceMaxAge": {
+          "label": "Approved invoice max age (days)",
+          "hint": "Maximum days allowed between an approved customer invoice's date and posting day. Leave empty for no limit, or 0 for same day only.",
+          "placeholder": "No limit"
+        },
+        "kinds": {
+          "customer_invoice": "Customer invoices & credit notes",
+          "vendor_bill": "Vendor bills & refunds",
+          "payment": "Payments & transfers",
+          "entry": "Manual journal entries",
+          "payroll_entry": "Payroll & EOS entries",
+          "salary_payment": "Salary payments"
+        },
+        "fields": {
+          "segregation": "Segregation of duties",
+          "approval": "Approval before posting",
+          "threshold": "Approval threshold",
+          "process": "Approval process",
+          "invoiceDateOnPost": "Customer invoice date on post"
+        },
+        "segregation": {
+          "off": "Off",
+          "creator_cannot_post": "Creator cannot post",
+          "create_approve_post": "Create → Approve → Post (3-way)"
+        },
+        "approval": {
+          "off": "Off",
+          "always": "Always",
+          "above_threshold": "Above threshold"
+        },
+        "invoiceDateOnPost": {
+          "keep": "Keep recorded date",
+          "set_at_post": "Set to posting date"
+        },
+        "process": {
+          "none": "None selected",
+          "createDefault": "Create default process",
+          "edit": "Edit stages",
+          "noProcessHint": "No approval process exists for this kind yet.",
+          "created": "Default process created and selected."
+        },
+        "disableKindApproval": {
+          "title": "Turn off required approval?",
+          "description": "There are pending or unposted approved requests. Turning off approval for this kind closes its open requests and unfreezes its documents.",
+          "confirm": "Save and close requests"
+        },
+        "editor": {
+          "title": "Edit approval process: {kind}",
+          "publishedNotice": "This process is published. Saving publishes a new version for future requests only and leaves open requests unchanged.",
+          "infoTitle": "Process details",
+          "name": "Process name",
+          "description": "Description",
+          "stagesTitle": "Approval stages",
+          "stagesHint": "Stages run in order. For each stage choose named reviewers or a reviewer rule.",
+          "stageApprovalMode": "Stage approval mode",
+          "stageApprovalModes": {
+            "per_stage": "Every stage in sequence",
+            "single": "Single approval suffices"
+          },
+          "stageNumber": "Stage {number}",
+          "stageName": "Stage name",
+          "reviewerSource": "Reviewer source",
+          "namedReviewers": "Named reviewers",
+          "reviewers": "Reviewers",
+          "ineligibleReviewers": "Reviewers currently missing Finance review capability: {names}",
+          "addStage": "Add stage",
+          "moveUp": "Move up",
+          "moveDown": "Move down",
+          "removeStage": "Remove stage",
+          "empty": "No approval process is available to edit for this kind.",
+          "reloadTitle": "Reload latest version?",
+          "reloadHint": "Unsaved edits will be discarded and the latest server version will be loaded.",
+          "errors": {
+            "required": "This field is required.",
+            "stepsRequired": "Add at least one approval stage.",
+            "reviewersRequired": "Select at least one reviewer.",
+            "conflict": "The process changed elsewhere. Reload to review the latest version.",
+            "save": "Could not save the approval process."
+          }
+        }
+      }
+    },
+    "approval": {
+      "title": "Approval",
+      "frozenNotice": "This document is currently frozen and cannot be edited or deleted until rejected or withdrawn.",
+      "frozenBadge": "Frozen",
+      "status": {
+        "not_required": "Not required",
+        "not_submitted": "Not submitted",
+        "pending": "Pending approval",
+        "approved": "Approved",
+        "rejected": "Rejected",
+        "withdrawn": "Withdrawn"
+      },
+      "stepStatus": {
+        "waiting": "Waiting",
+        "pending": "In review",
+        "approved": "Approved",
+        "rejected": "Rejected",
+        "cancel": "Cancelled",
+        "skipped": "Skipped"
+      },
+      "steps": {
+        "title": "Review stages",
+        "restricted": "Stage details and history are visible to participants and auditors only."
+      },
+      "events": {
+        "title": "Approval history",
+        "kinds": {
+          "submitted": "Submitted",
+          "approved": "Approved",
+          "rejected": "Rejected",
+          "withdrawn": "Withdrawn",
+          "executed": "Approval completed",
+          "closed": "Closed"
+        }
+      },
+      "actions": {
+        "submit": "Submit for approval",
+        "approve": "Approve",
+        "reject": "Reject",
+        "withdraw": "Withdraw request",
+        "releaseApproved": "Withdraw approval & unfreeze",
+        "commentLabel": "Comment (optional)",
+        "rejectTitle": "Reject approval request?",
+        "rejectDescription": "The draft will be unfrozen so the requester can edit and resubmit it.",
+        "rejectCommentLabel": "Rejection reason",
+        "rejectCommentPlaceholder": "Enter the rejection reason…",
+        "withdrawTitle": "Withdraw approval request?",
+        "withdrawDescription": "Cancels the pending request and unfreezes the draft.",
+        "releaseTitle": "Withdraw approval and unfreeze document?",
+        "releaseDescription": "The prior approval history is preserved; the document becomes editable again and requires fresh approval before posting.",
+        "reasonLabel": "Reason",
+        "reasonPlaceholder": "Enter the reason for withdrawal…",
+        "reasonRequired": "A reason is required."
+      },
+      "errors": {
+        "approval_required": "This document must be approved before posting.",
+        "approval_frozen": "The document is frozen by an active or approved request.",
+        "approval_stale": "The document changed since submission. Withdraw and resubmit.",
+        "segregation_violation": "Segregation of duties prevents this user from performing this action.",
+        "approved_invoice_too_old": "The approved invoice exceeds the maximum allowed age before posting.",
+        "payment_intent_stale": "The target invoice balances for this draft payment changed. Review allocation and retry.",
+        "execution_failed": "The approval could not be completed. No decision was saved.",
+        "conflict": "The document or approval request changed elsewhere. Try again after refresh."
       }
     }
   }

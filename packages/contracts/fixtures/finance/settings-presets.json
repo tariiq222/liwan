@@ -4,6 +4,7 @@
       "key": "services",
       "matches": true,
       "values": {
+        "credit_limit_mode": "off",
         "modules": {
           "cheques": false,
           "multi_currency": true
@@ -14,9 +15,15 @@
       "key": "trading",
       "matches": false,
       "values": {
+        "credit_limit_mode": "block",
         "modules": {
           "cheques": true,
           "multi_currency": true
+        },
+        "policy": {
+          "vendor_bill": {
+            "segregation": "creator_cannot_post"
+          }
         }
       }
     },
@@ -24,9 +31,15 @@
       "key": "contracting",
       "matches": false,
       "values": {
+        "credit_limit_mode": "warn",
         "modules": {
           "cheques": true,
           "multi_currency": true
+        },
+        "policy": {
+          "vendor_bill": {
+            "segregation": "creator_cannot_post"
+          }
         }
       }
     },
@@ -34,9 +47,15 @@
       "key": "import_distribution",
       "matches": false,
       "values": {
+        "credit_limit_mode": "block",
         "modules": {
           "cheques": true,
           "multi_currency": true
+        },
+        "policy": {
+          "vendor_bill": {
+            "segregation": "creator_cannot_post"
+          }
         }
       }
     }

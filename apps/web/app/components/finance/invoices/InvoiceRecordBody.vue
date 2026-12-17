@@ -2,6 +2,7 @@
 import type { FinanceMoveType } from './invoiceKinds'
 import { invoiceDraftFromRecord } from './invoiceLines'
 import InvoiceForm from './InvoiceForm.vue'
+import FinanceApprovalPanel from '../FinanceApprovalPanel.vue'
 import FinanceBlockedNotice from '../FinanceBlockedNotice.vue'
 import InvoiceLinesPanel from './InvoiceLinesPanel.vue'
 import type { InvoiceRecordState } from './useInvoiceRecord'
@@ -19,6 +20,7 @@ const { can } = useAccess()
       <ul class="list-disc ps-4"><li v-for="(item, index) in [...record.zatcaMessages.errors, ...record.zatcaMessages.warnings]" :key="index"><bdi v-if="item.code">{{ item.code }}</bdi> {{ item.message }}</li></ul>
     </template>
   </UAlert>
+  <UAlert v-if="record.creditWarning" role="status" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="t('financeDocuments.record.creditWarningTitle')" :description="t('financeDocuments.record.creditWarningBody')" data-testid="finance-invoice-credit-warning" />
 
   <template v-if="record.invoice && record.actions">
     <UAlert v-if="record.actions.reasons.includes('has_payments')" color="info" variant="subtle" icon="i-lucide-info" :title="t('financeDocuments.record.blockedByPayments')" :description="t('financeDocuments.record.blockedByPaymentsHint')" data-testid="finance-invoice-blocked">
@@ -28,6 +30,14 @@ const { can } = useAccess()
     </UAlert>
 
     <FinanceBlockedNotice :reasons="record.actions.reasons.filter(reason => reason !== 'has_payments')" />
+
+    <FinanceApprovalPanel
+      family="invoices"
+      :record-id="record.invoice.id"
+      :approval="record.invoice.approval"
+      :disabled="record.busy"
+      @conflict="record.retry()"
+    />
 
     <SharedInlineConfirm v-if="record.confirming === 'delete'" :title="t('financeDocuments.confirm.delete', { name: record.title })" :description="t('financeDocuments.confirm.deleteHint')" :confirm-label="t('financeDocuments.actions.delete')" :pending="record.removing" :disabled="!record.hydrated" color="error" @confirm="record.remove()" @cancel="record.confirming = null" />
     <SharedInlineConfirm v-if="record.confirming === 'cancel'" :title="t('financeDocuments.confirm.cancel', { name: record.title })" :description="t('financeDocuments.confirm.cancelHint')" :confirm-label="t('financeDocuments.actions.cancel')" :pending="record.posting" :disabled="!record.hydrated" color="error" @confirm="record.change('cancel')" @cancel="record.confirming = null" />
@@ -45,7 +55,7 @@ const { can } = useAccess()
     </SharedInlineConfirm>
 
     <InvoiceForm
-      v-if="record.editing && record.actions.can('edit')"
+      v-if="record.editing && record.actions.can('edit') && !record.invoice.approval.frozen"
       :move-type="moveType"
       :record-id="record.invoice.id"
       :initial="invoiceDraftFromRecord(record.invoice)"

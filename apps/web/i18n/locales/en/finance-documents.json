@@ -139,6 +139,8 @@
       "blockedByPayments": "It has registered payments",
       "blockedByPaymentsHint": "The document cannot be cancelled or reset to draft until its payments are cancelled or reset to draft.",
       "viewPayments": "View payments",
+      "creditWarningTitle": "Invoice posted despite exceeding the credit limit",
+      "creditWarningBody": "This invoice exceeds the customer's credit limit together with their existing receivables. Customer invoices always post and this is a non-blocking warning; review the limit or contact finance.",
       "asset": "Asset: {name}",
       "assetProfile": "Asset profile: {name}",
       "product": "Product: {name}",
@@ -263,6 +265,17 @@
         "submit": "Register payment"
       },
       "post": "Post payment",
+      "record": "Payment details",
+      "memo": "Memo",
+      "unallocated": "Unallocated balance",
+      "pairedPayment": "Paired transfer payment",
+      "settledInvoices": "Settled documents",
+      "intendedAllocations": {
+        "title": "Intended allocations on posting",
+        "hint": "These documents will be settled only when the draft payment is posted.",
+        "document": "Document",
+        "amount": "Intended amount"
+      },
       "standalone": {
         "link": "Receipt or advance",
         "title": "Receipt or advance",
@@ -309,6 +322,8 @@
         "submit": "Make the transfer",
         "done": "Transfer made",
         "doneHint": "Both payments are posted and the transfer account is settled between them.",
+        "draftDone": "Transfer drafts saved",
+        "draftDoneHint": "Both transfer legs were created as drafts awaiting approval and posting.",
         "resulting": "Resulting payments",
         "legs": {
           "outbound": "Out of the journal",

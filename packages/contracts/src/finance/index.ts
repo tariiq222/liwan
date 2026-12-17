@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { FinanceAnalyticShareSchema } from './analytic'
+import { FinanceApprovalDetailSchema, FinanceApprovalSummarySchema } from './approvals'
 import { currency, day, FinanceActionBlockReasonSchema, FinanceRefSchema, financeActions, id, list, money, PATCH_MESSAGE, requirePatchField, text } from './shared'
 import { FinanceZatcaModeSchema } from './setup'
 import { FinanceZatcaSubmissionSchema } from './zatca'
@@ -17,7 +18,6 @@ export const FinancePaymentStateSchema = z.enum([
 export const FinanceInvoiceActionSchema = z.enum([
   'edit', 'delete', 'post', 'reset_to_draft', 'cancel', 'debit_note', 'credit_note', 'register_payment', 'pdf', 'zatca_submit', 'zatca_retry',
 ])
-export const FinancePaymentActionSchema = z.enum(['cancel', 'reset_to_draft', 'post', 'edit', 'allocate', 'unallocate'])
 
 export const FinanceInvoiceSchema = z.object({
   id,
@@ -41,6 +41,7 @@ export const FinanceInvoiceSchema = z.object({
   amount_residual: z.number(),
   /** The ZATCA environment the document was created in; a sandbox or simulation one is a test document. Null for a document with no ZATCA submission. */
   zatca_environment: FinanceZatcaModeSchema.nullable(),
+  approval: FinanceApprovalSummarySchema,
 }).strict()
 
 export const FinanceInvoiceLineSchema = z.object({
@@ -72,6 +73,7 @@ export const FinanceInvoiceZatcaSchema = z.object({
 export const FinanceSourceOrderSchema = z.object({ id, number: z.string().min(1) }).strict()
 
 export const FinanceInvoiceDetailSchema = FinanceInvoiceSchema.extend({
+  approval: FinanceApprovalDetailSchema,
   ref: z.string(),
   /** The sales order it was made from; present only with the sales bridge, null for a caller who cannot read that order. */
   source_order: FinanceSourceOrderSchema.nullable().optional(),
@@ -83,26 +85,9 @@ export const FinanceInvoiceDetailSchema = FinanceInvoiceSchema.extend({
   ...financeActions(FinanceInvoiceActionSchema),
 }).strict()
 
-export const FinancePaymentSchema = z.object({
-  id,
-  /** Null until a number is assigned. */
-  name: z.string().nullable(),
-  payment_type: z.enum(['inbound', 'outbound']),
-  partner_type: z.enum(['customer', 'supplier']),
-  state: z.enum(['draft', 'in_process', 'paid', 'canceled', 'rejected']),
-  partner: FinanceRefSchema.nullable(),
-  journal: FinanceRefSchema,
-  date: day,
-  memo: z.string(),
-  currency,
-  amount: z.number(),
-  /** What a posted payment still holds open on the partner's account (an advance, an overpayment); zero otherwise. */
-  unallocated: z.number(),
-  /** The exchange gain (positive) or loss (negative) in the company currency that settling foreign-currency items produced. */
-  exchange_difference: z.number(),
-  /** The invoices it is set against now. */
-  invoices: z.array(FinanceRefSchema),
-  ...financeActions(FinancePaymentActionSchema),
+/** `POST /finance/invoices/{id}/post`: full invoice detail plus action-only warnings (never cached on GET/list). */
+export const FinanceInvoicePostSchema = FinanceInvoiceDetailSchema.extend({
+  warnings: z.array(z.literal('credit_limit_exceeded')).max(1),
 }).strict()
 
 export const FinanceAccountTypeSchema = z.enum([
@@ -166,7 +151,6 @@ export const FinancePaymentTermSchema = z.object({
 }).strict()
 
 export const FinanceInvoiceListSchema = list(FinanceInvoiceSchema)
-export const FinancePaymentListSchema = list(FinancePaymentSchema)
 export const FinanceAccountListSchema = list(FinanceAccountSchema)
 export const FinanceJournalListSchema = list(FinanceJournalSchema)
 export const FinanceTaxListSchema = list(FinanceTaxSchema)
@@ -176,19 +160,16 @@ export type FinanceSourceOrder = z.infer<typeof FinanceSourceOrderSchema>
 export type FinanceRef = z.infer<typeof FinanceRefSchema>
 export type FinanceActionBlockReason = z.infer<typeof FinanceActionBlockReasonSchema>
 export type FinanceInvoiceAction = z.infer<typeof FinanceInvoiceActionSchema>
-export type FinancePaymentAction = z.infer<typeof FinancePaymentActionSchema>
 export type FinanceInvoice = z.infer<typeof FinanceInvoiceSchema>
 export type FinanceInvoiceLine = z.infer<typeof FinanceInvoiceLineSchema>
 export type FinanceInvoiceZatca = z.infer<typeof FinanceInvoiceZatcaSchema>
 export type FinanceInvoiceDetail = z.infer<typeof FinanceInvoiceDetailSchema>
-export type FinancePayment = z.infer<typeof FinancePaymentSchema>
 export type FinanceAccount = z.infer<typeof FinanceAccountSchema>
 export type FinanceJournal = z.infer<typeof FinanceJournalSchema>
 export type FinanceTax = z.infer<typeof FinanceTaxSchema>
 export type FinancePaymentTerm = z.infer<typeof FinancePaymentTermSchema>
 export type FinancePaymentTermLine = z.infer<typeof FinancePaymentTermLineSchema>
 export type FinanceInvoiceList = z.infer<typeof FinanceInvoiceListSchema>
-export type FinancePaymentList = z.infer<typeof FinancePaymentListSchema>
 export type FinanceAccountList = z.infer<typeof FinanceAccountListSchema>
 export type FinanceJournalList = z.infer<typeof FinanceJournalListSchema>
 export type FinanceTaxList = z.infer<typeof FinanceTaxListSchema>
@@ -297,17 +278,21 @@ export type FinanceTaxCreate = z.infer<typeof FinanceTaxCreateSchema>
 export type FinanceTaxPatch = z.infer<typeof FinanceTaxPatchSchema>
 export type FinancePaymentTermCreate = z.infer<typeof FinancePaymentTermCreateSchema>
 export type FinancePaymentTermPatch = z.infer<typeof FinancePaymentTermPatchSchema>
+export type FinanceInvoicePost = z.infer<typeof FinanceInvoicePostSchema>
 
 export * from './analytic'
+export * from './approvals'
 export * from './assets'
 export * from './audit'
 export * from './bell'
 export * from './bank'
 export * from './budgets'
 export * from './closing'
+export * from './creditLimit'
 export * from './journal-entries'
 export * from './lookups'
 export * from './partners'
+export * from './payments'
 export * from './report'
 export * from './settings'
 export * from './setup'
@@ -315,10 +300,3 @@ export * from './statements'
 export * from './summary'
 export * from './write'
 export * from './zatca'
-
-/** POST /finance/payments/transfer: the two posted payments of one transfer. */
-export const FinancePaymentTransferResultSchema = z.object({
-  outbound: FinancePaymentSchema,
-  inbound: FinancePaymentSchema,
-}).strict()
-export type FinancePaymentTransferResult = z.infer<typeof FinancePaymentTransferResultSchema>

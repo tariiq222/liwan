@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from odoo import fields
 from odoo.exceptions import AccessError, UserError
+from odoo.models import Model
 from odoo.tests import tagged
 
 from .common import RUNS, PayrollFinanceCase
@@ -12,7 +13,7 @@ from odoo.addons.liwan_api.controllers.common import ApiError
 MONTH = '2026-11'
 PAYROLL_READ = ('hr.payroll.read', 'hr.employees.read')
 POSTING = ('finance.entries.read', 'finance.entries.manage', 'finance.entries.post')
-PAYING = ('finance.invoices.read', 'finance.payments.read', 'finance.payments.manage')
+PAYING = ('finance.invoices.read', 'finance.payments.read', 'finance.payments.manage', 'finance.payments.post')
 PAY_DAY = '2026-12-01'
 
 
@@ -73,6 +74,43 @@ class TestPayrollPayment(PayrollFinanceCase):
         self.assertTrue(all(line.reconciled for line in lines))
         listed = self.api('GET', '/api/v1/finance/payments').json()['items']
         self.assertIn(payment.id, [row['id'] for row in listed])
+
+    def test_draft_payment_is_completed_through_the_run_only(self):
+        settings = self.api('PATCH', '/api/v1/finance/settings', json={'revision': 1, 'payment_posting_mode': 'draft_then_post'})
+        self.assertEqual(settings.status_code, 200, settings.text)
+        run = self._posted_run()
+        first = self._pay(run['id'])
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(first.json()['state'], 'posted')
+        payment = self.env['account.payment'].browse(first.json()['finance']['draft_payment_id'])
+        self.assertFalse(payment.move_id)
+        self.assertFalse(any(self._payable_lines(run['id']).mapped('reconciled')))
+        self.assertIn(self.api('POST', f'/api/v1/finance/payments/{payment.id}/post').status_code, (403, 422))
+        result = self._pay(run['id'], self.accountant)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual((result.json()['state'], result.json()['finance']['payment_id']), ('paid', payment.id))
+        self.assertTrue(all(self._payable_lines(run['id']).mapped('reconciled')))
+
+    def test_salary_review_rebuilds_only_after_rejection_and_never_pays_before_post(self):
+        run = self._posted_run()
+        self.configure_payroll_approvals(kind='salary_payment', review=True)
+        first = self._pay(run['id'])
+        self.assertEqual(first.status_code, 200, first.text)
+        drafts = self.env['account.payment']
+        original = drafts.browse(first.json()['finance']['draft_payment_id'])
+        self.assertEqual(self._pay(run['id'], date='2026-12-02').status_code, 422)
+        rejected = self.review_payroll(original, 'reject')
+        replacement = self._pay(run['id'], date='2026-12-02')
+        self.assertEqual(replacement.status_code, 200, replacement.text)
+        payment = drafts.browse(replacement.json()['finance']['draft_payment_id'])
+        self.assertNotEqual(original.id, payment.id)
+        self.assertNotEqual(self.review_payroll(payment), rejected)
+        self.assertFalse(any(self._payable_lines(run['id']).mapped('reconciled')))
+        self.assertEqual(self._pay(run['id'], date='2026-12-02').status_code, 403)
+        final = self._pay(run['id'], self.accountant, date='2026-12-02')
+        self.assertEqual(final.status_code, 200, final.text)
+        self.assertEqual((final.json()['state'], final.json()['finance']['payment_id']), ('paid', payment.id))
+        self.assertTrue(all(self._payable_lines(run['id']).mapped('reconciled')))
 
     def test_payment_excludes_withholding_on_the_payable_account(self):
         self.settings.deduction_account_id = self.accounts['salaries_payable']
@@ -167,12 +205,13 @@ class TestPayrollPayment(PayrollFinanceCase):
                 lines, _warnings = self.env['liwan.hr.payroll.posting']._liwan_posting_lines(run, self.settings)
                 move = self.env['account.move'].create({
                     'move_type': 'entry', 'journal_id': self.general_journal.id,
-                    'date': run.date_end, 'ref': run.name, 'liwan_payroll_origin': 'run',
+                    'date': run.date_end, 'ref': run.name,
                     'line_ids': [(0, 0, {key: value for key, value in line.items()
                                           if key not in ('employee_id', 'liwan_payroll_net_salary')})
                                  for line in lines],
                 })
                 move.action_post()
+                Model.write(move, {'liwan_payroll_origin': 'run'})  # pre-upgrade data with no protected run relation
                 run.write({'liwan_move_id': move.id, 'liwan_state': 'posted'})
                 before = self.env['account.payment'].search_count([('memo', '=', month)])
                 res = self._pay(run.id)
@@ -205,7 +244,8 @@ class TestPayrollPayment(PayrollFinanceCase):
         self.assertEqual(posted.status_code, 200, posted.text)
         move = self.env['account.move'].browse(created.json()['id'])
         self.assertFalse(move.line_ids.filtered('liwan_payroll_net_salary'))
-        move.liwan_payroll_origin = 'run'
+        with self.assertRaises(AccessError):
+            move.liwan_payroll_origin = 'run'
         run = self.env['hr.payslip.run'].browse(approved['id'])
         run.write({'liwan_move_id': move.id, 'liwan_state': 'posted'})
         res = self._pay(run.id)

@@ -110,6 +110,7 @@ const manifest: AppManifest = {
       { id: 'setup', labelKey: 'finance.setup.title', icon: 'i-lucide-landmark', capability: 'finance.setup.read' },
       // The sections the tenant switches on or off, and the sector presets that set several of them at once (the manager's card).
       { id: 'modules', labelKey: 'finance.sections.title', icon: 'i-lucide-toggle-right', capability: 'finance.setup.read' },
+      { id: 'approvals', labelKey: 'finance.settings.approvals.title', icon: 'i-lucide-shield-check', capability: 'finance.setup.read' },
       { id: 'presets', labelKey: 'finance.sections.presets.title', icon: 'i-lucide-wand-sparkles', capability: 'finance.setup.manage' },
       { id: 'accounts', labelKey: 'finance.nav.accountsSettings', icon: 'i-lucide-list-tree', capability: 'finance.accounts.read', to: '/settings/apps/finance/accounts' },
       { id: 'journals', labelKey: 'finance.nav.journalsSettings', icon: 'i-lucide-notebook', capability: 'finance.journals.read', to: '/settings/apps/finance/journals' },
@@ -117,6 +118,7 @@ const manifest: AppManifest = {
       { id: 'payment-terms', labelKey: 'finance.nav.paymentTermsSettings', icon: 'i-lucide-calendar-clock', capability: 'finance.payment_terms.read', to: '/settings/apps/finance/payment-terms' },
       { id: 'asset-profiles', labelKey: 'finance.nav.assetProfilesSettings', icon: 'i-lucide-layers', capability: 'finance.assets.read', to: '/settings/apps/finance/asset-profiles' },
       { id: 'analytic', labelKey: 'finance.nav.analyticSettings', icon: 'i-lucide-chart-pie', capability: 'finance.analytic.read', section: 'finance.analytic' },
+      { id: 'credit-limits', labelKey: 'finance.settings.creditLimits.title', icon: 'i-lucide-gauge', capability: 'finance.setup.read' },
       { id: 'closing', labelKey: 'finance.nav.closing', icon: 'i-lucide-calendar-check', capability: 'finance.closing.read' },
       { id: 'zatca', labelKey: 'finance.nav.zatca', icon: 'i-lucide-qr-code', capability: 'finance.zatca.read' },
       { id: 'audit', labelKey: 'finance.nav.audit', icon: 'i-lucide-history', capability: 'finance.audit.read', within: '/settings/apps/finance/audit' },
@@ -125,8 +127,8 @@ const manifest: AppManifest = {
     // in the sidebar.
     groups: [
       { id: 'setup', labelKey: 'finance.settingsGroups.setup', parts: ['setup'] },
-      { id: 'sections', labelKey: 'finance.settingsGroups.sections', parts: ['modules', 'presets'] },
-      { id: 'accounting', labelKey: 'finance.settingsGroups.accounting', parts: ['analytic', 'closing'] },
+      { id: 'sections', labelKey: 'finance.settingsGroups.sections', parts: ['modules', 'approvals', 'presets'] },
+      { id: 'accounting', labelKey: 'finance.settingsGroups.accounting', parts: ['analytic', 'credit-limits', 'closing'] },
       { id: 'zatca', labelKey: 'finance.settingsGroups.zatca', parts: ['zatca'] },
       { id: 'audit', labelKey: 'finance.settingsGroups.audit', parts: ['audit'] },
     ],
@@ -149,6 +151,7 @@ const manifest: AppManifest = {
     { path: '/finance/reports/vat', capability: 'finance.reports.read' },
   ],
   routeCapabilities: [
+    { pattern: /^\/finance\/partners\/[^/]+\/credit-limit$/, capability: 'finance.partners.read', requiredCapabilities: ['finance.setup.read'] },
     { pattern: /^\/finance\/partners\/(new|[^/]+\/edit)$/, capability: 'finance.partners.manage' },
     { pattern: /^\/finance\/partners(?:\/|$)/, capability: 'finance.partners.read' },
     { pattern: /^\/finance\/sales\/(invoices|credit-notes)\/(new|[^/]+\/edit)$/, capability: 'finance.invoices.manage' },
@@ -172,6 +175,7 @@ const manifest: AppManifest = {
     { pattern: /^\/finance\/reports\/(vat|vat-return|withholding)$/, capability: 'finance.reports.read' },
     { pattern: /^\/finance\/reports\/(profit-loss|balance-sheet|cash-flow|trial-balance|general-ledger|aged-partner-balance|partner-statement)$/, capability: 'finance.statements.read' },
     { pattern: /^\/finance$/, capability: 'finance.invoices.read' },
+    { pattern: /^\/settings\/apps\/finance\/approvals\/[^/]+\/edit$/, capability: 'finance.setup.manage' },
     { pattern: /^\/settings\/apps\/finance\/accounts\/(new|[^/]+\/edit)$/, capability: 'finance.accounts.manage' },
     { pattern: /^\/settings\/apps\/finance\/journals\/(new|[^/]+\/edit)$/, capability: 'finance.journals.manage' },
     { pattern: /^\/settings\/apps\/finance\/taxes\/(new|[^/]+\/edit)$/, capability: 'finance.taxes.manage' },

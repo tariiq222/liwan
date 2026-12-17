@@ -21,9 +21,11 @@ const countries = [
 const states = [{ id: 1, name: RIYADH.name, code: 'RD' }, { id: 2, name: MAKKAH.name, code: 'MK' }]
 
 const SALES_JOURNAL = { id: 1, name: 'مبيعات العملاء' }
+const APPROVAL_SUMMARY = { required: false, status: 'not_required', frozen: false, request_id: null, revision: null, document_revision: 0, allowed_actions: [], blocked_actions: [] }
 const draft = (id, move_type, partner, total) => ({
   id, name: null, move_type, state: 'draft', payment_state: 'not_paid', partner, journal: SALES_JOURNAL, date: '2026-10-01', invoice_date: null, invoice_date_due: null, payment_term: null,
   currency: 'SAR', amount_untaxed: total / 1.15, amount_tax: total - total / 1.15, amount_total: total, amount_residual: total, zatca_environment: null,
+  approval: APPROVAL_SUMMARY,
 })
 const invoices = [
   draft(1, 'out_invoice', { id: 1, name: partners[0].name }, 11500),
@@ -78,11 +80,29 @@ const byId = (rows, route, base) => {
 }
 
 // Every optional section on, so the finance screens a spec opens stay reachable; a manager in the preview user's place may change them.
+const DEFAULT_POLICY_ROW = { segregation: 'off', approval: 'off', threshold: 0, process_id: null }
 const financeSettings = {
   modules: { assets: true, budgets: true, analytic: true, multi_currency: true, recurring: true, cheques: true, approvals: true },
   statement_locked_lines: 'refuse_file',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
+  payment_posting_mode: 'immediate',
+  approved_invoice_max_age_days: null,
+  policy: {
+    customer_invoice: { ...DEFAULT_POLICY_ROW, invoice_date_on_post: 'keep' },
+    vendor_bill: { ...DEFAULT_POLICY_ROW },
+    payment: { ...DEFAULT_POLICY_ROW },
+    entry: { ...DEFAULT_POLICY_ROW },
+  },
+  branch_policy: 'own',
+  policy_source: { id: 1, name: 'ليوان' },
+  policy_inherited: false,
+  policy_read_only: false,
+  effective_source_revision: 1,
+  own_policy: null,
+  pending_approval_count: 0,
+  credit_limit_mode: 'warn',
+  account_default_credit_limit: 10000,
   can_manage: false,
   revision: 1,
 }
@@ -96,6 +116,12 @@ export function financePreviewData(path, url) {
     return page(partners.filter(row => row.active !== archived
       && (!kind || (kind === 'customer' ? row.customer : row.vendor))
       && (matches(`${row.name} ${row.vat} ${row.company_registry}`, q))), url)
+  }
+  if (/^\/api\/v1\/finance\/partners\/\d+\/credit-limit$/.test(route)) {
+    const partnerId = Number(route.split('/')[5])
+    const partner = partners.find(row => row.id === partnerId)
+    if (!partner) return null
+    return { partner_id: partner.id, currency: 'SAR', credit_limit: 10000, use_partner_credit_limit: false, account_default_credit_limit: 10000, can_manage: false }
   }
   if (route.startsWith('/api/v1/finance/partners/')) return byId(partners, route, '/api/v1/finance/partners')
   if (route === '/api/v1/finance/countries') return page(countries.filter(row => matches(`${row.name} ${row.code}`, q)), url)

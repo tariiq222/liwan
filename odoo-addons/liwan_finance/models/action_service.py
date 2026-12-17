@@ -10,6 +10,8 @@ capability offers is in neither list.
 """
 from odoo import api, models
 
+from .approval_control import canonical, post_block
+from .posting_source import source_managed
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_finance.models.posting_gate import (
     accounting_date,
@@ -81,10 +83,11 @@ class LiwanFinanceActions(models.AbstractModel):
         offers = []
         if draft:
             onboarding = self._liwan_zatca_posting_block(invoice)
+            transition = 'approval_frozen' if invoice.liwan_approval_request_id else None
             offers += [
-                ('edit', 'finance.invoices.manage', None),
-                ('delete', 'finance.invoices.manage', None),
-                ('post', 'finance.invoices.post', locked or onboarding),
+                ('edit', 'finance.invoices.manage', transition),
+                ('delete', 'finance.invoices.manage', transition),
+                ('post', 'finance.invoices.post', locked or post_block(invoice) or onboarding),
             ]
         elif not final:
             offers.append(('reset_to_draft', 'finance.invoices.post', transition))
@@ -109,7 +112,8 @@ class LiwanFinanceActions(models.AbstractModel):
         if noted and invoice.move_type in CREDITABLE_MOVE_TYPES:
             offers.append(('credit_note', 'finance.invoices.manage', None))
         if invoice.amount_residual > 0 and invoice.payment_state != 'paid':
-            offers.append(('register_payment', 'finance.payments.manage', None))
+            mode = self.env['liwan.finance.settings']._liwan_choice('payment_posting_mode', invoice.company_id)
+            offers.append(('register_payment', 'finance.payments.post' if mode == 'immediate' else 'finance.payments.manage', None))
         if invoice.country_code == 'SA' and invoice.is_sale_document():
             state = dump_zatca_submission(invoice)['state']
             action = 'zatca_submit' if state in FIRST_SEND_STATES else 'zatca_retry' if state in RESEND_STATES else None
@@ -123,11 +127,14 @@ class LiwanFinanceActions(models.AbstractModel):
         write_block = self._liwan_write_block() if write_block is UNSET else write_block
         locked = 'period_locked' if is_period_locked(entry.date, entry.journal_id, company=entry.company_id) else None
         offers = []
+        if source_managed(entry):
+            return self._liwan_resolve(entry.company_id, [], write_block)
         if entry.state == 'draft':
+            frozen = 'approval_frozen' if entry.liwan_approval_request_id else None
             offers += [
-                ('edit', 'finance.entries.manage', None),
-                ('delete', 'finance.entries.manage', None),
-                ('post', 'finance.entries.post', locked),
+                ('edit', 'finance.entries.manage', frozen),
+                ('delete', 'finance.entries.manage', frozen),
+                ('post', 'finance.entries.post', locked or post_block(entry)),
             ]
         elif entry.state == 'posted':
             reconciled = entry.line_ids.filtered(lambda line: line.matched_debit_ids or line.matched_credit_ids)
@@ -152,12 +159,15 @@ class LiwanFinanceActions(models.AbstractModel):
         revivable = payment.state in ('canceled', 'rejected')
         posted = payment.state in ('in_process', 'paid')
         locked = 'period_locked' if is_period_locked(payment.date, payment.journal_id, company=payment.company_id) else None
-        editable = payment.state == 'draft' and not payment.paired_internal_transfer_payment_id
+        if source_managed(payment):
+            return self._liwan_resolve(payment.company_id, [], write_block)
+        editable = payment.state == 'draft' and not payment.paired_internal_transfer_payment_id and not payment.liwan_intent_ids
+        frozen = 'approval_frozen' if payment.state == 'draft' and canonical(payment).liwan_approval_request_id else None
         offers = [
-            ('cancel', 'finance.payments.manage', locked if posted else None) if not revivable else None,
-            ('reset_to_draft', 'finance.payments.manage', None) if revivable else None,
-            ('post', 'finance.payments.manage', locked) if payment.state == 'draft' else None,
-            ('edit', 'finance.payments.manage', None) if editable else None,
+            ('cancel', 'finance.payments.post' if posted else 'finance.payments.manage', locked if posted else frozen) if not revivable else None,
+            ('reset_to_draft', 'finance.payments.post' if payment.move_id else 'finance.payments.manage', locked) if revivable else None,
+            ('post', 'finance.payments.post', locked or post_block(payment)) if payment.state == 'draft' else None,
+            ('edit', 'finance.payments.manage', frozen) if editable else None,
             ('allocate', 'finance.payments.manage', None) if posted and unallocated > 0 else None,
             ('unallocate', 'finance.payments.manage', None) if posted and allocated else None,
         ]
