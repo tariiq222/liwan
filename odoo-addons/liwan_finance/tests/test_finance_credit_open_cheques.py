@@ -418,6 +418,88 @@ class TestFinanceCreditOpenCheques(ChequeCase):
         self.assertEqual(self._open(), 0.0)  # nothing the customer owed was settled
         self._assert_exact_then_bounce(cheque, before, self.customer)
 
+    def _receivable_lines(self, *records):
+        lines = self.env['account.move.line']
+        for record in records:
+            lines |= record.line_ids if record._name == 'account.move' else record.move_id.line_ids
+        return lines.filtered(lambda line: line.account_id.account_type == 'asset_receivable')
+
+    def _shared_batch(self, code, *, other_day):
+        """One reconciliation of a 200 USD invoice (4.00) with the cheque (3.80, on DAY) and another payment at 4.00.
+
+        Stock reconciles the lines by date, so the earlier of the two payments takes the first partial, and that
+        partial takes the invoice's exchange entry.
+        """
+        usd, journal = self._usd_cheque_journal(code)
+        for day, rate in (('2026-10-18', 4.0), (DAY, 3.8), ('2026-10-20', 4.0)):
+            self._set_rate(usd, day, rate)
+        partner = self.env['res.partner'].create({'name': f'Shared batch {code}', 'liwan_party': True})
+        invoice = self._invoice(partner, 200, currency_id=usd.id, invoice_date='2026-10-18')
+        cheque = self._model_cheque(partner, 100, self.company, journal, number=f'S{code}')
+        other = self.env['account.payment'].with_company(self.company).create({
+            'amount': 100, 'date': other_day, 'journal_id': journal.id, 'partner_id': partner.id, 'payment_type': 'inbound',
+            'partner_type': 'customer', 'payment_method_line_id': cheque_method(journal, 'inbound').id,
+        })
+        other.action_post()
+        self.assertEqual(cheque.currency_id, usd)
+        self._receivable_lines(invoice, cheque, other).reconcile()
+        cheque_line = self._receivable_lines(cheque)
+        attached = bool((cheque_line.matched_debit_ids | cheque_line.matched_credit_ids).exchange_move_id)
+        return cheque, partner, attached
+
+    def test_a_cheque_in_a_batch_with_another_payment_adds_back_what_its_bounce_reopens(self):
+        """Stock hangs the invoice's exchange entry on one partial of the batch: the cheque's or the other payment's."""
+        results = {}
+        for code, other_day in (('85', '2026-10-20'), ('86', '2026-10-18')):
+            cheque, partner, attached = self._shared_batch(code, other_day=other_day)
+            credit, added = self._credit(partner), self._open(partner)
+            self.assertEqual(credit, 0.0)
+            self.return_cheque({'id': cheque.id})
+            reopened = self._credit(partner) - credit
+            self.assertAlmostEqual(added, reopened, places=2)
+            self.assertEqual(self._open(partner), 0.0)
+            results[attached] = added
+        # With the entry on the cheque's partial a bounce reverses it too (400); on the other payment's it stays (380).
+        self.assertEqual(results, {True: 400.0, False: 380.0})
+
+    def test_one_cheque_settling_several_foreign_invoices_at_mixed_rates_is_exact(self):
+        usd, journal = self._usd_cheque_journal('87')
+        for day, rate in (('2026-10-16', 4.0), ('2026-10-17', 4.4), (DAY, 4.2)):
+            self._set_rate(usd, day, rate)
+        partner = self.env['res.partner'].create({'name': 'Mixed rates', 'liwan_party': True})
+        cheaper = self._invoice(partner, 100, currency_id=usd.id, invoice_date='2026-10-16')
+        dearer = self._invoice(partner, 100, currency_id=usd.id, invoice_date='2026-10-17')
+        before = self._credit(partner)
+        self.assertEqual(before, 840.0)
+        cheque = self._model_cheque(partner, 200, self.company, journal, number='MX-1')
+        self._receivable_lines(cheaper, dearer, cheque).reconcile()
+        self.assertEqual(self._credit(partner), 0.0)
+        self.assertEqual(self._open(partner), 840.0)  # 420 booked above the first invoice and 440 on the second
+        self._assert_exact_then_bounce(cheque, before, partner)
+
+    def test_a_cleared_cheque_on_the_same_invoice_is_not_counted_with_the_open_one(self):
+        invoice = self._invoice()
+        self._clear(self._cheque_for(invoice, amount=400))
+        self.assertEqual((self._credit(), self._open()), (600.0, 0.0))
+        second = self._cheque_for(invoice, amount=600, cheque_number='C-2')
+        self.assertEqual((self._credit(), self._open()), (0.0, 600.0))
+        self._assert_exact_then_bounce(second, 600.0, self.customer)
+
+    def test_a_bounced_cheque_on_the_same_foreign_invoice_is_not_counted_with_the_open_one(self):
+        usd, journal = self._usd_cheque_journal('88')
+        self._set_rate(usd, '2026-10-18', 4.0)
+        self._set_rate(usd, DAY, 4.2)
+        partner = self.env['res.partner'].create({'name': 'Two cheques foreign', 'liwan_party': True})
+        invoice = self._invoice(partner, 100, currency_id=usd.id, invoice_date='2026-10-18')
+        first = self._cheque_for(invoice, journal=journal, amount=40)
+        self.return_cheque({'id': first['id']})
+        self.assertEqual((self._credit(partner), self._open(partner)), (400.0, 0.0))
+        self._set_rate(usd, DAY, 3.8)  # the second cheque is booked at a lower rate than the first
+        second = self._cheque_for(invoice, journal=journal, amount=60, cheque_number='C-2')
+        self.assertEqual(self._credit(partner), 160.0)
+        self.assertEqual(self._open(partner), 240.0)
+        self._assert_exact_then_bounce(second, 400.0, partner)
+
     # --- cleared history, partial bank matching ---
 
     def test_cleared_history_is_not_loaded_again_and_again(self):
