@@ -1,4 +1,4 @@
-import type { ShellNavigationLink, ShellQuickItem, ShellSubListSection } from '@liwan/ui/app/types/shell'
+import type { ShellNavigationLink, ShellSubListSection } from '@liwan/ui/app/types/shell'
 // Relative imports: this module is unit-tested directly under plain vitest.
 import type { AppSidebarMenu, AppSidebarRoute, AppSidebarRow } from '../../modules/types'
 import { normalizedPath } from '../../utils/routePath'
@@ -9,15 +9,13 @@ export interface FlatSidebarInput {
   route: AppSidebarRoute
   /** Whether the identity may open a destination: its capability and, for a path, the route's own access. */
   canOpen: (capability: string, path?: string) => boolean
-  /** The menu's create action, already resolved by the shell (it carries the return path); null when the person may not create. */
-  create: ShellQuickItem | null
   /** The numbers that have arrived, by row id. */
   counts: Readonly<Record<string, number | undefined>>
   recents: readonly RecentRecord[]
   translate: (key: string) => string
 }
 
-export interface FlatSidebar { actions: ShellQuickItem[]; sections: ShellSubListSection[] }
+export interface FlatSidebar { sections: ShellSubListSection[] }
 
 function firstValue(value: unknown): string | undefined {
   const first = Array.isArray(value) ? value[0] : value
@@ -26,7 +24,7 @@ function firstValue(value: unknown): string | undefined {
 const insidePath = (path: string, target: string) => path === target || path.startsWith(`${target}/`)
 
 /**
- * A flat application menu: the create action, then the pages in one level (each lit by its own test, with the count
+ * A flat application menu: the pages in one level (each lit by its own test, with the count
  * that has arrived), then the records opened last. There are no branches to expand.
  */
 export function flatSidebar(input: FlatSidebarInput): FlatSidebar {
@@ -69,5 +67,5 @@ export function flatSidebar(input: FlatSidebarInput): FlatSidebar {
       })),
     })
   }
-  return { actions: input.create ? [input.create] : [], sections }
+  return { sections }
 }

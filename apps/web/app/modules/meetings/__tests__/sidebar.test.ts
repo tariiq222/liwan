@@ -7,9 +7,8 @@ const route = (path: string, query: Record<string, unknown> = {}): AppSidebarRou
 const activeRows = (current: AppSidebarRoute) => meetingsSidebar.rows.filter(item => item.active(current)).map(item => item.id)
 
 describe('the meetings sidebar menu', () => {
-  it('is the meetings manifest menu: a create link, four flat rows, and recent meetings', () => {
+  it('is the meetings manifest menu: four flat rows, and recent meetings', () => {
     expect(manifest.sidebar).toBe(meetingsSidebar)
-    expect(manifest.contextLinks?.('/meetings').find(link => link.id === meetingsSidebar.create)).toMatchObject({ pinned: true, capability: 'meetings.create' })
     expect(meetingsSidebar.rows.map(item => [item.id, item.capability])).toEqual([
       ['meetings', 'meetings.read'],
       ['meeting-calendar', 'meetings.read'],

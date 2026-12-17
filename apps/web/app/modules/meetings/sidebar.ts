@@ -13,7 +13,6 @@ const organizationSection = { id: 'meetings-organization', titleKey: 'meetingsUi
  * meetings, active follow-up recommendations, and recurring series, plus recently opened meetings.
  */
 export const meetingsSidebar: AppSidebarMenu = {
-  create: 'new-meeting',
   rows: [
     {
       id: 'meetings', labelKey: 'nav.meetings', icon: 'i-lucide-calendar-days', to: { path: '/meetings' },

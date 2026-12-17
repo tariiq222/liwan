@@ -4,7 +4,7 @@ import { activeManifests } from '../modules/manifests'
 import type { AppCard, AppCardFigure, AppCardSurface, AppIcon } from '../modules/types'
 import type { AccessIdentity } from '../utils/accessPolicy'
 import { ASSISTANT_MODULE_ID, reachableApplications } from './nav/launcherModel'
-import { visibleShellModules } from './nav/shellModules'
+import { isPinnable, visibleShellModules } from './nav/shellModules'
 
 export type AppCardCategory = AppCard['category']
 export type AppCardFilter = 'all' | AppCardCategory
@@ -41,7 +41,7 @@ export function appCardModels(identity: AccessIdentity, options: { assistant: bo
     .map((module): AppCardModel => {
       const card = activeManifests().find(manifest => manifest.rail.some(entry => entry.id === module.id))?.appCard ?? DEFAULT_CARD
       return {
-        id: module.id, labelKey: module.labelKey, icon: module.icon, to: module.to, pinnable: module.core === undefined && module.footer === undefined,
+        id: module.id, labelKey: module.labelKey, icon: module.icon, to: module.to, pinnable: isPinnable(module),
         category: card.category, plan: card.plan, surface: card.surface ?? 'lav', figures: (card.figures ?? []).slice(0, MAX_FIGURES),
       }
     })

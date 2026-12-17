@@ -84,9 +84,9 @@ test.describe('Tasmim mobile drawer', () => {
     await expect(drawer).toBeVisible()
     const area = (await drawer.boundingBox())!
     expect(Math.abs(area.x + area.width - 390)).toBeLessThanOrEqual(1)
-    // The drawer holds the sidebar content: the footer's «كل التطبيقات» is the way back (the top back row is gone).
-    await drawer.getByTestId('mobile-footer-tool-apps').click()
-    await expect(page).toHaveURL(/\/apps$/)
+    await expect(drawer.getByTestId('mobile-footer-tool-apps')).toHaveCount(0)
+    await drawer.getByTestId('mobile-navigation-app-documents').click()
+    await expect(page).toHaveURL(/\/documents$/)
     await expect(drawer).toBeHidden()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true)
   })

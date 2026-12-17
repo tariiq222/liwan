@@ -8,11 +8,10 @@ const insidePath = (route: AppSidebarRoute, path: string) => {
 }
 
 /**
- * The sales sidebar: pinned create action (`new-quotation`), rows for sales and reports,
+ * The sales sidebar: rows for sales and reports,
  * and a live count for sales loaded with `limit: 1` under the `sales` query-key root.
  */
 export const salesSidebar: AppSidebarMenu = {
-  create: 'new-quotation',
   rows: [
     {
       id: 'sales', labelKey: 'sales.title', icon: 'i-lucide-receipt-text', to: { path: '/sales' },

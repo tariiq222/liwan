@@ -29,7 +29,7 @@ export function toggleRailPin(pins: readonly string[], id: string): string[] {
 
 /**
  * The «تطبيقاتي» list of the sidebar: the applications the user pinned, in manifest order. The free base-system
- * applications are the core icon row and settings is the sidebar footer, so neither is listed here.
+ * applications are the core icon row and the base section, and settings is in the sidebar footer, so none is listed here.
  */
 export function pinnedApplications(rail: ShellRailModel, pins: readonly string[]): ShellRailItem[] {
   return rail.applications.filter(item => pins.includes(item.id))
