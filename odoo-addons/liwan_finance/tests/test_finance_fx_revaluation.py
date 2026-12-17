@@ -5,6 +5,7 @@ from unittest.mock import patch
 from freezegun import freeze_time
 
 from odoo import Command, fields
+from odoo.exceptions import UserError
 from odoo.tests import new_test_user, tagged
 
 from .common import MANAGER_PASSWORD, OUTSIDER_LOGIN, OUTSIDER_PASSWORD
@@ -12,8 +13,10 @@ from .fx_common import DAY, FISCAL, LATER, RUNS, SETTINGS, FxRevaluationCase
 from .oca_common import BANK_LINES
 from .write_common import PASSWORD
 from odoo.addons.account.models.account_move import AccountMove
+from odoo.addons.liwan_core.models.protected_write import marked
 from odoo.addons.liwan_finance.models import fx_basis, fx_revaluation, fx_settlement
 from odoo.addons.liwan_finance.models.posting_gate import PostingRefused
+from odoo.addons.liwan_finance.models.recurring_schedule import _SCHEDULE
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -140,6 +143,83 @@ class TestFinanceFxRevaluation(FxRevaluationCase):
             self.env['account.move']._autopost_draft_entries()
         self.assertEqual(reversal.state, 'posted')
         self.assertTrue(reversal.line_ids.filtered('liwan_fx_line_id').reconciled)
+
+    def pending_reversal(self):
+        today = fields.Date.today()
+        run = self.post(today.isoformat())
+        reversal = self.env['account.move'].browse(run['reversal_move_id'])
+        self.assertEqual((reversal.state, reversal.auto_post), ('draft', 'at_date'))
+        return run, reversal
+
+    def scheduled_entry(self):
+        move = self.env['account.move'].with_company(self.company).create({
+            'move_type': 'entry', 'date': fields.Date.today(), 'journal_id': self._journal(self.company, 'general').id,
+            'line_ids': [Command.create({'account_id': self.account.id, 'partner_id': self.partner.id, side: 10, 'name': 'Rent'})
+                         if side == 'debit' else
+                         Command.create({'account_id': self._journal(self.company, 'bank').default_account_id.id, side: 10, 'name': 'Rent'})
+                         for side in ('debit', 'credit')],
+        })
+        move.with_user(self.manager).auto_post = 'at_date'
+        return move
+
+    def run_autopost(self, days=2):
+        with freeze_time(fields.Date.today() + timedelta(days=days)), patch.object(type(self.env['ir.cron']), '_commit_progress'), \
+                patch.object(self.env.cr, 'rollback'):
+            self.env['account.move']._autopost_draft_entries()
+
+    def test_failed_cron_post_holds_the_reversal_and_the_batch_goes_on(self):
+        run, reversal = self.pending_reversal()
+        other = self.scheduled_entry()
+        original = type(reversal)._liwan_require_postable
+        refusal = UserError('Archival refusal')
+
+        def refuse_reversal(moves, soft=False):
+            if moves.filtered('liwan_fx_role'):
+                raise refusal
+            return original(moves, soft)
+
+        with patch.object(type(reversal), '_liwan_require_postable', refuse_reversal):
+            self.run_autopost()
+        self.assertEqual(other.state, 'posted')
+        self.assertEqual((reversal.state, reversal.auto_post, reversal.liwan_hold_reason), ('draft', 'no', 'posting_failed'))
+        event = self.env['liwan.finance.audit.event'].search([('res_id', '=', reversal.id), ('action', '=', 'recurring_held')])
+        self.assertIn('Archival refusal', event.outcome)
+        # Still a pending reversal for the lock blockers, offered no manual action, and never dropped from the run.
+        blockers = self.env['liwan.finance.fx.revaluation']._liwan_lock_blockers(self.company, reversal.date)
+        self.assertEqual([code for code, _message, _details in blockers], ['fx_reversal_pending'])
+        detail = self.api('GET', f'/api/v1/finance/entries/{reversal.id}')
+        self.assertEqual((detail.json()['allowed_actions'], detail.json()['blocked_actions']), ([], []))
+        self.assertEqual(self.api('GET', f'{RUNS}/{run["id"]}').json()['reversal_move_id'], reversal.id)
+        # The cause is gone: the next run takes the held reversal up again and posts it.
+        self.run_autopost()
+        self.assertEqual((reversal.state, reversal.liwan_hold_reason), ('posted', False))
+        self.assertTrue(reversal.line_ids.filtered('liwan_fx_line_id').reconciled)
+
+    def test_held_reversal_waits_while_its_cause_stands(self):
+        _run, reversal = self.pending_reversal()
+        with patch.object(type(self.env['liwan.entitlement.service']), '_liwan_feature_write', return_value=False):
+            self.run_autopost()
+            self.assertEqual((reversal.state, reversal.liwan_hold_reason), ('draft', 'feature_not_included'))
+            self.run_autopost(3)
+            self.assertEqual(reversal.state, 'draft')
+        events = self.env['liwan.finance.audit.event'].search([('res_id', '=', reversal.id), ('action', '=', 'recurring_held')])
+        self.assertEqual(len(events), 1)
+        self.run_autopost(3)
+        self.assertEqual(reversal.state, 'posted')
+
+    def test_only_the_cron_may_write_the_hold_fields_of_a_reversal(self):
+        _run, reversal = self.pending_reversal()
+        hold = {'auto_post': 'no', 'liwan_hold_reason': 'posting_failed'}
+        with self.assertRaises(PostingRefused) as caught:
+            reversal.with_user(self.manager).write(hold)
+        self.assertEqual(caught.exception.code, 'fx_revaluation_managed')
+        with self.assertRaises(PostingRefused):
+            reversal.write(hold)
+        with marked(self.env, {_SCHEDULE: reversal.ids}), self.assertRaises(PostingRefused):
+            reversal.with_user(self.manager).write(hold)
+        with marked(self.env, {_SCHEDULE: reversal.ids}), self.assertRaises(PostingRefused):
+            reversal.write({**hold, 'date': fields.Date.today()})
+        self.assertEqual((reversal.auto_post, reversal.liwan_hold_reason), ('at_date', False))
 
     def test_cancel_removes_scheduled_reversal(self):
         run = self.post(fields.Date.today().isoformat())

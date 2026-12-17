@@ -722,7 +722,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/fx_settlement.py",
-      "line": 143,
+      "line": 155,
       "class": "FxMove",
       "model": "account.move",
       "method": "_reverse_moves",
@@ -750,7 +750,26 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/fx_settlement.py",
-      "line": 147,
+      "line": 160,
+      "class": "FxMove",
+      "model": "account.move",
+      "method": "_autopost_draft_entries",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/account_move.py",
+          "line": 6466,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self, batch_size ~ 100",
+          "body_sha256": "e2deffa9900d75c1"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/fx_settlement.py",
+      "line": 181,
       "class": "FxMove",
       "model": "account.move",
       "method": "_post",
