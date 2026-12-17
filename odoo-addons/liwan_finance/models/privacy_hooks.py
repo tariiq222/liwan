@@ -17,6 +17,8 @@ DRAFT_KEY = 'finance_draft_copies'
 # The e-mail a draft document was received from is a copy of the person's address; a posted document keeps it.
 DRAFT_PERSONAL_FIELDS = ('invoice_source_email',)
 MANAGE_DRAFTS = 'finance.invoices.manage'
+# The finance records that keep a party's declared tax residence after an erase.
+HOLDER_MODELS = ('account.move', 'account.move.line', 'account.payment', 'account.bank.statement.line')
 
 
 def document_domain(partners):
@@ -37,7 +39,8 @@ class LiwanFinancePrivacyHooks(models.AbstractModel):
     stored documents), journal item descriptions, and the counterparty name a bank statement line copied from the
     bank's file. A draft is not yet a legal document: the address it was received from is cleared.
 
-    Reads and the draft write run as the caller. Without the finance read capabilities the ORM hides every document
+    Reads and the draft write run as the caller; only whether a party keeps its declared tax residence is decided over
+    every company (``_liwan_subject_retained_tax_residence``). Without the finance read capabilities the ORM hides every document
     (no ACL) and the service reports the preview incomplete; a caller who may read but not draft refuses the erase.
     """
     _inherit = 'liwan.customers.privacy.hooks'
@@ -118,12 +121,19 @@ class LiwanFinancePrivacyHooks(models.AbstractModel):
     @api.model
     def _liwan_subject_retained_tax_residence(self, partners):
         """A party Finance holds documents of keeps its declared tax residence with them (owner decision 2): its open
-        bills are still paid under the withholding they were posted with."""
-        subject = self._liwan_finance_subject(partners)
-        holders = self.env['res.partner']
-        for key in (DOCUMENT_KEY, LINE_KEY, PAYMENT_KEY, STATEMENT_KEY):
-            holders |= subject[key].partner_id
-        return super()._liwan_subject_retained_tax_residence(partners) | (partners & (holders | holders.commercial_partner_id))
+        bills are still paid under the withholding they were posted with.
+
+        Fails closed: a party loses the flag only when no finance document names it or one of its contacts, or stores it
+        as its commercial party, in any company. The caller may not see them all (no finance right, another branch), so
+        each party is judged by the privacy service's elevated count, which answers only whether one exists."""
+        service = self.env['liwan.customers.privacy.service']
+        retained = partners.browse()
+        for party in partners:
+            named = ['|', ('partner_id', '=', party.id), ('partner_id.commercial_partner_id', '=', party.id)]
+            holds = any(service._liwan_elevated_count(model, named) for model in HOLDER_MODELS)
+            if holds or service._liwan_elevated_count('account.move', [('commercial_partner_id', '=', party.id)]):
+                retained |= party
+        return super()._liwan_subject_retained_tax_residence(partners) | retained
 
     @api.model
     def _liwan_subject_erase(self, partners):

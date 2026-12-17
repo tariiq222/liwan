@@ -8,11 +8,22 @@ from odoo.addons.liwan_finance.models.vendor_withholding import (
     is_non_resident,
     line_nature,
     mode_for,
+    tax_kind,
     withholding_options,
 )
 
 POSTED_STATES = ('in_process', 'paid')
 REVERSED_STATES = ('canceled', 'rejected')
+
+
+def tax_kinds(taxes):
+    """``{tax id: kind}`` (``tax_kind``) of ``taxes``, read once for a whole document rather than line by line."""
+    return {tax.id: tax_kind(tax) for tax in taxes}
+
+
+def dump_line_taxes(taxes, kinds):
+    """The taxes of a document line: each ref with ``withholding``, its kind from ``kinds`` (``tax_kinds``)."""
+    return [{**dump_ref(tax), 'withholding': kinds[tax.id]} for tax in taxes]
 
 
 def dump_option(option):

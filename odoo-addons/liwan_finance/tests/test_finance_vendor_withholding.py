@@ -208,6 +208,22 @@ class TestFinanceVendorWithholding(VendorWithholdingCase):
         self.assertRefused(result, 422, 'invalid')
         self.assertEqual(result.json()['details']['reason'], 'withholding_tax_invalid')
 
+    def test_each_line_tax_names_its_withholding_kind_whatever_the_mode(self):
+        self.set_mode('off')
+        lines = [self.service_line(self.rent_d), self.service_line(self.rent_g, name='Hall'), self.goods_line()]
+        expected = [
+            {self.rcp.id: None, self.rent_d.id: 'D'}, {self.rcp.id: None, self.rent_g.id: 'G'}, {self.import_goods.id: None},
+        ]
+        body = {'move_type': 'in_invoice', 'partner_id': self.overseas.id, 'invoice_date': '2026-10-05', 'lines': lines}
+        preview = self.api('POST', TAX_PREVIEW, json=body)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(preview.json()['withholding']['options'], [])
+        kinds = [{tax['id']: tax['withholding'] for tax in line['taxes']} for line in preview.json()['lines']]
+        self.assertEqual(kinds, expected)
+        bill = self.bill(*lines)
+        self.assertEqual([{tax['id']: tax['withholding'] for tax in line['taxes']} for line in bill['lines']], expected)
+        self.assertEqual({key for line in bill['lines'] for tax in line['taxes'] for key in tax}, {'id', 'name', 'withholding'})
+
     def test_a_bill_without_withholding_is_still_created_and_posted_under_enforce(self):
         self.set_mode('enforce')
         bill = self.bill(self.service_line())

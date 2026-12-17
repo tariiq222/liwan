@@ -1082,8 +1082,11 @@ preview, create, edit and post.
 Who must carry one: a service line (service product, or `purchase_nature` `service`; an unknown nature is never taken
 for goods) of a vendor bill whose commercial vendor is declared non-resident (`non_resident` on the partner routes,
 written by `liwan_customers`; a contact reads its party's, a shared party also needs `finance.partners.manage` in the
-root company). `POST /invoices/tax-preview` answers `withholding: {mode, applicable, options, missing_line_indexes}`;
-`options` (every valid tax of the company, archived D taxes with `active: false`) are listed only when `applicable`.
+root company; the partner detail shows the value settlement applies, the party's or one a former commercial party made
+itself, which only it can clear). `POST /invoices/tax-preview` answers `withholding: {mode, applicable, options,
+missing_line_indexes}`; `options` (every valid tax of the company, archived D taxes with `active: false`) are listed only
+when `applicable`. Each tax of an invoice line, in the invoice detail and the preview's lines, carries `withholding`
+(`D`, `G` or null), read from the tax itself in every mode.
 
 Settlement (`enforce`): `POST /payments` (immediate and `draft_then_post`), `POST /payments/{id}/post`, the payable
 reconciliation of every route (allocation, bank matching, a direct ORM reconcile) and an outgoing advance refuse with
@@ -1103,11 +1106,17 @@ An outgoing payment to a non-resident party is decided by the commercial partner
 `partner_type`: under `enforce` it is refused at creation, edit (partner, type, direction, amount, currency) and every
 posting (route, action offer, approval-driven, ORM) unless it was registered against bills, is a transfer leg, or is a
 refund to a non-resident customer that fits its open receivable credit. A bank line or a payment that settles a
-non-resident vendor's payable credit which is no bill (a manual entry) is refused the same way. A cancelled payment
+non-resident vendor's payable credit which is no bill (a manual entry) is refused the same way, and a journal entry
+typed by hand that debits a non-resident vendor's payable against a liquidity account does not post under `enforce`
+(an approved or scheduled one included; reversals and system entries post as before). Rate difference entries settle
+nothing and pass: stock's own (made for a reconciliation, or linked to one) and revaluations, never an entry merely
+in the exchange journal. Two refunds of one open credit are serialized by the company's finance settings fence: a
+later one that read before the first committed is retried on fresh data. A cancelled payment
 with withholding lines is not reset to draft (`payment_intent_stale`): register a new one. A registration locks its
 bills, so a concurrent one answers 409 `conflict`. A staged draft carries the derived lines (`liwan.finance.payment.intent` binds them in its fingerprint and compares
 them with a fresh calculation at posting; the approval digest covers them). A payment with withholding lines is never
-allocated again after an unallocation: cancel it and register again. `finance.payments.read` and `finance.bank.read`
+allocated again nor unallocated (`withholding_payment_reallocation`): cancel it and register again. A route refusal
+carries the same `details` as the contract and the preview (`invoice_ids`, `lines`, `setup`, `full_amount`). `finance.payments.read` and `finance.bank.read`
 also read the root's taxes from a branch (`SHARED_SETUP_READERS`), because their routes serialize and check them. Stock payment withholding lines are created only
 by a registration, written only while their payment posts and never removed but with it.
 

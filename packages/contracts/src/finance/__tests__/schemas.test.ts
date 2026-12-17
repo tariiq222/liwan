@@ -47,7 +47,7 @@ const LINE = {
   quantity: 1,
   price_unit: 1000,
   discount: 0,
-  taxes: [{ id: 2, name: 'VAT 15%' }],
+  taxes: [{ id: 2, name: 'VAT 15%', withholding: null }],
   price_subtotal: 1000,
   price_total: 1150,
   analytic_distribution: [],

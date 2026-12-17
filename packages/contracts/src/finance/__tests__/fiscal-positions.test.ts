@@ -171,7 +171,7 @@ describe('purchase nature, division tax read and tax preview contracts', () => {
 
     const res = {
       fiscal_position: { id: 2, name: 'GCC / Foreign' },
-      lines: [{ taxes: [{ id: 74, name: '15% RCM' }], untaxed: 1000, tax: 0, total: 1000 }],
+      lines: [{ taxes: [{ id: 74, name: '15% RCM', withholding: null }], untaxed: 1000, tax: 0, total: 1000 }],
       currency: 'SAR',
       withholding: { mode: 'off', applicable: false, options: [], missing_line_indexes: [] },
     }

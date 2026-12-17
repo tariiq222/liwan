@@ -40,6 +40,8 @@ CATEGORIES = (
     ('managerial', 20.0, 'sa_withholding_tax_20_managerial'),
 )
 NOT_SERVICE = ('goods', 'customs_vat')
+# The account types money leaves by: a bank or cash account, a credit card.
+LIQUIDITY = ('asset_cash', 'liability_credit_card')
 BILL_TYPES = ('in_invoice',)
 # The refusals of a settlement, each with its own remedy:
 # a service line of a non-resident vendor's bill carries no withholding tax (add it to the bill);
@@ -82,6 +84,15 @@ def document_non_resident(move):
     the document stored when its partner was set (stock ``commercial_partner_id`` follows ``partner_id`` only). Either
     flagged counts, so detaching or re-parenting the contact a bill names never lifts its withholding."""
     return is_non_resident(move.partner_id) or is_non_resident(move.commercial_partner_id)
+
+
+def tax_kind(tax):
+    """``D`` for a withholding tax deducted from the payment, ``G`` for one the company bears, ``None`` for any other tax:
+    read from the tax itself (``is_wht_tax`` and stock ``is_withholding_tax_on_payment``), whatever the setting or the
+    vendor, so a screen keeps a chosen withholding tax apart from VAT."""
+    if not is_wht_tax(tax):
+        return None
+    return DEDUCTED if tax.is_withholding_tax_on_payment else GROSS
 
 
 def _valid(tax, kind, rate, company):
@@ -290,6 +301,17 @@ def _manual_payable_entry(item):
             and not (move.origin_payment_id or move.statement_line_id or move.tax_cash_basis_origin_move_id))
 
 
+def _rate_difference_partial(partial):
+    """Whether ``partial`` balances a rate difference rather than settles a document: stock is reconciling the rate
+    difference entry it is creating for a reconciliation (posted as the ``exchange_difference`` kind), or one side is a
+    rate difference entry, the stock one a reconciliation links (``exchange_diff_partial_ids``) or a revaluation of
+    ``liwan.finance.fx.revaluation`` (``liwan_fx_role``). Never decided by the journal: an entry typed by hand in the
+    exchange journal is still an entry typed by hand."""
+    moves = (partial.debit_move_id | partial.credit_move_id).move_id
+    return (partial.env['account.move']._liwan_creating_exchange_difference()
+            or any(move.exchange_diff_partial_ids or move.liwan_fx_role for move in moves))
+
+
 def _unclassified_payable_settlement(item, other):
     """Whether ``other`` (a payment or a bank statement line) settles ``item``, a credit on a vendor's payable that is
     no bill or credit note: money out booked to the vendor without a document, an unclassified advance."""
@@ -305,12 +327,13 @@ def check_partial(partial):
     Credit notes, other bills and exchange entries offset freely. When the company enforces withholding and the vendor
     is non-resident (``document_non_resident``), an uncovered service bill is refused, and so are the entries booked by
     hand on its payable (owner decision ``bill_first``): a payment or a bank statement line that settles a payable
-    credit which is no bill, and a payable debit which is no payment (money out without a document) set against a bill."""
+    credit which is no bill, and a payable debit which is no payment (money out without a document) set against a bill.
+    A rate difference (``_rate_difference_partial``) settles nothing: whichever side holds it, it passes."""
+    if _rate_difference_partial(partial):
+        return
     for bill_line, other in ((partial.debit_move_id, partial.credit_move_id), (partial.credit_move_id, partial.debit_move_id)):
         bill = bill_line.move_id
         company = bill.company_id
-        if other.journal_id == company.currency_exchange_journal_id:
-            continue
         enforced = ((is_non_resident(bill_line.partner_id) or document_non_resident(bill))
                     and mode_for(company) == 'enforce')
         if enforced and _unclassified_payable_settlement(bill_line, other):
@@ -347,6 +370,22 @@ def advance_refusal(company):
         company.env._('Register the vendor bill first: an advance to a non-resident vendor cannot carry its withholding.'),
         BILL_FIRST, 'partner_id', details=refusal_details(),
     )
+
+
+def check_manual_payment_entry(move):
+    """Refuse posting ``move`` when it is a journal entry typed by hand (posting kind ``entry``, not a reversal) that pays
+    a non-resident vendor of a company enforcing withholding: a debit on the vendor's payable against a liquidity
+    account is money out with no bill (owner decision ``bill_first``). Every other kind (payment, bank statement line,
+    rate difference, cash basis, revaluation, closing, asset, payroll) and every reversal posts as before."""
+    if (move.move_type != 'entry' or move.reversed_entry_id or move._liwan_posting_kind().name != 'entry'
+            or mode_for(move.company_id) != 'enforce'):
+        return
+    lines = move.line_ids
+    if not lines.filtered(lambda line: line.account_id.account_type in LIQUIDITY):
+        return
+    if lines.filtered(lambda line: line.account_id.account_type == 'liability_payable' and line.balance > 0
+                      and is_non_resident(line.partner_id)):
+        raise manual_entry_refusal(move.company_id)
 
 
 def manual_entry_refusal(company):
@@ -400,16 +439,30 @@ def advance_blocked(payment):
     return refund is not None and (not refund or _exceeds_credit(payment))
 
 
+def _refund_fence(payment):
+    """Serialize the refunds of one company: lock its own finance settings row and write its fence (A1's order, settings
+    before documents). A lock alone leaves an earlier snapshot standing: a refund that read before another one
+    committed would still see no trace of it. The write makes that later transaction fail at the lock with a
+    serialization error, and Odoo runs it again on fresh data; one that reaches the lock while it is held is refused
+    as busy."""
+    row = payment.env['liwan.finance.settings']._liwan_policy_chain(payment.company_id)[0]
+    _lock_rows(row)
+    row._liwan_touch_approval_fence()
+    row.flush_recordset(['approval_fence'])
+
+
 def check_advance_payment(payment):
     """Refuse an outgoing payment ``advance_blocked`` names (owner decision ``bill_first``).
 
-    A refund is checked with its commercial party locked, so two refunds of one open credit are never both let through
-    (the second waits for nothing and is refused as busy)."""
+    A refund is checked behind its company's fence (``_refund_fence``) and with its commercial party locked, so two
+    refunds of one open credit are never both let through: the second is refused as busy, or retried and then refused
+    with what the first left open."""
     for record in payment:
         refund = _refund_checked(record)
         if refund is None:
             continue
         if refund:
+            _refund_fence(record)
             _lock_rows(record.partner_id.commercial_partner_id)
             if not _exceeds_credit(record):
                 continue

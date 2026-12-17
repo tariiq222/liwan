@@ -1,11 +1,13 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Vendor withholding (T2): the residency a bill is judged by survives a contact moved to another parent and the erase
 of its party."""
+from odoo import Command
 from odoo.exceptions import UserError
-from odoo.tests import tagged
+from odoo.tests import new_test_user, tagged
 
+from .common import company_values
 from .test_finance_vendor_withholding import VendorWithholdingCase
-from .write_common import PAYMENTS
+from .write_common import PASSWORD, PAYMENTS
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -77,3 +79,30 @@ class TestFinanceWithholdingResidency(VendorWithholdingCase):
         })
         hooks._liwan_subject_erase(unbilled)
         self.assertEqual((unbilled.active, unbilled.liwan_non_resident), (False, False))
+
+    def test_an_eraser_without_finance_rights_keeps_the_residency_of_a_billed_vendor(self):
+        """Fail closed: the caller of the erase reads no finance document, yet the declaration stays with the bills (in
+        any company) and nothing about them reaches the caller."""
+        branch = self.env['res.company'].create(company_values(
+            'Residency branch', parent_id=self.company.id, country_id=self.env.ref('base.sa').id,
+            currency_id=self.env.ref('base.SAR').id,
+        ))
+        billed, branch_billed, unbilled = self.env['res.partner'].create([{
+            'name': name, 'is_company': True, 'supplier_rank': 1, 'liwan_party': True, 'liwan_non_resident': True,
+            'country_id': self.env.ref('base.uk').id,
+        } for name in ('Billed overseas vendor', 'Branch billed overseas vendor', 'Unbilled overseas vendor')])
+        self.bill(self.service_line(), partner=billed)
+        self.env['account.move'].with_company(branch).create({
+            'move_type': 'in_invoice', 'partner_id': branch_billed.id, 'invoice_date': '2026-10-05',
+            'invoice_line_ids': [Command.create({'name': 'Branch rent', 'quantity': 1, 'price_unit': 100})],
+        })
+        # The erase right is the built-in administrator's (no custom role carries it): a user of the company with no
+        # finance role stands for its caller here, the hook checks no capability of its own.
+        eraser = new_test_user(
+            self.env, login='wht_eraser_only', password=PASSWORD, groups='liwan_core.group_employee',
+            company_id=self.company.id, company_ids=[Command.set(self.company.ids)],
+        )
+        hooks = self.env['liwan.customers.privacy.hooks'].with_user(eraser).with_company(self.company)
+        parties = billed | branch_billed | unbilled
+        self.assertFalse(hooks._liwan_finance_subject(parties)['finance_documents'])
+        self.assertEqual(hooks._liwan_subject_retained_tax_residence(parties), billed | branch_billed)

@@ -190,7 +190,8 @@ class LiwanFinanceActions(models.AbstractModel):
             ('post', 'finance.payments.post', locked or uncovered or post_block(payment)) if payment.state == 'draft' else None,
             ('edit', 'finance.payments.manage', frozen) if editable else None,
             ('allocate', 'finance.payments.manage', reused) if posted and unallocated > 0 else None,
-            ('unallocate', 'finance.payments.manage', None) if posted and allocated else None,
+            # Undoing its settlement would leave its withholding standing against nothing: cancel it instead.
+            ('unallocate', 'finance.payments.manage', reused) if posted and allocated else None,
         ]
         return self._liwan_resolve(payment.company_id, [offer for offer in offers if offer], write_block)
 

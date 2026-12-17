@@ -4,6 +4,7 @@ import { FinanceApprovalDetailSchema, FinanceApprovalSummarySchema } from './app
 import { FinancePurchaseNatureSchema } from './fiscal-positions'
 import { currency, day, FinanceActionBlockReasonSchema, FinanceRefSchema, financeActions, id, list, money, PATCH_MESSAGE, requirePatchField, text } from './shared'
 import { FinanceZatcaModeSchema } from './setup'
+import { FinanceLineTaxSchema } from './write'
 import { FinanceZatcaSubmissionSchema } from './zatca'
 
 export { FinanceActionBlockReasonSchema, FinanceRefSchema }
@@ -54,7 +55,7 @@ export const FinanceInvoiceLineSchema = z.object({
   quantity: z.number(),
   price_unit: z.number(),
   discount: z.number(),
-  taxes: z.array(FinanceRefSchema),
+  taxes: z.array(FinanceLineTaxSchema),
   price_subtotal: z.number(),
   price_total: z.number(),
   analytic_distribution: z.array(FinanceAnalyticShareSchema),

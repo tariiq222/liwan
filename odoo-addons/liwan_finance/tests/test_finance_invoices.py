@@ -76,7 +76,8 @@ class TestFinanceInvoices(LiwanFinanceCase):
         (line,) = body['lines']
         self.assertEqual(set(line), LINE_KEYS)
         self.assertEqual((line['price_subtotal'], line['price_total']), (1000, 1150))
-        self.assertEqual(len(line['taxes']), 1)
+        self.assertEqual([set(tax) for tax in line['taxes']], [{'id', 'name', 'withholding'}])
+        self.assertIsNone(line['taxes'][0]['withholding'])
 
     def test_a_saudi_sale_invoice_carries_the_zatca_qr_payload_and_issue_time(self):
         self.company.vat = '300000000000003'

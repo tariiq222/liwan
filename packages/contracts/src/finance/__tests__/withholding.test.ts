@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   FinanceActionBlockReasonSchema,
   FinanceInvoiceWithholdingPreviewSchema,
+  FinanceLineTaxSchema,
   FinancePartnerPatchSchema,
   FinancePaymentRegisterSchema,
   FinancePaymentWithholdingLineSchema,
@@ -24,6 +25,16 @@ describe('vendor withholding contracts', () => {
   it('declares a partner non-resident with a boolean only', () => {
     expect(FinancePartnerPatchSchema.parse({ non_resident: true })).toEqual({ non_resident: true })
     expect(() => FinancePartnerPatchSchema.parse({ non_resident: 'yes' })).toThrow()
+  })
+
+  it('marks each tax of an invoice line with the withholding kind it is, null for any other tax', () => {
+    for (const withholding of ['D', 'G', null]) {
+      const tax = { id: 9, name: '5% WH R', withholding }
+      expect(FinanceLineTaxSchema.parse(tax)).toEqual(tax)
+    }
+    expect(() => FinanceLineTaxSchema.parse({ id: 9, name: '5% WH R' })).toThrow()
+    expect(() => FinanceLineTaxSchema.parse({ id: 9, name: '5% WH R', withholding: 'X' })).toThrow()
+    expect(() => FinanceLineTaxSchema.parse({ id: 9, name: '5% WH R', withholding: null, rate: 5 })).toThrow()
   })
 
   it('keeps payment withholding rows strict', () => {

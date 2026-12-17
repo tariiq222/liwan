@@ -21,6 +21,11 @@ OCTOBER = '?date_from=2026-10-01&date_to=2026-10-31'
 # withholding setup once, each row resolved the company's 16 withholding taxes and the return tags again.
 PER_ROW_QUERIES = 10
 NOVEMBER = '?date_from=2026-11-01&date_to=2026-11-30'
+# The keys of every withholding refusal's details, on a route error as in the contract and the preview.
+DETAIL_KEYS = {'invoice_ids', 'lines', 'setup', 'full_amount'}
+# Dollars at 4.00 SAR when a bill is booked; at the payment the rate has risen (5.00) or fallen (3.20).
+BILL_RATE = 0.25
+LATER_RATES = (0.2, 0.3125)
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -39,6 +44,18 @@ class TestFinanceWithholdingSettlement(VendorWithholdingCase):
         self.assertEqual(result.status_code, 200, result.text)
         return {row['tax']['id']: (row['base'], row['withheld']) for row in result.json()['taxes']}
 
+    def usd(self, later=None):
+        """Dollars active at ``BILL_RATE`` from 1 October, and at ``later`` from 8 October when given."""
+        usd = self.env.ref('base.USD')
+        usd.active = True
+        rates = [('2026-10-01', BILL_RATE)] + ([('2026-10-08', later)] if later else [])
+        self.env['res.currency.rate'].search([('currency_id', '=', usd.id), ('company_id', '=', self.company.id)]).unlink()
+        for day, rate in rates:
+            self.env['res.currency.rate'].create({'name': day, 'currency_id': usd.id, 'rate': rate, 'company_id': self.company.id})
+
+    def rate_differences(self):
+        return self.env['account.partial.reconcile'].search_count([('exchange_move_id', '!=', False)])
+
     def residual(self, bill):
         return self.api('GET', f"{INVOICES}/{bill['id']}").json()['amount_residual']
 
@@ -50,6 +67,7 @@ class TestFinanceWithholdingSettlement(VendorWithholdingCase):
         count = self.env['account.payment'].search_count([])
         result = self.pay(bill)
         self.assertRefused(result, 422, 'withholding_required', 'invoice_ids')
+        self.assertEqual(set(result.json()['details']), DETAIL_KEYS)
         self.assertEqual(result.json()['details']['invoice_ids'], [bill['id']])
         self.assertEqual(result.json()['details']['lines'], {str(bill['id']): [1]})
         self.assertEqual(self.env['account.payment'].search_count([]), count)
@@ -231,6 +249,40 @@ class TestFinanceWithholdingSettlement(VendorWithholdingCase):
         self.assertEqual([(row['base'], row['amount'], row['currency']) for row in payment['withholding_lines']], [(400, 20, 'USD')])
         self.assertEqual(self.report_rows()[self.rent_d.id], (1600, 80))
 
+    def test_enforce_settles_a_foreign_currency_bill_whichever_way_the_rate_moved_and_after_undo_and_redo(self):
+        self.set_mode('enforce')
+        for later in LATER_RATES:
+            with self.subTest(later=later):
+                self.usd(later)
+                bill = self.bill(self.service_line(self.rent_d, price=400), currency='USD')
+                differences = self.rate_differences()
+                payment = self.paid(bill)
+                self.assertEqual((payment['amount'], payment['net_amount']), (400, 380))
+                self.assertEqual(self.residual(bill), 0)
+                self.assertGreater(self.rate_differences(), differences)
+                record = self.env['account.payment'].browse(payment['id'])
+                payable = (record.move_id | self.env['account.move'].browse(bill['id'])).line_ids.filtered(
+                    lambda line: line.account_id.account_type == 'liability_payable',
+                ).with_user(self.manager).with_company(self.company)
+                payable.remove_move_reconcile()
+                self.assertEqual(self.residual(bill), 400)
+                payable.reconcile()
+                self.assertEqual(self.residual(bill), 0)
+
+    def test_enforce_settles_a_foreign_currency_bill_in_two_payments_at_two_rates(self):
+        self.set_mode('enforce')
+        self.usd(LATER_RATES[0])
+        self.env['res.currency.rate'].create({
+            'name': '2026-10-15', 'currency_id': self.env.ref('base.USD').id, 'rate': LATER_RATES[1], 'company_id': self.company.id,
+        })
+        bill = self.bill(self.service_line(self.rent_d, price=400), currency='USD')
+        first = self.paid(bill, amount=160)
+        self.assertEqual((first['amount'], first['net_amount']), (160, 152))
+        self.assertEqual(self.residual(bill), 240)
+        second = self.paid(bill, day='2026-10-20', amount=240)
+        self.assertEqual((second['amount'], second['net_amount']), (240, 228))
+        self.assertEqual(self.residual(bill), 0)
+
     # ---- staged posting ----
 
     def test_a_staged_payment_carries_its_withholding_to_the_posting(self):
@@ -297,15 +349,21 @@ class TestFinanceWithholdingSettlement(VendorWithholdingCase):
         self.assertEqual(result.status_code, 200, result.text)
         self.assertEqual(self.residual(gross), 0)
 
-    def test_a_withholding_payment_is_never_reused_after_unallocate(self):
+    def test_a_withholding_payment_is_cancelled_never_unallocated_or_reused(self):
         bill = self.bill(self.service_line(self.rent_d))
         payment = self.paid(bill)
         path = f"{PAYMENTS}/{payment['id']}"
-        unallocated = self.api('POST', f'{path}/unallocate')
-        self.assertEqual(unallocated.status_code, 200, unallocated.text)
-        self.assertIn({'action': 'allocate', 'reason': 'withholding_payment_reallocation'}, unallocated.json()['blocked_actions'])
+        self.assertIn({'action': 'unallocate', 'reason': 'withholding_payment_reallocation'}, payment['blocked_actions'])
+        self.assertIn('cancel', payment['allowed_actions'])
+        refused = self.api('POST', f'{path}/unallocate')
+        self.assertRefused(refused, 422, 'withholding_payment_reallocation', 'payment_ids')
+        self.assertIn('cancel it', refused.json()['message'])
+        self.assertEqual(set(refused.json()['details']), DETAIL_KEYS)
+        self.assertEqual(self.residual(bill), 0)
         other = self.bill(self.service_line(self.rent_d))
         self.assertRefused(self.api('POST', f'{path}/allocate', json={'invoice_ids': [other['id']]}), 422, 'withholding_payment_reallocation')
+        self.assertEqual(self.api('POST', f'{path}/cancel').status_code, 200)
+        self.assertEqual(self.residual(bill), 1000)
 
     def test_cancelling_a_deducted_payment_nets_the_report_and_reverses_its_rows(self):
         payment = self.paid(self.bill(self.service_line(self.rent_d)))

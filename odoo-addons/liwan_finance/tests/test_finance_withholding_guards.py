@@ -61,16 +61,20 @@ class TestFinanceWithholdingGuards(VendorWithholdingCase):
         entry.action_post()
         return entry.line_ids.filtered(lambda line: line.account_id == payable)
 
-    def manual_payable_payment(self, amount=1000):
-        """Money out booked by hand to the vendor's payable: a debit on it against the bank, no payment, no bill."""
-        payable = self.overseas.with_company(self.company).property_account_payable_id
+    def manual_payable_payment(self, amount=1000, partner=None, post=True):
+        """Money out booked by hand to the vendor's payable: a debit on it against the bank, no payment, no bill (a
+        negative ``amount`` books money in). Posted unless ``post`` is false; the draft entry is then returned."""
+        partner = partner or self.overseas
+        payable = partner.with_company(self.company).property_account_payable_id
         entry = self.env['account.move'].with_company(self.company).create({
             'move_type': 'entry', 'journal_id': self._journal(self.company, 'general').id, 'date': '2026-10-08',
             'line_ids': [
-                Command.create({'account_id': payable.id, 'debit': amount, 'partner_id': self.overseas.id}),
-                Command.create({'account_id': self.bank.default_account_id.id, 'credit': amount}),
+                Command.create({'account_id': payable.id, 'balance': amount, 'partner_id': partner.id}),
+                Command.create({'account_id': self.bank.default_account_id.id, 'balance': -amount}),
             ],
         })
+        if not post:
+            return entry
         entry.action_post()
         return entry.line_ids.filtered(lambda line: line.account_id == payable)
 
@@ -135,9 +139,49 @@ class TestFinanceWithholdingGuards(VendorWithholdingCase):
                     gross = self.bill(self.service_line(self.rent_g), partner=partner)
                     self.assertEqual(self.allocate(advance.json(), gross).status_code, 200)
 
-    def test_a_payable_debit_booked_by_hand_settles_no_bill_of_a_non_resident_under_enforce(self):
+    def test_a_bank_line_settles_a_foreign_currency_bill_under_enforce_whichever_way_the_rate_moved(self):
         self.set_mode('enforce')
+        usd = self.env.ref('base.USD')
+        usd.active = True
+        rates = self.env['res.currency.rate']
+        rates.create({'name': '2026-10-01', 'currency_id': usd.id, 'rate': 0.25, 'company_id': self.company.id})
+        for later in (0.2, 0.3125):
+            with self.subTest(later=later):
+                rate = rates.create({'name': '2026-10-08', 'currency_id': usd.id, 'rate': later, 'company_id': self.company.id})
+                try:
+                    bill = self.bill(self.service_line(self.rent_g, price=400), currency='USD')
+                    result = self.reconcile(self.statement_line(amount=-round(400 / later, 2)), self.payable(bill))
+                    self.assertEqual(result.status_code, 200, result.text)
+                    self.assertEqual(self.env['account.move'].browse(bill['id']).amount_residual, 0)
+                finally:
+                    rate.unlink()
+
+    def test_a_payable_debit_against_the_bank_is_refused_when_it_posts_under_enforce(self):
+        self.set_mode('enforce')
+        with self.assertRaises(PostingRefused) as caught, self.env.cr.savepoint():
+            self.manual_payable_payment()
+        self.assertEqual(caught.exception.code, 'withholding_bill_first')
+        # Drafted while it was allowed (an approved or a scheduled entry): refused when it posts, by any poster.
+        self.set_mode('suggest')
+        draft = self.manual_payable_payment(post=False)
+        self.set_mode('enforce')
+        for post in (draft.with_user(self.manager).with_company(self.company).action_post, draft._post):
+            with self.subTest(post=post.__name__), self.assertRaises(PostingRefused) as caught, self.env.cr.savepoint():
+                post()
+            self.assertEqual(caught.exception.code, 'withholding_bill_first')
+        self.assertEqual(draft.state, 'draft')
+        # A resident vendor, and the reversal of money booked in by hand, post as before.
+        self.assertEqual(self.manual_payable_payment(partner=self.resident_foreign).move_id.state, 'posted')
+        refund_in = self.manual_payable_payment(amount=-300)
+        reversal = refund_in.move_id._reverse_moves(cancel=True)
+        self.assertEqual(reversal.state, 'posted')
+        self.set_mode('suggest')
+        self.assertEqual(self.manual_payable_payment().move_id.state, 'posted')
+
+    def test_a_payable_debit_booked_by_hand_settles_no_bill_of_a_non_resident_under_enforce(self):
+        # Posted before the company enforced withholding: under enforce it no longer posts.
         debit = self.manual_payable_payment()
+        self.set_mode('enforce')
         for bill in (self.bill(self.service_line(self.rent_g)), self.bill(self.goods_line(price=1000))):
             with self.subTest(bill=bill['id']):
                 payable = self.payable(bill).with_user(self.manager).with_company(self.company)
@@ -149,6 +193,22 @@ class TestFinanceWithholdingGuards(VendorWithholdingCase):
         gross = self.bill(self.service_line(self.rent_g))
         (self.payable(gross) | debit).reconcile()
         self.assertEqual(self.env['account.move'].browse(gross['id']).payment_state in ('paid', 'in_payment', 'partial'), True)
+
+    # ---- the declaration of a contact ----
+
+    def test_a_former_root_clears_its_own_declaration_and_the_detail_shows_the_effective_value(self):
+        person = self.env['res.partner'].create({
+            'name': 'Former overseas root', 'supplier_rank': 1, 'liwan_party': True, 'liwan_non_resident': True,
+        })
+        person.parent_id = self.resident_foreign
+        path = f'{PARTNERS}/{person.id}'
+        self.assertIs(self.api('GET', path).json()['non_resident'], True)
+        self.assertRefused(self.api('PATCH', path, json={'non_resident': True}), 422, 'invalid', 'non_resident')
+        cleared = self.api('PATCH', path, json={'non_resident': False})
+        self.assertEqual(cleared.status_code, 200, cleared.text)
+        self.assertIs(cleared.json()['non_resident'], False)
+        self.assertFalse(person.liwan_non_resident)
+        self.assertRefused(self.api('PATCH', path, json={'non_resident': False}), 422, 'invalid', 'non_resident')
 
     # ---- advances and refunds: decided by the party and the direction ----
 

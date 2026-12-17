@@ -35161,11 +35161,26 @@
                       },
                       "name": {
                         "type": "string"
+                      },
+                      "withholding": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "D",
+                              "G"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       }
                     },
                     "required": [
                       "id",
-                      "name"
+                      "name",
+                      "withholding"
                     ],
                     "type": "object"
                   },
@@ -35797,11 +35812,26 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "withholding": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "D",
+                        "G"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
                 "id",
-                "name"
+                "name",
+                "withholding"
               ],
               "type": "object"
             },
@@ -37031,11 +37061,26 @@
                       },
                       "name": {
                         "type": "string"
+                      },
+                      "withholding": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "D",
+                              "G"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       }
                     },
                     "required": [
                       "id",
-                      "name"
+                      "name",
+                      "withholding"
                     ],
                     "type": "object"
                   },
@@ -37842,11 +37887,26 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "withholding": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "D",
+                        "G"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
                 "id",
-                "name"
+                "name",
+                "withholding"
               ],
               "type": "object"
             },
@@ -38031,11 +38091,26 @@
                       },
                       "name": {
                         "type": "string"
+                      },
+                      "withholding": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "D",
+                              "G"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       }
                     },
                     "required": [
                       "id",
-                      "name"
+                      "name",
+                      "withholding"
                     ],
                     "type": "object"
                   },
@@ -38930,6 +39005,40 @@
           "debit",
           "credit",
           "balance"
+        ],
+        "type": "object"
+      },
+      "FinanceLineTaxSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "withholding": {
+            "anyOf": [
+              {
+                "enum": [
+                  "D",
+                  "G"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "withholding"
         ],
         "type": "object"
       },

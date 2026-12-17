@@ -7,7 +7,7 @@ from pathlib import Path
 from odoo.tests import tagged
 
 from .test_finance_vendor_withholding import VendorWithholdingCase
-from .write_common import PAYMENTS
+from .write_common import INVOICES, PAYMENTS
 
 MIGRATION = Path(__file__).parents[1] / 'migrations' / '19.0.1.23.0' / 'end-vendor-withholding.py'
 PREVIOUS_VERSION = '19.0.1.22.0'
@@ -78,3 +78,26 @@ class TestFinanceVendorWithholdingMigration(VendorWithholdingCase):
         self.migrate()
         self.assertTrue(self.managerial_d.withholding_sequence_id)
         self.assertNotEqual(self.managerial_d.withholding_sequence_id, self.rent_d.withholding_sequence_id)
+
+    def test_old_invoice_replies_gain_the_withholding_kind_of_each_tax_and_other_paths_are_left(self):
+        bill = self.bill(self.service_line(self.rent_d))
+        old = json.loads(json.dumps(bill))
+        for line in old['lines']:
+            for tax in line['taxes']:
+                tax.pop('withholding')
+        created = self.row('wht-mig-invoice', INVOICES, old)
+        credit = self.row('wht-mig-credit', f"{INVOICES}/{bill['id']}/credit-note", old)
+        debit = self.row('wht-mig-debit', f"{INVOICES}/{bill['id']}/debit-note", old)
+        other = self.row('wht-mig-retry', f"{INVOICES}/{bill['id']}/zatca/retry", old)
+        self.migrate()
+        for row in (created, credit, debit):
+            self.assertEqual(json.loads(row.body), {**old, 'lines': bill['lines']})
+        self.assertEqual(json.loads(other.body), old)
+        migrated = created.body
+        self.migrate()
+        self.assertEqual(created.body, migrated)
+
+    def test_an_invoice_reply_naming_a_tax_that_is_gone_fails_the_upgrade(self):
+        self.row('wht-mig-gone', INVOICES, {'id': 1, 'lines': [{'taxes': [{'id': 0, 'name': 'Gone'}]}]})
+        with self.assertRaisesRegex(ValueError, 'no longer exists'):
+            self.migrate()

@@ -74,8 +74,17 @@ export const FinanceInvoiceTaxPreviewRequestSchema = z.object({
   lines: z.array(FinanceInvoiceTaxPreviewLineInputSchema).min(1),
 }).strict()
 
+/**
+ * A tax of an invoice line (invoice detail and tax preview): its ref and `withholding`, the kind of withholding tax it is
+ * (`D` deducted from the payment, `G` borne by the company), read from the tax itself whatever the setting or the
+ * vendor; null for any other tax.
+ */
+export const FinanceLineTaxSchema = FinanceRefSchema.extend({
+  withholding: FinanceWithholdingKindSchema.nullable(),
+}).strict()
+
 export const FinanceInvoiceTaxPreviewLineSchema = z.object({
-  taxes: z.array(FinanceRefSchema),
+  taxes: z.array(FinanceLineTaxSchema),
   untaxed: z.number(),
   tax: z.number(),
   total: z.number(),
@@ -162,6 +171,7 @@ export type FinanceInvoiceCreate = z.infer<typeof FinanceInvoiceCreateSchema>
 export type FinanceInvoicePatch = z.infer<typeof FinanceInvoicePatchSchema>
 export type FinanceInvoiceTaxPreviewLineInput = z.infer<typeof FinanceInvoiceTaxPreviewLineInputSchema>
 export type FinanceInvoiceTaxPreviewRequest = z.infer<typeof FinanceInvoiceTaxPreviewRequestSchema>
+export type FinanceLineTax = z.infer<typeof FinanceLineTaxSchema>
 export type FinanceInvoiceTaxPreviewLine = z.infer<typeof FinanceInvoiceTaxPreviewLineSchema>
 export type FinanceWithholdingCategory = z.infer<typeof FinanceWithholdingCategorySchema>
 export type FinanceInvoiceWithholdingOption = z.infer<typeof FinanceInvoiceWithholdingOptionSchema>

@@ -1,20 +1,27 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Vendor withholding (T2): carry retained payment replay bodies to the new payment shape, then provision.
+"""Vendor withholding (T2): carry retained payment and invoice replay bodies to the new shapes, then provision.
 
 ``POST /api/v1/finance/payments``, ``/payments/standalone`` and ``/payments/transfer`` replay the stored response of a
 successful request. The payment shape gained ``withholding_lines`` and ``net_amount``. A payment answered before the
 upgrade withheld nothing through LiwanOS, so its missing keys are ``[]`` and its own ``amount``; a payment that carries
 stock withholding lines now cannot be described from its stored body and fails the upgrade instead of being guessed.
+``POST /api/v1/finance/invoices`` and ``/invoices/{id}/credit-note`` and ``/debit-note`` replay an invoice detail, each
+tax of whose lines gained ``withholding``: the kind read from that tax itself (``vendor_withholding.tax_kind``), as the
+detail now answers it; a tax that no longer exists fails the upgrade.
 Only the bodies that changed are saved; key, hash, status and dates stay. Then every company gets its finance settings
 row (``vendor_withholding`` defaults to ``suggest``) and its chart's deducted withholding taxes their numbering sequence.
 Idempotent.
 """
 import json
+import re
 
 from odoo import SUPERUSER_ID, api
 
+from odoo.addons.liwan_finance.models.vendor_withholding import tax_kind
+
 PAYMENT_PATHS = ('/api/v1/finance/payments', '/api/v1/finance/payments/standalone', '/api/v1/finance/payments/transfer')
 SUCCESS_STATUSES = (200, 201)
+INVOICE_PATH = re.compile(r'^/api/v1/finance/invoices(/\d+/(credit|debit)-note)?$')
 
 
 def _fail(row, problem):
@@ -35,11 +42,34 @@ def _payment_objects(row, body):
     return legs
 
 
-def _upgrade_body(env, row):
+def _decode(row, kind):
     try:
-        body = json.loads(row.body) if row.body else None
+        return json.loads(row.body) if row.body else None
     except (TypeError, ValueError):
-        _fail(row, 'the stored payment reply cannot be decoded')
+        _fail(row, 'the stored %s reply cannot be decoded' % kind)
+
+
+def _upgrade_invoice_body(env, row):
+    body = _decode(row, 'invoice')
+    if not isinstance(body, dict) or not isinstance(body.get('lines'), list):
+        _fail(row, 'the stored invoice reply has no lines')
+    changed = False
+    for line in body['lines']:
+        for tax in line.get('taxes') or ():
+            if 'withholding' in tax:
+                continue
+            record = env['account.tax'].browse(tax.get('id')).exists() if isinstance(tax.get('id'), int) else None
+            if not record:
+                _fail(row, 'tax %r of the stored invoice reply no longer exists' % tax.get('id'))
+            tax['withholding'] = tax_kind(record)
+            changed = True
+    if changed:
+        row.write({'body': json.dumps(body)})
+    return changed
+
+
+def _upgrade_body(env, row):
+    body = _decode(row, 'payment')
     changed = False
     for payment in _payment_objects(row, body):
         if 'withholding_lines' in payment and 'net_amount' in payment:
@@ -62,4 +92,7 @@ def migrate(cr, version):
     rows = env['liwan.finance.idempotency'].search([('method', '=', 'POST'), ('path', 'in', PAYMENT_PATHS)], order='id')
     for row in rows.filtered(lambda item: item.status in SUCCESS_STATUSES):
         _upgrade_body(env, row)
+    invoices = env['liwan.finance.idempotency'].search([('method', '=', 'POST'), ('path', '=like', '/api/v1/finance/invoices%')], order='id')
+    for row in invoices.filtered(lambda item: item.status in SUCCESS_STATUSES and INVOICE_PATH.match(item.path)):
+        _upgrade_invoice_body(env, row)
     env['liwan.finance.settings']._liwan_provision_all()

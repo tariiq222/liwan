@@ -28,6 +28,7 @@ from odoo.addons.liwan_finance.models.posting_gate import (
     attempt,
     is_period_locked,
     period_locked,
+    refusal,
 )
 from odoo.addons.liwan_finance.models.posting_source import source_managed
 from odoo.addons.liwan_finance.models.vendor_withholding import (
@@ -191,6 +192,13 @@ def _register_wizard(invoices, values):
     ).create(values)
     pin_withholding_outstanding(wizard)
     return wizard
+
+
+def _refuse_withholding_reallocation(payment):
+    """422 ``withholding_payment_reallocation`` for a payment carrying withholding: it is cancelled and registered
+    again, never set against or taken off other documents."""
+    if payment.withholding_line_ids:
+        raise refusal(reallocation_refusal(request.env))
 
 
 class _PreviewRollback(Exception):
@@ -499,10 +507,8 @@ class FinancePaymentController(http.Controller):
         parsed = parse_payment_allocation(payload)
         if source_managed(payment):
             raise ApiError(422, 'invalid_state', 'a source owns this payment')
-        if payment.withholding_line_ids:
-            # Its withholding was computed from the bills it was registered against; another settlement needs its own.
-            refusal = reallocation_refusal(request.env)
-            raise ApiError(422, refusal.code, refusal.args[0], field=refusal.field, details=refusal.details)
+        # Its withholding was computed from the bills it was registered against; another settlement needs its own.
+        _refuse_withholding_reallocation(payment)
         own = _open_counterpart(payment)
         if 'invoice_ids' in parsed:
             invoices = _find_payment_invoices(parsed['invoice_ids'])
@@ -533,6 +539,8 @@ class FinancePaymentController(http.Controller):
             raise ApiError(422, 'invalid', 'a source owns this payment')
         if payment.state not in ('in_process', 'paid'):
             raise ApiError(422, 'invalid_state', 'only a posted payment can be unallocated')
+        # Undone, its withholding would stand against nothing until someone cancels it: it is cancelled instead.
+        _refuse_withholding_reallocation(payment)
         reconciled = counterpart_lines(payment).filtered('matched_debit_ids') | counterpart_lines(payment).filtered('matched_credit_ids')
         if not reconciled:
             raise ApiError(422, 'invalid_state', 'the payment is not allocated')

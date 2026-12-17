@@ -6,13 +6,16 @@ from uuid import uuid4
 
 from odoo import SUPERUSER_ID, Command, api
 from odoo.models import Model
+from odoo.service import model as service_model
 from odoo.tests import TransactionCase, tagged
+from odoo.tools import mute_logger
 
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_finance.models.account_tax import WITHHOLDING_SEQUENCE_CODE
 from odoo.addons.liwan_finance.models.approval_control import lock
 from odoo.addons.liwan_finance.models.fiscal_position import resolve_template_record
 from odoo.addons.liwan_finance.models.payment_intent import pin_withholding_outstanding
+from odoo.addons.liwan_finance.models.posting_gate import PostingRefused
 from odoo.addons.liwan_finance.models.vendor_withholding import (
     check_advance_payment,
     check_register,
@@ -152,3 +155,18 @@ class TestFinanceWithholdingRaces(TransactionCase):
                 self.assertEqual((caught.exception.status, caught.exception.code), (409, 'conflict'))
                 second.rollback()
                 first.rollback()
+
+    def test_a_refund_that_read_before_another_committed_is_retried_and_refused(self):
+        """The later refund took its snapshot before the first committed: it fails at the fence, runs again on fresh
+        data and is refused with what the first left open (500 - 300 < 300)."""
+        with self.committed_credit() as partner_id:
+            with self.registry.cursor() as late:
+                stale = self._env(late)
+                self.assertTrue(stale['res.partner'].browse(partner_id).liwan_non_resident)
+                with self.registry.cursor() as first:
+                    self._refund(self._env(first), partner_id)
+                    first.commit()
+                with mute_logger('odoo.sql_db'), self.assertRaises(PostingRefused) as caught:
+                    service_model.retrying(lambda: self._refund(stale, partner_id), env=stale)
+                self.assertEqual(caught.exception.code, 'withholding_bill_first')
+                late.rollback()
