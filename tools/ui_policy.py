@@ -1307,8 +1307,10 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
     ('components/finance/cheques/useChequeListPage.ts', ('useKpiVisibility', "kind: 'count'", "can('finance.payments.manage')", 'returnTo'), ()),
     ('components/finance/cheques/ChequeList.vue',
      ('<SharedListCard', '<SharedDataTable', ' bare', '#mobile-row', '<SharedStatusBadge', '<SharedListFooter', '<SharedPageState', "can('finance.payments.read')"), ()),
+    ('components/finance/cheques/ChequeDepositList.vue',
+     ('<SharedListCard', '<SharedDataTable', ' bare', '#mobile-row', '<SharedStatusBadge', '<SharedListFooter', '<SharedPageState', "can('finance.payments.read')"), ()),
     ('pages/finance/cheques/new.vue', ('<SharedCreatePanel', '<SharedForbiddenState', '<ChequeList background'), ()),
-    ('pages/finance/cheques/deposits/new.vue', ('<SharedCreatePanel', '<SharedForbiddenState'), ()),
+    ('pages/finance/cheques/deposits/new.vue', ('<SharedCreatePanel', '<SharedForbiddenState', '<ChequeDepositList background'), ()),
     ('components/finance/cheques/ChequeForm.vue', ('<SharedFormSection panel', '<SharedFormActions', '<SharedUnsavedChanges', '<SharedDateField'), ()),
     ('components/finance/settings/FinanceChequesSettingsCard.vue', ('<SharedSettingsList', '<SharedSettingRow', '<USwitch', 'data-testid="finance-cheques-postdated"'), ()),
     # --- finance budgets ---------------------------------------------------------------------------------------

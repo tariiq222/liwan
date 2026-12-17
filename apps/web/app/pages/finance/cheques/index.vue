@@ -21,7 +21,7 @@ const setupDescription = computed(() => page.setup.problems.map(key => t(`financ
     </template>
     <div v-if="page.allowed" class="grid gap-(--liwan-gap-card)">
       <UAlert v-if="page.setup.problems.length" color="warning" variant="subtle" icon="i-lucide-landmark" :title="t('financeCheques.setup.title')" :description="setupDescription" data-testid="finance-cheque-setup">
-        <template #actions>
+        <template v-if="page.setup.canFix || page.setup.canOpenJournals" #actions>
           <UButton v-if="page.setup.canFix" color="neutral" variant="outline" :loading="page.setup.busy" :disabled="!hydrated" :label="t('financeCheques.setup.action')" data-testid="finance-cheque-setup-journal" @click="page.setup.fix()" />
           <UButton v-else-if="page.setup.canOpenJournals" color="neutral" variant="outline" to="/settings/apps/finance/journals" :label="t('financeCheques.setup.journals')" data-testid="finance-cheque-setup-journals" />
         </template>

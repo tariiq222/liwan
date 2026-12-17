@@ -101,14 +101,22 @@ def _cheque_vals(parsed, direction, journal, *, create=False):
     if 'cheque_number' in parsed:
         number = parsed['cheque_number']
         if direction == 'outbound':
-            attempt(lambda: validate_check_number(request.env, number))
-            if journal.check_manual_sequencing:
-                raise ApiError(422, 'invalid', 'the journal assigns the cheque number when it posts', field='cheque_number')
-            values['check_number'] = number
+            if number is None:
+                values['check_number'] = False
+            else:
+                attempt(lambda: validate_check_number(request.env, number))
+                if journal.check_manual_sequencing:
+                    raise ApiError(422, 'invalid', 'the journal assigns the cheque number when it posts', field='cheque_number')
+                values['check_number'] = number
         else:
+            if number is None:
+                raise ApiError(422, 'invalid', 'enter the incoming cheque number', field='cheque_number')
             values['liwan_cheque_number'] = number
     if 'cheque_bank_name' in parsed:
-        values['liwan_cheque_bank_name'] = parsed['cheque_bank_name']
+        bank_name = parsed['cheque_bank_name']
+        if direction == 'inbound' and bank_name is None:
+            raise ApiError(422, 'invalid', 'enter the issuing bank', field='cheque_bank_name')
+        values['liwan_cheque_bank_name'] = bank_name or False
     if 'maturity_date' in parsed:
         values['liwan_cheque_maturity_date'] = parsed['maturity_date'] or False
     return values

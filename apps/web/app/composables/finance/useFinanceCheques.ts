@@ -17,6 +17,7 @@ import {
 } from '@liwan/contracts'
 import { financeInvoiceKeys } from './useFinanceInvoices'
 import { financePaymentKeys } from './useFinancePayments'
+import { financeRecordKeys } from './useFinanceRecords'
 
 export const financeChequeKeys = {
   all: ['finance', 'cheques'] as const,
@@ -194,11 +195,13 @@ export function useSetupChequeJournal() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: () => $api('/api/v1/finance/cheques/setup-journal', { method: 'POST', body: {}, schema: FinanceJournalSchema }),
-    // The helper creates a transit account and a check journal: refresh the cheques screens and the journal pickers.
+    // The helper creates a transit account and a check journal: refresh the cheques screens, pickers and setup lists.
     onSuccess: () => Promise.all([
       qc.invalidateQueries({ queryKey: financeChequeKeys.all }),
       qc.invalidateQueries({ queryKey: ['finance', 'journals'] }),
       qc.invalidateQueries({ queryKey: ['finance', 'accounts'] }),
+      qc.invalidateQueries({ queryKey: financeRecordKeys.resource('journals') }),
+      qc.invalidateQueries({ queryKey: financeRecordKeys.resource('accounts') }),
     ]),
   })
 }

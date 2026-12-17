@@ -144,6 +144,17 @@ class AccountPayment(models.Model):
         if 'company_id' in vals and any(payment.company_id.id != vals['company_id'] for payment in changed_cheques):
             raise PostingRefused(self.env._('A cheque cannot change its company.'), 'invalid', 'company_id')
         if vals.get('state') in ('draft', 'canceled', 'rejected'):
+            if changed_cheques.move_id:
+                changed_cheques.move_id.invalidate_recordset()
+                changed_cheques.move_id.line_ids.invalidate_recordset()
+                deposits = changed_cheques.move_id.line_ids.check_deposit_id
+                control.lock(deposits)
+                moves = changed_cheques.move_id | deposits.move_id
+                control.lock(moves)
+                control.lock(moves.line_ids)
+                changed_cheques.invalidate_recordset()
+                if deposits:
+                    deposits.invalidate_recordset()
             changed_cheques._liwan_guard_cheque_action('reset_to_draft' if vals['state'] == 'draft' else 'cancel')
             for payment in changed_cheques.filtered(lambda item: item.state in ('in_process', 'paid')):
                 deposit = payment._liwan_cheque_deposit()

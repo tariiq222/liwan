@@ -55,7 +55,10 @@ export const FinanceChequeCreateSchema = z.union([
   chequeFields.extend({ payment_type: z.literal('outbound'), partner_id: id, cheque_number: checkNumber.optional() }).strict(),
 ]).superRefine(maturityAfterPayment)
 
-export const FinanceChequePatchSchema = chequeFields.partial().strict().refine(requirePatchField, PATCH_MESSAGE)
+export const FinanceChequePatchSchema = chequeFields.partial().extend({
+  cheque_number: z.string().trim().min(1).max(32).nullable().optional(),
+  cheque_bank_name: z.string().trim().min(1).max(120).nullable().optional(),
+}).strict().refine(requirePatchField, PATCH_MESSAGE)
   .superRefine(maturityAfterPayment)
 
 export const FinanceChequeBounceSchema = z.object({ bounce_date: day, reason: text.trim().min(1) }).strict()

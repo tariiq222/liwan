@@ -54,6 +54,21 @@ class TestFinanceJournalWrite(LiwanFinanceWriteCase):
         self.assertEqual((body['bank_acc_number'], body['bank_name'], body['check_next_number']), ('2087411111', 'Company bank', '00678'))
         self.assertEqual(next(line for line in body['outbound_payment_methods'] if line['code'] == 'check_printing')['payment_account']['id'], account.id)
 
+    def test_archived_bank_account_number_is_refused_without_wiping_existing_link(self):
+        path = f'{JOURNALS}/{self.bank.id}'
+        linked = self.api('PATCH', path, json={'bank_acc_number': '2087411111', 'bank_name': 'Original bank'})
+        self.assertEqual(linked.status_code, 200, linked.text)
+        self.env['res.partner.bank'].create({
+            'acc_number': '2087499999', 'partner_id': self.company.partner_id.id,
+            'company_id': self.company.id, 'active': False,
+        })
+        refused = self.api('PATCH', path, json={'bank_acc_number': '2087499999', 'bank_name': 'Archived bank'})
+        self.assertRefused(refused, 422, 'invalid', 'bank_acc_number')
+        self.bank.invalidate_recordset(['bank_account_id', 'bank_acc_number'])
+        self.assertEqual(self.bank.bank_acc_number, '2087411111')
+        current = self.api('GET', path).json()
+        self.assertEqual((current['bank_acc_number'], current['bank_name']), ('2087411111', 'Original bank'))
+
     def test_the_default_account_must_be_of_this_company(self):
         foreign = self.env['account.account'].search([('company_ids', 'in', self.other_company.ids)], limit=1)
         body = {'name': 'Cash', 'code': 'CSX', 'type': 'cash', 'default_account_id': foreign.id}

@@ -54,11 +54,20 @@ class AccountCheckDeposit(models.Model):
         self.ensure_one()
         control.lock_policies(self.company_id)
         payments = self.check_payment_ids.move_id.origin_payment_id
-        control.lock(payments | extra if extra is not None else payments)
+        locked_payments = payments | extra if extra is not None else payments
+        control.lock(locked_payments)
         control.lock(self)
-        moves = self.move_id | self.check_payment_ids.move_id
+        # Re-read batch cheques after locking/invalidating self in case a concurrent edit changed membership.
+        fresh_payments = self.check_payment_ids.move_id.origin_payment_id
+        if extra_payments := fresh_payments - locked_payments:
+            control.lock(extra_payments)
+            locked_payments |= extra_payments
+        moves = self.move_id | self.check_payment_ids.move_id | locked_payments.move_id
         control.lock(moves)
         control.lock(moves.line_ids)
+        if locked_payments:
+            locked_payments.invalidate_recordset()
+        self.invalidate_recordset()
 
     @api.model_create_multi
     def create(self, vals_list):

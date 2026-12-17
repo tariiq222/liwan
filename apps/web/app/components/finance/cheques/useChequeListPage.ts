@@ -31,7 +31,7 @@ export function useChequeListPage(background = false) {
   const setupError = ref('')
   const setupProblems = computed(() => (background ? [] : chequeSetupProblems(summary.data.value?.setup)))
   async function fixSetup() {
-    if (!hydrated.value || setupJournal.isPending.value) return
+    if (!hydrated.value || setupJournal.isPending.value || summary.data.value?.setup.incoming_ready !== false) return
     setupError.value = ''
     try {
       await setupJournal.mutateAsync()
@@ -60,7 +60,7 @@ export function useChequeListPage(background = false) {
     setup: {
       loading: computed(() => summary.isPending.value),
       problems: setupProblems,
-      canFix: computed(() => can('finance.journals.manage') && can('finance.accounts.manage')),
+      canFix: computed(() => summary.data.value?.setup.incoming_ready === false && can('finance.journals.manage') && can('finance.accounts.manage')),
       canOpenJournals: computed(() => can('finance.journals.read')),
       busy: computed(() => setupJournal.isPending.value),
       error: computed(() => setupError.value),

@@ -20,6 +20,7 @@ import { financeClosingKeys } from './useFinanceClosing'
 import { financeEntryKeys } from './useFinanceEntries'
 import { financeInvoiceKeys } from './useFinanceInvoices'
 import { financePaymentKeys } from './useFinancePayments'
+import { financeRecordKeys } from './useFinanceRecords'
 import { hasFeature } from '../../modules/registry'
 import { useFinanceSetupScope } from './useFinanceSetup'
 import { EXPECTED_COMPANY_HEADER } from '../useApi'
@@ -94,11 +95,17 @@ export function useSaveFinanceSettings() {
         || body.payment_posting_mode !== undefined
         || body.approved_invoice_max_age_days !== undefined
         || body.branch_policy !== undefined
-      const chequesChanged = body.cheques_postdated !== undefined || body.modules?.cheques !== undefined
+      const chequesModuleChanged = body.modules?.cheques !== undefined
+      const chequesChanged = body.cheques_postdated !== undefined || chequesModuleChanged
       await Promise.all([
         qc.invalidateQueries({ queryKey: financePresetsKey }),
-        // A cheques switch changes which cheque actions and postdated forms the pages offer.
-        ...(chequesChanged ? [qc.invalidateQueries({ queryKey: ['finance', 'cheques'] })] : []),
+        // A cheques or approval switch changes which cheque actions, approval state and postdated forms the pages offer.
+        ...(chequesChanged || approvalChanged ? [qc.invalidateQueries({ queryKey: ['finance', 'cheques'] })] : []),
+        // Toggling the cheques section shows or hides check sequencing and check_printing methods on bank journals.
+        ...(chequesModuleChanged ? [
+          qc.invalidateQueries({ queryKey: ['finance', 'journals'] }),
+          qc.invalidateQueries({ queryKey: financeRecordKeys.resource('journals') }),
+        ] : []),
         // The depreciation policy changes year-end blockers even before any assets are posted.
         ...(body.locked_depreciation !== undefined ? [qc.invalidateQueries({ queryKey: financeClosingKeys.all })] : []),
         // The bill date policy or approval policies can change which actions cached drafts offer.

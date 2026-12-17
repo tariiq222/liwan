@@ -95,7 +95,8 @@ const needsSetup = computed(() => {
   if (!ready || props.cheque || !direction.value) return false
   return direction.value === 'inbound' ? !ready.incoming_ready : !ready.outgoing_ready
 })
-const canSetup = computed(() => can('finance.journals.manage') && can('finance.accounts.manage'))
+const canFixSetup = computed(() => incoming.value && summary.data.value?.setup.incoming_ready === false && can('finance.journals.manage') && can('finance.accounts.manage'))
+const canOpenJournals = computed(() => can('finance.journals.read'))
 
 function journalLabel(journal: FinanceJournal) {
   return journal.currency ? `${journal.name} · ${journal.currency}` : journal.name
@@ -123,7 +124,7 @@ async function submit() {
 }
 
 async function setupJournal() {
-  if (!hydrated.value || setup.isPending.value || !canSetup.value) return
+  if (!hydrated.value || setup.isPending.value || !canFixSetup.value) return
   failure.value = null
   try {
     const journal = await setup.mutateAsync()
@@ -143,8 +144,9 @@ const setupRefused = computed(() => failure.value instanceof ApiError && failure
   <UForm :state="draft" class="liwan-form" method="post" :loading-auto="false" novalidate :lang="locale" data-testid="finance-cheque-form" @submit.prevent="submit">
     <UAlert v-if="errorText" role="alert" color="error" variant="subtle" :title="errorText" :description="setupRefused ? t('financeCheques.errors.chequeAccountNotReconcilableHint') : undefined" data-testid="finance-cheque-form-error" />
     <UAlert v-if="needsSetup" color="warning" variant="subtle" icon="i-lucide-landmark" :title="t('financeCheques.setup.title')" :description="t(`financeCheques.setup.${incoming ? 'incoming' : 'outgoing'}`)" data-testid="finance-cheque-setup">
-      <template v-if="canSetup" #actions>
-        <UButton color="neutral" variant="outline" :loading="setup.isPending.value" :disabled="!hydrated" :label="t('financeCheques.setup.action')" data-testid="finance-cheque-setup-journal" @click="setupJournal" />
+      <template v-if="canFixSetup || canOpenJournals" #actions>
+        <UButton v-if="canFixSetup" color="neutral" variant="outline" :loading="setup.isPending.value" :disabled="!hydrated" :label="t('financeCheques.setup.action')" data-testid="finance-cheque-setup-journal" @click="setupJournal" />
+        <UButton v-else-if="canOpenJournals" color="neutral" variant="outline" to="/settings/apps/finance/journals" :label="t('financeCheques.setup.journals')" data-testid="finance-cheque-setup-journals" />
       </template>
     </UAlert>
     <SharedFormSection panel :title="t('financeCheques.form.section')">

@@ -7,6 +7,7 @@ import { FinanceSettingsPatchSchema, FinanceSettingsPresetListSchema, FinanceSet
 import { financePresetChanges, financePresetPatch, financeSectionsOf, financeSettingsKey, usePublishFinanceSections, useLoadFinanceSections, useSaveFinanceSettings } from '../useFinanceSettings'
 import { financeClosingKeys } from '../useFinanceClosing'
 import { financeInvoiceKeys } from '../useFinanceInvoices'
+import { financeRecordKeys } from '../useFinanceRecords'
 import { useTenantSections } from '../../useTenantSections'
 
 const modules = { assets: true, budgets: false, analytic: false, multi_currency: false, recurring: false, cheques: false, approvals: false }
@@ -115,12 +116,14 @@ describe('finance settings', () => {
   })
 
   it.each([
-    { change: { locked_depreciation: 'refuse' }, closingInvalidated: true, invoiceInvalidated: false, chequesInvalidated: false },
-    { change: { locked_bill_date: 'refuse' }, closingInvalidated: false, invoiceInvalidated: true, chequesInvalidated: false },
-    { change: { statement_locked_lines: 'import_open_lines' }, closingInvalidated: false, invoiceInvalidated: false, chequesInvalidated: false },
-    { change: { cheques_postdated: 'on' }, closingInvalidated: false, invoiceInvalidated: false, chequesInvalidated: true },
-    { change: { modules: { cheques: false } }, closingInvalidated: false, invoiceInvalidated: false, chequesInvalidated: true },
-  ] as const)('caches $change and invalidates only the affected finance data', async ({ change, closingInvalidated, invoiceInvalidated, chequesInvalidated }) => {
+    { change: { locked_depreciation: 'refuse' }, closingInvalidated: true, invoiceInvalidated: false, chequesInvalidated: false, journalsInvalidated: false },
+    { change: { locked_bill_date: 'refuse' }, closingInvalidated: false, invoiceInvalidated: true, chequesInvalidated: false, journalsInvalidated: false },
+    { change: { statement_locked_lines: 'import_open_lines' }, closingInvalidated: false, invoiceInvalidated: false, chequesInvalidated: false, journalsInvalidated: false },
+    { change: { cheques_postdated: 'on' }, closingInvalidated: false, invoiceInvalidated: false, chequesInvalidated: true, journalsInvalidated: false },
+    { change: { modules: { cheques: false } }, closingInvalidated: false, invoiceInvalidated: false, chequesInvalidated: true, journalsInvalidated: true },
+    { change: { modules: { approvals: true } }, closingInvalidated: false, invoiceInvalidated: true, chequesInvalidated: true, journalsInvalidated: false },
+    { change: { payment_posting_mode: 'draft_then_post' }, closingInvalidated: false, invoiceInvalidated: true, chequesInvalidated: true, journalsInvalidated: false },
+  ] as const)('caches $change and invalidates only the affected finance data', async ({ change, closingInvalidated, invoiceInvalidated, chequesInvalidated, journalsInvalidated }) => {
     const patch = { ...change, revision: settings.revision }
     const saved = { ...settings, ...patch, revision: 5 }
     const api = vi.fn().mockResolvedValue(saved)
@@ -136,6 +139,10 @@ describe('finance settings', () => {
     client.setQueryData(invoiceKey, { allowed_actions: ['post'] })
     const chequesKey = ['finance', 'cheques', 'summary', {}] as const
     client.setQueryData(chequesKey, { statuses: {}, postdated_open_count: 0, maturing_soon_count: 0, setup: {} })
+    const journalsPickerKey = ['finance', 'journals', 'payment'] as const
+    client.setQueryData(journalsPickerKey, [])
+    const journalsRecordKey = financeRecordKeys.item('journals', 8)
+    client.setQueryData(journalsRecordKey, { id: 8 })
     const app = createSSRApp({
       async setup() {
         await useSaveFinanceSettings().mutateAsync(patch)
@@ -149,6 +156,8 @@ describe('finance settings', () => {
       expect(client.getQueryState(previewKey)?.isInvalidated).toBe(closingInvalidated)
       expect(client.getQueryState(invoiceKey)?.isInvalidated).toBe(invoiceInvalidated)
       expect(client.getQueryState(chequesKey)?.isInvalidated).toBe(chequesInvalidated)
+      expect(client.getQueryState(journalsPickerKey)?.isInvalidated).toBe(journalsInvalidated)
+      expect(client.getQueryState(journalsRecordKey)?.isInvalidated).toBe(journalsInvalidated)
     } finally {
       client.clear()
     }

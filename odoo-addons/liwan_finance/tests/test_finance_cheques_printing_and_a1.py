@@ -127,3 +127,37 @@ class TestFinanceChequePrintingAndApproval(ChequeCase):
         self.assertEqual(self.answer('POST', f'{CHEQUES}/{created["id"]}/post', {})['cheque_status'], 'issued')
         bounced = self.api('POST', f'{CHEQUES}/{incoming["id"]}/bounce', json={'bounce_date': DAY, 'reason': 'Returned'})
         self.assertEqual((bounced.status_code, bounced.json()['cheque_status']), (200, 'bounced'), bounced.text)
+
+    def test_payment_approval_routes_gate_cheques_on_module_and_hide_foreign_ids(self):
+        self.settings.write({'module_approvals': True, 'payment_posting_mode': 'draft_then_post'})
+        draft = self.cheque('outbound', cheque_number='00081')
+        foreign_company = self.other_company
+        self.env['liwan.finance.settings']._liwan_ensure(foreign_company).module_cheques = True
+        self.other_bank.set_bank_account('2931611999')
+        foreign_cheque = self.env['account.payment'].with_company(foreign_company).create({
+            'payment_type': 'outbound', 'partner_type': 'supplier', 'amount': 100, 'date': DAY,
+            'journal_id': self.other_bank.id, 'partner_id': self.vendor.id,
+            'payment_method_line_id': self.other_bank.outbound_payment_method_line_ids.filtered(lambda line: line.code == 'check_printing')[:1].id,
+            'check_number': '00082',
+        })
+        actor = self.user_with('cheque_approval_gate', (
+            'finance.invoices.read', 'finance.payments.read', 'finance.payments.manage', 'finance.approvals.review',
+        ))
+        self.authenticate(actor.login, PASSWORD)
+        self.settings.module_cheques = False
+        routes = (
+            ('GET', '', None),
+            ('POST', '/submit', {'document_revision': draft['approval']['document_revision']}),
+            ('POST', '/approve', {'request_id': 1, 'revision': 1}),
+            ('POST', '/reject', {'request_id': 1, 'revision': 1, 'comment': 'no'}),
+            ('POST', '/withdraw', {'request_id': 1, 'revision': 1, 'reason': 'no'}),
+        )
+        for method, suffix, payload in routes:
+            with self.subTest(target='disabled_cheque', method=method, suffix=suffix):
+                result = self.api(method, f'{PAYMENTS}/{draft["id"]}/approval{suffix}', json=payload)
+                self.assertRefused(result, 403, 'module_disabled')
+                self.assertEqual(result.json().get('details'), {'module': 'cheques'})
+            for hidden_id in (999999, foreign_cheque.id):
+                with self.subTest(target=hidden_id, method=method, suffix=suffix):
+                    result = self.api(method, f'{PAYMENTS}/{hidden_id}/approval{suffix}', json=payload)
+                    self.assertRefused(result, 404, 'not_found')

@@ -80,6 +80,12 @@ def _apply_bank_fields(journal, parsed):
                 bank = request.env['res.bank'].create({'name': name})
             if number != journal.bank_acc_number:
                 journal.set_bank_account(number, bank.id)
+                if not journal.bank_account_id:
+                    raise ApiError(
+                        422, 'invalid',
+                        'bank account number could not be linked to this journal',
+                        field='bank_acc_number',
+                    )
             if 'bank_name' in parsed:
                 journal.bank_account_id.bank_id = bank
     for direction, field in zip(('inbound', 'outbound'), METHOD_FIELDS):

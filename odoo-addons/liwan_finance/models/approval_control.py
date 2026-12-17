@@ -36,6 +36,7 @@ class ControlledPayment(models.Model):
 
 
 def lock(records):
+    records = records.filtered('id')
     if not records:
         return
     try:
@@ -43,6 +44,7 @@ def lock(records):
     except LockError as exc:
         code = 'conflict'
         raise LiwanAccessRule(code, records.env._('This record is busy. Refresh and retry.'), status=409) from exc
+    records.invalidate_recordset()
 
 
 def lock_policies(company):

@@ -196,12 +196,9 @@ class AccountPaymentCheque(models.Model):
         control.check_post_right(self, 'payments')
         control.lock_policies(self.company_id)
         control.lock(self)
-        self._liwan_guard_cheque_action('bounce')
-        status = self._liwan_cheque_status()
-        if not self.liwan_is_cheque or status not in ('in_hand', 'deposited', 'issued'):
-            raise PostingRefused(self.env._('Only an unsettled posted cheque can bounce.'), 'invalid_state')
-        if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 255:
-            raise PostingRefused(self.env._('Enter a reason for the return.'), 'invalid', 'reason')
+        if self.move_id:
+            self.move_id.invalidate_recordset()
+            self.move_id.line_ids.invalidate_recordset()
         deposit = self._liwan_cheque_deposit()
         control.lock(deposit)
         liquidity, partner, _writeoffs = self._seek_for_lines()
@@ -209,6 +206,22 @@ class AccountPaymentCheque(models.Model):
         moves = self.move_id | deposit.move_id | (partials.debit_move_id | partials.credit_move_id).move_id
         control.lock(moves)
         control.lock(moves.line_ids)
+        # Re-read partials and status after locking moves/lines in case bank or invoice reconciliation committed first.
+        new_partials = partner.matched_debit_ids | partner.matched_credit_ids
+        extra_moves = (new_partials.debit_move_id | new_partials.credit_move_id).move_id - moves
+        if extra_moves:
+            control.lock(extra_moves)
+            control.lock(extra_moves.line_ids)
+        self.invalidate_recordset()
+        if deposit:
+            deposit.invalidate_recordset()
+        self._liwan_guard_cheque_action('bounce')
+        status = self._liwan_cheque_status()
+        if not self.liwan_is_cheque or self.liwan_cheque_bounced_move_id or status not in ('in_hand', 'deposited', 'issued'):
+            raise PostingRefused(self.env._('Only an unsettled posted cheque can bounce.'), 'invalid_state')
+        if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 255:
+            raise PostingRefused(self.env._('Enter a reason for the return.'), 'invalid', 'reason')
+        liquidity, partner, _writeoffs = self._seek_for_lines()
         if len(liquidity) != 1 or len(partner) != 1:
             raise PostingRefused(self.env._('The cheque journal entry has unexpected accounts.'), 'invalid_state')
         journal = deposit.bank_journal_id if status == 'deposited' else self.journal_id

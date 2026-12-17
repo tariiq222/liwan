@@ -22,13 +22,16 @@ from odoo.addons.liwan_finance.models.posting_gate import is_period_locked
 CHEQUE_INPUTS = ('cheque_number', 'cheque_bank_name', 'maturity_date')
 
 
-def _cheque_fields(payload):
+def _cheque_fields(payload, *, create):
     details = {}
     for field, size in (('cheque_number', 32), ('cheque_bank_name', 120)):
         if field in payload:
-            details[field] = parse_text(payload[field], field, required=True)
-            if len(details[field]) > size:
-                raise ApiError(422, 'invalid', f'{field} must be at most {size} characters', field=field)
+            if not create and payload[field] is None:
+                details[field] = None
+            else:
+                details[field] = parse_text(payload[field], field, required=True)
+                if len(details[field]) > size:
+                    raise ApiError(422, 'invalid', f'{field} must be at most {size} characters', field=field)
     if 'maturity_date' in payload:
         details['maturity_date'] = None if payload['maturity_date'] is None else parse_day(payload['maturity_date'], 'maturity_date')
     return details
@@ -37,7 +40,7 @@ def _cheque_fields(payload):
 def parse_cheque(payload, *, create):
     normal = {key: value for key, value in payload.items() if key not in CHEQUE_INPUTS}
     reject_unknown(normal, {'amount', 'payment_date', 'journal_id', 'memo'} | ({'invoice_ids', 'payment_type', 'partner_id'} if create else set()))
-    details = _cheque_fields(payload)
+    details = _cheque_fields(payload, create=create)
     if create and 'invoice_ids' in normal:
         values = parse_payment_register(normal)
     elif create:

@@ -34268,14 +34268,28 @@
             "type": "number"
           },
           "cheque_bank_name": {
-            "maxLength": 120,
-            "minLength": 1,
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "cheque_number": {
-            "maxLength": 32,
-            "minLength": 1,
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "journal_id": {
             "exclusiveMinimum": 0,

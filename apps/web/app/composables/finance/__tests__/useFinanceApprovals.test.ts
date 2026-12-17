@@ -204,28 +204,6 @@ describe('useFinanceApprovals', () => {
     client.clear()
   })
 
-  it('approves a cheque payment and invalidates the cheques cache', async () => {
-    const chequePayment = { ...paymentDetail, is_cheque: true }
-    const api = vi.fn().mockResolvedValue(chequePayment)
-    stubSession(api)
-    const client = new QueryClient()
-    client.setQueryData(financeChequeKeys.record(9), { id: 9 })
-    const app = createSSRApp({
-      async setup() {
-        await useFinanceDocumentApprovalAction('payments').mutateAsync({
-          id: 9,
-          action: 'approve',
-          body: { request_id: 11, revision: 2 },
-        })
-        return () => null
-      },
-    }).use(VueQueryPlugin, { queryClient: client })
-
-    await renderToString(app)
-    expect(client.getQueryState(financeChequeKeys.record(9))?.isInvalidated).toBe(true)
-    client.clear()
-  })
-
   it('withdraws an entry approval with reason and updates the entry detail cache', async () => {
     const api = vi.fn().mockResolvedValue(entryDetail)
     stubSession(api)

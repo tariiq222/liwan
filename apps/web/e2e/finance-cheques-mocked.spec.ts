@@ -53,7 +53,7 @@ const bounced = detail(cheque({
 const young = cheque({ id: 43, name: 'CHK/43', state: 'in_process', cheque_status: 'in_hand', date: '2026-12-20', maturity_date: '2027-01-02', allowed_actions: [] })
 
 let postdated: 'on' | 'off' = 'on'
-let setupReady = true
+let setupState = { incoming_ready: true, outgoing_ready: true, deposit_ready: true }
 let current42 = posted
 
 const settings = (): FinanceSettings => ({
@@ -117,7 +117,7 @@ function jsonFor(pathname: string, query: URLSearchParams): unknown {
   if (pathname === '/api/v1/finance/cheques/summary') return {
     statuses: Object.fromEntries(['draft', 'in_hand', 'deposited', 'issued', 'cleared', 'bounced', 'canceled'].map(status => [status, { count: status === 'draft' ? 1 : 0, totals: [] }])),
     postdated_open_count: 1, maturing_soon_count: 0,
-    setup: { incoming_ready: setupReady, outgoing_ready: setupReady, deposit_ready: setupReady },
+    setup: { ...setupState },
   }
   if (pathname === '/api/v1/finance/cheques') return { items: [cheque()], total: 1 }
   if (pathname === '/api/v1/finance/cheques/41') return created
@@ -180,7 +180,7 @@ async function routeCheques(page: Page) {
     }
     if (method === 'POST' && url.pathname === '/api/v1/finance/cheques/setup-journal') {
       setups += 1
-      setupReady = true
+      setupState = { incoming_ready: true, outgoing_ready: true, deposit_ready: true }
       await fulfill(route, { id: 6, name: 'شيكات', code: 'CHK', type: 'bank', currency: 'SAR', default_account: null, active: true, bank_acc_number: null, bank_name: null, check_manual_sequencing: true, check_next_number: '1000', ...methods }, 201)
       return
     }
@@ -234,17 +234,34 @@ test.afterAll(async () => {
 
 test.beforeEach(() => {
   creates = []; deposits = []; bounces = []; settingPatches = []; setups = 0
-  postdated = 'on'; setupReady = true; current42 = posted
+  postdated = 'on'; setupState = { incoming_ready: true, outgoing_ready: true, deposit_ready: true }; current42 = posted
 })
 
 test('shows the setup banner and creates the check journal in one click', async ({ page }) => {
-  setupReady = false
+  setupState = { incoming_ready: false, outgoing_ready: false, deposit_ready: false }
   await routeCheques(page)
   await page.goto(`${origin}/finance/cheques`, { waitUntil: 'domcontentloaded' })
   await expect(page.getByTestId('finance-cheque-setup')).toBeVisible()
   await page.getByTestId('finance-cheque-setup-journal').click()
   await expect(page.getByTestId('finance-cheque-setup')).toHaveCount(0)
   expect(setups).toBe(1)
+})
+
+test('links to journal settings instead of one-click setup when incoming_ready is already true', async ({ page }) => {
+  setupState = { incoming_ready: true, outgoing_ready: false, deposit_ready: false }
+  await routeCheques(page)
+  await page.goto(`${origin}/finance/cheques`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('finance-cheque-setup')).toBeVisible()
+  await expect(page.getByTestId('finance-cheque-setup-journal')).toHaveCount(0)
+  await expect(page.getByTestId('finance-cheque-setup-journals')).toHaveAttribute('href', '/settings/apps/finance/journals')
+
+  await page.goto(`${origin}/finance/cheques/new`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('finance-cheque-form')).toBeVisible()
+  await page.locator('#finance-cheque-direction').click()
+  await page.getByRole('option', { name: 'صادر' }).click()
+  await expect(page.getByTestId('finance-cheque-setup')).toBeVisible()
+  await expect(page.getByTestId('finance-cheque-setup-journal')).toHaveCount(0)
+  await expect(page.getByTestId('finance-cheque-setup-journals')).toHaveAttribute('href', '/settings/apps/finance/journals')
 })
 
 test('hides the maturity field while post-dated cheques are off', async ({ page }) => {
@@ -280,6 +297,7 @@ test('creates an incoming post-dated cheque', async ({ page }) => {
 test('refuses a deposit that includes a cheque not yet payable', async ({ page }) => {
   await routeCheques(page)
   await page.goto(`${origin}/finance/cheques/deposits/new`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('finance-cheque-deposit-list')).toBeVisible()
   await expect(page.getByTestId('finance-cheque-deposit-form')).toBeVisible()
   await page.locator('#finance-deposit-journal').click()
   await page.getByRole('option', { name: 'شيكات' }).click()

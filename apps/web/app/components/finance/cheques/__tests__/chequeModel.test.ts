@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { FinanceCheque, FinanceChequeSummary } from '@liwan/contracts'
+import { FinanceChequePatchSchema, type FinanceCheque, type FinanceChequeSummary } from '@liwan/contracts'
 import {
   CHEQUE_TIMINGS,
   buildChequeCreate,
@@ -7,6 +7,7 @@ import {
   chequeFiltersFromQuery,
   chequeKpiTiles,
   chequeListParams,
+  chequePatchFromDraft,
   chequeSetupProblems,
   chequeTimingOf,
   chequeTimingQuery,
@@ -71,6 +72,44 @@ describe('cheque drafts', () => {
     expect(buildChequeCreate(draft({ mode: 'settlement', invoiceIds: [7, 8], chequeNumber: '', chequeBankName: '' }))).toEqual({
       invoice_ids: [7, 8], amount: 100, payment_date: '2026-12-01', journal_id: 2, maturity_date: '2026-12-20',
     })
+  })
+
+  it('emits null when clearing optional cheque number or bank name on a draft patch', () => {
+    const existing = {
+      id: 10,
+      payment_type: 'outbound',
+      amount: 100,
+      date: '2026-12-01',
+      journal: { id: 2, name: 'البنك' },
+      cheque_number: '000123',
+      cheque_bank_name: 'الأهلي',
+      maturity_date: '2026-12-20',
+      memo: '',
+    } as FinanceCheque
+    const cleared = chequePatchFromDraft(existing, draft({
+      paymentType: 'outbound',
+      chequeNumber: '   ',
+      chequeBankName: '',
+    }))
+    expect(cleared).toEqual({ cheque_number: null, cheque_bank_name: null })
+    expect(FinanceChequePatchSchema.parse(cleared)).toEqual({ cheque_number: null, cheque_bank_name: null })
+    // Leaving already-null fields empty produces no patch.
+    expect(chequePatchFromDraft(
+      { ...existing, cheque_number: null, cheque_bank_name: null },
+      draft({ paymentType: 'outbound', chequeNumber: '', chequeBankName: '' }),
+    )).toBeNull()
+    // Updating to a non-empty value sends the trimmed string.
+    expect(chequePatchFromDraft(existing, draft({
+      paymentType: 'outbound',
+      chequeNumber: ' 000456 ',
+      chequeBankName: ' الراجحي ',
+    }))).toEqual({ cheque_number: '000456', cheque_bank_name: 'الراجحي' })
+    // Manual sequencing omits cheque_number even if the draft string differs.
+    expect(chequePatchFromDraft(existing, draft({
+      paymentType: 'outbound',
+      chequeNumber: '',
+      chequeBankName: 'الأهلي',
+    }), { direction: 'outbound', manualNumber: true })).toBeNull()
   })
 
   it('keeps the cheque filters in the list query', () => {

@@ -24,7 +24,9 @@ describe('cheques', () => {
 
   it('enforces cheque input bounds and a maturity later than an explicitly given payment date', () => {
     expect(FinanceChequePatchSchema.parse({ maturity_date: null })).toEqual({ maturity_date: null })
-    for (const body of [{}, { cheque_number: ' ' }, { cheque_number: '1'.repeat(33) }, { cheque_bank_name: 'x'.repeat(121) },
+    expect(FinanceChequePatchSchema.parse({ cheque_number: null, cheque_bank_name: null })).toEqual({ cheque_number: null, cheque_bank_name: null })
+    for (const body of [{}, { cheque_number: '' }, { cheque_number: ' ' }, { cheque_bank_name: '' }, { cheque_bank_name: ' ' },
+      { cheque_number: '1'.repeat(33) }, { cheque_bank_name: 'x'.repeat(121) },
       { payment_date: base.payment_date, maturity_date: base.payment_date }, { liwan_is_cheque: false }]) {
       expect(FinanceChequePatchSchema.safeParse(body).success).toBe(false)
     }
@@ -32,6 +34,8 @@ describe('cheques', () => {
     for (const cheque_number of ['12A', '١٢', '1'.repeat(19)]) {
       expect(FinanceChequeCreateSchema.safeParse({ ...outbound, cheque_number }).success).toBe(false)
     }
+    expect(FinanceChequeCreateSchema.safeParse({ ...outbound, cheque_number: null }).success).toBe(false)
+    expect(FinanceChequeCreateSchema.safeParse({ ...outbound, cheque_bank_name: null }).success).toBe(false)
   })
 
   it('keeps the actions strict and the accounting status independent of printing', () => {

@@ -158,3 +158,21 @@ class TestFinanceCheques(ChequeCase):
         self.settings.module_cheques = False
         self.assertRefused(self.api('PATCH', f'/api/v1/finance/payments/{plain["id"]}', json={
             'payment_method_line_id': cheque_method(self.receiving, 'outbound').id}), 403, 'module_disabled')
+
+    def test_patch_clears_optional_outgoing_number_and_bank_but_keeps_incoming_required(self):
+        self.settings.payment_posting_mode = 'draft_then_post'
+        outgoing = self.cheque('outbound', cheque_number='000123', cheque_bank_name='Custom Bank')
+        out_path = f'{CHEQUES}/{outgoing["id"]}'
+        self.assertEqual((outgoing['cheque_number'], outgoing['cheque_bank_name']), ('000123', 'Custom Bank'))
+        cleared = self.answer('PATCH', out_path, {'cheque_number': None, 'cheque_bank_name': None})
+        self.assertIsNone(cleared['cheque_number'])
+        payment = self.env['account.payment'].browse(outgoing['id'])
+        self.assertFalse(payment.check_number)
+        self.assertFalse(payment.liwan_cheque_bank_name)
+        self.assertEqual(cleared['cheque_bank_name'], self.bank.bank_id.name or self.bank.name)
+        self.assertRefused(self.api('PATCH', out_path, json={'cheque_number': ''}), 422, 'invalid', 'cheque_number')
+        self.assertRefused(self.api('PATCH', out_path, json={'cheque_bank_name': ''}), 422, 'invalid', 'cheque_bank_name')
+        incoming = self.cheque()
+        in_path = f'{CHEQUES}/{incoming["id"]}'
+        self.assertRefused(self.api('PATCH', in_path, json={'cheque_number': None}), 422, 'invalid', 'cheque_number')
+        self.assertRefused(self.api('PATCH', in_path, json={'cheque_bank_name': None}), 422, 'invalid', 'cheque_bank_name')
