@@ -1288,6 +1288,25 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   under `exempt_paid`) lives in `liwan_sales_finance`. Partner limit reads require `finance.partners.read` +
   `finance.setup.read` in the exact working company; edits require both manage grants here plus `finance.setup.manage`
   in the immediate parent and target only active shared or exact-company commercial parties.
+- **Open cheques stay in the exposure.** A received customer cheque lowers the receivable at once, so a post-dated one
+  would free credit the bank may never pay. With the company choice `credit_open_cheques` = `count` (default; `ignore`
+  restores the stock figure; same card, rights, parent-copy on a new branch, presets and audit as `credit_limit_mode`, and
+  read in the company of the document being checked), the exposure adds back what the customer's posted incoming cheques
+  that are `in_hand` (also in a draft deposit) or `deposited` and not matched at the bank took out of the stock
+  `credit`: the part of the cheque's receivable line reconciled with invoices (so an invoice of 1,000 settled by a 980
+  cheque with a 2% discount stays 1,000 until it clears, and a cheque that settles several invoices counts once), plus
+  its open residual (an unallocated credit) only when that line belongs to the customer itself. A contact person's
+  unallocated cheque never lowered `credit`, so it adds nothing. Amounts are the booked company amounts. A cleared
+  cheque leaves it; a bounced or cancelled one is not counted (its invoice is open again), and a draft cheque counts
+  nothing. A deposit is cleared only when the whole batch is matched at the bank: when the bank matches only part of it,
+  all its cheques stay counted. The scope is that of `credit`: the commercial party's cheques across the root company and
+  its branches, and a cheque counts only while the cheques section of its own company is on. The search loads only
+  cheques whose transit line is unmatched or whose deposit still has an open reconcilable line, never the cleared
+  history. One definition serves every check: `account.move._build_credit_warning_message` (sales-order confirmation,
+  invoice warnings) adds `account.payment._liwan_open_cheque_amount` through `credit_limit.open_cheque_exposure`.
+  `GET /partners/<id>/credit-limit` returns it as `open_cheque_amount` (company currency; `null` unless the caller holds
+  `finance.payments.read` in the root company and is a member of it; `0` when no check applies: mode off, a customer with
+  no ceiling, `ignore`).
 
 ## Fiscal positions and Saudi import VAT
 

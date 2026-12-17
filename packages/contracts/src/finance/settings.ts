@@ -57,6 +57,14 @@ export const FinanceChequesPostdatedSchema = z.enum(['off', 'on'])
  */
 export const FinanceCreditLimitModeSchema = z.enum(['off', 'warn', 'block'])
 
+/**
+ * Whether a received customer cheque stays in the credit exposure until the bank collects it: `count` (default) adds
+ * the posted incoming cheques that are in hand or deposited and not yet matched at the bank, `ignore` leaves the stock
+ * exposure. A company setting read in the company of the document being checked; a new branch starts with a copy of
+ * its parent's value. The cheques counted are the customer's across the main company and its branches.
+ */
+export const FinanceCreditOpenChequesSchema = z.enum(['count', 'ignore'])
+
 export const FinancePostingKindSchema = z.enum(['customer_invoice', 'vendor_bill', 'payment', 'entry', 'payroll_entry', 'salary_payment'])
 export const FinanceSegregationModeSchema = z.enum(['off', 'creator_cannot_post', 'create_approve_post'])
 export const FinanceApprovalModeSchema = z.enum(['off', 'always', 'above_threshold'])
@@ -131,6 +139,7 @@ export const FinanceSettingsSchema = FinanceApprovalSettingsSchema.extend({
   fx_revaluation_method: FinanceFxRevaluationMethodSchema,
   fx_reversal: FinanceFxReversalSchema,
   credit_limit_mode: FinanceCreditLimitModeSchema,
+  credit_open_cheques: FinanceCreditOpenChequesSchema,
   account_default_credit_limit: FinanceCreditLimitAmountSchema,
   can_manage: z.boolean(),
   revision: z.number().int().positive(),
@@ -148,6 +157,7 @@ const settingsChanges = z.object({
   fx_revaluation_method: FinanceFxRevaluationMethodSchema.optional(),
   fx_reversal: FinanceFxReversalSchema.optional(),
   credit_limit_mode: FinanceCreditLimitModeSchema.optional(),
+  credit_open_cheques: FinanceCreditOpenChequesSchema.optional(),
   account_default_credit_limit: FinanceCreditLimitAmountSchema.optional(),
   branch_policy: FinanceBranchPolicySchema.optional(),
   payment_posting_mode: FinancePaymentPostingModeSchema.optional(),
@@ -210,6 +220,7 @@ export const FinanceSettingsPresetSchema = z.object({
     modules: modules.pick({ cheques: true, multi_currency: true }).partial().strict().optional(),
     cheques_postdated: FinanceChequesPostdatedSchema.optional(),
     credit_limit_mode: FinanceCreditLimitModeSchema.optional(),
+    credit_open_cheques: FinanceCreditOpenChequesSchema.optional(),
     policy: z.object({
       vendor_bill: z.object({ segregation: z.enum(['off', 'creator_cannot_post']) }).strict(),
     }).strict().optional(),
@@ -233,6 +244,7 @@ export type FinanceChequesPostdated = z.infer<typeof FinanceChequesPostdatedSche
 export type FinanceFxRevaluationMethod = z.infer<typeof FinanceFxRevaluationMethodSchema>
 export type FinanceFxReversal = z.infer<typeof FinanceFxReversalSchema>
 export type FinanceCreditLimitMode = z.infer<typeof FinanceCreditLimitModeSchema>
+export type FinanceCreditOpenCheques = z.infer<typeof FinanceCreditOpenChequesSchema>
 export type FinancePostingKind = z.infer<typeof FinancePostingKindSchema>
 export type FinanceSegregationMode = z.infer<typeof FinanceSegregationModeSchema>
 export type FinanceApprovalMode = z.infer<typeof FinanceApprovalModeSchema>

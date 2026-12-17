@@ -38,6 +38,7 @@ const baseSettings: FinanceSettings = {
   own_policy: null,
   pending_approval_count: 0,
   credit_limit_mode: 'warn',
+  credit_open_cheques: 'count',
   account_default_credit_limit: 7500,
   can_manage: true,
   revision: 2,
@@ -113,6 +114,17 @@ describe('FinanceCreditLimitCard', () => {
     // Editing follows `can_manage`, never the inherited-approval-policy flags.
     expect(html).toContain('data-disabled="false"')
     expect(html).not.toContain('data-alert="finance.settings.creditLimits.readOnly"')
+  })
+
+  it('offers counting or ignoring uncollected cheques with their explanations at the saved value', async () => {
+    const html = await renderCard({ ...baseSettings, credit_open_cheques: 'ignore' })
+    expect(html).toContain('finance.settings.creditLimits.openCheques.label')
+    for (const value of ['count', 'ignore']) {
+      expect(html).toContain(`data-option="${value}"`)
+      expect(html).toContain(`finance.settings.creditLimits.openCheques.options.${value}`)
+      expect(html).toContain(`finance.settings.creditLimits.openCheques.options.${value}Hint`)
+    }
+    expect(html).toContain('data-model="ignore"')
   })
 
   it('renders read-only controls and the read-only notice when the caller cannot manage', async () => {

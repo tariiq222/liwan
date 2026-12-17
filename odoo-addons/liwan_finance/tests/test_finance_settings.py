@@ -737,7 +737,7 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
             with self.subTest(key=key):
                 self.assertTrue(item['values']['modules']['multi_currency'])
                 keys = {'modules', 'cheques_postdated', 'credit_limit_mode'}
-                self.assertEqual(set(item['values']), keys if key == 'services' else keys | {'policy'})
+                self.assertEqual(set(item['values']), keys if key == 'services' else keys | {'policy', 'credit_open_cheques'})
                 self.assertEqual(item['values'], SECTOR_PRESETS[key])
         # Services leave the defaults as they are; the others also switch cheques on.
         self.assertEqual({key: item['matches'] for key, item in items.items()}, {

@@ -1920,6 +1920,21 @@ msgid "Cheques Postdated"
 msgstr "الشيكات المؤجلة"
 
 #. module: liwan_finance
+#: model:ir.model.fields,field_description:liwan_finance.field_liwan_finance_settings__credit_open_cheques
+msgid "Credit Open Cheques"
+msgstr "الشيكات المفتوحة في الحد الائتماني"
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_settings__credit_open_cheques__count
+msgid "Count open cheques"
+msgstr "احتساب الشيكات غير المحصّلة"
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_settings__credit_open_cheques__ignore
+msgid "Ignore open cheques"
+msgstr "تجاهل الشيكات غير المحصّلة"
+
+#. module: liwan_finance
 #: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_settings__cheques_postdated__off
 msgid "Current-dated cheques only"
 msgstr "الشيكات الحالية فقط"

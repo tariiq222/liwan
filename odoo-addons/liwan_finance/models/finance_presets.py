@@ -18,9 +18,9 @@ PURCHASING = {
 # The order of the list is the order of the cards.
 SECTOR_PRESETS = {
     'services': SERVICES,
-    'trading': {**PURCHASING, 'credit_limit_mode': 'block'},
-    'contracting': {**PURCHASING, 'credit_limit_mode': 'warn'},
-    'import_distribution': {**PURCHASING, 'credit_limit_mode': 'block'},
+    'trading': {**PURCHASING, 'credit_limit_mode': 'block', 'credit_open_cheques': 'count'},
+    'contracting': {**PURCHASING, 'credit_limit_mode': 'warn', 'credit_open_cheques': 'count'},
+    'import_distribution': {**PURCHASING, 'credit_limit_mode': 'block', 'credit_open_cheques': 'count'},
 }
 
 

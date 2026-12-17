@@ -60,8 +60,8 @@ FINANCE_AI_TOOLS = (
     read_tool(
         OWNER, FEATURE, 'finance.get_settings', 'finance.setup.read',
         (
-            'يعرض أقسام المالية المفعّلة لهذه الشركة وغير المفعّلة وسياسات الفترة المقفلة وإعدادات حد الائتمان وإعادة تقييم العملات والقيود المتكررة',
-            'Show Finance sections, locked-period policies, credit limit settings, FX revaluation method and reversal policy, and recurring entry lock behavior',
+            'يعرض أقسام المالية المفعّلة لهذه الشركة وغير المفعّلة وسياسات الفترة المقفلة وإعدادات حد الائتمان واحتساب الشيكات غير المحصّلة وإعادة تقييم العملات والقيود المتكررة',
+            'Show Finance sections, locked-period policies, credit limit settings (including whether uncollected customer cheques count), FX revaluation method and reversal policy, and recurring entry lock behavior',
         ),
         '/api/v1/finance/settings', {}, {},
         [

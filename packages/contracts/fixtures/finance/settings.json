@@ -5,6 +5,7 @@
   "can_manage": true,
   "cheques_postdated": "off",
   "credit_limit_mode": "off",
+  "credit_open_cheques": "count",
   "effective_source_revision": 470298918913,
   "fx_revaluation_method": "open_items",
   "fx_reversal": "next_day",

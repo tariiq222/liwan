@@ -42,6 +42,7 @@ const settings: FinanceSettings = {
   own_policy: null,
   pending_approval_count: 0,
   credit_limit_mode: 'off',
+  credit_open_cheques: 'count',
   account_default_credit_limit: 0,
   can_manage: true,
   revision: 4,
@@ -62,6 +63,15 @@ describe('finance settings', () => {
   it('reads the contract shapes the server sends', () => {
     expect(FinanceSettingsSchema.parse(settings)).toEqual(settings)
     expect(FinanceSettingsPresetListSchema.parse({ items: [trading], total: 1 }).items[0]!.key).toBe('trading')
+  })
+
+  it('writes and lists the open-cheque counting of a preset only when it differs from the saved one', () => {
+    const ignoring = { ...trading, values: { credit_open_cheques: 'ignore' as const } }
+    expect(financePresetPatch(ignoring, settings)).toMatchObject({ credit_open_cheques: 'ignore', revision: 4 })
+    expect(financePresetChanges(ignoring, settings)).toEqual([
+      { kind: 'credit_open_cheques', key: 'credit_open_cheques', from: 'count', to: 'ignore' },
+    ])
+    expect(financePresetChanges(ignoring, { ...settings, credit_open_cheques: 'ignore' })).toEqual([])
   })
 
   it('publishes every switch to the identity as finance.<module>', () => {

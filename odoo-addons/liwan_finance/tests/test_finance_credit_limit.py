@@ -290,6 +290,7 @@ class TestFinanceCreditLimit(LiwanFinanceCase):
             'credit_limit': 1000.0,
             'use_partner_credit_limit': False,
             'account_default_credit_limit': 1000.0,
+            'open_cheque_amount': 0.0,
             'can_manage': True,
         })
 

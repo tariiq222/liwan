@@ -231,6 +231,8 @@
         "editAria": "Edit the credit limit of {name}",
         "editorTitle": "Edit credit limit",
         "editorHint": "Follow the company default limit or set a custom limit. The change applies to future checks and never edits existing documents.",
+        "openCheques": "Uncollected cheques",
+        "openChequesHint": "Cheques of the main company and its branches that settled invoices but the bank has not collected yet. They stay in the exposure, so it is higher than the receivable by this amount.",
         "currencyNote": "Amounts are in the company currency: {currency}.",
         "modeLabel": "Limit applied to this customer",
         "defaultOption": "Follow the company default ({amount} {currency})",
@@ -485,6 +487,7 @@
         "import_distributionHint": "Importing in several currencies, and distribution.",
         "vendorBillSegregation": "Vendor bill segregation of duties",
         "creditLimitMode": "Customer credit limits",
+        "creditOpenCheques": "Uncollected cheques in credit exposure",
         "segregationInheritedNote": "Vendor bill segregation policy is inherited from {company}, so this preset applies only the module switches and customer credit limits.",
         "approvalsHintOff": "To enable approval workflows after applying a preset, turn on the Approvals section below and create a default process.",
         "approvalsHintOn": "You can create the default vendor bill approval process directly or customize policies below.",
@@ -540,6 +543,16 @@
             "warnHint": "The order confirms and the invoice posts, then a non-blocking warning shows on the record after success.",
             "block": "Block order confirmation",
             "blockHint": "Confirming a sales order above the limit is refused. Customer invoice posting is never blocked and only shows a warning."
+          }
+        },
+        "openCheques": {
+          "label": "Cheques received but not yet collected",
+          "hint": "A cheque settles the invoice at once, so a post-dated one could free credit the bank may never pay. This decides whether such cheques still count as owed. It applies to this company's checks and a new branch starts with a copy of its parent's choice.",
+          "options": {
+            "count": "Count until the bank collects",
+            "countHint": "Posted incoming cheques in hand, in a deposit or deposited but not matched at the bank count toward the customer's exposure until they clear. A returned or cancelled cheque is not counted twice.",
+            "ignore": "Do not count",
+            "ignoreHint": "A cheque lowers the exposure as soon as it is posted, as stock accounting does. Applies only while the Cheques section is on."
           }
         },
         "default": {

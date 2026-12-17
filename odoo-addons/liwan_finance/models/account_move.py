@@ -10,6 +10,7 @@ from .account_payment_cheque import CHEQUE_BOUNCE
 from .credit_limit import (
     commit_collected_invoice_post_warning,
     evaluate_collected_invoice_post,
+    open_cheque_exposure,
 )
 from .payment_transaction import remember_invoices
 from .purchase_tax import require_valid_move_taxes
@@ -66,6 +67,19 @@ class AccountMove(models.Model):
         '(company_id, liwan_closing_year) WHERE liwan_closing_year != 0',
         'A company has one year-end closing entry per fiscal year.',
     )
+
+    def _build_credit_warning_message(self, record, current_amount=0.0, exclude_current=False, exclude_amount=0.0):
+        """Count the customer's uncollected incoming cheques as exposure, for invoices and sales orders alike.
+
+        A cheque already lowered the receivable (``credit``) at once, so a post-dated one would free credit the bank may
+        never pay. Stock adds ``current_amount`` to ``credit`` and ``credit_to_invoice``; the open cheques ride on it.
+        """
+        partner = record.partner_id.commercial_partner_id
+        if partner.credit_limit:
+            current_amount += open_cheque_exposure(partner, record.company_id)
+        return super()._build_credit_warning_message(
+            record, current_amount=current_amount, exclude_current=exclude_current, exclude_amount=exclude_amount,
+        )
 
     @api.model
     def _liwan_closing_entry(self, values):
