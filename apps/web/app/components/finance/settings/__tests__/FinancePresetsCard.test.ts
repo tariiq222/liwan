@@ -26,6 +26,8 @@ const baseSettings: FinanceSettings = {
   statement_locked_lines: 'refuse_file',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
+  fx_revaluation_method: 'open_items',
+  fx_reversal: 'next_day',
   payment_posting_mode: 'immediate',
   approved_invoice_max_age_days: null,
   policy: {

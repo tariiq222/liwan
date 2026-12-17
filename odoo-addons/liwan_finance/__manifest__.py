@@ -2,7 +2,7 @@
 {
     'name': 'liwan Finance',
     'summary': 'liwan platform: the Finance application — /api/v1/finance over account and l10n_sa',
-    'version': '19.0.1.17.0',
+    'version': '19.0.1.18.0',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',
@@ -37,6 +37,7 @@
         'security/ir.model.access.csv',
         'security/ir.model.access-approval.csv',
         'security/finance_audit_rules.xml',
+        'security/finance_fx_rules.xml',
         'data/finance_access_permissions.xml',
         'data/finance_mis_reports.xml',
         'data/zatca_edi_schedule.xml',

@@ -1,6 +1,6 @@
 {
   "allowed_actions": [],
-  "amount_total": 100.0,
+  "amount_total": 0.0,
   "approval": {
     "allowed_actions": [],
     "blocked_actions": [],
@@ -15,34 +15,25 @@
     "status": "not_required",
     "steps": null
   },
-  "blocked_actions": [
-    {
-      "action": "reset_to_draft",
-      "reason": "has_reconciliations"
-    },
-    {
-      "action": "unreconcile",
-      "reason": "period_locked"
-    }
-  ],
+  "blocked_actions": [],
   "currency": "SAR",
-  "date": "2026-10-18",
+  "date": "2025-02-01",
   "id": 1,
   "journal": {
     "id": 2,
-    "name": "Tax Adjustments"
+    "name": "Exchange Difference"
   },
   "lines": [
     {
       "account": {
         "id": 4,
-        "name": "100103 VAT Receivable"
+        "name": "102011 Accounts Receivable"
       },
       "analytic_distribution": [],
-      "credit": 0.0,
-      "debit": 100.0,
+      "credit": 25.0,
+      "debit": 0.0,
       "id": 3,
-      "name": "Due",
+      "name": "Currency revaluation 2025-01-31",
       "partner": {
         "id": 5,
         "name": "Al Noor Trading"
@@ -50,18 +41,45 @@
     },
     {
       "account": {
-        "id": 7,
-        "name": "500001 Sales Account"
+        "id": 4,
+        "name": "102011 Accounts Receivable"
       },
       "analytic_distribution": [],
-      "credit": 100.0,
-      "debit": 0.0,
+      "credit": 0.0,
+      "debit": 10.0,
       "id": 6,
-      "name": "Due",
+      "name": "Currency revaluation 2025-01-31",
+      "partner": {
+        "id": 7,
+        "name": "Gulf Supplies"
+      }
+    },
+    {
+      "account": {
+        "id": 9,
+        "name": "500011 Gain On Difference Of Exchange"
+      },
+      "analytic_distribution": [],
+      "credit": 0.0,
+      "debit": 25.0,
+      "id": 8,
+      "name": "Currency revaluation 2025-01-31",
+      "partner": null
+    },
+    {
+      "account": {
+        "id": 11,
+        "name": "400053 Loss on Difference on Exchange"
+      },
+      "analytic_distribution": [],
+      "credit": 10.0,
+      "debit": 0.0,
+      "id": 10,
+      "name": "Currency revaluation 2025-01-31",
       "partner": null
     }
   ],
-  "name": "TA/2026/10/0001",
-  "ref": "ADJ",
+  "name": "EXCH/2025/02/0001",
+  "ref": "Currency revaluation 2025-01-31",
   "state": "posted"
 }

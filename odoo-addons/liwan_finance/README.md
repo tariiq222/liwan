@@ -29,6 +29,10 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 | `GET /journals` (`type`, `archived=true\|false`), `GET /journals/<id>` | `finance.journals.read` |
 | `POST /journals` (201), `PATCH /journals/<id>`, `POST /journals/<id>/archive`, `/unarchive` | `finance.journals.manage` |
 | `GET /setup` | `finance.setup.read` |
+| `GET /currencies`, `/currencies/<code>/rates` | `finance.currency.read` in the root company |
+| `PATCH /currencies/<code>`, `POST /currencies/<code>/rates`, `PATCH` or `DELETE /currency-rates/<id>` | `finance.currency.manage` in the root company |
+| `GET /fx-revaluations`, `/fx-revaluations/preview?date=YYYY-MM-DD`, `/fx-revaluations/<id>` | `finance.currency.read` in the run company |
+| `POST /fx-revaluations` (201), `POST /fx-revaluations/<id>/cancel` | `finance.currency.manage` and `finance.entries.post` in the run company |
 | `GET /settings` (the optional-section switches), `GET /settings/presets` | `finance.setup.read`, `finance.setup.manage` |
 | `PATCH /settings` | `finance.setup.manage` (working company and its parent) |
 | `GET /partners/<id>/credit-limit`, `PATCH /partners/<id>/credit-limit` | `finance.partners.read` + `finance.setup.read` in the working company (`PATCH` also requires `finance.partners.manage` + `finance.setup.manage` here and in the parent) |
@@ -68,17 +72,17 @@ no partner delete: archive instead. Capability dependencies: `partners.manage` n
 `partners.read`; `invoices.manage` needs `invoices.read`; `invoices.post` needs `invoices.manage`;
 `payments.manage` needs `payments.read` and `invoices.read`; `payments.post` needs `payments.manage`; `setup.manage` needs `setup.read`; `entries.manage` needs
 `entries.read`; `entries.post` needs `entries.manage`; `assets.manage` needs `assets.read`; `bank.manage` needs
-`bank.read`; `analytic.manage` needs `analytic.read`; `budgets.manage` needs `budgets.read`; `zatca.read` needs `invoices.read`; `zatca.manage` and `zatca.submit` need `zatca.read`; `closing.manage` needs `closing.read` and `setup.manage`. The built-in
+`bank.read`; `analytic.manage` needs `analytic.read`; `budgets.manage` needs `budgets.read`; `currency.manage` needs `currency.read`; `zatca.read` needs `invoices.read`; `zatca.manage` and `zatca.submit` need `zatca.read`; `closing.manage` needs `closing.read` and `setup.manage`. The built-in
 `finance_manager` role holds the full catalogue. Posting payments never implies the right to review them.
 
 Two more built-in roles (sets defined once in `models/access_service.py`):
 
 - `finance_accountant` (محاسب): invoices, payments, partners, entries, bank each `read` + `manage`; `zatca.read` + `zatca.submit`;
-  `accounts`, `journals`, `reports`, `statements`, `budgets`, `assets`, `analytic` `read`. It registers payments (Odoo posts the
+  `accounts`, `journals`, `reports`, `statements`, `budgets`, `assets`, `analytic`, `currency` `read`. It registers payments (Odoo posts the
   payment move), cancels payments, enters bank statements and reconciles them (including write-offs to accounts other than
   receivable, payable and liquidity). It does not post invoices or journal entries, close years, change setup or onboard ZATCA,
   and cannot manage budgets, assets or cost centers, or read the audit trail or zakat.
-- `finance_auditor` (مدقق): the nineteen `.read` capabilities, listed literally and nothing that changes data.
+- `finance_auditor` (مدقق): the twenty `.read` capabilities, listed literally and nothing that changes data.
 
 ## Record actions (`allowed_actions`, `blocked_actions`)
 
@@ -702,6 +706,54 @@ from its parent, on its first write.
 - Each write that changes a switch or a policy choice is one `finance_settings_changed` audit event naming the keys and `old>new`; a refused
   write leaves none. The export carries the `finance_settings` dataset and the AI agent reads the settings with
   `finance.get_settings`.
+
+## Exchange rates and period-end revaluation
+
+The `multi_currency` switch gates the routes above for the **record company**. Rates belong to
+the root. A branch uses its root's rates but has its own revaluations, lock dates, journals and
+switch. A manager gets both permissions; accountants and auditors get read only. Custom roles
+receive neither on upgrade. Managing currencies requires read. Running and cancelling also
+require entry posting rights; changing exchange accounts requires setup management instead.
+
+A quote is the number of company currency units for **one** foreign unit. Enter `date` and a
+positive finite `rate`, send `expected_rate` on an edit or `expected_active` to toggle a currency.
+Global rates are read-only. The last root rate on or before the date takes priority over global
+rates. A missing rate blocks posting; there is no future or one-for-one fallback. A date covered
+by the root's lock is immutable. Currency status is shared in Odoo; do not deactivate the company
+currency or currencies needed by open items, drafts, active accounts or journals.
+
+`PATCH /setup/fiscal` sets the company's `currency_exchange_journal_id` (active general journal),
+`income_currency_exchange_account_id` and `expense_currency_exchange_account_id`. A missing
+reference blocks posting with `exchange_config_missing`. The following `/settings` choices have
+company scope; a new branch copies its parent's choices. A setup manager in that company and
+its parent can change them. A change applies only to future runs.
+
+- `fx_revaluation_method`: `open_items` (default) includes foreign items on all reconcilable
+  accounts. `account_balances` restricts them to accounts denominated in foreign currency. Both
+  include non-reconcilable foreign accounts by balance. Reconcilable positions are always tracked
+  individually so partner, maturity and settlement remain attributable to the right item.
+- `fx_reversal`: `next_day` (default) reverses the target carrying adjustment on the following
+  day. Odoo posts a future reversal on its due date even if the section is later switched off.
+  `none` carries the adjustment until the next run or settlement. Partial payments release the
+  corresponding share; removing a reconciliation offsets its release. A late run and cancellation
+  both take account of later payments already recorded.
+
+Preview a date no later than today. Send that date and `basis_digest` to post. One posted run is
+allowed per company and date, including zero adjustments. A new run cannot predate another
+posted run. After a stale preview, refresh before retrying. The adjustment equals the rounded
+foreign residual at the closing rate less the historical book residual and any carrying amount
+already outstanding. Only generated lines are matched, never customer items. The lines have
+zero foreign amount. They remain readable as entries but cannot be reset, edited or matched
+through manual entry or bank reconciliation routes. The dedicated `fx_revaluation` kind is not
+subject to manual-entry review; posting still checks the lock. A company-row fence serializes
+posting and cancellation with foreign settlements without changing the public settings revision.
+
+Corrections to rates or backdated settlements can make a run stale. Before locking or closing,
+post any pending reversal due in the period, cancel affected runs newest first (`revision` and
+`reason`), then preview and post again in date order. The lock check counts descendants even
+outside the manager's company rules; only counts are returned. Audit events record rate/status
+changes and posting/cancellation. The tenant export includes runs, basis lines and CE rate rows
+(`rate` there is Odoo's stored rate, not the inverse quotation on the API).
 
 ## Approval and posting controls
 
