@@ -31,9 +31,10 @@ TAG_POLICIES = ('highest', 'explicit')
 ENVIRONMENT_NAME = re.compile(r'^[a-z][a-z0-9-]{0,30}$')
 ARCHITECTURES = {'x86_64': 'amd64', 'amd64': 'amd64', 'aarch64': 'arm64', 'arm64': 'arm64'}
 # The platform of the release document's carrier image. Every ``liwan-release:<commit>`` is a scratch image holding one
-# file, never run, and every one ever published has linux/arm64; naming it keeps the read independent of the host's
-# own architecture and of how the daemon resolves a missing platform.
-CARRIER_PLATFORM = 'linux/arm64'
+# file, never run. The ones the publish workflow writes are linux/amd64; naming it keeps the read independent of the
+# host's own architecture and of how the daemon resolves a missing platform. Every carrier published before the workflow
+# built for amd64 is linux/arm64 only and is not readable here.
+CARRIER_PLATFORM = 'linux/amd64'
 VERSION_PART = r'(0|[1-9][0-9]*)'  # ASCII digits, no leading zero
 RELEASE_TAG = re.compile(rf'release/19\.0\.{VERSION_PART}\.{VERSION_PART}\.{VERSION_PART}')
 COMMIT = re.compile(r'^[0-9a-f]{40}$')
@@ -108,7 +109,7 @@ def explicit_tag(policy: str | None, tag: str | None, *, rebuild: bool = False) 
 
 
 def required_platforms(host: str) -> list[str]:
-    """A host requires its own platform only: an arm64 host reads old arm64-only documents, an amd64 host needs linux/amd64."""
+    """A host requires its own platform only: a document without it is refused, naming what the document covers."""
     return [f'linux/{host}']
 
 

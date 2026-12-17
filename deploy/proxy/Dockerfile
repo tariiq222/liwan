@@ -6,8 +6,10 @@ ARG XCADDY_VERSION=0.4.7
 ARG RATELIMIT_MODULE=github.com/mholt/caddy-ratelimit@v0.1.0
 # Caddy 2.11.7 builds against go-jose v4.1.5, x/net v0.59.0 and klauspost/compress v1.20.1, which carry fixed vulnerabilities: build with the fixed releases.
 ARG GO_JOSE_MODULE=github.com/go-jose/go-jose/v4@v4.1.6
-ARG X_NET_MODULE=golang.org/x/net@v0.62.0
+ARG X_NET_MODULE=golang.org/x/net@v0.64.0
 ARG COMPRESS_MODULE=github.com/klauspost/compress@v1.20.2
+# The builder image ships Go 1.27.3 (stdlib HIGH CVEs fixed in 1.27.5): compile with the fixed toolchain, checksum-verified by the Go sum database.
+ARG GO_TOOLCHAIN=go1.27.5
 
 FROM caddy:${CADDY_VERSION}-builder@sha256:c4cd20eaa0b69112fd5d4f721ffc9671687e1d5d0b155c8620cf7546dbef94c0 AS build
 ARG XCADDY_VERSION
@@ -15,6 +17,8 @@ ARG RATELIMIT_MODULE
 ARG GO_JOSE_MODULE
 ARG X_NET_MODULE
 ARG COMPRESS_MODULE
+ARG GO_TOOLCHAIN
+ENV GOTOOLCHAIN=${GO_TOOLCHAIN}
 RUN go install github.com/caddyserver/xcaddy/cmd/xcaddy@v${XCADDY_VERSION} \
     && xcaddy build \
       --with "${RATELIMIT_MODULE}" \

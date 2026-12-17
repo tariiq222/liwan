@@ -1,59 +1,72 @@
 {
   "active": true,
-  "configured": true,
+  "configured": false,
   "id": 1,
   "lines": [
     {
       "account": {
-        "id": 5,
+        "id": 3,
         "name": "600921 Bank charges"
       },
-      "amount_string": "15",
-      "amount_type": "percentage_st_line",
+      "amount_string": "A (\\d+)",
+      "amount_type": "regex",
       "analytic_distribution": [],
-      "id": 4,
-      "label": "VAT",
+      "id": 2,
+      "label": "",
       "partner": null,
       "sequence": 10,
-      "taxes": [
-        {
-          "id": 6,
-          "name": "15%"
-        }
-      ]
+      "taxes": []
     },
     {
       "account": {
-        "id": 5,
+        "id": 3,
         "name": "600921 Bank charges"
       },
-      "amount_string": "2.5",
-      "amount_type": "fixed",
+      "amount_string": "B (\\d+)",
+      "amount_type": "regex",
       "analytic_distribution": [],
-      "id": 7,
+      "id": 4,
       "label": "",
       "partner": null,
-      "sequence": 20,
+      "sequence": 10,
+      "taxes": []
+    },
+    {
+      "account": {
+        "id": 3,
+        "name": "600921 Bank charges"
+      },
+      "amount_string": "C (\\d+)",
+      "amount_type": "regex",
+      "analytic_distribution": [],
+      "id": 5,
+      "label": "",
+      "partner": null,
+      "sequence": 10,
+      "taxes": []
+    },
+    {
+      "account": {
+        "id": 3,
+        "name": "600921 Bank charges"
+      },
+      "amount_string": "D (\\d+)",
+      "amount_type": "regex",
+      "analytic_distribution": [],
+      "id": 6,
+      "label": "",
+      "partner": null,
+      "sequence": 10,
       "taxes": []
     }
   ],
-  "match_amount": "between",
-  "match_amount_max": 100.0,
-  "match_amount_min": 1.0,
-  "match_journals": [
-    {
-      "id": 2,
-      "name": "Bank"
-    }
-  ],
+  "match_amount": null,
+  "match_amount_max": 0.0,
+  "match_amount_min": 0.0,
+  "match_journals": [],
   "match_label": "contains",
   "match_label_param": "fee",
-  "match_partners": [
-    {
-      "id": 3,
-      "name": "Gulf Supplies"
-    }
-  ],
-  "name": "Zq fees",
+  "match_partners": [],
+  "name": "Bank fees",
   "sequence": 10
 }
