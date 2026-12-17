@@ -16,6 +16,7 @@ from . import (
     parsing,
     partner,
     payment,
+    recurring,
     report,
     setup,
     statement,

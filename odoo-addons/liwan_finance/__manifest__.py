@@ -2,7 +2,7 @@
 {
     'name': 'liwan Finance',
     'summary': 'liwan platform: the Finance application — /api/v1/finance over account and l10n_sa',
-    'version': '19.0.1.20.0',
+    'version': '19.0.1.22.0',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',
@@ -28,13 +28,15 @@
     'depends': [
         'liwan_approval_service',
         'liwan_api', 'liwan_notify', 'liwan_customers', 'liwan_products', 'liwan_integrations_sa', 'analytic', 'account', 'account_payment', 'account_debit_note', 'base_vat', 'l10n_sa', 'l10n_sa_edi',
-        'account_financial_report', 'partner_statement', 'account_asset_management',
+        'account_financial_report', 'partner_statement', 'account_asset_management', 'account_move_template',
         'account_reconcile_oca', 'mis_builder', 'mis_builder_budget',
         'account_check_printing', 'account_check_deposit',
         'account_statement_import_base', 'account_statement_import_file', 'account_statement_import_camt',
     ],
     'data': [
         'security/finance_capability_groups.xml',
+        'security/ir.model.access-recurring.csv',
+        'security/finance_template_rules.xml',
         'security/ir.model.access.csv',
         'security/ir.model.access-approval.csv',
         'security/finance_audit_rules.xml',

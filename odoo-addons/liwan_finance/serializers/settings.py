@@ -68,6 +68,9 @@ def dump_settings(settings, modules, choices, revision, can_manage):
         'account_default_credit_limit': default_credit_limit(env, env.company),
         **_controls(env, effective),
         'pending_approval_count': pending,
+        'scheduled_document_count': current.env['account.move'].search_count(
+            current._liwan_periodic_domain(),
+        ) if current and can_manage else 0,
         'policy_source': {'id': source.id, 'name': source.name},
         'policy_inherited': inherited,
         'policy_read_only': inherited or not can_manage,

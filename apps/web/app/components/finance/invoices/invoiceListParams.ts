@@ -1,5 +1,5 @@
 import type { KpiTile } from '@liwan/ui/app/utils/kpiTile'
-import type { FinanceInvoice } from '@liwan/contracts'
+import { FinanceScheduleFilterSchema, type FinanceInvoice, type FinanceScheduleFilter } from '@liwan/contracts'
 import { financeListKpiTiles, financeStateTiles } from '../../../utils/financeKpis'
 import { INVOICE_KINDS, type FinanceMoveType } from './invoiceKinds'
 import { queryText, queryDay } from '../../../utils/routeQuery'
@@ -12,6 +12,7 @@ export type InvoiceStateFilter = (typeof INVOICE_STATES)[number]
 export interface InvoiceListFilters {
   q: string
   state: InvoiceStateFilter | null
+  schedule: FinanceScheduleFilter | null
   partnerId: number | null
   dateFrom: string | null
   dateTo: string | null
@@ -21,6 +22,7 @@ export interface InvoiceListFilters {
 export interface InvoiceListParams {
   move_type: FinanceMoveType
   state?: InvoiceStateFilter
+  schedule?: FinanceScheduleFilter
   partner_id?: number
   date_from?: string
   date_to?: string
@@ -34,6 +36,7 @@ type Query = Record<string, unknown>
 /** The list filters out of a route query; anything the API would refuse is dropped. */
 export function invoiceFiltersFromQuery(query: Query): InvoiceListFilters {
   const state = queryText(query.state)
+  const schedule = queryText(query.schedule)
   const partner = Number(queryText(query.partner_id))
   const page = Number(queryText(query.page))
   const dateFrom = queryDay(query.date_from)
@@ -42,6 +45,7 @@ export function invoiceFiltersFromQuery(query: Query): InvoiceListFilters {
   return {
     q: queryText(query.q) ?? '',
     state: INVOICE_STATES.find(value => value === state) ?? null,
+    schedule: FinanceScheduleFilterSchema.options.find(value => value === schedule) ?? null,
     partnerId: Number.isSafeInteger(partner) && partner > 0 ? partner : null,
     dateFrom,
     dateTo: ordered ? dateTo : null,
@@ -49,15 +53,20 @@ export function invoiceFiltersFromQuery(query: Query): InvoiceListFilters {
   }
 }
 
+const moveTypeSupportsSchedule = (moveType?: FinanceMoveType) => !moveType || moveType === 'out_invoice' || moveType === 'in_invoice'
+
 /** The number of filters the bar has applied (the search box counts too). */
-export function invoiceActiveFilterCount(filters: InvoiceListFilters): number {
-  return Number(!!filters.q) + Number(!!filters.state) + Number(!!filters.partnerId) + Number(!!filters.dateFrom) + Number(!!filters.dateTo)
+export function invoiceActiveFilterCount(filters: InvoiceListFilters, moveType?: FinanceMoveType): number {
+  const schedule = moveTypeSupportsSchedule(moveType) ? filters.schedule : null
+  return Number(!!filters.q) + Number(!!filters.state) + Number(!!schedule) + Number(!!filters.partnerId) + Number(!!filters.dateFrom) + Number(!!filters.dateTo)
 }
 
 export function invoiceListParams(moveType: FinanceMoveType, filters: InvoiceListFilters): InvoiceListParams {
+  const schedule = moveTypeSupportsSchedule(moveType) ? filters.schedule : null
   return {
     move_type: moveType,
     ...(filters.state ? { state: filters.state } : {}),
+    ...(schedule ? { schedule } : {}),
     ...(filters.partnerId ? { partner_id: filters.partnerId } : {}),
     ...(filters.dateFrom ? { date_from: filters.dateFrom } : {}),
     ...(filters.dateTo ? { date_to: filters.dateTo } : {}),
@@ -83,10 +92,11 @@ const INVOICE_KPI_STATES = [
 
 /** The strip above a list: one tile per state, linked to the list's own filters. */
 export function invoiceKpiTiles(moveType: FinanceMoveType, filters: InvoiceListFilters, counts: InvoiceKpiCounts, t: (key: string) => string): KpiTile[] {
+  const schedule = moveTypeSupportsSchedule(moveType) ? filters.schedule : null
   return financeListKpiTiles(
     financeStateTiles(INVOICE_KPI_STATES, 'i-lucide-files', id => t(`financeDocuments.kpi.${id}`)),
     counts,
     INVOICE_KINDS[moveType].listPath,
-    { q: filters.q, partner_id: filters.partnerId ?? undefined, date_from: filters.dateFrom ?? undefined, date_to: filters.dateTo ?? undefined },
+    { q: filters.q, schedule: schedule ?? undefined, partner_id: filters.partnerId ?? undefined, date_from: filters.dateFrom ?? undefined, date_to: filters.dateTo ?? undefined },
   )
 }

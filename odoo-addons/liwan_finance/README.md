@@ -579,6 +579,29 @@ on every entries route, reads included. Entries are in the company currency: a r
   `remove_move_reconcile`, 422 `invalid_state` when there is none, lock dates mapped like the reset). An entry date in a closed period is 422 `period_locked` (field `date`) on create, `PATCH`
   and `post`, refused up front because Odoo would silently move the date when posting; a refused reset maps to the same code.
 
+## Schedules and entry templates
+
+`PUT /entries/{id}/schedule` or `/invoices/{id}/schedule` sets `auto_post` (`at_date`, `monthly`, `quarterly`,
+`yearly`) and `until` (null, or an inclusive end date for periodic schedules). The document must be an unfrozen
+draft manual entry, vendor bill or customer invoice. The caller needs the family's posting permission in that
+company. `DELETE` on the same path needs manage permission and stops future automation even on a frozen draft.
+Both return the document detail. Lists accept `schedule=scheduled` or `schedule=held`; each row and detail includes
+the schedule, author, series origin and any hold reason.
+
+Odoo's auto-post cron selects the due drafts. Each occurrence must pass the live author, entitlement, approval,
+segregation and posting checks. The origin creator and scheduler, not the last poster, count as creators of a
+copy. A refusal leaves a draft with a reason, an audit event and a bell notification for authorized recipients.
+The next occurrence keeps the original calendar, including across a date adjustment. Catch-up after an outage is
+one occurrence per series per cron selection. A held draft can be reviewed and posted manually without a second copy.
+Taxed bills need human confirmation of the supplier invoice. Untaxed bills follow `locked_bill_date`. A sale in
+a locked period stays held. An earlier issue date requires human review unless the invoice policy sets it at post.
+
+`GET /entry-templates` and `GET /entry-templates/{id}` require entry read permission. Entry managers may create,
+patch (replace all lines together) and delete templates. Computed lines use numbers, earlier `L<sequence>` references,
+parentheses and `+ - * /` only. `POST /entry-templates/{id}/entries` takes `date`, one amount per input sequence,
+optional `partner_id`, `ref` and `schedule` (requires posting rights). OCA `account_move_template` generates a
+balanced draft; the template itself never runs on a timer. Both POST routes accept `Idempotency-Key`.
+
 ## Cost centers (analytic accounting)
 
 Cost centers are stock `analytic` plans (`account.analytic.plan`) and accounts (`account.analytic.account`);
@@ -694,9 +717,13 @@ from its parent, on its first write.
 | `budgets` | on | allowed; the data stays and `models/budget_guard.py` keeps guarding it |
 | `analytic` | on | allowed; the data stays, and a draft keeps saving the distribution its lines already hold |
 | `multi_currency` | on | refused (422 `foreign_currency_items_open`) while a posted, unreconciled item of a reconcilable account is in a foreign currency, (422 `foreign_currency_drafts`) while a draft document is in a foreign currency, (422 `foreign_currency_journals`) while an active journal carries a foreign currency, and (422 `foreign_currency_accounts`) while an active account does; a foreign-currency sales order cannot be invoiced while it is off (403 `module_disabled`, and its invoicing hints say false) |
-| `recurring`, `cheques` | off | stored, editable and returned; no route is gated by them |
+| `recurring` | off | stops the company's periodic draft schedules and disables templates; keeps drafts, templates, holds and `at_date` posts; switching on does not restart schedules |
+| `cheques` | off | stored, editable and returned; no route is gated by it |
 | `approvals` | off | closes pending requests and releases approved drafts in this company, preserving evidence. Review and segregation stop; payment mode, invoice dating and statutory locks remain. |
 
+- `recurring_on_lock` (company scope, copied on branch creation) defaults to `refuse_notify`: hold locked entries.
+  `next_open_day` uses Odoo's first open accounting date for an unbound entry only. The scheduler checks the setting
+  when the document is due. `scheduled_document_count` counts periodic drafts for settings managers only.
 - `statement_locked_lines` (company scope, default `refuse_file`; a branch copies its parent's value) is what a bank
   statement import does with lines dated inside a locked period, for future imports only. `refuse_file` refuses the whole
   file (422 `period_locked` on `lines[i].date` of the first locked line, `details.rows` naming the file rows of all of

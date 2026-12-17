@@ -99,6 +99,7 @@ export function useSaveFinanceSettings() {
         || body.payment_posting_mode !== undefined
         || body.approved_invoice_max_age_days !== undefined
         || body.branch_policy !== undefined
+      const recurringChanged = body.modules?.recurring !== undefined || body.recurring_on_lock !== undefined
       const chequesModuleChanged = body.modules?.cheques !== undefined
       const chequesChanged = body.cheques_postdated !== undefined || chequesModuleChanged
       const creditLimitChanged = body.credit_limit_mode !== undefined
@@ -117,10 +118,11 @@ export function useSaveFinanceSettings() {
         ...(body.locked_depreciation !== undefined ? [qc.invalidateQueries({ queryKey: financeClosingKeys.all })] : []),
         // A revaluation policy change alters what a preview would post and its digest.
         ...(body.fx_revaluation_method !== undefined || body.fx_reversal !== undefined ? [qc.invalidateQueries({ queryKey: financeFxKeys.all })] : []),
-        // The bill date policy or approval policies can change which actions cached drafts offer.
-        ...(body.locked_bill_date !== undefined || approvalChanged ? [qc.invalidateQueries({ queryKey: financeInvoiceKeys.all })] : []),
+        // The bill date, recurring or approval policies can change which actions cached drafts offer.
+        ...(body.locked_bill_date !== undefined || approvalChanged || recurringChanged ? [qc.invalidateQueries({ queryKey: financeInvoiceKeys.all })] : []),
+        ...(approvalChanged || recurringChanged ? [qc.invalidateQueries({ queryKey: financeEntryKeys.all })] : []),
+        ...(recurringChanged ? [qc.invalidateQueries({ queryKey: ['finance', 'entry-templates'] })] : []),
         ...(approvalChanged ? [
-          qc.invalidateQueries({ queryKey: financeEntryKeys.all }),
           qc.invalidateQueries({ queryKey: financePaymentKeys.all }),
           qc.invalidateQueries({ queryKey: ['finance', 'approvals'] }),
         ] : []),

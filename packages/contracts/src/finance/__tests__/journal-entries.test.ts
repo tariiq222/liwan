@@ -14,6 +14,7 @@ const SUMMARY = {
   id: 1, name: 'MISC/2026/10/0001', state: 'posted', date: '2026-10-18', ref: 'ADJ-1',
   journal: { id: 3, name: 'Miscellaneous Operations' }, currency: 'SAR', amount_total: 500,
   approval: NO_APPROVAL,
+  schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null },
 }
 const DETAIL = {
   ...SUMMARY,

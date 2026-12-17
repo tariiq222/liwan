@@ -105,6 +105,22 @@
       "schema": "JournalEntryDetailSchema"
     },
     {
+      "name": "finance/entry-template-list",
+      "addon": "liwan_finance",
+      "method": "GET",
+      "route": "/api/v1/finance/entry-templates",
+      "status": 200,
+      "schema": "FinanceEntryTemplateListSchema"
+    },
+    {
+      "name": "finance/entry-template-detail",
+      "addon": "liwan_finance",
+      "method": "GET",
+      "route": "/api/v1/finance/entry-templates/{id}",
+      "status": 200,
+      "schema": "FinanceEntryTemplateDetailSchema"
+    },
+    {
       "name": "finance/setup",
       "addon": "liwan_finance",
       "method": "GET",

@@ -39,6 +39,7 @@ const line = (id, name, quantity, price, discount = 0, taxed = true) => {
 const submission = (state, extra = {}) => ({ state, mode: state === 'not_applicable' ? null : 'clearance', errors: [], warnings: [], qr_present: state === 'accepted', retry_count: 0, last_attempt_at: null, next_retry_at: null, environment: state === 'not_applicable' ? null : 'sandbox', ...extra })
 const APPROVAL_SUMMARY = { required: false, status: 'not_required', frozen: false, request_id: null, revision: null, document_revision: 0, allowed_actions: [], blocked_actions: [] }
 const APPROVAL_DETAIL = { ...APPROVAL_SUMMARY, steps: null, events: null, cycle: null, process_revision: null }
+const NO_SCHEDULE = { auto_post: 'no', until: null, origin_id: null, author: null, held: null }
 
 function document(id, moveType, state, paymentState, partner, lines, extra = {}) {
   const untaxed = lines.reduce((sum, item) => sum + item.price_subtotal, 0)
@@ -70,6 +71,7 @@ function document(id, moveType, state, paymentState, partner, lines, extra = {})
     debit_origin: null,
     credit_origin: null,
     zatca: sale ? { qr_code: posted ? 'AQ==' : null, confirmation_datetime: posted ? '2026-09-15T07:00:00Z' : null, submission: submission(posted ? 'pending' : 'not_applicable') } : null,
+    schedule: NO_SCHEDULE,
     approval: APPROVAL_SUMMARY,
     lines,
     ...extra,
@@ -184,8 +186,10 @@ function filterDocuments(url) {
   const { searchParams } = url
   const partner = Number(searchParams.get('partner_id') ?? 0)
   const hasPeriod = searchParams.has('date_from') || searchParams.has('date_to')
+  const sched = searchParams.get('schedule')
   return financeDocuments.filter(item => (!searchParams.get('move_type') || item.move_type === searchParams.get('move_type'))
     && (!searchParams.get('state') || item.state === searchParams.get('state'))
+    && (!sched || (sched === 'held' ? Boolean(item.schedule.held) : item.schedule.auto_post !== 'no'))
     && (!partner || item.partner?.id === partner)
     && (!hasPeriod || inPeriod(item.invoice_date, url))
     && (matches(item.name, searchParams.get('q')) || matches(item.ref, searchParams.get('q')) || matches(item.partner?.name, searchParams.get('q'))))

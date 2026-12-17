@@ -36,6 +36,7 @@ const INVOICE_DETAIL = {
   amount_total: 1150,
   amount_residual: 1150,
   zatca_environment: null,
+  schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null },
   approval: NO_APPROVAL_DETAIL,
   ref: '',
   fiscal_position: null,

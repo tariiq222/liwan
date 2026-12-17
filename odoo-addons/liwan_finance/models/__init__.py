@@ -43,6 +43,8 @@ from . import (
     privacy_hooks,
     products_service,
     purchase_tax,
+    recurring_schedule,
+    recurring_template,
     res_company,
     res_partner,
     setup_service,

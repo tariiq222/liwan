@@ -108,6 +108,7 @@ describe('the source order of a finance invoice', () => {
     amount_untaxed: 100, amount_tax: 15, amount_total: 115, amount_residual: 115, zatca_environment: null, ref: '', debit_origin: null, credit_origin: null, zatca: null,
     fiscal_position: null,
     lines: [], allowed_actions: [], blocked_actions: [],
+    schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null },
     approval: { required: false, status: 'not_required', frozen: false, request_id: null, revision: null,
       document_revision: 0, allowed_actions: [], blocked_actions: [], steps: null, events: null, cycle: null, process_revision: null },
   }

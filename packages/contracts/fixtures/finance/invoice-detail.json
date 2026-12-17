@@ -120,6 +120,13 @@
   "payment_state": "not_paid",
   "payment_term": null,
   "ref": "",
+  "schedule": {
+    "author": null,
+    "auto_post": "no",
+    "held": null,
+    "origin_id": null,
+    "until": null
+  },
   "source_order": null,
   "state": "draft",
   "zatca": null,

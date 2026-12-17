@@ -448,6 +448,7 @@ async function interceptApi(page: Page) {
         debit_origin: null,
         credit_origin: null,
         zatca: null,
+        schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null },
         lines: [{
           id: 701,
           name: line.name ?? '',
