@@ -101,7 +101,7 @@ class TestFinanceImportVat(LiwanFinanceWriteCase):
         pbody = preview.json()
         self.assertEqual(pbody['fiscal_position']['id'], self.gcc.id)
         self.assertEqual(pbody['currency'], 'SAR')
-        self.assertEqual(pbody['lines'][0]['taxes'], [{'id': self.sa_import_base.id, 'name': self.sa_import_base.name}])
+        self.assertEqual(pbody['lines'][0]['taxes'], [{'id': self.sa_import_base.id, 'name': self.sa_import_base.name, 'withholding': None}])
         self.assertEqual((pbody['lines'][0]['untaxed'], pbody['lines'][0]['tax'], pbody['lines'][0]['total']), (1000.0, 0.0, 1000.0))
 
         # 2. Save draft (must NOT contaminate VAT return) then post goods bill.
@@ -125,7 +125,7 @@ class TestFinanceImportVat(LiwanFinanceWriteCase):
         })
         self.assertEqual(customs_preview.status_code, 200, customs_preview.text)
         cp = customs_preview.json()['lines'][0]
-        self.assertEqual(cp['taxes'], [{'id': self.sa_import_vat.id, 'name': self.sa_import_vat.name}])
+        self.assertEqual(cp['taxes'], [{'id': self.sa_import_vat.id, 'name': self.sa_import_vat.name, 'withholding': None}])
         self.assertEqual((cp['untaxed'], cp['tax'], cp['total']), (0.0, 150.0, 150.0))
 
         customs_bill = self.posted_invoice({
@@ -182,7 +182,7 @@ class TestFinanceImportVat(LiwanFinanceWriteCase):
         })
         self.assertEqual(preview.status_code, 200, preview.text)
         pline = preview.json()['lines'][0]
-        self.assertEqual(pline['taxes'], [{'id': self.sa_rcp_15.id, 'name': self.sa_rcp_15.name}])
+        self.assertEqual(pline['taxes'], [{'id': self.sa_rcp_15.id, 'name': self.sa_rcp_15.name, 'withholding': None}])
         self.assertEqual((pline['untaxed'], pline['tax'], pline['total']), (1000.0, 0.0, 1000.0))
 
         bill = self.posted_invoice({
@@ -714,7 +714,7 @@ class TestFinanceImportVat(LiwanFinanceWriteCase):
             'lines': [{'name': 'Mapped local service', 'quantity': 1, 'price_unit': 1000, 'tax_ids': [self.sa_purchase_15.id]}],
         })
         self.assertEqual(draft['fiscal_position']['id'], position['id'])
-        self.assertEqual(draft['lines'][0]['taxes'], [{'id': dst1.id, 'name': dst1.name}])
+        self.assertEqual(draft['lines'][0]['taxes'], [{'id': dst1.id, 'name': dst1.name, 'withholding': None}])
         self.user_with('mapping_reviewer', ['finance.invoices.read', 'finance.approvals.review'])
         submitted = self.api('POST', f'{INVOICES}/{draft["id"]}/approval/submit', json={
             'document_revision': draft['approval']['document_revision'],
@@ -753,12 +753,12 @@ class TestFinanceImportVat(LiwanFinanceWriteCase):
         self.assertEqual(approved.status_code, 200, approved.text)
         self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
         posted = self.post_invoice(draft['id'])
-        self.assertEqual(posted['lines'][0]['taxes'], [{'id': dst1.id, 'name': dst1.name}])
+        self.assertEqual(posted['lines'][0]['taxes'], [{'id': dst1.id, 'name': dst1.name, 'withholding': None}])
         new_draft = self.create_invoice({
             'move_type': 'in_invoice', 'partner_id': self.saudi_customs.id, 'invoice_date': '2026-10-19',
             'lines': [{'name': 'New mapped service', 'quantity': 1, 'price_unit': 500, 'tax_ids': [self.sa_purchase_15.id]}],
         })
-        self.assertEqual(new_draft['lines'][0]['taxes'], [{'id': dst2.id, 'name': dst2.name}])
+        self.assertEqual(new_draft['lines'][0]['taxes'], [{'id': dst2.id, 'name': dst2.name, 'withholding': None}])
 
     def _new_sale_tax(self, name, amount=0.0):
         account = self.env['account.account'].with_company(self.company).search([
@@ -831,7 +831,7 @@ class TestFinanceImportVat(LiwanFinanceWriteCase):
         self.assertEqual(patched.status_code, 200, patched.text)
         body = patched.json()
         self.assertEqual(body['fiscal_position']['id'], override_fp['id'])
-        self.assertEqual(body['lines'][0]['taxes'], [{'id': dst.id, 'name': dst.name}])
+        self.assertEqual(body['lines'][0]['taxes'], [{'id': dst.id, 'name': dst.name, 'withholding': None}])
         self.assertNotIn('post', [blocked['action'] for blocked in body['blocked_actions']])
         self.assertEqual(self.post_invoice(draft['id'])['state'], 'posted')
 
@@ -855,7 +855,7 @@ class TestFinanceImportVat(LiwanFinanceWriteCase):
         })
         self.assertEqual(patched2.status_code, 200, patched2.text)
         self.assertIsNone(patched2.json()['fiscal_position'])
-        self.assertEqual(patched2.json()['lines'][0]['taxes'], [{'id': self.sa_sales_15.id, 'name': self.sa_sales_15.name}])
+        self.assertEqual(patched2.json()['lines'][0]['taxes'], [{'id': self.sa_sales_15.id, 'name': self.sa_sales_15.name, 'withholding': None}])
 
     def test_preview_create_and_patch_match_journal_default_account_taxes(self):
         revenue = self.env['account.account'].with_company(self.company).create({
@@ -880,7 +880,7 @@ class TestFinanceImportVat(LiwanFinanceWriteCase):
                 })
                 self.assertEqual(preview.status_code, 200, preview.text)
                 pline = preview.json()['lines'][0]
-                self.assertEqual(pline['taxes'], [{'id': expected_tax.id, 'name': expected_tax.name}])
+                self.assertEqual(pline['taxes'], [{'id': expected_tax.id, 'name': expected_tax.name, 'withholding': None}])
                 self.assertEqual((pline['untaxed'], pline['tax'], pline['total']), (1000.0, expected_tax_amount, expected_total))
 
                 created = self.create_invoice({
@@ -939,14 +939,14 @@ class TestFinanceImportVat(LiwanFinanceWriteCase):
         })
         self.assertEqual(preview.status_code, 200, preview.text)
         self.assertEqual(preview.json()['fiscal_position']['id'], self.gcc.id)
-        self.assertEqual(preview.json()['lines'][0]['taxes'], [{'id': self.sa_export_0.id, 'name': self.sa_export_0.name}])
+        self.assertEqual(preview.json()['lines'][0]['taxes'], [{'id': self.sa_export_0.id, 'name': self.sa_export_0.name, 'withholding': None}])
 
         patched = self.api('PATCH', f'{INVOICES}/{draft.id}', json={
             'lines': [{'name': 'Updated export shipment', 'quantity': 1, 'price_unit': 500, 'tax_ids': [self.sa_sales_15.id]}],
         })
         self.assertEqual(patched.status_code, 200, patched.text)
         self.assertEqual(patched.json()['fiscal_position']['id'], self.gcc.id)
-        self.assertEqual(patched.json()['lines'][0]['taxes'], [{'id': self.sa_export_0.id, 'name': self.sa_export_0.name}])
+        self.assertEqual(patched.json()['lines'][0]['taxes'], [{'id': self.sa_export_0.id, 'name': self.sa_export_0.name, 'withholding': None}])
 
     def test_taxless_product_falls_back_to_account_default_taxes_in_preview_and_create(self):
         taxless_product = self.env['product.template'].create({
@@ -981,7 +981,7 @@ class TestFinanceImportVat(LiwanFinanceWriteCase):
                     })
                     self.assertEqual(preview.status_code, 200, preview.text)
                     pline = preview.json()['lines'][0]
-                    self.assertEqual(pline['taxes'], [{'id': expected_tax.id, 'name': expected_tax.name}])
+                    self.assertEqual(pline['taxes'], [{'id': expected_tax.id, 'name': expected_tax.name, 'withholding': None}])
                     self.assertEqual(
                         (pline['untaxed'], pline['tax'], pline['total']),
                         (1000.0, expected_tax_amount, expected_total),

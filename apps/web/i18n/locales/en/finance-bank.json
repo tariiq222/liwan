@@ -187,7 +187,10 @@
       "duplicateLines": "The journal already holds some of these lines. Skip them or remove them from the file.",
       "balanceMismatch": "The opening balance plus the lines is not the closing balance.",
       "hasReconciliations": "Some lines are reconciled. Undo their matches first, then delete the statement.",
-      "accountMismatch": "The bank account in the file is not the journal's account."
+      "accountMismatch": "The bank account in the file is not the journal's account.",
+      "withholdingBillFirst": "This line is a payment to a non-resident vendor with no bill. Register the vendor bill first, then pay it, so its withholding is calculated.",
+      "withholdingRegistrationRequired": "The bill's withholding is deducted only by a payment registered against it, so a bank line cannot settle it. Register a payment on the bill, then match that payment to the line.",
+      "withholdingRequired": "A service line of a non-resident vendor's bill has no withholding tax, so it cannot be settled yet. Correct the bill (add the withholding tax to the draft, or correct the posted bill), then match the line."
     },
     "edit": {
       "action": "Correct",

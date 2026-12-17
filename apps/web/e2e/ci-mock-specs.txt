@@ -94,6 +94,7 @@ login.spec.ts
 finance-fiscal-settings-mocked.spec.ts
 finance-cheques-mocked.spec.ts
 finance-fiscal-positions-mocked.spec.ts
+finance-vendor-withholding-mocked.spec.ts
 finance-approvals-mocked.spec.ts
 finance-credit-limits-mocked.spec.ts
 finance-recurring-mocked.spec.ts

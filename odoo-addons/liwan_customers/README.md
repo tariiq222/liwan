@@ -5,6 +5,11 @@ writer of a party's identity (`name`, `phone`, `email`, `is_company`, `parent_id
 no application.
 
 - `liwan_party` marks a party, its contacts included. A user's or a company's partner is never one.
+- `liwan_non_resident` declares the commercial party non-resident for tax (false until declared, never guessed from
+  its VAT number or country). `_liwan_set_non_resident(party, value)` writes it on a visible active commercial root
+  only, under the service marker; a contact reads its root's, and may only lose a declaration of its own made while
+  it was a root. The consuming application authorizes the caller. The subject export carries it and the erase clears
+  it unless an application retains records it applies to.
 - `liwan.customers.service` normalises phones to E.164, finds candidates by phone, resolves the customer of an
   action (409 `conflict` with the candidates until the caller names one or asks for a new one), and creates, edits,
   archives and restores a party as the caller under its own marker in the `res.partner` write guard.

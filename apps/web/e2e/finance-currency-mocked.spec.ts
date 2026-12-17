@@ -84,6 +84,7 @@ const makeInitialSettings = (): FinanceSettings => ({
   fx_reversal: 'next_day',
   credit_limit_mode: 'off',
   credit_open_cheques: 'count',
+  vendor_withholding: 'suggest',
   account_default_credit_limit: 0,
   payment_posting_mode: 'immediate',
   approved_invoice_max_age_days: null,

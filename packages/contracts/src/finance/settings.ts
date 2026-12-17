@@ -47,6 +47,12 @@ export const FinanceLockedBillDateSchema = z.enum(['first_open_period', 'refuse'
 export const FinanceRecurringOnLockSchema = z.enum(['refuse_notify', 'next_open_day'])
 export const FinanceFxRevaluationMethodSchema = z.enum(['open_items', 'account_balances'])
 export const FinanceFxReversalSchema = z.enum(['next_day', 'none'])
+/**
+ * Withholding on settling a service bill of a non-resident vendor, for the exact company (not inherited): `off` no
+ * prompt, `suggest` prompt and warn, `enforce` refuse the payment while a service line lacks its withholding tax.
+ * Selected taxes are honoured in every mode; a change applies to future settlements only.
+ */
+export const FinanceVendorWithholdingSchema = z.enum(['off', 'suggest', 'enforce'])
 
 /** Whether the company accepts cheque dates later than the payment date. */
 export const FinanceChequesPostdatedSchema = z.enum(['off', 'on'])
@@ -138,6 +144,7 @@ export const FinanceSettingsSchema = FinanceApprovalSettingsSchema.extend({
   scheduled_document_count: z.number().int().nonnegative(),
   fx_revaluation_method: FinanceFxRevaluationMethodSchema,
   fx_reversal: FinanceFxReversalSchema,
+  vendor_withholding: FinanceVendorWithholdingSchema,
   credit_limit_mode: FinanceCreditLimitModeSchema,
   credit_open_cheques: FinanceCreditOpenChequesSchema,
   account_default_credit_limit: FinanceCreditLimitAmountSchema,
@@ -156,6 +163,7 @@ const settingsChanges = z.object({
   cheques_postdated: FinanceChequesPostdatedSchema.optional(),
   fx_revaluation_method: FinanceFxRevaluationMethodSchema.optional(),
   fx_reversal: FinanceFxReversalSchema.optional(),
+  vendor_withholding: FinanceVendorWithholdingSchema.optional(),
   credit_limit_mode: FinanceCreditLimitModeSchema.optional(),
   credit_open_cheques: FinanceCreditOpenChequesSchema.optional(),
   account_default_credit_limit: FinanceCreditLimitAmountSchema.optional(),
@@ -243,6 +251,7 @@ export type FinanceRecurringOnLock = z.infer<typeof FinanceRecurringOnLockSchema
 export type FinanceChequesPostdated = z.infer<typeof FinanceChequesPostdatedSchema>
 export type FinanceFxRevaluationMethod = z.infer<typeof FinanceFxRevaluationMethodSchema>
 export type FinanceFxReversal = z.infer<typeof FinanceFxReversalSchema>
+export type FinanceVendorWithholding = z.infer<typeof FinanceVendorWithholdingSchema>
 export type FinanceCreditLimitMode = z.infer<typeof FinanceCreditLimitModeSchema>
 export type FinanceCreditOpenCheques = z.infer<typeof FinanceCreditOpenChequesSchema>
 export type FinancePostingKind = z.infer<typeof FinancePostingKindSchema>

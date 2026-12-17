@@ -33,6 +33,7 @@ const activeSettings = FinanceSettingsSchema.parse({
   pending_approval_count: 1,
   credit_limit_mode: 'warn',
   credit_open_cheques: 'count',
+  vendor_withholding: 'suggest',
   account_default_credit_limit: 5000,
   can_manage: true,
   revision: 2,
@@ -85,7 +86,7 @@ const meta = {
   parameters: {
     layout: 'padded',
     a11y: { test: 'error' },
-    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:142', 'بطاقة سياسات الموافقات وفصل المهام لكل نوع مستند في تبويب الأقسام بإعدادات المالية.'),
+    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:144', 'بطاقة سياسات الموافقات وفصل المهام لكل نوع مستند في تبويب الأقسام بإعدادات المالية.'),
     ...handlers,
   },
   args: {

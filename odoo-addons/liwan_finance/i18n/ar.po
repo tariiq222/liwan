@@ -2436,3 +2436,112 @@ msgstr "أدخل سعر الصرف لتاريخ المستند."
 #: code:addons/liwan_finance/models/recurring_schedule.py:0
 msgid "Stop the schedule before removing its latest occurrence."
 msgstr "أوقف الجدولة قبل حذف أو إلغاء آخر مستند فيها."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "Withholding taxes apply to vendor bills only."
+msgstr "ضرائب الاستقطاع تخص فواتير الموردين فقط."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "A line cannot carry a deducted and a company-borne withholding tax together."
+msgstr "لا يحمل البند ضريبة استقطاع مخصومة وأخرى تتحملها الشركة معًا."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "A line carries at most one withholding tax."
+msgstr "يحمل البند ضريبة استقطاع واحدة على الأكثر."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "This withholding tax is not a valid withholding tax of the company."
+msgstr "هذه الضريبة ليست ضريبة استقطاع صالحة لدى الشركة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "Withholding applies to service lines, not goods or customs VAT."
+msgstr "الاستقطاع يخص بنود الخدمات، لا السلع ولا ضريبة الجمارك."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "A service line of a non-resident vendor needs its withholding tax before it is paid."
+msgstr "بند الخدمة لمورد غير مقيم يحتاج ضريبة الاستقطاع قبل دفعه."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "Complete the withholding setup before paying: %(fields)s."
+msgstr "أكمل إعداد الاستقطاع قبل الدفع: %(fields)s."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "A partial payment of several bills with deducted withholding is registered one bill at a time; paying them in full together is allowed."
+msgstr "الدفع الجزئي لعدة فواتير عليها استقطاع مخصوم يُسجَّل لكل فاتورة على حدة، ويجوز دفعها كاملة معًا."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "This payment carries the withholding of the bills it was registered against: cancel it and register it again against the bills."
+msgstr "هذه الدفعة تحمل استقطاع الفواتير التي سُجّلت عليها: ألغها وسجّلها من جديد على الفواتير."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "The withholding of this payment does not match the withholding taxes of the bills."
+msgstr "استقطاع هذه الدفعة لا يطابق ضرائب الاستقطاع في الفواتير."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "A journal entry on the payable of a non-resident vendor is not a bill: register the vendor bill and pay it, so its withholding is checked."
+msgstr "القيد اليومي على حساب الدائنين لمورد غير مقيم ليس فاتورة: سجّل فاتورة المورد وادفعها ليُتحقق من استقطاعها."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "Register the payment against the bill so its withholding is deducted."
+msgstr "سجّل الدفعة على الفاتورة ليُخصم استقطاعها."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "Register the vendor bill first: an advance to a non-resident vendor cannot carry its withholding."
+msgstr "سجّل فاتورة المورد أولًا: الدفعة المقدمة لمورد غير مقيم لا تحمل استقطاعها."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment.py:0
+msgid "Withholding is derived from the bills by payment registration."
+msgstr "الاستقطاع يُحسب من الفواتير عند تسجيل الدفعة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment.py:0
+msgid "Withholding lines cannot be edited: cancel the payment and register it again."
+msgstr "لا تُعدَّل بنود الاستقطاع: ألغِ الدفعة وسجّلها من جديد."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment.py:0
+msgid "Withholding lines cannot be removed: cancel the payment instead."
+msgstr "لا تُحذف بنود الاستقطاع: ألغِ الدفعة بدلًا من ذلك."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_tax.py:0
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "Open vendor bills use this withholding tax: settle or correct them before archiving it."
+msgstr "فواتير موردين مفتوحة تستخدم ضريبة الاستقطاع هذه: سدّدها أو صحّحها قبل أرشفتها."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_tax.py:0
+msgid "Only the installer provisions the withholding sequences."
+msgstr "المثبِّت وحده يجهّز تسلسلات الاستقطاع."

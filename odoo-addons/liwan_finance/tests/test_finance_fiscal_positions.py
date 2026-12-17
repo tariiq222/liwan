@@ -440,7 +440,7 @@ class TestFinanceFiscalPositions(LiwanFinanceWriteCase):
             'lines': [{'name': 'Export item', 'quantity': 1, 'price_unit': 1000, 'tax_ids': [self.sa_sales_15.id]}],
         })
         self.assertEqual(export_invoice['fiscal_position'], ref(self.gcc))
-        self.assertEqual(export_invoice['lines'][0]['taxes'], [{'id': self.sa_export_0.id, 'name': self.sa_export_0.name}])
+        self.assertEqual(export_invoice['lines'][0]['taxes'], [{'id': self.sa_export_0.id, 'name': self.sa_export_0.name, 'withholding': None}])
 
         # A manual override wins over automatic detection; clearing restores automatic detection.
         manual = self._create_fpos('Manual Buyer Position')
@@ -460,7 +460,7 @@ class TestFinanceFiscalPositions(LiwanFinanceWriteCase):
             'lines': [{'name': 'Local sale', 'quantity': 1, 'price_unit': 1000, 'tax_ids': [self.sa_sales_15.id]}],
         })
         self.assertEqual(local_invoice['fiscal_position'], ref(self.ksa))
-        self.assertEqual(local_invoice['lines'][0]['taxes'], [{'id': self.sa_sales_15.id, 'name': self.sa_sales_15.name}])
+        self.assertEqual(local_invoice['lines'][0]['taxes'], [{'id': self.sa_sales_15.id, 'name': self.sa_sales_15.name, 'withholding': None}])
 
         # Partner-only manager cannot set or clear the override, and invalid/archived/foreign positions are refused.
         self.user_with('fiscal_partner_only', ['finance.partners.read', 'finance.partners.manage'])

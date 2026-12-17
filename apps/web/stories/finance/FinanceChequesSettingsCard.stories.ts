@@ -17,7 +17,7 @@ const settings = FinanceSettingsSchema.parse({
   fx_revaluation_method: 'open_items',
   fx_reversal: 'next_day',
   credit_limit_mode: 'off',
-  credit_open_cheques: 'count',
+  credit_open_cheques: 'count', vendor_withholding: 'suggest',
   account_default_credit_limit: 0,
   payment_posting_mode: 'immediate',
   approved_invoice_max_age_days: null,
@@ -44,7 +44,7 @@ const meta = {
   parameters: {
     layout: 'padded',
     a11y: { test: 'error' },
-    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:145', 'مفتاح الشيكات المؤجلة في تبويب أقسام إعدادات المالية، بجانب بطاقة قفل الفترة.'),
+    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:147', 'مفتاح الشيكات المؤجلة في تبويب أقسام إعدادات المالية، بجانب بطاقة قفل الفترة.'),
   },
   render: args => ({
     components: { FinanceChequesSettingsCard },

@@ -587,7 +587,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move.py",
-      "line": 41,
+      "line": 51,
       "class": "AccountPartialReconcile",
       "model": "account.partial.reconcile",
       "method": "_create_tax_cash_basis_moves",
@@ -606,7 +606,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move.py",
-      "line": 71,
+      "line": 81,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_build_credit_warning_message",
@@ -625,7 +625,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move.py",
-      "line": 88,
+      "line": 98,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_reverse_moves",
@@ -653,7 +653,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/account_move.py",
-      "line": 307,
+      "line": 324,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_post",
@@ -754,6 +754,25 @@
           "decorators": [],
           "params": "self, to_process, edit_mode ~ False",
           "body_sha256": "14e70858a5881555"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/chart_template.py",
+      "line": 8,
+      "class": "AccountChartTemplate",
+      "model": "account.chart.template",
+      "method": "_post_load_data",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/chart_template.py",
+          "line": 700,
+          "class": "AccountChartTemplate",
+          "decorators": [],
+          "params": "self, template_code, company, template_data",
+          "body_sha256": "3c4d6f2f6e32247f"
         }
       ]
     },

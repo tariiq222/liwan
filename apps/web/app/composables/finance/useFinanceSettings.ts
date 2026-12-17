@@ -105,6 +105,8 @@ export function useSaveFinanceSettings() {
       const creditLimitChanged = body.credit_limit_mode !== undefined
         || body.credit_open_cheques !== undefined
         || body.account_default_credit_limit !== undefined
+      // The withholding mode changes the prompt of every bill preview and what a payment is refused for.
+      const withholdingChanged = body.vendor_withholding !== undefined
       await Promise.all([
         qc.invalidateQueries({ queryKey: financePresetsKey }),
         // A cheques or approval switch changes which cheque actions, approval state and postdated forms the pages offer.
@@ -118,10 +120,11 @@ export function useSaveFinanceSettings() {
         ...(body.locked_depreciation !== undefined ? [qc.invalidateQueries({ queryKey: financeClosingKeys.all })] : []),
         // A revaluation policy change alters what a preview would post and its digest.
         ...(body.fx_revaluation_method !== undefined || body.fx_reversal !== undefined ? [qc.invalidateQueries({ queryKey: financeFxKeys.all })] : []),
-        // The bill date, recurring or approval policies can change which actions cached drafts offer.
-        ...(body.locked_bill_date !== undefined || approvalChanged || recurringChanged ? [qc.invalidateQueries({ queryKey: financeInvoiceKeys.all })] : []),
+        // The bill date, recurring, withholding or approval policies can change which actions cached drafts offer.
+        ...(body.locked_bill_date !== undefined || approvalChanged || recurringChanged || withholdingChanged ? [qc.invalidateQueries({ queryKey: financeInvoiceKeys.all })] : []),
         ...(approvalChanged || recurringChanged ? [qc.invalidateQueries({ queryKey: financeEntryKeys.all })] : []),
         ...(recurringChanged ? [qc.invalidateQueries({ queryKey: ['finance', 'entry-templates'] })] : []),
+        ...(withholdingChanged && !approvalChanged ? [qc.invalidateQueries({ queryKey: financePaymentKeys.all })] : []),
         ...(approvalChanged ? [
           qc.invalidateQueries({ queryKey: financePaymentKeys.all }),
           qc.invalidateQueries({ queryKey: ['finance', 'approvals'] }),

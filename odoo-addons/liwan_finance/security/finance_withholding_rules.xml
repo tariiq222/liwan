@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Stock l10n_account_withholding_tax ships no company rule for the payment withholding lines; they follow their
+         payment's company like every other finance record. -->
+    <record id="rule_finance_payment_withholding_line_company" model="ir.rule">
+        <field name="name">Payment withholding lines in the allowed companies</field>
+        <field name="model_id" ref="l10n_account_withholding_tax.model_account_payment_withholding_line"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+</odoo>

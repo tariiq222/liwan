@@ -57,6 +57,7 @@
   "maturity_date": null,
   "memo": "INV/2026/00002",
   "name": "PCQU/2026/00001",
+  "net_amount": 100.0,
   "partner": {
     "id": 2,
     "name": "Al Noor Trading"
@@ -64,5 +65,6 @@
   "partner_type": "customer",
   "payment_type": "inbound",
   "state": "paid",
-  "unallocated": 0.0
+  "unallocated": 0.0,
+  "withholding_lines": []
 }

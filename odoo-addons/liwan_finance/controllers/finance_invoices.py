@@ -45,6 +45,7 @@ from odoo.addons.liwan_finance.serializers.invoice import (
     parse_invoice_tax_preview,
 )
 from odoo.addons.liwan_finance.serializers.parsing import parse_id, require_nonempty
+from odoo.addons.liwan_finance.serializers.withholding import dump_invoice_withholding
 from odoo.addons.liwan_finance.serializers.zatca import (
     zatca_content_final,
     zatca_document,
@@ -511,6 +512,10 @@ class FinanceInvoiceController(http.Controller):
             }
             for line in parsed['lines']
         ]
+        issue, withholding = dump_invoice_withholding(request.env, company, parsed['move_type'], partner, parsed['lines'])
+        if issue:
+            reason, message, field = issue
+            raise ApiError(422, 'invalid', message, field=field, details={'reason': reason})
         preview_lines = preview_invoice_taxes(
             request.env, company, parsed['move_type'], partner, lines_data, currency,
         )
@@ -518,6 +523,7 @@ class FinanceInvoiceController(http.Controller):
             'fiscal_position': dump_ref(fpos),
             'lines': preview_lines,
             'currency': currency.name,
+            'withholding': withholding,
         }
 
     @http.route('/api/v1/finance/invoices/<int:invoice_id>', type='json2', auth='user', methods=['GET'], readonly=True)

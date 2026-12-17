@@ -19,6 +19,7 @@ KEYS = (
     'finance_check_deposits',
     'finance_entry_templates',
     'finance_entry_template_lines',
+    'finance_payment_withholding',
     'finance_partners',
     'finance_settings',
     'finance_currency_rates',

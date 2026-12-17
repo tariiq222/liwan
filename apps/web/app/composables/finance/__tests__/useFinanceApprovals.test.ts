@@ -77,6 +77,8 @@ const paymentDetail = FinancePaymentDetailSchema.parse({
   memo: '',
   currency: 'SAR',
   amount: 500,
+  net_amount: 500,
+  withholding_lines: [],
   unallocated: 0,
   exchange_difference: 0,
   invoices: [],

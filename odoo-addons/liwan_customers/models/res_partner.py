@@ -8,7 +8,7 @@ from odoo.addons.liwan_core.models.res_partner import PARTNER_CREATE_MARKER
 # liwan.customers.service marks the parties it writes; the fields it may write through the marker.
 PARTY_MARKER = 'liwan_customers.party_partner_ids'
 PARTY_WRITE_FIELDS = frozenset({
-    'name', 'phone', 'email', 'is_company', 'parent_id', 'active', 'liwan_party', 'properties',
+    'name', 'phone', 'email', 'is_company', 'parent_id', 'active', 'liwan_party', 'properties', 'liwan_non_resident',
 })
 # liwan.customers.privacy.hooks marks the parties it anonymises: the identity fields go through the service marker above, and
 # these personal fields (address, tax and registry numbers, notes, image, tags) through this one, which the guard of liwan_core
@@ -39,6 +39,9 @@ class ResPartner(models.Model):
     # A commercial party (customer or vendor) created or adopted through liwan.customers.service, its contacts
     # included. Accounts and companies are never parties.
     liwan_party = fields.Boolean(index=True, copy=False)
+    # The commercial party is not resident for tax: a declared fact, never guessed from its VAT number or country.
+    # Kept on the commercial root only; a contact reads it from ``commercial_partner_id``.
+    liwan_non_resident = fields.Boolean(string='Non-resident for tax', copy=False)
 
     # The candidate search reads phone_sanitized: stock gives it no plain index.
     _liwan_phone_sanitized_index = models.Index('(phone_sanitized) WHERE phone_sanitized IS NOT NULL')

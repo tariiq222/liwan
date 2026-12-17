@@ -43,6 +43,7 @@ const settings: FinanceSettings = {
   pending_approval_count: 0,
   credit_limit_mode: 'off',
   credit_open_cheques: 'count',
+  vendor_withholding: 'suggest',
   account_default_credit_limit: 0,
   can_manage: true,
   revision: 4,
@@ -157,6 +158,7 @@ describe('finance settings', () => {
     { change: { fx_revaluation_method: 'account_balances' }, closingInvalidated: false, invoiceInvalidated: false, entryInvalidated: false, templatesInvalidated: false, chequesInvalidated: false, journalsInvalidated: false, fxInvalidated: true, creditLimitInvalidated: false },
     { change: { fx_reversal: 'none' }, closingInvalidated: false, invoiceInvalidated: false, entryInvalidated: false, templatesInvalidated: false, chequesInvalidated: false, journalsInvalidated: false, fxInvalidated: true, creditLimitInvalidated: false },
     { change: { credit_limit_mode: 'block', account_default_credit_limit: 5000 }, closingInvalidated: false, invoiceInvalidated: false, entryInvalidated: false, templatesInvalidated: false, chequesInvalidated: false, journalsInvalidated: false, fxInvalidated: false, creditLimitInvalidated: true },
+    { change: { vendor_withholding: 'enforce' }, closingInvalidated: false, invoiceInvalidated: true, entryInvalidated: false, templatesInvalidated: false, chequesInvalidated: false, journalsInvalidated: false, fxInvalidated: false, creditLimitInvalidated: false },
   ] as const)('caches $change and invalidates only the affected finance data', async ({ change, closingInvalidated, invoiceInvalidated, entryInvalidated, templatesInvalidated, chequesInvalidated, journalsInvalidated, fxInvalidated, creditLimitInvalidated }) => {
     const patch = { ...change, revision: settings.revision }
     const saved = { ...settings, ...patch, modules: { ...settings.modules, ...('modules' in change ? change.modules : {}) }, revision: 5 }

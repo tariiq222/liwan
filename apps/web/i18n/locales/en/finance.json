@@ -29,7 +29,17 @@
       "tax_setup_missing": "A required Saudi import VAT tax or a tax used on this draft is missing or archived. Review Taxes and update the draft.",
       "fiscal_position_changed": "The partner fiscal position or its tax mappings changed since this draft was saved. Review and save the draft lines before posting.",
       "invalid_tax_mapping": "The fiscal position tax mapping is invalid or strips a required tax. Review the fiscal position and update the draft lines before posting.",
-      "module_disabled": "The recurring transactions section is turned off in Finance settings."
+      "module_disabled": "The recurring transactions section is turned off in Finance settings.",
+      "withholding_required": "This payment is refused until every service line of a non-resident vendor carries its withholding tax. Open the bill, add it to the draft, or correct the posted bill.",
+      "withholding_bill_first": "A non-resident vendor is paid against a bill so its withholding is calculated. Register the vendor bill first, then pay it.",
+      "withholding_registration_required": "The withholding of this bill is deducted only by a payment registered against it. Register the payment from the bill.",
+      "withholding_payment_reallocation": "This payment carries the withholding of the bills it was registered against. Cancel it and register it again against the bills.",
+      "withholding_setup_missing": "The company lacks something the withholding taxes of the bills need (an archived tax, a numbering sequence or the cash-basis tax journal). An authorized user must complete it before the payment can be registered.",
+      "withholding_split_required": "A partial payment of several bills with deducted withholding must be registered one bill at a time. Pay the bills in full together, or register a payment per bill.",
+      "withholding_duplicate": "A line carries more than one withholding tax. Keep one.",
+      "withholding_mixed": "A line carries both a deducted and a company-borne withholding tax. Keep one.",
+      "withholding_tax_invalid": "The selected tax is not a valid withholding tax of this company. Choose one of the offered categories.",
+      "withholding_not_service": "Withholding applies to the service lines of a vendor bill, not to goods, customs VAT or other documents."
     },
     "nav": {
       "overview": "Overview",
@@ -190,7 +200,14 @@
         "state": "Region",
         "none": "Not set",
         "retry": "Retry",
-        "hint": "The partner appears on invoices and payments according to its type."
+        "hint": "The partner appears on invoices and payments according to its type.",
+        "nonResident": "Non-resident vendor",
+        "nonResidentHint": "Shared by the whole establishment: the flag belongs to the commercial party, so every branch and contact sees the same value. Leave it off unless the vendor is known to be non-resident; it is never guessed from the country or tax number.",
+        "nonResidentForbidden": "You cannot change the non-resident flag of this party. A shared party needs the partner management right in the root company too.",
+        "nonResidentYes": "Non-resident",
+        "nonResidentNo": "Not declared non-resident",
+        "nonResidentShared": "Shared by the whole establishment; edit it on the vendor.",
+        "residence": "Tax residence"
       },
       "banks": {
         "title": "Bank accounts",
@@ -677,6 +694,33 @@
             "conflict": "The process changed elsewhere. Reload to review the latest version.",
             "save": "Could not save the approval process."
           }
+        }
+      },
+      "vendorWithholding": {
+        "title": "Vendor withholding",
+        "hint": "What happens when a bill of a non-resident vendor with service lines is paid. The rate and category are always chosen on the bill line, never guessed.",
+        "mode": {
+          "label": "Withholding on settlement",
+          "hint": "Applies to this company only. A tax selected on a bill is honored in every mode.",
+          "options": {
+            "off": "Off",
+            "offHint": "No prompt and no requirement. Unpaid bills settle as they are; a withholding tax already chosen on a bill still applies.",
+            "suggest": "Suggest",
+            "suggestHint": "The bill editor prompts for a category on service lines of non-resident vendors and warns when it is missing. A bill without it can still be paid.",
+            "enforce": "Enforce",
+            "enforceHint": "Same prompt, and a payment is refused while a service line lacks its withholding tax. Unpaid bills already posted are rechecked when they are paid."
+          }
+        },
+        "effectTitle": "Effect on unpaid bills",
+        "effect": "Changing the setting never edits posted bills, payments or taxes. It applies to the next payment, posting or allocation, so draft bills and bills already unpaid are checked at that moment. Leaving enforce only removes the extra requirement.",
+        "scopeNoteTitle": "Scope",
+        "scopeNote": "This setting belongs to this company only. A new branch starts with a copy of its parent's value and then owns it. Whether a vendor is non-resident is a shared fact of the establishment, set on the vendor.",
+        "taxesTitle": "Withholding taxes",
+        "taxesHint": "The deducted taxes of the Saudi chart ship archived. A tax manager activates the ones in use before they can be selected on a bill.",
+        "taxesLink": "Archived withholding taxes",
+        "readOnly": "View only: changing vendor withholding needs the finance setup management right in the current company and its parent.",
+        "errors": {
+          "modeInvalid": "Choose one of the available modes."
         }
       }
     },

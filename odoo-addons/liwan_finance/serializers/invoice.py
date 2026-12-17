@@ -14,6 +14,7 @@ from .parsing import (
     require_keys,
 )
 from .recurring import dump_schedule
+from .withholding import dump_line_taxes, tax_kinds
 from .zatca import dump_zatca_submission, zatca_document
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_api.serializers.common import iso
@@ -66,7 +67,7 @@ def dump_product(variant):
     return dump_ref(product) if product.liwan_product else None
 
 
-def dump_invoice_line(line, shares):
+def dump_invoice_line(line, shares, kinds):
     assets = _can_read_assets(line)
     return {
         'id': line.id,
@@ -76,7 +77,7 @@ def dump_invoice_line(line, shares):
         'quantity': line.quantity,
         'price_unit': line.price_unit,
         'discount': line.discount,
-        'taxes': [dump_ref(tax) for tax in line.tax_ids],
+        'taxes': dump_line_taxes(line.tax_ids, kinds),
         'price_subtotal': line.price_subtotal,
         'price_total': line.price_total,
         'analytic_distribution': shares[line],
@@ -103,6 +104,7 @@ def dump_invoice_zatca(move):
 
 def dump_invoice_detail(move):
     shares = distribution_shares(move.invoice_line_ids)
+    kinds = tax_kinds(move.invoice_line_ids.tax_ids)
     return {
         **dump_invoice(move, detail=True),
         'ref': move.ref or '',
@@ -110,7 +112,7 @@ def dump_invoice_detail(move):
         'debit_origin': dump_ref(move.debit_origin_id),
         'credit_origin': dump_ref(move.reversed_entry_id),
         'zatca': dump_invoice_zatca(move),
-        'lines': [dump_invoice_line(line, shares) for line in move.invoice_line_ids],
+        'lines': [dump_invoice_line(line, shares, kinds) for line in move.invoice_line_ids],
         **move.env['liwan.finance.actions']._liwan_invoice_actions(move),
         **move._liwan_detail_extras(),
     }

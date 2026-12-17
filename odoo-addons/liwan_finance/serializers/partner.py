@@ -2,10 +2,11 @@
 from .common import dump_ref
 from .parsing import parse_bool, parse_id, parse_text, reject_unknown, require_keys
 from odoo.addons.liwan_finance.models.purchase_tax import expected_fiscal_position
+from odoo.addons.liwan_finance.models.vendor_withholding import is_non_resident
 
 TEXT_FIELDS = ('vat', 'company_registry', 'street', 'city')
 ID_FIELDS = ('state_id', 'country_id', 'fiscal_position_id')
-FLAG_FIELDS = ('is_company', 'customer', 'vendor')
+FLAG_FIELDS = ('is_company', 'customer', 'vendor', 'non_resident')
 WRITABLE = frozenset({'name', *TEXT_FIELDS, *ID_FIELDS, *FLAG_FIELDS})
 
 
@@ -44,6 +45,9 @@ def dump_partner_detail(partner):
         override = effective = env['account.fiscal.position']
     return {
         **dump_partner(partner),
+        # The value settlement applies: the commercial party's declaration (edited at the source), or one the party
+        # made itself while it was a commercial party.
+        'non_resident': is_non_resident(partner),
         'fiscal_position_override': dump_ref(override),
         'effective_fiscal_position': dump_ref(effective),
     }

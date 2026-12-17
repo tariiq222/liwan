@@ -23,7 +23,7 @@ const bankJournal = { id: 8, name: 'البنك' }
 function cheque(overrides: Record<string, unknown> = {}) {
   return {
     id: 41, name: null, payment_type: 'inbound', is_cheque: true, partner_type: 'customer', state: 'draft',
-    partner: { id: 4, name: 'الأفق' }, journal, date: '2026-12-01', memo: '', currency: 'SAR', amount: 250,
+    partner: { id: 4, name: 'الأفق' }, journal, date: '2026-12-01', memo: '', currency: 'SAR', amount: 250, net_amount: 250, withholding_lines: [],
     unallocated: 0, exchange_difference: 0, invoices: [], approval,
     cheque_status: 'draft', cheque_number: '1001', cheque_bank_name: 'الأهلي', maturity_date: '2026-12-20',
     allowed_actions: ['post', 'edit', 'cancel'], blocked_actions: [],
@@ -67,7 +67,7 @@ const settings = (): FinanceSettings => ({
   fx_revaluation_method: 'open_items',
   fx_reversal: 'next_day',
   credit_limit_mode: 'off',
-  credit_open_cheques: 'count',
+  credit_open_cheques: 'count', vendor_withholding: 'suggest',
   account_default_credit_limit: 0,
   payment_posting_mode: 'immediate',
   approved_invoice_max_age_days: null,

@@ -1,4 +1,4 @@
-import type { FinanceInvoiceDetail, FinancePayment, FinancePaymentRegister, FinancePaymentStandalone } from '@liwan/contracts'
+import type { FinanceInvoiceDetail, FinancePayment, FinancePaymentRegister, FinancePaymentStandalone, FinancePaymentWithholdingBlocker, FinancePaymentWithholdingLine } from '@liwan/contracts'
 import type { StatusTone } from '@liwan/ui/app/utils/statusTone'
 import { invoiceKindOf } from '../invoices/invoiceKinds'
 import { queryText, queryDay } from '../../../utils/routeQuery'
@@ -78,6 +78,19 @@ export function registerPaymentLink(invoiceIds: readonly number[], returnTo?: st
 }
 
 export type PayableInvoice = Pick<FinanceInvoiceDetail, 'id' | 'name' | 'move_type' | 'state' | 'partner' | 'currency' | 'amount_residual'>
+
+export interface BlockerBill { id: number; name: string; moveType: PayableInvoice['move_type']; lines: number[] }
+
+/**
+ * The bills a `withholding_required` blocker names, each with its uncovered line indexes: only those the server refused, never
+ * every bill of the batch. A bill the form does not hold is left out (it cannot be opened from here).
+ */
+export function blockerBills(blocker: Pick<FinancePaymentWithholdingBlocker, 'details'>, invoices: readonly PayableInvoice[]): BlockerBill[] {
+  return blocker.details.invoice_ids.flatMap((id) => {
+    const invoice = invoices.find(candidate => candidate.id === id)
+    return invoice ? [{ id, name: invoice.name ?? `#${id}`, moveType: invoice.move_type, lines: blocker.details.lines[String(id)] ?? [] }] : []
+  })
+}
 export type BatchProblem = 'not_posted' | 'nothing_due' | 'partner' | 'currency' | 'type'
 
 /** Why these documents cannot be paid by one payment (the server refuses the same cases), or null. */
@@ -164,6 +177,20 @@ export function standalonePaymentLink(returnTo?: string) {
 
 export function transferPaymentLink(returnTo?: string) {
   return { path: `${PAYMENTS_PATH}/transfer/new`, query: { ...(returnTo ? { returnTo } : {}) } }
+}
+
+/**
+ * Keeping only the first selected bill: its id and the amount that follows what it leaves due. A partial amount typed for
+ * several bills would exceed it, so the amount never stays a leftover of the larger selection.
+ */
+export function firstBillOnly(invoices: readonly PayableInvoice[], selectedIds: readonly number[]): { ids: number[]; amount: string } | null {
+  const first = invoices.find(invoice => invoice.id === selectedIds[0])
+  return first ? { ids: [first.id], amount: first.amount_residual > 0 ? String(first.amount_residual) : '' } : null
+}
+
+/** True when every withholding row was reversed (a cancelled payment): the vendor receives nothing, so no net amount is shown. */
+export function withholdingCancelled(lines: readonly Pick<FinancePaymentWithholdingLine, 'stage'>[]): boolean {
+  return lines.length > 0 && lines.every(line => line.stage === 'reversed')
 }
 
 /** The exchange gain or loss a settled payment produced, or null when it produced none. */

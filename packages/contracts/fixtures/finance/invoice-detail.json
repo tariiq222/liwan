@@ -106,7 +106,8 @@
       "taxes": [
         {
           "id": 11,
-          "name": "Approval Dest One 0%"
+          "name": "Approval Dest One 0%",
+          "withholding": null
         }
       ]
     }

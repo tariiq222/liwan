@@ -66,7 +66,7 @@ def refuse_incomplete(incomplete):
 class LiwanCustomersPrivacyHooks(models.AbstractModel):
     """What each application holds about one person, declared without any application naming another (spec R3).
 
-    An application extends the three hooks from its own addon and composes through ``super()``. Each receives the
+    An application extends the hooks from its own addon and composes through ``super()``. Each receives the
     party and the child contacts under it as one recordset. A contribution never names a sensitive field of another
     application and is read, counted and cleared as the caller: a record the caller cannot reach is not touched.
 
@@ -79,6 +79,8 @@ class LiwanCustomersPrivacyHooks(models.AbstractModel):
       ``action`` is ``erase`` (the data is cleared) or ``retain`` (the law keeps it: posted accounting documents keep
       their partner link, number and amounts).
     * ``_liwan_subject_erase(partners)``: clear what the preview said and answer ``{key: count}``.
+    * ``_liwan_subject_retained_tax_residence(partners)``: the parties whose declared tax residence stays with records
+      the application retains; the erase clears it on every other party.
     """
     _name = 'liwan.customers.privacy.hooks'
     _description = 'LiwanOS customer privacy hooks'
@@ -138,6 +140,7 @@ class LiwanCustomersPrivacyHooks(models.AbstractModel):
                 party.parent_id.id or None, party.active, party.street, party.street2, party.city, party.zip,
                 party.state_id.name, party.country_id.name, party.vat, party.company_registry, party.website,
                 party.function, (party.comment and party.comment.striptags()) or None, party.create_date,
+                party.liwan_non_resident,
                 *property_cells(party, PROPERTIES_FIELD, definition),
             ]
             for party in partners
@@ -154,6 +157,7 @@ class LiwanCustomersPrivacyHooks(models.AbstractModel):
                 'header': [
                     'id', 'name', 'phone', 'email', 'is_company', 'parent_id', 'active', 'street', 'street2', 'city',
                     'zip', 'state', 'country', 'vat', 'company_registry', 'website', 'function', 'notes', 'created',
+                    'non_resident',
                     *property_headers(definition),
                 ],
                 'rows': customers,
@@ -180,8 +184,16 @@ class LiwanCustomersPrivacyHooks(models.AbstractModel):
         ]
 
     @api.model
+    def _liwan_subject_retained_tax_residence(self, partners):
+        """The parties among ``partners`` whose declared tax residence (``liwan_non_resident``) an application keeps
+        with the records it retains about them; an application adds its own through ``super()``. None here."""
+        return partners.browse()
+
+    @api.model
     def _liwan_subject_erase(self, partners):
-        """Anonymise the parties and archive and clear their bank accounts; the parties keep ``liwan_party``."""
+        """Anonymise the parties and archive and clear their bank accounts; the parties keep ``liwan_party``. The tax
+        residence is cleared unless an application retains records it applies to
+        (``_liwan_subject_retained_tax_residence``)."""
         service = self.env['liwan.customers.service']
         # The files of the customer record go through the ORM, so the storage accounting follows.
         tag_count = len(self._liwan_subject_tags(partners))
@@ -191,10 +203,12 @@ class LiwanCustomersPrivacyHooks(models.AbstractModel):
         banks = self.env['res.partner.bank'].with_context(active_test=False).search([('partner_id', 'in', partners.ids)])
         for bank in banks:
             bank.with_context(tracking_disable=True).write({'active': False, 'acc_number': ERASED_ACCOUNT % bank.id, 'acc_holder_name': False})
+        retained = self._liwan_subject_retained_tax_residence(partners)
         for party in partners:
+            residence = {} if party in retained else {'liwan_non_resident': False}
             service._liwan_write(party.with_context(tracking_disable=True), {
                 'name': ERASED_NAME % party.id, 'phone': False, 'email': False, 'active': False,
-                PROPERTIES_FIELD: False,
+                PROPERTIES_FIELD: False, **residence,
             })
             with marked(self.env, {PRIVACY_MARKER: party.ids}):
                 party.with_context(tracking_disable=True).write({name: False for name in sorted(PRIVACY_WRITE_FIELDS) if name in party._fields})

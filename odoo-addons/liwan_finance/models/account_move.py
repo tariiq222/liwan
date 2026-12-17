@@ -14,6 +14,7 @@ from .credit_limit import (
 )
 from .payment_transaction import remember_invoices
 from .purchase_tax import require_valid_move_taxes
+from .vendor_withholding import check_manual_payment_entry, check_partial
 from odoo.addons.liwan_core.models.protected_write import marked
 from odoo.addons.liwan_finance.models.posting_gate import (
     PostingKind,
@@ -37,6 +38,15 @@ CHEQUE_DEPOSIT = object()
 
 class AccountPartialReconcile(models.Model):
     _inherit = 'account.partial.reconcile'
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        """Every payable match (registration, allocation, bank matching, a direct ORM reconcile) passes the vendor
+        withholding guard; a refusal rolls the whole reconciliation back."""
+        partials = super().create(vals_list)
+        for partial in partials:
+            check_partial(partial)
+        return partials
 
     def _create_tax_cash_basis_moves(self):
         with marked(self.env, {_CASH_BASIS: self.ids}):
@@ -249,6 +259,13 @@ class AccountMove(models.Model):
         before the post). The gate checks the kind against the registry, so a name sent from outside never counts."""
         return self.with_context(liwan_posting_kind=self._liwan_posting_kinds()[name], _liwan_origin=_KIND)
 
+    @api.model
+    def _liwan_creating_exchange_difference(self):
+        """Whether this environment is stock creating the rate difference entries of a reconciliation
+        (``account.move.line._create_exchange_difference_moves``, marked as the ``exchange_difference`` kind)."""
+        return (self.env.context.get('_liwan_origin') is _KIND
+                and self.env.context.get('liwan_posting_kind') == self._liwan_posting_kinds()['exchange_difference'])
+
     def _liwan_posting_kind(self):
         """The kind of this move: the one its caller marked, else what its stored facts say it is."""
         self.ensure_one()
@@ -319,6 +336,7 @@ class AccountMove(models.Model):
         control.lock_documents(controlled)
         self._liwan_require_postable(soft)
         self.invoice_line_ids._liwan_require_kept_taxes()
+        today = fields.Date.context_today(self)
         for move in self:
             if move.liwan_check_deposit_id or move.liwan_bounced_payment_id:
                 control.check_post_right(move, 'payments')
@@ -326,7 +344,9 @@ class AccountMove(models.Model):
                 require_valid_move_taxes(move)
             if move.origin_payment_id and not control.is_posting(move.origin_payment_id) and not move._liwan_posting_kind().system:
                 raise PostingRefused(self.env._('Post the originating payment instead.'), 'invalid_state')
-        today = fields.Date.context_today(self)
+            if not (soft and move.date > today):
+                # Checked when the entry posts, a scheduled or approved one included, not when it is scheduled.
+                check_manual_payment_entry(move)
         ready = controlled.filtered(lambda move: not soft or move.date <= today)
         for move in controlled - ready:
             control.check_schedule(move, move.auto_post if move.auto_post != 'no' else 'at_date')

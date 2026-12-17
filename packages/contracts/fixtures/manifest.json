@@ -89,6 +89,14 @@
       "schema": "FinanceChequeDepositDetailSchema"
     },
     {
+      "name": "finance/payment-withholding-preview",
+      "addon": "liwan_finance",
+      "method": "POST",
+      "route": "/api/v1/finance/payments/withholding-preview",
+      "status": 200,
+      "schema": "FinancePaymentWithholdingPreviewSchema"
+    },
+    {
       "name": "finance/entry-list",
       "addon": "liwan_finance",
       "method": "GET",

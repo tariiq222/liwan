@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import { FinanceAnalyticDistributionInputSchema } from './analytic'
 import { FinancePurchaseNatureSchema } from './fiscal-positions'
+import { FinanceWithholdingKindSchema } from './payments'
+import { FinanceVendorWithholdingSchema } from './settings'
 import { currency, day, FinanceRefSchema, id, money, PATCH_MESSAGE, requirePatchField, text } from './shared'
 
 export const FinanceWritableMoveTypeSchema = z.enum(['out_invoice', 'in_invoice', 'out_refund', 'in_refund'])
@@ -72,17 +74,55 @@ export const FinanceInvoiceTaxPreviewRequestSchema = z.object({
   lines: z.array(FinanceInvoiceTaxPreviewLineInputSchema).min(1),
 }).strict()
 
+/**
+ * A tax of an invoice line (invoice detail and tax preview): its ref and `withholding`, the kind of withholding tax it is
+ * (`D` deducted from the payment, `G` borne by the company), read from the tax itself whatever the setting or the
+ * vendor; null for any other tax.
+ */
+export const FinanceLineTaxSchema = FinanceRefSchema.extend({
+  withholding: FinanceWithholdingKindSchema.nullable(),
+}).strict()
+
 export const FinanceInvoiceTaxPreviewLineSchema = z.object({
-  taxes: z.array(FinanceRefSchema),
+  taxes: z.array(FinanceLineTaxSchema),
   untaxed: z.number(),
   tax: z.number(),
   total: z.number(),
+}).strict()
+
+/** The Saudi withholding categories of the stock chart, each with a gross (`G`) and a deducted (`D`) tax. */
+export const FinanceWithholdingCategorySchema = z.enum([
+  'rental', 'tickets_or_air_freight', 'international_telecommunication', 'distributed_profits',
+  'insurance_and_reinsurance', 'royalties', 'others', 'managerial',
+])
+
+/** A withholding tax the company can put on a service line: `D` deducted from the payment, `G` borne by the company. */
+export const FinanceInvoiceWithholdingOptionSchema = z.object({
+  tax: FinanceRefSchema,
+  kind: FinanceWithholdingKindSchema,
+  category: FinanceWithholdingCategorySchema,
+  rate: z.number(),
+  /** The stock chart ships the deducted taxes archived: a tax manager activates one before it is used. */
+  active: z.boolean(),
+}).strict()
+
+/**
+ * The withholding prompt: `applicable` once the company's `vendor_withholding` is `suggest` or `enforce` and the bill
+ * of a non-resident vendor has a service line; `options` and `missing_line_indexes` are empty otherwise. The selection
+ * itself is a tax in the line's `tax_ids`.
+ */
+export const FinanceInvoiceWithholdingPreviewSchema = z.object({
+  mode: FinanceVendorWithholdingSchema,
+  applicable: z.boolean(),
+  options: z.array(FinanceInvoiceWithholdingOptionSchema),
+  missing_line_indexes: z.array(z.number().int().nonnegative()),
 }).strict()
 
 export const FinanceInvoiceTaxPreviewSchema = z.object({
   fiscal_position: FinanceRefSchema.nullable(),
   lines: z.array(FinanceInvoiceTaxPreviewLineSchema),
   currency,
+  withholding: FinanceInvoiceWithholdingPreviewSchema,
 }).strict()
 
 export const FinancePaymentRegisterSchema = z.object({
@@ -131,7 +171,11 @@ export type FinanceInvoiceCreate = z.infer<typeof FinanceInvoiceCreateSchema>
 export type FinanceInvoicePatch = z.infer<typeof FinanceInvoicePatchSchema>
 export type FinanceInvoiceTaxPreviewLineInput = z.infer<typeof FinanceInvoiceTaxPreviewLineInputSchema>
 export type FinanceInvoiceTaxPreviewRequest = z.infer<typeof FinanceInvoiceTaxPreviewRequestSchema>
+export type FinanceLineTax = z.infer<typeof FinanceLineTaxSchema>
 export type FinanceInvoiceTaxPreviewLine = z.infer<typeof FinanceInvoiceTaxPreviewLineSchema>
+export type FinanceWithholdingCategory = z.infer<typeof FinanceWithholdingCategorySchema>
+export type FinanceInvoiceWithholdingOption = z.infer<typeof FinanceInvoiceWithholdingOptionSchema>
+export type FinanceInvoiceWithholdingPreview = z.infer<typeof FinanceInvoiceWithholdingPreviewSchema>
 export type FinanceInvoiceTaxPreview = z.infer<typeof FinanceInvoiceTaxPreviewSchema>
 export type FinancePaymentRegister = z.infer<typeof FinancePaymentRegisterSchema>
 export type FinancePaymentTransfer = z.infer<typeof FinancePaymentTransferSchema>

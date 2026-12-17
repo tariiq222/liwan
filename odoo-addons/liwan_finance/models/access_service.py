@@ -86,8 +86,10 @@ SHARED_SETUP_MODELS = frozenset({
 # The finance capabilities whose routes read those models: the tax and fiscal-position routes (``finance.taxes.*``;
 # the partner serializer shows a partner's fiscal position only to its holders) and the invoice routes, which resolve
 # and serialize the taxes and the fiscal position of a document (``finance.invoices.*``; ``zatca``, payments and
-# posting depend on them). A ``manage`` or ``post`` key implies its ``read`` key.
-SHARED_SETUP_READERS = ('finance.taxes.read', 'finance.invoices.read')
+# posting depend on them). The payment routes serialize the withholding taxes of a payment and offer the root's
+# withholding taxes to branch payers (``finance.payments.*``), and the bank routes run the vendor withholding guard over
+# the bills they settle (``finance.bank.*``). A ``manage`` or ``post`` key implies its ``read`` key.
+SHARED_SETUP_READERS = ('finance.taxes.read', 'finance.invoices.read', 'finance.payments.read', 'finance.bank.read')
 
 
 class LiwanFinanceAccessService(models.AbstractModel):
