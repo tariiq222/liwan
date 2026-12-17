@@ -3,6 +3,7 @@ from odoo import api, models
 from odoo.exceptions import ValidationError
 
 from .finance_settings import RULES_WITH_REVIEW
+from .safe_regex import check
 
 
 class AccountReconcileModel(models.Model):
@@ -40,6 +41,12 @@ class AccountReconcileModel(models.Model):
         return super().action_set_auto_reconcile()
 
     def _liwan_is_configured(self):
-        """Whether every counterpart line of the rule names its account (the rules stock seeds name none)."""
+        """Whether the rule can propose: every counterpart line names its account (the rules stock seeds name none) and
+        every pattern it holds is inside the bounded subset of ``safe_regex``, so a stored pattern that is not is never run."""
         self.ensure_one()
-        return bool(self.line_ids) and all(line.account_id for line in self.line_ids)
+        if not (self.line_ids and all(line.account_id for line in self.line_ids)):
+            return False
+        patterns = [line.amount_string for line in self.line_ids if line.amount_type == 'regex']
+        if self.match_label == 'match_regex':
+            patterns.append(self.match_label_param or '')
+        return not any(check(pattern) for pattern in patterns)

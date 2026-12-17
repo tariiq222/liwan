@@ -17,10 +17,18 @@ from dataclasses import dataclass, field
 from odoo import Command, fields
 from odoo.tools import html2plaintext
 
+from .safe_regex import compile_safe, search
 from odoo.addons.liwan_finance.serializers.analytic import distribution_shares
 
 PERCENTAGE_TYPES = ('percentage', 'percentage_st_line')
-AMOUNT_NUMBER = re.compile(r'([\d,.]+)[.,](\d*)')
+# Digits and separators of Arabic and Persian labels read as the ASCII ones a number is parsed from.
+ASCII_DIGITS = str.maketrans({
+    **{chr(0x0660 + digit): str(digit) for digit in range(10)}, **{chr(0x06F0 + digit): str(digit) for digit in range(10)},
+    '\u066b': '.', '\u066c': ',',
+})
+AMOUNT_TEXT = re.compile(r'[0-9][0-9.,]*')
+FIRST_GROUP = re.compile(r'[1-9][0-9]{0,2}')
+GROUP = re.compile(r'[0-9]{3}')
 
 
 def line_amounts(line):
@@ -46,31 +54,64 @@ def line_amounts(line):
 def _label_test(mode, parameter):
     """``text -> bool`` for a label condition: a case-insensitive substring, or a regular expression searched in the text."""
     if mode == 'match_regex':
-        pattern = re.compile(parameter or '', re.IGNORECASE)
-        return lambda text: bool(pattern.search(text))
+        pattern = compile_safe(parameter or '', re.IGNORECASE)
+        return lambda text: bool(search(pattern, text))
     needle = (parameter or '').lower()
     return lambda text: needle in text.lower()
 
 
-def _extract_amount(pattern, texts):
-    """The amount a ``regex`` rule line reads from the first text it matches, or 0.0.
+def _grouped(text, separator):
+    """The digits of ``text`` when ``separator`` only groups its thousands (``1,250,000``), else None."""
+    groups = text.split(separator)
+    if FIRST_GROUP.fullmatch(groups[0]) and all(GROUP.fullmatch(group) for group in groups[1:]):
+        return ''.join(groups)
+    return None
 
-    Two capture groups are the integer and the decimal part; otherwise the match is a number whose last separator
-    (``.`` or ``,``) starts the decimals, or a whole number without any.
+
+def parse_amount(text, decimals):
+    """The number written in ``text``, or None when it can be read two ways or is not a number.
+
+    The last separator is the decimal mark when both ``.`` and ``,`` appear (the other only groups thousands); a
+    separator that repeats groups thousands; a single separator followed by exactly three digits groups thousands in a
+    currency of at most two decimals (``1,250`` is 1250) and is ambiguous in one of three (``1,250`` is 1.250 or 1250),
+    and any other single separator is the decimal mark. Digits and separators of Arabic labels are read as ASCII ones.
+    """
+    text = text.translate(ASCII_DIGITS).strip()
+    if not AMOUNT_TEXT.fullmatch(text):
+        return None
+    marks = {char for char in text if char in '.,'}
+    if not marks:
+        return float(text)
+    if len(marks) == 2:
+        mark = text[max(text.rfind('.'), text.rfind(',')):][0]
+        integer, _mark, fraction = text.rpartition(mark)
+        grouped = _grouped(integer, ',' if mark == '.' else '.') if mark not in integer else None
+        return float(f'{grouped}.{fraction or 0}') if grouped else None
+    mark = marks.pop()
+    if text.count(mark) > 1:
+        grouped = _grouped(text, mark)
+        return float(grouped) if grouped else None
+    integer, fraction = text.split(mark)
+    if len(fraction) == 3 and FIRST_GROUP.fullmatch(integer):
+        return float(integer + fraction) if decimals < 3 else None
+    return float(f'{integer}.{fraction or 0}')
+
+
+def _extract_amount(pattern, texts, decimals):
+    """The amount a ``regex`` rule line reads from the first text it matches: 0.0 when no text matches, None when the
+    match is not a number ``parse_amount`` can read without guessing (the rule then proposes nothing for the line).
+
+    Two capture groups are the integer and the decimal part; otherwise the match is a number as ``parse_amount`` reads it.
     """
     for text in texts:
-        found = pattern.search(text)
+        found = search(pattern, text)
         if not found:
             continue
         groups = found.groups() or (found.group(0),)
         if len(groups) > 1:
-            integer, decimal = (re.sub(r'\D', '', part or '') for part in groups[:2])
+            integer, decimal = (re.sub(r'\D', '', (part or '').translate(ASCII_DIGITS)) for part in groups[:2])
             return float(f'{integer or 0}.{decimal or 0}')
-        number = AMOUNT_NUMBER.fullmatch(groups[0] or '')
-        if number:
-            return float(re.sub(r'[,.]', '', number.group(1)) + '.' + (number.group(2) or '0'))
-        if (groups[0] or '').isdigit():
-            return float(groups[0])
+        return parse_amount(groups[0] or '', decimals)
     return 0.0
 
 
@@ -144,7 +185,7 @@ def compile_rule(record):
         partners=frozenset(record.match_partner_ids.ids),
         amount=(record.match_amount, record.match_amount_min, record.match_amount_max) if record.match_amount else None,
         label=_label_test(record.match_label, record.match_label_param) if record.match_label else None,
-        patterns={line.id: re.compile(line.amount_string) for line in lines if line.amount_type == 'regex'},
+        patterns={line.id: compile_safe(line.amount_string) for line in lines if line.amount_type == 'regex'},
         shares=distribution_shares(lines),
     )
 
@@ -181,7 +222,8 @@ def _fiscal_position(cache, partner):
 
 
 def _rule_line_amount(rule_line, pattern, remaining, line_amount, texts, currency):
-    """What ``rule_line`` books of ``remaining`` (signed; the amount it must clear), in the transaction currency."""
+    """What ``rule_line`` books of ``remaining`` (signed; the amount it must clear), in the transaction currency; None for
+    an amount read from the label that cannot be read without guessing."""
     sign = 1 if remaining > 0 else -1
     if rule_line.amount_type == 'percentage':
         return currency.round(remaining * rule_line.amount / 100.0)
@@ -189,7 +231,8 @@ def _rule_line_amount(rule_line, pattern, remaining, line_amount, texts, currenc
         return currency.round(abs(line_amount) * rule_line.amount / 100.0 * sign)
     if rule_line.amount_type == 'fixed':
         return currency.round(rule_line.amount * sign)
-    return currency.round(_extract_amount(pattern, texts) * sign)
+    amount = _extract_amount(pattern, texts, currency.decimal_places)
+    return None if amount is None else currency.round(amount * sign)
 
 
 def compute_lines(line, rule, residual, residual_company, fiscal_positions):
@@ -199,7 +242,8 @@ def compute_lines(line, rule, residual, residual_company, fiscal_positions):
     signed as a journal item (a bank fee leaves a debit to book). A line is computed in the transaction currency,
     taxes included, and each amount reaches the company currency at the rate ``residual_company / residual``, the one the
     bank applied; when the lines clear the transaction the rounding of the company currency is settled on the largest
-    one, so both currencies clear together.
+    one, so both currencies clear together. A rule that reads an amount from the label and cannot read it without guessing
+    books nothing.
     """
     currency, line_amount, _company_amount = line_amounts(line)
     company_currency = line.company_id.currency_id
@@ -210,6 +254,8 @@ def compute_lines(line, rule, residual, residual_company, fiscal_positions):
         if currency.is_zero(remaining):
             break
         amount = _rule_line_amount(rule_line, rule.patterns.get(rule_line.id), remaining, line_amount, texts, currency)
+        if amount is None:
+            return Computation(lines=[], total=0.0, company_total=0.0, balanced=False, has_tax=rule.has_tax)
         if currency.is_zero(amount):
             continue
         sign = 1 if amount > 0 else -1

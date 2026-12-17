@@ -1,5 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The bank reconciliation rules: their routes, validation, access and the guard that keeps them manual."""
+from time import monotonic
+
 from odoo import Command
 from odoo.exceptions import ValidationError
 from odoo.tests import tagged
@@ -160,6 +162,65 @@ class TestFinanceReconcileModels(LiwanFinanceOcaCase):
                 result = self.api('POST', RULES, json=self.body(**overrides))
                 self.assertRefused(result, 422, 'invalid', field)
         self.assertRefused(self.api('POST', RULES, json={'lines': [self.line()]}), 422, 'invalid', 'name')
+
+    def test_a_pattern_that_could_backtrack_without_bound_is_422_invalid_and_quick(self):
+        bad = (
+            r'(a+)+$', r'(a|a)*b', r'(a*)*', r'(.*a){10}x', r'(a|aa)+', r'(\w+\s?)*$', r'([a-z]+)*x', r'((a|b)c)*',
+            r'(?=a)b', r'(?<!a)b', r'(a)\1', r'(?P<x>a)(?P=x)', r'(?i)a', r'a*a*a*a*b', r'.*\d+.*\d+[.,]\d+', r'a{1000}',
+        )
+        started = monotonic()
+        for pattern in bad:
+            with self.subTest(pattern=pattern):
+                self.assertRefused(
+                    self.api('POST', RULES, json=self.body(match_label='match_regex', match_label_param=pattern)),
+                    422, 'invalid', 'match_label_param',
+                )
+                self.assertRefused(
+                    self.api('POST', RULES, json=self.body(lines=[self.line(amount_type='regex', amount_string=f'({pattern})')])),
+                    422, 'invalid', 'lines[0].amount_string',
+                )
+        rule = self.create()
+        self.assertRefused(
+            self.api('PATCH', f'{RULES}/{rule["id"]}', json={'match_label': 'match_regex', 'match_label_param': r'(a+)+$'}),
+            422, 'invalid', 'match_label_param',
+        )
+        self.assertLess(monotonic() - started, 30)
+
+    def test_ordinary_useful_patterns_are_accepted(self):
+        for pattern in (
+            r'^FEE-\d+$', r'fee.*?(\d+[.,]\d+)', r'(\d{1,3}(?:[.,]\d{3})*[.,]\d{2})', r'^(?:SMS|ATM)\b', r'(?P<amount>\d+(?:[.,]\d+)?)',
+            r'\bVAT\s*(\d+)%', 'رسوم.*?(\\d+)', r'(?:fee )?(\d+)',
+        ):
+            with self.subTest(pattern=pattern):
+                self.create(match_label='match_regex', match_label_param=pattern)
+                self.create(lines=[self.line(amount_type='regex', amount_string=f'({pattern})')])
+
+    def test_a_stored_pattern_outside_the_safe_subset_is_not_usable_and_never_run(self):
+        rule = self.env['account.reconcile.model'].browse(self.create()['id'])
+        rule.write({'match_label': 'match_regex', 'match_label_param': r'(a+)+$'})
+        self.assertFalse(rule._liwan_is_configured())
+        self.assertFalse(self.api('GET', f'{RULES}/{rule.id}').json()['configured'])
+        rule.write({'match_label': 'contains', 'match_label_param': 'fee'})
+        self.assertTrue(rule._liwan_is_configured())
+        rule.line_ids.write({'amount_type': 'regex', 'amount_string': r'((\d+)+)x'})
+        self.assertFalse(rule._liwan_is_configured())
+        self.assertFalse(self.api('GET', f'{RULES}/{rule.id}').json()['configured'])
+
+    def test_changing_the_conditions_or_lines_of_a_rule_removes_its_pending_proposals_and_a_rename_keeps_them(self):
+        rule = self.env['account.reconcile.model'].browse(self.create()['id'])
+        statement = self.env['account.bank.statement'].with_company(self.company).create({
+            'date': '2026-10-31', 'line_ids': [Command.create({'journal_id': self.bank.id, 'date': '2026-10-28', 'payment_ref': 'fee', 'amount': -50})],
+        })
+        for change in (
+            {'match_label_param': 'charge'}, {'match_amount': 'lower', 'match_amount_max': 10}, {'match_journal_ids': [self.bank.id]},
+            {'match_partner_ids': [self.vendor.id]}, {'lines': [self.line(amount_string=50)]},
+        ):
+            with self.subTest(change=change):
+                proposal = self.env['liwan.finance.bank.proposal'].create({'statement_line_id': statement.line_ids.id, 'reconcile_model_id': rule.id})
+                self.assertEqual(self.api('PATCH', f'{RULES}/{rule.id}', json={'name': 'Renamed'}).status_code, 200)
+                self.assertTrue(proposal.exists())
+                self.assertEqual(self.api('PATCH', f'{RULES}/{rule.id}', json=change).status_code, 200)
+                self.assertFalse(proposal.exists())
 
     def test_a_line_cannot_book_a_receivable_payable_liquidity_or_off_balance_account(self):
         for account_type in ('asset_receivable', 'liability_payable', 'asset_cash', 'liability_credit_card', 'off_balance'):

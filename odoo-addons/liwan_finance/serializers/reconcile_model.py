@@ -1,7 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Shapes of the bank reconciliation rules (stock ``account.reconcile.model``) and their counterpart lines."""
-import re
-
 from .analytic import distribution_shares, parse_distribution
 from .common import dump_ref
 from .parsing import (
@@ -14,12 +12,12 @@ from .parsing import (
     require_nonempty,
 )
 from odoo.addons.liwan_api.controllers.common import ApiError
+from odoo.addons.liwan_finance.models.safe_regex import check, compile_safe
 
 MATCH_AMOUNTS = ('lower', 'greater', 'between')
 MATCH_LABELS = ('contains', 'not_contains', 'match_regex')
 AMOUNT_TYPES = ('percentage', 'percentage_st_line', 'fixed', 'regex')
 MAX_LINES = 20
-MAX_REGEX = 255
 RULE_FIELDS = frozenset({
     'name', 'sequence', 'match_journal_ids', 'match_partner_ids', 'match_amount', 'match_amount_min', 'match_amount_max',
     'match_label', 'match_label_param', 'lines',
@@ -65,14 +63,12 @@ def dump_reconcile_models(rules):
 
 
 def _parse_regex(value, field, *, needs_group):
+    """A pattern inside the bounded subset of ``safe_regex`` (it runs on text from the bank), with a capture group when
+    ``needs_group``; 422 ``invalid`` on ``field`` otherwise."""
     text = parse_text(value, field, required=True)
-    if len(text) > MAX_REGEX:
-        raise ApiError(422, 'invalid', f'{field} must be at most {MAX_REGEX} characters', field=field)
-    try:
-        pattern = re.compile(text)
-    except re.error:
-        raise ApiError(422, 'invalid', f'{field} is not a valid regular expression', field=field) from None
-    if needs_group and not pattern.groups:
+    if reason := check(text):
+        raise ApiError(422, 'invalid', f'{field} {reason}', field=field)
+    if needs_group and not compile_safe(text).groups:
         raise ApiError(422, 'invalid', f'{field} needs a capture group around the amount', field=field)
     return text
 

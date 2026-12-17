@@ -27,14 +27,16 @@ export const FinanceReconcileModelLineSchema = z.object({
 /**
  * A bank reconciliation rule. It is always manual: a company that matches with review (`auto_match_scope`) only ever
  * proposes it for a person to confirm. `match_amount_min` applies to `greater` and `between`, `match_amount_max` to `lower`
- * and `between`; a parameter the mode does not use is 0. No journals or partners means any.
+ * and `between`; a parameter the mode does not use is 0. No journals or partners means any. The amount conditions compare
+ * the SIGNED amount of the line (money out is negative), so `lower` 50 matches every outgoing payment: a rule for fees of
+ * at most 50 is `between` -50 and 0. A rule that books a fee with VAT as the whole line needs a price-included tax.
  */
 export const FinanceReconcileModelSchema = z.object({
   id,
   name: z.string(),
   active: z.boolean(),
   sequence: z.number().int().nonnegative(),
-  /** Every counterpart line names its account, so the rule can propose. */
+  /** Every counterpart line names its account and every pattern is inside the accepted subset, so the rule can propose. */
   configured: z.boolean(),
   match_journals: z.array(FinanceRefSchema),
   match_partners: z.array(FinanceRefSchema),
@@ -54,7 +56,12 @@ export const FinanceReconcileModelLineInputSchema = z.object({
   partner_id: id.nullable().optional(),
   label: text.optional(),
   amount_type: FinanceReconcileLineAmountTypeSchema,
-  /** A percentage above 0 and at most 100 (as text or number), a positive fixed amount, or the pattern of a `regex` line. */
+  /**
+   * A percentage above 0 and at most 100 (as text or number), a positive fixed amount, or the pattern of a `regex` line.
+   * A pattern (this one and `match_label_param` with `match_regex`) is a bounded regular expression of at most 255
+   * characters: no backreference or lookaround, no repeated group holding a repetition or an alternation, at most 3 wide
+   * repetitions (`*`, `+`, `{n,}`); the server answers 422 `invalid` on the field otherwise.
+   */
   amount_string: z.union([z.string().min(1).max(255), z.number().positive()]),
   tax_ids: z.array(id).optional(),
   analytic_distribution: FinanceAnalyticDistributionInputSchema.optional(),

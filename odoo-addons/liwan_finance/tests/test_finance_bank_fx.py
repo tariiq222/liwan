@@ -202,3 +202,38 @@ class TestFinanceBankFx(FxRevaluationCase):
         items = self.env['account.bank.statement.line'].browse(line_id).move_id.line_ids
         self.assertEqual(sum(items.mapped('balance')), 0)
         self.assertEqual(sorted(items.filtered(lambda item: item.account_id == self.fees).mapped('amount_currency')), [5, 95])
+
+    def test_a_fixed_amount_rule_is_refused_for_a_line_in_another_currency_whichever_way_it_is_booked(self):
+        self.review()
+        self.rule(name='Fee in USD', sequence=1)
+        body = self.statement([
+            {'date': PAID, 'payment_ref': 'USD fee', 'amount': -420, 'foreign_currency': 'USD', 'amount_currency': -100},
+            {'date': PAID, 'payment_ref': 'USD other fee', 'amount': -420, 'foreign_currency': 'USD', 'amount_currency': -100},
+        ])
+        confirm_line, manual_line = (line['id'] for line in body['lines'])
+        plan = self.api('POST', f'{BANK}/{body["id"]}/auto-reconcile', json={'apply': True}).json()
+        proposal_id = next(item['proposal_id'] for item in plan['proposed'] if item['line_id'] == confirm_line)
+        fixed = [{'account_id': self.fees.id, 'amount_type': 'fixed', 'amount_string': 100}]
+        rule = self.rule(name='Fixed SAR fee', match_label_param='nothing here', lines=fixed)
+        # reconciling by hand with a rule whose fixed amount is in the company currency
+        result = self.api('POST', f'{BANK_LINES}/{manual_line}/reconcile', json={'reconcile_model_id': rule['id']})
+        self.assertRefused(result, 422, 'invalid', 'reconcile_model_id')
+        self.assertFalse(self.env['account.bank.statement.line'].browse(manual_line).is_reconciled)
+        # the rule of a pending proposal rewritten to fixed amounts behind the API's back is no longer usable for it
+        proposed_rule = self.env['account.reconcile.model'].browse(plan['proposed'][0]['rule']['id'])
+        proposed_rule.line_ids.write({'amount_type': 'fixed', 'amount_string': '100'})
+        result = self.api('POST', f'{BANK_LINES}/{confirm_line}/proposal/confirm', json={'proposal_id': proposal_id})
+        self.assertRefused(result, 422, 'rule_inactive')
+        self.assertFalse(self.env['account.bank.statement.line'].browse(confirm_line).is_reconciled)
+
+    def test_a_rule_patched_to_fixed_amounts_loses_the_proposals_it_made_for_a_line_in_another_currency(self):
+        self.review()
+        rule = self.rule()
+        body = self.statement([{'date': PAID, 'payment_ref': 'USD fee', 'amount': -420, 'foreign_currency': 'USD', 'amount_currency': -100}])
+        line_id = body['lines'][0]['id']
+        [proposed] = self.api('POST', f'{BANK}/{body["id"]}/auto-reconcile', json={'apply': True}).json()['proposed']
+        fixed = [{'account_id': self.fees.id, 'amount_type': 'fixed', 'amount_string': 100}]
+        self.assertEqual(self.api('PATCH', f'{RULES}/{rule["id"]}', json={'lines': fixed}).status_code, 200)
+        result = self.api('POST', f'{BANK_LINES}/{line_id}/proposal/confirm', json={'proposal_id': proposed['proposal_id']})
+        self.assertRefused(result, 409, 'conflict')
+        self.assertFalse(self.env['account.bank.statement.line'].browse(line_id).is_reconciled)

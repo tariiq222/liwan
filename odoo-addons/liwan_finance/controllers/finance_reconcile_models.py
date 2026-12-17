@@ -13,6 +13,7 @@ from odoo.addons.liwan_api.controllers.common import (
     parse_positive_int,
     requires_feature,
 )
+from odoo.addons.liwan_finance.models.approval_control import lock
 from odoo.addons.liwan_finance.models.posting_gate import attempt
 from odoo.addons.liwan_finance.serializers.reconcile_model import (
     current_conditions,
@@ -40,6 +41,13 @@ def _find_rule(rule_id):
     if not rule:
         raise MissingError(request.env._('account.reconcile.model %(id)s does not exist', id=rule_id))
     return rule
+
+
+def _drop_pending_proposals(rule):
+    """The proposals of ``rule`` still waiting for a person: its conditions or lines are no longer those that made them."""
+    proposals = request.env['liwan.finance.bank.proposal'].search([('reconcile_model_id', '=', rule.id), ('state', '=', 'pending')])
+    lock(proposals)
+    proposals.unlink()
 
 
 def _condition_values(state, company):
@@ -132,7 +140,10 @@ class FinanceReconcileModelController(http.Controller):
     @api_handler
     @requires_feature('finance.enabled', operation='write')
     def patch_reconcile_model(self, rule_id, **payload):
-        """Corrects a rule; a body with ``lines`` replaces all its counterpart lines."""
+        """Corrects a rule; a body with ``lines`` replaces all its counterpart lines.
+
+        A change of its conditions or lines removes the proposals of it still waiting for a person: they were made by the
+        rule as it was."""
         require_capability('finance.bank.manage')
         rule = _find_rule(rule_id)
         parsed = parse_rule_patch(payload)
@@ -145,6 +156,8 @@ class FinanceReconcileModelController(http.Controller):
             require_plain_distributions(rule.line_ids)
             values['line_ids'] = [*(Command.delete(line.id) for line in rule.line_ids), *_line_commands(parsed['lines'], rule.company_id)]
         attempt(lambda: rule.write(values))
+        if CONDITION_KEYS & parsed.keys() or 'lines' in parsed:
+            _drop_pending_proposals(rule)
         request.env['liwan.finance.audit.event']._liwan_log('reconcile_model_changed', rule, fields_written=values)
         return dump_reconcile_model(rule)
 
@@ -156,9 +169,7 @@ class FinanceReconcileModelController(http.Controller):
         require_capability('finance.bank.manage')
         rule = _find_rule(rule_id)
         rule.active = False
-        request.env['liwan.finance.bank.proposal'].search([
-            ('reconcile_model_id', '=', rule.id), ('state', '=', 'pending'),
-        ]).unlink()
+        _drop_pending_proposals(rule)
         request.env['liwan.finance.audit.event']._liwan_log('reconcile_model_archived', rule)
         return dump_reconcile_model(rule)
 

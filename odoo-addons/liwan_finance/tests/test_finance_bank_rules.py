@@ -15,7 +15,6 @@ from .oca_common import BANK, BANK_LINES, LiwanFinanceOcaCase
 from .write_common import PASSWORD
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_finance.controllers import finance_bank
-from odoo.addons.liwan_finance.models.posting_gate import PostingRefused
 
 RULES = '/api/v1/finance/reconcile-models'
 SETTINGS = '/api/v1/finance/settings'
@@ -90,11 +89,6 @@ class TestFinanceBankRules(LiwanFinanceOcaCase):
         for item in line.move_id.line_ids:
             totals[item.account_id.id] = totals.get(item.account_id.id, 0) + item.balance
         return totals
-
-    def keep_mode(self):
-        """The journal keeps the statement entry and books a mirror entry; that needs a reconcilable suspense account."""
-        self.bank.reconcile_mode = 'keep'
-        self.bank.suspense_account_id.reconcile = True
 
     def proposed_fee(self):
         """A statement with a fee line and a rule that proposes for it; ``(statement, line id, proposal)``."""
@@ -246,6 +240,31 @@ class TestFinanceBankRules(LiwanFinanceOcaCase):
         [proposed] = self.auto(statement['id'])['proposed']
         self.assertEqual([(item['label'], item['amount']) for item in proposed['lines']], [('Read', 12.5), ('Rest', 37.5)])
 
+    def test_a_thousands_separator_in_the_label_is_not_read_as_a_decimal_mark(self):
+        self.review()
+        self.rule(lines=[
+            {'account_id': self.fees.id, 'amount_type': 'regex', 'amount_string': 'FEE ([\\d.,\u066b\u066c]+)', 'label': 'Read'},
+            {'account_id': self.fees.id, 'amount_type': 'percentage', 'amount_string': 100, 'label': 'Rest'},
+        ])
+        for text, read in (('FEE 1,250', 1250), ('FEE 1.250,50', 1250.5), ('FEE 1,250.50', 1250.5), ('FEE 12,50', 12.5), ('FEE \u0661\u066c\u0662\u0665\u0660\u066b\u0665', 1250.5)):
+            with self.subTest(text=text):
+                statement, _lines = self.statement(lines=[{'date': '2026-10-27', 'payment_ref': f'Bank fee {text}', 'amount': -1300}])
+                [proposed] = self.auto(statement['id'])['proposed']
+                self.assertEqual([(item['label'], item['amount']) for item in proposed['lines']], [('Read', read), ('Rest', 1300 - read)])
+
+    def test_an_amount_in_the_label_that_can_be_read_two_ways_proposes_nothing(self):
+        self.review()
+        self.rule(lines=[
+            {'account_id': self.fees.id, 'amount_type': 'regex', 'amount_string': r'FEE ([\d.,]+)', 'label': 'Read'},
+            {'account_id': self.fees.id, 'amount_type': 'percentage', 'amount_string': 100, 'label': 'Rest'},
+        ])
+        for text in ('FEE 1,2,3', 'FEE 1.234,567,8', 'FEE 1,25.0.0'):
+            with self.subTest(text=text):
+                statement, _lines = self.statement(lines=[{'date': '2026-10-27', 'payment_ref': f'Bank fee {text}', 'amount': -1300}])
+                plan = self.auto(statement['id'])
+                self.assertEqual(plan['proposed'], [])
+                self.assertEqual([item['reason'] for item in plan['review']], ['no_match'])
+
     # --- confirming and rejecting ---------------------------------------------------------------------
 
     def test_confirming_books_the_rule_and_the_line_is_reconciled(self):
@@ -344,6 +363,62 @@ class TestFinanceBankRules(LiwanFinanceOcaCase):
         pending = self.proposals(line_id)
         rule.line_ids.account_id = False
         self.assertRefused(self.confirm(line_id, pending.id), 422, 'rule_inactive')
+
+    def test_a_rule_that_no_longer_fits_the_line_is_refused_at_confirmation(self):
+        _statement, line_id, proposal = self.proposed_fee()
+        rule = proposal.reconcile_model_id
+        rule.match_label_param = 'something else'
+        self.assertRefused(self.confirm(line_id, proposal.id), 422, 'rule_inactive')
+        rule.match_label_param = 'fee'
+        rule.match_amount, rule.match_amount_min = 'greater', 0
+        self.assertRefused(self.confirm(line_id, proposal.id), 422, 'rule_inactive')
+        self.assertEqual(proposal.state, 'pending')
+        self.assertFalse(self.env['account.bank.statement.line'].browse(line_id).is_reconciled)
+        rule.match_amount = False
+        self.assertEqual(self.confirm(line_id, proposal.id).status_code, 200)
+
+    def test_changing_a_rule_through_the_api_removes_the_proposals_it_made(self):
+        for change in ({'match_label_param': 'October'}, {'lines': [{'account_id': self.fees.id, 'amount_type': 'percentage', 'amount_string': 100}]}):
+            with self.subTest(change=change):
+                _statement, line_id, proposal = self.proposed_fee()
+                rule_id, proposal_id = proposal.reconcile_model_id.id, proposal.id
+                self.assertEqual(self.api('PATCH', f'{RULES}/{rule_id}', json={'name': 'Renamed'}).status_code, 200)
+                self.assertEqual(self.proposals(line_id).state, 'pending')
+                self.assertEqual(self.api('PATCH', f'{RULES}/{rule_id}', json=change).status_code, 200)
+                self.assertFalse(self.proposals(line_id))
+                self.assertRefused(self.confirm(line_id, proposal_id), 409, 'conflict')
+                self.api('POST', f'{RULES}/{rule_id}/archive', json={})
+
+    def test_a_line_that_became_ambiguous_loses_its_old_pending_proposal(self):
+        self.review()
+        self.rule(match_label_param='Gulf', name='Anything Gulf')
+        statement, lines = self.statement(lines=[
+            {'date': '2026-10-28', 'payment_ref': 'Gulf receipt', 'partner_id': self.partner.id, 'amount': 115},
+        ])
+        line_id = next(iter(lines.values()))
+        self.assertEqual(len(self.auto(statement['id'], apply=True)['proposed']), 1)
+        self.assertEqual(self.proposals(line_id).state, 'pending')
+        for _ in range(2):
+            self.sale(self.partner, 100, '2026-11-30')
+        dry = self.auto(statement['id'])
+        self.assertEqual([item['reason'] for item in dry['review']], ['ambiguous'])
+        self.assertEqual(self.proposals(line_id).state, 'pending')
+        applied = self.auto(statement['id'], apply=True)
+        self.assertEqual([(item['line_id'], item['reason']) for item in applied['review']], [(line_id, 'ambiguous')])
+        self.assertFalse(self.proposals(line_id))
+
+    def test_a_stored_rule_with_an_unsafe_pattern_proposes_nothing_and_is_refused_by_hand(self):
+        self.review()
+        record = self.env['account.reconcile.model'].browse(self.rule(match_label='match_regex', match_label_param=r'^Bank fee')['id'])
+        statement, lines = self.statement()
+        self.assertEqual(len(self.auto(statement['id'])['proposed']), 1)
+        record.match_label_param = r'(a+)+$'
+        self.assertEqual(self.auto(statement['id'])['proposed'], [])
+        record.match_label_param = r'^Bank fee'
+        record.line_ids.write({'amount_type': 'regex', 'amount_string': r'((\d+)+)x'})
+        self.assertEqual(self.auto(statement['id'])['proposed'], [])
+        result = self.api('POST', f'{BANK_LINES}/{lines["Bank fee October"]}/reconcile', json={'reconcile_model_id': record.id})
+        self.assertRefused(result, 422, 'invalid', 'reconcile_model_id')
 
     def test_leaving_review_rejects_a_confirmation_and_clears_pending_proposals(self):
         _statement, line_id, proposal = self.proposed_fee()
@@ -536,57 +611,6 @@ class TestFinanceBankRules(LiwanFinanceOcaCase):
         self.assertEqual(statement.line_ids.mapped('is_reconciled'), [False, False])
         self.assertEqual(self.receivable(invoice).amount_residual, 115)
 
-    # --- the entry of a reconciliation in keep mode ---------------------------------------------------
-
-    def test_a_kept_entry_is_dated_on_the_line_and_posted_as_a_bank_line_entry(self):
-        self.review()
-        self.keep_mode()
-        self.rule()
-        statement, lines = self.statement()
-        plan = self.auto(statement['id'], apply=True)
-        line_id = lines['Bank fee October']
-        with self.kinds_seen() as seen:
-            result = self.confirm(line_id, plan['proposed'][0]['proposal_id'])
-        self.assertEqual(result.status_code, 200, result.text)
-        self.assertIn('bank_statement_line', seen)
-        kept = self.env['account.bank.statement.line'].browse(line_id)
-        entries = kept.line_ids.matched_debit_ids.debit_move_id.move_id | kept.line_ids.matched_credit_ids.credit_move_id.move_id
-        mirror = entries - kept.move_id
-        self.assertTrue(mirror)
-        self.assertEqual(set(mirror.mapped('date')), {kept.date})
-
-    def test_an_entry_approval_does_not_block_a_kept_bank_reconciliation(self):
-        self.review()
-        self.keep_mode()
-        self.rule()
-        self.user_with('entry_reviewer', ['finance.approvals.review', 'finance.entries.read'])
-        revision = self.configure(modules={'approvals': True})['revision']
-        response = self.api('POST', '/api/v1/finance/approval-processes/entry/default', json={'revision': revision})
-        self.assertEqual(response.status_code, 201, response.text)
-        self.configure(policy={'entry': {'approval': 'always'}})
-        statement, lines = self.statement()
-        plan = self.auto(statement['id'], apply=True)
-        result = self.confirm(lines['Bank fee October'], plan['proposed'][0]['proposal_id'])
-        self.assertEqual(result.status_code, 200, result.text)
-
-    def test_a_kept_entry_is_refused_in_a_locked_period(self):
-        self.keep_mode()
-        line = self.env['account.bank.statement.line'].with_company(self.company).create({
-            'journal_id': self.bank.id, 'date': '2026-10-27', 'payment_ref': 'Kept', 'amount': -50,
-        })
-        self.force_lock('2026-10-31')
-        self.assertEqual(line._reconcile_bank_line_keep_move_vals()['date'], line.date)
-        line.reconcile_data_info = line._default_reconcile_data()
-        account = self.fees
-        data = line.reconcile_data_info
-        for item in data['data']:
-            if item['kind'] == 'suspense':
-                item.update({'kind': 'other', 'account_id': [account.id, account.display_name]})
-        line.reconcile_data_info = line._recompute_suspense_line(data['data'], data['reconcile_auxiliary_id'], line.manual_reference)
-        with self.assertRaises(PostingRefused) as caught:
-            line.reconcile_bank_line()
-        self.assertEqual(caught.exception.code, 'period_locked')
-
 
 class RuleRaceRequest:
     def __init__(self, env):
@@ -723,3 +747,54 @@ class TestFinanceBankRuleRace(TransactionCase):
 
     def test_a_confirmation_while_another_is_in_flight_is_busy(self):
         self._race('confirm', 'confirm', {'conflict'}, commit_first=False)
+
+    def _settle_without_proposal(self, fixture):
+        """The fixture's line has no pending proposal, so a run that applies would have to write one."""
+        company_id, *_rest, proposal_id, _previous, _line_id = fixture
+        with self.registry.cursor() as cursor:
+            api.Environment(cursor, SUPERUSER_ID, {'allowed_company_ids': [company_id]})['liwan.finance.bank.proposal'].browse(proposal_id).unlink()
+            cursor.commit()
+
+    def _apply(self, stub, statement_id):
+        """A function of an environment that runs ``auto-reconcile`` with ``apply`` as the route does."""
+        def run(env):
+            stub.env = env
+            controller = finance_bank.FinanceBankController()
+            return unwrap(finance_bank.FinanceBankController.auto_reconcile)(controller, statement_id, apply=True)
+
+        return run
+
+    def _switch_to_certain_only(self, env, company_id):
+        row = env['liwan.finance.settings']._liwan_row(env['res.company'].browse(company_id))
+        row._liwan_apply_locked(row.revision, {}, {'auto_match_scope': 'certain_only'}, None, None, False)
+
+    def _pending(self, company_id, line_id):
+        with self.registry.cursor() as cursor:
+            env = api.Environment(cursor, SUPERUSER_ID, {'allowed_company_ids': [company_id]})
+            return env['liwan.finance.bank.proposal'].search([('statement_line_id', '=', line_id), ('state', '=', 'pending')]).ids
+
+    def test_a_run_that_applies_waits_for_a_switch_in_flight_and_then_reads_the_new_scope(self):
+        fixture = self._fixture()
+        company_id, _accounts, _bank, statement_id, *_rest, line_id = fixture
+        try:
+            self._settle_without_proposal(fixture)
+            stub = RuleRaceRequest(None)
+            run = self._apply(stub, statement_id)
+            with patch.object(finance_bank, 'request', stub), patch.object(finance_bank, 'require_capability'):
+                with self.registry.cursor() as loser:
+                    loser_env = api.Environment(loser, SUPERUSER_ID, {'allowed_company_ids': [company_id]})
+                    self.assertFalse(loser_env['account.bank.statement.line'].browse(line_id).is_reconciled)
+                    with self.registry.cursor() as switcher:
+                        switcher_env = api.Environment(switcher, SUPERUSER_ID, {'allowed_company_ids': [company_id]})
+                        self._switch_to_certain_only(switcher_env, company_id)
+                        # the switch holds the row of the setting: the run is told the row is busy, not that it may proceed
+                        with self.assertRaises(LiwanAccessRule) as caught:
+                            service_model.retrying(partial(run, loser_env), env=loser_env)
+                        self.assertEqual(caught.exception.code, 'conflict')
+                        switcher.commit()
+                    # it began before the switch committed: its snapshot still reads the old scope, which the lock refuses
+                    answer = service_model.retrying(partial(run, loser_env), env=loser_env)
+            self.assertEqual((answer['scope'], answer['proposed']), ('certain_only', []))
+            self.assertEqual(self._pending(company_id, line_id), [])
+        finally:
+            self._cleanup(fixture)
