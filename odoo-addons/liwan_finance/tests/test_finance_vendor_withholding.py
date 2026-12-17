@@ -12,6 +12,8 @@ from odoo.addons.liwan_finance.models.tenant_export import (
 
 SETTINGS = '/api/v1/finance/settings'
 TAX_PREVIEW = f'{INVOICES}/tax-preview'
+STATEMENTS = '/api/v1/finance/bank-statements'
+STATEMENT_LINES = '/api/v1/finance/bank-statement-lines'
 
 
 class VendorWithholdingCase(LiwanFinanceWriteCase):
@@ -79,6 +81,22 @@ class VendorWithholdingCase(LiwanFinanceWriteCase):
             'move_type': 'in_invoice', 'partner_id': (partner or self.overseas).id, 'invoice_date': day,
             'lines': list(lines), **overrides,
         })
+
+    def payable(self, bill):
+        return self.env['account.move'].browse(bill['id']).line_ids.filtered(
+            lambda line: line.account_id.account_type == 'liability_payable',
+        )
+
+    def statement_line(self, amount=-1000, ref='Overseas rent', partner=None):
+        result = self.api('POST', STATEMENTS, json={
+            'journal_id': self.bank.id, 'date': '2026-10-10',
+            'lines': [{'date': '2026-10-10', 'payment_ref': ref, 'amount': amount, 'partner_id': (partner or self.overseas).id}],
+        })
+        self.assertEqual(result.status_code, 201, result.text)
+        return self.env['account.bank.statement'].browse(result.json()['id'])
+
+    def reconcile(self, statement, items):
+        return self.api('POST', f'{STATEMENT_LINES}/{statement.line_ids.id}/reconcile', json={'move_line_ids': items.ids})
 
 
 @tagged('post_install', '-at_install', 'liwan')

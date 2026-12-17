@@ -13,6 +13,7 @@ tax does: nothing (``off``), a prompt (``suggest``), a refused settlement (``enf
 selected tax. Used by the invoice preview and routes, posting (``purchase_tax.validate_move_taxes``), the payment
 routes, the deferred payment intent and the payable reconciliation guard.
 """
+from collections import defaultdict
 from typing import NamedTuple
 
 from .fiscal_position import (
@@ -217,12 +218,13 @@ def missing_coverage(bills):
     return missing
 
 
-def refusal_details(invoice_ids=(), lines=None, setup=(), full_amount=None):
+def refusal_details(invoice_ids=(), lines=None, setup=(), full_amount=None, partner_ids=()):
     """The ``details`` of every withholding refusal, one shape for all codes: the bills concerned, the uncovered line
-    indexes per bill, the missing setup and, for a split, the amount that pays the bills in full together."""
+    indexes per bill, the missing setup, for a split the amount that pays the bills in full together and, for an entry
+    typed by hand, the non-resident vendors it names that the caller can read."""
     return {
         'invoice_ids': sorted(invoice_ids), 'lines': {str(key): value for key, value in sorted((lines or {}).items())},
-        'setup': list(setup), 'full_amount': full_amount,
+        'setup': list(setup), 'full_amount': full_amount, 'partner_ids': sorted(partner_ids),
     }
 
 
@@ -338,13 +340,13 @@ def check_partial(partial):
         enforced = ((is_non_resident(bill_line.partner_id) or document_non_resident(bill))
                     and mode_for(company) == 'enforce')
         if enforced and _unclassified_payable_settlement(bill_line, other):
-            raise manual_entry_refusal(company)
+            raise manual_entry_refusal(company, bill_line.partner_id.commercial_partner_id)
         if (bill.move_type not in BILL_TYPES or bill_line.account_id.account_type != 'liability_payable'
                 or other.move_id.move_type in ('in_invoice', 'in_refund', 'in_receipt')):
             continue
         if enforced:
             if _manual_payable_entry(other):
-                raise manual_entry_refusal(company)
+                raise manual_entry_refusal(company, bill_line.partner_id.commercial_partner_id)
             missing = move_missing(bill)
             if missing:
                 raise required_refusal(bill.env, {bill.id: missing})
@@ -373,27 +375,91 @@ def advance_refusal(company):
     )
 
 
+def liquidity_accounts(company):
+    """The accounts money leaves ``company`` by: the account, the suspense account and the inbound and outbound
+    outstanding payment accounts of every bank and cash journal of the company and of its ancestors (the account types
+    in ``LIQUIDITY`` count wherever they sit)."""
+    journals = company.env['account.journal'].with_context(active_test=False).search([
+        ('company_id', 'in', ancestor_company_ids(company)), ('type', 'in', ('bank', 'cash')),
+    ])
+    return (journals.default_account_id | journals.suspense_account_id
+            | journals.inbound_payment_method_line_ids.payment_account_id
+            | journals.outbound_payment_method_line_ids.payment_account_id)
+
+
+def _party_totals(lines, sign, keep):
+    """``{commercial party: amount}`` of the ``lines`` that name a party and ``keep`` accepts, debits for ``sign`` 1 and
+    credits (as positive amounts) for ``sign`` -1."""
+    totals = defaultdict(float)
+    for line in lines:
+        if line.partner_id and line.balance * sign > 0 and keep(line):
+            totals[line.partner_id.commercial_partner_id] += line.balance * sign
+    return totals
+
+
+def _unnetted_parties(move):
+    """The non-resident parties ``move`` pays without a bill: those whose debit exceeds their own credits in the entry.
+
+    When the entry credits a money account the debits counted are the party's on every account that is not money, else
+    only on payables. Credits are the party's on accounts that are not money."""
+    company, lines = move.company_id, move.line_ids
+    money = liquidity_accounts(company)
+
+    def on_money(line):
+        return line.account_id.account_type in LIQUIDITY or line.account_id in money
+
+    pays_out = any(line.balance < 0 and on_money(line) for line in lines)
+    debits = _party_totals(lines, 1, lambda line: (
+        not on_money(line) and is_non_resident(line.partner_id)
+        and (pays_out or line.account_id.account_type == 'liability_payable')
+    ))
+    credits = _party_totals(lines, -1, lambda line: not on_money(line))
+    currency = company.currency_id
+    return [party for party, debit in debits.items() if currency.compare_amounts(debit, credits[party]) > 0]
+
+
 def check_manual_payment_entry(move):
-    """Refuse posting ``move`` when it is a journal entry typed by hand (posting kind ``entry``, not a reversal) that pays
-    a non-resident vendor of a company enforcing withholding: a debit on the vendor's payable against a liquidity
-    account is money out with no bill (owner decision ``bill_first``). Every other kind (payment, bank statement line,
-    rate difference, cash basis, revaluation, closing, asset, payroll) and every reversal posts as before."""
-    if (move.move_type != 'entry' or move.reversed_entry_id or move._liwan_posting_kind().name != 'entry'
+    """Refuse posting ``move`` when it is a journal entry typed by hand (posting kind ``entry``) that pays a non-resident
+    vendor of a company enforcing withholding, or hides whom it pays (owner decision ``bill_first``).
+
+    Money out is judged per party. When the entry credits a bank or cash account, an outstanding payments or suspense
+    account of their journals (``liquidity_accounts``) or a credit card, every debit that names a non-resident party on
+    an account that is not money (a payable, a receivable, an expense, a prepayment) must be covered by that party's own
+    credits on accounts that are not money: a netting or a reclassification. A credit on a money account, with no party
+    or with another party is no cover. When the entry credits no money account only the debits on payables are judged,
+    the same way. A debit on a payable that names no party is refused too: nobody can tell whom it pays. An entry that
+    names no party and touches no payable cannot be traced and posts. Every other kind (payment, bank statement line,
+    rate difference, cash basis, revaluation, closing, asset, payroll) posts as before; a reversal is judged by its kind
+    like any entry, so the reversal of a manual payment is a payment."""
+    if (move.move_type != 'entry' or move._liwan_posting_kind().name != 'entry'
             or mode_for(move.company_id) != 'enforce'):
         return
-    lines = move.line_ids
-    if not lines.filtered(lambda line: line.account_id.account_type in LIQUIDITY):
-        return
-    if lines.filtered(lambda line: line.account_id.account_type == 'liability_payable' and line.balance > 0
-                      and is_non_resident(line.partner_id)):
-        raise manual_entry_refusal(move.company_id)
+    if move.line_ids.filtered(lambda line: line.account_id.account_type == 'liability_payable' and line.balance > 0 and not line.partner_id):
+        raise unnamed_vendor_refusal(move.company_id)
+    parties = _unnetted_parties(move)
+    if parties:
+        raise manual_entry_refusal(move.company_id, move.env['res.partner'].concat(*parties))
 
 
-def manual_entry_refusal(company):
+def unnamed_vendor_refusal(company):
     return PostingRefused(
-        company.env._('A journal entry on the payable of a non-resident vendor is not a bill: register the vendor bill and pay it, so its withholding is checked.'),
+        company.env._('Name the vendor on the line: a debit on a payable that names no vendor cannot be checked for withholding.'),
         BILL_FIRST, 'partner_id', details=refusal_details(),
     )
+
+
+def manual_entry_refusal(company, partners):
+    """The refusal naming the non-resident ``partners`` the caller can read (and listing them in ``details``) and the
+    ways out."""
+    env = company.env
+    readable = partners._filtered_access('read')
+    message = env._(
+        'A journal entry cannot pay a non-resident vendor: register the vendor bill and pay it, so its withholding is checked. '
+        'For a netting or a reclassification, set the vendor on the counter line; for a customer refund, use a payment.',
+    )
+    if readable:
+        message += ' ' + env._('Vendors: %(vendors)s.', vendors=', '.join(readable.mapped('display_name')))
+    return PostingRefused(message, BILL_FIRST, 'partner_id', details=refusal_details(partner_ids=readable.ids))
 
 
 def open_customer_credit(payment):

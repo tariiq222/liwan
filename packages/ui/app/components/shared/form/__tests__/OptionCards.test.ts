@@ -47,7 +47,7 @@ describe('SharedOptionCards', () => {
     const busy = await renderShared('OptionCards', { modelValue: 'none', options, label: 'x', busy: true }, {}, { hydrated: true })
     expect(busy).toContain('role="radiogroup"')
     expect(busy).toContain('aria-disabled="true"')
-    expect(busy.match(/disabled=""/g)).toHaveLength(1)
+    expect(busy.match(/ disabled(?=[\s>])/g)).toHaveLength(1)
     const idle = await renderShared('OptionCards', { modelValue: 'none', options, label: 'x' }, {}, { hydrated: true })
     expect(idle).not.toContain('aria-disabled')
   })

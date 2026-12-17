@@ -1170,9 +1170,21 @@ An outgoing payment to a non-resident party is decided by the commercial partner
 `partner_type`: under `enforce` it is refused at creation, edit (partner, type, direction, amount, currency) and every
 posting (route, action offer, approval-driven, ORM) unless it was registered against bills, is a transfer leg, or is a
 refund to a non-resident customer that fits its open receivable credit. A bank line or a payment that settles a
-non-resident vendor's payable credit which is no bill (a manual entry) is refused the same way, and a journal entry
-typed by hand that debits a non-resident vendor's payable against a liquidity account does not post under `enforce`
-(an approved or scheduled one included; reversals and system entries post as before). Rate difference entries settle
+non-resident vendor's payable credit which is no bill (a manual entry) is refused the same way. A journal entry typed
+by hand (posting kind `entry`, a reversal included) is judged per non-resident party under `enforce`. When it credits a
+money account (a bank or cash account, an outstanding payments or suspense account of the company's or its ancestors'
+bank and cash journals, a credit card), every debit that names the party on an account that is not money (a payable, a
+receivable, an expense, a prepayment) must be covered by that party's own credits on accounts that are not money, a
+netting or a reclassification; a credit on money, with no party or with another party is no cover. When it credits no
+money account only the debits on payables are judged, the same way. A debit on a payable that names no party is refused
+(`withholding_bill_first`, "name the vendor on the line"). An entry that names no party and touches no payable cannot be
+traced and posts. So an entry that pays a resident vendor from the bank and also moves a non-resident vendor's debit to
+another account of that vendor posts; "Dr payable / Cr outstanding payments", "Dr expense, vendor named / Cr bank", an
+opening entry that debits a non-resident payable, and a refund to a non-resident customer typed as an entry (use a
+payment) do not. The refusal names the vendors the caller can read and lists them in `details.partner_ids`. An approved
+or scheduled entry is judged when it posts, and the refusal of one scheduled entry leaves the others of the same cron
+run posted (it stays a draft with its schedule off); entries of every other kind (payment, bank statement line, rate
+difference, cash basis, revaluation, closing, asset, payroll) post as before. Rate difference entries settle
 nothing and pass: stock's own (made for a reconciliation, or linked to one) and revaluations, never an entry merely
 in the exchange journal. Two refunds of one open credit are serialized by the company's finance settings fence: a
 later one that read before the first committed is retried on fresh data. A cancelled payment
@@ -1180,7 +1192,7 @@ with withholding lines is not reset to draft (`payment_intent_stale`): register 
 bills, so a concurrent one answers 409 `conflict`. A staged draft carries the derived lines (`liwan.finance.payment.intent` binds them in its fingerprint and compares
 them with a fresh calculation at posting; the approval digest covers them). A payment with withholding lines is never
 allocated again nor unallocated (`withholding_payment_reallocation`): cancel it and register again. A route refusal
-carries the same `details` as the contract and the preview (`invoice_ids`, `lines`, `setup`, `full_amount`). `finance.payments.read` and `finance.bank.read`
+carries the same `details` as the contract and the preview (`invoice_ids`, `lines`, `setup`, `full_amount`, `partner_ids`). `finance.payments.read` and `finance.bank.read`
 also read the root's taxes from a branch (`SHARED_SETUP_READERS`), because their routes serialize and check them. Stock payment withholding lines are created only
 by a registration, written only while their payment posts and never removed but with it.
 

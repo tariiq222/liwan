@@ -103,7 +103,7 @@ describe('useFinancePaymentWithholdingCheck', () => {
     const view = harness()
     const check = view.use(() => useFinancePaymentWithholdingCheck(() => body(1000), () => true))
     await expect.poll(() => view.api.mock.calls.length).toBe(1)
-    view.answerFor(1000).resolve(answer(1000, { withholding_lines: [], blockers: [{ code: 'withholding_required', details: { invoice_ids: [10], lines: { 10: [0] }, setup: [], full_amount: null } }] }))
+    view.answerFor(1000).resolve(answer(1000, { withholding_lines: [], blockers: [{ code: 'withholding_required', details: { invoice_ids: [10], lines: { 10: [0] }, setup: [], full_amount: null, partner_ids: [] } }] }))
     await expect.poll(() => check.value.state).toBe('ready')
     expect(check.value.blocksRegistration).toBe(true)
   })
@@ -113,7 +113,7 @@ describe('useFinancePaymentWithholdingCheck', () => {
     const outbound = ref(true)
     const check = view.use(() => useFinancePaymentWithholdingCheck(() => body(1000), outbound))
     await expect.poll(() => view.api.mock.calls.length).toBe(1)
-    view.answerFor(1000).resolve(answer(1000, { withholding_lines: [], blockers: [{ code: 'withholding_required', details: { invoice_ids: [10], lines: { 10: [0] }, setup: [], full_amount: null } }] }))
+    view.answerFor(1000).resolve(answer(1000, { withholding_lines: [], blockers: [{ code: 'withholding_required', details: { invoice_ids: [10], lines: { 10: [0] }, setup: [], full_amount: null, partner_ids: [] } }] }))
     await expect.poll(() => check.value.blocksRegistration).toBe(true)
 
     outbound.value = false

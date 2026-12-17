@@ -43,7 +43,8 @@ export function withholdingLineState(
 /**
  * The "No tax" switch of a line is about VAT only, and it can be switched back.
  * - On: the line's taxes are remembered and every tax that is not known to be VAT stays (a withholding tax is kept, and so is
- *   a tax whose kind is not known yet, because dropping it would be a guess).
+ *   a tax whose kind is not known yet, because dropping it would be a guess). A withholding tax the line was still waiting
+ *   to keep (`pendingWithholding`) becomes one of its taxes at once, so switching on again before the answer loses nothing.
  * - Off: the remembered taxes come back with the withholding tax the line carries now. With nothing remembered the server
  *   resolves the VAT again and the withholding tax is put back beside it when that answer arrives (`pendingWithholding`).
  */
@@ -51,7 +52,8 @@ export function setLineNoTax(line: InvoiceLineDraft, noTax: boolean, kindOf: Tax
   if (noTax === line.noTax) return
   if (noTax) {
     line.taxMemory = { taxIds: line.taxIds === null ? null : [...line.taxIds] }
-    line.taxIds = (line.taxIds ?? []).filter(id => kindOf(id) !== 'vat')
+    line.taxIds = [...(line.taxIds ?? []).filter(id => kindOf(id) !== 'vat'), ...(line.pendingWithholding ?? [])]
+    delete line.pendingWithholding
     line.noTax = true
     return
   }

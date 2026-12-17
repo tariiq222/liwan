@@ -489,13 +489,18 @@
       "summarySuggested": "The marked service lines have no withholding tax. You can still save and pay the bill.",
       "lineMark": "Line {number}",
       "removed": {
-        "vendor": "The withholding tax you chose for this line was removed because the vendor changed. Choose it again for the new vendor.",
-        "nature": "The withholding tax you chose for this line was removed because the supply nature changed. Choose it again.",
-        "product": "The withholding tax you chose for this line was removed because the product changed. Choose it again.",
-        "defaults": "The withholding tax you chose for this line was removed with the line's taxes, which are back to the defaults. Choose it again."
+        "vendor": "The withholding tax you chose for this line was removed because the vendor changed.",
+        "nature": "The withholding tax you chose for this line was removed because the supply nature changed.",
+        "product": "The withholding tax you chose for this line was removed because the product changed.",
+        "defaults": "The withholding tax you chose for this line was removed with the line's taxes, which are back to the defaults."
       },
       "removedDismiss": "Dismiss",
-      "refusedAskTaxManager": "Ask a tax manager to review the tax setup, then try again."
+      "refusedAskTaxManager": "Ask a tax manager to review the tax setup, then try again.",
+      "removedChooseAgain": "Choose it again.",
+      "pendingTitle": "The server is resolving the taxes of this line. The bill can be saved when it answers.",
+      "pendingFailed": "The taxes of this line could not be resolved, so the bill cannot be saved yet.",
+      "pendingRetry": "Try again",
+      "pendingIncomplete": "Complete the lines of the bill first: the server resolves this line's taxes once they are valid."
     }
   }
 }

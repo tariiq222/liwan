@@ -112,10 +112,10 @@ describe('keeping the first bill of a partial payment', () => {
 describe('blocker bills', () => {
   const bills = [invoice({ id: 10, name: 'BILL/1' }), invoice({ id: 11, name: 'BILL/2' }), invoice({ id: 12, name: null })]
   it('lists only the bills the refusal names, with their uncovered lines', () => {
-    expect(blockerBills({ details: { invoice_ids: [11], lines: { 11: [0, 2] }, setup: [], full_amount: null } }, bills)).toEqual([{ id: 11, name: 'BILL/2', moveType: 'out_invoice', lines: [0, 2] }])
+    expect(blockerBills({ details: { invoice_ids: [11], lines: { 11: [0, 2] }, setup: [], full_amount: null, partner_ids: [] } }, bills)).toEqual([{ id: 11, name: 'BILL/2', moveType: 'out_invoice', lines: [0, 2] }])
   })
   it('names a draft number and leaves out a bill the form does not hold', () => {
-    const named = blockerBills({ details: { invoice_ids: [12, 99], lines: {}, setup: [], full_amount: null } }, bills)
+    const named = blockerBills({ details: { invoice_ids: [12, 99], lines: {}, setup: [], full_amount: null, partner_ids: [] } }, bills)
     expect(named).toEqual([{ id: 12, name: '#12', moveType: 'out_invoice', lines: [] }])
   })
 })

@@ -8,7 +8,7 @@ import PaymentWithholdingPreview from '../PaymentWithholdingPreview.vue'
 
 const row = (kind: 'D' | 'G', stage: FinancePaymentWithholdingLine['stage'], amount = 50): FinancePaymentWithholdingLine =>
   ({ tax: { id: kind === 'D' ? 31 : 32, name: `WHT ${kind}` }, kind, base: 1000, amount, currency: 'SAR', stage })
-const details = { invoice_ids: [], lines: {}, setup: [], full_amount: null }
+const details = { invoice_ids: [], lines: {}, setup: [], full_amount: null, partner_ids: [] }
 const blocker = (code: FinancePaymentWithholdingBlocker['code'], over: Partial<FinancePaymentWithholdingBlocker['details']> = {}): FinancePaymentWithholdingBlocker => ({ code, details: { ...details, ...over } })
 const BILLS = [{ id: 10, name: 'BILL/1', move_type: 'in_invoice', state: 'posted', partner: { id: 1, name: 'Vendor' }, currency: 'SAR', amount_residual: 1000 }, { id: 11, name: 'BILL/2', move_type: 'in_invoice', state: 'posted', partner: { id: 1, name: 'Vendor' }, currency: 'SAR', amount_residual: 500 }] as const
 

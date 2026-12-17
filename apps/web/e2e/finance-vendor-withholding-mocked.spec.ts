@@ -222,6 +222,8 @@ let previewMode: PreviewMode = 'deducted'
 // Test control of the two preview routes: answers are held until released, and the next tax preview can be refused.
 let holdPaymentPreview: Promise<void> | null = null
 let holdTaxPreview: Promise<void> | null = null
+let failNextTaxPreview = false
+let refuseEveryTaxPreview: { field: string; reason: string } | null = null
 let refuseNextTaxPreview: { field: string; reason: string } | null = null
 let taxPreviewRequests: Array<{ lines: Array<{ tax_ids?: number[]; price_unit?: number; purchase_nature?: string | null }> }> = []
 let withholdingMode: 'off' | 'suggest' | 'enforce' = 'enforce'
@@ -256,6 +258,8 @@ function resetState() {
   holdPaymentPreview = null
   holdTaxPreview = null
   refuseNextTaxPreview = null
+  failNextTaxPreview = false
+  refuseEveryTaxPreview = null
   taxPreviewRequests = []
   withholdingMode = 'enforce'
   settingsPatches = []
@@ -367,7 +371,7 @@ function taxPreview(payload: { lines: Array<{ tax_ids?: number[]; purchase_natur
 
 function paymentPreview(body: { invoice_ids: number[]; amount: number }) {
   const base = { amount: body.amount, currency: 'SAR' }
-  const refusal = (code: string, over: Record<string, unknown>) => ({ code, details: { invoice_ids: [], lines: {}, setup: [], full_amount: null, ...over } })
+  const refusal = (code: string, over: Record<string, unknown>) => ({ code, details: { invoice_ids: [], lines: {}, setup: [], full_amount: null, partner_ids: [], ...over } })
   const blocked = (blockers: unknown[]) => ({ ...base, net_amount: body.amount, withholding_lines: [], blockers })
   // Only bill 32 has an uncovered service line; the server names it and its line, not every bill of the batch.
   if (previewMode === 'required') return blocked([refusal('withholding_required', { invoice_ids: [32], lines: { 32: [0] } })])
@@ -413,6 +417,11 @@ async function handleApi(route: Route) {
     const payload = req.postDataJSON()
     taxPreviewRequests.push(payload)
     if (holdTaxPreview) await holdTaxPreview
+    if (failNextTaxPreview) {
+      failNextTaxPreview = false
+      return json(route, 500, { code: 'internal', message: 'boom' })
+    }
+    if (refuseEveryTaxPreview) return json(route, 422, { code: 'invalid', field: refuseEveryTaxPreview.field, message: 'refused by the server', details: { reason: refuseEveryTaxPreview.reason } })
     if (refuseNextTaxPreview) {
       const refusal = refuseNextTaxPreview
       refuseNextTaxPreview = null
@@ -866,6 +875,162 @@ test('FIN-654 a line already on the default taxes that the server refuses offers
   await expect(page.getByTestId('finance-line-taxes-setup-0')).toHaveAttribute('href', /\/settings\/apps\/finance\/taxes/, { timeout: 15_000 })
   await expect(page.getByTestId('finance-line-taxes-reset-0')).toHaveCount(0)
   await expect(noTaxSwitch(page)).not.toBeChecked()
+})
+
+const pendingBill = () => {
+  bills[70] = makeBill(70, {
+    name: null, state: 'draft', residual: 1000, total: 1000,
+    lines: [billLine(701, 'استشارة هندسية', 'service', 1000, [OPTIONS[2]!.tax])],
+  })
+}
+
+test('FIN-656 a bill cannot be saved while a line waits for the server VAT, and the line says so', async ({ page }) => {
+  pendingBill()
+  await openBillEditor(page)
+  await expect(noTaxSwitch(page)).toBeChecked()
+  await expect(lineBox(page, 0)).toHaveAttribute('data-state', 'covered', { timeout: 15_000 })
+  const held = holdUntilReleased()
+  holdTaxPreview = held.held
+  await noTaxSwitch(page).click()
+  await expect(page.getByTestId('finance-line-taxes-pending-0')).toBeVisible()
+  await expect(page.getByTestId('finance-invoice-submit')).toBeDisabled()
+  await page.getByTestId('finance-line-price-0').press('Enter')
+  expect(billPatches).toHaveLength(0)
+  held.release()
+  await expect(page.getByTestId('finance-line-taxes-pending-0')).toHaveCount(0)
+  await expect(page.getByTestId('finance-invoice-submit')).toBeEnabled()
+  rejectBillSave()
+  await page.getByTestId('finance-invoice-submit').click()
+  await expect.poll(() => billPatches.length).toBe(1)
+  expect(billPatches[0]?.lines[0]?.tax_ids).toEqual([107, 211])
+})
+
+test('FIN-657 a failed answer keeps the bill unsaved with a retry that settles the line', async ({ page }) => {
+  pendingBill()
+  await openBillEditor(page)
+  await expect(lineBox(page, 0)).toHaveAttribute('data-state', 'covered', { timeout: 15_000 })
+  failNextTaxPreview = true
+  await noTaxSwitch(page).click()
+  await expect(page.getByTestId('finance-line-taxes-pending-retry-0')).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByTestId('finance-invoice-submit')).toBeDisabled()
+  await page.getByTestId('finance-line-taxes-pending-retry-0').click()
+  await expect(page.getByTestId('finance-line-taxes-pending-0')).toHaveCount(0)
+  await expect(page.getByTestId('finance-invoice-submit')).toBeEnabled()
+  rejectBillSave()
+  await page.getByTestId('finance-invoice-submit').click()
+  await expect.poll(() => billPatches.length).toBe(1)
+  expect(billPatches[0]?.lines[0]?.tax_ids).toEqual([107, 211])
+})
+
+test('FIN-658 switching "No tax" off and on again before the answer loses no withholding', async ({ page }) => {
+  pendingBill()
+  await openBillEditor(page)
+  await expect(lineBox(page, 0)).toHaveAttribute('data-state', 'covered', { timeout: 15_000 })
+  const held = holdUntilReleased()
+  holdTaxPreview = held.held
+  await noTaxSwitch(page).click()
+  await expect(page.getByTestId('finance-line-taxes-pending-0')).toBeVisible()
+  await noTaxSwitch(page).click()
+  await expect(noTaxSwitch(page)).toBeChecked()
+  await expect(page.getByTestId('finance-line-taxes-pending-0')).toHaveCount(0)
+  // Nothing is waiting any more, so the bill can be saved at once and still carries the withholding tax.
+  await expect(page.getByTestId('finance-invoice-submit')).toBeEnabled()
+  rejectBillSave()
+  await page.getByTestId('finance-invoice-submit').click()
+  await expect.poll(() => billPatches.length).toBe(1)
+  expect(billPatches[0]?.lines[0]?.tax_ids).toEqual([211])
+  held.release()
+})
+
+test('FIN-661 while a line waits, an incomplete bill says what to complete, marks the fields on save and then settles and saves', async ({ page }) => {
+  pendingBill()
+  await openBillEditor(page)
+  await expect(lineBox(page, 0)).toHaveAttribute('data-state', 'covered', { timeout: 15_000 })
+  const held = holdUntilReleased()
+  holdTaxPreview = held.held
+  await noTaxSwitch(page).click()
+  await expect(page.getByTestId('finance-line-taxes-pending-0')).toBeVisible()
+  await expect(page.getByTestId('finance-invoice-submit')).toBeDisabled()
+  // A blank second line: nothing is being asked of the server any more, so the line says what is missing and saving can run.
+  await page.getByRole('button', { name: 'إضافة بند' }).click()
+  await expect(page.getByTestId('finance-line-taxes-pending-0')).toContainText('أكمل بنود الفاتورة أولًا')
+  await expect(page.getByTestId('finance-invoice-submit')).toBeEnabled()
+  await page.getByTestId('finance-invoice-submit').click()
+  await expect(page.getByTestId('finance-line-name-1')).toHaveAttribute('aria-invalid', 'true')
+  expect(billPatches).toHaveLength(0)
+  // Completing the line asks the server again; the bill still cannot be saved until it answers.
+  await page.getByTestId('finance-line-name-1').fill('خدمة إضافية')
+  await page.getByTestId('finance-line-price-1').fill('200')
+  await expect(page.getByTestId('finance-line-taxes-pending-0')).toContainText('يحدد الخادم ضرائب هذا البند')
+  await expect(page.getByTestId('finance-invoice-submit')).toBeDisabled()
+  held.release()
+  await expect(page.getByTestId('finance-line-taxes-pending-0')).toHaveCount(0)
+  await expect(page.getByTestId('finance-invoice-submit')).toBeEnabled()
+  rejectBillSave()
+  await page.getByTestId('finance-invoice-submit').click()
+  await expect.poll(() => billPatches.length).toBe(1)
+  expect(billPatches[0]?.lines[0]?.tax_ids).toEqual([107, 211])
+  expect(billPatches[0]?.lines).toHaveLength(2)
+})
+
+test('FIN-662 a lasting refusal of a waiting line is resolved with the default taxes', async ({ page }) => {
+  pendingBill()
+  await openBillEditor(page)
+  await expect(lineBox(page, 0)).toHaveAttribute('data-state', 'covered', { timeout: 15_000 })
+  refuseEveryTaxPreview = { field: 'lines[0].tax_ids', reason: 'withholding_tax_invalid' }
+  await noTaxSwitch(page).click()
+  await expect(page.getByTestId('finance-line-taxes-pending-retry-0')).toBeVisible({ timeout: 15_000 })
+  await page.getByTestId('finance-line-taxes-pending-retry-0').click()
+  // The retry meets the same refusal: the way out is on the line.
+  await expect(page.getByTestId('finance-line-taxes-pending-reset-0')).toBeVisible()
+  await expect(page.getByTestId('finance-invoice-submit')).toBeDisabled()
+  await page.getByTestId('finance-line-taxes-pending-reset-0').click()
+  await expect(page.getByTestId('finance-line-taxes-pending-0')).toHaveCount(0)
+  await expect(page.getByTestId('finance-line-withholding-removed-0')).toContainText('أُزيلت ضريبة الاستقطاع')
+  await expect(noTaxSwitch(page)).not.toBeChecked()
+  await expect(page.getByTestId('finance-invoice-submit')).toBeEnabled()
+  rejectBillSave()
+  await page.getByTestId('finance-invoice-submit').click()
+  await expect.poll(() => billPatches.length).toBe(1)
+  expect(billPatches[0]?.lines[0]).not.toHaveProperty('tax_ids')
+})
+
+test('FIN-659 a kind chosen while the answer loads is ignored and the same choice works afterwards', async ({ page }) => {
+  await openBillEditor(page)
+  await expect(lineBox(page, 0)).toBeVisible({ timeout: 15_000 })
+  await pickCategory(page, 0, /إتاوات/)
+  const kinds = page.getByTestId('finance-line-withholding-kind-0')
+  await expect(kinds.getByRole('radio', { name: /تُخصم من المورّد/ })).toBeChecked()
+  await expect(lineBox(page, 0)).toHaveAttribute('data-state', 'covered')
+  const held = holdUntilReleased()
+  holdTaxPreview = held.held
+  await page.getByTestId('finance-line-price-0').fill('1500')
+  await expect(lineBox(page, 0)).toHaveAttribute('aria-busy', 'true')
+  await expect(kinds).toHaveAttribute('aria-disabled', 'true')
+  // Playwright treats the aria-disabled group as not clickable, so force the click a user would make.
+  await kinds.locator('label.liwan-option-card', { hasText: /تتحملها الشركة/ }).click({ force: true })
+  // The click changed nothing: the deducted card is still the chosen one, natively too.
+  await expect(kinds.getByRole('radio', { name: /تُخصم من المورّد/ })).toBeChecked()
+  await expect(kinds.getByRole('radio', { name: /تتحملها الشركة/ })).not.toBeChecked()
+  held.release()
+  await expect(lineBox(page, 0)).not.toHaveAttribute('aria-busy', 'true')
+  await chooseOption(kinds, /تتحملها الشركة/)
+  await expect(kinds.getByRole('radio', { name: /تتحملها الشركة/ })).toBeChecked()
+  await expect(previewedTaxes(page)).toContainText('استقطاع 15% إتاوات (تتحمله الشركة)')
+})
+
+test('FIN-660 the removed-withholding notice asks to choose again only while the line offers the control', async ({ page }) => {
+  await openBillEditor(page)
+  await expect(lineBox(page, 0)).toBeVisible({ timeout: 15_000 })
+  await pickCategory(page, 0, /إتاوات/)
+  await expect(lineBox(page, 0)).toHaveAttribute('data-state', 'covered')
+  await page.getByTestId('finance-line-purchase-nature-0').click()
+  await page.getByRole('option', { name: /سلع مستوردة/ }).click()
+  const notice = page.getByTestId('finance-line-withholding-removed-0')
+  await expect(notice).toContainText('لأن طبيعة التوريد تغيّرت')
+  // A goods line takes no withholding: the control goes with the answer, and so does the request to choose again.
+  await expect(lineBox(page, 0)).toHaveCount(0)
+  await expect(notice).not.toContainText('اخترها من جديد')
 })
 
 test('FIN-655 the control keeps keyboard focus and ignores input while the next answer loads', async ({ page }) => {

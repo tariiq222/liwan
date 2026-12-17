@@ -2510,8 +2510,20 @@ msgstr "استقطاع هذه الدفعة لا يطابق ضرائب الاست
 #. module: liwan_finance
 #. odoo-python
 #: code:addons/liwan_finance/models/vendor_withholding.py:0
-msgid "A journal entry on the payable of a non-resident vendor is not a bill: register the vendor bill and pay it, so its withholding is checked."
-msgstr "القيد اليومي على حساب الدائنين لمورد غير مقيم ليس فاتورة: سجّل فاتورة المورد وادفعها ليُتحقق من استقطاعها."
+msgid "A journal entry cannot pay a non-resident vendor: register the vendor bill and pay it, so its withholding is checked. For a netting or a reclassification, set the vendor on the counter line; for a customer refund, use a payment."
+msgstr "لا يصحّ أن يدفع قيد يومي لمورد غير مقيم: سجّل فاتورة المورد وادفعها ليُتحقق من استقطاعها. وللمقاصة أو إعادة التصنيف حدّد المورد في السطر المقابل، ولردّ مبلغ لعميل استخدم دفعة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "Vendors: %(vendors)s."
+msgstr "الموردون: %(vendors)s."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "Name the vendor on the line: a debit on a payable that names no vendor cannot be checked for withholding."
+msgstr "حدّد المورد في السطر: لا يمكن فحص الاستقطاع لمدين على حساب الدائنين لا يحمل اسم مورد."
 
 #. module: liwan_finance
 #. odoo-python

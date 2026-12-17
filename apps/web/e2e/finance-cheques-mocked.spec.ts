@@ -77,7 +77,7 @@ let previewBlocked = false
 let previews: FinancePaymentRegister[] = []
 
 function withholdingPreview(body: FinancePaymentRegister) {
-  const blockers = previewBlocked ? [{ code: 'withholding_required', details: { invoice_ids: [31], lines: { 31: [0] }, setup: [], full_amount: null } }] : []
+  const blockers = previewBlocked ? [{ code: 'withholding_required', details: { invoice_ids: [31], lines: { 31: [0] }, setup: [], full_amount: null, partner_ids: [] } }] : []
   return previewBlocked
     ? { amount: body.amount, net_amount: body.amount, currency: 'SAR', withholding_lines: [], blockers }
     : { amount: body.amount, net_amount: body.amount - 50, currency: 'SAR', withholding_lines: [deducted], blockers }
