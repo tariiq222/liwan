@@ -123,7 +123,10 @@ function useInvoiceWrite<T, Answer extends InvoiceWriteAnswer = FinanceInvoiceDe
   })
 }
 
-/** Live non-persisting tax preview computed by the server's fiscal-position and Saudi import VAT resolver. */
+/**
+ * Live non-persisting tax preview computed by the server's fiscal-position and Saudi import VAT resolver. `data` is the answer
+ * for exactly this request or absent: a previous request's answer is never kept (the editor keeps its own prompt control).
+ */
 export function useFinanceInvoiceTaxPreview(
   body: MaybeRefOrGetter<FinanceInvoiceTaxPreviewRequest | null>,
   enabled: MaybeRefOrGetter<boolean> = true,

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { RouteLocationRaw } from 'vue-router'
 import { refDebounced } from '@vueuse/core'
-import type { FinancePurchaseNature } from '@liwan/contracts'
+import type { FinanceInvoiceWithholdingOption, FinancePurchaseNature } from '@liwan/contracts'
 import { focusFormField, type ErrorSummaryItem } from '@liwan/ui/app/utils/formErrors'
 import { ApiError } from '@/composables/useApi'
 import { INVOICE_KINDS, type FinanceMoveType } from './invoiceKinds'
@@ -16,6 +16,7 @@ import {
   estimateInvoiceTotals,
   hasInvoiceErrors,
   invoiceDraftDirty,
+  lineTaxIds,
   newLine,
   offersAssetProfile,
   offersProduct,
@@ -27,10 +28,15 @@ import {
 import { formatAmount } from './formatAmount'
 import { lineAmount } from '@/components/shared/form/lineEditor'
 import PartnerPicker from './PartnerPicker.vue'
+import InvoiceLineWithholding from './InvoiceLineWithholding.vue'
+import { applyLineWithholding, selectedWithholding, setLineNoTax } from './invoiceWithholding'
 import { financeErrorMessage } from '../financeErrors'
 import { financeErrorKey } from './invoiceErrors'
 import { useCreateFinanceInvoice, useFinanceInvoiceTaxPreview, usePatchFinanceInvoice } from '@/composables/finance/useFinanceInvoices'
 import { useSetupPaymentTerms, useSetupTaxes } from '@/composables/finance/useFinanceRecords'
+import { financeSetupScopeToken } from '@/composables/finance/financeFiscalSetup'
+import { useFinanceSetupScope } from '@/composables/finance/useFinanceSetup'
+import { useInvoiceWithholdingPrompt } from '@/composables/finance/useInvoiceWithholdingPrompt'
 import { useFinanceAssetProfiles } from '@/composables/finance/useFinanceAssets'
 
 // The editor of a document: the create panel (a new draft) and the record page's edit mode (the draft's header and
@@ -115,11 +121,11 @@ function pickPurchaseNature(index: number, value: unknown) {
 const previewRequest = computed(() => buildTaxPreviewRequest(props.moveType, draft, props.recordId))
 const debouncedPreviewRequest = refDebounced(previewRequest, 250)
 const taxPreview = useFinanceInvoiceTaxPreview(debouncedPreviewRequest, () => hydrated.value && can('finance.invoices.manage'))
-const livePreview = computed(() => {
-  const data = taxPreview.data.value
-  return data && data.lines.length === draft.lines.length ? data : null
-})
-const previewError = computed(() => taxPreview.error.value ?? null)
+// Everything the server answered counts only for exactly the request now on screen: the debounce, a pending request or an
+// edit that empties the request never leave an old answer feeding a total, a resolved tax, a missing mark or a pick.
+const answersCurrentRequest = computed(() => previewRequest.value !== null && JSON.stringify(debouncedPreviewRequest.value) === JSON.stringify(previewRequest.value))
+const livePreview = computed(() => answersCurrentRequest.value ? taxPreview.data.value ?? null : null)
+const previewError = computed(() => answersCurrentRequest.value ? taxPreview.error.value ?? null : null)
 const previewErrorMessage = computed(() => previewError.value ? financeErrorMessage(previewError.value, financeErrorKey, t) : '')
 const previewErrorReason = computed(() => (previewError.value instanceof ApiError && typeof previewError.value.details?.reason === 'string'
   ? previewError.value.details.reason
@@ -129,6 +135,33 @@ const previewErrorField = computed(() => (previewError.value instanceof ApiError
 function linePreviewError(index: number, fieldName: 'purchase_nature' | 'tax_ids'): string | undefined {
   if (previewErrorField.value === `lines[${index}].${fieldName}`) return previewErrorMessage.value
   return undefined
+}
+
+// The withholding prompt the server resolved for this bill; the chosen tax becomes one of the line's tax ids. Only the
+// answer to the request on screen marks lines or resolves taxes (`withholdingPrompt`); the control itself stays mounted
+// from the last answer for the same vendor and company (`prompt.control`), also while a request loads or is refused.
+const withholdingPrompt = computed(() => livePreview.value?.withholding ?? null)
+const { scope: setupScope } = useFinanceSetupScope()
+const promptKey = computed(() => `${setupScope.value ? financeSetupScopeToken(setupScope.value) : 'none'}:${props.moveType}:${draft.partnerId ?? 0}`)
+const prompt = useInvoiceWithholdingPrompt({ fresh: withholdingPrompt, key: promptKey, lines: () => draft.lines })
+const canReadTaxes = computed(() => can('finance.taxes.read'))
+// The control is usable on a fresh answer, or when the last request was refused (the user must be able to correct the line from
+// the options last shown); never while an older answer merely holds it in place. A line whose taxes the server has not
+// resolved for this request cannot be written blind either.
+const lineTaxesKnown = (line: InvoiceFormDraft['lines'][number], index: number) => lineTaxIds(line) !== null || !!livePreview.value?.lines[index]
+const withholdingUsable = (line: InvoiceFormDraft['lines'][number], index: number) => lineTaxesKnown(line, index) && (!prompt.stale.value || previewError.value !== null)
+function pickWithholding(index: number, option: FinanceInvoiceWithholdingOption | null) {
+  const line = draft.lines[index]
+  const options = prompt.control.value?.options
+  if (!line || !options) return
+  // Without the taxes the server resolved for this very request, its own default stays; the choice is not written blind.
+  applyLineWithholding(line, options, option, livePreview.value?.lines[index]?.taxes.map(tax => tax.id) ?? null)
+}
+// A first answer refused with no options to show has no control: the line's taxes go back to the server's default instead.
+function resetLineTaxes(index: number) {
+  const line = draft.lines[index]
+  if (!line) return
+  line.taxIds = line.noTax ? [] : null
 }
 
 const hasGoodsImport = computed(() => showPurchaseNature.value && draft.lines.some(line => line.purchaseNature === 'goods'))
@@ -293,6 +326,15 @@ async function submit() {
           </UAlert>
 
           <UAlert
+            v-if="withholdingPrompt?.applicable && withholdingPrompt.missing_line_indexes.length"
+            :color="withholdingPrompt.mode === 'enforce' ? 'error' : 'warning'"
+            variant="subtle"
+            icon="i-lucide-triangle-alert"
+            :title="t(withholdingPrompt.mode === 'enforce' ? 'financeDocuments.withholding.summaryRequired' : 'financeDocuments.withholding.summarySuggested')"
+            :description="withholdingPrompt.missing_line_indexes.map(index => t('financeDocuments.withholding.lineMark', { number: index + 1 })).join(' · ')"
+            data-testid="finance-invoice-withholding-summary"
+          />
+          <UAlert
             v-if="hasGoodsImport"
             color="info"
             variant="subtle"
@@ -336,9 +378,9 @@ async function submit() {
             :disabled="!hydrated || pending"
             @pick="(index, product) => applyLineProduct(draft.lines[index]!, product, draft.currency)"
           >
-            <template #tax="{ line, index, disabled, patch: patchLine }">
+            <template #tax="{ line, index, disabled }">
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <USwitch :model-value="line.noTax" :label="t('financeDocuments.form.noTax')" :disabled="disabled" @update:model-value="value => patchLine({ noTax: value })" />
+                <USwitch :model-value="line.noTax" :label="t('financeDocuments.form.noTax')" :disabled="disabled" @update:model-value="value => setLineNoTax(draft.lines[index]!, value, prompt.control.value?.options ?? [])" />
                 <div v-if="livePreview?.lines[index]" class="flex flex-wrap items-center gap-1.5" :data-testid="`finance-line-preview-taxes-${index}`">
                   <span class="text-xs text-muted">{{ t('financeDocuments.taxPreview.resolvedTaxes') }}:</span>
                   <SharedStatusBadge
@@ -358,6 +400,32 @@ async function submit() {
               </div>
             </template>
             <template v-if="showPurchaseNature || showAssetProfile" #extra="{ line, index, disabled, patch: patchLine }">
+              <InvoiceLineWithholding
+                v-if="prompt.control.value && prompt.state(line, index)"
+                :options="prompt.control.value.options"
+                :mode="prompt.control.value.mode"
+                :state="prompt.state(line, index)!"
+                :selected="selectedWithholding(prompt.control.value.options, lineTaxIds(line))"
+                :index="index"
+                :disabled="disabled || !withholdingUsable(line, index)"
+                :updating="prompt.stale.value"
+                :can-read-taxes="canReadTaxes"
+                :error="linePreviewError(index, 'tax_ids')"
+                @select="option => pickWithholding(index, option)"
+              />
+              <UAlert
+                v-else-if="linePreviewError(index, 'tax_ids')"
+                color="error"
+                variant="subtle"
+                icon="i-lucide-octagon-alert"
+                :title="t('financeDocuments.withholding.refusedTitle')"
+                :description="linePreviewError(index, 'tax_ids')"
+                :data-testid="`finance-line-taxes-refused-${index}`"
+              >
+                <template #actions>
+                  <UButton type="button" color="neutral" variant="outline" size="lg" icon="i-lucide-rotate-ccw" :disabled="disabled" :label="t('financeDocuments.withholding.resetTaxes')" :data-testid="`finance-line-taxes-reset-${index}`" @click="resetLineTaxes(index)" />
+                </template>
+              </UAlert>
               <div class="liwan-auto-grid">
                 <UFormField
                   v-if="showPurchaseNature"

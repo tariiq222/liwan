@@ -3,14 +3,16 @@ import type { RouteLocationRaw } from 'vue-router'
 import type { FinanceInvoice, FinancePaymentDetail } from '@liwan/contracts'
 import { refDebounced } from '@vueuse/core'
 import { useFinanceInvoicesByIds, useFinanceOpenInvoices } from '@/composables/finance/useFinanceInvoices'
-import { useFinancePaymentJournals, useRegisterFinancePayment } from '@/composables/finance/useFinancePayments'
+import { useFinancePaymentJournals, useFinancePaymentWithholdingCheck, useRegisterFinancePayment } from '@/composables/finance/useFinancePayments'
 import { financeErrorMessage } from '../financeErrors'
 import { financeErrorKey } from '../invoices/invoiceErrors'
 import { invoiceTitle } from '../invoices/invoiceKinds'
 import { formatAmount } from '../invoices/formatAmount'
 import Money from '../invoices/Money.vue'
+import PaymentWithholdingPreview from './PaymentWithholdingPreview.vue'
 import {
   buildPaymentRegister,
+  firstBillOnly,
   paymentBatchProblem,
   paymentDirection,
   paymentDue,
@@ -59,17 +61,38 @@ const attempted = ref(false)
 const saved = ref(false)
 const error = ref('')
 const errors = computed(() => validatePaymentDraft(draft, due.value))
+const { can } = useAccess()
+// Vendor withholding: the server previews what the registration would deduct (a payment out only) and refuses what it cannot settle.
+const registerBody = computed(() => ready.value && !Object.keys(errors.value).length ? buildPaymentRegister(selectedIds.value, draft) : null)
+// An outbound payment is registered only with a settled preview of exactly the body being sent: a delayed, failed or older answer never counts.
+const withholding = useFinancePaymentWithholdingCheck(registerBody, () => direction.value === 'outbound' && can('finance.payments.manage'), hydrated)
 const shown = computed(() => attempted.value ? errors.value : {})
 const dirty = computed(() => !saved.value && (amountTouched.value || !!draft.memo.trim() || selectedIds.value.join() !== props.invoiceIds.join()))
 const pending = computed(() => register.isPending.value)
+
+// Keeping the first bill alone makes the amount follow what that bill leaves due, so a partial amount typed for several bills never exceeds it.
+function keepFirstBill() {
+  const kept = firstBillOnly(records.value, selectedIds.value)
+  if (!kept) return
+  selectedIds.value = kept.ids
+  amountTouched.value = false
+  draft.amount = kept.amount
+}
+
+// The server names the amount that pays these bills in full together, the other way out of a split refusal.
+function payInFull(amount: number) {
+  draft.amount = String(amount)
+  amountTouched.value = true
+}
 
 async function submit() {
   if (!hydrated.value || pending.value) return
   attempted.value = true
   error.value = ''
-  if (!ready.value || Object.keys(errors.value).length) return
+  const body = registerBody.value
+  if (!body || withholding.value.blocksRegistration) return
   try {
-    const created = await register.mutateAsync(buildPaymentRegister(selectedIds.value, draft))
+    const created = await register.mutateAsync(body)
     saved.value = true
     await nextTick()
     emit('saved', created)
@@ -134,11 +157,25 @@ async function submit() {
       </div>
     </SharedFormSection>
 
+    <PaymentWithholdingPreview
+      :state="withholding.state"
+      :preview="withholding.preview"
+      :error="withholding.error"
+      :invoices="records"
+      :can-manage-invoices="can('finance.invoices.manage')"
+      :can-read-taxes="can('finance.taxes.read')"
+      :can-manage-taxes="can('finance.taxes.manage')"
+      @keep-first="keepFirstBill"
+      @pay-in-full="payInFull"
+      @retry="withholding.retry()"
+    />
+
     <SharedFormActions>
-      <span class="text-xs text-muted">{{ t('financeDocuments.form.requiredHint') }}</span>
+      <span v-if="withholding.state === 'checking'" class="text-xs text-muted" role="status" data-testid="finance-payment-withholding-checking">{{ t('financeDocuments.payments.withholding.checking') }}</span>
+      <span v-else class="text-xs text-muted">{{ t('financeDocuments.form.requiredHint') }}</span>
       <div class="ms-auto flex flex-wrap items-center gap-2">
         <UButton type="button" color="neutral" variant="outline" :to="backTo" :label="t('app.cancel')" />
-        <UButton type="submit" color="primary" :disabled="!hydrated || pending" :loading="pending" :label="t('financeDocuments.payments.form.submit')" data-testid="finance-payment-submit" />
+        <UButton type="submit" color="primary" :disabled="!hydrated || pending || withholding.blocksRegistration" :loading="pending" :label="t('financeDocuments.payments.form.submit')" data-testid="finance-payment-submit" />
       </div>
     </SharedFormActions>
   </UForm>

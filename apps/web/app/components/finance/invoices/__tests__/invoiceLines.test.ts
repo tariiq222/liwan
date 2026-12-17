@@ -16,6 +16,7 @@ import {
   offersAssetProfile,
   offersProduct,
   offersPurchaseNature,
+  lineTaxIds,
   resetLineTaxesOnPartnerChange,
   validateInvoiceDraft,
   type InvoiceTaxEstimateInput,
@@ -38,6 +39,20 @@ describe('line payload', () => {
 
   it('"no tax" sends an explicit empty tax list', () => {
     expect(buildLinePayload({ ...filled().lines[0]!, noTax: true }).tax_ids).toEqual([])
+  })
+
+  it('"no tax" drops the VAT but still sends a withholding tax the line carries, in the payload and the preview request', () => {
+    const line = { ...filled().lines[0]!, noTax: true, taxIds: [211] }
+    expect(buildLinePayload(line).tax_ids).toEqual([211])
+    expect(lineTaxIds(line)).toEqual([211])
+    expect(lineTaxIds({ noTax: true, taxIds: null })).toEqual([])
+    expect(lineTaxIds({ noTax: false, taxIds: null })).toBeNull()
+    expect(lineTaxIds({ noTax: false, taxIds: [7] })).toEqual([7])
+    const draft = filled()
+    draft.partnerId = 12
+    draft.lines[0]!.noTax = true
+    draft.lines[0]!.taxIds = [211]
+    expect(buildTaxPreviewRequest('in_invoice', draft)?.lines[0]?.tax_ids).toEqual([211])
   })
 
   it('keeps the taxes and account a loaded line already had', () => {
@@ -290,6 +305,13 @@ describe('purchase nature and live tax preview payload', () => {
     resetLineTaxesOnPartnerChange(lines)
     expect(lines[0]!.taxIds).toBeNull()
     expect(lines[1]!.noTax).toBe(true)
+  })
+
+  it('drops a withholding tax kept on a "no tax" line when the vendor changes', () => {
+    const line = { ...newLine(), taxIds: [211], noTax: true }
+    resetLineTaxesOnPartnerChange([line])
+    expect(line).toMatchObject({ noTax: true, taxIds: [] })
+    expect(buildLinePayload(line).tax_ids).toEqual([])
   })
 
   it('builds a strict tax-preview request once partner and line prices are valid, and omits purchase_nature on sales', () => {

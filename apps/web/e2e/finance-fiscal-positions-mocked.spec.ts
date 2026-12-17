@@ -21,6 +21,8 @@ import {
   type FinancePartnerDetail,
 } from '@liwan/contracts'
 
+const NO_WITHHOLDING = { mode: 'off', applicable: false, options: [], missing_line_indexes: [] }
+
 // Mocked Playwright spec for Finance T1 (Fiscal Positions & Saudi Import VAT):
 // 1. Settings CRUD: protected localization position, create via SharedCreatePanel, edit with 422 shared_tax_mapping &
 //    409 conflict recovery, archive/unarchive with 422 position_in_use refusal.
@@ -141,11 +143,12 @@ function makeInitialPartner(): FinancePartnerDetail {
     active: true,
     fiscal_position_override: null,
     effective_fiscal_position: { id: 10, name: 'مورد خارج المملكة' },
+    non_resident: true,
   })
 }
 
 function toPartnerSummary(detail: FinancePartnerDetail) {
-  const { fiscal_position_override: _override, effective_fiscal_position: _effective, ...summary } = detail
+  const { fiscal_position_override: _override, effective_fiscal_position: _effective, non_resident: _nonResident, ...summary } = detail
   return FinancePartnerSchema.parse(summary)
 }
 
@@ -366,7 +369,7 @@ async function interceptApi(page: Page) {
       const payload = FinanceInvoiceTaxPreviewRequestSchema.parse(req.postDataJSON())
       const firstLine = payload.lines[0]
       if (!firstLine) {
-        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ fiscal_position: null, lines: [], currency: 'SAR' }) })
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ fiscal_position: null, lines: [], currency: 'SAR', withholding: NO_WITHHOLDING }) })
         return
       }
       if (payload.move_type === 'in_invoice' && !firstLine.purchase_nature) {
@@ -392,6 +395,7 @@ async function interceptApi(page: Page) {
             fiscal_position: { id: 10, name: 'مورد خارج المملكة' },
             lines: [{ taxes: [{ id: 105, name: 'ضريبة استيراد بضائع 0%' }], untaxed: base, tax: 0, total: base }],
             currency: 'SAR',
+            withholding: NO_WITHHOLDING,
           }),
         })
         return
@@ -404,6 +408,7 @@ async function interceptApi(page: Page) {
             fiscal_position: { id: 10, name: 'مورد خارج المملكة' },
             lines: [{ taxes: [{ id: 106, name: 'ضريبة جمارك استيراد 100%' }], untaxed: 0, tax: base, total: base }],
             currency: 'SAR',
+            withholding: NO_WITHHOLDING,
           }),
         })
         return
@@ -415,6 +420,7 @@ async function interceptApi(page: Page) {
           fiscal_position: { id: 10, name: 'مورد خارج المملكة' },
           lines: [{ taxes: [{ id: 107, name: 'ضريبة خدمات مستوردة 15% (احتساب عكسي)' }], untaxed: base, tax: 0, total: base }],
           currency: 'SAR',
+          withholding: NO_WITHHOLDING,
         }),
       })
       return

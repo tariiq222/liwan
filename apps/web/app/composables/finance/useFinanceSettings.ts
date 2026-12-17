@@ -97,6 +97,8 @@ export function useSaveFinanceSettings() {
         || body.approved_invoice_max_age_days !== undefined
         || body.branch_policy !== undefined
       const creditLimitChanged = body.credit_limit_mode !== undefined || body.account_default_credit_limit !== undefined
+      // The withholding mode changes the prompt of every bill preview and what a payment is refused for.
+      const withholdingChanged = body.vendor_withholding !== undefined
       await Promise.all([
         qc.invalidateQueries({ queryKey: financePresetsKey }),
         // The depreciation policy changes year-end blockers even before any assets are posted.
@@ -104,7 +106,8 @@ export function useSaveFinanceSettings() {
         // A revaluation policy change alters what a preview would post and its digest.
         ...(body.fx_revaluation_method !== undefined || body.fx_reversal !== undefined ? [qc.invalidateQueries({ queryKey: financeFxKeys.all })] : []),
         // The bill date policy or approval policies can change which actions cached drafts offer.
-        ...(body.locked_bill_date !== undefined || approvalChanged ? [qc.invalidateQueries({ queryKey: financeInvoiceKeys.all })] : []),
+        ...(body.locked_bill_date !== undefined || approvalChanged || withholdingChanged ? [qc.invalidateQueries({ queryKey: financeInvoiceKeys.all })] : []),
+        ...(withholdingChanged && !approvalChanged ? [qc.invalidateQueries({ queryKey: financePaymentKeys.all })] : []),
         ...(approvalChanged ? [
           qc.invalidateQueries({ queryKey: financeEntryKeys.all }),
           qc.invalidateQueries({ queryKey: financePaymentKeys.all }),

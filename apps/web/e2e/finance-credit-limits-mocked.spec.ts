@@ -51,6 +51,7 @@ const PARTNER: FinancePartnerDetail = {
   active: true,
   fiscal_position_override: null,
   effective_fiscal_position: null,
+  non_resident: false,
 }
 
 const SETUP = {
@@ -97,6 +98,7 @@ function makeSettings(overrides: Partial<FinanceSettings> = {}): FinanceSettings
     own_policy: null,
     pending_approval_count: 0,
     credit_limit_mode: 'warn',
+    vendor_withholding: 'suggest',
     account_default_credit_limit: 7500,
     can_manage: true,
     revision: 1,

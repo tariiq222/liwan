@@ -160,17 +160,26 @@ export function applyLinePurchaseNature(line: InvoiceLineDraft, nature: FinanceP
 
 /**
  * Changing the partner may change the effective fiscal position or domestic vs cross-border treatment, so
- * previously loaded line tax IDs are handed back to the server resolver while explicit "no tax" flags stay intact.
+ * previously loaded line tax IDs are handed back to the server resolver while explicit "no tax" flags stay intact
+ * (a withholding tax chosen for the old vendor is dropped on every line, as it was offered by that vendor's prompt).
  */
 export function resetLineTaxesOnPartnerChange(lines: InvoiceLineDraft[]): void {
   for (const line of lines) {
-    if (!line.noTax) line.taxIds = null
+    line.taxIds = line.noTax ? [] : null
   }
+}
+
+/**
+ * The tax ids a line sends: null leaves the product's or the account's default to the server; an empty list is "no tax".
+ * "No tax" is about VAT only, so on such a line `taxIds` holds the withholding tax alone (empty when it has none).
+ */
+export function lineTaxIds(line: Pick<InvoiceLineDraft, 'noTax' | 'taxIds'>): number[] | null {
+  return line.noTax ? line.taxIds ?? [] : line.taxIds
 }
 
 /** The body of one line: an explicit empty tax list means "no tax", an absent one means the product's or the account's default. */
 export function buildLinePayload(line: InvoiceLineDraft): FinanceInvoiceLineInput {
-  const taxIds = line.noTax ? [] : line.taxIds
+  const taxIds = lineTaxIds(line)
   return {
     name: line.name.trim(),
     quantity: parseDecimal(line.quantity),
@@ -204,7 +213,7 @@ export function buildTaxPreviewRequest(
     if (!Number.isFinite(discount) || discount < 0 || discount > 100) return null
     if (!line.productId && (!Number.isFinite(price) || priceBlank)) return null
     if (line.productId && !priceBlank && !Number.isFinite(price)) return null
-    const taxIds = line.noTax ? [] : line.taxIds
+    const taxIds = lineTaxIds(line)
     previewLines.push({
       ...(line.name.trim() ? { name: line.name.trim() } : {}),
       quantity,

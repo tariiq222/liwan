@@ -24,8 +24,10 @@ const canManageTaxes = computed(() => can('finance.taxes.manage'))
 const formError = ref<unknown>(null)
 const errorMessage = computed(() => formError.value ? saveErrorMessage(formError.value, t('errors.generic'), t('errors.saveUncertain')) : undefined)
 const nameError = ref<string>()
+const nonResidentRefused = ref(false)
 function fieldError(field: string) {
   if (field === 'name' && nameError.value) return nameError.value
+  if (field === 'non_resident' && nonResidentRefused.value) return t('finance.partners.form.nonResidentForbidden')
   return formError.value instanceof ApiError && formError.value.field === field ? formError.value.message : undefined
 }
 
@@ -40,6 +42,7 @@ const city = ref('')
 const countryId = ref<number | null>(null)
 const stateId = ref<number | null>(null)
 const fiscalPositionId = ref<number | null>(null)
+const nonResident = ref(false)
 watch(name, () => { nameError.value = undefined })
 
 const AUTO_FISCAL_POSITION = 'auto'
@@ -78,7 +81,7 @@ function idOrNull(value: unknown) { return !value || value === 'none' ? null : N
 function chooseCountry(value: unknown) { countryId.value = idOrNull(value); stateId.value = null }
 
 const savedState = ref('')
-function snapshot() { return JSON.stringify([name.value, isCompany.value, customer.value, vendor.value, vat.value, companyRegistry.value, street.value, city.value, countryId.value, stateId.value, fiscalPositionId.value]) }
+function snapshot() { return JSON.stringify([name.value, isCompany.value, customer.value, vendor.value, vat.value, companyRegistry.value, street.value, city.value, countryId.value, stateId.value, fiscalPositionId.value, nonResident.value]) }
 const dirty = computed(() => savedState.value !== snapshot())
 watch(() => props.partner, (partner) => {
   name.value = partner?.name ?? ''
@@ -92,6 +95,7 @@ watch(() => props.partner, (partner) => {
   countryId.value = partner?.country?.id ?? null
   stateId.value = partner?.state?.id ?? null
   fiscalPositionId.value = partner?.fiscal_position_override?.id ?? null
+  nonResident.value = partner?.non_resident ?? false
   savedState.value = snapshot()
 }, { immediate: true })
 
@@ -111,6 +115,8 @@ async function submit() {
     return
   }
   submitting = true
+  nonResidentRefused.value = false
+  let sentNonResident = false
   const body = {
     name: trimmed,
     is_company: isCompany.value,
@@ -125,6 +131,9 @@ async function submit() {
   try {
     // Only send `fiscal_position_id` when the caller holds `finance.taxes.manage` and explicitly sets/changes it.
     const initialOverride = props.partner?.fiscal_position_override?.id ?? null
+    // The flag belongs to the commercial party: send it only when it was set or changed, so an unrelated save never needs the root-company right.
+    const residencePatch = (props.partner ? nonResident.value !== props.partner.non_resident : nonResident.value) ? { non_resident: nonResident.value } : {}
+    sentNonResident = 'non_resident' in residencePatch
     const fiscalPatch = canManageTaxes.value && (
       props.partner ? fiscalPositionId.value !== initialOverride : fiscalPositionId.value !== null
     )
@@ -132,13 +141,14 @@ async function submit() {
       : {}
     // A new partner without a country takes the company's, so the key is only sent once the user chose one.
     const saved = props.partner
-      ? await update({ id: props.partner.id, patch: { ...body, country_id: countryId.value, ...fiscalPatch } })
-      : await create({ ...body, ...(countryId.value ? { country_id: countryId.value } : {}), ...fiscalPatch })
+      ? await update({ id: props.partner.id, patch: { ...body, country_id: countryId.value, ...residencePatch, ...fiscalPatch } })
+      : await create({ ...body, ...(countryId.value ? { country_id: countryId.value } : {}), ...residencePatch, ...fiscalPatch })
     savedState.value = snapshot()
     formError.value = null
     emit('saved', saved)
   } catch (error) {
     formError.value = error
+    nonResidentRefused.value = error instanceof ApiError && error.status === 403 && sentNonResident
   } finally { submitting = false }
 }
 </script>
@@ -168,6 +178,14 @@ async function submit() {
         </UFormField>
         <UFormField :label="t('finance.partners.form.companyRegistry')" name="finance-partner-registry" :error="fieldError('company_registry')">
           <UInput id="finance-partner-registry" v-model="companyRegistry" dir="ltr" class="w-full" :disabled="disabled" />
+        </UFormField>
+        <UFormField
+          :label="t('finance.partners.form.residence')"
+          :description="t('finance.partners.form.nonResidentHint')"
+          name="finance-partner-non-resident"
+          :error="fieldError('non_resident')"
+        >
+          <UCheckbox id="finance-partner-non-resident" v-model="nonResident" :label="t('finance.partners.form.nonResident')" :disabled="disabled" data-testid="finance-partner-non-resident" />
         </UFormField>
         <UFormField
           v-if="canManageTaxes"

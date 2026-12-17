@@ -4,6 +4,7 @@ import FinanceBlockedNotice from '../FinanceBlockedNotice.vue'
 import Money from '../invoices/Money.vue'
 import PaymentAllocate from './PaymentAllocate.vue'
 import PaymentEditPanel from './PaymentEditPanel.vue'
+import PaymentWithholdingLines from './PaymentWithholdingLines.vue'
 import type { PaymentRecordState } from './usePaymentRecord'
 
 // The main column of a payment record page: errors, blocked notices, inline confirmations, approval panel,
@@ -78,6 +79,21 @@ const { t } = useI18n()
           <Money :amount="item.amount" :currency="item.currency" />
         </SharedSubCard>
       </ul>
+    </SharedRecordSection>
+
+    <SharedRecordSection
+      v-if="record.payment.withholding_lines.length"
+      variant="panel"
+      :title="t('financeDocuments.payments.withholding.recordTitle')"
+      :description="t('financeDocuments.payments.withholding.recordHint')"
+      data-testid="finance-payment-withholding-section"
+    >
+      <PaymentWithholdingLines
+        :amount="record.payment.amount"
+        :net-amount="record.payment.net_amount"
+        :currency="record.payment.currency"
+        :lines="record.payment.withholding_lines"
+      />
     </SharedRecordSection>
 
     <SharedRecordSection

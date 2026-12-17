@@ -309,7 +309,8 @@
       "position_in_use": "This record is currently assigned to partners, open drafts, or active fiscal position mappings and cannot be changed or archived yet.",
       "invalid_tax_mapping": "Invalid tax mapping: both taxes must be active, share the same use and country, use a domestic source, avoid cycles, and not generically remap required import VAT or withholding taxes.",
       "tax_setup_missing": "One of the mapped taxes is archived or missing. Restore the archived tax in Taxes before unarchiving this fiscal position.",
-      "conflict": "This fiscal position changed after you opened it. Reload the latest version and apply your edit again."
+      "conflict": "This fiscal position changed after you opened it. Reload the latest version and apply your edit again.",
+      "withholding_in_use": "Open vendor bills use this withholding tax. Settle or correct them before archiving it."
     }
   }
 }

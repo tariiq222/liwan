@@ -93,6 +93,7 @@ project-charter-catalogs.spec.ts
 login.spec.ts
 finance-fiscal-settings-mocked.spec.ts
 finance-fiscal-positions-mocked.spec.ts
+finance-vendor-withholding-mocked.spec.ts
 finance-approvals-mocked.spec.ts
 finance-credit-limits-mocked.spec.ts
 finance-currency-mocked.spec.ts

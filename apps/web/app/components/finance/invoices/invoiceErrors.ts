@@ -26,6 +26,16 @@ const CODE_KEYS = {
   tax_setup_missing: 'taxSetupMissing',
   fiscal_position_changed: 'fiscalPositionChanged',
   invalid_tax_mapping: 'invalidTaxMapping',
+  withholding_required: 'withholdingRequired',
+  withholding_bill_first: 'withholdingBillFirst',
+  withholding_registration_required: 'withholdingRegistrationRequired',
+  withholding_payment_reallocation: 'withholdingPaymentReallocation',
+  withholding_setup_missing: 'withholdingSetupMissing',
+  withholding_split_required: 'withholdingSplitRequired',
+  withholding_duplicate: 'withholdingDuplicate',
+  withholding_mixed: 'withholdingMixed',
+  withholding_tax_invalid: 'withholdingTaxInvalid',
+  withholding_not_service: 'withholdingNotService',
 } as const
 
 export function financeErrorKey(code: string): string | null {

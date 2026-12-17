@@ -248,7 +248,17 @@
       "importTaxMismatch": "The selected tax or vendor country conflicts with the required Saudi import VAT treatment. Review the supply nature or vendor country.",
       "taxSetupMissing": "A required Saudi import VAT tax or a referenced tax is missing or archived in Taxes settings.",
       "fiscalPositionChanged": "The fiscal position or its tax mappings changed since this draft was saved. Review and save the draft lines.",
-      "invalidTaxMapping": "The fiscal position tax mapping is invalid or points to an archived tax."
+      "invalidTaxMapping": "The fiscal position tax mapping is invalid or points to an archived tax.",
+      "withholdingRequired": "The payment was refused: a service line of a non-resident vendor has no withholding tax. Open the bill and add it first.",
+      "withholdingSetupMissing": "Something the withholding taxes of the bills need is missing: an archived tax, a numbering sequence or the cash-basis tax journal. An authorized user must complete it first.",
+      "withholdingSplitRequired": "A partial payment of several bills with deducted withholding must be registered one bill at a time. Pay the bills in full together, or register one payment per bill.",
+      "withholdingDuplicate": "A line carries more than one withholding tax. Keep only one.",
+      "withholdingMixed": "A line carries both a deducted and a company-borne withholding tax. Keep only one.",
+      "withholdingTaxInvalid": "This withholding tax is not valid for the company. Choose one of the offered categories.",
+      "withholdingNotService": "Withholding applies to service lines of vendor bills only, not to goods or customs VAT.",
+      "withholdingBillFirst": "A non-resident vendor is paid against a bill so its withholding is calculated. Register the vendor bill first, then pay it.",
+      "withholdingRegistrationRequired": "The withholding of this bill is deducted only by a payment registered against it. Register the payment from the bill.",
+      "withholdingPaymentReallocation": "This payment carries the withholding of the bills it was registered against. Cancel it and register it again against the bills."
     },
     "payments": {
       "title": "Payments",
@@ -373,7 +383,96 @@
           "transferAccountMissing": "The company has no internal transfer account. Choose one in the finance setup, then try again.",
           "journalCurrencyMismatch": "The journals use different currencies. A transfer needs two journals in the same currency."
         }
+      },
+      "withholding": {
+        "title": "Withholding",
+        "hint": "Calculated by the server for the amount you entered; nothing is saved by this preview.",
+        "error": "The withholding could not be checked, so the payment cannot be registered yet. Try again.",
+        "checking": "Checking the withholding for this payment…",
+        "gross": "Payment amount",
+        "net": "Vendor receives",
+        "rows": "Withholding lines",
+        "blockersTitle": "This payment cannot be registered yet",
+        "blockers": {
+          "withholding_required": "A service line of a non-resident vendor has no withholding tax.",
+          "withholding_setup_missing": "The withholding setup of the bills is incomplete.",
+          "withholding_split_required": "A partial payment of several bills with deducted withholding must be registered one bill at a time."
+        },
+        "fix": {
+          "withholding_required": "Open the bill and correct it: a posted bill is corrected with a credit note and a replacement bill that carries the withholding tax. Then come back.",
+          "withholding_split_required": "Pay the bills in full together, keep only one bill in this payment, or register the others separately."
+        },
+        "fixNoRight": "Ask an authorized user to fix this.",
+        "openBill": "Open the bill",
+        "openTaxes": "Open Taxes",
+        "kind": {
+          "D": "Deducted from the vendor",
+          "G": "Borne by the company"
+        },
+        "stage": {
+          "estimated": "Estimated",
+          "posted": "Realized",
+          "reversed": "Reversed"
+        },
+        "base": "Base",
+        "amount": "Withholding",
+        "estimateNote": "Estimated amounts become realized when the payment is posted.",
+        "netAmount": "Net to vendor",
+        "recordTitle": "Withholding tax",
+        "recordHint": "Deducted rows reduce what the vendor receives. Company-borne rows never reduce it.",
+        "reversedNote": "This payment was cancelled; its withholding is reversed.",
+        "keepFirst": "Keep only the first bill",
+        "retry": "Try again",
+        "payInFull": "Pay in full",
+        "setup": {
+          "tax_active": {
+            "title": "A withholding tax on the bill is archived.",
+            "fix": "Activate it in Taxes, then come back.",
+            "fixNoRight": "Ask a tax manager to activate it in Taxes, then come back."
+          },
+          "withholding_sequence_id": {
+            "title": "A withholding tax on the bill has no numbering sequence for its payment lines.",
+            "fix": "A tax manager must set it in the chart setup; this cannot be done from the taxes list."
+          },
+          "tax_cash_basis_journal_id": {
+            "title": "The company has no cash-basis tax journal for the company-borne withholding.",
+            "fix": "An accounting setup manager must set it; this cannot be done from the taxes list."
+          }
+        }
       }
+    },
+    "withholding": {
+      "refusedTitle": "The taxes of this line were refused",
+      "resetTaxes": "Use the default taxes for this line",
+      "title": "Withholding tax",
+      "hint": "This vendor is non-resident. Choose the category of the payment withholding for this service line.",
+      "category": "Category",
+      "none": "No withholding",
+      "rate": "{rate}%",
+      "kind": "Who bears it",
+      "deducted": "Deducted from the vendor",
+      "deductedHint": "The vendor receives the bill amount less the withholding; the company pays the tax authority the deducted amount.",
+      "gross": "Borne by the company",
+      "grossHint": "The vendor receives the full bill amount and the company pays the withholding on top. This is an extra cost to the company, and the server calculates it when the bill is settled.",
+      "unavailable": "Archived. A tax manager must activate this tax in Taxes first.",
+      "unavailableNoRight": "Archived. Ask a tax manager to activate this tax first.",
+      "openTaxes": "Open archived withholding taxes",
+      "missingRequired": "Withholding tax required before this bill can be paid.",
+      "missingSuggested": "Withholding tax is recommended on this service line.",
+      "pickKind": "Choose who bears this tax.",
+      "categories": {
+        "rental": "Rent",
+        "tickets_or_air_freight": "Tickets or air freight",
+        "international_telecommunication": "International telecommunication",
+        "distributed_profits": "Distributed profits",
+        "insurance_and_reinsurance": "Insurance and reinsurance",
+        "royalties": "Royalties",
+        "others": "Other services",
+        "managerial": "Management services"
+      },
+      "summaryRequired": "The bill cannot be paid until the marked lines have a withholding tax.",
+      "summarySuggested": "The marked service lines have no withholding tax. You can still save and pay the bill.",
+      "lineMark": "Line {number}"
     }
   }
 }

@@ -32,6 +32,7 @@ const fiscalPositions = [
 const fiscalPositionSummary = ({ mappings: _m, member_taxes: _t, ...rest }) => rest
 const partnerDetail = partner => ({
   ...partner,
+  non_resident: false,
   fiscal_position_override: null,
   effective_fiscal_position: partner.country?.id === 1 ? { id: 1, name: fiscalPositions[0].name } : null,
 })
@@ -127,6 +128,7 @@ const financeSettings = {
   own_policy: null,
   pending_approval_count: 0,
   credit_limit_mode: 'warn',
+  vendor_withholding: 'suggest',
   account_default_credit_limit: 10000,
   can_manage: false,
   revision: 1,

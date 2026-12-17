@@ -44,6 +44,7 @@ const baseSettings: FinanceSettings = {
   own_policy: null,
   pending_approval_count: 0,
   credit_limit_mode: 'block',
+  vendor_withholding: 'suggest',
   account_default_credit_limit: 0,
   can_manage: true,
   revision: 2,
