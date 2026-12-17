@@ -250,9 +250,13 @@ const lineActions = computed(() => [{ kind: 'line', label: t('financeDocuments.f
 // A line waiting for the server's VAT to put its withholding tax back is not a complete line: saving would send it without
 // the withholding, so the bill waits (the line says why, and offers a retry when the answer failed).
 const taxesPending = computed(() => hasPendingTaxes(draft))
+// With no request (a line or the vendor is incomplete) nothing is being asked, so the wait cannot end by itself: the button
+// stays enabled and submitting marks the missing fields; the bill is saved only once nothing is pending.
+const waitingForFields = computed(() => taxesPending.value && previewRequest.value === null)
+const saveBlocked = computed(() => taxesPending.value && !waitingForFields.value)
 
 async function submit() {
-  if (!hydrated.value || pending.value || taxesPending.value) return
+  if (!hydrated.value || pending.value || saveBlocked.value) return
   attempted.value = true
   error.value = ''
   if (hasInvoiceErrors(errors.value)) {
@@ -262,6 +266,7 @@ async function submit() {
     summaryRef.value?.focus()
     return
   }
+  if (taxesPending.value) return
   try {
     const record = props.recordId
       ? await patch.mutateAsync({ id: props.recordId, body: buildInvoicePatch(draft) })
@@ -439,12 +444,13 @@ async function submit() {
                 :color="previewError ? 'warning' : 'info'"
                 variant="subtle"
                 :icon="previewError ? 'i-lucide-triangle-alert' : 'i-lucide-loader-circle'"
-                :title="t(previewError ? 'financeDocuments.withholding.pendingFailed' : 'financeDocuments.withholding.pendingTitle')"
+                :title="t(previewError ? 'financeDocuments.withholding.pendingFailed' : waitingForFields ? 'financeDocuments.withholding.pendingIncomplete' : 'financeDocuments.withholding.pendingTitle')"
                 role="status"
                 :data-testid="`finance-line-taxes-pending-${index}`"
               >
                 <template v-if="previewError" #actions>
                   <UButton type="button" color="neutral" variant="outline" size="lg" :label="t('financeDocuments.withholding.pendingRetry')" :data-testid="`finance-line-taxes-pending-retry-${index}`" @click="taxPreview.refetch()" />
+                  <UButton type="button" color="neutral" variant="outline" size="lg" icon="i-lucide-rotate-ccw" :label="t('financeDocuments.withholding.resetTaxes')" :data-testid="`finance-line-taxes-pending-reset-${index}`" @click="resetLineTaxes(index)" />
                 </template>
               </UAlert>
               <UAlert
@@ -519,7 +525,7 @@ async function submit() {
         <div class="ms-auto flex flex-wrap items-center gap-2">
           <UButton v-if="recordId" type="button" color="neutral" variant="outline" :disabled="pending" :label="t('app.cancel')" @click="emit('cancel')" />
           <UButton v-else type="button" color="neutral" variant="outline" :to="backTo" :label="t('app.cancel')" />
-          <UButton type="submit" color="primary" :icon="recordId ? undefined : 'i-lucide-plus'" :disabled="!hydrated || pending || taxesPending" :loading="pending" :label="recordId ? t('app.save') : t('financeDocuments.form.createDraft')" data-testid="finance-invoice-submit" />
+          <UButton type="submit" color="primary" :icon="recordId ? undefined : 'i-lucide-plus'" :disabled="!hydrated || pending || saveBlocked" :loading="pending" :label="recordId ? t('app.save') : t('financeDocuments.form.createDraft')" data-testid="finance-invoice-submit" />
         </div>
       </SharedFormActions>
     </UForm>

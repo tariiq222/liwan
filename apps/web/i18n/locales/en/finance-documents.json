@@ -484,7 +484,8 @@
       "removedChooseAgain": "Choose it again.",
       "pendingTitle": "The server is resolving the taxes of this line. The bill can be saved when it answers.",
       "pendingFailed": "The taxes of this line could not be resolved, so the bill cannot be saved yet.",
-      "pendingRetry": "Try again"
+      "pendingRetry": "Try again",
+      "pendingIncomplete": "Complete the lines of the bill first: the server resolves this line's taxes once they are valid."
     }
   }
 }
