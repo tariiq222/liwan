@@ -1,5 +1,6 @@
 <script setup lang="ts">
-// Password input with an accessible show/hide toggle shared by standalone auth and account-link pages.
+// Password input with an accessible show/hide toggle shared by standalone auth, account-link and account pages.
+// `size` defaults to the large auth control; `testId` names the input and, with a `-toggle` suffix, its toggle.
 // Wrapped in an explicit `dir="ltr"` container so `#trailing` and Nuxt UI's logical `pe-*` padding always sit
 // on the end of the LTR password text in both RTL (Arabic) and LTR (English) documents without overlap.
 const model = defineModel<string>({ default: '' })
@@ -12,11 +13,14 @@ const props = withDefaults(defineProps<{
   maxlength?: number | string
   autofocus?: boolean
   placeholder?: string
+  size?: 'md' | 'xl'
+  testId?: string
 }>(), {
   autocomplete: 'current-password',
   disabled: false,
   required: false,
   autofocus: false,
+  size: 'xl',
 })
 
 const emit = defineEmits<{ blur: [event: FocusEvent] }>()
@@ -39,7 +43,8 @@ const revealed = ref(false)
       :autofocus="props.autofocus"
       :placeholder="props.placeholder"
       dir="ltr"
-      size="xl"
+      :size="props.size"
+      :data-testid="props.testId"
       class="w-full text-start"
       :ui="{ trailing: 'pe-1' }"
       @blur="emit('blur', $event)"
@@ -56,6 +61,7 @@ const revealed = ref(false)
           :aria-pressed="revealed"
           :disabled="!hydrated || props.disabled"
           class="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+          :data-testid="props.testId ? `${props.testId}-toggle` : undefined"
           @click="revealed = !revealed"
         >
           <span class="sr-only">{{ revealed ? t('auth.hidePassword') : t('auth.showPassword') }}</span>

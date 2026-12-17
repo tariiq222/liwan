@@ -43,11 +43,11 @@ describe('capability-based navigation', () => {
   })
   it('lists project settings under settings (apps), never in the projects group', () => {
     const nav = useNav({ ...admin, capabilities: [...admin.capabilities, 'pmo.settings.manage'] })
-    const projects = nav.find(item => item.to === '/settings/apps/projects#project-creation')
+    const projects = nav.find(item => item.to === '/settings/apps/projects?tab=basics#project-creation')
     expect(projects?.group).toBe('settings')
     expect(projects?.module).toBe('settings')
     expect(projects?.labelKey).toBe('settings.projects.creation.title')
-    expect(nav.filter(item => item.group === 'projects').map(item => item.to)).not.toContain('/settings/apps/projects#project-creation')
+    expect(nav.filter(item => item.group === 'projects').map(item => item.to)).not.toContain('/settings/apps/projects?tab=basics#project-creation')
   })
   it('combines capabilities without duplicate paths or shortcuts; registered settings pages carry no shortcut', () => {
     const nav = useNav({ ...admin, capabilities: [...admin.capabilities, 'pmo.settings.manage'] })
@@ -55,7 +55,7 @@ describe('capability-based navigation', () => {
     const shortcuts = nav.map(item => item.shortcut).filter(Boolean)
     expect(new Set(shortcuts).size).toBe(shortcuts.length)
     for (const shortcut of shortcuts) expect(shortcut).toMatch(/^[a-z0-9]$/)
-    expect(nav.find(item => item.to === '/settings/apps/projects#project-creation')?.shortcut).toBe('')
+    expect(nav.find(item => item.to === '/settings/apps/projects?tab=basics#project-creation')?.shortcut).toBe('')
     expect(nav.find(item => item.to === '/settings/company#branding')?.shortcut).toBe('i')
   })
 })
@@ -173,14 +173,39 @@ describe('contextual module links', () => {
   it('lists one link per application under the Applications heading, gated by capability and feature', () => {
     const pmoAdmin = { capabilities: ['pmo.settings.manage', 'operations.processes.manage'] }
     const apps = (identity: typeof pmoAdmin, path: string) => contextLinksForModule('settings', identity, path)
-    expect(apps(pmoAdmin, '/settings/apps/projects').map(link => link.id)).toEqual(['settings-projects', 'settings-operations', 'project-creation', 'project-defaults', 'project-reminders', 'catalogs'])
+    // Projects uses tabs for its cards, so only its top link appears in the sidebar.
+    expect(apps(pmoAdmin, '/settings/apps/projects').map(link => link.id)).toEqual(['settings-projects', 'settings-operations'])
     expect(apps(pmoAdmin, '/settings/apps/projects').filter(link => link.group).map(link => link.group)).toEqual(['settings.sections.apps.title', 'settings.sections.apps.title'])
     expect(apps(pmoAdmin, '/settings/apps/operations/processes').map(link => link.id)).toEqual(['settings-projects', 'settings-operations', 'processes'])
     const baseOperations = { ...pmoAdmin, platform: { readable_features: ['pmo.enabled'], writable_features: ['pmo.enabled'] } }
-    expect(apps(baseOperations, '/settings/apps/projects').map(link => link.id)).toEqual(['settings-projects', 'settings-operations', 'project-creation', 'project-defaults', 'project-reminders', 'catalogs'])
+    expect(apps(baseOperations, '/settings/apps/projects').map(link => link.id)).toEqual(['settings-projects', 'settings-operations'])
     expect(visibleSettingsPages(pmoAdmin).map(({ page }) => page.id)).toEqual(['projects', 'operations'])
     expect(contextLinksForModule('projects', full).map(link => link.id).at(-1)).not.toBe('project-settings')
     expect(contextLinksForModule('projects', employee).map(link => link.id)).not.toContain('project-settings')
+  })
+  it('places all core settings (company, team, system, integrations, billing) before app settings in the sidebar', () => {
+    vi.stubGlobal('useRuntimeConfig', () => ({ public: { customerCommercialEnabled: true } }))
+    try {
+      const fullSettings = {
+        role: 'admin',
+        is_root_company: true,
+        capabilities: ['settings.company.read', 'access.users.read', 'settings.maintenance.manage', 'integrations.read', 'pmo.settings.manage', 'hr.leave.config'],
+      }
+      const links = contextLinksForModule('settings', fullSettings, '/settings/apps/projects')
+      expect(links.map(link => link.id)).toEqual(['settings-company', 'settings-team', 'settings-system', 'settings-integrations', 'settings-billing', 'settings-projects', 'settings-hr'])
+      expect(links.filter(link => !link.group).map(link => link.id)).toEqual(['settings-company', 'settings-team', 'settings-system', 'settings-integrations', 'settings-billing'])
+      expect(links.filter(link => link.group === 'settings.sections.apps.title').map(link => link.id)).toEqual(['settings-projects', 'settings-hr'])
+    } finally { vi.unstubAllGlobals() }
+  })
+  it('lists system settings with the server icon and parts in page order (storage, maintenance, export)', () => {
+    const systemAdmin = {
+      role: 'admin',
+      is_root_company: true,
+      capabilities: ['settings.company.manage', 'settings.maintenance.manage', 'tenant.export'],
+    }
+    const links = contextLinksForModule('settings', systemAdmin, '/settings/system')
+    expect(links.find(link => link.id === 'settings-system')?.icon).toBe('i-lucide-server')
+    expect(links.filter(link => link.section === 'settings.sections.system.title').map(link => link.id)).toEqual(['storage', 'maintenance', 'export'])
   })
   it('lists the subscription pages in the settings sidebar only where the commercial flag is on', () => {
     // The settings administrator in the root company: only an explicit `is_root_company: true` buys (owner decision 2026-11-29).

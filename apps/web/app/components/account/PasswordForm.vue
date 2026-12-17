@@ -22,8 +22,11 @@ const fields = { current, next, confirm }
 const pending = computed(() => mutation.isPending.value)
 const disabled = computed(() => !hydrated.value || pending.value)
 
+// A new key remounts the three inputs, so a revealed password is hidden again together with its cleared value.
+const fieldsKey = ref(0)
 function clearSecrets() {
   clearPasswordRefs(fields)
+  fieldsKey.value += 1
 }
 
 function clearMessages() {
@@ -81,32 +84,29 @@ onBeforeUnmount(() => {
   <UForm :state="{ current, next, confirm }" novalidate class="liwan-form" method="post" @submit="submit">
     <UAlert v-if="formError" role="alert" color="error" variant="subtle" :title="formError" data-testid="pw-form-error" />
 
-    <UFormField :label="t('account.currentPassword')" name="pw-current" required :error="currentError ?? undefined">
-      <UInput
-        id="pw-current" v-model="current" data-testid="pw-current" type="password"
-        autocomplete="current-password" dir="ltr" class="w-full text-start"
-        :disabled="disabled"
-      />
-      <template #error><span v-if="currentError" role="alert">{{ currentError }}</span></template>
-    </UFormField>
+    <div class="grid gap-(--liwan-gap-card) md:grid-cols-3" data-testid="pw-fields-grid">
+      <UFormField :label="t('account.currentPassword')" name="pw-current" required :error="currentError ?? undefined">
+        <AuthPasswordInput v-model="current" :key="`pw-current-${fieldsKey}`" id="pw-current" test-id="pw-current" autocomplete="current-password" size="md" :disabled="disabled" />
+        <template v-if="currentError" #error><span role="alert">{{ currentError }}</span></template>
+      </UFormField>
 
-    <UFormField :label="t('account.newPassword')" name="pw-new" required :help="t('account.passwordTooShort')" :error="newError ?? undefined">
-      <UInput
-        id="pw-new" v-model="next" data-testid="pw-new" type="password"
-        autocomplete="new-password" dir="ltr" class="w-full text-start"
-        :disabled="disabled"
-      />
-      <template #error><span v-if="newError" role="alert">{{ newError }}</span></template>
-    </UFormField>
+      <UFormField
+        :label="t('account.newPassword')"
+        name="pw-new"
+        required
+        :help="t('account.passwordTooShort')"
+        :ui="{ help: 'text-xs text-toned' }"
+        :error="newError ?? undefined"
+      >
+        <AuthPasswordInput v-model="next" :key="`pw-new-${fieldsKey}`" id="pw-new" test-id="pw-new" autocomplete="new-password" size="md" :disabled="disabled" />
+        <template v-if="newError" #error><span role="alert">{{ newError }}</span></template>
+      </UFormField>
 
-    <UFormField :label="t('account.confirmPassword')" name="pw-confirm" required :error="confirmError ?? undefined">
-      <UInput
-        id="pw-confirm" v-model="confirm" data-testid="pw-confirm" type="password"
-        autocomplete="new-password" dir="ltr" class="w-full text-start"
-        :disabled="disabled"
-      />
-      <template #error><span v-if="confirmError" role="alert">{{ confirmError }}</span></template>
-    </UFormField>
+      <UFormField :label="t('account.confirmPassword')" name="pw-confirm" required :error="confirmError ?? undefined">
+        <AuthPasswordInput v-model="confirm" :key="`pw-confirm-${fieldsKey}`" id="pw-confirm" test-id="pw-confirm" autocomplete="new-password" size="md" :disabled="disabled" />
+        <template v-if="confirmError" #error><span role="alert">{{ confirmError }}</span></template>
+      </UFormField>
+    </div>
 
     <UAlert v-if="success" role="status" color="success" variant="subtle" :title="t('account.success')" />
     <SharedFormActions>

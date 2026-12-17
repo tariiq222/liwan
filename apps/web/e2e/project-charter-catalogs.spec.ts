@@ -15,7 +15,7 @@ async function login(page: Page) {
 
 test('project settings links to both catalogs without a shared nav item', async ({ page }) => {
   await login(page)
-  await page.goto('/settings/apps/projects')
+  await page.goto('/settings/apps/projects?tab=reminders')
   await expect(page.getByRole('heading', { name: 'المشاريع', exact: true })).toBeVisible()
   await expect(page.getByTestId('catalog-types-link')).toBeVisible()
   await expect(page.getByTestId('catalog-units-link')).toBeVisible()

@@ -31,7 +31,7 @@ onMounted(() => {
   <NuxtPage v-if="isRecordPage" />
   <template v-else>
     <SharedSettingsPage>
-      <SharedPageHeader :title="t('integrations.title')" />
+      <SharedPageHeader :title="t('integrations.title')" :description="t('integrations.description')" icon="i-lucide-plug-zap" />
       <SharedForbiddenState v-if="!parts.length" :description="t('settings.forbidden')" />
       <template v-else>
         <UAlert v-if="notice?.kind === 'connected'" role="status" color="success" variant="subtle" icon="i-lucide-circle-check" :title="t('integrations.oauth.connected')" data-testid="integration-oauth-connected" />

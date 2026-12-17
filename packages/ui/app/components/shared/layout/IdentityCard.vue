@@ -9,16 +9,21 @@ defineProps<{ id: number; name: string; subtitle?: string }>()
 
 <template>
   <SharedRecordSection variant="panel" data-slot="identity-card">
-    <div class="flex items-center gap-4">
-      <UAvatar v-bind="avatarProps(name, id)" size="xl" />
-      <div class="min-w-0 flex-1 space-y-1.5">
-        <div class="flex flex-wrap items-center gap-2">
-          <p class="truncate text-base font-semibold text-highlighted">{{ name }}</p>
-          <slot name="badge" />
+    <div class="flex flex-wrap items-center gap-4">
+      <div class="flex min-w-0 flex-1 basis-56 items-center gap-4">
+        <UAvatar v-bind="avatarProps(name, id)" size="xl" />
+        <div class="min-w-0 flex-1 space-y-1.5">
+          <div class="flex flex-wrap items-center gap-2">
+            <p class="truncate text-base font-semibold text-highlighted">{{ name }}</p>
+            <slot name="badge" />
+          </div>
+          <p v-if="subtitle || $slots.subtitle" class="truncate text-sm text-muted">
+            <slot name="subtitle">{{ subtitle }}</slot>
+          </p>
         </div>
-        <p v-if="subtitle || $slots.subtitle" class="truncate text-sm text-muted">
-          <slot name="subtitle">{{ subtitle }}</slot>
-        </p>
+      </div>
+      <div v-if="$slots.actions" class="flex flex-wrap items-center gap-2 sm:ms-auto">
+        <slot name="actions" />
       </div>
     </div>
   </SharedRecordSection>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Branding } from '@liwan/contracts'
+import { avatarProps } from '@liwan/ui/app/utils/avatarTone'
 import { DEFAULT_COMPANY_COLOR } from '@/utils/liwanPalette'
 import { ApiError } from '@/composables/useApi'
 import { buildBrandingPatch, normalizeHex } from '@/composables/colorHex'
@@ -13,7 +14,12 @@ const PRESETS = [
   { key: 'amber', color: '#b45309', labelKey: 'settings.branding.presets.amber' },
 ] as const
 
-const props = defineProps<{ branding: Branding }>()
+const props = defineProps<{
+  branding: Branding
+  companyId?: number | null
+  companyName?: string | null
+  logoUrl?: string | null
+}>()
 const { t } = useI18n()
 const toast = useToast()
 const hydrated = useHydrated()
@@ -42,6 +48,18 @@ const { draft, state, save, revert, reload } = useSettingsForm<Branding, { prima
 const locked = computed(() => !hydrated.value || !editable.value || state.value.saving || state.value.reloading)
 const primaryValid = computed(() => normalizeHex(draft.value.primary_color) !== null)
 const swatchColor = computed(() => normalizeHex(draft.value.primary_color) ?? DEFAULT_COMPANY_COLOR)
+const previewPillDark = computed(() => {
+  const hex = swatchColor.value.slice(1)
+  const r = Number.parseInt(hex.slice(0, 2), 16)
+  const g = Number.parseInt(hex.slice(2, 4), 16)
+  const b = Number.parseInt(hex.slice(4, 6), 16)
+  return (0.299 * r + 0.587 * g + 0.114 * b) > 165
+})
+const previewTitle = computed(() => props.companyName?.trim() || t('settings.branding.documentPreview.title'))
+const previewAvatar = computed(() => ({
+  ...avatarProps(props.companyName?.trim() || previewTitle.value, props.companyId ?? 0),
+  ...(props.logoUrl ? { src: props.logoUrl } : {}),
+}))
 const isSelected = (color: string) => normalizeHex(draft.value.primary_color) === normalizeHex(color)
 
 // The four presets are one choice, so the group is a radiogroup: a colour that matches no preset (a typed hex) leaves every
@@ -65,9 +83,9 @@ function onPresetKey(event: KeyboardEvent, index: number) {
 </script>
 
 <template>
-  <SharedSettingsCard id="branding" v-bind="state" data-testid="branding-form" :title="t('settings.branding.color')" :description="t('settings.branding.managedIdentity')" :can-edit="editable" @save="save" @revert="revert" @reload="reload">
-    <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
-      <UFormField data-span="full" name="branding-color" :label="t('settings.branding.colorLabel')" :error="draft.primary_color && !primaryValid ? t('settings.branding.errors.invalidColor') : undefined">
+  <SharedSettingsCard id="branding" v-bind="state" data-testid="branding-form" :title="t('settings.sections.company.branding')" :description="t('settings.branding.managedIdentity')" :can-edit="editable" @save="save" @revert="revert" @reload="reload">
+    <div class="grid items-center gap-(--liwan-gap-card) md:grid-cols-[minmax(0,max-content)_minmax(0,24rem)] md:gap-(--liwan-gap-section)">
+      <UFormField name="branding-color" class="max-w-sm" :label="t('settings.branding.colorLabel')" :error="draft.primary_color && !primaryValid ? t('settings.branding.errors.invalidColor') : undefined">
         <div class="flex flex-wrap items-center gap-3">
           <!-- The whole control is left-to-right as a unit: Nuxt UI pads the input on the logical start side and seats the leading slot there, so the swatch and the padding agree only when one direction owns both. -->
           <div dir="ltr" class="inline-flex">
@@ -109,6 +127,29 @@ function onPresetKey(event: KeyboardEvent, index: number) {
           </div>
         </div>
       </UFormField>
+      <div class="overflow-hidden rounded-control border border-default bg-default" data-testid="branding-document-preview" aria-hidden="true">
+        <div class="h-1.5 w-full" :style="{ backgroundColor: swatchColor }" />
+        <div class="space-y-3 p-4">
+          <div class="flex items-center justify-between gap-3">
+            <div class="flex min-w-0 items-center gap-2.5">
+              <UAvatar v-bind="previewAvatar" size="sm" class="shrink-0" data-testid="branding-preview-avatar" />
+              <div class="min-w-0">
+                <p class="truncate text-sm font-semibold text-highlighted">{{ previewTitle }}</p>
+                <p class="truncate text-xs text-muted">{{ t('settings.branding.documentPreview.caption') }}</p>
+              </div>
+            </div>
+            <span
+              class="shrink-0 rounded-inner px-2.5 py-0.5 font-mono text-xs font-semibold text-white"
+              dir="ltr"
+              :style="{ backgroundColor: swatchColor, ...(previewPillDark ? { color: DEFAULT_COMPANY_COLOR } : {}) }"
+            >#001</span>
+          </div>
+          <div class="flex items-center justify-between gap-2 border-t border-default pt-2.5 text-xs text-muted">
+            <span class="truncate">{{ t('settings.branding.documentPreview.sampleType') }}</span>
+            <span class="shrink-0 font-medium text-toned">{{ t('settings.branding.documentPreview.sampleAccent') }}</span>
+          </div>
+        </div>
+      </div>
     </div>
   </SharedSettingsCard>
 </template>

@@ -510,14 +510,9 @@ ul.list-disc > li::marker { content: "◆  "; color: var(--primary); font-size: 
 }
 
 /* The dashboard mock identity (mono): app tiles, interactive card lift, the open page header's tab strip and the tiny Sadu section marks. */
-/* App tile sizes (the default tile and its 28% corner are app-identity.css). The 48px tile of the page header keeps its coloured shadow. */
+/* App tile sizes (the default tile and its 28% corner are app-identity.css). No resting shadow (DESIGN.md:37). */
 .liwan-app-tile.liwan-app-tile-md { width: calc(32px * var(--liwan-ui-scale)); height: calc(32px * var(--liwan-ui-scale)); }
-.liwan-app-tile.liwan-app-tile-lg {
-  width: var(--liwan-tile-lg);
-  height: var(--liwan-tile-lg);
-  box-shadow: 0 6px 14px -4px color-mix(in srgb, var(--app-tile, var(--liwan-ink)) 40%, transparent);
-}
-.dark .liwan-app-tile.liwan-app-tile-lg { box-shadow: 0 8px 20px color-mix(in srgb, var(--app-tile, var(--liwan-ink)) 22%, transparent); }
+.liwan-app-tile.liwan-app-tile-lg { width: var(--liwan-tile-lg); height: var(--liwan-tile-lg); }
 
 /* A one-line strip that scrolls sideways (route tabs): the edge that still has content behind it fades out. RouteTabs sets
    --tabs-fade-l / --tabs-fade-r (physical sides, so right-to-left needs no special case); both are 0 while it all fits. */
