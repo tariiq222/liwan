@@ -5,6 +5,9 @@ Only an OCI stop ends compute billing (an OS shutdown does not), so the stop goe
 of the host. Run by liwan-idle-stop.timer every ten minutes. The file is self-contained on purpose (standard library plus the
 ``oci`` SDK, imported only when stopping): the host that runs it has no Liwan release yet. Staging only; never enable it on production.
 
+Web activity is a snapshot, on purpose: an outside visitor counts only while its connection to port 80 or 443 is open at the moment
+of the check. Counting every connection that ever opened would let internet scanners keep the host up forever.
+
 Exit codes: 0 the run finished (waiting, postponed or stopped), 1 a probe or the OCI call failed (nothing is stopped; the next run
 tries again), 2 invalid configuration or this is not the configured instance.
 """
@@ -30,8 +33,11 @@ DEFAULT_AFTER_SECONDS = 10800
 STATE_FILE = 'state.json'
 DEFAULT_STATE_DIR = '/var/lib/liwan-idle-stop'
 METADATA_URL = 'http://169.254.169.254/opc/v2/instance/id'
-# The conntrack tool (package conntrack) is used because the host has no /proc/net/nf_conntrack.
-CONNTRACK_COMMAND = ('conntrack', '-L', '-p', 'tcp')
+# The conntrack tool (package conntrack) is used because the host has no /proc/net/nf_conntrack. Without -f it may list IPv4 only,
+# so each family is asked for by name and either one failing fails the run.
+CONNTRACK_COMMANDS = tuple(('conntrack', '-L', '-f', family, '-p', 'tcp') for family in ('ipv4', 'ipv6'))
+BOOT_ID_FILE = '/proc/sys/kernel/random/boot_id'
+UPTIME_FILE = '/proc/uptime'
 ESTABLISHED_TIMEOUT_FILE = '/proc/sys/net/netfilter/nf_conntrack_tcp_timeout_established'
 SITE_PORTS = ('80', '443')
 SSH_PORT = '22'
@@ -39,8 +45,10 @@ SSH_PORT = '22'
 WINDOW_SLACK_SECONDS = 60
 COMMAND_TIMEOUT_SECONDS = 30
 EFFECT_UNIT_PATTERNS = ('liwan-effect@*.service', 'liwan-effect-network@*.service')
-# Units that never count as a postponing job: this watcher and the worker that runs all the time.
-NOT_BUSY_UNITS = ('liwan-idle-stop.service', 'liwan-shared-worker.service')
+# Only these long jobs postpone the stop (an interrupted backup is the damage the postponement exists to avoid). Every other liwan-*
+# unit is a short periodic oneshot (host checks, the health alert, the freshness checks) that would postpone every run.
+# A backup that postpones writes no activity, so the next run stops as soon as the unit has ended.
+POSTPONING_UNIT_PATTERNS = ('liwan-tenant-backup.service', 'liwan-control-backup@*.service')
 RELEASE_COMMAND_SUFFIX = 'deploy/release/release.py'
 RELEASE_READ_ONLY_SUBCOMMAND = 'status'
 PACKAGE_PROCESSES = ('apt', 'apt-get', 'dpkg', 'unattended-upgrade')
@@ -68,7 +76,8 @@ class Config:
 class Probes:
     """Everything the decision reads from the host, so a test replaces each reading."""
     clock: Callable[[], float]
-    boot_time: Callable[[], float]
+    uptime: Callable[[], float]
+    boot_id: Callable[[], str]
     instance_id: Callable[[], str]
     conntrack_lines: Callable[[], List[str]]
     established_timeout: Callable[[], int]
@@ -119,8 +128,16 @@ def read_instance_id() -> str:
         raise ProbeError('instance metadata unreadable: %s' % error)
 
 
-def read_boot_time() -> float:
-    return time.time() - float(read_text('/proc/uptime').split()[0])
+def read_uptime() -> float:
+    return float(read_text(UPTIME_FILE).split()[0])
+
+
+def read_boot_id() -> str:
+    return read_text(BOOT_ID_FILE).strip()
+
+
+def read_conntrack_lines() -> List[str]:
+    return [line for command in CONNTRACK_COMMANDS for line in run_command(command).splitlines()]
 
 
 def read_own_addresses() -> Set[str]:
@@ -148,7 +165,7 @@ def read_effect_units() -> List[str]:
 
 
 def read_busy_units() -> List[str]:
-    return [unit for unit in list_units('activating', ('liwan-*',)) if unit not in NOT_BUSY_UNITS]
+    return list_units('activating', POSTPONING_UNIT_PATTERNS)
 
 
 def read_processes() -> List[List[str]]:
@@ -169,9 +186,10 @@ def read_processes() -> List[List[str]]:
 def live_probes() -> Probes:
     return Probes(
         clock=time.time,
-        boot_time=read_boot_time,
+        uptime=read_uptime,
+        boot_id=read_boot_id,
         instance_id=read_instance_id,
-        conntrack_lines=lambda: run_command(CONNTRACK_COMMAND).splitlines(),
+        conntrack_lines=read_conntrack_lines,
         established_timeout=lambda: int(read_text(ESTABLISHED_TIMEOUT_FILE).strip()),
         own_addresses=read_own_addresses,
         ssh_sessions=count_ssh_sessions,
@@ -200,7 +218,7 @@ class Flow(NamedTuple):
 
 
 def parse_established_flows(lines: Sequence[str]) -> List[Flow]:
-    """The ESTABLISHED TCP entries of ``conntrack -L -p tcp``, by the source and destination port of their original direction."""
+    """The ESTABLISHED TCP entries of ``conntrack -L -p tcp`` (either family), by the source and destination port of their original direction."""
     flows = []
     for line in lines:
         fields = line.split()
@@ -228,9 +246,10 @@ def is_outside_visitor(source: str, own: Set[str]) -> bool:
 
 
 def site_visits(probes: Probes, window: float) -> int:
-    """Outside visitors of port 80 or 443 whose conntrack entry saw a packet within ``window`` seconds.
+    """Outside visitors of port 80 or 443 whose connection is open now and saw a packet within ``window`` seconds.
 
-    The entry timer restarts on every packet, so its age is the established timeout minus what remains of it; entries of connections
+    A snapshot of the connections open at this moment, not a count of every connection that opened since the last run (scanners would
+    keep the host up forever). The entry timer restarts on every packet, so its age is the established timeout minus what remains of it; entries of connections
     that were never closed cleanly stay for days and are old by that measure.
     """
     established = probes.established_timeout()
@@ -256,11 +275,9 @@ def package_manager_running(processes: Sequence[Sequence[str]]) -> bool:
     return any(os.path.basename(name) in PACKAGE_PROCESSES for argv in processes for name in argv[:2])
 
 
-def activity_reasons(probes: Probes, window: float) -> List[str]:
+def live_work_reasons(probes: Probes) -> List[str]:
+    """What a person or a deployment is doing right now; read again just before a stop."""
     reasons = []
-    visits = site_visits(probes, window)
-    if visits:
-        reasons.append('site visits: %d' % visits)
     sessions = probes.ssh_sessions()
     if sessions:
         reasons.append('ssh sessions: %d' % sessions)
@@ -270,6 +287,11 @@ def activity_reasons(probes: Probes, window: float) -> List[str]:
     if release_running(probes.processes()):
         reasons.append('release process')
     return reasons
+
+
+def activity_reasons(probes: Probes, window: float) -> List[str]:
+    visits = site_visits(probes, window)
+    return (['site visits: %d' % visits] if visits else []) + live_work_reasons(probes)
 
 
 def busy_reasons(probes: Probes) -> List[str]:
@@ -282,22 +304,34 @@ def busy_reasons(probes: Probes) -> List[str]:
     return reasons
 
 
-def read_state(path: Path) -> Optional[Dict[str, float]]:
+class State(NamedTuple):
+    """What a run leaves for the next: the boot it ran in and, for the last activity and the run itself, the wall time and the uptime.
+
+    The uptime does not follow a step of the wall clock, so the next run measures each age by the smaller of the two.
+    """
+    boot_id: str
+    last_activity: float
+    last_activity_uptime: float
+    last_run: float
+    last_run_uptime: float
+
+
+def read_state(path: Path) -> Optional[State]:
     """The saved state, or None when it is missing or unusable (the caller then treats the run as activity)."""
     try:
-        state = json.loads(path.read_text())
-        values = {key: float(state[key]) for key in ('last_activity', 'last_run')}
+        raw = json.loads(path.read_text())
+        state = State(str(raw['boot_id']), *(float(raw[key]) for key in State._fields[1:]))
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    return values if all(math.isfinite(value) and value >= 0 for value in values.values()) else None
+    return state if state.boot_id and all(math.isfinite(value) and value >= 0 for value in state[1:]) else None
 
 
-def write_state(path: Path, last_activity: float, last_run: float) -> None:
+def write_state(path: Path, state: State) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + '.')
     try:
         with os.fdopen(handle, 'w') as stream:
-            json.dump({'last_activity': last_activity, 'last_run': last_run}, stream)
+            json.dump(state._asdict(), stream)
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, str(path))
@@ -306,19 +340,22 @@ def write_state(path: Path, last_activity: float, last_run: float) -> None:
         raise
 
 
-def clock_anchors(state: Optional[Dict[str, float]], now: float, boot: float) -> Tuple[float, float, List[str]]:
-    """``(last_activity, last_run, notes)``: a boot is activity, and a state from before it, from the future or unusable restarts the clock."""
-    boot = min(boot, now)
+def ages(state: Optional[State], now: float, uptime: float, boot_id: str) -> Tuple[float, float, List[str]]:
+    """``(idle, since_last_run, notes)`` in seconds.
+
+    A boot is activity and so is a state that is missing, unusable or from the future: the idle period then starts at the boot, or now.
+    Within one boot each age is the smaller of the wall-clock age and the uptime age, so a forward step of the wall clock cannot
+    make the host look idle for longer than it has been up.
+    """
     if state is None:
-        return now, boot, ['state missing or unreadable']
-    notes = []
-    last_activity, last_run = state['last_activity'], state['last_run']
-    if last_activity > now or last_run > now:
-        return now, boot, ['clock moved back']
-    if last_activity < boot:
-        last_activity = boot
-        notes.append('boot after last activity')
-    return last_activity, max(last_run, boot), notes
+        return 0.0, uptime, ['state missing or unreadable']
+    if state.boot_id != boot_id:
+        return uptime, uptime, ['boot after last activity']
+    idle = (now - state.last_activity, uptime - state.last_activity_uptime)
+    since_run = (now - state.last_run, uptime - state.last_run_uptime)
+    if min(idle + since_run) < 0:
+        return 0.0, uptime, ['clock moved back']
+    return min(idle), min(since_run), []
 
 
 def decide(idle: float, after_seconds: int, active: bool, busy: Sequence[str]) -> str:
@@ -337,21 +374,24 @@ def check_instance(probes: Probes, config: Config) -> None:
 
 def run(config: Config, probes: Probes, state_dir: Path, dry_run: bool, stop: Callable[[str], None]) -> int:
     check_instance(probes, config)
-    now = probes.clock()
+    now, uptime, boot_id = probes.clock(), probes.uptime(), probes.boot_id()
     state_path = state_dir / STATE_FILE
-    last_activity, last_run, notes = clock_anchors(read_state(state_path), now, probes.boot_time())
-    reasons = activity_reasons(probes, now - last_run + WINDOW_SLACK_SECONDS)
-    if reasons:
-        last_activity = now
+    idle, since_run, notes = ages(read_state(state_path), now, uptime, boot_id)
+    reasons = activity_reasons(probes, since_run + WINDOW_SLACK_SECONDS)
+    idle = 0.0 if reasons else idle
     busy = busy_reasons(probes)
-    idle = now - last_activity
     decision = decide(idle, config.after_seconds, bool(reasons), busy)
+    if decision == 'stop':  # something may have started since the first reading; an unreadable second one stops nothing
+        reasons = live_work_reasons(probes)
+        if reasons:
+            idle, decision = 0.0, 'active'
+            notes.append('activity appeared just before the stop')
     print('idle-stop: idle=%ds of %ds activity=[%s] notes=[%s] busy=[%s] decision=%s%s' % (
         idle, config.after_seconds, '; '.join(reasons), '; '.join(notes), '; '.join(busy), decision,
         ' (dry run)' if dry_run else ''))
     if dry_run:
         return 0
-    write_state(state_path, last_activity, now)
+    write_state(state_path, State(boot_id, now - idle, uptime - idle, now, uptime))
     if decision == 'stop':
         stop(config.instance_id)
         print('idle-stop: stop requested, idle for %ds with no activity' % idle)

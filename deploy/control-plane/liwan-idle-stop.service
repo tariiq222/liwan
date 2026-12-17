@@ -1,8 +1,12 @@
 # systemd unit that stops the x86 staging host when it has been idle for three hours (/opt/liwan/idle-stop/idle_stop.py). Only an OCI
 # stop ends compute billing (an OS shutdown does not), so the script asks OCI to soft-stop this same instance with the instance
-# principal of the host. Activity that resets the idle clock: a visitor on port 80 or 443 (read with `conntrack -L`, because Docker NAT hides
-# published ports from `ss`), an SSH session, a running deployment (liwan-effect units or release.py). A running backup or an apt run only
-# postpones the stop. The script refuses to run on any instance but the configured one. STAGING ONLY: never install it on production.
+# principal of the host. Activity that resets the idle clock: a visitor whose connection to port 80 or 443 is open at the moment of the
+# check (a snapshot, read with `conntrack -L` for IPv4 and IPv6, because Docker NAT hides published ports from `ss`; connections that
+# opened and closed between two runs do not count, or internet scanners would keep the host up forever), an SSH session, a running
+# deployment (liwan-effect units or release.py). A running tenant or control plane backup or an apt run only postpones the stop; the
+# short periodic checks (host checks, health alert) never do. Just before the stop the script reads the deployment and SSH activity
+# again and stays up if any appeared. The script refuses to run on any instance but the configured one. STAGING ONLY: never install it
+# on production.
 # The script is self-contained (standard library and the `oci` package in its own venv), because this host has no Liwan release.
 # liwan-idle-stop.timer starts it every ten minutes. The idle clock is kept in the unit's state directory (/var/lib/liwan-idle-stop).
 #
@@ -18,7 +22,7 @@
 # Prerequisites this unit does not create:
 #   * /etc/liwan/idle-stop.env, operator-owned, mode 0600 (see the example file): the instance id and the idle period.
 #   * An OCI dynamic group holding this instance and a policy that lets it stop itself (see docs/operations/environment-bringup.md A6.7).
-#   * The `conntrack` package (conntrack -L -p tcp); when it cannot be read the run fails and the host is NOT stopped.
+#   * The `conntrack` package (conntrack -L -f ipv4 and -f ipv6 -p tcp); when either family cannot be read the run fails and the host is NOT stopped.
 [Unit]
 Description=Liwan staging idle stop (asks OCI to stop this instance after three idle hours)
 Documentation=file:///opt/liwan/idle-stop/idle_stop.py
@@ -39,6 +43,8 @@ ProtectKernelLogs=true
 RestrictSUIDSGID=true
 RestrictRealtime=true
 LockPersonality=true
+# No CapabilityBoundingSet on purpose: conntrack needs CAP_NET_ADMIN, but whether every other read (other users' /proc entries, which
+# can need CAP_SYS_PTRACE or CAP_DAC_OVERRIDE) works without root's other capabilities is not proven on a real host.
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 # Every probe has its own 30 second limit; the ceiling is under the ten minutes the next run starts in.
 TimeoutStartSec=240

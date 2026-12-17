@@ -1,10 +1,11 @@
 # Starts liwan-idle-stop.service every ten minutes. Not Persistent: a start missed while the host was off must not run on boot, and a
 # boot counts as activity anyway. See the service file for the install steps.
+# Minutes 03, 13, 23... avoid the backup timers at :00, :15 and :30.
 [Unit]
 Description=Liwan staging idle stop, every ten minutes
 
 [Timer]
-OnCalendar=*:0/10
+OnCalendar=*:3/10
 AccuracySec=30s
 Persistent=false
 Unit=liwan-idle-stop.service

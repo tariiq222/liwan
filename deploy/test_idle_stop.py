@@ -10,14 +10,17 @@ import io
 import tempfile
 import unittest
 from dataclasses import replace
+from fnmatch import fnmatch
 from pathlib import Path
+from unittest import mock
 
 from deploy import idle_stop
 from deploy.idle_stop import ProbeError, StopError
 
 INSTANCE = 'ocid1.instance.oc1.me-jeddah-1.staging'
 NOW = 1_000_000.0
-BOOT = NOW - 40_000
+UPTIME = 40_000.0
+BOOT_ID = 'boot-current'
 ESTABLISHED = 432000
 AFTER = 10800
 ENV = {'LIWAN_IDLE_STOP_INSTANCE_ID': INSTANCE}
@@ -30,7 +33,7 @@ def flow(source='93.184.216.34', dport=443, remaining=ESTABLISHED - 5, state='ES
 
 def quiet_probes(**overrides):
     probes = idle_stop.Probes(
-        clock=lambda: NOW, boot_time=lambda: BOOT, instance_id=lambda: INSTANCE, conntrack_lines=lambda: [],
+        clock=lambda: NOW, uptime=lambda: UPTIME, boot_id=lambda: BOOT_ID, instance_id=lambda: INSTANCE, conntrack_lines=lambda: [],
         established_timeout=lambda: ESTABLISHED, own_addresses=lambda: {'10.0.0.5'}, ssh_sessions=lambda: 0,
         effect_units=lambda: [], processes=lambda: [['/usr/sbin/sshd', '-D']], busy_units=lambda: [])
     return replace(probes, **overrides)
@@ -39,7 +42,7 @@ def quiet_probes(**overrides):
 def saved_last_activity(run):
     state = idle_stop.read_state(run.state)
     assert state is not None, 'no usable state was saved'
-    return state['last_activity']
+    return state.last_activity
 
 
 class Run:
@@ -65,8 +68,10 @@ class Run:
         self.out, self.err = out.getvalue(), err.getvalue()
         return code
 
-    def save(self, last_activity, last_run):
-        idle_stop.write_state(self.state, last_activity, last_run)
+    def save(self, last_activity, last_run, boot_id=BOOT_ID):
+        """A state whose wall times and uptimes agree: the clock has not stepped since."""
+        idle_stop.write_state(self.state, idle_stop.State(boot_id, last_activity, UPTIME - (NOW - last_activity),
+                                                          last_run, UPTIME - (NOW - last_run)))
 
 
 class Config(unittest.TestCase):
@@ -175,6 +180,57 @@ class Activity(unittest.TestCase):
         self.assertEqual(self.active(quiet_probes(processes=lambda: [status])).stopped, [INSTANCE])
 
 
+class BeforeStop(unittest.TestCase):
+    """Something that starts after the first reading and before the stop call must cancel the stop."""
+
+    def run_with_late(self, late):
+        calls = {'ssh': 0, 'units': 0, 'processes': 0}
+
+        def second(name, early, later):
+            def probe():
+                calls[name] += 1
+                return early if calls[name] == 1 else later() if callable(later) else later
+            return probe
+
+        run = Run(self, quiet_probes(ssh_sessions=second('ssh', 0, late.get('ssh', 0)),
+                                     effect_units=second('units', [], late.get('units', [])),
+                                     processes=second('processes', [], late.get('processes', []))))
+        run.save(NOW - AFTER - 100, NOW - 600)
+        return run
+
+    def test_deployment_unit_that_appears_cancels_the_stop(self):
+        run = self.run_with_late({'units': ['liwan-effect@9.service']})
+        self.assertEqual(run.go(), 0)
+        self.assertEqual(run.stopped, [])
+        self.assertIn('liwan-effect@9.service', run.out)
+        self.assertIn('appeared just before the stop', run.out)
+        self.assertEqual(saved_last_activity(run), NOW)
+
+    def test_release_process_that_appears_cancels_the_stop(self):
+        run = self.run_with_late({'processes': [['python3', '/opt/liwan/current/deploy/release/release.py', 'run']]})
+        self.assertEqual(run.go(), 0)
+        self.assertEqual(run.stopped, [])
+        self.assertIn('release process', run.out)
+
+    def test_ssh_session_that_appears_cancels_the_stop(self):
+        run = self.run_with_late({'ssh': 1})
+        self.assertEqual(run.go(), 0)
+        self.assertEqual(run.stopped, [])
+        self.assertIn('ssh sessions: 1', run.out)
+
+    def test_unreadable_second_reading_does_not_stop(self):
+        def broken():
+            raise ProbeError('ss exited 1')
+        run = self.run_with_late({'ssh': broken})
+        self.assertEqual(run.go(), 1)
+        self.assertEqual(run.stopped, [])
+
+    def test_quiet_second_reading_still_stops(self):
+        run = self.run_with_late({})
+        self.assertEqual(run.go(), 0)
+        self.assertEqual(run.stopped, [INSTANCE])
+
+
 class Clock(unittest.TestCase):
     def test_missing_state_is_activity_now(self):
         run = Run(self, quiet_probes())
@@ -200,9 +256,8 @@ class Clock(unittest.TestCase):
         self.assertIn('clock moved back', run.out)
 
     def test_boot_newer_than_state_restarts_the_period(self):
-        booted = NOW - 600
-        run = Run(self, quiet_probes(boot_time=lambda: booted))
-        run.save(NOW - 3 * AFTER, NOW - 3 * AFTER)  # state from before the last stop
+        run = Run(self, quiet_probes(uptime=lambda: 600.0))
+        run.save(NOW - 3 * AFTER, NOW - 3 * AFTER, boot_id='boot-before-the-last-stop')
         self.assertEqual(run.go(), 0)
         self.assertEqual(run.stopped, [])
         self.assertIn('idle=600s', run.out)
@@ -219,7 +274,26 @@ class Clock(unittest.TestCase):
         run.save(NOW - AFTER + 1, NOW - 600)
         self.assertEqual(run.go(), 0)
         self.assertEqual(run.stopped, [])
-        self.assertEqual(idle_stop.read_state(run.state), {'last_activity': NOW - AFTER + 1, 'last_run': NOW})
+        state = idle_stop.read_state(run.state)
+        self.assertEqual((state.last_activity, state.last_run), (NOW - AFTER + 1, NOW))
+        self.assertEqual((state.boot_id, state.last_run_uptime), (BOOT_ID, UPTIME))
+
+    def test_forward_wall_clock_step_does_not_inflate_the_idle_time(self):
+        run = Run(self, quiet_probes())
+        # the host was active 600 s ago by its uptime, but the wall clock has since stepped forward by a day
+        step = 24 * 3600
+        idle_stop.write_state(run.state, idle_stop.State(BOOT_ID, NOW - step - 600, UPTIME - 600, NOW - step - 300, UPTIME - 300))
+        self.assertEqual(run.go(), 0)
+        self.assertEqual(run.stopped, [])
+        self.assertIn('idle=600s', run.out)
+        self.assertEqual(saved_last_activity(run), NOW - 600)
+
+    def test_state_without_a_boot_id_is_activity_now(self):
+        run = Run(self, quiet_probes())
+        run.state.write_text('{"last_activity": %d, "last_run": %d}' % (NOW - 3 * AFTER, NOW - 600))
+        self.assertEqual(run.go(), 0)
+        self.assertEqual(run.stopped, [])
+        self.assertIn('state missing or unreadable', run.out)
 
     def test_custom_period(self):
         run = Run(self, quiet_probes(), env=dict(ENV, LIWAN_IDLE_STOP_AFTER_SECONDS='900'))
@@ -230,9 +304,9 @@ class Clock(unittest.TestCase):
 
     def test_state_write_is_atomic_and_leaves_no_temporary_file(self):
         run = Run(self, quiet_probes())
-        run.save(1.0, 2.0)
-        run.save(3.0, 4.0)
-        self.assertEqual(idle_stop.read_state(run.state), {'last_activity': 3.0, 'last_run': 4.0})
+        idle_stop.write_state(run.state, idle_stop.State(BOOT_ID, 1.0, 1.0, 2.0, 2.0))
+        idle_stop.write_state(run.state, idle_stop.State(BOOT_ID, 3.0, 3.0, 4.0, 4.0))
+        self.assertEqual(idle_stop.read_state(run.state), idle_stop.State(BOOT_ID, 3.0, 3.0, 4.0, 4.0))
         self.assertEqual([path.name for path in run.state.parent.iterdir()], [idle_stop.STATE_FILE])
 
 
@@ -261,9 +335,40 @@ class Busy(unittest.TestCase):
         self.assertEqual(run.go(probes=quiet_probes()), 0)
         self.assertEqual(run.stopped, [INSTANCE])
 
-    def test_watcher_and_worker_units_do_not_postpone(self):
-        # read_busy_units filters them; check the filter through the constant it uses
-        self.assertEqual(set(idle_stop.NOT_BUSY_UNITS), {'liwan-idle-stop.service', 'liwan-shared-worker.service'})
+    def test_control_backup_postpones_and_the_next_run_stops(self):
+        run = self.postponed(busy_units=lambda: ['liwan-control-backup@hourly.service'])
+        self.assertEqual(run.go(probes=quiet_probes()), 0)
+        self.assertEqual(run.stopped, [INSTANCE])
+
+
+class BusyUnits(unittest.TestCase):
+    """read_busy_units asks systemd about an explicit list of long jobs; every other activating liwan unit is ignored."""
+    ACTIVATING = ['liwan-host-checks.service', 'liwan-service-health-alert.service', 'liwan-control-backup-check.service',
+                  'liwan-idle-stop.service', 'liwan-shared-worker.service']
+
+    def busy(self, activating):
+        def systemctl(command):
+            patterns = command[command.index('--state=activating') + 1:]
+            return ''.join('%s loaded activating start start x\n' % unit for unit in activating
+                           if any(fnmatch(unit, pattern) for pattern in patterns))
+        with mock.patch.object(idle_stop, 'run_command', side_effect=systemctl):
+            return idle_stop.read_busy_units()
+
+    def test_short_periodic_jobs_do_not_postpone(self):
+        self.assertEqual(self.busy(self.ACTIVATING), [])
+        run = Run(self, quiet_probes(busy_units=lambda: self.busy(self.ACTIVATING)))
+        run.save(NOW - AFTER - 100, NOW - 600)
+        self.assertEqual(run.go(), 0)
+        self.assertEqual(run.stopped, [INSTANCE])
+
+    def test_tenant_and_control_backups_postpone(self):
+        self.assertEqual(self.busy(self.ACTIVATING + ['liwan-tenant-backup.service']), ['liwan-tenant-backup.service'])
+        self.assertEqual(self.busy(self.ACTIVATING + ['liwan-control-backup@daily.service']), ['liwan-control-backup@daily.service'])
+        run = Run(self, quiet_probes(busy_units=lambda: self.busy(['liwan-tenant-backup.service'])))
+        run.save(NOW - AFTER - 100, NOW - 600)
+        self.assertEqual(run.go(), 0)
+        self.assertEqual(run.stopped, [])
+        self.assertIn('decision=postpone', run.out)
 
 
 class Stop(unittest.TestCase):
@@ -287,6 +392,43 @@ class Stop(unittest.TestCase):
     def test_stop_instance_wraps_sdk_failures(self):
         with self.assertRaises(StopError):
             idle_stop.stop_instance('ocid1.instance.x')  # no oci package or no instance principal here
+
+
+class ConntrackQuery(unittest.TestCase):
+    def read(self, outputs):
+        commands = []
+
+        def conntrack(command):
+            commands.append(list(command))
+            result = outputs[command[command.index('-f') + 1]]
+            if isinstance(result, Exception):
+                raise result
+            return result
+        with mock.patch.object(idle_stop, 'run_command', side_effect=conntrack):
+            return idle_stop.read_conntrack_lines(), commands
+
+    def test_both_families_are_asked_for_by_name(self):
+        lines, commands = self.read({'ipv4': flow() + '\n', 'ipv6': flow(source='2606:4700::1') + '\n'})
+        self.assertEqual([command[command.index('-f') + 1] for command in commands], ['ipv4', 'ipv6'])
+        self.assertTrue(all(command[:2] == ['conntrack', '-L'] and command[-2:] == ['-p', 'tcp'] for command in commands))
+        self.assertEqual([item.source for item in idle_stop.parse_established_flows(lines)], ['93.184.216.34', '2606:4700::1'])
+
+    def test_empty_table_is_not_an_error(self):
+        self.assertEqual(self.read({'ipv4': '', 'ipv6': ''})[0], [])
+
+    def test_either_family_unreadable_fails_closed(self):
+        for broken in ('ipv4', 'ipv6'):
+            outputs = {'ipv4': flow() + '\n', 'ipv6': ''}
+            outputs[broken] = ProbeError('conntrack exited 1')
+            with self.assertRaises(ProbeError, msg=broken):
+                self.read(outputs)
+
+    def test_ipv6_visit_counts(self):
+        probes = quiet_probes(conntrack_lines=lambda: [flow(source='2606:4700::1')])
+        run = Run(self, probes)
+        run.save(NOW - AFTER - 100, NOW - 600)
+        self.assertEqual(run.go(), 0)
+        self.assertIn('site visits: 1', run.out)
 
 
 class ConntrackParsing(unittest.TestCase):

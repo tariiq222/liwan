@@ -44,11 +44,11 @@ A push to `main` builds and publishes nothing. A `release/**` tag builds the ima
 on two native legs and publishes one document `liwan-release:<commit>` covering both, only when both legs pass; a failed
 leg leaves no document and no staging call. A valid document that exists is final, so a tag published before amd64 was
 added keeps its arm64-only document. A host requires only its own platform, so an amd64 host refuses an arm64-only
-release and takes a new tag. The carrier image is always pulled and created with `--platform linux/arm64` (every carrier
+release and needs a new tag on a new commit (the document is keyed by commit and final). The carrier image is always pulled and created with `--platform linux/arm64` (every carrier
 has it; it is a scratch image that is never run), so reading the document does not depend on the host's architecture. The command never reuses a local copy: it pulls the document fresh for the candidate
 commit on every run and removes the image afterwards.
 
-- staging: waits for the build that the release tag starts; the workflow's hook starts the job after it.
+- staging: waits for the build that the release tag starts; the workflow's hook starts the job after it. The x86 staging host is stopped when unused (row A6.7 of the bring-up guide), so start it through OCI and wait until it answers before the release tag is pushed, because the hook calls it.
 - production: only the owner starts the job from Openship, with the tag named in the command. There is no hook.
 
 ## Candidate and release document
