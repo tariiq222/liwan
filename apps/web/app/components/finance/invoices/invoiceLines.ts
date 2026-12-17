@@ -151,6 +151,11 @@ export function hasInvoiceErrors(errors: InvoiceFormErrors): boolean {
   return errors.partner || errors.dueBeforeDate || errors.lines.some(line => Object.keys(line).length > 0)
 }
 
+/** True while a line still waits for the server's VAT to put a withholding tax back beside it: the bill cannot be saved as it is. */
+export function hasPendingTaxes(draft: Pick<InvoiceFormDraft, 'lines'>): boolean {
+  return draft.lines.some(line => (line.pendingWithholding?.length ?? 0) > 0)
+}
+
 /** The ids of a line's taxes that are known to be withholding taxes. */
 export function withholdingTaxIds(line: Pick<InvoiceLineDraft, 'taxIds'>, kindOf: TaxKindOf): number[] {
   return (line.taxIds ?? []).filter((id) => { const kind = kindOf(id); return kind === 'D' || kind === 'G' })

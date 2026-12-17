@@ -62,7 +62,7 @@ const kindCards = computed(() => WITHHOLDING_KINDS.map((kind: FinanceWithholding
 }))
 
 function pickKind(value: string) {
-  if (props.updating || !category.value) return
+  if (!category.value) return
   emit('select', withholdingOption(props.options, category.value, value as FinanceWithholdingKind))
 }
 
@@ -101,6 +101,7 @@ const markMessage = computed(() => props.state === 'missing'
         :model-value="selected?.kind"
         :options="kindCards"
         :disabled="disabled"
+        :busy="updating"
         :label="t('financeDocuments.withholding.kind')"
         :data-testid="`finance-line-withholding-kind-${index}`"
         @update:model-value="pickKind"

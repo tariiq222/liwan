@@ -39,3 +39,7 @@ export const Locked: Story = {
     modelValue: 'included',
   },
 }
+export const Busy: Story = {
+  name: 'مشغولة — تتجاهل الاختيار وتحتفظ بالتركيز',
+  args: { busy: true },
+}

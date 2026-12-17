@@ -1,6 +1,6 @@
 import type { FinanceInvoiceWithholdingOption, FinanceInvoiceWithholdingPreview } from '@liwan/contracts'
 import { describe, expect, it } from 'vitest'
-import { buildLinePayload, handTaxesToServer, lineTaxIds, newLine } from '../invoiceLines'
+import { buildLinePayload, handTaxesToServer, hasPendingTaxes, lineTaxIds, newLine } from '../invoiceLines'
 import { applyLineWithholding, mergeResolvedVat, selectedWithholding, setLineNoTax, withholdingCategories, withholdingLineState, withholdingOption, withWithholdingTax } from '../invoiceWithholding'
 
 const option = (id: number, kind: 'D' | 'G', category: FinanceInvoiceWithholdingOption['category'], active = true): FinanceInvoiceWithholdingOption =>
@@ -83,6 +83,25 @@ describe('withholding and the "No tax" switch', () => {
     expect(line.taxIds).toEqual([7, 21])
     expect(line.pendingWithholding).toBeUndefined()
     expect(mergeResolvedVat(line, [{ id: 7 }], kindOf)).toBe(false)
+  })
+
+  it('moves a withholding tax that is still waiting into the line when "No tax" goes on again, so nothing is lost before the answer', () => {
+    const line = { ...newLine(), taxIds: [21], noTax: true }
+    setLineNoTax(line, false, kindOf)
+    expect(line).toMatchObject({ taxIds: null, pendingWithholding: [21] })
+    expect(hasPendingTaxes({ lines: [line] })).toBe(true)
+    setLineNoTax(line, true, kindOf)
+    expect(line).toMatchObject({ noTax: true, taxIds: [21] })
+    expect(line.pendingWithholding).toBeUndefined()
+    expect(hasPendingTaxes({ lines: [line] })).toBe(false)
+    expect(buildLinePayload({ ...line, name: 'x', priceUnit: '1' }).tax_ids).toEqual([21])
+    // And off again still keeps it waiting for the server's VAT.
+    setLineNoTax(line, false, kindOf)
+    expect(line).toMatchObject({ taxIds: null, pendingWithholding: [21] })
+  })
+
+  it('has nothing pending for a line without a waiting withholding', () => {
+    expect(hasPendingTaxes({ lines: [newLine(), { ...newLine(), pendingWithholding: [] }] })).toBe(false)
   })
 
   it('never drops a tax whose kind is not known yet', () => {
