@@ -20,6 +20,7 @@ const settings: FinanceSettings = {
   modules,
   cheques_postdated: 'off',
   statement_locked_lines: 'refuse_file',
+  auto_match_scope: 'certain_only',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
   recurring_on_lock: 'refuse_notify',

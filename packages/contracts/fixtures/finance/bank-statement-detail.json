@@ -1,6 +1,6 @@
 {
-  "balance_end": 540.0,
-  "balance_end_real": 540.0,
+  "balance_end": -1195.0,
+  "balance_end_real": -1195.0,
   "balance_start": 0.0,
   "currency": "SAR",
   "date": "2026-10-31",
@@ -11,48 +11,366 @@
   },
   "lines": [
     {
-      "amount": 750.0,
-      "amount_residual": -750.0,
-      "date": "2026-10-25",
-      "id": 1,
-      "is_reconciled": false,
-      "partner": {
-        "id": 3,
-        "name": "Al Noor Trading"
-      },
-      "payment_ref": "INV/2026/00001"
-    },
-    {
-      "amount": -460.0,
-      "amount_residual": 460.0,
-      "date": "2026-10-26",
-      "id": 4,
-      "is_reconciled": false,
-      "partner": {
-        "id": 5,
-        "name": "Gulf Supplies"
-      },
-      "payment_ref": "Gulf Supplies bill"
-    },
-    {
-      "amount": 50.0,
-      "amount_residual": -50.0,
-      "date": "2026-10-27",
-      "id": 6,
+      "amount": -115.0,
+      "amount_currency": null,
+      "amount_residual": -115.0,
+      "date": "2026-10-28",
+      "foreign_currency": null,
+      "id": 3,
       "is_reconciled": false,
       "partner": null,
-      "payment_ref": "Bank interest"
+      "payment_ref": "Bank fee 0",
+      "proposal": {
+        "balanced": true,
+        "company_total": 115.0,
+        "id": 4,
+        "lines": [
+          {
+            "account": {
+              "id": 6,
+              "name": "600951 Bank charges volume"
+            },
+            "amount": 115.0,
+            "analytic_distribution": [],
+            "company_amount": 115.0,
+            "label": "Bank fee 0",
+            "partner": null,
+            "taxes": []
+          }
+        ],
+        "rule": {
+          "id": 5,
+          "name": "Volume fees"
+        },
+        "state": "pending",
+        "total": 115.0
+      }
     },
     {
-      "amount": 200.0,
-      "amount_residual": -200.0,
+      "amount": -116.0,
+      "amount_currency": null,
+      "amount_residual": -116.0,
       "date": "2026-10-28",
+      "foreign_currency": null,
       "id": 7,
       "is_reconciled": false,
       "partner": null,
-      "payment_ref": "Unknown deposit"
+      "payment_ref": "Bank fee 1",
+      "proposal": {
+        "balanced": true,
+        "company_total": 116.0,
+        "id": 8,
+        "lines": [
+          {
+            "account": {
+              "id": 6,
+              "name": "600951 Bank charges volume"
+            },
+            "amount": 116.0,
+            "analytic_distribution": [],
+            "company_amount": 116.0,
+            "label": "Bank fee 1",
+            "partner": null,
+            "taxes": []
+          }
+        ],
+        "rule": {
+          "id": 5,
+          "name": "Volume fees"
+        },
+        "state": "pending",
+        "total": 116.0
+      }
+    },
+    {
+      "amount": -117.0,
+      "amount_currency": null,
+      "amount_residual": -117.0,
+      "date": "2026-10-28",
+      "foreign_currency": null,
+      "id": 9,
+      "is_reconciled": false,
+      "partner": null,
+      "payment_ref": "Bank fee 2",
+      "proposal": {
+        "balanced": true,
+        "company_total": 117.0,
+        "id": 10,
+        "lines": [
+          {
+            "account": {
+              "id": 6,
+              "name": "600951 Bank charges volume"
+            },
+            "amount": 117.0,
+            "analytic_distribution": [],
+            "company_amount": 117.0,
+            "label": "Bank fee 2",
+            "partner": null,
+            "taxes": []
+          }
+        ],
+        "rule": {
+          "id": 5,
+          "name": "Volume fees"
+        },
+        "state": "pending",
+        "total": 117.0
+      }
+    },
+    {
+      "amount": -118.0,
+      "amount_currency": null,
+      "amount_residual": -118.0,
+      "date": "2026-10-28",
+      "foreign_currency": null,
+      "id": 11,
+      "is_reconciled": false,
+      "partner": null,
+      "payment_ref": "Bank fee 3",
+      "proposal": {
+        "balanced": true,
+        "company_total": 118.0,
+        "id": 12,
+        "lines": [
+          {
+            "account": {
+              "id": 6,
+              "name": "600951 Bank charges volume"
+            },
+            "amount": 118.0,
+            "analytic_distribution": [],
+            "company_amount": 118.0,
+            "label": "Bank fee 3",
+            "partner": null,
+            "taxes": []
+          }
+        ],
+        "rule": {
+          "id": 5,
+          "name": "Volume fees"
+        },
+        "state": "pending",
+        "total": 118.0
+      }
+    },
+    {
+      "amount": -119.0,
+      "amount_currency": null,
+      "amount_residual": -119.0,
+      "date": "2026-10-28",
+      "foreign_currency": null,
+      "id": 13,
+      "is_reconciled": false,
+      "partner": null,
+      "payment_ref": "Bank fee 4",
+      "proposal": {
+        "balanced": true,
+        "company_total": 119.0,
+        "id": 14,
+        "lines": [
+          {
+            "account": {
+              "id": 6,
+              "name": "600951 Bank charges volume"
+            },
+            "amount": 119.0,
+            "analytic_distribution": [],
+            "company_amount": 119.0,
+            "label": "Bank fee 4",
+            "partner": null,
+            "taxes": []
+          }
+        ],
+        "rule": {
+          "id": 5,
+          "name": "Volume fees"
+        },
+        "state": "pending",
+        "total": 119.0
+      }
+    },
+    {
+      "amount": -120.0,
+      "amount_currency": null,
+      "amount_residual": -120.0,
+      "date": "2026-10-28",
+      "foreign_currency": null,
+      "id": 15,
+      "is_reconciled": false,
+      "partner": null,
+      "payment_ref": "Bank fee 5",
+      "proposal": {
+        "balanced": true,
+        "company_total": 120.0,
+        "id": 16,
+        "lines": [
+          {
+            "account": {
+              "id": 6,
+              "name": "600951 Bank charges volume"
+            },
+            "amount": 120.0,
+            "analytic_distribution": [],
+            "company_amount": 120.0,
+            "label": "Bank fee 5",
+            "partner": null,
+            "taxes": []
+          }
+        ],
+        "rule": {
+          "id": 5,
+          "name": "Volume fees"
+        },
+        "state": "pending",
+        "total": 120.0
+      }
+    },
+    {
+      "amount": -121.0,
+      "amount_currency": null,
+      "amount_residual": -121.0,
+      "date": "2026-10-28",
+      "foreign_currency": null,
+      "id": 17,
+      "is_reconciled": false,
+      "partner": null,
+      "payment_ref": "Bank fee 6",
+      "proposal": {
+        "balanced": true,
+        "company_total": 121.0,
+        "id": 18,
+        "lines": [
+          {
+            "account": {
+              "id": 6,
+              "name": "600951 Bank charges volume"
+            },
+            "amount": 121.0,
+            "analytic_distribution": [],
+            "company_amount": 121.0,
+            "label": "Bank fee 6",
+            "partner": null,
+            "taxes": []
+          }
+        ],
+        "rule": {
+          "id": 5,
+          "name": "Volume fees"
+        },
+        "state": "pending",
+        "total": 121.0
+      }
+    },
+    {
+      "amount": -122.0,
+      "amount_currency": null,
+      "amount_residual": -122.0,
+      "date": "2026-10-28",
+      "foreign_currency": null,
+      "id": 19,
+      "is_reconciled": false,
+      "partner": null,
+      "payment_ref": "Bank fee 7",
+      "proposal": {
+        "balanced": true,
+        "company_total": 122.0,
+        "id": 20,
+        "lines": [
+          {
+            "account": {
+              "id": 6,
+              "name": "600951 Bank charges volume"
+            },
+            "amount": 122.0,
+            "analytic_distribution": [],
+            "company_amount": 122.0,
+            "label": "Bank fee 7",
+            "partner": null,
+            "taxes": []
+          }
+        ],
+        "rule": {
+          "id": 5,
+          "name": "Volume fees"
+        },
+        "state": "pending",
+        "total": 122.0
+      }
+    },
+    {
+      "amount": -123.0,
+      "amount_currency": null,
+      "amount_residual": -123.0,
+      "date": "2026-10-28",
+      "foreign_currency": null,
+      "id": 21,
+      "is_reconciled": false,
+      "partner": null,
+      "payment_ref": "Bank fee 8",
+      "proposal": {
+        "balanced": true,
+        "company_total": 123.0,
+        "id": 22,
+        "lines": [
+          {
+            "account": {
+              "id": 6,
+              "name": "600951 Bank charges volume"
+            },
+            "amount": 123.0,
+            "analytic_distribution": [],
+            "company_amount": 123.0,
+            "label": "Bank fee 8",
+            "partner": null,
+            "taxes": []
+          }
+        ],
+        "rule": {
+          "id": 5,
+          "name": "Volume fees"
+        },
+        "state": "pending",
+        "total": 123.0
+      }
+    },
+    {
+      "amount": -124.0,
+      "amount_currency": null,
+      "amount_residual": -124.0,
+      "date": "2026-10-28",
+      "foreign_currency": null,
+      "id": 23,
+      "is_reconciled": false,
+      "partner": null,
+      "payment_ref": "Bank fee 9",
+      "proposal": {
+        "balanced": true,
+        "company_total": 124.0,
+        "id": 24,
+        "lines": [
+          {
+            "account": {
+              "id": 6,
+              "name": "600951 Bank charges volume"
+            },
+            "amount": 124.0,
+            "analytic_distribution": [],
+            "company_amount": 124.0,
+            "label": "Bank fee 9",
+            "partner": null,
+            "taxes": []
+          }
+        ],
+        "rule": {
+          "id": 5,
+          "name": "Volume fees"
+        },
+        "state": "pending",
+        "total": 124.0
+      }
     }
   ],
-  "lines_count": 4,
-  "name": "October"
+  "lines_count": 10,
+  "name": "BNK1 Statement 2026-10-31"
 }

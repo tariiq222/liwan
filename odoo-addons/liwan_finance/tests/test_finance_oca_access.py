@@ -37,7 +37,9 @@ class TestFinanceOcaAccess(LiwanFinanceOcaCase):
             ),
             'finance.zakat.read': (f'{REPORTS}/zakat-base{END}',),
             'finance.assets.read': ('/api/v1/finance/asset-profiles', ASSETS, f'{ASSETS}/{asset.id}'),
-            'finance.bank.read': (BANK, f'{BANK}/{statement.id}', f'{BANK_LINES}/{line.id}/reconcile-proposals'),
+            'finance.bank.read': (
+                BANK, f'{BANK}/{statement.id}', f'{BANK_LINES}/{line.id}/reconcile-proposals', '/api/v1/finance/reconcile-models',
+            ),
         }
         # capability -> (method, route, body) it opens (answers other than 403 once allowed)
         cls.writes = {
@@ -47,6 +49,9 @@ class TestFinanceOcaAccess(LiwanFinanceOcaCase):
             ),
             'finance.bank.manage': (
                 ('POST', BANK, {}), ('POST', f'{BANK_LINES}/{line.id}/reconcile', {}),
+                ('POST', '/api/v1/finance/reconcile-models', {}),
+                ('POST', f'{BANK_LINES}/{line.id}/proposal/confirm', {}), ('POST', f'{BANK_LINES}/{line.id}/proposal/reject', {}),
+                ('POST', f'{BANK}/{statement.id}/proposals/confirm', {}),
             ),
         }
         cls.single = {}

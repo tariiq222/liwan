@@ -3149,6 +3149,34 @@
       "handler": "payment_approval",
       "no_capability_reason": null
     },
+    "GET /api/v1/finance/reconcile-models": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.bank.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "list_reconcile_models",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/reconcile-models/{rule_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.bank.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "get_reconcile_model",
+      "no_capability_reason": null
+    },
     "GET /api/v1/finance/reports/aged-partner-balance": {
       "addon": "liwan_finance",
       "auth": "user",
@@ -8852,6 +8880,20 @@
       "handler": "patch_payment",
       "no_capability_reason": null
     },
+    "PATCH /api/v1/finance/reconcile-models/{rule_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.bank.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "patch_reconcile_model",
+      "no_capability_reason": null
+    },
     "PATCH /api/v1/finance/settings": {
       "addon": "liwan_finance",
       "auth": "user",
@@ -11768,6 +11810,34 @@
       "handler": "validate_asset",
       "no_capability_reason": null
     },
+    "POST /api/v1/finance/bank-statement-lines/{line_id}/proposal/confirm": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.bank.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "confirm_proposal",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/bank-statement-lines/{line_id}/proposal/reject": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.bank.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "reject_proposal",
+      "no_capability_reason": null
+    },
     "POST /api/v1/finance/bank-statement-lines/{line_id}/reconcile": {
       "addon": "liwan_finance",
       "auth": "user",
@@ -11780,6 +11850,20 @@
         "finance.enabled"
       ],
       "handler": "reconcile",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/bank-statement-lines/{line_id}/reconcile-preview": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.bank.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "reconcile_preview",
       "no_capability_reason": null
     },
     "POST /api/v1/finance/bank-statement-lines/{line_id}/unreconcile": {
@@ -11850,6 +11934,20 @@
         "finance.enabled"
       ],
       "handler": "auto_reconcile",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/bank-statements/{statement_id}/proposals/confirm": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.bank.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "confirm_proposals",
       "no_capability_reason": null
     },
     "POST /api/v1/finance/budgets": {
@@ -12861,6 +12959,48 @@
         "finance.enabled"
       ],
       "handler": "unallocate_payment",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/reconcile-models": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.bank.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "create_reconcile_model",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/reconcile-models/{rule_id}/archive": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.bank.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "archive_reconcile_model",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/reconcile-models/{rule_id}/unarchive": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.bank.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "unarchive_reconcile_model",
       "no_capability_reason": null
     },
     "POST /api/v1/finance/setup/fiscal/lock": {

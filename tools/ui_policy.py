@@ -1165,6 +1165,7 @@ FINANCE_RECORDS = (
     ('fiscal-positions', 'FiscalPositions', 'FiscalPositionEditor', 'taxes.manage'),
     ('payment-terms', 'PaymentTerms', 'PaymentTermEditor', 'payment_terms.manage'),
     ('asset-profiles', 'AssetProfiles', 'AssetProfileEditor', 'assets.manage'),
+    ('reconcile-models', 'ReconcileModels', 'ReconcileModelEditor', 'bank.manage'),
 )
 RECORD_LIST_PAGES = tuple(f'pages/settings/apps/finance/{route}/index.vue' for route, _, _, _ in FINANCE_RECORDS)
 RECORD_CREATE_PAGES = tuple(f'pages/settings/apps/finance/{route}/new.vue' for route, _, _, _ in FINANCE_RECORDS)
@@ -1183,7 +1184,7 @@ HR_FORM_EDGES = (HAND_MADE_RADIUS, re.compile(r'h-\[calc|min-h-\[|min-w-52'), re
 BANK_FILES = ('pages/finance/bank/statements/index.vue', 'pages/finance/bank/statements/new.vue', 'pages/finance/bank/statements/[id]/index.vue',
               'pages/finance/bank/statements/[id]/lines/[lineId].vue', 'components/finance/bank/BankStatementList.vue',
               'components/finance/bank/BankStatementForm.vue', 'components/finance/bank/BankStatementBody.vue', 'components/finance/bank/BankStatementAside.vue',
-              'components/finance/bank/ReconcileBody.vue')
+              'components/finance/bank/ReconcileBody.vue', 'components/finance/bank/BankRuleProposalCard.vue', 'components/finance/bank/BankProposalBatch.vue')
 
 PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tuple[str | re.Pattern[str], ...]], ...] = (
     # --- finance setup records: chart of accounts, journals, taxes, payment terms, asset profiles ------------------
@@ -1207,10 +1208,12 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
     ('components/finance/records/FiscalPositionsSection.vue', ("can('finance.taxes.manage')",), ()),
     ('components/finance/records/PaymentTermsSection.vue', ("can('finance.payment_terms.manage')",), ()),
     ('components/finance/records/AssetProfilesSection.vue', ("can('finance.assets.manage')",), ()),
+    ('components/finance/records/ReconcileModelsSection.vue', ("can('finance.bank.manage')",), ()),
     ('components/finance/records/RecordsFilters.vue', ('<SharedFilterBar embedded',), ('<SharedFilterBar inline',)),
     (RECORD_EDITORS, ('<SharedUnsavedChanges', '<SharedFormActions', 'color="error" variant="subtle"', 'saveErrorMessage', ':disabled="!hydrated',
                       'app.saveChanges', 'app.create'), ()),
     ('components/finance/records/RecordArchiveConfirm.vue', ('<SharedInlineConfirm',), ()),
+    ('components/finance/records/ReconcileModelEditor.vue', ('<PartnerPicker', ':allow="canBookRuleLineTo"', ':error="fieldError('), ()),
     ('composables/finance/useFinanceRecords.ts', (), RECORD_PARTS + (NO_DELETE,)),
     # --- finance settings page: setup checklist, analytic cards, closing, ZATCA, audit and the fiscal cards -----------
     ('pages/settings/apps/finance/index.vue',
@@ -1261,6 +1264,9 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
      ('id="setup-hard-lock"', '<SharedInlineConfirm', 'v-model="acknowledged"', ':disabled="!acknowledged"', ':max-value="today"', ':min-value="current"',
       'useLockFinanceFiscal'),
      ('SharedModal', 'UModal', 'company_id')),
+    ('components/finance/settings/FinanceBankReconcileCard.vue',
+     ('<SharedSettingsList', 'id="bank-reconcile"', '<SharedInlineConfirm', 'auto_match_scope', 'revision: props.settings.revision', 'app.settingsConflict'),
+     ('<SharedCreatePanel', '<UModal', 'SharedModal')),
     ('components/finance/settings/FinanceCreditLimitCard.vue',
      ('<SharedSettingsCard', 'id="credit-limits"', '<SharedOptionCards', '<SharedMoneyField', ':can-edit="canEdit"', 'fieldErrors', '@save="saveChanges"',
       'credit_limit_mode', 'account_default_credit_limit'),
@@ -1432,6 +1438,10 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
      ('<SharedRecordSection variant="action"', '<SharedRecordSection v-if="!page.open" variant="tinted"', '<SharedDataTable', 'selectable', '<SharedInlineConfirm',
       '<SharedStatusBadge', '<AccountPicker'),
      ()),
+    ('components/finance/bank/BankRuleProposalCard.vue',
+     ('<SharedRecordSection variant="tinted"', '<SharedDataTable', ' bare', '#mobile-row', '<SharedInlineConfirm', 'page.decide()'), ('variant="action"',)),
+    ('components/finance/bank/BankProposalBatch.vue', ('<SharedInlineConfirm', 'decisions.confirmAll()', 'decisions.plan.rest', 'decisions.plan.unbalanced'), ()),
+    ('components/finance/bank/BankStatementBody.vue', ('<BankProposalBatch', '<SharedInlineConfirm', 'decisions.decide()'), ()),
     ('components/finance/bank/useBankCreatePage.ts', ("can('finance.bank.manage')", 'useBankListPage(true)'), ()),
     ('components/finance/bank/useBankReconcilePage.ts', ("can('finance.bank.manage')",), ()),
     # --- finance currencies, exchange rates and FX revaluation --------------------------------------------------

@@ -1,12 +1,14 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The bookings an entry typed by hand is not (year-end closing, assets, rate differences, credit notes, transfers) run
-their own tests again with vendor withholding on ``enforce``: none of them may be refused as a payment."""
+"""The bookings an entry typed by hand is not (year-end closing, assets, rate differences, credit notes, transfers, bank
+reconciliation rules) run their own tests again with vendor withholding on ``enforce``: none of them may be refused as a
+payment."""
 from odoo.tests import tagged
 
 from . import (
     test_finance_asset_correction,
     test_finance_asset_disposal,
     test_finance_assets,
+    test_finance_bank_rules,
     test_finance_closing,
     test_finance_credit_notes,
     test_finance_exchange_difference,
@@ -57,4 +59,9 @@ class TestEnforcedCreditNotes(EnforcedWithholding, test_finance_credit_notes.Tes
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestEnforcedTransfers(EnforcedWithholding, test_finance_transfers.TestFinanceTransfers):
+    pass
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestEnforcedBankRules(EnforcedWithholding, test_finance_bank_rules.TestFinanceBankRules):
     pass

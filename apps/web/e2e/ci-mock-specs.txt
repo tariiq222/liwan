@@ -146,3 +146,4 @@ sales-crm.spec.ts
 sales-finance.spec.ts
 sales-reports.spec.ts
 sales-templates.spec.ts
+finance-bank-rules-mocked.spec.ts

@@ -974,11 +974,12 @@ class TestFinanceFiscalPositions(LiwanFinanceWriteCase):
             'auditor': self.env.ref('liwan_finance.role_finance_auditor'),
             'taxes_only': one_key_role('finance.taxes.read'),
             'invoices_only': one_key_role('finance.invoices.read'),
+            'bank_only': one_key_role('finance.bank.read'),
             'partners_only': one_key_role('finance.partners.read'),
             'journals_only': one_key_role('finance.journals.read'),
             'staff': None,
         }
-        holders = {'manager', 'accountant', 'auditor', 'taxes_only', 'invoices_only'}
+        holders = {'manager', 'accountant', 'auditor', 'taxes_only', 'invoices_only', 'bank_only'}
         sibling = self.env['res.company'].create({
             'name': 'Chart Setup Sibling', 'parent_id': self.company.id, 'country_id': self.sa.id,
         })

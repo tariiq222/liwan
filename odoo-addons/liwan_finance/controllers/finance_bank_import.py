@@ -6,7 +6,7 @@ from odoo import http
 from odoo.http import request
 
 from .common import require_capability
-from .finance_bank import STATEMENT_JOURNAL_TYPES, _creation_outcome, _statement_values
+from .finance_bank import STATEMENT_JOURNAL_TYPES, _statement_values
 from .idempotency import idempotent
 from .write_support import company_records
 from odoo.addons.base.models.res_bank import sanitize_account_number
@@ -327,7 +327,7 @@ class FinanceBankImportController(http.Controller):
             parsed['name'] = parse_text(payload['name'], 'name', required=True)
         values = _statement_values(parsed)
         statement = attempt(lambda: request.env['account.bank.statement'].create(values))
-        outcome = f'{fmt.upper()} file, {_creation_outcome(statement)}'
+        outcome = f'{fmt.upper()} file, {len(statement.line_ids)} lines'
         if skipped['rows']:
             outcome += f', {len(skipped["rows"])} locked lines skipped'
         request.env['liwan.finance.audit.event']._liwan_log('bank_statement_imported', statement, outcome=outcome)

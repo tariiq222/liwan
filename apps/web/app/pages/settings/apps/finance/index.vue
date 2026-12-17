@@ -12,6 +12,7 @@ import FiscalSetupCard from '@/components/finance/FiscalSetupCard.vue'
 import FinanceModulesCard from '@/components/finance/settings/FinanceModulesCard.vue'
 import FinancePresetsCard from '@/components/finance/settings/FinancePresetsCard.vue'
 import FinanceApprovalPolicyCard from '@/components/finance/settings/FinanceApprovalPolicyCard.vue'
+import FinanceBankReconcileCard from '@/components/finance/settings/FinanceBankReconcileCard.vue'
 import FinanceBankImportCard from '@/components/finance/settings/FinanceBankImportCard.vue'
 import FinanceChequesSettingsCard from '@/components/finance/settings/FinanceChequesSettingsCard.vue'
 import FinanceVendorWithholdingCard from '@/components/finance/settings/FinanceVendorWithholdingCard.vue'
@@ -143,6 +144,7 @@ const ZATCA_TONE = { not_started: 'neutral', compliance_checked: 'info', onboard
           <FinanceModulesCard :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
           <FinanceApprovalPolicyCard :settings="settings.data.value" :currency="data?.company.currency ?? 'SAR'" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
           <FinanceBankImportCard :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
+          <FinanceBankReconcileCard :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
           <FinanceLockedPeriodCard :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
           <FinanceChequesSettingsCard :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
           <FinanceCurrencyCard v-if="shows('currency') && settings.data.value.modules.multi_currency" :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />

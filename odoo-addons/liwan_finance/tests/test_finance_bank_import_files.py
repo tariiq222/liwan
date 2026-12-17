@@ -57,7 +57,7 @@ class TestFinanceBankStatementFiles(LiwanFinanceOcaCase):
         lines = self.env['account.bank.statement'].browse(statement['id']).line_ids.sorted('date')
         self.assertEqual(lines.mapped('unique_import_id'), [f'{self.bank.id}-ofx-{fitid}' for fitid in ('2026102500001', '2026102600002', '2026102700003')])
         events = self.env['liwan.finance.audit.event'].search([('action', '=', 'bank_statement_imported'), ('res_id', '=', statement['id'])])
-        self.assertEqual(events.mapped('outcome'), ['OFX file, 3 lines, 0 reconciled'])
+        self.assertEqual(events.mapped('outcome'), ['OFX file, 3 lines'])
 
     def test_an_ofx_file_has_no_opening_balance_so_the_caller_or_the_last_statement_gives_it(self):
         refused = self.api('POST', IMPORT, json=self.body(OFX_V2))
@@ -111,7 +111,7 @@ class TestFinanceBankStatementFiles(LiwanFinanceOcaCase):
         self.assertEqual((statement['lines_count'], statement['balance_start'], statement['balance_end_real']), (3, 1000, 1279.5))
         self.assertEqual(statement['date'], '2026-10-27')
         events = self.env['liwan.finance.audit.event'].search([('action', '=', 'bank_statement_imported'), ('res_id', '=', statement['id'])])
-        self.assertEqual(events.mapped('outcome'), ['CAMT file, 3 lines, 0 reconciled'])
+        self.assertEqual(events.mapped('outcome'), ['CAMT file, 3 lines'])
 
     def test_a_camt_file_whose_balances_do_not_add_up_is_refused(self):
         entries = [CAMT_ENTRY.format(amount='750.00', sign='CRDT', day='2026-10-25', ref='R1', text='Deposit')]

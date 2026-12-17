@@ -721,6 +721,22 @@
       "schema": "FinanceReconcileProposalListSchema"
     },
     {
+      "name": "finance/reconcile-model-list",
+      "addon": "liwan_finance",
+      "method": "GET",
+      "route": "/api/v1/finance/reconcile-models",
+      "status": 200,
+      "schema": "FinanceReconcileModelListSchema"
+    },
+    {
+      "name": "finance/reconcile-model-detail",
+      "addon": "liwan_finance",
+      "method": "GET",
+      "route": "/api/v1/finance/reconcile-models/{id}",
+      "status": 200,
+      "schema": "FinanceReconcileModelSchema"
+    },
+    {
       "name": "finance/analytic-report",
       "addon": "liwan_finance",
       "method": "GET",

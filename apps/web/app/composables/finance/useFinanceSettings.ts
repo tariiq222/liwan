@@ -18,6 +18,7 @@ import {
   type FinanceSettingsPreset,
 } from '@liwan/contracts'
 import { financeSetupScopeToken, type FinanceSetupScope } from './financeFiscalSetup'
+import { financeBankKeys } from './useFinanceBank'
 import { financeClosingKeys } from './useFinanceClosing'
 import { financeEntryKeys } from './useFinanceEntries'
 import { financeFxKeys } from './useFinanceFxRevaluations'
@@ -129,6 +130,8 @@ export function useSaveFinanceSettings() {
           qc.invalidateQueries({ queryKey: financePaymentKeys.all }),
           qc.invalidateQueries({ queryKey: ['finance', 'approvals'] }),
         ] : []),
+        // Switching the matching scope clears or turns on the pending proposals of the statements.
+        ...(body.auto_match_scope !== undefined ? [qc.invalidateQueries({ queryKey: financeBankKeys.all })] : []),
         // The partner editor shows the company default beside each override; a mode or default change is read there too.
         ...(creditLimitChanged ? [qc.invalidateQueries({ queryKey: financePartnerCreditLimitKeys.all })] : []),
       ])

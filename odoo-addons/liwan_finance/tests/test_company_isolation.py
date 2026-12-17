@@ -58,10 +58,11 @@ RECORD_ROUTES = {
     'journal': '/api/v1/finance/journals/{}',
     'account': '/api/v1/finance/accounts/{}',
     'fx_revaluation': '/api/v1/finance/fx-revaluations/{}',
+    'reconcile_model': '/api/v1/finance/reconcile-models/{}',
 }
 
 
-EXPECTED_GET_RECORD_ROUTES = 35
+EXPECTED_GET_RECORD_ROUTES = 36
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -189,6 +190,12 @@ class TestFinanceCompanyIsolation(CompanyIsolationCase):
                 }),
                 'journal': bank,
                 'account': cls.chart_account('106002', company),
+                'reconcile_model': cls.env['account.reconcile.model'].with_company(company).create({
+                    'name': f'Rule {tag.upper()}', 'company_id': company.id, 'match_label': 'contains', 'match_label_param': 'fee',
+                    'line_ids': [Command.create({
+                        'account_id': cls.chart_account('400064', company).id, 'amount_type': 'percentage', 'amount_string': '100',
+                    })],
+                }),
             })
             cls.recs[tag].update({
                 'invoice_review': invoice,
@@ -478,6 +485,7 @@ cover_isolation_routes((
     '/api/v1/finance/cheques/deposits/<int:deposit_id>',
     '/api/v1/finance/cheques/deposits/<int:deposit_id>/pdf',
     '/api/v1/finance/fx-revaluations/<int:run_id>',
+    '/api/v1/finance/reconcile-models/<int:rule_id>',
     '/api/v1/finance/currencies/<string:code>/rates',
 ), source='liwan_finance/tests/test_company_isolation.py')
 for suffix in ('', '/editor', '/editor/resolvers'):

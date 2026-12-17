@@ -126,7 +126,7 @@ class TestFinanceAuditCoverage(LiwanFinanceOcaCase):
             'lines': [{'date': '2026-10-25', 'payment_ref': 'Settlement', 'partner_id': self.partner.id, 'amount': 750}],
         }
         result, new = self.call('POST', BANK, 201, **body)
-        self.assertOneEvent(new, 'bank_statement_created', 'account.bank.statement', '1 lines, 0 reconciled')
+        self.assertOneEvent(new, 'bank_statement_created', 'account.bank.statement', '1 lines')
         line_id = result.json()['lines'][0]['id']
         _result, new = self.call('POST', f'{BANK_LINES}/{line_id}/reconcile', 200, move_line_ids=receivable.ids)
         self.assertOneEvent(new, 'bank_line_reconciled', 'account.bank.statement.line')

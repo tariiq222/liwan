@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The 19.0.1.23.0 migration carries retained payment replies to the withholding shape and provisions numbering."""
+"""The 19.0.1.24.0 migration carries retained payment replies to the withholding shape and provisions numbering."""
 import importlib.util
 import json
 from pathlib import Path
@@ -10,8 +10,8 @@ from .cheque_common import CHEQUES, DEPOSITS, ChequeCase
 from .test_finance_vendor_withholding import VendorWithholdingCase
 from .write_common import INVOICES, PAYMENTS
 
-MIGRATION = Path(__file__).parents[1] / 'migrations' / '19.0.1.23.0' / 'end-vendor-withholding.py'
-PREVIOUS_VERSION = '19.0.1.22.0'
+MIGRATION = Path(__file__).parents[1] / 'migrations' / '19.0.1.24.0' / 'end-vendor-withholding.py'
+PREVIOUS_VERSION = '19.0.1.23.0'
 
 
 @tagged('post_install', '-at_install', 'liwan')

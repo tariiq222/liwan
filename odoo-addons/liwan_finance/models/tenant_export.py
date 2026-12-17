@@ -261,6 +261,48 @@ SETTINGS_FIELDS = (
     'create_date',
     'write_date',
 )
+RECONCILE_MODEL_FIELDS = (
+    'id',
+    'company_id',
+    'name',
+    'active',
+    'sequence',
+    'trigger',
+    'match_journal_ids',
+    'match_partner_ids',
+    'match_amount',
+    'match_amount_min',
+    'match_amount_max',
+    'match_label',
+    'match_label_param',
+    'create_date',
+    'write_date',
+)
+RECONCILE_MODEL_LINE_FIELDS = (
+    'id',
+    'model_id',
+    'company_id',
+    'sequence',
+    'account_id',
+    'partner_id',
+    'label',
+    'amount_type',
+    'amount_string',
+    'tax_ids',
+    'analytic_distribution',
+)
+BANK_PROPOSAL_FIELDS = (
+    'id',
+    'company_id',
+    'statement_line_id',
+    'reconcile_model_id',
+    'state',
+    'decided_by_id',
+    'decided_at',
+    'rejection_reason',
+    'create_date',
+    'write_date',
+)
 ZAKAT_ADJUSTMENT_FIELDS = (
     'id',
     'company_id',
@@ -360,6 +402,18 @@ class LiwanFinanceTenantExport(models.AbstractModel):
             model_dataset(
                 self.env, APP, 'finance_payment_intents', 'Payment allocations', 'liwan.finance.payment.intent',
                 fields=('id', 'company_id', 'payment_id', 'move_line_id', 'amount', 'currency_id', 'residual', 'residual_currency'),
+            ),
+            model_dataset(
+                self.env, APP, 'finance_reconcile_models', 'Bank reconciliation rules', 'account.reconcile.model',
+                fields=RECONCILE_MODEL_FIELDS,
+            ),
+            model_dataset(
+                self.env, APP, 'finance_reconcile_model_lines', 'Bank reconciliation rule lines', 'account.reconcile.model.line',
+                fields=RECONCILE_MODEL_LINE_FIELDS,
+            ),
+            model_dataset(
+                self.env, APP, 'finance_bank_proposals', 'Bank reconciliation proposals', 'liwan.finance.bank.proposal',
+                fields=BANK_PROPOSAL_FIELDS,
             ),
             model_dataset(
                 self.env, APP, 'finance_zakat_adjustments', 'Zakat adjustments', 'liwan.finance.zakat.adjustment',

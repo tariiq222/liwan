@@ -1314,6 +1314,12 @@ msgstr "شرط الدفع %(id)s غير موجود"
 
 #. module: liwan_finance
 #. odoo-python
+#: code:addons/liwan_finance/controllers/finance_reconcile_models.py:0
+msgid "account.reconcile.model %(id)s does not exist"
+msgstr "قاعدة المطابقة %(id)s غير موجودة"
+
+#. module: liwan_finance
+#. odoo-python
 #: code:addons/liwan_finance/controllers/finance_taxes.py:0
 msgid "account.tax %(id)s does not exist"
 msgstr "الضريبة %(id)s غير موجود"
@@ -1907,6 +1913,12 @@ msgstr "يجب أن ينتهي جدول الإهلاك بعد آخر سطر إه
 #: code:addons/liwan_finance/models/account_asset.py:0
 msgid "Cannot delete an asset that has posted depreciation or disposal entries in the ledger."
 msgstr "لا يمكن حذف أصل ثابت له قيود إهلاك أو استبعاد مرحّلة في دفتر الأستاذ."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_reconcile_model.py:0
+msgid "Reconciliation rules require manual review in this company."
+msgstr "قواعد المطابقة في هذه الشركة تتطلب مراجعة يدوية."
 
 #. module: liwan_finance
 #. odoo-python

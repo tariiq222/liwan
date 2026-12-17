@@ -1,0 +1,125 @@
+{
+  "items": [
+    {
+      "active": true,
+      "configured": true,
+      "id": 1,
+      "lines": [
+        {
+          "account": {
+            "id": 3,
+            "name": "600921 Bank charges"
+          },
+          "amount_string": "100",
+          "amount_type": "percentage",
+          "analytic_distribution": [],
+          "id": 2,
+          "label": "Bank fee",
+          "partner": null,
+          "sequence": 10,
+          "taxes": []
+        }
+      ],
+      "match_amount": null,
+      "match_amount_max": 0.0,
+      "match_amount_min": 0.0,
+      "match_journals": [],
+      "match_label": "contains",
+      "match_label_param": "fee",
+      "match_partners": [],
+      "name": "First",
+      "sequence": 5
+    },
+    {
+      "active": true,
+      "configured": true,
+      "id": 4,
+      "lines": [
+        {
+          "account": {
+            "id": 6,
+            "name": "100001 Liquidity Transfer"
+          },
+          "amount_string": "100",
+          "amount_type": "percentage",
+          "analytic_distribution": [],
+          "id": 5,
+          "label": "Internal Transfers",
+          "partner": null,
+          "sequence": 10,
+          "taxes": []
+        }
+      ],
+      "match_amount": null,
+      "match_amount_max": 0.0,
+      "match_amount_min": 0.0,
+      "match_journals": [],
+      "match_label": null,
+      "match_label_param": "",
+      "match_partners": [],
+      "name": "Internal Transfers",
+      "sequence": 10
+    },
+    {
+      "active": true,
+      "configured": true,
+      "id": 7,
+      "lines": [
+        {
+          "account": {
+            "id": 9,
+            "name": "400003 Basic Salary"
+          },
+          "amount_string": "100",
+          "amount_type": "percentage",
+          "analytic_distribution": [],
+          "id": 8,
+          "label": "Bank Fees",
+          "partner": null,
+          "sequence": 10,
+          "taxes": []
+        }
+      ],
+      "match_amount": null,
+      "match_amount_max": 0.0,
+      "match_amount_min": 0.0,
+      "match_journals": [],
+      "match_label": "contains",
+      "match_label_param": "Bank Fees",
+      "match_partners": [],
+      "name": "Bank Fees",
+      "sequence": 10
+    },
+    {
+      "active": true,
+      "configured": true,
+      "id": 10,
+      "lines": [
+        {
+          "account": {
+            "id": 3,
+            "name": "600921 Bank charges"
+          },
+          "amount_string": "100",
+          "amount_type": "percentage",
+          "analytic_distribution": [],
+          "id": 11,
+          "label": "Bank fee",
+          "partner": null,
+          "sequence": 10,
+          "taxes": []
+        }
+      ],
+      "match_amount": null,
+      "match_amount_max": 0.0,
+      "match_amount_min": 0.0,
+      "match_journals": [],
+      "match_label": "contains",
+      "match_label_param": "fee",
+      "match_partners": [],
+      "name": "Later",
+      "sequence": 30
+    }
+  ],
+  "total": 4
+}

@@ -25,6 +25,9 @@ KEYS = (
     'finance_currency_rates',
     'finance_fx_revaluations',
     'finance_fx_revaluation_lines',
+    'finance_reconcile_models',
+    'finance_reconcile_model_lines',
+    'finance_bank_proposals',
     'finance_zakat_adjustments',
     'finance_zakat_reviews',
 )
@@ -149,10 +152,14 @@ class TestFinanceTenantExport(TransactionCase):
             'finance_settings': (
                 'id', 'company_id', 'revision', 'module_assets', 'module_multi_currency',
                 'module_recurring', 'recurring_on_lock', 'cheques_postdated', 'fx_reversal', 'fx_revaluation_method',
+                'auto_match_scope',
             ),
             'finance_currency_rates': ('id', 'currency_id', 'company_id', 'rate'),
             'finance_fx_revaluations': ('id', 'date', 'method', 'reversal', 'company_id'),
             'finance_fx_revaluation_lines': ('id', 'run_id', 'currency_id', 'company_id', 'adjustment'),
+            'finance_reconcile_models': ('id', 'company_id', 'name', 'active', 'trigger', 'match_label', 'match_amount'),
+            'finance_reconcile_model_lines': ('id', 'model_id', 'account_id', 'amount_type', 'amount_string'),
+            'finance_bank_proposals': ('id', 'company_id', 'statement_line_id', 'reconcile_model_id', 'state'),
             'finance_zakat_adjustments': ('id', 'company_id', 'date_to', 'kind', 'label', 'amount'),
             'finance_zakat_reviews': ('id', 'company_id', 'date_to', 'base', 'zakat_due', 'fingerprint'),
         })
