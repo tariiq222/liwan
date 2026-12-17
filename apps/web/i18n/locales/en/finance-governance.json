@@ -284,6 +284,7 @@
         "schedule_cleared": "Posting schedule stopped",
         "scheduled_posted": "Scheduled document posted",
         "recurring_held": "Scheduled document held",
+        "recurring_skipped": "Skipped a scheduled document and created the next one",
         "recurring_redated": "Scheduled document moved to first open date",
         "entry_template_created": "Entry template created",
         "entry_template_changed": "Entry template changed",

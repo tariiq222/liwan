@@ -136,7 +136,8 @@
       "hasReconciliations": "The entry's lines are reconciled: unreconcile it first.",
       "assetLinkedEntry": "This entry belongs to a fixed asset and cannot be reset to draft. Manage its depreciation on the asset record.",
       "invalidState": "This action is not available in the current state.",
-      "periodLocked": "The accounting period is locked for this date."
+      "periodLocked": "The accounting period is locked for this date.",
+      "scheduleStopRequired": "Stop the schedule before deleting or cancelling its last document"
     }
   }
 }

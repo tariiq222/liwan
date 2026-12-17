@@ -74,6 +74,7 @@ describe('scheduleModel', () => {
   it('maps server error codes including approval refusals', () => {
     expect(scheduleErrorKey('module_disabled')).toBe('finance.recurring.errors.moduleDisabled')
     expect(scheduleErrorKey('not_schedulable')).toBe('finance.recurring.errors.notSchedulable')
+    expect(scheduleErrorKey('schedule_stop_required')).toBe('finance.recurring.errors.scheduleStopRequired')
     expect(scheduleErrorKey('approval_frozen')).toBe('finance.approval.errors.approval_frozen')
     expect(scheduleErrorKey('unknown_code')).toBeNull()
   })

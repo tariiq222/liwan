@@ -87,6 +87,7 @@ export function holdNextStepKey(reason: FinanceHoldReason): string {
 const ERROR_KEYS: Record<string, string> = {
   not_draft: 'finance.recurring.errors.notDraft',
   not_schedulable: 'finance.recurring.errors.notSchedulable',
+  schedule_stop_required: 'finance.recurring.errors.scheduleStopRequired',
   module_disabled: 'finance.recurring.errors.moduleDisabled',
   feature_not_included: 'finance.actionBlocked.feature_not_included',
   tenant_read_only: 'finance.actionBlocked.tenant_read_only',

@@ -877,6 +877,7 @@
       "errors": {
         "notDraft": "Only draft documents can be scheduled.",
         "notSchedulable": "This document cannot be scheduled right now.",
+        "scheduleStopRequired": "Stop the schedule before deleting or cancelling its last document",
         "moduleDisabled": "The recurring transactions section is turned off in Finance settings.",
         "periodLocked": "This document's date falls in a locked period.",
         "conflict": "Conflict with the current document or template state. Refresh and try again.",
