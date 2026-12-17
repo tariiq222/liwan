@@ -130,12 +130,12 @@ class TestFinanceBankVolume(LiwanFinanceOcaCase):
         with_rules = self.queries(lambda: self.plan(ruled['id']))
         self.assertEqual(without, with_rules)
 
-    def test_matching_with_review_loads_the_rules_once_and_the_proposals_once_per_chunk(self):
+    def test_matching_with_review_loads_the_rules_and_the_proposals_once_and_the_items_once_per_chunk(self):
         self.review()
         self.rule()
         body = self.statement(25)
         with patch.object(finance_bank, 'AUTO_MATCH_CHUNK', 10):
             seen = self.fetches(lambda: self.assertEqual(len(self.plan(body['id'])['proposed']), 25))
         self.assertEqual(seen['account.reconcile.model'], 1)
-        self.assertEqual(seen['liwan.finance.bank.proposal'], 3)
+        self.assertEqual(seen['liwan.finance.bank.proposal'], 1)
         self.assertEqual(seen['account.move.line'], 3)

@@ -510,18 +510,31 @@ is at that moment; 409 `conflict` when the proposal is no longer the line's pend
 `POST /bank-statements/<id>/proposals/confirm` settles each line in its own savepoint and names the failures. A manual
 reconcile (`reconcile_model_id`, alone or after items) books the leftover with a rule; a manual or certain
 reconciliation clears the line's pending proposal. Lock order: statement line, then proposal, then journal items.
-A proposal belongs to the rule as it was when it was made: archiving a rule, or changing its conditions or lines
+A proposal belongs to one rule: when a run finds another rule for the line, the pending row is deleted and a new one is
+made, so the id a person saw answers 409 `conflict` and the person never confirms a rule other than the one shown. A proposal belongs to the rule as it was when it was made: archiving a rule, or changing its conditions or lines
 (`PATCH` with any condition or `lines`; a name or sequence alone keeps them), removes its pending proposals; confirming
 a proposal whose rule has since been archived, left incomplete, outside the pattern subset below, no longer fits the line's
 conditions or books fixed amounts in a currency other than the line's is 422 `rule_inactive`, and booking such a rule by
 hand (`reconcile_model_id`) is 422 `invalid` on `reconcile_model_id`. An `apply` run also removes the pending proposal of a
-line that has become ambiguous or failed since (a dry run writes nothing). The matching is computed first, without locks,
+line that has become ambiguous or failed since (a dry run writes nothing). A run that applies while a rule is being changed can
+still write a proposal of the rule's old version after the change removed the old ones; confirming it checks the rule as it is
+then (`rule_inactive` when it no longer fits), so nothing is booked from a rule that changed. Two runs that apply to one
+statement at once write one pending proposal per line: the later answers 409 `conflict`. The matching is computed first, without locks,
 so postings and other writers of the company are never held up by a long run; only to write the proposals does the run lock
 the lines and then the settings row that answers for the company, as the settings write does. A switch to `certain_only`
 either commits first (the run is retried on its new snapshot and reads the new scope) or is refused as busy, so no proposal
 is written behind it; a statement shows its pending proposals only while the company matches with review, and one whose
-rule can no longer propose is shown with no lines and `balanced: false`. One request matches rules for at most
-`MATCH_SECONDS` (5 s); the lines it did not reach are in `review` as `failed` with a message to apply again.
+rule can no longer propose is shown with no lines and `balanced: false`. The patterns of the rules run for at most
+`MATCH_SECONDS` (5 s) in one request, whichever route runs them, and the budget is checked before every rule and before
+every pattern: `auto-reconcile` lists the lines it did not reach in `review` as `failed` with a message to apply again, unless
+a line already has a pending proposal, which stays untouched and is left out of the answer; the lines without a pending
+proposal are matched first, so a statement too large for one request is finished by the next runs and loses no proposal (a
+line no rule fits keeps being tried first, so many such lines can still use the whole time of every run). `GET
+/bank-statements/{id}` shows a proposal it could not compute in time as clearing nothing (`balanced: false`, no lines), and
+the batch confirm lists the proposals left when the time is spent in `failed` with code `time_spent` (they stay pending); a
+single confirm or a manual booking whose patterns find the time spent is 503 `time_spent`. A rule may read the amount of at
+most 3 lines from the label (`regex` lines): more is 422 `invalid` on `lines[n].amount_type`, and a stored rule with more is
+`configured: false`.
 Switching to `rules_with_review` turns every rule of the company that would reconcile by itself (archived ones too)
 into a manual one in the same operation; switching back removes the pending proposals and keeps the rules. Both write
 the settings audit event with the count. A company in `rules_with_review` refuses `trigger='auto_reconcile'` on
@@ -538,8 +551,9 @@ Patterns (`match_regex` and the amount of a `regex` line) run on text from the b
 `models/safe_regex.py` accepts a bounded subset only, at validation (422 `invalid` on the field) and again before a stored
 pattern is compiled (a rule that fails it is `configured: false`, proposes nothing and cannot be booked). A pattern has a
 budget of choices that must stay under 20,000 over the first 128 characters of the reference or note (nothing longer is
-searched): each variable quantifier (`?`, `*`, `+`, `{m,n}`) multiplies it by the lengths it can take (`?` 2, `\d{1,3}` 3,
-`.*` 129), an alternation adds its branches, a group repeated a fixed number of times is raised to that power, and a
+searched); the message of a pattern over it suggests bounding the repeats (`\d{1,10}` instead of `\d+`) or putting the
+captured amount last. Each variable quantifier (`?`, `*`, `+`, `{m,n}`) multiplies it by the lengths it can take (`?` 2, `\d{1,3}` 3,
+`.*` 129), an alternation (at the top level too: `a|b|c` adds its three branches) adds its branches, a group repeated a fixed number of times is raised to that power, and a
 quantifier at the very end of the pattern counts 1 because the first match ends the search. A group with a choice inside
 (`(a+)+`, `(a|b)*`) is never repeated a variable number of times; backreferences, lookaround, conditionals, comments and
 inline flags are refused, groups nest at most 16 deep, a repeat count is at most 100 and a pattern at most 255 characters;
@@ -549,7 +563,8 @@ stays under about 50 ms from every start position of adversarial texts). `INV\s*
 tail) and `a?` repeated thirty times do not. An amount read from the label follows the separators: when `.` and `,` both
 appear the last one is the decimal mark; a repeated separator groups thousands; a single `,` before exactly three digits
 groups thousands (`1,250` is 1250) except in a currency of three decimals, where it is ambiguous; a single `.` before exactly
-three digits (`12.500`) is ambiguous in every currency; any other single separator is the decimal mark. Arabic and Persian
+three digits is the decimal mark in a currency of three decimals (`2.500` is 2.5) and ambiguous in every other (`12.500`);
+any other single separator is the decimal mark. Arabic and Persian
 digits and separators, the Arabic comma included, are read. A text that stays ambiguous gives no amount: that rule proposes
 nothing for the line, and a later rule may still propose.
 
@@ -559,8 +574,12 @@ settled on the largest line when the lines clear the transaction, so a foreign l
 A fixed or label-read amount is in the currency of the rule's journals: it applies to a line in another currency than the
 company's only when the rule pins journals of that currency. A line may carry `foreign_currency` and `amount_currency`
 (multi-currency section; 403 `module_disabled`); reconciling it, or an item in a foreign currency, needs the exchange
-journal and accounts (422 `exchange_config_missing`). The open items list gives `currency`, `amount_residual_currency` and
-`estimated_exchange_difference` (company currency; positive is a gain at the bank's rate).
+journal and accounts (422 `exchange_config_missing`). The open items list gives `currency`, `amount_residual` (company
+currency), `amount_residual_currency` (the item's currency), `amount_residual_line_currency` and
+`estimated_exchange_difference` (company currency; positive is a gain at the bank's rate). A line's `amount_residual` is in
+the currency it was paid in (its foreign currency, else its journal's), so the items to match are summed in
+`amount_residual_line_currency`: the item's own residual when it is in that currency, else its company-currency residual
+converted at the line's date, which is how the booking counts it (not capped at what is left of the line).
 
 OCA reconciles a statement line by itself when it is created outside a test; `_auto_reconcile` is overridden to do
 nothing, so every reconciliation is asked for through a route.

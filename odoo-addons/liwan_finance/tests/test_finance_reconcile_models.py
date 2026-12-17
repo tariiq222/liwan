@@ -186,6 +186,25 @@ class TestFinanceReconcileModels(LiwanFinanceOcaCase):
         )
         self.assertLess(monotonic() - started, 30)
 
+    def test_a_rule_reads_the_amount_of_at_most_three_lines_from_the_label(self):
+        def lines(count):
+            return [self.line(amount_type='regex', amount_string=rf'{name} (\d+)') for name in 'ABCDE'[:count]]
+
+        rule = self.create(lines=lines(3))
+        self.assertTrue(self.api('GET', f'{RULES}/{rule["id"]}').json()['configured'])
+        self.assertRefused(
+            self.api('POST', RULES, json=self.body(lines=[self.line(), *lines(4)])), 422, 'invalid', 'lines[4].amount_type',
+        )
+        self.assertRefused(
+            self.api('PATCH', f'{RULES}/{rule["id"]}', json={'lines': [*lines(4), self.line()]}), 422, 'invalid', 'lines[3].amount_type',
+        )
+        self.assertEqual(len(self.api('GET', f'{RULES}/{rule["id"]}').json()['lines']), 3)
+        # a stored rule with more is not usable and never run
+        record = self.env['account.reconcile.model'].browse(rule['id'])
+        record.write({'line_ids': [Command.create({'account_id': self.fees.id, 'amount_type': 'regex', 'amount_string': r'D (\d+)'})]})
+        self.assertFalse(record._liwan_is_configured())
+        self.assertFalse(self.api('GET', f'{RULES}/{record.id}').json()['configured'])
+
     def test_ordinary_useful_patterns_are_accepted(self):
         for pattern in (
             r'^FEE-\d+$', r'fee.*?(\d+[.,]\d+)', r'(\d{1,3}(?:[.,]\d{3})*[.,]\d{2})', r'^(?:SMS|ATM)\b', r'(?P<amount>\d+(?:[.,]\d+)?)',

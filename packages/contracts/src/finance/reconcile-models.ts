@@ -97,7 +97,7 @@ const checkConditions = (value: Conditions, context: z.core.$RefinementCtx) => {
   }
 }
 
-/** POST /reconcile-models (`finance.bank.manage`): at least one condition (partners, amount or label) and 1 to 20 lines. */
+/** POST /reconcile-models (`finance.bank.manage`): at least one condition (partners, amount or label) and 1 to 20 lines, at most 3 of them `regex` (422 on `lines[n].amount_type` past that). */
 export const FinanceReconcileModelCreateSchema = z.object({
   name: text.min(1),
   sequence: z.number().int().nonnegative().optional(),
@@ -126,6 +126,7 @@ export const FinanceBankProposalLineSchema = z.object({
   account: FinanceRefSchema,
   partner: FinanceRefSchema.nullable(),
   label: z.string(),
+  /** In the currency the line was paid in (its `foreign_currency`, else the statement's `currency`); `company_amount` in the company currency. Signed like a journal item. */
   amount: z.number(),
   company_amount: z.number(),
   taxes: z.array(FinanceRefSchema),

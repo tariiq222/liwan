@@ -37,7 +37,7 @@ describe('finance bank schemas', () => {
     const proposal = {
       id: 40, date: '2026-10-18', entry: 'INV/2026/00001', label: 'INV/2026/00001', partner: LINE.partner,
       account: { id: 3, name: '102011 Accounts Receivable' }, currency: 'SAR', amount_residual: 750,
-      amount_residual_currency: 750, estimated_exchange_difference: 0, exact: true,
+      amount_residual_currency: 750, amount_residual_line_currency: 750, estimated_exchange_difference: 0, exact: true,
     }
     expect(FinanceReconcileProposalListSchema.parse({ items: [proposal], total: 1 })).toEqual({ items: [proposal], total: 1 })
     expect(() => FinanceReconcileProposalListSchema.parse({ items: [{ ...proposal, exact: 1 }], total: 1 })).toThrow()

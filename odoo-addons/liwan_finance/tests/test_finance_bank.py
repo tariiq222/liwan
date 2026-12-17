@@ -132,9 +132,12 @@ class TestFinanceBank(LiwanFinanceOcaCase):
         item = proposals['items'][0]
         self.assertEqual(set(item), {
             'id', 'date', 'entry', 'label', 'partner', 'account', 'currency', 'amount_residual', 'amount_residual_currency',
-            'estimated_exchange_difference', 'exact',
+            'amount_residual_line_currency', 'estimated_exchange_difference', 'exact',
         })
-        self.assertEqual((item['currency'], item['amount_residual_currency'], item['estimated_exchange_difference']), ('SAR', 750, 0))
+        self.assertEqual(
+            (item['currency'], item['amount_residual_currency'], item['amount_residual_line_currency'], item['estimated_exchange_difference']),
+            ('SAR', 750, 750, 0),
+        )
         self.assertEqual(item['id'], self.receivable(self.invoice).id)
         self.assertEqual((item['entry'], item['amount_residual'], item['exact']), (self.invoice.name, 750, True))
         self.assertEqual(item['partner']['id'], self.partner.id)

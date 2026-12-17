@@ -1,6 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import re
 from collections import defaultdict
+from contextlib import contextmanager
+
+from psycopg2 import IntegrityError
 
 from odoo import Command, http
 from odoo.exceptions import MissingError, UserError
@@ -63,6 +66,7 @@ MAX_PROPOSAL_CANDIDATES = 1000
 AUTO_MATCH_PAGE_SIZE = 256
 # Statement lines whose candidates one search looks up together.
 AUTO_MATCH_CHUNK = 200
+TIME_SPENT_MESSAGE = 'the time for matching rules in one request is spent; apply again for the lines left'
 ENTRY_TOKEN = re.compile(r'\w+(?:[./-]+\w+)*')
 
 
@@ -179,10 +183,20 @@ def _refuse_not_balanced(field='move_line_ids'):
     raise ApiError(422, 'not_balanced', message, field=field)
 
 
+@contextmanager
+def _within_match_time():
+    """503 ``time_spent`` when the time the request has for running rule patterns is spent inside the block."""
+    try:
+        yield
+    except MatchTimeSpentError:
+        raise ApiError(503, 'time_spent', TIME_SPENT_MESSAGE) from None
+
+
 def _book_rule(line, rule):
     """Books what the matched items leave over (the suspense line) with the lines of ``rule``; it must clear the line.
 
-    422 ``invalid`` on ``reconcile_model_id`` when the rule's fixed amounts are not in the line's currency."""
+    422 ``invalid`` on ``reconcile_model_id`` when the rule's fixed amounts are not in the line's currency, 503
+    ``time_spent`` when the time of the request for the patterns of the rule is spent."""
     if not rule.usable_in(line_amounts(line)[0]):
         message = 'the rule books fixed amounts that are not in the currency of the line'
         raise ApiError(422, 'invalid', message, field='reconcile_model_id')
@@ -190,7 +204,8 @@ def _book_rule(line, rule):
     suspense = next((item for item in data['data'] if item['kind'] == 'suspense'), None)
     if not suspense:
         raise ApiError(422, 'invalid', 'the items leave nothing for the rule to book', field='reconcile_model_id')
-    computation = compute_lines(line, rule, suspense['currency_amount'], suspense['amount'], {})
+    with _within_match_time():
+        computation = compute_lines(line, rule, suspense['currency_amount'], suspense['amount'], {})
     if not computation.balanced:
         _refuse_not_balanced('reconcile_model_id')
     kept = [item for item in data['data'] if item['kind'] != 'suspense']
@@ -308,32 +323,27 @@ def _certain_matches(lines, *, item_id=None):
     return found
 
 
-TIME_SPENT_MESSAGE = 'the time for matching rules in one request is spent; apply again for the lines left'
+def _plan_chunk(chunk, rules, fiscal_positions, pending, rejected):
+    """``(proposed, problems, kept, writes)`` of one chunk of open lines: what to answer and what ``_write_chunk`` stores.
 
-
-def _plan_chunk(chunk, rules, fiscal_positions, budget):
-    """``(proposed, problems, writes)`` of one chunk of open lines: what to answer and what ``_write_chunk`` stores.
-
-    Nothing is written here and no lock is taken, so a long computation never holds a row other requests need.
+    ``pending`` maps a line id to its pending proposal and ``rejected`` to the ids of the rules it rejected. A line the
+    matching time ran out before is a ``problem`` (``failed``) when it has no pending proposal, and is ``kept`` with it
+    otherwise: its proposal stays as it is for a later run to check. A line whose pending proposal is of another rule
+    gets a new proposal and the old one is removed. Nothing is written here and no lock is taken, so a
+    long computation never holds a row other requests need.
     """
-    Proposal = request.env['liwan.finance.bank.proposal']
-    history = Proposal.search_fetch(
-        [('statement_line_id', 'in', chunk.ids), ('state', 'in', ('pending', 'rejected'))],
-        ['statement_line_id', 'reconcile_model_id', 'state'],
-    )
-    pending = {item.statement_line_id.id: item for item in history if item.state == 'pending'}
-    rejected = defaultdict(set)
-    for item in history.filtered(lambda row: row.state == 'rejected'):
-        rejected[item.statement_line_id.id].add(item.reconcile_model_id.id)
     company = chunk[:1].company_id
-    proposed, problems, creations, updates, stale = [], {}, [], [], Proposal
+    Proposal = request.env['liwan.finance.bank.proposal']
+    proposed, problems, kept, creations, stale = [], {}, set(), [], Proposal
     for line in chunk:
         current = pending.get(line.id)
         try:
-            hit = first_match(line, rules, rejected[line.id], fiscal_positions, budget)
+            hit = first_match(line, rules, rejected[line.id], fiscal_positions)
         except MatchTimeSpentError:
-            problems[line.id] = ('failed', {'candidates': [], 'message': TIME_SPENT_MESSAGE})
-            stale |= current or Proposal
+            if current:
+                kept.add(line.id)
+            else:
+                problems[line.id] = ('failed', {'candidates': [], 'message': TIME_SPENT_MESSAGE})
             continue
         if not hit:
             stale |= current or Proposal
@@ -347,60 +357,78 @@ def _plan_chunk(chunk, rules, fiscal_positions, budget):
             if current and current.reconcile_model_id.id == rule.id:
                 proposal_id = current.id
             else:
+                # another rule is another proposal: the id a person saw for the old one is gone (409 on confirming it)
                 proposal_id = None
-                if current:
-                    updates.append((current, rule.record))
-                else:
-                    creations.append((len(proposed), {'statement_line_id': line.id, 'reconcile_model_id': rule.id}))
+                stale |= current or Proposal
+                creations.append((len(proposed), {'statement_line_id': line.id, 'reconcile_model_id': rule.id}))
             proposed.append({'line_id': line.id, 'proposal_id': proposal_id, **dump_rule_booking(rule, computation)})
             continue
         stale |= current or Proposal
-    return proposed, problems, (creations, updates, stale)
+    return proposed, problems, kept, (creations, stale)
 
 
 def _write_chunk(chunk, proposed, writes):
-    """Stores one planned chunk, the lines locked first; a line reconciled meanwhile is left out of ``proposed``."""
-    creations, updates, stale = writes
+    """Stores one planned chunk, the lines locked first; a line reconciled meanwhile is left out of ``proposed``.
+
+    409 ``conflict`` when another run wrote a pending proposal for one of the lines since this one planned."""
+    creations, stale = writes
     Proposal = request.env['liwan.finance.bank.proposal']
-    with request.env.cr.savepoint():
-        lock(chunk)
-        chunk.invalidate_recordset()
-        gone = chunk.filtered('is_reconciled')
-        stale.filtered(lambda item: item.statement_line_id not in gone).unlink()
-        for current, record in updates:
-            if current.statement_line_id not in gone:
-                current.reconcile_model_id = record
-        kept = [(index, values) for index, values in creations if values['statement_line_id'] not in gone.ids]
-        created = Proposal.create([values for _index, values in kept])
-        for (index, _values), proposal in zip(kept, created, strict=True):
-            proposed[index]['proposal_id'] = proposal.id
-        return gone
+    try:
+        with request.env.cr.savepoint():
+            lock(chunk)
+            chunk.invalidate_recordset()
+            gone = chunk.filtered('is_reconciled')
+            stale.filtered(lambda item: item.statement_line_id not in gone).unlink()
+            kept = [(index, values) for index, values in creations if values['statement_line_id'] not in gone.ids]
+            created = Proposal.create([values for _index, values in kept])
+            for (index, _values), proposal in zip(kept, created, strict=True):
+                proposed[index]['proposal_id'] = proposal.id
+            return gone
+    except IntegrityError as error:
+        if 'one_pending_per_line' not in (error.diag.constraint_name or ''):
+            raise
+        raise ApiError(409, 'conflict', 'another run proposed for these lines meanwhile; apply again') from error
 
 
 def _propose_rules(lines, apply):
-    """``(proposed, problems)`` for the open ``lines`` of one company no certain item settles.
+    """``(proposed, problems, kept)`` for the open ``lines`` of one company no certain item settles.
 
     ``proposed`` has an entry per line a rule fits and clears; ``problems`` maps a line id to ``(reason, extra)`` for a line
     whose rule does not clear it (``rule_unbalanced``), lies in a locked period or was not reached before the matching
-    time of the request ran out (``failed``, with the message). With ``apply`` the proposals are written, a line keeping at
-    most one pending proposal and never getting a rule it already rejected again.
+    time of the request ran out (``failed``, with the message); ``kept`` holds the ids of the lines not reached that already
+    have a pending proposal, which stays as it is. With ``apply`` the proposals are written, a line keeping at most one
+    pending proposal and never getting a rule it already rejected again.
+
+    The lines without a pending proposal are matched first and the others after them, so that a statement too large for
+    the time of one request is finished by the next runs: each run proposes for the lines the earlier ones did not reach
+    and loses none of their proposals.
 
     The matching is computed first, without locks; the lines and then the settings row that answers for the company are
     locked only to write. The settings row is the one a switch of ``auto_match_scope`` locks, so a switch to
     ``certain_only`` either commits before the write (Odoo retries the request on its snapshot and it reads the new
     scope) or is refused as busy while it runs: no proposal is written behind a switch.
     """
-    proposed, problems = [], {}
+    proposed, problems, kept = [], {}, set()
     company = lines[:1].company_id
-    rules = load_rules(company) if lines else []
+    rules = load_rules(company, MatchBudget()) if lines else []
     if not rules:
-        return proposed, problems
-    fiscal_positions, budget, planned = {}, MatchBudget(), []
-    for start in range(0, len(lines), AUTO_MATCH_CHUNK):
-        chunk = lines[start:start + AUTO_MATCH_CHUNK]
-        chunk_proposed, chunk_problems, writes = _plan_chunk(chunk, rules, fiscal_positions, budget)
+        return proposed, problems, kept
+    history = request.env['liwan.finance.bank.proposal'].search_fetch(
+        [('statement_line_id', 'in', lines.ids), ('state', 'in', ('pending', 'rejected'))],
+        ['statement_line_id', 'reconcile_model_id', 'state'],
+    )
+    pending = {item.statement_line_id.id: item for item in history if item.state == 'pending'}
+    rejected = defaultdict(set)
+    for item in history.filtered(lambda row: row.state == 'rejected'):
+        rejected[item.statement_line_id.id].add(item.reconcile_model_id.id)
+    ordered = lines.browse(sorted(lines.ids, key=lambda line_id: line_id in pending))
+    fiscal_positions, planned = {}, []
+    for start in range(0, len(ordered), AUTO_MATCH_CHUNK):
+        chunk = ordered[start:start + AUTO_MATCH_CHUNK]
+        chunk_proposed, chunk_problems, chunk_kept, writes = _plan_chunk(chunk, rules, fiscal_positions, pending, rejected)
         proposed += chunk_proposed
         problems.update(chunk_problems)
+        kept |= chunk_kept
         planned.append((chunk, chunk_proposed, writes))
     if apply:
         lock(request.env['liwan.finance.settings']._liwan_source_row(company))
@@ -409,7 +437,9 @@ def _propose_rules(lines, apply):
             gone |= _write_chunk(chunk, chunk_proposed, writes)
         proposed = [item for item in proposed if item['line_id'] not in gone.ids]
         problems = {line_id: problem for line_id, problem in problems.items() if line_id not in gone.ids}
-    return proposed, problems
+    position = {line_id: index for index, line_id in enumerate(lines.ids)}
+    proposed.sort(key=lambda item: position[item['line_id']])
+    return proposed, problems, kept
 
 
 def _pending_proposal(line, proposal_id):
@@ -424,13 +454,14 @@ def _pending_proposal(line, proposal_id):
     return proposal
 
 
-def _confirm_proposal(line, proposal_id):
+def _confirm_proposal(line, proposal_id, budget):
     """Books the rule of the pending proposal ``proposal_id`` for ``line`` and marks the proposal confirmed.
 
     The line is locked before the proposal, as everywhere. 422 ``rules_disabled`` when the company no longer matches with
     review, ``invalid_state`` for a reconciled line, ``rule_inactive`` for a rule archived, left without an account, with
     a pattern outside the safe subset, whose fixed amounts are not in the line's currency or whose conditions no longer
-    fit the line, ``period_locked`` and ``not_balanced`` as for any reconciliation; the failed attempt leaves nothing behind.
+    fit the line, ``period_locked`` and ``not_balanced`` as for any reconciliation, 503 ``time_spent`` when the patterns of
+    the rule find the ``budget`` of the request spent; the failed attempt leaves nothing behind.
     """
     if request.env['liwan.finance.settings']._liwan_choice('auto_match_scope', line.company_id) != RULES_WITH_REVIEW:
         raise ApiError(422, 'rules_disabled', 'this company matches bank lines with certain matches only')
@@ -443,8 +474,10 @@ def _confirm_proposal(line, proposal_id):
         record = proposal.reconcile_model_id
         if not (record.active and record._liwan_is_configured()):
             raise ApiError(422, 'rule_inactive', 'the proposed rule is archived or incomplete')
-        rule = compile_rule(record)
-        if not (rule.usable_in(line_amounts(line)[0]) and rule.matches(line)):
+        rule = compile_rule(record, budget)
+        with _within_match_time():
+            fits = rule.usable_in(line_amounts(line)[0]) and rule.matches(line)
+        if not fits:
             raise ApiError(422, 'rule_inactive', 'the proposed rule no longer fits the line')
         attempt(
             lambda: _reconcile_line(line, request.env['account.move.line'], rule=rule),
@@ -545,7 +578,7 @@ class FinanceBankController(http.Controller):
             )
             if not record._liwan_is_configured():
                 raise ApiError(422, 'invalid', 'the rule has a line without an account or a pattern that is not supported', field='reconcile_model_id')
-            rule = compile_rule(record)
+            rule = compile_rule(record, MatchBudget())
 
         attempt(
             lambda: _reconcile_line(line, items, account, parsed.get('label'), rule),
@@ -565,7 +598,7 @@ class FinanceBankController(http.Controller):
         """Books the rule proposed for the line. 409 ``conflict`` when the line has no such pending proposal any more."""
         require_capability('finance.bank.manage')
         line = _find_statement_line(line_id)
-        _confirm_proposal(line, parse_proposal_confirm(payload))
+        _confirm_proposal(line, parse_proposal_confirm(payload), MatchBudget())
         return dump_bank_line(line)
 
     @http.route(
@@ -596,7 +629,10 @@ class FinanceBankController(http.Controller):
     @api_handler
     @requires_feature('finance.enabled', operation='write')
     def confirm_proposals(self, statement_id, **payload):
-        """Confirms the proposals of ``proposal_ids`` one by one: each line settles or fails on its own (``failed``)."""
+        """Confirms the proposals of ``proposal_ids`` one by one: each line settles or fails on its own (``failed``).
+
+        The patterns of all the rules share the matching time of the request (``MATCH_SECONDS``): the proposals left when it
+        is spent are ``failed`` with code ``time_spent``, to confirm again."""
         require_capability('finance.bank.manage')
         statement = _find_statement(statement_id)
         ids = parse_proposals_confirm(payload)
@@ -605,11 +641,11 @@ class FinanceBankController(http.Controller):
         ])
         if len(proposals) != len(ids):
             raise ApiError(422, 'invalid', 'proposal_ids must name proposals of this statement', field='proposal_ids')
-        confirmed, failed = request.env['account.bank.statement.line'], []
+        confirmed, failed, budget = request.env['account.bank.statement.line'], [], MatchBudget()
         for proposal in proposals.sorted(lambda item: item.statement_line_id.id):
             line = proposal.statement_line_id
             try:
-                _confirm_proposal(line, proposal.id)
+                _confirm_proposal(line, proposal.id, budget)
             except (ApiError, UserError) as error:
                 failed.append({
                     'proposal_id': proposal.id, 'line_id': line.id, 'code': getattr(error, 'code', 'invalid'),
@@ -682,7 +718,9 @@ class FinanceBankController(http.Controller):
         A company that matches with review (``auto_match_scope``) also tries the reconciliation rules on the lines no open
         item settles: the first rule that fits and clears the line becomes a pending proposal (``proposed``, written
         only with ``apply``), a rule whose lines do not clear it is ``rule_unbalanced`` in ``review``. A rule never
-        reconciles a line: a person confirms or rejects its proposal.
+        reconciles a line: a person confirms or rejects its proposal. The patterns of the rules have ``MATCH_SECONDS`` for
+        the request; a line not reached by then is ``failed`` in ``review`` (apply again), unless it already has a pending
+        proposal, which stays and is left out of the answer. Two runs that apply at once: the later one is 409 ``conflict``.
         """
         require_capability('finance.bank.manage')
         reject_unknown(payload, {'apply'})
@@ -729,8 +767,8 @@ class FinanceBankController(http.Controller):
         proposed = []
         if scope == RULES_WITH_REVIEW:
             unsettled = {item['line_id'] for item in review if item['reason'] == 'no_match'}
-            proposed, problems = _propose_rules(open_lines.filtered(lambda item: item.id in unsettled), apply)
-            handled = {item['line_id'] for item in proposed}
+            proposed, problems, kept = _propose_rules(open_lines.filtered(lambda item: item.id in unsettled), apply)
+            handled = {item['line_id'] for item in proposed} | kept
             if apply:
                 _clear_stale_pending(open_lines.filtered(lambda item: item.id not in handled))
             review = [

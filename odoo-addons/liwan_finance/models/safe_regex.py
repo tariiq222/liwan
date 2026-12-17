@@ -8,7 +8,8 @@ only when a budget of its choices stays under ``MAX_BUDGET``, over a text of at 
 
 * a variable quantifier of any size (``?``, ``*``, ``+``, ``{m,n}``) multiplies the budget by the number of lengths it can
   take within the text (``a?`` 2, ``\\d{1,3}`` 3, ``.*`` 129);
-* an alternation adds the budgets of its branches, so ``(?:a|b)`` is 2 and a sequence multiplies its parts;
+* an alternation adds the budgets of its branches, so ``(?:a|b)`` is 2 and a sequence multiplies its parts; the whole pattern
+  is one such alternation, so its top-level branches add up to at most ``MAX_BUDGET`` as well;
 * a group repeated a fixed number of times raises its budget to that power (a group without choices counts the repeats), an
   optional group adds one way (skipping it) to its own, and a group with a budget above 1 is never repeated a variable
   number of times (``(a+)+``, ``(a|b)*``);
@@ -31,6 +32,9 @@ MAX_TEXT = 128
 MAX_REPEAT = 100
 MAX_DEPTH = 16
 MAX_BUDGET = 20000
+# The patterns that read an amount (``regex`` lines) one rule may hold: each runs on the reference and the note of every
+# statement line the rule is tried on, besides its label pattern.
+MAX_REGEX_LINES = 3
 
 _BRACES = re.compile(r'\{([0-9]*)(,([0-9]*))?\}')
 _NAMED_GROUP = re.compile(r'\(\?P<[A-Za-z_][A-Za-z0-9_]*>')
@@ -109,7 +113,10 @@ def _group_start(pattern, index):
 
 
 def _over_budget():
-    message = f'is too open: its choices must stay under {MAX_BUDGET} over {MAX_TEXT} characters'
+    message = (
+        f'is too open: its choices must stay under {MAX_BUDGET} over {MAX_TEXT} characters; bound the repeats '
+        r'(\d{1,10} instead of \d+) or put the captured amount last'
+    )
     return UnsafePattern(message)
 
 
@@ -223,8 +230,12 @@ class _Parser:
 
 
 def _budget(pattern):
-    """The budget of ``pattern`` (the sum over its top-level branches); ``UnsafePattern`` at what it does not accept."""
-    return sum(_cost(branch, last=True) for branch in _Parser(pattern).parse())
+    """The budget of ``pattern`` (the sum over its top-level branches, as for a group); ``UnsafePattern`` at what it does
+    not accept or when the budget is over ``MAX_BUDGET``."""
+    budget = sum(_cost(branch, last=True) for branch in _Parser(pattern).parse())
+    if budget > MAX_BUDGET:
+        raise _over_budget()
+    return budget
 
 
 def check(pattern):

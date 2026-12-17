@@ -49,7 +49,7 @@ class TestSafeRegex(BaseCase):
             'a{0,20}' * 6 + 'b', 'a?' * 28 + 'a' * 28 + 'b', '(?:a|a)' * 25 + 'b', 'a{1,15}' * 8 + 'b', 'a?' * 30 + 'a' * 30,
             'a?' * 60 + 'a' * 60, 'a{0,20}' * 12 + 'b', r'\d{0,20}' * 10 + 'x', r'\d*\d*\d*x', r'(?:\d{1,20}){5}x', '(?:a|ab){20}c',
             '(?:a{1,2}){50}b', '[a-z]{0,19}' * 6 + '!', r'(?:\s?\d){20}x', '(?:a|a)' * 34 + 'b', r'(?:\d|[0-9])' * 20 + 'x',
-            r'\d+\s*\d+x', r'a*a*a*a*b', r'.*\d+.*\d+[.,]\d+x', r'\d{1,20}' * 6 + 'x', 'a{1000}', 'x' * 256, '((((((((((((((((((a))))))))))))))))))',
+            r'\d+\s*\d+x', '|'.join([r'\d*\d*x'] * 31), r'\d*\d*x|\d*\d*y', r'a*a*a*a*b', r'.*\d+.*\d+[.,]\d+x', r'\d{1,20}' * 6 + 'x', 'a{1000}', 'x' * 256, '((((((((((((((((((a))))))))))))))))))',
         ):
             with self.subTest(pattern=pattern[:60]):
                 self.assertTrue(safe_regex.check(pattern))
@@ -71,6 +71,7 @@ class TestSafeRegex(BaseCase):
             r'FEE', r'^FEE-\d+$', r'fee.*?(\d+[.,]\d+)', r'FEE (\d+[.,]\d+)', r'INV\s*(\d+)', r'(\d+[.,]\d{2})',
             r'(\d{1,3}(?:[.,]\d{3})*[.,]\d{2})', r'^(?:SMS|ATM)\b', r'(?:fee )?(\d+)', 'رسوم.*?(\\d+)', r'\bVAT\s*(\d+)%',
             r'[a-z]{2,5}\d+', r'(\d{3},)*\d{3}', r'(a|b)c', r'[\d.,\u066b\u066c]+', r'([\d,.]+)', r'(\d{3},?){10}x',
+            r'FEE|SMS|ATM', '|'.join([r'\d{1,3}x'] * 20), r'\d*\d*x|FEE',
         ):
             with self.subTest(pattern=pattern):
                 self.assertIsNone(safe_regex.check(pattern))
@@ -103,6 +104,14 @@ class TestSafeRegex(BaseCase):
             with self.subTest(pattern=pattern):
                 self.assertLess(slowest(pattern, ('a' * 100000, '1' * 100000)), SEARCH_BOUND)
 
+    def test_a_pattern_over_the_budget_is_told_how_to_bound_it(self):
+        for pattern in (r'\d*\d*x|\d*\d*y', r'.*\d+.*\d+[.,]\d+x'):
+            with self.subTest(pattern=pattern):
+                reason = safe_regex.check(pattern)
+                self.assertIn('too open', reason)
+                self.assertIn('bound the repeats', reason)
+                self.assertIn('put the captured amount last', reason)
+
     def test_a_text_is_searched_in_its_first_characters_only(self):
         compiled = safe_regex.compile_safe(r'fee (\d+)')
         self.assertTrue(safe_regex.search(compiled, 'x' * (safe_regex.MAX_TEXT - 8) + 'fee 12'))
@@ -118,11 +127,16 @@ class TestParseAmount(BaseCase):
                 self.assertEqual(parse_amount(text, 2), expected)
                 self.assertEqual(parse_amount(text, 0), expected)
 
-    def test_a_single_dot_before_three_digits_is_ambiguous(self):
+    def test_a_single_dot_before_three_digits_is_ambiguous_unless_the_currency_has_three_decimals(self):
         for text in ('12.500', '1.250', '999.999'):
+            for decimals in (0, 2, 4):
+                with self.subTest(text=text, decimals=decimals):
+                    self.assertIsNone(parse_amount(text, decimals))
+
+    def test_a_single_dot_before_three_digits_is_the_decimal_mark_in_a_currency_of_three_decimals(self):
+        for text, expected in (('2.500', 2.5), ('12.500', 12.5), ('1.250', 1.25), ('999.999', 999.999), ('0.250', 0.25), ('1234.567', 1234.567)):
             with self.subTest(text=text):
-                self.assertIsNone(parse_amount(text, 2))
-                self.assertIsNone(parse_amount(text, 3))
+                self.assertEqual(parse_amount(text, 3), expected)
 
     def test_a_single_separator_otherwise_is_the_decimal_mark(self):
         for text, expected in (('1,25', 1.25), ('12.5', 12.5), ('12.50', 12.5), ('0,250', 0.25), ('1234,567', 1234.567), ('7.', 7), ('1250', 1250)):
@@ -134,9 +148,9 @@ class TestParseAmount(BaseCase):
             with self.subTest(text=text):
                 self.assertEqual(parse_amount(text, 2), expected)
 
-    def test_a_currency_of_three_decimals_keeps_a_single_separator_before_three_digits_ambiguous(self):
+    def test_a_currency_of_three_decimals_keeps_a_single_comma_before_three_digits_ambiguous(self):
         self.assertIsNone(parse_amount('1,250', 3))
-        self.assertIsNone(parse_amount('12.345', 3))
+        self.assertIsNone(parse_amount('12,345', 3))
         self.assertEqual(parse_amount('1,25', 3), 1.25)
         self.assertEqual(parse_amount('1.250,500', 3), 1250.5)
         self.assertEqual(parse_amount('0,250', 3), 0.25)

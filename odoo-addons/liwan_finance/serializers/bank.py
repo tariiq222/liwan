@@ -58,8 +58,9 @@ def dump_bank_line(line, proposal=None):
         'foreign_currency': line.foreign_currency_id.name or None,
         'amount_currency': line.amount_currency if line.foreign_currency_id else None,
         'is_reconciled': line.is_reconciled,
-        # Stock amount_residual is the suspense side, signed against the line; the contract gives what is
-        # still to clear in the line's own sign, which the open items it is matched with carry too.
+        # Stock amount_residual is the suspense side, signed against the line, in the currency the line was paid in
+        # (its foreign currency, else its journal's); the contract gives what is still to clear in the line's own sign,
+        # which the open items it is matched with carry too (``amount_residual_line_currency`` in the same currency).
         'amount_residual': -line.amount_residual,
         'proposal': proposal,
     }
@@ -69,7 +70,8 @@ def dump_bank_lines(lines):
     """The statement lines in the order given; the pending proposals of all of them are read together.
 
     A proposal is shown only while its company matches with review (a leftover of a switch back to ``certain_only`` is
-    never offered), and one whose rule can no longer propose is shown as clearing nothing (``balanced`` false, no lines).
+    never offered), and one whose rule can no longer propose, or whose patterns find the matching time of the request
+    (``MATCH_SECONDS``, for all the lines together) spent, is shown as clearing nothing (``balanced`` false, no lines).
     """
     settings = lines.env['liwan.finance.settings']
     reviewing = lines.company_id.filtered(lambda company: settings._liwan_choice('auto_match_scope', company) == RULES_WITH_REVIEW)
@@ -130,6 +132,15 @@ def _estimated_exchange_difference(move_line, statement_line, amounts):
     return company_currency.round(difference) + 0.0
 
 
+def _residual_in_line_currency(move_line, statement_line, currency):
+    """What is left of the item in ``currency``, the transaction currency of the line, as the booking counts it: its own
+    residual in that currency when the item is in it, else its company-currency residual converted at the line's date."""
+    if move_line.currency_id == currency:
+        return move_line.amount_residual_currency
+    company = statement_line.company_id
+    return company.currency_id._convert(move_line.amount_residual, currency, company, statement_line.date)
+
+
 def dump_reconcile_proposal(move_line, statement_line, amounts):
     """An open journal item the statement line could be matched with; ``exact`` when it clears the line to the cent.
 
@@ -152,6 +163,7 @@ def dump_reconcile_proposal(move_line, statement_line, amounts):
         'currency': move_line.currency_id.name,
         'amount_residual': move_line.amount_residual,
         'amount_residual_currency': move_line.amount_residual_currency,
+        'amount_residual_line_currency': _residual_in_line_currency(move_line, statement_line, currency),
         'estimated_exchange_difference': _estimated_exchange_difference(move_line, statement_line, amounts),
         'exact': exact,
     }

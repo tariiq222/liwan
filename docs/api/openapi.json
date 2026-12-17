@@ -44441,6 +44441,9 @@
                 "amount_residual_currency": {
                   "type": "number"
                 },
+                "amount_residual_line_currency": {
+                  "type": "number"
+                },
                 "currency": {
                   "minLength": 1,
                   "type": "string"
@@ -44505,6 +44508,7 @@
                 "currency",
                 "amount_residual",
                 "amount_residual_currency",
+                "amount_residual_line_currency",
                 "estimated_exchange_difference",
                 "exact"
               ],
@@ -44550,6 +44554,9 @@
             "type": "number"
           },
           "amount_residual_currency": {
+            "type": "number"
+          },
+          "amount_residual_line_currency": {
             "type": "number"
           },
           "currency": {
@@ -44616,6 +44623,7 @@
           "currency",
           "amount_residual",
           "amount_residual_currency",
+          "amount_residual_line_currency",
           "estimated_exchange_difference",
           "exact"
         ],

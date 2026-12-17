@@ -106,6 +106,44 @@ class TestFinanceBankFx(FxRevaluationCase):
         self.assertEqual((part['exact'], part['estimated_exchange_difference']), (False, 20))
         self.assertTrue(result.json()['items'][0]['exact'])
 
+    def figures(self, line_id, items):
+        """``{item: amount_residual_line_currency}`` of the open items the line is offered, and the line's own residual."""
+        result = self.api('GET', f'{BANK_LINES}/{line_id}/reconcile-proposals')
+        self.assertEqual(result.status_code, 200, result.text)
+        by_id = {proposal['id']: proposal for proposal in result.json()['items']}
+        return {name: by_id[item.id]['amount_residual_line_currency'] for name, item in items.items()}
+
+    def booked_as(self, line_id, item):
+        """What the booking counts of ``item`` in the transaction currency of the line, in the sign of the item."""
+        line = self.env['account.bank.statement.line'].browse(line_id)
+        data = line._get_reconcile_line(item, 'other', is_counterpart=True, move=True)[1][0]
+        return -line._get_amount_currency(data, line._get_reconcile_currency())
+
+    def test_an_item_shows_what_is_left_of_it_in_the_currency_of_the_line_as_the_booking_counts_it(self):
+        eur = self.env.ref('base.EUR')
+        eur.active = True
+        items = {
+            'usd': self.entry(100, 375, OPENED),
+            'sar': self.entry(205, 205, OPENED, currency=self.company.currency_id),
+            'eur': self.entry(50, 225, OPENED, currency=eur),
+        }
+        # a SAR journal with a line paid in USD: the USD item is as it is, the others are worth their SAR at 4.10
+        foreign = self.statement([self.usd_line()])['lines'][0]
+        self.assertEqual(foreign['amount_residual'], 100)
+        self.assertEqual(self.figures(foreign['id'], items), {'usd': 100, 'sar': 50, 'eur': 54.88})
+        # a journal in USD: the same, the line is in USD whatever the company's currency is
+        usd_line = self.statement([{'date': PAID, 'payment_ref': 'USD journal', 'partner_id': self.partner.id, 'amount': 100}], journal=self.usd_journal())['lines'][0]
+        self.assertEqual(usd_line['amount_residual'], 100)
+        self.assertEqual(self.figures(usd_line['id'], items), {'usd': 100, 'sar': 50, 'eur': 54.88})
+        # a line in the company currency: every item is its company-currency residual
+        plain = self.statement([{'date': PAID, 'payment_ref': 'Plain SAR', 'partner_id': self.partner.id, 'amount': 420}])['lines'][0]
+        self.assertEqual(plain['amount_residual'], 420)
+        self.assertEqual(self.figures(plain['id'], items), {'usd': 375, 'sar': 205, 'eur': 225})
+        for line_id in (foreign['id'], usd_line['id'], plain['id']):
+            with self.subTest(line=line_id):
+                shown = self.figures(line_id, items)
+                self.assertEqual(shown, {name: self.booked_as(line_id, item) for name, item in items.items()})
+
     def test_a_payment_in_the_item_currency_books_the_rate_difference_and_unreconciling_reverses_it(self):
         item = self.entry(100, 375, OPENED)
         body = self.statement([self.usd_line()])

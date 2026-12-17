@@ -12,7 +12,11 @@ from .parsing import (
     require_nonempty,
 )
 from odoo.addons.liwan_api.controllers.common import ApiError
-from odoo.addons.liwan_finance.models.safe_regex import check, compile_safe
+from odoo.addons.liwan_finance.models.safe_regex import (
+    MAX_REGEX_LINES,
+    check,
+    compile_safe,
+)
 
 MATCH_AMOUNTS = ('lower', 'greater', 'between')
 MATCH_LABELS = ('contains', 'not_contains', 'match_regex')
@@ -136,6 +140,16 @@ def _parse_conditions(payload):
     return parsed
 
 
+def _require_few_regex_lines(lines):
+    """422 ``invalid`` on the ``amount_type`` of the first line past ``MAX_REGEX_LINES`` that reads its amount from the label."""
+    regex_indexes = [index for index, line in enumerate(lines) if line['amount_type'] == 'regex']
+    if len(regex_indexes) > MAX_REGEX_LINES:
+        raise ApiError(
+            422, 'invalid', f'a rule may read the amount of at most {MAX_REGEX_LINES} lines from the label',
+            field=f'lines[{regex_indexes[MAX_REGEX_LINES]}].amount_type',
+        )
+
+
 def _parse_rule_fields(payload):
     parsed = _parse_conditions(payload)
     if 'name' in payload:
@@ -147,6 +161,7 @@ def _parse_rule_fields(payload):
         if not isinstance(lines, list) or not 1 <= len(lines) <= MAX_LINES:
             raise ApiError(422, 'invalid', f'lines must have 1 to {MAX_LINES} items', field='lines')
         parsed['lines'] = [_parse_line(item, index) for index, item in enumerate(lines)]
+        _require_few_regex_lines(parsed['lines'])
     return parsed
 
 

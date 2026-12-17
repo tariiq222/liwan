@@ -8,12 +8,17 @@ export const FinanceBankLineSchema = z.object({
   date: day,
   payment_ref: z.string(),
   partner: FinanceRefSchema.nullable(),
+  /** In the currency of the journal (the statement's `currency`). */
   amount: z.number(),
   /** The currency the line was paid in when it is not the journal's, and the amount in it (both null otherwise). */
   foreign_currency: currency.nullable(),
   amount_currency: z.number().nullable(),
   is_reconciled: z.boolean(),
-  /** What is still to reconcile of the line. */
+  /**
+   * What is still to reconcile of the line, in the line's own sign and in the currency it was paid in: `foreign_currency`
+   * when there is one, else the statement's `currency`. It is not in the company currency unless that is the one.
+   * Compare it with `amount_residual_line_currency` of the open items, never with their `amount_residual`.
+   */
   amount_residual: z.number(),
   /** The rule proposed for the line, waiting for a person to confirm or reject it. */
   proposal: FinanceBankRuleProposalSchema.nullable(),
@@ -45,11 +50,19 @@ export const FinanceReconcileProposalSchema = z.object({
   label: z.string(),
   partner: FinanceRefSchema.nullable(),
   account: FinanceRefSchema,
-  /** The currency of the item and what is left of it in that currency; `amount_residual` is in the company currency. */
+  /** The currency of the item, and what is left of it: `amount_residual` in the company currency, `amount_residual_currency` in `currency` (the same figure when that is the company's). Signed like a journal item. */
   currency,
   amount_residual: z.number(),
   amount_residual_currency: z.number(),
-  /** The gain (positive) or loss in the company currency of settling the item with the line at the bank's rate; 0 outside a foreign currency. */
+  /**
+   * What is left of the item in the currency of the line (its `foreign_currency`, else the statement's `currency`), counted
+   * as the booking counts it: `amount_residual_currency` when the item is in that currency, else `amount_residual`
+   * converted into it at the line's date. Same sign as the item; the items to match are summed in this figure and the sum
+   * is taken from the line's `amount_residual`. It is not capped at what is left of the line, so it is exact only for the
+   * first item chosen.
+   */
+  amount_residual_line_currency: z.number(),
+  /** The gain (positive) or loss in the company currency of settling the item with the line at the bank's rate; 0 outside a foreign currency or for an item not in the currency of the line. */
   estimated_exchange_difference: z.number(),
   exact: z.boolean(),
 }).strict()
@@ -218,7 +231,7 @@ export const FinanceBankAutoReconcileSchema = z.object({
   matched: z.array(z.object({ line_id: id, move_line_id: id, entry: z.string() }).strict()),
   /** Lines a rule fits and clears; `proposal_id` is null until `apply` writes the proposal. */
   proposed: z.array(FinanceBankRuleBookingSchema.extend({ line_id: id, proposal_id: id.nullable() }).strict()),
-  /** Lines left to a person: several candidates, none, a rule that does not clear the line (`rule_unbalanced`), or refused (`failed`, with `message`: a locked period, or the matching time of the request ran out, so apply again). */
+  /** Lines left to a person: several candidates, none, a rule that does not clear the line (`rule_unbalanced`), or refused (`failed`, with `message`: a locked period, or the matching time of the request ran out, so apply again). A line not reached in time that already has a pending proposal keeps it and is not listed. Two runs that apply at once: the later one is 409 `conflict`. */
   review: z.array(z.object({
     line_id: id,
     reason: z.enum(['ambiguous', 'no_match', 'rule_unbalanced', 'failed']),
@@ -241,7 +254,7 @@ export type FinanceBankImportPreview = z.infer<typeof FinanceBankImportPreviewSc
 export type FinanceBankImportFormat = z.infer<typeof FinanceBankImportFormatSchema>
 export type FinanceBankImportRead = z.infer<typeof FinanceBankImportReadSchema>
 export type FinanceBankImportColumns = z.infer<typeof FinanceBankImportColumnsSchema>
-/** POST /bank-statements/{id}/proposals/confirm: the lines booked, and each proposal that was refused with the code of the refusal. */
+/** POST /bank-statements/{id}/proposals/confirm: the lines booked, and each proposal that was refused with the code of the refusal (`time_spent` for the proposals left when the matching time of the request ran out; they stay pending). */
 export const FinanceBankProposalsBatchConfirmResultSchema = z.object({
   confirmed: z.array(FinanceBankLineSchema),
   failed: z.array(z.object({ proposal_id: id, line_id: id, code: z.string(), message: z.string() }).strict()),
