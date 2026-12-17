@@ -9,9 +9,45 @@ import type { InvoiceRecordState } from './useInvoiceRecord'
 
 // The main column of a document's record page: the inline messages and confirmations of its actions, then the lines
 // with their totals, or the draft's editor while it is being edited.
-defineProps<{ record: InvoiceRecordState; moveType: FinanceMoveType }>()
+const props = defineProps<{ record: InvoiceRecordState; moveType: FinanceMoveType }>()
 const { t } = useI18n()
 const { can } = useAccess()
+const route = useRoute()
+
+const hasImportedGoods = computed(() =>
+  props.moveType === 'in_invoice'
+  && !!props.record.invoice?.lines.some(line => line.purchase_nature === 'goods'),
+)
+const hasImportVatLine = computed(() =>
+  (props.moveType === 'in_invoice' || props.moveType === 'in_refund')
+  && !!props.record.invoice?.lines.some(line => line.purchase_nature !== null),
+)
+const customsBillTo = computed(() => {
+  const inv = props.record.invoice
+  if (!inv) return '/finance/purchases/bills/new'
+  const ref = inv.name || inv.ref || ''
+  return {
+    path: '/finance/purchases/bills/new',
+    query: {
+      purchase_nature: 'customs_vat',
+      ...(ref ? { ref } : {}),
+      returnTo: route.fullPath,
+    },
+  }
+})
+const vatReturnTo = computed(() => {
+  const day = props.record.invoice?.date || props.record.invoice?.invoice_date
+  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return '/finance/reports/vat-return'
+  const [year, month] = day.split('-').map(Number)
+  const lastDay = new Date(year!, month!, 0).getDate()
+  return {
+    path: '/finance/reports/vat-return',
+    query: {
+      date_from: `${year}-${String(month).padStart(2, '0')}-01`,
+      date_to: `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`,
+    },
+  }
+})
 </script>
 
 <template>
@@ -29,6 +65,61 @@ const { can } = useAccess()
     </UAlert>
 
     <FinanceBlockedNotice :reasons="record.actions.reasons.filter(reason => reason !== 'has_payments')" />
+
+    <UAlert
+      v-if="hasImportedGoods && !record.editing"
+      color="info"
+      variant="subtle"
+      icon="i-lucide-ship"
+      :title="t('financeDocuments.importGuidance.goodsTitle')"
+      :description="t('financeDocuments.importGuidance.goodsBody')"
+      data-testid="finance-customs-followup"
+    >
+      <template v-if="can('finance.invoices.manage') || can('finance.reports.read')" #actions>
+        <UButton
+          v-if="can('finance.invoices.manage')"
+          color="neutral"
+          variant="outline"
+          size="sm"
+          icon="i-lucide-receipt"
+          :to="customsBillTo"
+          :label="t('financeDocuments.importGuidance.recordCustomsBill')"
+          data-testid="finance-record-customs-bill"
+        />
+        <UButton
+          v-if="can('finance.reports.read')"
+          color="neutral"
+          variant="outline"
+          size="sm"
+          icon="i-lucide-file-check"
+          :to="vatReturnTo"
+          :label="t('financeDocuments.importGuidance.viewVatReturn')"
+          data-testid="finance-import-vat-return-link"
+        />
+      </template>
+    </UAlert>
+
+    <UAlert
+      v-else-if="hasImportVatLine && record.invoice.state === 'posted' && can('finance.reports.read') && !record.editing"
+      color="info"
+      variant="subtle"
+      icon="i-lucide-file-check"
+      :title="t('financeDocuments.importGuidance.vatReturnTitle')"
+      :description="t('financeDocuments.importGuidance.vatReturnBody')"
+      data-testid="finance-import-vat-drilldown"
+    >
+      <template #actions>
+        <UButton
+          color="neutral"
+          variant="outline"
+          size="sm"
+          icon="i-lucide-file-check"
+          :to="vatReturnTo"
+          :label="t('financeDocuments.importGuidance.viewVatReturn')"
+          data-testid="finance-import-vat-return-link"
+        />
+      </template>
+    </UAlert>
 
     <FinanceApprovalPanel
       family="invoices"

@@ -38,7 +38,7 @@ def _require_manage_owner(position):
     if position.company_id not in request.env.companies:
         code = 'forbidden'
         raise LiwanAccessRule(code, request.env._('A fiscal position can only be modified from its owning company.'), status=403)
-    request.env['liwan.access.service'].with_company(position.company_id)._liwan_require_capability('finance.taxes.manage')
+    request.env['liwan.access.service']._liwan_require_capability('finance.taxes.manage', record=position)
 
 
 class FinanceFiscalPositionController(http.Controller):

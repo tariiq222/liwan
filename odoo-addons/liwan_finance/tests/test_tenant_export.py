@@ -70,6 +70,20 @@ class TestFinanceTenantExport(TransactionCase):
         self.assertTrue(root_journal and branch_journal and bank_journal and len(accounts) == 2)
 
         partner = self.env['res.partner'].create({'name': 'Export Finance Vendor', 'supplier_rank': 1})
+        position = self.env['account.fiscal.position'].with_company(company).create({
+            'name': 'Export Fiscal Position', 'company_id': company.id, 'auto_apply': False,
+        })
+        partner.with_company(company).write({'property_account_position_id': position.id})
+        expense_account = self.env['account.account'].search([
+            ('company_ids', 'in', company.id), ('account_type', '=', 'expense'),
+        ], limit=1)
+        bill = self.env['account.move'].with_company(company).create({
+            'move_type': 'in_invoice', 'partner_id': partner.id, 'invoice_date': '2026-10-18',
+            'invoice_line_ids': [Command.create({
+                'name': 'Export service', 'quantity': 1, 'price_unit': 100.0, 'account_id': expense_account.id,
+                'tax_ids': [Command.clear()], 'liwan_purchase_nature': 'service',
+            })],
+        })
         root_move = self._create_balanced_entry(company, root_journal, accounts[0], accounts[1], 'Export Root Entry')
         branch_move = self._create_balanced_entry(branch, branch_journal, accounts[0], accounts[1], 'Export Branch Entry')
         attachment = self.env['ir.attachment'].create({
@@ -132,6 +146,32 @@ class TestFinanceTenantExport(TransactionCase):
             column(datasets['finance_zakat_adjustments'], rows_of(datasets['finance_zakat_adjustments']), 'id'),
         )
         self.assertTrue(datasets['finance_partners']['filter']['scope'])
+
+        # T1 fields travel with their datasets: position, mapping relations, party override and line nature.
+        position_header = datasets['finance_fiscal_positions']['header']
+        position_rows = rows_of(datasets['finance_fiscal_positions'])
+        position_ids = column(datasets['finance_fiscal_positions'], position_rows, 'id')
+        self.assertIn(position.id, position_ids)
+        position_row = position_rows[position_ids.index(position.id)]
+        self.assertEqual(position_row[position_header.index('name')], 'Export Fiscal Position')
+        self.assertEqual(position_row[position_header.index('company_id')], company.id)
+        self.assertIn('tax_ids', position_header)
+
+        tax_header = datasets['finance_taxes']['header']
+        tax_rows = rows_of(datasets['finance_taxes'])
+        self.assertTrue(any(row[tax_header.index('fiscal_position_ids')] for row in tax_rows))
+        self.assertTrue(any(row[tax_header.index('original_tax_ids')] for row in tax_rows))
+
+        partner_header = datasets['finance_partners']['header']
+        partner_rows = rows_of(datasets['finance_partners'])
+        partner_row = partner_rows[column(datasets['finance_partners'], partner_rows, 'id').index(partner.id)]
+        self.assertEqual(partner_row[partner_header.index('property_account_position_id')], position.id)
+
+        line_header = datasets['finance_move_lines']['header']
+        line_rows = rows_of(datasets['finance_move_lines'])
+        nature_line = bill.invoice_line_ids
+        line_row = line_rows[column(datasets['finance_move_lines'], line_rows, 'id').index(nature_line.id)]
+        self.assertEqual(line_row[line_header.index('liwan_purchase_nature')], 'service')
 
         exported_files, cursor, done = [], 0, False
         while not done:

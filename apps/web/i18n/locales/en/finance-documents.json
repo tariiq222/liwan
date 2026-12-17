@@ -123,8 +123,40 @@
       "productHint": "Picking a product fills the description and unit price and adds the product's tax. Removing the product returns the line's tax to the account's default and keeps the description and price. All of them stay editable.",
       "priceFromProduct": "From the product on save"
     },
+    "purchaseNature": {
+      "label": "Purchase supply nature (import / customs)",
+      "none": "Domestic / default",
+      "goods": "Imported goods (foreign supplier)",
+      "service": "Imported services (reverse charge)",
+      "customs_vat": "Customs VAT voucher",
+      "hint": "Required on cross-border vendor lines or customs VAT bills to apply statutory Saudi import VAT treatment."
+    },
+    "taxPreview": {
+      "fiscalPosition": "Effective fiscal position",
+      "noFiscalPosition": "No fiscal position",
+      "loading": "Calculating tax…",
+      "errorTitle": "Tax treatment needs attention",
+      "fixPartnerCountry": "Update partner country",
+      "openTaxes": "Open Taxes settings",
+      "resolvedTaxes": "Resolved tax",
+      "noTaxes": "No tax",
+      "serverComputedNote": "Taxes are calculated live by the server fiscal-position and VAT engine."
+    },
+    "importGuidance": {
+      "goodsTitle": "Imported goods — customs VAT follow-up",
+      "goodsBody": "This foreign supplier bill records the goods base at 0% (VAT return box 8 base) so supplier payable stays the invoice amount. Record the actual VAT paid to Customs/ZATCA on a separate bill using \"Customs VAT voucher\" with the import reference, actual payment date, collector and exact VAT paid.",
+      "customsVatTitle": "Customs VAT paid voucher",
+      "customsVatBody": "Enter only the actual VAT amount paid to Customs/ZATCA (100% tax-included in VAT return box 8 tax with zero additional taxable base) and reference the imported goods bill.",
+      "serviceTitle": "Imported services — reverse charge mechanism",
+      "serviceBody": "15% reverse-charge VAT is recorded in VAT return box 9 (base and offsetting +15% / -15% tax legs, net zero impact on supplier payable).",
+      "vatReturnTitle": "Review import VAT in the VAT return",
+      "vatReturnBody": "Inspect box 8 (imports paid at customs) and box 9 (reverse-charge imports) along with both journal item legs in the VAT return.",
+      "recordCustomsBill": "Record customs VAT bill",
+      "viewVatReturn": "View VAT return"
+    },
     "record": {
       "taxes": "Taxes",
+      "fiscalPosition": "Fiscal position",
       "lineTotal": "Before tax",
       "untaxed": "Amount before tax",
       "tax": "Tax",
@@ -209,7 +241,12 @@
       "retryTooSoon": "Sent to ZATCA too recently. Wait until the time shown, then retry.",
       "amountExceedsResidual": "The amount is greater than the open balance.",
       "journalCurrencyMismatch": "The journal currency differs from the documents currency.",
-      "noJournal": "This company has no journal for this kind of document. Create one in the finance settings first."
+      "noJournal": "This company has no journal for this kind of document. Create one in the finance settings first.",
+      "purchaseNatureRequired": "Choose a purchase supply nature (imported goods, imported services or customs VAT) for cross-border vendor lines.",
+      "importTaxMismatch": "The selected tax or vendor country conflicts with the required Saudi import VAT treatment. Review the supply nature or vendor country.",
+      "taxSetupMissing": "A required Saudi import VAT tax or a referenced tax is missing or archived in Taxes settings.",
+      "fiscalPositionChanged": "The fiscal position or its tax mappings changed since this draft was saved. Review and save the draft lines.",
+      "invalidTaxMapping": "The fiscal position tax mapping is invalid or points to an archived tax."
     },
     "payments": {
       "title": "Payments",

@@ -13,6 +13,29 @@ const partners = [
   { id: 4, name: 'خالد الشمري', vat: '', company_registry: '', street: '', city: '', state: null, country: null, is_company: false, customer: true, vendor: false, active: true },
   { id: 5, name: 'شركة الغروب القديمة', vat: '300111222300003', company_registry: '', street: '', city: 'الدمام', state: null, country: SAUDI, is_company: true, customer: false, vendor: true, active: false },
 ]
+const COMPANY = { id: 1, name: 'ليوان' }
+const fiscalPositions = [
+  {
+    id: 1, name: 'الداخل السعودي', active: true, company: COMPANY, auto_apply: true, protected: true, revision: 1,
+    mappings: [], member_taxes: [],
+  },
+  {
+    id: 2, name: 'التصدير والخارج', active: true, company: COMPANY, auto_apply: true, protected: true, revision: 1,
+    mappings: [{ source: { id: 1, name: 'ضريبة المبيعات 15%' }, destination: { id: 2, name: 'تصدير سلع 0%' }, protected: true }],
+    member_taxes: [],
+  },
+  {
+    id: 3, name: 'منطقة خاصة يدوية', active: true, company: COMPANY, auto_apply: false, protected: false, revision: 1,
+    mappings: [], member_taxes: [],
+  },
+]
+const fiscalPositionSummary = ({ mappings: _m, member_taxes: _t, ...rest }) => rest
+const partnerDetail = partner => ({
+  ...partner,
+  fiscal_position_override: null,
+  effective_fiscal_position: partner.country?.id === 1 ? { id: 1, name: fiscalPositions[0].name } : null,
+})
+
 const countries = [
   { id: 1, name: SAUDI.name, code: 'SA' },
   { id: 2, name: 'الإمارات العربية المتحدة', code: 'AE' },
@@ -115,7 +138,17 @@ export function financePreviewData(path, url) {
       && (!kind || (kind === 'customer' ? row.customer : row.vendor))
       && (matches(`${row.name} ${row.vat} ${row.company_registry}`, q))), url)
   }
-  if (route.startsWith('/api/v1/finance/partners/')) return byId(partners, route, '/api/v1/finance/partners')
+  if (route.startsWith('/api/v1/finance/partners/')) {
+    const found = byId(partners, route, '/api/v1/finance/partners')
+    return found && partnerDetail(found)
+  }
+  if (route === '/api/v1/finance/fiscal-positions') {
+    const archived = url.searchParams.get('archived') === 'true'
+    return page(fiscalPositions.filter(row => row.active !== archived && matches(row.name, q)).map(fiscalPositionSummary), url)
+  }
+  if (route.startsWith('/api/v1/finance/fiscal-positions/')) {
+    return byId(fiscalPositions, route, '/api/v1/finance/fiscal-positions')
+  }
   if (route === '/api/v1/finance/countries') return page(countries.filter(row => matches(`${row.name} ${row.code}`, q)), url)
   if (/^\/api\/v1\/finance\/countries\/\d+\/states$/.test(route)) return page(states, url)
   if (route === '/api/v1/finance/setup') return setup

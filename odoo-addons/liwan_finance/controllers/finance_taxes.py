@@ -100,6 +100,19 @@ def _require_unused_for(tax, parsed):
         raise ApiError(422, 'tax_in_use', 'the tax is used by journal items: it can only be renamed or archived', field=changed[0])
 
 
+def _lock_tax_and_positions(tax):
+    """Lock related fiscal positions before ``tax`` (matching fiscal_position lock order) and refresh cached fields."""
+    replacing = tax.replacing_tax_ids.with_context(active_test=False).filtered(lambda item: item.has_access('read'))
+    positions = (
+        tax.fiscal_position_ids.with_context(active_test=False)
+        | replacing.fiscal_position_ids.with_context(active_test=False)
+    ).sorted('id')
+    lock(positions)
+    lock(tax)
+    positions.invalidate_recordset()
+    tax.invalidate_recordset()
+
+
 class FinanceTaxController(http.Controller):
 
     @http.route('/api/v1/finance/taxes', type='json2', auth='user', methods=['GET'], readonly=True)
@@ -152,20 +165,22 @@ class FinanceTaxController(http.Controller):
     def patch_tax(self, tax_id, **payload):
         require_capability('finance.taxes.manage')
         tax = _find_tax(tax_id)
-        lock(tax.fiscal_position_ids.with_context(active_test=False).sorted('id'))
-        lock(tax)
+        _lock_tax_and_positions(tax)
         parsed = parse_tax_patch(payload)
         _require_price_include_allowed(tax, parsed)
         _require_unused_for(tax, parsed)
         values = _values(tax, parsed)
+        # A re-sent unchanged account is a no-op: rewriting it would move every tax repartition line,
+        # collapsing the two accounts of a multi-leg tax onto the first one.
+        account_changed = 'tax_account_id' in parsed and parsed['tax_account_id'] != tax_account_of(tax).id
 
         def write():
             tax.write(values)
-            if 'tax_account_id' in parsed:
+            if account_changed:
                 _set_tax_account(tax, _tax_account(parsed['tax_account_id'], tax.company_id))
 
         attempt(write)
-        if 'tax_account_id' in parsed:
+        if account_changed:
             values['tax_account_id'] = parsed['tax_account_id']
         request.env['liwan.finance.audit.event']._liwan_log('tax_changed', tax, fields_written=values)
         return dump_tax(tax)
@@ -176,8 +191,7 @@ class FinanceTaxController(http.Controller):
     def archive_tax(self, tax_id, **_):
         require_capability('finance.taxes.manage')
         tax = _find_tax(tax_id)
-        lock(tax.fiscal_position_ids.with_context(active_test=False).sorted('id'))
-        lock(tax)
+        _lock_tax_and_positions(tax)
         guard = tax_archive_guard_reason(tax)
         if guard:
             reason, message = guard

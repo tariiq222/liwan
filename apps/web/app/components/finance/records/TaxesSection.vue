@@ -32,7 +32,7 @@ const columns = computed<TableColumn<FinanceTax>[]>(() => [
   ...(canManage.value ? [{ id: 'actions', header: () => h('span', { class: 'sr-only' }, t('app.actions')), meta: { class: { th: 'w-0', td: 'w-0 text-end' } } }] : []),
 ])
 const dash = computed(() => t('app.notAvailable'))
-const amountLabel = (tax: FinanceTax) => tax.amount_type === 'percent' ? `${n(tax.amount)}%` : n(tax.amount)
+const amountLabel = (tax: FinanceTax) => (tax.amount_type === 'percent' || tax.amount_type === 'division') ? `${n(tax.amount)}%` : n(tax.amount)
 const stateTone = (tax: FinanceTax) => tax.active ? 'success' : 'neutral'
 const stateLabel = (tax: FinanceTax) => t(`financeRecords.states.${tax.active ? 'active' : 'archived'}`)
 const actions = (tax: FinanceTax): RowAction[] => [

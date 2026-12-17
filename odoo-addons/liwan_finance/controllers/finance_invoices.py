@@ -475,7 +475,7 @@ class FinanceInvoiceController(http.Controller):
             draft = _find_invoice(parse_id(payload['invoice_id'], 'invoice_id'), writable=True)
             require_state(draft, 'draft', 'not_draft')
             company = draft.company_id
-            request.env['liwan.access.service'].with_company(company)._liwan_require_capability('finance.invoices.manage')
+            request.env['liwan.access.service']._liwan_require_capability('finance.invoices.manage', record=draft)
         parsed = parse_invoice_tax_preview(payload, company)
         if draft and draft.move_type != parsed['move_type']:
             raise ApiError(422, 'invalid', 'move_type must match the referenced draft invoice', field='move_type')

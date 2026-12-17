@@ -211,7 +211,25 @@ def resolve_line_taxes(
         wht_taxes = explicit_taxes.filtered(is_wht_tax) if explicit_taxes is not None else env['account.tax']
         vat_taxes = (explicit_taxes - wht_taxes) if explicit_taxes is not None else None
 
-        # 1. Customs VAT evidence is a distinct document fact even when the collector is domestic (e.g. ZATCA).
+        import_tax_records = env['account.tax'].browse([
+            tax.id for key in (SA_TAX_IMPORT_BASE, SA_TAX_IMPORT_VAT, SA_TAX_RCP_15)
+            if (tax := sa_taxes.get(key))
+        ])
+
+        # 1. Missing vendor country on an import candidate requires correction.
+        is_import_candidate = bool(
+            effective_nature in ('goods', 'service', 'customs_vat')
+            or (fiscal_position and fiscal_position == sa_positions.get(SA_FPOS_GCC))
+            or (explicit_taxes is not None and bool(explicit_taxes & import_tax_records)),
+        )
+        if not vendor_country and is_import_candidate:
+            _fail(
+                'import_tax_mismatch',
+                env._('Set the vendor country before applying Saudi import VAT treatment.'),
+                'partner_id',
+            )
+
+        # 2. Customs VAT evidence is a distinct document fact even when the collector is domestic (e.g. ZATCA).
         if effective_nature == 'customs_vat':
             customs_tax = verify_sa_customs_vat_tax(env, company)
             if not customs_tax:
@@ -229,24 +247,6 @@ def resolve_line_taxes(
                     tax_field,
                 )
             return customs_tax | wht_taxes, 'customs_vat'
-
-        import_tax_records = env['account.tax'].browse([
-            tax.id for key in (SA_TAX_IMPORT_BASE, SA_TAX_IMPORT_VAT, SA_TAX_RCP_15)
-            if (tax := sa_taxes.get(key))
-        ])
-
-        # 2. Missing vendor country on an import candidate requires correction.
-        is_import_candidate = bool(
-            effective_nature in ('goods', 'service')
-            or (fiscal_position and fiscal_position == sa_positions.get(SA_FPOS_GCC))
-            or (explicit_taxes is not None and bool(explicit_taxes & import_tax_records)),
-        )
-        if not vendor_country and is_import_candidate:
-            _fail(
-                'import_tax_mismatch',
-                env._('Set the vendor country before applying Saudi import VAT treatment.'),
-                'partner_id',
-            )
 
         # 3. Cross-border vendor (foreign country != Saudi fiscal country): statutory treatment regardless of manual fpos.
         if vendor_country and fiscal_country and vendor_country != fiscal_country:

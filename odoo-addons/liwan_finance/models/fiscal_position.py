@@ -70,9 +70,10 @@ def resolve_template_record(env, company, key):
     if not company:
         return None
     record = env['account.chart.template'].with_company(company).ref(key, raise_if_not_found=False)
-    if not record or not record.exists():
+    if not record:
         return None
-    if not record.has_access('read'):
+    record = record.with_env(env)
+    if not record.exists() or not record.has_access('read'):
         return None
     return record
 
@@ -145,12 +146,15 @@ def verify_sa_import_goods_tax(env, company):
     tax = sa_template_taxes(env, company).get(SA_TAX_IMPORT_BASE)
     if (
         not tax or not tax.active or tax.type_tax_use != 'purchase'
+        or tax.tax_scope not in (False, 'consu')
         or tax.amount_type != 'percent' or not math.isclose(tax.amount, 0.0, abs_tol=1e-6)
         or tax.company_id not in company.parent_ids
     ):
         return None
     for doc_type in ('invoice', 'refund'):
         if '8(B)' not in _repartition_tag_names(tax, doc_type, 'base'):
+            return None
+        if _repartition_tag_names(tax, doc_type, 'tax'):
             return None
     return tax
 
@@ -160,12 +164,15 @@ def verify_sa_customs_vat_tax(env, company):
     tax = sa_template_taxes(env, company).get(SA_TAX_IMPORT_VAT)
     if (
         not tax or not tax.active or tax.type_tax_use != 'purchase'
+        or tax.tax_scope not in (False, 'consu')
         or tax.amount_type != 'division' or not math.isclose(tax.amount, 100.0, abs_tol=1e-6)
         or not tax.price_include
         or tax.company_id not in company.parent_ids
     ):
         return None
     for doc_type in ('invoice', 'refund'):
+        if _repartition_tag_names(tax, doc_type, 'base'):
+            return None
         tax_lines = _tax_repartition_lines(tax, doc_type)
         if len(tax_lines) != 1 or not tax_lines.account_id:
             return None
@@ -179,6 +186,7 @@ def verify_sa_rcp_service_tax(env, company):
     tax = sa_template_taxes(env, company).get(SA_TAX_RCP_15)
     if (
         not tax or not tax.active or tax.type_tax_use != 'purchase'
+        or tax.tax_scope not in (False, 'service')
         or tax.amount_type != 'percent' or not math.isclose(tax.amount, 15.0, abs_tol=1e-6)
         or tax.company_id not in company.parent_ids
     ):
@@ -369,11 +377,12 @@ class AccountFiscalPosition(models.Model):
         tax_ids |= set(existing_taxes.ids)
         tax_ids |= set(existing_taxes.original_tax_ids.with_context(active_test=False).ids)
         taxes = self.env['account.tax'].with_context(active_test=False).browse(sorted(tax_ids)).exists()
-        all_positions = (pos_raw | taxes.fiscal_position_ids.with_context(active_test=False)).sorted('id')
+        readable = taxes.filtered(lambda tax: tax.has_access('read'))
+        all_positions = (pos_raw | readable.fiscal_position_ids.with_context(active_test=False)).sorted('id')
         _lock_rows(all_positions)
-        _lock_rows(taxes.sorted('id'))
+        _lock_rows(readable.sorted('id'))
         all_positions.invalidate_recordset()
-        taxes.invalidate_recordset()
+        readable.invalidate_recordset()
         return self.with_context(active_test=False).browse(self.id)
 
     def _liwan_check_revision(self, expected_revision):
@@ -548,9 +557,10 @@ class AccountFiscalPosition(models.Model):
         tax_ids = sorted({tax_id for edge in mappings for tax_id in (edge['source_tax_id'], edge['destination_tax_id'])})
         if tax_ids:
             taxes = self.env['account.tax'].with_context(active_test=False).browse(tax_ids).exists()
-            _lock_rows(taxes.fiscal_position_ids.with_context(active_test=False).sorted('id'))
-            _lock_rows(taxes.sorted('id'))
-            taxes.invalidate_recordset()
+            readable = taxes.filtered(lambda tax: tax.has_access('read'))
+            _lock_rows(readable.fiscal_position_ids.with_context(active_test=False).sorted('id'))
+            _lock_rows(readable.sorted('id'))
+            readable.invalidate_recordset()
         position = self.with_company(company).create({
             'name': name,
             'company_id': company.id,
@@ -613,29 +623,43 @@ class AccountFiscalPosition(models.Model):
                 env._('Cannot verify fiscal position usage across all branches; archival refused.'),
             )
         access = env['liwan.access.service']
+        memberships = None if env.su else set(access._liwan_membership_company_ids())
+        readable_moves = None if env.su else set(access._liwan_model_company_ids('account.move', 'read'))
         for comp in visible_companies:
-            if comp not in env.user.company_ids:
+            if memberships is not None and comp.id not in memberships:
                 _fail(
                     'position_in_use',
                     env._('Cannot verify fiscal position usage across all branches; archival refused.'),
                 )
-            if not access.with_company(comp)._liwan_has_capability(env.user, 'finance.taxes.read', company=comp):
+            if not access._liwan_has_capability(env.user, 'finance.taxes.read', company=comp):
                 _fail(
                     'position_in_use',
                     env._('Cannot verify fiscal position usage across all branches; archival refused.'),
                 )
-            partner_env = env['res.partner'].with_company(comp).with_context(
-                active_test=False, allowed_company_ids=visible_companies.ids,
+            if readable_moves is not None and comp.id not in readable_moves:
+                _fail(
+                    'position_in_use',
+                    env._('Cannot verify fiscal position usage across all branches; archival refused.'),
+                )
+            if comp.account_purchase_receipt_fiscal_position_id == pos:
+                _fail(
+                    'position_in_use',
+                    env._('This fiscal position is the company purchase receipt default and cannot be archived.'),
+                )
+            # Keep comp first in allowed_company_ids so Odoo's company-dependent search targets comp.id,
+            # and clear liwan_capability_scope on the read so inherited branch checks see comp-owned partners too.
+            partner_cids = [comp.id, *(cid for cid in visible_companies.ids if cid != comp.id)]
+            partner_env = env['res.partner'].with_context(
+                active_test=False,
+                allowed_company_ids=partner_cids,
+                liwan_capability_scope=None,
             )
             if partner_env.search_count([('property_account_position_id', '=', pos.id)], limit=1):
                 _fail(
                     'position_in_use',
                     env._('This fiscal position is assigned to one or more partners and cannot be archived.'),
                 )
-            move_env = env['account.move'].with_company(comp).with_context(
-                allowed_company_ids=visible_companies.ids,
-            )
-            if move_env.search_count([
+            if env['account.move'].search_count([
                 ('company_id', '=', comp.id),
                 ('state', '=', 'draft'),
                 ('fiscal_position_id', '=', pos.id),

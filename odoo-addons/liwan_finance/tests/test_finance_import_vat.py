@@ -1,7 +1,11 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo import Command
+from odoo.exceptions import UserError, ValidationError
 from odoo.tests import tagged
 
-from .write_common import INVOICES, PARTNERS, LiwanFinanceWriteCase
+from .common import MANAGER_LOGIN, MANAGER_PASSWORD
+from .write_common import INVOICES, PARTNERS, PASSWORD, LiwanFinanceWriteCase
+from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_finance.models.fiscal_position import (
     SA_FPOS_GCC,
     SA_FPOS_KSA,
@@ -12,7 +16,13 @@ from odoo.addons.liwan_finance.models.fiscal_position import (
     SA_TAX_PURCHASE_EXEMPT,
     SA_TAX_RCP_15,
     SA_TAX_SALES_15,
+    is_wht_tax,
     resolve_template_record,
+)
+from odoo.addons.liwan_finance.models.posting_gate import PostingRefused
+from odoo.addons.liwan_finance.models.purchase_tax import (
+    TaxResolutionError,
+    resolve_line_taxes,
 )
 
 FPOS = '/api/v1/finance/fiscal-positions'
@@ -140,6 +150,19 @@ class TestFinanceImportVat(LiwanFinanceWriteCase):
             self.assertEqual(len({row['id'] for row in items}), len(items))
             self.assertAlmostEqual(sum(row['amount'] for row in items), expected, places=2)
             self.assertAlmostEqual(self._ledger_amount('sa_8', col), expected, places=2)
+        base_items = self._vat_items('sa_8', 'base')
+        tax_items = self._vat_items('sa_8', 'tax')
+        self.assertEqual(
+            [(row['entry']['id'], row['entry_type'], row['amount']) for row in base_items],
+            [(posted_goods['id'], 'in_invoice', 1000.0)],
+        )
+        self.assertEqual(
+            [(row['entry']['id'], row['account']['code'], row['balance'], row['amount']) for row in tax_items],
+            [(customs_bill['id'], '101060', 150.0, 150.0)],
+        )
+        self.assertEqual((self._box(report, 'sa_9')['base'], self._box(report, 'sa_9')['tax']), (0.0, 0.0))
+        self.assertEqual(self._vat_items('sa_9', 'base'), [])
+        self.assertEqual(self._vat_items('sa_9', 'tax'), [])
 
         # 5. Credit note reverses signs and copies purchase_nature.
         cn_res = self.api('POST', f'{INVOICES}/{posted_goods["id"]}/credit-note', json={'date': '2026-10-20'})
@@ -179,13 +202,29 @@ class TestFinanceImportVat(LiwanFinanceWriteCase):
         report = self.api('GET', f'{VAT_RETURN}?{PERIOD}').json()
         self.assertEqual((self._box(report, 'sa_9')['base'], self._box(report, 'sa_9')['tax']), (1000.0, 0.0))
         self.assertEqual((self._box(report, 'sa_7')['base'], self._box(report, 'sa_7')['tax']), (0.0, 0.0))
+        self.assertEqual((self._box(report, 'sa_8')['base'], self._box(report, 'sa_8')['tax']), (0.0, 0.0))
+        self.assertEqual((self._box(report, 'sa_12')['tax'], self._box(report, 'sa_13')['tax']), (0.0, 150.0))
         tax_items = self._vat_items('sa_9', 'tax')
         self.assertEqual(len(tax_items), 2)
         self.assertEqual(len({row['id'] for row in tax_items}), 2)
-        self.assertEqual(sorted(row['amount'] for row in tax_items), [-150.0, 150.0])
+        # Paginated drilldown across pages collects the same two distinct posted AML ids and nets to zero.
+        page0 = self.api('GET', f'{VAT_RETURN}/items?code=sa_9&column=tax&{PERIOD}&limit=1&offset=0').json()
+        page1 = self.api('GET', f'{VAT_RETURN}/items?code=sa_9&column=tax&{PERIOD}&limit=1&offset=1').json()
+        self.assertEqual((page0['total'], page1['total'], len(page0['items']), len(page1['items'])), (2, 2, 1, 1))
+        paged_items = page0['items'] + page1['items']
+        self.assertEqual({row['id'] for row in paged_items}, {row['id'] for row in tax_items})
+        self.assertEqual(sum(row['amount'] for row in paged_items), 0.0)
+        by_account = {row['account']['code']: row for row in tax_items}
+        self.assertEqual(set(by_account), {'104043', '201017'})
+        self.assertEqual((by_account['104043']['balance'], by_account['104043']['amount']), (150.0, 150.0))
+        self.assertEqual((by_account['201017']['balance'], by_account['201017']['amount']), (-150.0, -150.0))
+        self.assertEqual({row['entry']['id'] for row in tax_items}, {bill['id']})
+        self.assertTrue({row['id'] for row in tax_items} <= set(move.line_ids.ids))
         self.assertEqual(sum(row['amount'] for row in tax_items), 0.0)
         self.assertEqual(self._ledger_amount('sa_9', 'tax'), 0.0)
         self.assertEqual(self._ledger_amount('sa_9', 'base'), 1000.0)
+        base_items = self._vat_items('sa_9', 'base')
+        self.assertEqual([(row['entry']['id'], row['amount']) for row in base_items], [(bill['id'], 1000.0)])
 
         # Refund reverses both legs and base.
         cn_res = self.api('POST', f'{INVOICES}/{bill["id"]}/credit-note', json={'date': '2026-10-21'})
@@ -196,6 +235,7 @@ class TestFinanceImportVat(LiwanFinanceWriteCase):
         self.assertEqual(cn_move.line_ids.filtered(lambda line: line.account_id.code == '201017').debit, 150.0)
         report_after = self.api('GET', f'{VAT_RETURN}?{PERIOD}').json()
         self.assertEqual((self._box(report_after, 'sa_9')['base'], self._box(report_after, 'sa_9')['tax']), (0.0, 0.0))
+        self.assertEqual((self._box(report_after, 'sa_12')['tax'], self._box(report_after, 'sa_13')['tax']), (0.0, 150.0))
 
     def test_mixed_bill_fx_cross_period_and_exempt_category(self):
         # Mixed goods + service on one foreign bill in USD (1 USD = 3.75 SAR -> 0.2666667 USD/SAR).
@@ -257,6 +297,33 @@ class TestFinanceImportVat(LiwanFinanceWriteCase):
                 'lines': [{'name': 'Imported', 'quantity': 1, 'price_unit': 500, 'purchase_nature': 'goods'}],
             }),
             'import_tax_mismatch', 'partner_id',
+        )
+        self._assert_reason(
+            self.api('POST', INVOICES, json={
+                'move_type': 'in_invoice', 'partner_id': no_country.id, 'invoice_date': '2026-10-18',
+                'lines': [{'name': 'Customs', 'quantity': 1, 'price_unit': 150, 'purchase_nature': 'customs_vat'}],
+            }),
+            'import_tax_mismatch', 'partner_id',
+        )
+        # An arbitrary zero-rated tax is not a lawful exempt/zero category for a cross-border purchase.
+        account = self.env['account.account'].with_company(self.company).search([
+            ('company_ids', 'in', self.company.ids), ('account_type', '=', 'liability_current'),
+        ], limit=1)
+        arbitrary_zero = self.env['account.tax'].with_company(self.company).create({
+            'name': 'Arbitrary Zero Purchase', 'company_id': self.company.id, 'type_tax_use': 'purchase',
+            'amount_type': 'percent', 'amount': 0.0,
+        })
+        arbitrary_zero.invoice_repartition_line_ids.filtered(lambda line: line.repartition_type == 'tax').account_id = account
+        arbitrary_zero.refund_repartition_line_ids.filtered(lambda line: line.repartition_type == 'tax').account_id = account
+        self._assert_reason(
+            self.api('POST', INVOICES, json={
+                'move_type': 'in_invoice', 'partner_id': self.foreign_vendor.id, 'invoice_date': '2026-10-18',
+                'lines': [{
+                    'name': 'Arbitrary zero', 'quantity': 1, 'price_unit': 1000,
+                    'purchase_nature': 'goods', 'tax_ids': [arbitrary_zero.id],
+                }],
+            }),
+            'import_tax_mismatch', 'lines[0].tax_ids',
         )
         # Manual fiscal position on foreign vendor CANNOT turn off statutory import treatment.
         manual_fp = self.api('POST', FPOS, json={'name': 'Manual Override', 'mappings': []}).json()
@@ -385,3 +452,309 @@ class TestFinanceImportVat(LiwanFinanceWriteCase):
             'lines': [{'name': 'Locked import', 'quantity': 1, 'price_unit': 500, 'purchase_nature': 'service'}],
         })
         self.assertRefused(locked, 422, 'period_locked', 'invoice_date')
+
+    def test_product_backed_lines_resolve_product_kind_and_reject_conflicts(self):
+        service_product = self.env['product.product'].create({
+            'name': 'Hosted API', 'type': 'service',
+            'supplier_taxes_id': [Command.set([self.sa_purchase_15.id])],
+        })
+        goods_product = self.env['product.product'].create({'name': 'Imported Pump', 'type': 'consu'})
+        service_taxes, service_nature = resolve_line_taxes(
+            self.env, self.company, 'in_invoice', self.foreign_vendor, self.gcc,
+            product=service_product.product_tmpl_id,
+        )
+        self.assertEqual((set(service_taxes.ids), service_nature), ({self.sa_rcp_15.id}, 'service'))
+        goods_taxes, goods_nature = resolve_line_taxes(
+            self.env, self.company, 'in_invoice', self.foreign_vendor, self.gcc,
+            product=goods_product.product_tmpl_id,
+        )
+        self.assertEqual((set(goods_taxes.ids), goods_nature), ({self.sa_import_base.id}, 'goods'))
+        with self.assertRaises(TaxResolutionError) as caught:
+            resolve_line_taxes(
+                self.env, self.company, 'in_invoice', self.foreign_vendor, self.gcc,
+                product=service_product.product_tmpl_id, purchase_nature='goods',
+            )
+        self.assertEqual(
+            (caught.exception.reason, caught.exception.field),
+            ('import_tax_mismatch', 'lines[0].purchase_nature'),
+        )
+
+        def product_bill(tax, nature=None):
+            line = {
+                'product_id': service_product.id, 'quantity': 1, 'price_unit': 1000,
+                'tax_ids': [Command.set(tax.ids)],
+            }
+            if nature:
+                line['liwan_purchase_nature'] = nature
+            return self.env['account.move'].with_company(self.company).create({
+                'move_type': 'in_invoice', 'partner_id': self.foreign_vendor.id, 'invoice_date': '2026-10-18',
+                'invoice_line_ids': [Command.create(line)],
+            })
+
+        valid = product_bill(self.sa_rcp_15)
+        valid.action_post()
+        self.assertEqual((valid.state, valid.amount_total), ('posted', 1000.0))
+        self.assertFalse(valid.invoice_line_ids.liwan_purchase_nature)
+        wrong_tax = product_bill(self.sa_purchase_15 | self.sa_rcp_15)
+        with self.assertRaises(PostingRefused) as caught:
+            wrong_tax.action_post()
+        self.assertEqual((caught.exception.code, caught.exception.details['reason']), ('invalid', 'import_tax_mismatch'))
+        conflict = product_bill(self.sa_import_base, nature='goods')
+        with self.assertRaises(PostingRefused) as caught:
+            conflict.action_post()
+        self.assertEqual((caught.exception.code, caught.exception.details['reason']), ('invalid', 'import_tax_mismatch'))
+        self.assertEqual(caught.exception.field, 'lines[0].purchase_nature')
+
+    def test_missing_or_misconfigured_required_taxes_and_archived_line_tax(self):
+        def preview(partner, nature):
+            return self.api('POST', PREVIEW, json={
+                'move_type': 'in_invoice', 'partner_id': partner.id, 'invoice_date': '2026-10-18',
+                'lines': [{'price_unit': 1000, 'quantity': 1, 'purchase_nature': nature}],
+            })
+
+        self.sa_import_base.active = False
+        try:
+            self._assert_reason(preview(self.foreign_vendor, 'goods'), 'tax_setup_missing', 'lines[0].tax_ids')
+        finally:
+            self.sa_import_base.active = True
+        self.sa_rcp_15.active = False
+        try:
+            self._assert_reason(preview(self.foreign_vendor, 'service'), 'tax_setup_missing', 'lines[0].tax_ids')
+        finally:
+            self.sa_rcp_15.active = True
+        self.sa_rcp_15.tax_scope = 'consu'
+        try:
+            self._assert_reason(preview(self.foreign_vendor, 'service'), 'tax_setup_missing', 'lines[0].tax_ids')
+        finally:
+            self.sa_rcp_15.tax_scope = 'service'
+        self.sa_import_vat.price_include_override = 'tax_excluded'
+        try:
+            self._assert_reason(preview(self.saudi_customs, 'customs_vat'), 'tax_setup_missing', 'lines[0].tax_ids')
+        finally:
+            self.sa_import_vat.price_include_override = 'tax_included'
+
+        # A draft whose explicit tax was archived after it was saved cannot post.
+        draft = self.create_invoice({
+            'move_type': 'in_invoice', 'partner_id': self.saudi_customs.id, 'invoice_date': '2026-10-18',
+            'lines': [{'name': 'Local service', 'quantity': 1, 'price_unit': 100, 'tax_ids': [self.sa_purchase_15.id]}],
+        })
+        self.sa_purchase_15.active = False
+        try:
+            self._assert_reason(
+                self.api('POST', f'{INVOICES}/{draft["id"]}/post', json={}),
+                'tax_setup_missing', 'lines[0].tax_ids',
+            )
+        finally:
+            self.sa_purchase_15.active = True
+
+    def test_refund_keeps_historical_treatment_after_position_change(self):
+        bill = self.posted_invoice({
+            'move_type': 'in_invoice', 'partner_id': self.foreign_vendor.id, 'invoice_date': '2026-10-18',
+            'lines': [{'name': 'Imported Machinery', 'quantity': 1, 'price_unit': 1000, 'purchase_nature': 'goods'}],
+        })
+        self.assertEqual(bill['lines'][0]['taxes'][0]['id'], self.sa_import_base.id)
+        override = self.api('POST', FPOS, json={'name': 'Post-Posting Override', 'mappings': []}).json()
+        self.assertEqual(
+            self.api('PATCH', f'{PARTNERS}/{self.foreign_vendor.id}', json={'fiscal_position_id': override['id']}).status_code,
+            200,
+        )
+        note_res = self.api('POST', f'{INVOICES}/{bill["id"]}/credit-note', json={'date': '2026-10-20'})
+        self.assertEqual(note_res.status_code, 201, note_res.text)
+        note = note_res.json()
+        self.assertEqual(note['lines'][0]['purchase_nature'], 'goods')
+        self.assertEqual(note['lines'][0]['taxes'][0]['id'], self.sa_import_base.id)
+        self.assertEqual(self.post_invoice(note['id'])['state'], 'posted')
+        report = self.api('GET', f'{VAT_RETURN}?{PERIOD}').json()
+        self.assertEqual((self._box(report, 'sa_8')['base'], self._box(report, 'sa_8')['tax']), (0.0, 0.0))
+        self.assertEqual(
+            self.api('PATCH', f'{PARTNERS}/{self.foreign_vendor.id}', json={'fiscal_position_id': None}).status_code,
+            200,
+        )
+
+    def test_tax_preview_scoping_auth_validation_and_draft(self):
+        goods = {
+            'move_type': 'in_invoice', 'partner_id': self.foreign_vendor.id, 'invoice_date': '2026-10-18',
+            'lines': [{'price_unit': 1000, 'quantity': 1, 'purchase_nature': 'goods'}],
+        }
+        self.user_with('preview_reader', ['finance.invoices.read'])
+        self.authenticate('preview_reader', PASSWORD)
+        self.assertEqual(self.api('POST', PREVIEW, json=goods).status_code, 403)
+        self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
+        for body, field in (
+            ({**goods, 'extra': True}, 'extra'),
+            ({**goods, 'lines': []}, 'lines'),
+            ({**goods, 'lines': [{'price_unit': 1000, 'purchase_nature': 'mixed'}]}, 'lines[0].purchase_nature'),
+            ({**goods, 'lines': [{'quantity': 1}]}, 'lines[0].price_unit'),
+            ({**goods, 'move_type': 'entry'}, 'move_type'),
+        ):
+            with self.subTest(field=field):
+                self.assertRefused(self.api('POST', PREVIEW, json=body), 422, 'invalid', field)
+        before = self.env['account.move'].search_count([('company_id', '=', self.company.id)])
+        draft = self.create_invoice({
+            'move_type': 'in_invoice', 'partner_id': self.foreign_vendor.id, 'invoice_date': '2026-10-18',
+            'lines': [{'name': 'Draft service', 'quantity': 1, 'price_unit': 1000, 'purchase_nature': 'service'}],
+        })
+        previewed = self.api('POST', PREVIEW, json={
+            'invoice_id': draft['id'], 'move_type': 'in_invoice', 'partner_id': self.foreign_vendor.id,
+            'invoice_date': '2026-10-18', 'lines': [{'price_unit': 500, 'quantity': 1, 'purchase_nature': 'service'}],
+        })
+        self.assertEqual(previewed.status_code, 200, previewed.text)
+        self.assertEqual(previewed.json()['lines'][0]['taxes'][0]['id'], self.sa_rcp_15.id)
+        self.assertEqual(self.env['account.move'].search_count([('company_id', '=', self.company.id)]), before + 1)
+        unchanged = self.api('GET', f'{INVOICES}/{draft["id"]}').json()
+        self.assertEqual(
+            (unchanged['lines'][0]['price_unit'], unchanged['lines'][0]['purchase_nature']), (1000.0, 'service'),
+        )
+        self.assertRefused(
+            self.api('POST', PREVIEW, json={**goods, 'invoice_id': draft['id'], 'move_type': 'out_invoice'}),
+            422, 'invalid', 'move_type',
+        )
+        hidden = self.api('POST', PREVIEW, json={**goods, 'invoice_id': self.other_invoice.id})
+        self.assertEqual((hidden.status_code, hidden.json()['code']), (404, 'not_found'))
+        export = self.api('POST', PREVIEW, json={
+            'move_type': 'out_invoice', 'partner_id': self.foreign_customer.id, 'invoice_date': '2026-10-18',
+            'lines': [{'price_unit': 1000, 'quantity': 1, 'tax_ids': [self.sa_sales_15.id]}],
+        })
+        self.assertEqual(export.status_code, 200, export.text)
+        self.assertEqual(export.json()['fiscal_position']['id'], self.gcc.id)
+        self.assertEqual(export.json()['lines'][0]['taxes'][0]['id'], self.sa_export_0.id)
+
+    def test_orthogonal_withholding_tax_is_preserved_by_the_resolver(self):
+        wht = resolve_template_record(self.env, self.company, 'sa_withholding_tax_5_rental')
+        self.assertTrue(wht, 'the Saudi withholding tax template is installed')
+        self.assertTrue(is_wht_tax(wht))
+        taxes, nature = resolve_line_taxes(
+            self.env, self.company, 'in_invoice', self.foreign_vendor, self.gcc,
+            explicit_taxes=self.sa_rcp_15 | wht, purchase_nature='service',
+        )
+        self.assertEqual((set(taxes.ids), nature), ({self.sa_rcp_15.id, wht.id}, 'service'))
+
+    def test_non_saas_mode_keeps_import_vat_and_preview_working(self):
+        set_probe_feature(self, key='finance.enabled', enabled=True)
+        self.env['ir.config_parameter'].sudo().set_param('liwan.hosting_mode', 'non_saas')
+        preview = self.api('POST', PREVIEW, json={
+            'move_type': 'in_invoice', 'partner_id': self.foreign_vendor.id, 'invoice_date': '2026-10-18',
+            'lines': [{'price_unit': 1000, 'quantity': 1, 'purchase_nature': 'service'}],
+        })
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(preview.json()['lines'][0]['taxes'][0]['id'], self.sa_rcp_15.id)
+        bill = self.posted_invoice({
+            'move_type': 'in_invoice', 'partner_id': self.foreign_vendor.id, 'invoice_date': '2026-10-18',
+            'lines': [{'name': 'Cross-border SaaS', 'quantity': 1, 'price_unit': 1000, 'purchase_nature': 'service'}],
+        })
+        self.assertEqual(bill['lines'][0]['taxes'][0]['id'], self.sa_rcp_15.id)
+
+    def test_purchase_nature_is_locked_on_posted_lines_and_vendor_only(self):
+        draft = self.create_invoice({
+            'move_type': 'in_invoice', 'partner_id': self.saudi_customs.id, 'invoice_date': '2026-10-18',
+            'lines': [{
+                'name': 'Local goods', 'quantity': 1, 'price_unit': 1000,
+                'tax_ids': [self.sa_purchase_15.id], 'purchase_nature': 'goods',
+            }],
+        })
+        bill = self.env['account.move'].with_company(self.company).browse(draft['id'])
+        line = bill.invoice_line_ids
+        line.write({'liwan_purchase_nature': 'service'})
+        self.assertEqual(line.liwan_purchase_nature, 'service')
+        line.write({'liwan_purchase_nature': 'goods'})
+        self.post_invoice(draft['id'])
+        with self.assertRaises(UserError):
+            line.write({'liwan_purchase_nature': 'service'})
+        self.assertEqual(line.liwan_purchase_nature, 'goods')
+
+        sale_draft = self.create_invoice({
+            'move_type': 'out_invoice', 'partner_id': self.partner.id, 'invoice_date': '2026-10-18',
+            'lines': [{'name': 'Sale', 'quantity': 1, 'price_unit': 100, 'tax_ids': [self.sa_sales_15.id]}],
+        })
+        sale_line = self.env['account.move'].with_company(self.company).browse(sale_draft['id']).invoice_line_ids
+        with self.assertRaises(ValidationError):
+            sale_line.write({'liwan_purchase_nature': 'goods'})
+
+    def _new_purchase_tax(self, name):
+        account = self.env['account.account'].with_company(self.company).search([
+            ('company_ids', 'in', self.company.ids), ('account_type', '=', 'liability_current'),
+        ], limit=1)
+        tax = self.env['account.tax'].with_company(self.company).create({
+            'name': name, 'company_id': self.company.id, 'type_tax_use': 'purchase',
+            'amount_type': 'percent', 'amount': 0.0,
+        })
+        tax.invoice_repartition_line_ids.filtered(lambda line: line.repartition_type == 'tax').account_id = account
+        tax.refund_repartition_line_ids.filtered(lambda line: line.repartition_type == 'tax').account_id = account
+        return tax
+
+    def _require_vendor_bill_approval(self):
+        settings = self.api('GET', SETTINGS).json()
+        enabled = self.api('PATCH', SETTINGS, json={'revision': settings['revision'], 'modules': {'approvals': True}})
+        self.assertEqual(enabled.status_code, 200, enabled.text)
+        default_proc = self.api('POST', '/api/v1/finance/approval-processes/vendor_bill/default', json={
+            'revision': enabled.json()['revision'],
+        })
+        self.assertIn(default_proc.status_code, (200, 201), default_proc.text)
+        policy = self.api('PATCH', SETTINGS, json={
+            'revision': self.api('GET', SETTINGS).json()['revision'],
+            'policy': {'vendor_bill': {'approval': 'always'}},
+        })
+        self.assertEqual(policy.status_code, 200, policy.text)
+
+    def test_mapping_change_invalidates_pending_approval_and_resubmission_works(self):
+        self._require_vendor_bill_approval()
+        dst1 = self._new_purchase_tax('Approval Dest One 0%')
+        dst2 = self._new_purchase_tax('Approval Dest Two 0%')
+        position = self.api('POST', FPOS, json={
+            'name': 'Approval Mapping',
+            'mappings': [{'source_tax_id': self.sa_purchase_15.id, 'destination_tax_id': dst1.id}],
+        }).json()
+        self.assertEqual(
+            self.api('PATCH', f'{PARTNERS}/{self.saudi_customs.id}', json={'fiscal_position_id': position['id']}).status_code,
+            200,
+        )
+        draft = self.create_invoice({
+            'move_type': 'in_invoice', 'partner_id': self.saudi_customs.id, 'invoice_date': '2026-10-18',
+            'lines': [{'name': 'Mapped local service', 'quantity': 1, 'price_unit': 1000, 'tax_ids': [self.sa_purchase_15.id]}],
+        })
+        self.assertEqual(draft['fiscal_position']['id'], position['id'])
+        self.assertEqual(draft['lines'][0]['taxes'], [{'id': dst1.id, 'name': dst1.name}])
+        self.user_with('mapping_reviewer', ['finance.invoices.read', 'finance.approvals.review'])
+        submitted = self.api('POST', f'{INVOICES}/{draft["id"]}/approval/submit', json={
+            'document_revision': draft['approval']['document_revision'],
+        })
+        self.assertEqual(submitted.status_code, 201, submitted.text)
+        approval = submitted.json()['approval']
+        decision = {key: approval[key] for key in ('request_id', 'revision')}
+        changed = self.api('PATCH', f'{FPOS}/{position["id"]}', json={
+            'revision': position['revision'],
+            'mappings': [{'source_tax_id': self.sa_purchase_15.id, 'destination_tax_id': dst2.id}],
+        })
+        self.assertEqual(changed.status_code, 200, changed.text)
+
+        # The mapping revision is part of the approval digest: the pending approval goes stale, cannot be approved,
+        # and can be withdrawn and resubmitted; the new mapping applies to new documents only.
+        self.authenticate('mapping_reviewer', PASSWORD)
+        reviewer_detail = self.api('GET', f'{INVOICES}/{draft["id"]}').json()
+        self.assertIn({'action': 'approve', 'reason': 'approval_stale'}, reviewer_detail['approval']['blocked_actions'])
+        stale = self.api('POST', f'{INVOICES}/{draft["id"]}/approval/approve', json=decision)
+        self.assertEqual((stale.status_code, stale.json()['code']), (422, 'approval_stale'))
+        self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
+        released = self.api('POST', f'{INVOICES}/{draft["id"]}/approval/withdraw', json={
+            **decision, 'reason': 'Fiscal position mapping changed',
+        })
+        self.assertEqual(released.status_code, 200, released.text)
+        fresh = self.api('GET', f'{INVOICES}/{draft["id"]}').json()
+        resubmitted = self.api('POST', f'{INVOICES}/{draft["id"]}/approval/submit', json={
+            'document_revision': fresh['approval']['document_revision'],
+        })
+        self.assertEqual(resubmitted.status_code, 201, resubmitted.text)
+        second = resubmitted.json()['approval']
+        self.authenticate('mapping_reviewer', PASSWORD)
+        approved = self.api('POST', f'{INVOICES}/{draft["id"]}/approval/approve', json={
+            'request_id': second['request_id'], 'revision': second['revision'],
+        })
+        self.assertEqual(approved.status_code, 200, approved.text)
+        self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
+        posted = self.post_invoice(draft['id'])
+        self.assertEqual(posted['lines'][0]['taxes'], [{'id': dst1.id, 'name': dst1.name}])
+        new_draft = self.create_invoice({
+            'move_type': 'in_invoice', 'partner_id': self.saudi_customs.id, 'invoice_date': '2026-10-19',
+            'lines': [{'name': 'New mapped service', 'quantity': 1, 'price_unit': 500, 'tax_ids': [self.sa_purchase_15.id]}],
+        })
+        self.assertEqual(new_draft['lines'][0]['taxes'], [{'id': dst2.id, 'name': dst2.name}])
