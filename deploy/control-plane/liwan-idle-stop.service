@@ -1,0 +1,44 @@
+# systemd unit that stops the x86 staging host when it has been idle for three hours (/opt/liwan/idle-stop/idle_stop.py). Only an OCI
+# stop ends compute billing (an OS shutdown does not), so the script asks OCI to soft-stop this same instance with the instance
+# principal of the host. Activity that resets the idle clock: a visitor on port 80 or 443 (read with `conntrack -L`, because Docker NAT hides
+# published ports from `ss`), an SSH session, a running deployment (liwan-effect units or release.py). A running backup or an apt run only
+# postpones the stop. The script refuses to run on any instance but the configured one. STAGING ONLY: never install it on production.
+# The script is self-contained (standard library and the `oci` package in its own venv), because this host has no Liwan release.
+# liwan-idle-stop.timer starts it every ten minutes. The idle clock is kept in the unit's state directory (/var/lib/liwan-idle-stop).
+#
+# Example, not an installer. Install, as root on the staging x86 host:
+#   apt-get install -y python3-venv iproute2 conntrack
+#   install -d -m 0755 /opt/liwan/idle-stop && python3 -m venv /opt/liwan/idle-stop/venv && /opt/liwan/idle-stop/venv/bin/pip install oci
+#   install -m 0644 deploy/idle_stop.py /opt/liwan/idle-stop/idle_stop.py
+#   install -m 0644 deploy/control-plane/liwan-idle-stop.service deploy/control-plane/liwan-idle-stop.timer /etc/systemd/system/
+#   install -m 0600 deploy/control-plane/idle-stop.env.example /etc/liwan/idle-stop.env   # then fill it in
+#   systemctl daemon-reload
+#   systemctl enable --now liwan-idle-stop.timer
+#
+# Prerequisites this unit does not create:
+#   * /etc/liwan/idle-stop.env, operator-owned, mode 0600 (see the example file): the instance id and the idle period.
+#   * An OCI dynamic group holding this instance and a policy that lets it stop itself (see docs/operations/environment-bringup.md A6.7).
+#   * The `conntrack` package (conntrack -L -p tcp); when it cannot be read the run fails and the host is NOT stopped.
+[Unit]
+Description=Liwan staging idle stop (asks OCI to stop this instance after three idle hours)
+Documentation=file:///opt/liwan/idle-stop/idle_stop.py
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/liwan/idle-stop
+EnvironmentFile=/etc/liwan/idle-stop.env
+ExecStart=/opt/liwan/idle-stop/venv/bin/python -B /opt/liwan/idle-stop/idle_stop.py
+StateDirectory=liwan-idle-stop
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# Every probe has its own 30 second limit; the ceiling is under the ten minutes the next run starts in.
+TimeoutStartSec=240
