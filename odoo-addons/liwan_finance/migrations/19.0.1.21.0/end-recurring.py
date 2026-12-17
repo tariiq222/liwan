@@ -21,10 +21,16 @@ def migrate(cr, version):
         if not settings.module_recurring:
             settings.write({'module_recurring': True})
             _logger.info('Enabled existing periodic schedules for company %s', company.id)
-    missing = drafts.filtered(lambda move: not move.liwan_recurring_author_id and move.create_uid)
-    for move in missing:
+    unauthored = drafts.filtered(lambda move: not move.liwan_recurring_author_id)
+    system = unauthored.filtered(lambda move: move._liwan_system_scheduled())
+    missing = (unauthored - system).filtered('create_uid')
+    root = env.ref('base.user_root')
+    for move in system | missing:
         # Only this one metadata field may be added to an already frozen draft during upgrade.
+        author = root if move in system else move.create_uid
         with marked(env, {control._CONTROL: [control._mark(move)]}):
-            move.with_context(skip_invoice_sync=True)._liwan_schedule_write({'liwan_recurring_author_id': move.create_uid.id})
+            move.with_context(skip_invoice_sync=True)._liwan_schedule_write({'liwan_recurring_author_id': author.id})
+    if system:
+        _logger.info('Set the system as schedule author of system-scheduled drafts %s', system.ids)
     if missing:
         _logger.info('Inferred schedule author from create_uid for drafts %s', missing.ids)

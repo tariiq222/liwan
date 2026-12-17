@@ -29,6 +29,7 @@ class LiwanFinanceAuditEvent(models.Model):
         ('schedule_set', 'Schedule set'), ('schedule_cleared', 'Schedule stopped'),
         ('scheduled_posted', 'Scheduled document posted'), ('recurring_held', 'Scheduled document held'),
         ('recurring_redated', 'Scheduled posting date changed'),
+        ('recurring_skipped', 'Scheduled occurrence skipped'),
         ('entry_template_created', 'Entry template created'), ('entry_template_changed', 'Entry template changed'),
         ('entry_template_deleted', 'Entry template deleted'),
         ('account_created', 'Account created'),

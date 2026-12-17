@@ -123,6 +123,53 @@ class AccountMove(models.Model):
             self._liwan_schedule_write({'auto_post': 'no'})
             self.env['liwan.finance.audit.event']._liwan_log('schedule_cleared', self, fields_written=('auto_post',), outcome=outcome)
 
+    def _liwan_newest_occurrences(self):
+        """The scheduled drafts of a running series with no later occurrence. A draft origin without one is not here."""
+        return self.filtered(lambda move: (
+            move.state == 'draft' and move.auto_post in PERIODIC and move.auto_post_origin_id and move._liwan_schedulable()
+            and not self.search_count([
+                ('auto_post_origin_id', '=', move.auto_post_origin_id.id), ('date', '>', move.date), ('id', '!=', move.id),
+            ], limit=1)
+        ))
+
+    def _liwan_skip_occurrences(self):
+        """Removing the newest scheduled draft skips that occurrence: the next one is created first, on the same calendar
+        and with the same author. Only stopping the schedule ends a series."""
+        for move in self:
+            with marked(self.env, {_RECURRING: move.ids}):
+                day = move._apply_delta_recurring_entries(move.date, move.auto_post_origin_id.date, move.auto_post)
+            if move.auto_post_until and day > move.auto_post_until:
+                continue  # the series ends with this occurrence anyway
+            try:
+                with self.env.cr.savepoint():
+                    move._copy_recurring_entries()
+            except UserError as error:
+                raise PostingRefused(self.env._('Stop the schedule before removing its latest occurrence.'),
+                                     'schedule_stop_required', 'auto_post') from error
+            following = self.search([('auto_post_origin_id', '=', move.auto_post_origin_id.id), ('date', '=', day)], limit=1)
+            if not following:
+                raise PostingRefused(self.env._('Stop the schedule before removing its latest occurrence.'),
+                                     'schedule_stop_required', 'auto_post')
+            self.env['liwan.finance.audit.event']._liwan_log(
+                'recurring_skipped', move, fields_written=('auto_post',), outcome=f'next:{following.id}',
+            )
+
+    def unlink(self):
+        newest = self._liwan_newest_occurrences()
+        if not newest:
+            return super().unlink()
+        with self.env.cr.savepoint():
+            newest._liwan_skip_occurrences()
+            return super().unlink()
+
+    def button_cancel(self):
+        newest = self._liwan_newest_occurrences()
+        if not newest:
+            return super().button_cancel()
+        with self.env.cr.savepoint():
+            newest._liwan_skip_occurrences()
+            return super().button_cancel()
+
     def _liwan_kept_series(self):
         return self.filtered(lambda move: move.auto_post_origin_id and move._liwan_schedulable())
 
@@ -177,7 +224,11 @@ class AccountMove(models.Model):
         return True
 
     def _liwan_rate_missing(self):
-        """CE converts at 1:1 when no rate exists on or before the date it converts at (the invoice date, else the date)."""
+        """Whether no rate exists on or before the date CE converts at (the invoice date, else the date).
+
+        Without one CE converts at the earliest later rate, and only without any rate at 1.0: neither is the rate of
+        the document's own date.
+        """
         company = self.company_id
         if self.currency_id == company.currency_id:
             return False
@@ -255,10 +306,22 @@ class AccountMove(models.Model):
     def _liwan_log_scheduled_post(self):
         self.env['liwan.finance.audit.event']._liwan_log('scheduled_posted', self, outcome=f'author:{self.liwan_recurring_author_id.id}')
 
-    def _liwan_hold_schedule(self, reason, detail=''):
+    def _liwan_pin_series(self):
+        """Record the series and its calendar day without copying, so a later reschedule resumes on that calendar."""
+        origin = self.auto_post_origin_id or self
+        with marked(self.env, {_RECURRING: (self | origin).ids}):
+            if not self.auto_post_origin_id:
+                self.write({_ORIGIN: self.id})
+            if not origin.liwan_recurring_anchor_date:
+                origin.write({_ANCHOR: origin.date})
+
+    def _liwan_hold_schedule(self, reason, detail='', *, copy=True):
         control.lock(self)
-        if self.auto_post in PERIODIC and self.env['liwan.finance.settings']._liwan_module_enabled('recurring', self.company_id):
-            self._copy_recurring_entries()
+        if self.auto_post in PERIODIC:
+            if copy and self.env['liwan.finance.settings']._liwan_module_enabled('recurring', self.company_id):
+                self._copy_recurring_entries()
+            else:
+                self._liwan_pin_series()
         self._liwan_schedule_write({'auto_post': 'no', _HOLD: reason})
         self.env['liwan.finance.audit.event']._liwan_log(
             'recurring_held', self, fields_written=('auto_post', _HOLD), outcome=f'{reason}: {detail[:200]}' if detail else reason,
@@ -324,8 +387,8 @@ class AccountMove(models.Model):
 
     def _liwan_recover_schedule(self):
         # CE's single-record fallback has rolled back the failed post and just logged its error.
-        # A document that cannot be held now keeps its schedule untouched, so the next run tries it again and the
-        # series never ends on a busy row or an unexpected error.
+        # A busy row keeps its schedule for the next run. Any other failure to continue the series still holds the
+        # document visibly (without the next occurrence); only when even that fails does it stay scheduled.
         for move in self.with_context(_liwan_scheduled=None):
             detail = html2plaintext(move.message_ids[:1].body or '').strip()[:200]
             try:
@@ -334,10 +397,19 @@ class AccountMove(models.Model):
                     verdict, reason = move._liwan_schedule_verdict()
                     move._liwan_hold_schedule(reason if verdict == 'hold' else 'posting_failed', detail)
             except LiwanAccessRule as error:
-                if error.code != 'conflict':
-                    _logger.exception('Could not hold recurring document %s; it stays scheduled for the next run', move.id)
-                else:
+                if error.code == 'conflict':
                     _logger.info('Recurring document %s is busy; it stays scheduled for the next run', move.id)
+                    continue
+                _logger.exception('Could not continue recurring document %s; holding it without its next occurrence', move.id)
+                move._liwan_hold_without_copy(detail)
             except Exception:
-                _logger.exception('Could not hold recurring document %s; it stays scheduled for the next run', move.id)
+                _logger.exception('Could not continue recurring document %s; holding it without its next occurrence', move.id)
+                move._liwan_hold_without_copy(detail)
         return True
+
+    def _liwan_hold_without_copy(self, detail):
+        try:
+            with self.env.cr.savepoint():
+                self._liwan_hold_schedule('posting_failed', detail, copy=False)
+        except Exception:
+            _logger.exception('Could not hold recurring document %s; it stays scheduled for the next run', self.id)

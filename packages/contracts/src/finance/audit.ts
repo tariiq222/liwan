@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { id, list } from './shared'
 
 export const FinanceAuditActionSchema = z.enum([
-  'schedule_set', 'schedule_cleared', 'scheduled_posted', 'recurring_held', 'recurring_redated',
+  'schedule_set', 'schedule_cleared', 'scheduled_posted', 'recurring_held', 'recurring_redated', 'recurring_skipped',
   'entry_template_created', 'entry_template_changed', 'entry_template_deleted',
   'fx_rate_created', 'fx_rate_updated', 'fx_rate_deleted', 'fx_currency_activated', 'fx_currency_deactivated',
   'fx_revaluation_posted', 'fx_revaluation_cancelled',

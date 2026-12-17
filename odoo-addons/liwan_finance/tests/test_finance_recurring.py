@@ -26,6 +26,7 @@ class TestFinanceRecurring(RecurringCase):
             'This document cannot be scheduled.', 'Schedule metadata is managed by Finance.', 'Review the scheduled posting.',
             'Enter one amount for each input line.', 'Computed amounts cannot be negative.', 'The computed amount is too large.',
             'Use only arithmetic and references to earlier lines.', 'Entry template not found.',
+            'Stop the schedule before removing its latest occurrence.',
         ]
         texts += [label for _value, label in self.env['account.move']._fields['liwan_hold_reason'].selection]
         texts += [label for _value, label in self.env['liwan.finance.settings']._fields['recurring_on_lock'].selection]

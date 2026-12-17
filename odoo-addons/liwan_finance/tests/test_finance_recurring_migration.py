@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import importlib.util
 from pathlib import Path
+from unittest.mock import patch
 
 from odoo.tests import tagged
 
@@ -33,7 +34,9 @@ class TestFinanceRecurringMigration(RecurringCase):
             'document_revision': frozen_detail['approval']['document_revision'],
         }).status_code, 201)
         frozen_rev = frozen.liwan_control_revision
-        (periodic | once)._liwan_schedule_write({'liwan_recurring_author_id': False})
+        system = self.draft_entry().with_user(self.manager).copy({'date': self.today, 'ref': 'SYSTEM-SCHEDULED'})
+        system.with_user(self.manager).auto_post = 'at_date'
+        (periodic | once | system)._liwan_schedule_write({'liwan_recurring_author_id': False})
         self.env.cr.execute('UPDATE account_move SET liwan_recurring_author_id = NULL WHERE id = %s', (frozen.id,))
         self.env.invalidate_all()
         settings = self.env['liwan.finance.settings']._liwan_row(self.company)
@@ -41,8 +44,15 @@ class TestFinanceRecurringMigration(RecurringCase):
         migrate(self.env.cr, False)
         self.assertFalse(settings.module_recurring)
         self.assertFalse(periodic.liwan_recurring_author_id)
+        move_type = type(self.env['account.move'])
+        original = move_type._liwan_system_scheduled
+
+        def system_scheduled(move):
+            return move.ref == 'SYSTEM-SCHEDULED' or original(move)
+
         for _ in range(2):
-            migrate(self.env.cr, '19.0.1.20.0')
+            with patch.object(move_type, '_liwan_system_scheduled', system_scheduled):
+                migrate(self.env.cr, '19.0.1.20.0')
             self.env.invalidate_all()
             self.assertTrue(settings.module_recurring)
             self.assertEqual(once.liwan_recurring_author_id, once.create_uid)
@@ -50,3 +60,4 @@ class TestFinanceRecurringMigration(RecurringCase):
             self.assertEqual(frozen.liwan_recurring_author_id, frozen.create_uid)
             self.assertEqual(frozen.liwan_control_revision, frozen_rev)
             self.assertEqual(unchanged.liwan_recurring_author_id, self.manager)
+            self.assertEqual((system.create_uid, system.liwan_recurring_author_id), (self.manager, self.env.ref('base.user_root')))

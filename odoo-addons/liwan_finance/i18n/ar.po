@@ -2415,3 +2415,9 @@ msgstr "الترحيل في أول تاريخ مفتوح"
 #: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__missing_exchange_rate
 msgid "Enter the exchange rate for the document date."
 msgstr "أدخل سعر الصرف لتاريخ المستند."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/recurring_schedule.py:0
+msgid "Stop the schedule before removing its latest occurrence."
+msgstr "أوقف الجدولة قبل حذف أو إلغاء آخر مستند فيها."

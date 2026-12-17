@@ -749,3 +749,72 @@ class TestFinanceRecurringCron(RecurringCase):
         self.run_cron()
         self.assertEqual(move.state, 'posted')
         self.assertEqual(len(self.copies(move)), 1)
+
+    def test_failure_to_continue_the_series_still_holds_visibly_and_keeps_the_calendar(self):
+        day = date(self.today.year - 1, 1, 31)
+        move = self.draft_entry(day)
+        move.with_user(self.manager).auto_post = 'monthly'
+        broken = RuntimeError('copy failed')
+        with patch.object(type(move), '_liwan_require_postable', side_effect=UserError('Archival refusal')), \
+                patch.object(type(move), '_copy_recurring_entries', side_effect=broken):
+            self.run_cron()
+        self.assertEqual((move.state, move.auto_post, move.liwan_hold_reason), ('draft', 'no', 'posting_failed'))
+        self.assertEqual((move.auto_post_origin_id, move.liwan_recurring_anchor_date), (move, day))
+        self.assertFalse(self.copies(move))
+        event = self.env['liwan.finance.audit.event'].search([('res_id', '=', move.id), ('action', '=', 'recurring_held')])
+        self.assertIn('Archival refusal', event.outcome)
+        key = f'finance.recurring_held:{move.id}:{self.manager.partner_id.id}'
+        self.assertEqual(self.env['mail.message'].search_count([('liwan_notification_key', '=', key)]), 1)
+        # Corrected and rescheduled, it resumes on the series' own calendar day, not on the corrected date.
+        move.write({'date': day + timedelta(days=3)})
+        move.with_user(self.manager).auto_post = 'monthly'
+        self.run_cron()
+        self.assertEqual(move.state, 'posted')
+        self.assertEqual(self.copies(move).date, date(day.year, 3, 31))
+
+    def test_when_even_the_plain_hold_fails_the_document_stays_scheduled(self):
+        move = self.draft_entry(auto_post='monthly')
+        broken = RuntimeError('hold failed')
+        with patch.object(type(move), '_liwan_require_postable', side_effect=UserError('Archival refusal')), \
+                patch.object(type(move), '_liwan_hold_schedule', side_effect=broken):
+            self.run_cron()
+        self.assertEqual((move.state, move.auto_post, move.liwan_hold_reason), ('draft', 'monthly', False))
+
+    def newest_copy(self):
+        origin = self.draft_entry(self.today - timedelta(days=1))
+        origin.with_user(self.manager).auto_post = 'monthly'
+        self.run_cron()
+        return origin, self.copies(origin).ensure_one()
+
+    def test_deleting_or_cancelling_the_newest_occurrence_skips_it(self):
+        origin, newest = self.newest_copy()
+        deleted = self.api('DELETE', f'/api/v1/finance/entries/{newest.id}')
+        self.assertEqual(deleted.status_code, 204, deleted.text)
+        following = self.copies(origin).ensure_one()
+        self.assertEqual((following.date, following.auto_post, following.liwan_recurring_author_id),
+                         (origin.liwan_recurring_anchor_date + relativedelta(months=2), 'monthly', self.manager))
+        skipped = self.env['liwan.finance.audit.event'].search([('res_id', '=', newest.id), ('action', '=', 'recurring_skipped')])
+        self.assertEqual(skipped.outcome, f'next:{following.id}')
+        bill = self.env['account.move'].browse(self.create_invoice(self.bill_body(invoice_date=str(self.today)))['id'])
+        bill.with_user(self.manager).auto_post = 'monthly'
+        self.run_cron()
+        newest_bill = self.copies(bill).ensure_one()
+        cancelled = self.api('POST', f'{INVOICES}/{newest_bill.id}/cancel', json={})
+        self.assertEqual(cancelled.status_code, 200, cancelled.text)
+        self.assertEqual(newest_bill.state, 'cancel')
+        self.assertEqual(self.copies(bill).filtered(lambda move: move.state == 'draft').date, self.today + relativedelta(months=2))
+
+    def test_newest_occurrence_without_a_next_one_is_refused_until_the_schedule_stops(self):
+        origin, newest = self.newest_copy()
+        with patch.object(type(newest), '_copy_recurring_entries', side_effect=UserError('Cannot copy')):
+            self.assertRefused(self.api('DELETE', f'/api/v1/finance/entries/{newest.id}'), 422, 'schedule_stop_required')
+        self.assertTrue(newest.exists())
+        stopped = self.api('DELETE', f'/api/v1/finance/entries/{newest.id}/schedule')
+        self.assertEqual(stopped.status_code, 200, stopped.text)
+        self.assertEqual(self.api('DELETE', f'/api/v1/finance/entries/{newest.id}').status_code, 204)
+        self.assertEqual(self.copies(origin), self.env['account.move'])
+        # A draft origin with no occurrence yet is removed as before: nothing is created in its place.
+        lone = self.draft_entry(self.today + timedelta(days=10), auto_post='monthly')
+        before = self.env['account.move'].search_count([])
+        lone.unlink()
+        self.assertEqual(self.env['account.move'].search_count([]), before - 1)
