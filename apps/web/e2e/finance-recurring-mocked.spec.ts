@@ -264,7 +264,7 @@ function entrySummary(item: JournalEntryDetail) {
 }
 
 function invoiceSummary(item: FinanceInvoiceDetail) {
-  const { lines: _l, ref: _r, debit_origin: _d, credit_origin: _c, zatca: _z, allowed_actions: _a, blocked_actions: _b, ...rest } = item
+  const { lines: _l, ref: _r, fiscal_position: _f, debit_origin: _d, credit_origin: _c, zatca: _z, allowed_actions: _a, blocked_actions: _b, ...rest } = item
   return { ...rest, approval: NO_APPROVAL_SUMMARY }
 }
 
