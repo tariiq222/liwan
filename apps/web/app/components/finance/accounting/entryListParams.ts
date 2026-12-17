@@ -1,4 +1,4 @@
-import type { JournalEntry } from '@liwan/contracts'
+import { FinanceScheduleFilterSchema, type FinanceScheduleFilter, type JournalEntry } from '@liwan/contracts'
 import type { KpiTile } from '@liwan/ui/app/utils/kpiTile'
 import { financeListKpiTiles, financeStateTiles } from '../../../utils/financeKpis'
 import { queryDay, queryPositiveInt, queryText } from '../../../utils/routeQuery'
@@ -12,6 +12,7 @@ export type EntryStateFilter = (typeof ENTRY_STATES)[number]
 export interface EntryListFilters {
   q: string
   state: EntryStateFilter | null
+  schedule: FinanceScheduleFilter | null
   journalId: number | null
   dateFrom: string | null
   dateTo: string | null
@@ -20,6 +21,7 @@ export interface EntryListFilters {
 
 export interface EntryListParams {
   state?: EntryStateFilter
+  schedule?: FinanceScheduleFilter
   journal_id?: number
   date_from?: string
   date_to?: string
@@ -31,12 +33,14 @@ export interface EntryListParams {
 /** The list filters out of a route query; anything the API would refuse is dropped. */
 export function entryFiltersFromQuery(query: Record<string, unknown>): EntryListFilters {
   const state = queryText(query.state)
+  const schedule = queryText(query.schedule)
   const dateFrom = queryDay(query.date_from)
   const dateTo = queryDay(query.date_to)
   const ordered = !dateFrom || !dateTo || dateFrom <= dateTo
   return {
     q: queryText(query.q) ?? '',
     state: ENTRY_STATES.find(value => value === state) ?? null,
+    schedule: FinanceScheduleFilterSchema.options.find(value => value === schedule) ?? null,
     journalId: queryPositiveInt(query.journal_id),
     dateFrom,
     dateTo: ordered ? dateTo : null,
@@ -46,12 +50,13 @@ export function entryFiltersFromQuery(query: Record<string, unknown>): EntryList
 
 /** The number of filters the bar has applied (the search box counts too). */
 export function entryActiveFilterCount(filters: EntryListFilters): number {
-  return Number(!!filters.q) + Number(!!filters.state) + Number(!!filters.journalId) + Number(!!filters.dateFrom) + Number(!!filters.dateTo)
+  return Number(!!filters.q) + Number(!!filters.state) + Number(!!filters.schedule) + Number(!!filters.journalId) + Number(!!filters.dateFrom) + Number(!!filters.dateTo)
 }
 
 export function entryListParams(filters: EntryListFilters): EntryListParams {
   return {
     ...(filters.state ? { state: filters.state } : {}),
+    ...(filters.schedule ? { schedule: filters.schedule } : {}),
     ...(filters.journalId ? { journal_id: filters.journalId } : {}),
     ...(filters.dateFrom ? { date_from: filters.dateFrom } : {}),
     ...(filters.dateTo ? { date_to: filters.dateTo } : {}),
@@ -82,6 +87,6 @@ export function entryKpiTiles(filters: EntryListFilters, counts: EntryKpiCounts,
     financeStateTiles(ENTRY_KPI_STATES, 'i-lucide-notebook-pen', id => t(`financeAccounting.kpi.${id}`)),
     counts,
     ENTRIES_PATH,
-    { q: filters.q, journal_id: filters.journalId ?? undefined, date_from: filters.dateFrom ?? undefined, date_to: filters.dateTo ?? undefined },
+    { q: filters.q, schedule: filters.schedule ?? undefined, journal_id: filters.journalId ?? undefined, date_from: filters.dateFrom ?? undefined, date_to: filters.dateTo ?? undefined },
   )
 }

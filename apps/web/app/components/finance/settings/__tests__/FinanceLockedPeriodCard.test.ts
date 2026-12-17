@@ -18,6 +18,8 @@ const settings: FinanceSettings = {
   statement_locked_lines: 'refuse_file',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
+  recurring_on_lock: 'refuse_notify',
+  scheduled_document_count: 0,
   fx_revaluation_method: 'open_items',
   fx_reversal: 'next_day',
   payment_posting_mode: 'immediate',
@@ -66,14 +68,15 @@ async function renderCard(canEdit: boolean, hydrated = true) {
 }
 
 it.each([
-  ['carry_forward', { locked_depreciation: 'refuse', revision: 4 }],
-  ['first_open_period', { locked_bill_date: 'refuse', revision: 4 }],
-] satisfies Array<[string, FinanceSettingsPatch]>)('saves only the changed %s policy and its revision', async (value, patch) => {
+  ['carry_forward', 'refuse', { locked_depreciation: 'refuse', revision: 4 }],
+  ['first_open_period', 'refuse', { locked_bill_date: 'refuse', revision: 4 }],
+  ['refuse_notify', 'next_open_day', { recurring_on_lock: 'next_open_day', revision: 4 }],
+] satisfies Array<[string, string, FinanceSettingsPatch]>)('saves only the changed %s policy and its revision', async (value, next, patch) => {
   const { controls } = await renderCard(true)
   const select = controls.get(value)!
   await select(value)
   expect(save).not.toHaveBeenCalled()
-  await select('refuse')
+  await select(next)
   expect(save).toHaveBeenCalledExactlyOnceWith(patch)
 })
 
@@ -81,6 +84,7 @@ it.each([[false, true], [true, false]])('shows disabled policies and cannot writ
   const { html, controls } = await renderCard(canEdit, hydrated)
   expect(html).toMatch(/<button\b[^>]*\sdisabled(?:\s[^>]*)?>carry_forward<\/button>/)
   expect(html).toMatch(/<button\b[^>]*\sdisabled(?:\s[^>]*)?>first_open_period<\/button>/)
+  expect(html).toMatch(/<button\b[^>]*\sdisabled(?:\s[^>]*)?>refuse_notify<\/button>/)
   for (const select of controls.values()) await select('refuse')
   expect(save).not.toHaveBeenCalled()
 })

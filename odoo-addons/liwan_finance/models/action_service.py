@@ -67,6 +67,18 @@ class LiwanFinanceActions(models.AbstractModel):
         return {'allowed_actions': allowed, 'blocked_actions': blocked}
 
     @api.model
+    def _liwan_schedule_offers(self, move, family, frozen):
+        offers = []
+        if move.auto_post != 'no':
+            offers.append(('unschedule', f'finance.{family}.manage', None))
+        if not self.env['liwan.access.service']._liwan_has_capability(self.env.user, f'finance.{family}.post', company=move.company_id):
+            return offers
+        if move._liwan_schedulable():
+            enabled = self.env['liwan.finance.settings']._liwan_module_enabled('recurring', move.company_id)
+            offers.append(('schedule', f'finance.{family}.post', frozen if enabled else 'module_disabled'))
+        return offers
+
+    @api.model
     def _liwan_invoice_actions(self, invoice, write_block=UNSET):
         write_block = self._liwan_write_block() if write_block is UNSET else write_block
         if invoice.move_type not in WRITABLE_MOVE_TYPES:  # a receipt: it can be printed, nothing else
@@ -86,11 +98,11 @@ class LiwanFinanceActions(models.AbstractModel):
             onboarding = self._liwan_zatca_posting_block(invoice)
             tax_block = invoice_tax_post_block(invoice)
             transition = 'approval_frozen' if invoice.liwan_approval_request_id else None
-            offers += [
-                ('edit', 'finance.invoices.manage', transition),
-                ('delete', 'finance.invoices.manage', transition),
-                ('post', 'finance.invoices.post', locked or tax_block or post_block(invoice) or onboarding),
-            ]
+            offers += self._liwan_schedule_offers(invoice, 'invoices', transition)
+            offers.append(('edit', 'finance.invoices.manage', transition))
+            if not invoice._liwan_has_recurring_copies():
+                offers.append(('delete', 'finance.invoices.manage', transition))
+            offers.append(('post', 'finance.invoices.post', locked or tax_block or post_block(invoice) or onboarding))
         elif not final:
             offers.append(('reset_to_draft', 'finance.invoices.post', transition))
         if invoice.state != 'cancel' and not final:
@@ -134,11 +146,11 @@ class LiwanFinanceActions(models.AbstractModel):
             return self._liwan_resolve(entry.company_id, [], write_block)
         if entry.state == 'draft':
             frozen = 'approval_frozen' if entry.liwan_approval_request_id else None
-            offers += [
-                ('edit', 'finance.entries.manage', frozen),
-                ('delete', 'finance.entries.manage', frozen),
-                ('post', 'finance.entries.post', locked or post_block(entry)),
-            ]
+            offers += self._liwan_schedule_offers(entry, 'entries', frozen)
+            offers.append(('edit', 'finance.entries.manage', frozen))
+            if not entry._liwan_has_recurring_copies():
+                offers.append(('delete', 'finance.entries.manage', frozen))
+            offers.append(('post', 'finance.entries.post', locked or post_block(entry)))
         elif entry.state == 'posted':
             reconciled = entry.line_ids.filtered(lambda line: line.matched_debit_ids or line.matched_credit_ids)
             can_post = self.env['liwan.access.service']._liwan_has_capability(

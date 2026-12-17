@@ -40,6 +40,7 @@ CHEQUES_POSTDATED = (('off', 'Current-dated cheques only'), ('on', 'Accept postd
 PAYMENT_MODE = [('immediate', 'Immediate'), ('draft_then_post', 'Draft then post')]
 BRANCH_POLICY = [('inherit_parent', 'Inherit parent'), ('own', 'Own policy')]
 NO_AGE_LIMIT = -1
+RECURRING_ON_LOCK = [('refuse_notify', 'Hold and notify'), ('next_open_day', 'Post on the first open date')]
 AGE_KEY = 'approved_invoice_max_age_days'
 CHOICES = {
     'fx_revaluation_method': ([('open_items', 'Open items'), ('account_balances', 'Account balances')], 'open_items'),
@@ -49,6 +50,7 @@ CHOICES = {
     'statement_locked_lines': (STATEMENT_LOCKED_LINES, 'refuse_file'),
     'locked_depreciation': (LOCKED_DEPRECIATION, 'carry_forward'),
     'locked_bill_date': (LOCKED_BILL_DATE, 'first_open_period'),
+    'recurring_on_lock': (RECURRING_ON_LOCK, 'refuse_notify'),
     'cheques_postdated': (CHEQUES_POSTDATED, 'off'),
 }
 CHOICE_KEYS = tuple(CHOICES)
@@ -86,8 +88,8 @@ class LiwanFinanceSettings(models.Model):
     module_analytic = fields.Boolean(default=MODULE_DEFAULTS['analytic'])
     # Documents, accounts and journals in a currency other than the company's.
     module_multi_currency = fields.Boolean(default=MODULE_DEFAULTS['multi_currency'])
-    # Recurring documents. Stored now; the section arrives with its own part.
     module_recurring = fields.Boolean(default=MODULE_DEFAULTS['recurring'])
+    recurring_on_lock = fields.Selection(RECURRING_ON_LOCK, required=True, default=CHOICE_DEFAULTS['recurring_on_lock'])
     module_cheques = fields.Boolean(default=MODULE_DEFAULTS['cheques'])
     # Local switch, independent of the inherited policy and accounting options.
     module_approvals = fields.Boolean(default=MODULE_DEFAULTS['approvals'])
@@ -517,6 +519,12 @@ class LiwanFinanceSettings(models.Model):
         if not changes:
             return self
         super().write({**written, **choices_changed, 'revision': revision + 1})
+        if changed.get('recurring') is False:
+            # The checked, locked local policy row provides access even to a setup-only manager.
+            drafts = local.env['account.move'].search(local._liwan_periodic_domain(), order='id')
+            lock_documents(drafts)
+            for draft in drafts:
+                draft._liwan_stop_schedule('section_off')
         if ce_use is not None or ce_default is not None:
             self._liwan_write_ce_credit_limit(local, use_credit_limit=ce_use, default_limit=ce_default)
             self.company_id.invalidate_recordset(['account_use_credit_limit'])
@@ -533,6 +541,10 @@ class LiwanFinanceSettings(models.Model):
             AUDIT_ACTION, self, fields_written=tuple(changes), outcome='; '.join(outcome),
         )
         return self
+
+    def _liwan_periodic_domain(self):
+        self.ensure_one()
+        return [('company_id', '=', self.company_id.id), ('state', '=', 'draft'), ('auto_post', 'not in', ('no', 'at_date'))]
 
     def _liwan_bound_documents(self):
         self.ensure_one()

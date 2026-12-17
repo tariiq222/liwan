@@ -10,6 +10,7 @@ from .common import (
     parse_choice,
     require_capability,
     require_finance_module,
+    schedule_domain,
     state_summary,
 )
 from .finance_partners import company_partners_domain
@@ -78,8 +79,8 @@ def _find_readable_entry(entry_id):
     return _find_entry(entry_id)
 
 
-def _line_command(line, index, company, stored):
-    values = {key: line[key] for key in ('name', 'debit', 'credit')}
+def line_references(line, index, company, stored):
+    values = {}
     values['account_id'] = company_records(
         'account.account', [line['account_id']], f'lines[{index}].account_id',
         request.env['account.account']._check_company_domain(company),
@@ -92,7 +93,12 @@ def _line_command(line, index, company, stored):
         values['analytic_distribution'] = distribution_values(
             line['analytic_distribution'], f'lines[{index}].analytic_distribution', company=company, stored=stored,
         )
-    return Command.create(values)
+    return values
+
+
+def _line_command(line, index, company, stored):
+    values = {key: line[key] for key in ('name', 'debit', 'credit')}
+    return Command.create({**values, **line_references(line, index, company, stored)})
 
 
 def _entry_values(parsed, company, stored=()):
@@ -132,7 +138,7 @@ def _require_no_reconciliations(entry):
 
 
 def _entries_domain(args, *, include_state=True):
-    domain = manual_entries_domain() + filter_domain(args, 'date')
+    domain = manual_entries_domain() + filter_domain(args, 'date') + schedule_domain(args)
     state = parse_choice(args.get('state'), request.env['account.move']._fields['state'].get_values(request.env), 'state')
     if state and include_state:
         domain.append(('state', '=', state))

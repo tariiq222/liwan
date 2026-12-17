@@ -15,6 +15,7 @@ import {
   invoiceListParams,
 } from './invoiceListParams'
 import { INVOICE_STATE_TONE, isTestDocument, PAYMENT_STATE_TONE } from './invoiceTones'
+import { FINANCE_SCHEDULE_FILTERS, scheduleStatusBadge } from '../schedule/scheduleModel'
 import Money from './Money.vue'
 import PartnerPicker from './PartnerPicker.vue'
 
@@ -32,7 +33,11 @@ const { hydrated, filterQuery, search, update } = useRouteListFilters({
   fallbackPath: () => kind.value.listPath,
   safeReturnTo: listReturnTo(kind.value.listPath),
 })
-const filters = computed(() => invoiceFiltersFromQuery(filterQuery.value))
+const supportsSchedule = computed(() => props.moveType === 'out_invoice' || props.moveType === 'in_invoice')
+const filters = computed(() => {
+  const parsed = invoiceFiltersFromQuery(filterQuery.value)
+  return supportsSchedule.value ? parsed : { ...parsed, schedule: null }
+})
 const activeCount = computed(() => invoiceActiveFilterCount(filters.value))
 const query = useFinanceInvoiceList(() => invoiceListParams(props.moveType, filters.value), allowed)
 const partner = useFinancePartner(() => filters.value.partnerId)
@@ -49,12 +54,19 @@ const stateItems = computed(() => [
   { value: 'all', label: t('financeDocuments.filters.allStates') },
   ...INVOICE_STATES.map(state => ({ value: state, label: t(`financeDocuments.states.${state}`) })),
 ])
+const scheduleItems = computed(() => [
+  { value: 'all', label: t('finance.recurring.filters.all') },
+  ...FINANCE_SCHEDULE_FILTERS.map(value => ({ value, label: t(`finance.recurring.filters.${value}`) })),
+])
 function clearFilters() {
   search.value = ''
-  void update({ q: undefined, state: undefined, partner_id: undefined, date_from: undefined, date_to: undefined, page: undefined })
+  void update({ q: undefined, state: undefined, schedule: undefined, partner_id: undefined, date_from: undefined, date_to: undefined, page: undefined })
 }
 function setState(value: unknown) {
   void update({ state: value === 'all' ? undefined : String(value), page: undefined })
+}
+function setSchedule(value: unknown) {
+  void update({ schedule: value === 'all' ? undefined : String(value), page: undefined })
 }
 function setPartner(value: number | null) {
   void update({ partner_id: value ? String(value) : undefined, page: undefined })
@@ -80,7 +92,7 @@ const label = (invoice: FinanceInvoice) => invoiceTitle(invoice, t('financeDocum
   <SharedForbiddenState v-if="!allowed" :description="t('financeDocuments.forbidden')" />
   <SharedListCard v-else>
     <template #filters>
-      <SharedFilterBar embedded class="w-full" :active-count="activeCount" :default-open="!!filters.state || !!filters.partnerId || !!filters.dateFrom || !!filters.dateTo" :disabled="!hydrated" @clear="clearFilters">
+      <SharedFilterBar embedded class="w-full" :active-count="activeCount" :default-open="!!filters.state || !!filters.schedule || !!filters.partnerId || !!filters.dateFrom || !!filters.dateTo" :disabled="!hydrated" @clear="clearFilters">
         <template #search>
           <form @submit.prevent="update({ q: search.trim() || undefined, page: undefined })">
             <UInput v-model="search" class="w-full" icon="i-lucide-search" :placeholder="t('financeDocuments.filters.search')" :aria-label="t('financeDocuments.filters.search')" :disabled="!hydrated" />
@@ -88,6 +100,9 @@ const label = (invoice: FinanceInvoice) => invoiceTitle(invoice, t('financeDocum
         </template>
         <SharedFilterField :label="t('financeDocuments.filters.state')" for="finance-filter-state">
           <USelect id="finance-filter-state" class="w-full md:w-44" :model-value="filters.state ?? 'all'" :items="stateItems" :disabled="!hydrated" @update:model-value="setState" />
+        </SharedFilterField>
+        <SharedFilterField v-if="supportsSchedule" :label="t('finance.recurring.filters.label')" for="finance-filter-schedule">
+          <USelect id="finance-filter-schedule" class="w-full md:w-44" :model-value="filters.schedule ?? 'all'" :items="scheduleItems" :disabled="!hydrated" data-testid="finance-invoice-filter-schedule" @update:model-value="setSchedule" />
         </SharedFilterField>
         <SharedFilterField :label="t(`financeDocuments.kinds.${moveType}.partner`)" for="finance-filter-partner">
           <PartnerPicker id="finance-filter-partner" class="md:w-56" :model-value="filters.partnerId" :kind="kind.partnerKind" :known="partner.data.value ? { id: partner.data.value.id, name: partner.data.value.name } : null" :placeholder="t('financeDocuments.filters.anyPartner')" :ui="{ placeholder: 'text-highlighted' }" @update:model-value="setPartner" />
@@ -130,6 +145,7 @@ const label = (invoice: FinanceInvoice) => invoiceTitle(invoice, t('financeDocum
           <template #state-cell="{ row }">
             <span class="flex flex-col items-start gap-1">
               <SharedStatusBadge size="sm" :tone="INVOICE_STATE_TONE[row.original.state]" :label="t(`financeDocuments.states.${row.original.state}`)" />
+              <SharedStatusBadge v-if="scheduleStatusBadge(row.original.schedule)" size="sm" :tone="scheduleStatusBadge(row.original.schedule)!.tone" :label="t(scheduleStatusBadge(row.original.schedule)!.labelKey)" :data-testid="`finance-invoice-schedule-chip-${row.original.id}`" />
               <SharedStatusBadge v-if="row.original.state === 'posted'" size="sm" :tone="PAYMENT_STATE_TONE[row.original.payment_state]" :label="t(`financeDocuments.paymentStates.${row.original.payment_state}`)" />
             </span>
           </template>
@@ -138,6 +154,7 @@ const label = (invoice: FinanceInvoice) => invoiceTitle(invoice, t('financeDocum
               <span class="flex items-center justify-between gap-2">
                 <span class="min-w-0 truncate font-semibold text-highlighted"><bdi>{{ label(row) }}</bdi></span>
                 <span class="flex shrink-0 items-center gap-1">
+                  <SharedStatusBadge v-if="scheduleStatusBadge(row.schedule)" size="sm" :tone="scheduleStatusBadge(row.schedule)!.tone" :label="t(scheduleStatusBadge(row.schedule)!.labelKey)" />
                   <SharedStatusBadge v-if="isTestDocument(row.zatca_environment)" size="sm" tone="info" variant="outline" :label="t('financeDocuments.zatca.testDocument')" />
                   <SharedStatusBadge size="sm" :tone="INVOICE_STATE_TONE[row.state]" :label="t(`financeDocuments.states.${row.state}`)" />
                 </span>

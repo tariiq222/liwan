@@ -32,6 +32,13 @@
       },
       "payment_state": "not_paid",
       "payment_term": null,
+      "schedule": {
+        "author": null,
+        "auto_post": "no",
+        "held": null,
+        "origin_id": null,
+        "until": null
+      },
       "state": "posted",
       "zatca_environment": "sandbox"
     },
@@ -67,6 +74,13 @@
       },
       "payment_state": "not_paid",
       "payment_term": null,
+      "schedule": {
+        "author": null,
+        "auto_post": "no",
+        "held": null,
+        "origin_id": null,
+        "until": null
+      },
       "state": "posted",
       "zatca_environment": null
     },
@@ -102,6 +116,13 @@
       },
       "payment_state": "not_paid",
       "payment_term": null,
+      "schedule": {
+        "author": null,
+        "auto_post": "no",
+        "held": null,
+        "origin_id": null,
+        "until": null
+      },
       "state": "posted",
       "zatca_environment": null
     }
