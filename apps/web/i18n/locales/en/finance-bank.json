@@ -138,7 +138,10 @@
       "differenceCompany": "Left in {currency}",
       "itemStaysOpen": "{entry} stays open for {amount}",
       "previewing": "The server is working out what the selected entries settle…",
-      "notClearing": "The current choice does not settle the line. Change the entries, the account or the rule."
+      "notClearing": "The current choice does not settle the line. Change the entries, the account or the rule.",
+      "itemAfterSettled": "The entries ticked before this one already settle the whole line, so nothing is left for it. Untick it or tick it first.",
+      "itemRefused": "Nothing of the line is left for this entry",
+      "accountOnlyHint": "What is left is in the company currency only, which no rule can settle, so choose an account."
     },
     "import": {
       "link": "Import a file",

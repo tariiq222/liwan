@@ -94,7 +94,8 @@ export const FinanceBankStatementCreateSchema = z.object({
 }).strict()
 
 /**
- * POST /bank-statement-lines/{id}/reconcile: items to match and/or what books the rest: an account (not receivable, payable
+ * POST /bank-statement-lines/{id}/reconcile: items to match, settled in the order sent (an item sent after the line is
+ * settled is 422 `invalid` on `move_line_ids`, `details.move_line_id`), and/or what books the rest: an account (not receivable, payable
  * or liquidity) or a reconciliation rule whose lines clear the whole leftover (`reconcile_model_id`, exclusive with `account_id` and `label`).
  */
 export const FinanceBankReconcileSchema = z.object({
@@ -119,7 +120,10 @@ export const FinanceBankReconcileSchema = z.object({
  * before it leave of the line. Every figure is in the line's sign: `settled`/`left` in `currency` (the one the line was paid
  * in), `settled_company`/`left_company` in `company_currency`. `left`/`left_company` is what the items leave for an account
  * or a rule: both can be nonzero apart, as when the bank's rate differs from the table's. `balanced` says whether the body,
- * as sent, clears the line (the reconcile call books it); the refusals are the reconcile call's.
+ * as sent, clears the line, a rule whose lines do not clear the leftover or that has none to book included; the other
+ * refusals are the reconcile call's, among them 422 `invalid` on `move_line_ids` with `details.move_line_id` for an item
+ * sent after the line is already settled. The preview covers the matching and the leftover only: Odoo's own checks when
+ * the entry is posted run at the booking.
  */
 export const FinanceBankReconcilePreviewSchema = z.object({
   currency,

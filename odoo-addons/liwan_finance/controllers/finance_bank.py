@@ -181,9 +181,15 @@ def _require_fx_ready(line, items):
         raise ApiError(422, 'exchange_config_missing', 'the exchange journal and accounts of the company are not set up', field=field)
 
 
+class RuleNotClearingError(ApiError):
+    """The rule's lines do not clear what the items leave, or the items leave nothing for it: a booking refuses the body,
+    a preview answers it as not clearing the line."""
+
+
 def _refuse_not_balanced(field='move_line_ids'):
     message = 'the selected items do not clear the statement line'
-    raise ApiError(422, 'not_balanced', message, field=field)
+    error = RuleNotClearingError if field == 'reconcile_model_id' else ApiError
+    raise error(422, 'not_balanced', message, field=field)
 
 
 @contextmanager
@@ -207,7 +213,7 @@ def _book_rule(line, rule):
     data = line.reconcile_data_info
     suspense = next((item for item in data['data'] if item['kind'] == 'suspense'), None)
     if not suspense:
-        raise ApiError(422, 'invalid', 'the items leave nothing for the rule to book', field='reconcile_model_id')
+        raise RuleNotClearingError(422, 'invalid', 'the items leave nothing for the rule to book', field='reconcile_model_id')
     with _within_match_time():
         try:
             computation = compute_lines(line, rule, suspense['currency_amount'], suspense['amount'], {})
@@ -224,16 +230,33 @@ def _book_rule(line, rule):
         _refuse_not_balanced('reconcile_model_id')
 
 
+def _left_to_settle(line):
+    """What the matched lines leave of ``line`` in its reconcile currency, the amount OCA caps the next item at
+    (``_add_account_move_line``, counted with OCA's own ``_get_amount_currency``)."""
+    currency = line._get_reconcile_currency()
+    data = line.reconcile_data_info['data']
+    return currency, currency.round(sum(line._get_amount_currency(entry, currency) for entry in data if entry['kind'] != 'suspense'))
+
+
 def _match_items(line, items, rule=None):
     """Puts ``items`` in the reconciliation of ``line``, in their order: OCA caps each at what the earlier ones leave of the
     line and leaves the rest over (its suspense line).
 
-    422 ``period_locked`` when a lock date covers the line (the tax lock too when the rule books a tax).
+    OCA reads nothing left (a cap of zero) as no cap at all: it would take the next item whole, settle a document nobody
+    paid and leave its amount over (on the partner's receivable or payable when the line has a partner). Such an item is
+    refused instead: 422 ``invalid`` on ``move_line_ids`` with ``details.move_line_id``. 422 ``period_locked`` when a lock
+    date covers the line (the tax lock too when the rule books a tax).
     """
     _require_fx_ready(line, items)
     require_open_period(line.date, line.journal_id, has_tax=bool(rule and rule.has_tax), company=line.company_id)
     line.reconcile_data_info = line._default_reconcile_data()
     for item in items:
+        currency, left = _left_to_settle(line)
+        if currency.is_zero(left):
+            raise ApiError(
+                422, 'invalid', f'the items before item {item.id} already settle the line: nothing is left for it',
+                field='move_line_ids', details={'move_line_id': item.id},
+            )
         line._add_account_move_line(item)
 
 
@@ -262,12 +285,17 @@ def _preview_line(line, items, account=None, label=None, rule=None):
     """What reconciling ``line`` with ``items`` (and ``account`` or ``rule``) would book, computed by the steps of
     ``_reconcile_line`` inside a savepoint that is always rolled back: nothing it computes stays behind.
 
-    The refusals are the booking's, except that a choice that does not clear the line is ``balanced`` false, not 422.
+    The refusals are the booking's, except that a choice that does not clear the line, including a rule whose lines do not
+    clear the leftover or that has no leftover to book, is ``balanced`` false, not 422. It covers the matching and the
+    leftover only: Odoo's own checks when the entry is posted run at the booking.
     """
     with closing(request.env.cr.savepoint()):
         _match_items(line, items, rule)
         answer = dump_reconcile_preview(line, items)
-        _book_leftover(line, account, label, rule)
+        try:
+            _book_leftover(line, account, label, rule)
+        except RuleNotClearingError:
+            return {**answer, 'balanced': False}
         return {**answer, 'balanced': bool(line.reconcile_data_info.get('can_reconcile'))}
 
 
@@ -358,7 +386,9 @@ def _certain_matches(lines, *, item_id=None):
 
 
 def _plan_chunk(chunk, rules, fiscal_positions, pending, rejected):
-    """``(proposed, problems, kept, writes)`` of one chunk of open lines: what to answer and what ``_write_chunk`` stores.
+    """``(proposed, problems, kept, held, writes)`` of one chunk of open lines: what to answer and what ``_write_chunk``
+    stores. ``held`` are the lines reported as problems whose pending proposal stays (a rule whose taxes the caller may
+    not read).
 
     ``pending`` maps a line id to its pending proposal and ``rejected`` to the ids of the rules it rejected. A line the
     matching time ran out before is a ``problem`` (``failed``) when it has no pending proposal, and is ``kept`` with it
@@ -368,7 +398,7 @@ def _plan_chunk(chunk, rules, fiscal_positions, pending, rejected):
     """
     company = chunk[:1].company_id
     Proposal = request.env['liwan.finance.bank.proposal']
-    proposed, problems, kept, creations, stale = [], {}, set(), [], Proposal
+    proposed, problems, kept, held, creations, stale = [], {}, set(), set(), [], Proposal
     for line in chunk:
         current = pending.get(line.id)
         try:
@@ -380,8 +410,10 @@ def _plan_chunk(chunk, rules, fiscal_positions, pending, rejected):
                 problems[line.id] = ('failed', {'candidates': [], 'message': TIME_SPENT_MESSAGE})
             continue
         except HiddenTaxesError:
+            # the caller may not read the rule's taxes: the line is reported, and its proposal is not the caller's to drop
             problems[line.id] = ('failed', {'candidates': [], 'message': HIDDEN_TAXES_MESSAGE})
-            stale |= current or Proposal
+            if current:
+                held.add(line.id)
             continue
         if not hit:
             stale |= current or Proposal
@@ -402,7 +434,7 @@ def _plan_chunk(chunk, rules, fiscal_positions, pending, rejected):
             proposed.append({'line_id': line.id, 'proposal_id': proposal_id, **dump_rule_booking(rule, computation)})
             continue
         stale |= current or Proposal
-    return proposed, problems, kept, (creations, stale)
+    return proposed, problems, kept, held, (creations, stale)
 
 
 def _write_chunk(chunk, proposed, writes):
@@ -429,12 +461,13 @@ def _write_chunk(chunk, proposed, writes):
 
 
 def _propose_rules(lines, apply):
-    """``(proposed, problems, kept)`` for the open ``lines`` of one company no certain item settles.
+    """``(proposed, problems, kept, held)`` for the open ``lines`` of one company no certain item settles.
 
     ``proposed`` has an entry per line a rule fits and clears; ``problems`` maps a line id to ``(reason, extra)`` for a line
     whose rule does not clear it (``rule_unbalanced``), lies in a locked period, was not reached before the matching
-    time of the request ran out or whose rule carries a tax the caller may not read (``failed``, with the message); ``kept`` holds the ids of the lines not reached that already
-    have a pending proposal, which stays as it is. With ``apply`` the proposals are written, a line keeping at most one
+    time of the request ran out or whose rule carries a tax the caller may not read (``failed``, with the message); ``kept``
+    holds the ids of the lines not reached that already have a pending proposal, which stays as it is, and ``held`` those
+    of a rule whose taxes the caller may not read that already have one, which stays too. With ``apply`` the proposals are written, a line keeping at most one
     pending proposal and never getting a rule it already rejected again.
 
     The lines without a pending proposal are matched first and the others after them, so that a statement too large for
@@ -446,11 +479,11 @@ def _propose_rules(lines, apply):
     ``certain_only`` either commits before the write (Odoo retries the request on its snapshot and it reads the new
     scope) or is refused as busy while it runs: no proposal is written behind a switch.
     """
-    proposed, problems, kept = [], {}, set()
+    proposed, problems, kept, held = [], {}, set(), set()
     company = lines[:1].company_id
     rules = load_rules(company, MatchBudget()) if lines else []
     if not rules:
-        return proposed, problems, kept
+        return proposed, problems, kept, held
     history = request.env['liwan.finance.bank.proposal'].search_fetch(
         [('statement_line_id', 'in', lines.ids), ('state', 'in', ('pending', 'rejected'))],
         ['statement_line_id', 'reconcile_model_id', 'state'],
@@ -463,10 +496,11 @@ def _propose_rules(lines, apply):
     fiscal_positions, planned = {}, []
     for start in range(0, len(ordered), AUTO_MATCH_CHUNK):
         chunk = ordered[start:start + AUTO_MATCH_CHUNK]
-        chunk_proposed, chunk_problems, chunk_kept, writes = _plan_chunk(chunk, rules, fiscal_positions, pending, rejected)
+        chunk_proposed, chunk_problems, chunk_kept, chunk_held, writes = _plan_chunk(chunk, rules, fiscal_positions, pending, rejected)
         proposed += chunk_proposed
         problems.update(chunk_problems)
         kept |= chunk_kept
+        held |= chunk_held
         planned.append((chunk, chunk_proposed, writes))
     if apply:
         lock(request.env['liwan.finance.settings']._liwan_source_row(company))
@@ -477,7 +511,7 @@ def _propose_rules(lines, apply):
         problems = {line_id: problem for line_id, problem in problems.items() if line_id not in gone.ids}
     position = {line_id: index for index, line_id in enumerate(lines.ids)}
     proposed.sort(key=lambda item: position[item['line_id']])
-    return proposed, problems, kept
+    return proposed, problems, kept, held
 
 
 def _pending_proposal(line, proposal_id):
@@ -837,10 +871,10 @@ class FinanceBankController(http.Controller):
         proposed = []
         if scope == RULES_WITH_REVIEW:
             unsettled = {item['line_id'] for item in review if item['reason'] == 'no_match'}
-            proposed, problems, kept = _propose_rules(open_lines.filtered(lambda item: item.id in unsettled), apply)
+            proposed, problems, kept, held = _propose_rules(open_lines.filtered(lambda item: item.id in unsettled), apply)
             handled = {item['line_id'] for item in proposed} | kept
             if apply:
-                _clear_stale_pending(open_lines.filtered(lambda item: item.id not in handled))
+                _clear_stale_pending(open_lines.filtered(lambda item: item.id not in handled | held))
             review = [
                 {**item, 'reason': problems[item['line_id']][0], **problems[item['line_id']][1]} if item['line_id'] in problems else item
                 for item in review if item['line_id'] not in handled

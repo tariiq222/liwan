@@ -21,6 +21,14 @@ export function toggleSelected(selected: readonly number[], id: number, on: bool
  */
 export const lineCurrency = (line: Pick<FinanceBankLine, 'foreign_currency'>, statement: Pick<FinanceBankStatement, 'currency'>) => line.foreign_currency ?? statement.currency
 
+/**
+ * The ticked ids in the order they were ticked, after a table that reports its selection in row order changes it: the ones
+ * kept stay where they were and the new ones come last. The order matters: the server settles the items in it.
+ */
+export function keepTickOrder(previous: readonly number[], next: readonly number[]): number[] {
+  return [...previous.filter(id => next.includes(id)), ...next.filter(id => !previous.includes(id))]
+}
+
 /** The body that asks the server what the ticked items settle, in the order they were ticked; null when none is ticked. */
 export const matchBody = (selected: readonly number[]): FinanceBankReconcile | null => selected.length ? { move_line_ids: [...selected] } : null
 
@@ -29,6 +37,26 @@ export const matchBody = (selected: readonly number[]): FinanceBankReconcile | n
  * company's (a bank rate that differs from the table's leaves company money with nothing left in the line's currency).
  */
 export const leavesSomething = (preview: Pick<FinanceBankReconcilePreview, 'left' | 'left_company'>) => !sameMoney(preview.left, 0) || !sameMoney(preview.left_company, 0)
+
+/**
+ * Whether the preview leaves money in the company currency only: no rule can book it (a rule clears what is left in the line's
+ * currency), so only an account is offered.
+ */
+export const leavesCompanyMoneyOnly = (preview: Pick<FinanceBankReconcilePreview, 'left' | 'left_company'>) => sameMoney(preview.left, 0) && !sameMoney(preview.left_company, 0)
+
+/** The body a preview is asked for: the reconcile body without the write-off label, which changes nothing it computes. */
+export function previewBody(body: FinanceBankReconcile | null): FinanceBankReconcile | null {
+  if (!body) return null
+  const { label: _label, ...rest } = body
+  return rest
+}
+
+/** The open item a preview refused because the items ticked before it already settle the line, if that is the refusal. */
+export function refusedItemId(error: unknown): number | null {
+  if (!(error instanceof Error) || !('details' in error) || (error as { field?: string }).field !== 'move_line_ids') return null
+  const id = (error as { details?: Record<string, unknown> }).details?.move_line_id
+  return typeof id === 'number' ? id : null
+}
 
 /** What the ticked items settle of the line, in its currency: the server's figures added up. */
 export const settledTotal = (preview: Pick<FinanceBankReconcilePreview, 'items'>) => roundMoney(preview.items.reduce((sum, item) => sum + item.settled, 0))

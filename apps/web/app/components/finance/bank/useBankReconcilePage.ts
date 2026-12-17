@@ -6,9 +6,10 @@ import { useSetupReconcileModels } from '@/composables/finance/useFinanceRecords
 import { financeErrorMessage } from '../financeErrors'
 import { bankErrorKey, proposalErrorKey } from './bankErrors'
 import { BANK_STATEMENTS_PATH, statementPath } from './bankModel'
-import { buildReconcileBody, itemsLeftOpen, leavesSomething, lineCurrency, matchBody, settledTotal, type WriteOffMode } from './reconcileModel'
+import { buildReconcileBody, itemsLeftOpen, keepTickOrder, leavesCompanyMoneyOnly, leavesSomething, lineCurrency, matchBody, previewBody, refusedItemId, settledTotal, type WriteOffMode } from './reconcileModel'
 
 const RULES_LIMIT = 100
+const PREVIEW_DEBOUNCE_MS = 250
 
 /**
  * The state of one statement line's reconciliation page: the line (read from its statement), the open items it can be
@@ -58,7 +59,9 @@ export function useBankReconcilePage() {
   const notFound = computed(() => validIds.value ? !!statement.value && !line.value : true)
   const error = computed(() => statementQuery.error.value ?? (notFound.value ? new ApiError(404, 'not_found', t('errors.generic')) : null))
 
-  const selected = ref<number[]>([])
+  // The ticked items in the order they were ticked (the table reports its selection in row order).
+  const ticked = ref<number[]>([])
+  const selected = computed({ get: () => ticked.value, set: (ids: number[]) => { ticked.value = keepTickOrder(ticked.value, ids) } })
   const confirming = ref(false)
   const actionError = ref('')
   const reconcile = useReconcileFinanceBankLine()
@@ -70,24 +73,38 @@ export function useBankReconcilePage() {
   // The line's own figures and the preview's `left`/`settled` are in this currency, the one the line was paid in.
   const currency = computed(() => line.value && statement.value ? lineCurrency(line.value, statement.value) : '')
   const previewsOn = computed(() => open.value && allowed.value)
+  // Each preview is asked for a body that has stayed the same for a moment (ticking several items costs one request), and an
+  // answer counts only for the body the page holds now.
+  const sameBody = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
   // What the ticked items settle, in the order they were ticked. Without items the whole line is left.
-  const matched = useFinanceReconcilePreview(lineId, computed(() => matchBody(selected.value)), previewsOn)
-  const matchedAnswer = computed(() => selected.value.length ? matched.data.value ?? null : null)
+  const matchNow = computed(() => matchBody(selected.value))
+  const matchAsked = refDebounced(matchNow, PREVIEW_DEBOUNCE_MS)
+  const matched = useFinanceReconcilePreview(lineId, matchAsked, previewsOn)
+  const matchedAnswer = computed(() => selected.value.length && sameBody(matchAsked.value, matchNow.value) ? matched.data.value ?? null : null)
   const leftover = computed(() => selected.value.length ? (matchedAnswer.value ? leavesSomething(matchedAnswer.value) : null) : true)
+  // Money left in the company currency only is booked on an account: no rule can clear it.
+  const accountOnly = computed(() => !!matchedAnswer.value && leavesCompanyMoneyOnly(matchedAnswer.value))
   const selectedSum = computed(() => matchedAnswer.value ? settledTotal(matchedAnswer.value) : 0)
   const difference = computed(() => matchedAnswer.value ? matchedAnswer.value.left : (line.value?.amount_residual ?? 0))
   const companyDifference = computed(() => matchedAnswer.value?.left_company ?? null)
   const companyCurrency = computed(() => matchedAnswer.value?.company_currency ?? '')
   const openItems = computed(() => matchedAnswer.value ? itemsLeftOpen(matchedAnswer.value) : [])
-  const body = computed(() => leftover.value === null ? null : buildReconcileBody(selected.value, leftover.value, writeOff))
-  // The answer for exactly the body that would be sent: the button waits for it and needs it to clear the line.
-  const chosen = useFinanceReconcilePreview(lineId, body, previewsOn)
-  const previewing = computed(() => (!!matchBody(selected.value) && matched.isFetching.value) || (!!body.value && chosen.isFetching.value))
+  const body = computed(() => leftover.value === null ? null : buildReconcileBody(selected.value, leftover.value, accountOnly.value ? { ...writeOff, mode: 'account' } : writeOff))
+  // The answer for the body that would be booked (its label aside): the button waits for it and needs it to clear the line.
+  const chosenNow = computed(() => previewBody(body.value))
+  const chosenAsked = refDebounced(chosenNow, PREVIEW_DEBOUNCE_MS)
+  const chosen = useFinanceReconcilePreview(lineId, chosenAsked, previewsOn)
+  const chosenCurrent = computed(() => !!chosenNow.value && sameBody(chosenAsked.value, chosenNow.value))
+  const matchError = computed(() => selected.value.length && sameBody(matchAsked.value, matchNow.value) ? matched.error.value : null)
+  // An item ticked after the line is already settled is named on its row; the server refuses it in booking and preview alike.
+  const refusedItem = computed(() => refusedItemId(matchError.value))
+  const previewing = computed(() => (!!matchNow.value && (!sameBody(matchAsked.value, matchNow.value) || matched.isFetching.value)) || (!!chosenNow.value && (!chosenCurrent.value || chosen.isFetching.value)))
   const previewError = computed(() => {
-    const cause = (selected.value.length ? matched.error.value : null) ?? (body.value ? chosen.error.value : null)
+    if (refusedItem.value !== null) return t('financeBank.reconcile.itemAfterSettled')
+    const cause = matchError.value ?? (chosenCurrent.value ? chosen.error.value : null)
     return cause ? financeErrorMessage(cause, bankErrorKey, t) : ''
   })
-  const balanced = computed(() => !!body.value && !!chosen.data.value?.balanced && !chosen.isFetching.value)
+  const balanced = computed(() => chosenCurrent.value && !!chosen.data.value?.balanced && !chosen.isFetching.value)
   const pending = computed(() => reconcile.isPending.value || confirmProposal.isPending.value || rejectProposal.isPending.value)
 
   async function submit() {
@@ -156,6 +173,8 @@ export function useBankReconcilePage() {
     companyCurrency,
     openItems,
     leftover,
+    accountOnly,
+    refusedItem,
     previewing,
     previewError,
     balanced,

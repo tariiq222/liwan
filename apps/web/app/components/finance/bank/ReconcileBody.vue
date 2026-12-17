@@ -32,7 +32,7 @@ const reviewHint = computed(() => {
   if (page.balanced || page.previewing || page.previewError) return ''
   if (!page.body) {
     if (!page.selected.length || !page.leftover) return 'financeBank.reconcile.reviewHintNoSelection'
-    return page.writeOff.mode === 'rule' ? 'financeBank.reconcile.reviewHintRule' : 'financeBank.reconcile.reviewHintWriteOff'
+    return page.writeOff.mode === 'rule' && !page.accountOnly ? 'financeBank.reconcile.reviewHintRule' : 'financeBank.reconcile.reviewHintWriteOff'
   }
   return 'financeBank.reconcile.notClearing'
 })
@@ -75,6 +75,7 @@ const columns = computed<TableColumn<FinanceReconcileProposal>[]>(() => [
                 <span class="flex flex-wrap items-center gap-2">
                   <bdi :data-testid="`finance-bank-proposal-${row.original.id}`">{{ row.original.entry ?? dash }}</bdi>
                   <SharedStatusBadge v-if="row.original.exact" size="sm" tone="success" :label="t('financeBank.reconcile.exact')" />
+                  <SharedStatusBadge v-if="page.refusedItem === row.original.id" size="sm" tone="destructive" :label="t('financeBank.reconcile.itemRefused')" :data-testid="`finance-bank-item-refused-${row.original.id}`" />
                 </span>
               </template>
               <template #label-cell="{ row }">{{ row.original.label }}</template>
@@ -103,6 +104,7 @@ const columns = computed<TableColumn<FinanceReconcileProposal>[]>(() => [
                     <span class="min-w-0 truncate font-semibold text-highlighted"><bdi>{{ row.entry ?? row.label }}</bdi></span>
                     <SharedStatusBadge v-if="row.exact" size="sm" tone="success" :label="t('financeBank.reconcile.exact')" />
                   </span>
+                  <SharedStatusBadge v-if="page.refusedItem === row.id" size="sm" tone="destructive" :label="t('financeBank.reconcile.itemRefused')" />
                   <span class="truncate text-sm text-muted">{{ row.partner?.name ?? dash }} · {{ row.account.name }}</span>
                   <Money :amount="row.amount_residual_line_currency" :currency="page.currency" />
                   <span v-if="inOtherCurrency(row, page.currency) || row.estimated_exchange_difference !== 0" class="grid gap-0.5 text-sm text-muted">
@@ -137,11 +139,11 @@ const columns = computed<TableColumn<FinanceReconcileProposal>[]>(() => [
           <p v-if="page.previewing" class="text-xs text-muted" role="status" data-testid="finance-bank-reconcile-previewing">{{ t('financeBank.reconcile.previewing') }}</p>
           <UAlert v-if="page.previewError" role="alert" color="error" variant="subtle" :title="page.previewError" data-testid="finance-bank-reconcile-preview-error" />
           <div v-if="page.leftover" class="grid gap-4" data-testid="finance-bank-writeoff">
-            <UAlert color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="t('financeBank.reconcile.writeOffHint')" />
-            <UFormField :label="t('financeBank.reconcile.writeOffMode')" name="finance-bank-writeoff-mode">
+            <UAlert color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="t(page.accountOnly ? 'financeBank.reconcile.accountOnlyHint' : 'financeBank.reconcile.writeOffHint')" data-testid="finance-bank-writeoff-hint" />
+            <UFormField v-if="!page.accountOnly" :label="t('financeBank.reconcile.writeOffMode')" name="finance-bank-writeoff-mode">
               <USelect id="finance-bank-writeoff-mode" v-model="page.writeOff.mode" class="w-full" :items="modeItems" :disabled="!page.hydrated || page.pending" data-testid="finance-bank-writeoff-mode" />
             </UFormField>
-            <template v-if="page.writeOff.mode === 'rule'">
+            <template v-if="page.writeOff.mode === 'rule' && !page.accountOnly">
               <UFormField :label="t('financeBank.reconcile.rule')" name="finance-bank-writeoff-rule" :help="page.rulesQuery.error ? undefined : rulesHelp" required>
                 <UAlert v-if="page.rulesQuery.error" role="alert" color="error" variant="subtle" :title="t('financeBank.reconcile.rulesError')" data-testid="finance-bank-writeoff-rules-error">
                   <template #actions><UButton color="neutral" variant="outline" size="sm" :label="t('financeBank.reconcile.rulesRetry')" @click="page.rulesQuery.refetch()" /></template>

@@ -227,6 +227,8 @@ def _hides_taxes(record):
 
     ``any!`` tests the relation without the record rules of the taxes and tells only that one exists, never which."""
     readable = record.line_ids.tax_ids
+    # ``any!`` skips the record rules of the taxes, so it sees the ones reading ``tax_ids`` drops; it only answers whether
+    # one exists, never which tax or what it holds, and no ``sudo()`` is needed for that.
     hidden = Domain('model_id', '=', record.id) & Domain('tax_ids', 'any!', Domain('id', 'not in', readable.ids))
     return bool(record.env['account.reconcile.model.line'].search_count(hidden, limit=1))
 

@@ -316,10 +316,11 @@ class TestFinanceBankFx(FxRevaluationCase):
         self.assertEqual((answer['left'], answer['left_company'], answer['balanced']), (0, 0, True))
         # an account sent with nothing left over is not used, as the booking does not use it
         self.assertTrue(self.reconcile_preview(line_id, move_line_ids=item.ids, account_id=self.fees.id)['balanced'])
-        # a rule has nothing to book: the preview refuses it as the booking does
+        # a rule has nothing to book: the booking refuses it, the preview says it does not clear the line
         rule = self.rule(match_label_param='nothing')
-        refused = self.api('POST', f'{BANK_LINES}/{line_id}/reconcile-preview', json={'move_line_ids': item.ids, 'reconcile_model_id': rule['id']})
-        self.assertRefused(refused, 422, 'invalid', 'reconcile_model_id')
+        body = {'move_line_ids': item.ids, 'reconcile_model_id': rule['id']}
+        self.assertFalse(self.reconcile_preview(line_id, **body)['balanced'])
+        self.assertRefused(self.api('POST', f'{BANK_LINES}/{line_id}/reconcile', json=body), 422, 'invalid', 'reconcile_model_id')
         # the preview wrote nothing
         line = self.env['account.bank.statement.line'].browse(line_id)
         self.env.invalidate_all()
@@ -393,3 +394,49 @@ class TestFinanceBankFx(FxRevaluationCase):
         self.assertEqual((answer['left'], answer['left_company'], answer['balanced']), (0, 0, True))
         self.book(line_id, move_line_ids=item.ids)
         self.assertEqual(self.exchange_result(), -preview['exchange_difference'])
+
+    # --- an item after the line is settled --------------------------------------------------------------
+
+    def assert_refused_after_settled(self, line_id, settled, extra):
+        """``[settled, extra]`` is refused on ``extra`` by the booking and the preview alike, and books nothing."""
+        body = {'move_line_ids': [settled.id, extra.id]}
+        for path in ('reconcile-preview', 'reconcile'):
+            with self.subTest(path=path):
+                result = self.api('POST', f'{BANK_LINES}/{line_id}/{path}', json=body)
+                self.assertRefused(result, 422, 'invalid', 'move_line_ids')
+                self.assertEqual(result.json()['details'], {'move_line_id': extra.id})
+        self.env.invalidate_all()
+        self.assertFalse(self.env['account.bank.statement.line'].browse(line_id).is_reconciled)
+        self.assertEqual(self.residuals(extra), [extra.amount_currency])
+
+    def test_an_item_after_a_receipt_is_settled_is_refused_with_or_without_a_partner(self):
+        sar = self.company.currency_id
+        for partner in (self.partner, None):
+            with self.subTest(partner=bool(partner)):
+                first, extra = self.entry(100, 100, OPENED, currency=sar), self.entry(50, 50, OPENED, currency=sar)
+                line = {'date': PAID, 'payment_ref': 'SAR receipt', 'amount': 100, **({'partner_id': partner.id} if partner else {})}
+                line_id = self.statement([line])['lines'][0]['id']
+                self.assert_refused_after_settled(line_id, first, extra)
+                # in the other order the smaller item goes first and the larger one keeps what the line cannot take
+                answer = self.reconcile_preview(line_id, move_line_ids=[extra.id, first.id])
+                self.assertEqual(self.settled(answer), {extra.id: (50, 50, 0), first.id: (50, 50, 50)})
+                self.assertTrue(answer['balanced'])
+
+    def test_an_item_after_a_payment_is_settled_is_refused(self):
+        sar = self.company.currency_id
+        payable = self.partner.with_company(self.company).property_account_payable_id
+        first = self.entry(-100, -100, OPENED, currency=sar, account=payable)
+        extra = self.entry(-50, -50, OPENED, currency=sar, account=payable)
+        line = {'date': PAID, 'payment_ref': 'SAR payment', 'partner_id': self.partner.id, 'amount': -100}
+        line_id = self.statement([line])['lines'][0]['id']
+        self.assert_refused_after_settled(line_id, first, extra)
+        answer = self.reconcile_preview(line_id, move_line_ids=[extra.id, first.id])
+        self.assertEqual(self.settled(answer), {extra.id: (-50, -50, 0), first.id: (-50, -50, -50)})
+
+    def test_an_item_after_a_foreign_line_is_settled_in_its_currency_is_refused(self):
+        # a USD journal: 100 USD worth 410 SAR at the table rate, settled in USD by a 100 USD item booked at 375 SAR; what
+        # is left of it is company money only, and OCA would take the next item whole
+        first, extra = self.entry(100, 375, OPENED), self.entry(50, 190, OPENED)
+        line = {'date': PAID, 'payment_ref': 'USD journal receipt', 'partner_id': self.partner.id, 'amount': 100}
+        line_id = self.statement([line], journal=self.usd_journal())['lines'][0]['id']
+        self.assert_refused_after_settled(line_id, first, extra)

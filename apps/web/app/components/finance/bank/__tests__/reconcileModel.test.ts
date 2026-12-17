@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { buildReconcileBody, canBookRuleLineTo, canWriteOffTo, inOtherCurrency, itemsLeftOpen, leavesSomething, lineCurrency, matchBody, settledTotal, toggleSelected } from '../reconcileModel'
+import { ApiError } from '../../../../composables/useApi'
+import { buildReconcileBody, canBookRuleLineTo, canWriteOffTo, inOtherCurrency, itemsLeftOpen, keepTickOrder, leavesCompanyMoneyOnly, leavesSomething, lineCurrency, matchBody, previewBody, refusedItemId, settledTotal, toggleSelected } from '../reconcileModel'
 
 // The server's preview of a reconciliation: what each ticked item settles and what stays open of it, and what is left.
 const item = (id: number, settled: number, open: number, currency = 'SAR') => ({ id, currency, settled, settled_company: settled, open_residual: open, exchange_difference: 0 })
@@ -11,6 +12,12 @@ describe('the selection of open items', () => {
     expect(toggleSelected([3, 5], 5, true)).toEqual([3, 5])
     expect(toggleSelected([3, 5], 3, false)).toEqual([5])
     expect(toggleSelected([5], 3, true)).toEqual([5, 3])
+  })
+
+  it('keeps the order of ticking when the table reports its selection in row order', () => {
+    expect(keepTickOrder([913], [911, 913])).toEqual([913, 911])
+    expect(keepTickOrder([913, 911], [911])).toEqual([911])
+    expect(keepTickOrder([], [912, 913])).toEqual([912, 913])
   })
 
   it('asks the server about the ticked items in that order, and about nothing when none is ticked', () => {
@@ -41,6 +48,25 @@ describe('the preview of a reconciliation', () => {
     expect(leavesSomething({ left: 0, left_company: 10 })).toBe(true)
     expect(leavesSomething({ left: 4, left_company: 16.4 })).toBe(true)
     expect(leavesSomething({ left: 0.004, left_company: -0.001 })).toBe(false)
+  })
+
+  it('offers only an account when the company currency alone is left, since no rule can clear it', () => {
+    expect(leavesCompanyMoneyOnly({ left: 0, left_company: 10 })).toBe(true)
+    expect(leavesCompanyMoneyOnly({ left: 4, left_company: 16.4 })).toBe(false)
+    expect(leavesCompanyMoneyOnly({ left: 0, left_company: 0 })).toBe(false)
+  })
+
+  it('asks the preview without the write-off label, which changes nothing it computes', () => {
+    expect(previewBody({ move_line_ids: [1], account_id: 9, label: 'فرق' })).toEqual({ move_line_ids: [1], account_id: 9 })
+    expect(previewBody({ reconcile_model_id: 4 })).toEqual({ reconcile_model_id: 4 })
+    expect(previewBody(null)).toBeNull()
+  })
+
+  it('names the item refused for coming after the line is settled, and no other refusal', () => {
+    expect(refusedItemId(new ApiError(422, 'invalid', 'x', 'move_line_ids', { move_line_id: 7 }))).toBe(7)
+    expect(refusedItemId(new ApiError(422, 'invalid', 'x', 'move_line_ids'))).toBeNull()
+    expect(refusedItemId(new ApiError(422, 'not_balanced', 'x', 'reconcile_model_id', { move_line_id: 7 }))).toBeNull()
+    expect(refusedItemId(null)).toBeNull()
   })
 })
 

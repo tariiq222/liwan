@@ -86,6 +86,7 @@ const DEFAULT_ROW = { segregation: 'off' as const, approval: 'off' as const, thr
 const makeSettings = (): FinanceSettings => ({
   modules: { assets: true, budgets: true, analytic: true, multi_currency: true, recurring: false, cheques: false, approvals: false },
   cheques_postdated: 'off',
+  credit_open_cheques: 'count',
   statement_locked_lines: 'refuse_file',
   auto_match_scope: 'certain_only',
   locked_depreciation: 'carry_forward',
@@ -242,10 +243,15 @@ const PREVIEW_LINES: Record<number, { currency: string; residual: number; compan
 }
 const cents = (value: number) => Math.round(value * 100) / 100
 
-/** The server's preview: the items settle in the order given, each capped at what the ones before it leave of the line. */
-function previewFor(lineId: number, body: FinanceBankReconcile): FinanceBankReconcilePreview {
+/**
+ * The server's preview: the items settle in the order given, each capped at what the ones before it leave of the line; an item
+ * that comes after the line is settled is refused (422 on `move_line_ids`, naming it).
+ */
+function previewFor(lineId: number, body: FinanceBankReconcile): FinanceBankReconcilePreview | { refused: number } {
   const setup = PREVIEW_LINES[lineId]!
   let rest = setup.residual
+  const refused = (body.move_line_ids ?? []).find((_id, index, ids) => index > 0 && cents(setup.residual - ids.slice(0, index).reduce((sum, earlier) => sum + setup.items.find(candidate => candidate.id === earlier)!.amount_residual_line_currency, 0)) <= 0)
+  if (refused !== undefined) return { refused }
   const items = (body.move_line_ids ?? []).map((id) => {
     const item = setup.items.find(candidate => candidate.id === id)!
     const settled = Math.min(rest, item.amount_residual_line_currency)
@@ -424,7 +430,9 @@ async function interceptApi(page: Page) {
     if (req.method() === 'POST' && preview) {
       const parsed = FinanceBankReconcileSchema.parse(body())
       previews.push(parsed)
-      return json(200, previewFor(Number(preview[1]), parsed))
+      const answer = previewFor(Number(preview[1]), parsed)
+      if ('refused' in answer) return json(422, { code: 'invalid', message: 'nothing is left for the item', field: 'move_line_ids', details: { move_line_id: answer.refused } })
+      return json(200, answer)
     }
     const reconcile = path.match(/^\/api\/v1\/finance\/bank-statement-lines\/(\d+)\/reconcile$/)
     if (req.method() === 'POST' && reconcile) {
@@ -701,16 +709,38 @@ test.describe('Finance B1 bank reconciliation rules (mocked)', () => {
     await expect(page.getByTestId('finance-bank-difference-total')).toHaveText(/^\s*0\.00\s*USD\s*$/)
     await expect(page.getByTestId('finance-bank-difference-company')).toContainText(/10\.00\s*SAR/)
     await expect(page.getByTestId('finance-bank-writeoff')).toBeVisible()
+    // no rule can clear money left in the company currency only: the account is the one choice offered
+    await expect(page.getByTestId('finance-bank-writeoff-hint')).toContainText('بعملة الشركة فقط')
+    await expect(page.locator('#finance-bank-writeoff-mode')).toHaveCount(0)
     await expect(page.getByTestId('finance-bank-reconcile-review')).toBeDisabled()
     await page.locator('#finance-bank-writeoff-account').click()
     await page.getByRole('option', { name: '540002 عمولات' }).click()
+    await page.locator('#finance-bank-writeoff-label').fill('فرق سعر البنك')
     await expect(page.getByTestId('finance-bank-reconcile-review')).toBeEnabled()
-    // the button opened on the server's answer for exactly the body it sends
+    // the button opened on the server's answer for the body it books; the label is not part of what the preview computes
     expect(previews).toContainEqual({ move_line_ids: [914], account_id: 42 })
+    expect(previews.some(asked => 'label' in asked)).toBe(false)
     await page.getByTestId('finance-bank-reconcile-review').click()
     await page.getByTestId('inline-confirm-action').click()
     await expect.poll(() => writesTo('/reconcile').length).toBe(1)
-    expect(writes.at(-1)!.body).toEqual({ move_line_ids: [914], account_id: 42 })
+    expect(writes.at(-1)!.body).toEqual({ move_line_ids: [914], account_id: 42, label: 'فرق سعر البنك' })
+  })
+
+  test('names an item ticked after the line is already settled and keeps the review closed', async ({ page }) => {
+    await interceptApi(page)
+    await page.goto(`${baseUrl}/finance/bank/statements/2/lines/${USD_LINE_ID}`)
+    await page.getByRole('row').filter({ hasText: 'BILL/SAR' }).getByRole('checkbox').click()
+    await expect(page.getByTestId('finance-bank-difference-total')).toHaveText(/^\s*0\.00\s*USD\s*$/)
+    await page.getByRole('row').filter({ hasText: 'INV/USD' }).getByRole('checkbox').click()
+    await expect(page.getByTestId('finance-bank-item-refused-913')).toBeVisible()
+    await expect(page.getByTestId('finance-bank-reconcile-preview-error')).toContainText('تسوّي الحركة كلها')
+    await expect(page.getByTestId('finance-bank-reconcile-review')).toBeDisabled()
+    // ticked first, the same item settles what it can and the other stays open
+    await page.getByRole('row').filter({ hasText: 'BILL/SAR' }).getByRole('checkbox').click()
+    await expect(page.getByTestId('finance-bank-item-refused-913')).toHaveCount(0)
+    await page.getByRole('row').filter({ hasText: 'BILL/SAR' }).getByRole('checkbox').click()
+    await expect(page.getByTestId('finance-bank-reconcile-review')).toBeEnabled()
+    expect(previews.at(-1)).toEqual({ move_line_ids: [913, 911] })
   })
 
   test('offers only the accounts a rule may book, and checks the priority and the amount pattern before saving', async ({ page }) => {

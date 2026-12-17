@@ -57,7 +57,7 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 | `POST /asset-profiles` (201), `PATCH /asset-profiles/<id>`, `POST /asset-profiles/<id>/archive`, `/unarchive` | `finance.assets.manage` |
 | `POST /assets` (201, a draft), `PATCH /assets/<id>` and `DELETE /assets/<id>` (204), draft only, `POST /assets/<id>/validate`, `POST /assets/<id>/correct`, `POST /assets/<id>/reset-to-draft`, `POST /assets/<id>/lines/<line_id>/reverse`, `POST /assets/<id>/dispose`, `POST /assets/compute-depreciation` | `finance.assets.manage` |
 | `GET /bank-statements`, `GET /bank-statements/<id>`, `GET /bank-statement-lines/<id>/reconcile-proposals`, `GET /reconcile-models` (`archived`, `journal_id`, `q`), `GET /reconcile-models/<id>` | `finance.bank.read` |
-| `POST /bank-statements` (201), `POST /bank-statements/import/preview`, `POST /bank-statements/import` (201), `PATCH` and `DELETE` (204) `/bank-statements/<id>`, `POST /bank-statements/<id>/auto-reconcile`, `POST /bank-statements/<id>/proposals/confirm`, `POST /bank-statement-lines/<id>/reconcile`, `/unreconcile`, `/proposal/confirm`, `/proposal/reject`, `POST /reconcile-models` (201), `PATCH /reconcile-models/<id>`, `POST /reconcile-models/<id>/archive`, `/unarchive` | `finance.bank.manage` |
+| `POST /bank-statements` (201), `POST /bank-statements/import/preview`, `POST /bank-statements/import` (201), `PATCH` and `DELETE` (204) `/bank-statements/<id>`, `POST /bank-statements/<id>/auto-reconcile`, `POST /bank-statements/<id>/proposals/confirm`, `POST /bank-statement-lines/<id>/reconcile`, `/reconcile-preview`, `/unreconcile`, `/proposal/confirm`, `/proposal/reject`, `POST /reconcile-models` (201), `PATCH /reconcile-models/<id>`, `POST /reconcile-models/<id>/archive`, `/unarchive` | `finance.bank.manage` |
 | `GET /budgets` (`state`, `q`), `GET /budgets/<id>`, `GET /reports/budget-vs-actual?budget_id[&date_to]` | `finance.budgets.read` |
 | `POST /budgets` (201), `PATCH /budgets/<id>`, `POST /budgets/<id>/lines/distribute` (201), `POST /budgets/<id>/confirm`, `/cancel`, `/reset-to-draft`, `POST /budgets/<id>/lines` (201), `PATCH` and `DELETE` (204) `/budgets/<id>/lines/<line_id>` | `finance.budgets.manage` |
 | `GET /zatca/status`, `GET /zatca/documents` (`state`), `GET /invoices/<id>/zatca` | `finance.zatca.read` |
@@ -1316,12 +1316,19 @@ at most 1000 examined. `POST /bank-statement-lines/<id>/reconcile {move_line_ids
 with those items through account_reconcile_oca's reconciliation data (`reconcile_data_info`, `reconcile_bank_line`);
 what the items leave over is booked on `account_id`, a company account that is not receivable, payable or liquidity
 (else 422 `invalid` on `account_id`). Without leftover `account_id` is unused; with leftover and no `account_id` the
-answer is 422 `not_balanced`; a reconciled line is 422 `invalid_state`.
+answer is 422 `not_balanced`; a reconciled line is 422 `invalid_state`. The items settle in the order sent, each capped at
+what the ones before it leave; an item sent after the line is already settled is 422 `invalid` on `move_line_ids`
+(`details.move_line_id`), because OCA would otherwise take it whole. `POST /bank-statement-lines/<id>/reconcile-preview`
+takes the same body and answers what that booking would settle, from the same code inside a savepoint that is rolled
+back: per item what it settles of the line and what stays open of it, what is left in the line's currency and the
+company's, and `balanced`. It covers the matching and the leftover only; Odoo's own checks when the entry is posted
+run at the booking.
 The reconcile and proposal routes call private methods of account_reconcile_oca (`_default_reconcile_data`,
 `_add_account_move_line`, `_recompute_suspense_line`): **a pin bump of `account_reconcile_oca` must re-run
 `test_finance_bank`.** The auto-reconcile route also calls the core `Model.lock_for_update`, an `@api.private` method
 used here without override.
-Not covered: OCA reconcile models and rules, and foreign-currency exchange differences.
+Reconciliation rules and their proposals are described in "Reconciliation rules and the matching scope" above and in
+`models/bank_rule_engine.py`; foreign-currency lines book the rate difference through OCA.
 
 ## Budgets (`finance.budgets.*`)
 

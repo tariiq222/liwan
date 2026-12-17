@@ -517,6 +517,17 @@ class TestFinanceBankRules(LiwanFinanceOcaCase):
         tax_line = items.filtered('tax_line_id')
         self.assertEqual((tax_line.balance, tax_line.tax_line_id), (15, self.vat_included))
 
+    def test_a_rule_that_does_not_clear_the_leftover_is_previewed_as_not_clearing_and_refused_at_booking(self):
+        rule = self.taxed_rule(lines=[{
+            'account_id': self.fees.id, 'amount_type': 'percentage', 'amount_string': 100, 'tax_ids': [self.purchase_vat.id],
+        }])
+        _statement, lines = self.statement(lines=[{'date': '2026-10-27', 'payment_ref': 'Bank vatfee', 'amount': -115}])
+        line_id = lines['Bank vatfee']
+        preview = self.api('POST', f'{BANK_LINES}/{line_id}/reconcile-preview', json={'reconcile_model_id': rule['id']})
+        self.assertEqual((preview.status_code, preview.json()['balanced']), (200, False), preview.text)
+        refused = self.api('POST', f'{BANK_LINES}/{line_id}/reconcile', json={'reconcile_model_id': rule['id']})
+        self.assertRefused(refused, 422, 'not_balanced', 'reconcile_model_id')
+
     def test_a_tax_that_is_not_in_the_amount_leaves_the_rule_unbalanced(self):
         self.review()
         self.taxed_rule(lines=[{
@@ -927,6 +938,8 @@ class TestFinanceBankRules(LiwanFinanceOcaCase):
                 {item['line_id']: (item['reason'], item['message']) for item in again['review']},
                 {one: ('failed', bank_rule_engine.HIDDEN_TAXES_MESSAGE), two: ('failed', bank_rule_engine.HIDDEN_TAXES_MESSAGE)},
             )
+            # the proposals are not the caller's to drop because the caller may not read the rule's taxes
+            self.assertEqual((self.proposals(one) | self.proposals(two)).mapped('state'), ['pending', 'pending'])
         self.forget_access()
         self.assertEqual(self.env['account.bank.statement.line'].browse([one, two]).mapped('is_reconciled'), [False, False])
         self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
