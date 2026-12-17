@@ -15,10 +15,12 @@
 قالب الإعداد المشترك يحمل أصلًا `workers = 2` وبوابة التشغيل ترفض المفتاح المكرّر.
 
 ```sh
-python3 -B deploy/odoo_sizing.py --render odoo
+python3 -B deploy/odoo_sizing.py --profile e5_6ocpu_48g --render odoo
 # أو للمراجعة فقط، مع كل الثوابت والفحوص:
-python3 -B deploy/odoo_sizing.py --render json
+python3 -B deploy/odoo_sizing.py --profile e5_6ocpu_48g --render json
 ```
+
+بلا `--profile` تُطبع خطة الملف الافتراضي `jeddah_a1` (4 OCPU / 24 GB)، وهي أساس الأقسام 1 إلى 3.
 
 بوّابة التشغيل `deploy/shared/validate_odoo_config.py` تقرأ ذلك الملف وترفض
 الإقلاع إذا كانت ميزانية العمال ناقصة أو غير متسقة: عدد عمال أكبر من تسعة،
@@ -38,6 +40,8 @@ python3 -B deploy/odoo_sizing.py --render json
 | التوسع لاحقًا | المثيل الواحد بلغ سقفه (9 عمال) على هذا الخادم، فالتوسع بمجمع ثانٍ على الخادم نفسه أو خادم ثانٍ (قسم 4) |
 
 ## 1. الأرقام الناتجة
+
+أقسام 1 إلى 3 مثال محسوب للملف الافتراضي `jeddah_a1` (4 OCPU / 24 GB، `--profile` غير مذكور)، وهو أساس الاختبارات وأدلة اختبار الحمل. أرقام الخادمين الجديدين (`e5_6ocpu_48g`) في قسم 5.
 
 ```
 workers = 3

@@ -81,7 +81,7 @@ key.
 | `trusted_proxies_strict` | on | The header is read right to left and trusted hops are skipped, so the first address that is not a trusted proxy is the client. Without it Caddy takes the leftmost value, which the client chooses. |
 | `client_ip_headers` | `X-Forwarded-For` | The only header consulted. `Forwarded` and `X-Real-IP` are ignored. |
 
-Staging sits behind the Openship edge on its own host, which terminates TLS and forwards over HTTP to `127.0.0.1:18080`. That edge
+Staging and production sit behind the Openship edge on their own hosts, which terminates TLS and forwards over HTTP to `127.0.0.1:18080`. That edge
 appends the address it saw to the header (`$proxy_add_x_forwarded_for`), so a client that sends its own value arrives as
 `<claimed>, <real>`. A connection to a port published on loopback reaches the container from the gateway of the
 network it is on, not from `127.0.0.1`; the `edge` network has a pinned subnet (`172.29.50.0/24`, gateway
