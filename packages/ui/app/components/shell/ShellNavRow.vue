@@ -14,7 +14,6 @@ const emit = defineEmits<{ navigate: [item: ShellQuickItem] }>()
       :to="props.item.to"
       class="liwan-side-row"
       :data-active="props.item.active ? 'true' : undefined"
-      :data-primary="props.item.primary ? 'true' : undefined"
       :aria-current="props.item.active ? 'page' : undefined"
       :aria-label="props.item.label"
       :data-testid="props.testId"

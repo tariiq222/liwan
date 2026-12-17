@@ -151,7 +151,8 @@ test('chosen feedback is immediate and cards can be rearranged again without a s
 })
 
 for (const locale of ['ar', 'en']) {
-  for (const width of [390, 768, 1440]) {
+  // The header assistant button is not shown on a phone (the tab bar carries Liwan AI), so the panel is checked from 768px.
+  for (const width of [768, 1440]) {
     test(`assistant panel retains layout in ${locale} at ${width}px with large dark text`, async ({ page, baseURL }, testInfo) => {
       expect((await page.request.patch('/api/v1/me/appearance', { data: { mode: 'dark', font_size: 'large' } })).status()).toBe(200)
       await page.context().addCookies([
@@ -168,8 +169,8 @@ for (const locale of ['ar', 'en']) {
       const sheet = page.getByTestId('slide-over-assistant')
       await expect(sheet).toBeVisible()
       await expect(sheet).toHaveCSS('opacity', '1')
-      // Under 768px the panel spans the screen with a 10px margin; from there up it is 380px * 0.9 = 342px wide.
-      await expect(sheet).toHaveCSS('width', `${width < 768 ? width - 20 : 342}px`)
+      // 380px * 0.9 = 342px wide.
+      await expect(sheet).toHaveCSS('width', '342px')
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
       expect(await page.locator('.liwan-slideover-head').evaluate(el => {
         const head = el.getBoundingClientRect()

@@ -54,7 +54,7 @@ test.describe('Liwan AI on the mock stack', () => {
     const runId = runIdOf(page)
     await page.getByTestId('ai-draft-open').click()
     await expect(page).toHaveURL(/\/projects\/new\?aiDraft=/)
-    await expect(page.getByText('مسودة من Liwan AI', {exact:true})).toBeVisible()
+    await expect(page.getByText('مسودة من ليوان AI', {exact:true})).toBeVisible()
     await expect(page.getByTestId('project-create-name')).toHaveValue('بوابة إرادة')
     await expect(page.getByTestId('charter-step-next')).toHaveCount(0)
     await expect(page.getByTestId('project-objective-0')).toHaveValue('إطلاق البوابة')
@@ -232,7 +232,7 @@ test.describe('Liwan AI on the mock stack', () => {
   test('shows the unavailable state when the server answers 503 ai_unavailable', async ({ page }) => {
     await page.route('**/api/ai/runs', route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ data: { code: 'ai_unavailable', message: 'down' } }) }))
     await ask(page, 'وش مهامي؟')
-    await expect(page.getByTestId('ai-unavailable')).toContainText('Liwan AI غير متاح الآن')
+    await expect(page.getByTestId('ai-unavailable')).toContainText('ليوان AI غير متاح الآن')
     await expect(page.getByTestId('ai-composer')).toHaveCount(0)
   })
 })

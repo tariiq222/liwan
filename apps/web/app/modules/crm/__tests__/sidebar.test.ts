@@ -7,9 +7,8 @@ const route = (path: string, query: Record<string, unknown> = {}): AppSidebarRou
 const activeRows = (current: AppSidebarRoute) => crmSidebar.rows.filter(item => item.active(current)).map(item => item.id)
 
 describe('the CRM sidebar menu', () => {
-  it('is the CRM manifest menu: a create link, three flat rows and no recent records', () => {
+  it('is the CRM manifest menu: three flat rows and no recent records', () => {
     expect(manifest.sidebar).toBe(crmSidebar)
-    expect(manifest.contextLinks?.('/crm').find(link => link.id === crmSidebar.create)).toMatchObject({ pinned: true, capability: 'crm.leads.read' })
     expect(crmSidebar.rows.map(item => [item.id, item.capability])).toEqual([
       ['crm-dashboard', 'crm.leads.read'],
       ['crm-opportunities', 'crm.leads.read'],

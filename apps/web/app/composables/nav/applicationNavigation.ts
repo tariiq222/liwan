@@ -1,6 +1,6 @@
 import type { ShellNavigationItem, ShellNavigationLink, ShellQuickItem } from '@liwan/ui/app/types/shell'
 import { canReach, canReachPath, type AccessIdentity } from '../../utils/accessPolicy'
-import { createLinkTo, type CreateActionRoute } from './createActions'
+import type { CreateActionRoute } from './createActions'
 import { contextLinksForModule, moduleContextLinks, sidebarMenuForModule, visibleShellModules, type ShellContextLink } from './shellModules'
 import { contextLinkTestId, groupSections, railModel } from './sidebarModel'
 import { quickViewsModel } from './quickViewsModel'
@@ -38,39 +38,35 @@ export function applicationNavigation(input: ApplicationNavigationInput): ShellN
   const personal = input.route.path === '/account' || input.route.path.startsWith('/account/')
   const activeId = personal ? 'account' : input.activeId
   const rail = railModel(visibleShellModules(input.identity))
-  const entries = [...rail.core, ...rail.footer, ...rail.applications,
+  const entries = [...rail.core, ...rail.base, ...rail.applications, ...rail.unpinned,
     ...(personal ? [{ id: 'account', labelKey: 'nav.account', icon: 'i-lucide-user-round', to: '/account' }] : []),
     ...rail.utility]
 
   return entries.filter(entry => input.only === undefined || entry.id === input.only).map(entry => {
     const active = entry.id === activeId
-    const item: ShellNavigationItem = { id: entry.id, label: t(entry.labelKey), icon: entry.icon, to: entry.to, active, sections: [], actions: [] }
+    const item: ShellNavigationItem = { id: entry.id, label: t(entry.labelKey), icon: entry.icon, to: entry.to, active, sections: [] }
     // The list presets the rows below fold into their own branches; none stays as a separate group.
     let remainingViews: ShellQuickItem[] = []
     if (entry.id === 'apps' || entry.id === 'home') return item
     const route = active ? input.route : { path: entry.to, fullPath: entry.to, query: {}, params: {} }
     const currentPath = normalizedPath(route.path)
     const links = active ? input.contextLinks : contextLinksForModule(entry.id, input.identity, route.path)
-    const createTo = (link: { id: string; to: ShellContextLink['to'] }) => createLinkTo(link, route)
     const menu = sidebarMenuForModule(entry.id)
     if (menu) {
-      const create = links.find(link => link.id === menu.create)
       return {
         ...item,
         ...flatSidebar({
           menu, route, canOpen: (capability, path) => canReach(input.identity, capability, path) && (!path || canReachPath(input.identity, path)),
-          // The application's own colour tile marks the create action as the menu's primary one.
-          create: create ? { id: create.id, label: t(create.labelKey), icon: create.icon, to: createTo(create), primary: true, app: entry.id } : null,
           counts: input.sidebarCounts ?? {}, recents: input.recents ?? [], translate: t,
         }),
       }
     }
     const roots = links.filter(link => !link.pinned && !link.section)
-    const quickFor = (path: string) => quickViewsModel({ path, query: normalizedPath(path) === currentPath ? route.query : {}, can: capability => canReach(input.identity, capability), createTo })
+    const quickFor = (path: string) => quickViewsModel({ path, query: normalizedPath(path) === currentPath ? route.query : {}, can: capability => canReach(input.identity, capability) })
     const quick = quickFor(route.path)
-    const quickItem = (link: { id: string; labelKey: string; icon: string; to: ShellQuickItem['to']; active?: boolean; primary?: boolean }): ShellQuickItem =>
-      ({ id: link.id, label: t(link.labelKey), icon: link.icon, to: link.to, active: active && !!link.active, primary: link.primary })
-    const presetActive = active && [...quick.views, ...quick.actions].some(link => link.active)
+    const quickItem = (link: { id: string; labelKey: string; icon: string; to: ShellQuickItem['to']; active?: boolean }): ShellQuickItem =>
+      ({ id: link.id, label: t(link.labelKey), icon: link.icon, to: link.to, active: active && !!link.active })
+    const presetActive = active && quick.views.some(link => link.active)
     const metadata = new WeakMap<ShellNavigationLink, ShellContextLink>()
     const queriedSelection = new Set<ShellNavigationLink>()
     function rowOf(link: ShellContextLink, isActive: boolean): ShellNavigationLink {
@@ -129,14 +125,6 @@ export function applicationNavigation(input: ApplicationNavigationInput): ShellN
       const view = currentPath === entry.to && typeof route.query.view === 'string' ? route.query.view : undefined
       item.sections.unshift({ id: 'main', title: '', items: [{ id: entry.id, label: t('nav.viewAll'), icon: entry.icon, to: landingTarget({ path: entry.to, query: { view } }, entry.to), active: active && currentPath === entry.to && !presetActive, testId: contextLinkTestId(entry.id) }] })
     }
-    const pinned = links.filter(link => link.pinned).map(link => quickItem({ ...link, to: createTo(link), primary: true }))
-    const seen = new Set<string>()
-    item.actions = [...pinned, ...quick.actions.map(quickItem)].filter(action => {
-      const key = targetKey(action.to)
-      if (seen.has(key)) return false
-      seen.add(key)
-      return true
-    })
     remainingViews = quick.views.map(quickItem)
 
     function addPresets(row: ShellNavigationLink) {
@@ -145,15 +133,14 @@ export function applicationNavigation(input: ApplicationNavigationInput): ShellN
       if (!target) return
       const source = metadata.get(row)
       const withinQuick = source?.within ? quickFor(source.within) : null
-      const hasWithinPresets = withinQuick && (withinQuick.views.length || withinQuick.actions.some(action => !action.primary))
+      const hasWithinPresets = withinQuick && withinQuick.views.length
       const path = normalizedPath(hasWithinPresets ? source!.within! : target)
       const rowQuick = hasWithinPresets ? withinQuick : quickFor(path)
       const currentList = path === currentPath
       const toChild = (link: Parameters<typeof quickItem>[0]) => ({ ...quickItem(link), active: active && currentList && !!link.active })
       const views = rowQuick.views.filter(view => targetPath(view.to) === path).map(toChild)
-      const actions = rowQuick.actions.filter(action => !action.primary && targetPath(action.to) === path).map(toChild)
-      if (!views.length && !actions.length) return
-      const selectedPreset = [...views, ...actions].some(child => child.active)
+      if (!views.length) return
+      const selectedPreset = views.some(child => child.active)
       const view = currentList && typeof route.query.view === 'string' ? route.query.view : undefined
       const retainSummary = normalizedPath(target) !== path || hasHash(row.to)
       const summaryActive = !!row.active && retainSummary && currentPath !== path && !currentPath.startsWith(`${path}/`)
@@ -162,11 +149,9 @@ export function applicationNavigation(input: ApplicationNavigationInput): ShellN
         ...(retainSummary ? [{ id: `${row.id}-summary`, label: t('nav.branchSummary'), icon: row.icon, to: row.to, active: summaryActive, testId: `${row.testId}-summary` }] : []),
         { id: `${row.id}-all`, label: t('nav.viewAll'), icon: row.icon, to: landingTarget({ path, query: { view } }, path), active: row.active && !selectedPreset && !summaryActive, testId: `${row.testId}-all` },
         ...views.map(child => ({ ...child, testId: `quick-view-${child.id}` })),
-        ...actions.map(child => ({ ...child, testId: `quick-action-${child.id}` })),
       ]
       row.active = row.active && !selectedPreset
       remainingViews = remainingViews.filter(view => targetPath(view.to) !== path)
-      item.actions = item.actions.filter(action => action.primary || targetPath(action.to) !== path)
     }
     item.sections.forEach(section => section.items.forEach(addPresets))
     // A scoped list can have presets without a global navigation row (for example tasks inside a project).

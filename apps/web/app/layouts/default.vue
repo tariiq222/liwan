@@ -87,7 +87,7 @@ watch(
 
 <template>
   <ShellFrame>
-    <template #sidebar><AppSidebar /></template>
+    <template #sidebar><AppSidebar v-model:drawer-open="drawerOpen" /></template>
     <template #topbar><AppTopBar /></template>
     <main ref="shellMain" tabindex="-1" data-testid="shell-main" class="liwan-shell-main focus:outline-none">
       <ShellNoticeBar v-if="notice" :notice="notice" class="mb-(--liwan-gap-card)" @dismiss="dismiss(notice)" />

@@ -83,7 +83,7 @@ const triggerAriaLabel = computed(() => {
   if (phase.value === 'calling') return text.calling(displayParty.value)
   if (phase.value === 'in-call') return text.inCall(durationText.value)
   if (phase.value === 'failed') return text.failed
-  return text.idle
+  return `${text.dialCall} — ${text.idle}`
 })
 
 const activeTransferError = computed(() => transferValidationError.value || state.value?.transferError || null)
@@ -223,10 +223,11 @@ onBeforeUnmount(stopTimer)
         :aria-label="triggerAriaLabel"
         :disabled="!hydrated"
         :data-phase="phase"
-        class="h-10 rounded-control"
+        class="liwan-call-trigger"
         data-testid="telephony-call-chip"
       >
-        <template v-if="phase !== 'idle'">
+        <span v-if="phase === 'idle'" class="liwan-call-label">{{ labels.dialCall }}</span>
+        <template v-else>
           <span class="max-w-36 truncate font-medium">
             <bdi :dir="displayPartyIsNumber ? 'ltr' : 'auto'">{{ displayParty }}</bdi>
           </span>

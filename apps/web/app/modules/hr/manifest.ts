@@ -33,7 +33,7 @@ const section = (id: HrSection, labelKey: string, icon: AppContextLink['icon'], 
 // Each section opens its first page. A section is hidden when the identity cannot open that page.
 const SECTIONS: AppContextLink[] = [
   section('hiring', 'hr.nav.hiring', 'i-lucide-user-search', '/hr/recruitment', 'hr.recruitment.read'),
-  section('people', 'hr.nav.people', 'i-lucide-users', '/hr', 'hr.employees.read'),
+  section('people', 'hr.nav.people', 'i-lucide-id-card', '/hr', 'hr.employees.read'),
   section('time', 'hr.nav.time', 'i-lucide-calendar-clock', '/hr/leave', 'hr.leave.read'),
   section('pay', 'hr.nav.pay', 'i-lucide-banknote', '/hr/payroll', 'hr.payroll.read', 'hr.payroll'),
 ]
