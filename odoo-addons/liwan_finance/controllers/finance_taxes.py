@@ -8,7 +8,13 @@ from .write_support import company_records
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
+    parse_positive_int,
     requires_feature,
+)
+from odoo.addons.liwan_finance.models.approval_control import lock
+from odoo.addons.liwan_finance.models.fiscal_position import (
+    tax_archive_guard_reason,
+    tax_edit_guard_reason,
 )
 from odoo.addons.liwan_finance.models.posting_gate import attempt
 from odoo.addons.liwan_finance.serializers.tax import (
@@ -24,6 +30,22 @@ from odoo.addons.liwan_finance.serializers.tax import (
 
 def _company_taxes_domain():
     return [('company_id', 'in', request.env.companies.ids), ('type_tax_use', 'in', TAX_USES)]
+
+
+def _tax_list_domain(args):
+    include_ancestors = parse_choice(args.get('include_ancestors'), {'true', 'false'}, 'include_ancestors') == 'true'
+    companies = request.env.companies
+    if args.get('company_id'):
+        company_id = parse_positive_int(args['company_id'], 'company_id')
+        companies = companies.filtered(lambda company: company.id == company_id)
+        if not companies:
+            return [('id', '=', 0)]
+    # Strictly restrict ancestor widening to each scoped company's own parent chain (never sibling branches).
+    if include_ancestors:
+        company_domain = request.env['account.tax']._check_company_domain(companies)
+    else:
+        company_domain = [('company_id', 'in', companies.ids)]
+    return [*company_domain, ('type_tax_use', 'in', TAX_USES)]
 
 
 def _find_tax(tax_id):
@@ -87,8 +109,25 @@ def _require_unused_for(tax, parsed):
     """A tax used by journal items keeps what it computes: a changed rate would disagree with the posted history."""
     current = {**dump_tax(tax), 'tax_account_id': tax_account_of(tax).id}
     changed = [field for field in TAX_LOCKED_WHEN_USED if field in parsed and parsed[field] != current[field]]
+    guard = tax_edit_guard_reason(tax, changed)
+    if guard:
+        reason, message, field = guard
+        raise ApiError(422, 'invalid', message, field=field, details={'reason': reason})
     if changed and tax.is_used:
         raise ApiError(422, 'tax_in_use', 'the tax is used by journal items: it can only be renamed or archived', field=changed[0])
+
+
+def _lock_tax_and_positions(tax):
+    """Lock related fiscal positions before ``tax`` (matching fiscal_position lock order) and refresh cached fields."""
+    replacing = tax.replacing_tax_ids.with_context(active_test=False).filtered(lambda item: item.has_access('read'))
+    positions = (
+        tax.fiscal_position_ids.with_context(active_test=False)
+        | replacing.fiscal_position_ids.with_context(active_test=False)
+    ).sorted('id')
+    lock(positions)
+    lock(tax)
+    positions.invalidate_recordset()
+    tax.invalidate_recordset()
 
 
 class FinanceTaxController(http.Controller):
@@ -100,7 +139,7 @@ class FinanceTaxController(http.Controller):
         require_capability('finance.taxes.read')
         args = request.httprequest.args
         archived = parse_choice(args.get('archived'), {'true', 'false'}, 'archived') == 'true'
-        domain = [*_company_taxes_domain(), ('active', '=', not archived)]
+        domain = [*_tax_list_domain(args), ('active', '=', not archived)]
         use = parse_choice(args.get('type_tax_use'), TAX_USES, 'type_tax_use')
         if use:
             domain.append(('type_tax_use', '=', use))
@@ -143,18 +182,22 @@ class FinanceTaxController(http.Controller):
     def patch_tax(self, tax_id, **payload):
         require_capability('finance.taxes.manage')
         tax = _find_tax(tax_id)
+        _lock_tax_and_positions(tax)
         parsed = parse_tax_patch(payload)
         _require_price_include_allowed(tax, parsed)
         _require_unused_for(tax, parsed)
         values = _values(tax, parsed)
+        # A re-sent unchanged account is a no-op: rewriting it would move every tax repartition line,
+        # collapsing the two accounts of a multi-leg tax onto the first one.
+        account_changed = 'tax_account_id' in parsed and parsed['tax_account_id'] != tax_account_of(tax).id
 
         def write():
             tax.write(values)
-            if 'tax_account_id' in parsed:
+            if account_changed:
                 _set_tax_account(tax, _tax_account(parsed['tax_account_id'], tax.company_id))
 
         attempt(write)
-        if 'tax_account_id' in parsed:
+        if account_changed:
             values['tax_account_id'] = parsed['tax_account_id']
         request.env['liwan.finance.audit.event']._liwan_log('tax_changed', tax, fields_written=values)
         return dump_tax(tax)
@@ -165,6 +208,11 @@ class FinanceTaxController(http.Controller):
     def archive_tax(self, tax_id, **_):
         require_capability('finance.taxes.manage')
         tax = _find_tax(tax_id)
+        _lock_tax_and_positions(tax)
+        guard = tax_archive_guard_reason(tax)
+        if guard:
+            reason, message = guard
+            raise ApiError(422, 'invalid', message, details={'reason': reason})
         attempt(tax.action_archive)
         request.env['liwan.finance.audit.event']._liwan_log('tax_archived', tax)
         return dump_tax(tax)

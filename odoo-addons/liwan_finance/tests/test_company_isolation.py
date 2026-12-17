@@ -52,13 +52,14 @@ RECORD_ROUTES = {
     'analytic': '/api/v1/finance/analytic-accounts/{}',
     'term': '/api/v1/finance/payment-terms/{}',
     'tax': '/api/v1/finance/taxes/{}',
+    'fiscal_position': '/api/v1/finance/fiscal-positions/{}',
     'journal': '/api/v1/finance/journals/{}',
     'account': '/api/v1/finance/accounts/{}',
     'fx_revaluation': '/api/v1/finance/fx-revaluations/{}',
 }
 
 
-EXPECTED_GET_RECORD_ROUTES = 29
+EXPECTED_GET_RECORD_ROUTES = 30
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -175,6 +176,9 @@ class TestFinanceCompanyIsolation(CompanyIsolationCase):
                     'line_ids': [Command.create({'value': 'percent', 'value_amount': 100})],
                 }),
                 'tax': vat,
+                'fiscal_position': cls.env['account.fiscal.position'].with_company(company).create({
+                    'name': f'FP {tag.upper()}', 'company_id': company.id, 'auto_apply': False,
+                }),
                 'journal': bank,
                 'account': cls.chart_account('106002', company),
             })
@@ -257,6 +261,9 @@ class TestFinanceCompanyIsolation(CompanyIsolationCase):
 
     def test_tax_record_is_company_scoped(self):
         self.assert_matrix('tax')
+
+    def test_fiscal_position_record_is_company_scoped(self):
+        self.assert_matrix('fiscal_position')
 
     def test_journal_record_is_company_scoped(self):
         self.assert_matrix('journal')
@@ -416,6 +423,7 @@ cover_isolation_routes((
     '/api/v1/finance/analytic-accounts/<int:account_id>',
     '/api/v1/finance/payment-terms/<int:term_id>',
     '/api/v1/finance/taxes/<int:tax_id>',
+    '/api/v1/finance/fiscal-positions/<int:position_id>',
     '/api/v1/finance/journals/<int:journal_id>',
     '/api/v1/finance/accounts/<int:account_id>',
     '/api/v1/finance/partners/<int:partner_id>',

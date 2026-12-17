@@ -30,7 +30,7 @@
       "method": "GET",
       "route": "/api/v1/finance/partners/{id}",
       "status": 200,
-      "schema": "FinancePartnerSchema"
+      "schema": "FinancePartnerDetailSchema"
     },
     {
       "name": "finance/partner-credit-limit",
@@ -527,6 +527,22 @@
       "route": "/api/v1/finance/taxes/{id}",
       "status": 200,
       "schema": "FinanceTaxSchema"
+    },
+    {
+      "name": "finance/fiscal-position-list",
+      "addon": "liwan_finance",
+      "method": "GET",
+      "route": "/api/v1/finance/fiscal-positions",
+      "status": 200,
+      "schema": "FinanceFiscalPositionListSchema"
+    },
+    {
+      "name": "finance/fiscal-position-detail",
+      "addon": "liwan_finance",
+      "method": "GET",
+      "route": "/api/v1/finance/fiscal-positions/{id}",
+      "status": 200,
+      "schema": "FinanceFiscalPositionDetailSchema"
     },
     {
       "name": "finance/payment-term-list",

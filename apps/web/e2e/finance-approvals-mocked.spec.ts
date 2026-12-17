@@ -118,10 +118,11 @@ const makeInvoice = (): FinanceInvoiceDetail => ({
   amount_residual: 1150,
   zatca_environment: null,
   ref: 'REF-41',
+  fiscal_position: null,
   debit_origin: null,
   credit_origin: null,
   zatca: null,
-  lines: [{ id: 1, name: 'استشارات', product: null, account: { id: 40, name: 'إيرادات' }, quantity: 1, price_unit: 1000, discount: 0, taxes: [], price_subtotal: 1000, price_total: 1150, analytic_distribution: [], asset_profile: null, asset: null }],
+  lines: [{ id: 1, name: 'استشارات', product: null, account: { id: 40, name: 'إيرادات' }, quantity: 1, price_unit: 1000, discount: 0, taxes: [], price_subtotal: 1000, price_total: 1150, analytic_distribution: [], asset_profile: null, asset: null, purchase_nature: null }],
   approval: {
     required: true,
     status: 'not_submitted',

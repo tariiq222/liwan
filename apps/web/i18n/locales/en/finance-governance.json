@@ -235,6 +235,10 @@
         "tax_changed": "Tax changed",
         "tax_archived": "Tax archived",
         "tax_unarchived": "Tax unarchived",
+        "fiscal_position_created": "Fiscal position created",
+        "fiscal_position_changed": "Fiscal position changed",
+        "fiscal_position_archived": "Fiscal position archived",
+        "fiscal_position_unarchived": "Fiscal position unarchived",
         "payment_term_created": "Payment term created",
         "payment_term_changed": "Payment term changed",
         "payment_term_archived": "Payment term archived",
@@ -288,6 +292,7 @@
         "account_asset_profile": "Depreciation profile",
         "account_bank_statement": "Bank statement",
         "account_bank_statement_line": "Bank statement line",
+        "account_fiscal_position": "Fiscal position",
         "account_journal": "Journal",
         "account_payment": "Payment",
         "account_payment_term": "Payment term",
@@ -321,7 +326,9 @@
         "closed": "Closed",
         "retry": "Retry",
         "unauthorized": "Unauthorized",
-        "not_applicable": "Not applicable"
+        "not_applicable": "Not applicable",
+        "active": "Active",
+        "archived": "Archived"
       },
       "outcomeShapes": {
         "linesReconciled": "{lines} lines, {reconciled} reconciled",

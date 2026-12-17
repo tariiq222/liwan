@@ -12,6 +12,7 @@ from odoo import api, models
 
 from .approval_control import canonical, post_block
 from .posting_source import source_managed
+from .purchase_tax import invoice_tax_post_block
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_finance.models.posting_gate import (
     accounting_date,
@@ -83,11 +84,12 @@ class LiwanFinanceActions(models.AbstractModel):
         offers = []
         if draft:
             onboarding = self._liwan_zatca_posting_block(invoice)
+            tax_block = invoice_tax_post_block(invoice)
             transition = 'approval_frozen' if invoice.liwan_approval_request_id else None
             offers += [
                 ('edit', 'finance.invoices.manage', transition),
                 ('delete', 'finance.invoices.manage', transition),
-                ('post', 'finance.invoices.post', locked or post_block(invoice) or onboarding),
+                ('post', 'finance.invoices.post', locked or tax_block or post_block(invoice) or onboarding),
             ]
         elif not final:
             offers.append(('reset_to_draft', 'finance.invoices.post', transition))

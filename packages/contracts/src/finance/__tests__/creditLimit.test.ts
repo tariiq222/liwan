@@ -37,6 +37,7 @@ const INVOICE_DETAIL = {
   zatca_environment: null,
   approval: NO_APPROVAL_DETAIL,
   ref: '',
+  fiscal_position: null,
   debit_origin: null,
   credit_origin: null,
   zatca: null,

@@ -235,6 +235,10 @@
         "tax_changed": "تعديل ضريبة",
         "tax_archived": "أرشفة ضريبة",
         "tax_unarchived": "إلغاء أرشفة ضريبة",
+        "fiscal_position_created": "إنشاء وضع ضريبي",
+        "fiscal_position_changed": "تعديل وضع ضريبي",
+        "fiscal_position_archived": "أرشفة وضع ضريبي",
+        "fiscal_position_unarchived": "إلغاء أرشفة وضع ضريبي",
         "payment_term_created": "إنشاء شرط دفع",
         "payment_term_changed": "تعديل شرط دفع",
         "payment_term_archived": "أرشفة شرط دفع",
@@ -288,6 +292,7 @@
         "account_asset_profile": "ملف إهلاك",
         "account_bank_statement": "كشف بنكي",
         "account_bank_statement_line": "سطر كشف بنكي",
+        "account_fiscal_position": "وضع ضريبي",
         "account_journal": "يومية",
         "account_payment": "دفعة",
         "account_payment_term": "شرط دفع",
@@ -321,7 +326,9 @@
         "closed": "مقفلة",
         "retry": "إعادة المحاولة",
         "unauthorized": "غير مصرّح",
-        "not_applicable": "لا ينطبق"
+        "not_applicable": "لا ينطبق",
+        "active": "نشط",
+        "archived": "مؤرشف"
       },
       "outcomeShapes": {
         "linesReconciled": "{lines} سطر، {reconciled} منها مسوّاة",

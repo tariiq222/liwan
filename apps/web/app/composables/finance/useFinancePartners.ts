@@ -2,16 +2,17 @@ import type { MaybeRefOrGetter } from 'vue'
 import { computed, toValue } from 'vue'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
+  FinancePartnerDetailSchema,
   FinancePartnerListSchema,
-  FinancePartnerSchema,
   LookupListSchema,
   type FinancePartner,
   type FinancePartnerCreate,
+  type FinancePartnerDetail,
   type FinancePartnerPatch,
 } from '@liwan/contracts'
 import { FINANCE_PARTNER_PAGE_SIZE, type FinancePartnerKind } from './financePartnerParams'
 
-export type { FinancePartner }
+export type { FinancePartner, FinancePartnerDetail }
 
 export interface FinancePartnerListParams {
   q?: string
@@ -54,7 +55,7 @@ export function useFinancePartner(id: MaybeRefOrGetter<number | null>) {
   return useQuery({
     queryKey: computed(() => financePartnerKeys.detail(toValue(id) ?? 0)),
     enabled: computed(() => !!toValue(id)),
-    queryFn: () => $api(`/api/v1/finance/partners/${toValue(id)}`, { schema: FinancePartnerSchema }),
+    queryFn: () => $api(`/api/v1/finance/partners/${toValue(id)}`, { schema: FinancePartnerDetailSchema }),
   })
 }
 
@@ -82,9 +83,10 @@ export function useFinanceStates(countryId: MaybeRefOrGetter<number | null>) {
 
 function useStoreAfterWrite() {
   const qc = useQueryClient()
-  return (partner: FinancePartner) => {
+  return (partner: FinancePartnerDetail) => {
     qc.setQueryData(financePartnerKeys.detail(partner.id), partner)
     void qc.invalidateQueries({ queryKey: financePartnerKeys.all })
+    void qc.invalidateQueries({ queryKey: ['finance', 'invoices'] })
     void qc.invalidateQueries({ queryKey: ['search', 'finance-partners'] })
   }
 }
@@ -93,7 +95,7 @@ export function useCreateFinancePartner() {
   const { $api } = useApi()
   const store = useStoreAfterWrite()
   return useMutation({
-    mutationFn: (body: FinancePartnerCreate) => $api('/api/v1/finance/partners', { method: 'POST', body, schema: FinancePartnerSchema }),
+    mutationFn: (body: FinancePartnerCreate) => $api('/api/v1/finance/partners', { method: 'POST', body, schema: FinancePartnerDetailSchema }),
     onSuccess: store,
   })
 }
@@ -103,7 +105,7 @@ export function useUpdateFinancePartner() {
   const store = useStoreAfterWrite()
   return useMutation({
     mutationFn: ({ id, patch }: { id: number; patch: FinancePartnerPatch }) =>
-      $api(`/api/v1/finance/partners/${id}`, { method: 'PATCH', body: patch, schema: FinancePartnerSchema }),
+      $api(`/api/v1/finance/partners/${id}`, { method: 'PATCH', body: patch, schema: FinancePartnerDetailSchema }),
     onSuccess: store,
   })
 }
@@ -112,7 +114,7 @@ function usePartnerArchiveMutation(action: 'archive' | 'unarchive') {
   const { $api } = useApi()
   const store = useStoreAfterWrite()
   return useMutation({
-    mutationFn: (id: number) => $api(`/api/v1/finance/partners/${id}/${action}`, { method: 'POST', schema: FinancePartnerSchema }),
+    mutationFn: (id: number) => $api(`/api/v1/finance/partners/${id}/${action}`, { method: 'POST', schema: FinancePartnerDetailSchema }),
     onSuccess: store,
   })
 }

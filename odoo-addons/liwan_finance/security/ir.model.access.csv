@@ -12,6 +12,7 @@ access_finance_journals_manage_journal,finance journals manage: account.journal,
 access_finance_audit_journals_manage_event,finance audit journals manage: liwan.finance.audit.event,model_liwan_finance_audit_event,group_cap_finance_journals_manage,0,0,1,0
 access_finance_taxes_manage_tax,finance taxes manage: account.tax,account.model_account_tax,group_cap_finance_taxes_manage,1,1,1,0
 access_finance_taxes_manage_tax_repartition_line,finance taxes manage: account.tax.repartition.line,account.model_account_tax_repartition_line,group_cap_finance_taxes_manage,1,1,1,0
+access_finance_taxes_manage_fiscal_position,finance taxes manage: account.fiscal.position,account.model_account_fiscal_position,group_cap_finance_taxes_manage,1,1,1,0
 access_finance_audit_taxes_manage_event,finance audit taxes manage: liwan.finance.audit.event,model_liwan_finance_audit_event,group_cap_finance_taxes_manage,0,0,1,0
 access_finance_payment_terms_manage_payment_term,finance payment_terms manage: account.payment.term,account.model_account_payment_term,group_cap_finance_payment_terms_manage,1,1,1,0
 access_finance_payment_terms_manage_payment_term_line,finance payment_terms manage: account.payment.term.line,account.model_account_payment_term_line,group_cap_finance_payment_terms_manage,1,1,1,1

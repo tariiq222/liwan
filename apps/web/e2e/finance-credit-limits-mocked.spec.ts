@@ -8,7 +8,7 @@ import {
   FinancePartnerCreditLimitSchema,
   FinanceSettingsSchema,
   type FinanceInvoiceDetail,
-  type FinancePartner,
+  type FinancePartnerDetail,
   type FinancePartnerCreditLimit,
   type FinancePartnerCreditLimitPatch,
   type FinanceSettings,
@@ -36,7 +36,7 @@ type Mode = 'manager' | 'viewer' | 'partnersOnly'
 let mode: Mode = 'manager'
 
 const COMPANY = { id: 1, name: 'ليوان' }
-const PARTNER: FinancePartner = {
+const PARTNER: FinancePartnerDetail = {
   id: 1,
   name: 'شركة النخبة للتجارة',
   vat: '300123456700003',
@@ -49,6 +49,8 @@ const PARTNER: FinancePartner = {
   customer: true,
   vendor: false,
   active: true,
+  fiscal_position_override: null,
+  effective_fiscal_position: null,
 }
 
 const SETUP = {
@@ -162,12 +164,13 @@ function makeInvoice(id: number, moveType: 'out_invoice' | 'out_refund'): Financ
     amount_residual: 1150,
     zatca_environment: null,
     ref: `REF-${id}`,
+    fiscal_position: null,
     debit_origin: null,
     credit_origin: null,
     zatca: null,
     lines: [{
       id: id * 10 + 1, name: 'استشارات', product: null, account: { id: 40, name: 'إيرادات' }, quantity: 1, price_unit: 1000,
-      discount: 0, taxes: [], price_subtotal: 1000, price_total: 1150, analytic_distribution: [], asset_profile: null, asset: null,
+      discount: 0, taxes: [], price_subtotal: 1000, price_total: 1150, analytic_distribution: [], asset_profile: null, asset: null, purchase_nature: null,
     }],
     approval: {
       required: false, status: 'not_required', frozen: false, request_id: null, revision: null, document_revision: 0,

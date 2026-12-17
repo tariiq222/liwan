@@ -21,6 +21,11 @@ const CODE_KEYS = {
   amount_exceeds_residual: 'amountExceedsResidual',
   journal_currency_mismatch: 'journalCurrencyMismatch',
   no_journal: 'noJournal',
+  purchase_nature_required: 'purchaseNatureRequired',
+  import_tax_mismatch: 'importTaxMismatch',
+  tax_setup_missing: 'taxSetupMissing',
+  fiscal_position_changed: 'fiscalPositionChanged',
+  invalid_tax_mapping: 'invalidTaxMapping',
 } as const
 
 export function financeErrorKey(code: string): string | null {

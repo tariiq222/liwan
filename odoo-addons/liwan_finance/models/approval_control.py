@@ -9,8 +9,10 @@ from odoo import SUPERUSER_ID, fields, models
 from odoo.exceptions import AccessError, LockError
 
 from . import posting_source
+from .fiscal_position import compute_revision
 from .payment_transaction import generated_credit, generated_invoice
 from .posting_gate import PostingRefused, is_period_locked
+from .purchase_tax import expected_fiscal_position
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_core.models.protected_write import marked
 
@@ -87,6 +89,7 @@ def lock_documents(docs):
     else:
         moves = docs
     lock(moves)
+    lock(moves.fiscal_position_id)
     lock(moves.line_ids)
     if payments:
         lock(intents)
@@ -158,10 +161,18 @@ def _facts(doc):
     lines = [(line.id, line.display_type, line.sequence, line.account_id.id, line.partner_id.id, line.name,
               line.product_id.id, line.product_uom_id.id, line.quantity, line.price_unit, line.discount,
               line.debit, line.credit, line.amount_currency, line.currency_id.id, line.date_maturity,
-              sorted(line.tax_ids.ids), line.tax_line_id.id, line.analytic_distribution, line.asset_profile_id.id)
+              sorted(line.tax_ids.ids), line.tax_line_id.id, line.analytic_distribution, line.asset_profile_id.id,
+              line.liwan_purchase_nature or False)
              for line in doc.line_ids.sorted('id')]
+    live_fpos = expected_fiscal_position(
+        doc.env, doc.company_id, doc.partner_id,
+        delivery=doc.partner_shipping_id or None, move_type=doc.move_type,
+    ) if doc.is_invoice(include_receipts=True) else doc.env['account.fiscal.position']
+    fpos_rev = compute_revision(doc.fiscal_position_id) if doc.fiscal_position_id else 0
+    live_fpos_rev = compute_revision(live_fpos) if live_fpos else 0
     return [*common, doc.move_type, doc.ref, doc.invoice_date, doc.invoice_date_due, doc.invoice_payment_term_id.id,
-            doc.invoice_currency_rate, doc.fiscal_position_id.id, doc.partner_bank_id.id, doc.reversed_entry_id.id,
+            doc.invoice_currency_rate, doc.fiscal_position_id.id, fpos_rev, live_fpos.id, live_fpos_rev,
+            doc.partner_bank_id.id, doc.reversed_entry_id.id,
             doc.debit_origin_id.id, doc.narration, doc.amount_total, lines]
 
 

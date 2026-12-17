@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import type { FinancePartner } from '@/composables/finance/useFinancePartners'
+import type { FinancePartnerDetail } from '@/composables/finance/useFinancePartners'
 
 // The partner record's facts as the aside PropertiesPanel. A missing value is the row's empty form (a dash, spoken as "no value");
-// tax and registration numbers read left to right inside the Arabic page.
-defineProps<{ partner: FinancePartner }>()
+// tax and registration numbers read left to right inside the Arabic page. Fiscal position rows show only when the caller reads taxes.
+defineProps<{ partner: FinancePartnerDetail }>()
 const { t } = useI18n()
+const { can } = useAccess()
+const canReadTaxes = computed(() => can('finance.taxes.read'))
 </script>
 
 <template>
@@ -17,5 +19,37 @@ const { t } = useI18n()
     <SharedPropertyRow :label="t('finance.partners.form.city')" :value="partner.city" />
     <SharedPropertyRow :label="t('finance.partners.form.state')" :value="partner.state?.name" />
     <SharedPropertyRow :label="t('finance.partners.form.country')" :value="partner.country?.name" />
+    <SharedPropertyRow
+      v-if="canReadTaxes"
+      :label="t('finance.partners.form.fiscalPositionEffective')"
+      data-testid="finance-partner-effective-fiscal-position"
+    >
+      <div v-if="partner.effective_fiscal_position" class="flex flex-wrap items-center gap-1.5">
+        <NuxtLink
+          :to="`/settings/apps/finance/fiscal-positions/${partner.effective_fiscal_position.id}`"
+          class="font-medium text-primary hover:underline"
+        >
+          {{ partner.effective_fiscal_position.name }}
+        </NuxtLink>
+        <SharedStatusBadge
+          size="sm"
+          :tone="partner.fiscal_position_override ? 'info' : 'neutral'"
+          :label="t(partner.fiscal_position_override ? 'finance.partners.form.fiscalPositionModeManual' : 'finance.partners.form.fiscalPositionModeAuto')"
+        />
+      </div>
+      <span v-else class="text-muted">{{ t('finance.partners.form.fiscalPositionAuto') }}</span>
+    </SharedPropertyRow>
+    <SharedPropertyRow
+      v-if="canReadTaxes && partner.fiscal_position_override"
+      :label="t('finance.partners.form.fiscalPositionOverride')"
+      data-testid="finance-partner-fiscal-position-override"
+    >
+      <NuxtLink
+        :to="`/settings/apps/finance/fiscal-positions/${partner.fiscal_position_override.id}`"
+        class="font-medium text-primary hover:underline"
+      >
+        {{ partner.fiscal_position_override.name }}
+      </NuxtLink>
+    </SharedPropertyRow>
   </SharedPropertiesPanel>
 </template>
