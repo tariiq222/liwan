@@ -60,7 +60,7 @@ Storybook في `apps/web` يعرض المكونات المتكررة وتوكن�
 | --- | --- |
 | الإعداد | `apps/web/.storybook/main.ts`، `preview.ts` |
 | الاستيرادات التلقائية | تُولَّد من `.nuxt/imports.d.ts` و`.nuxt/components.d.ts` في `nuxt-imports.mjs` |
-| بدائل Nuxt | `apps/web/.storybook/nuxt-shims.ts`؛ البناء يفشل إذا استدعى كود التطبيق واجهة Nuxt بلا بديل |
+| بدائل Nuxt | `apps/web/.storybook/nuxt-shims.ts`؛ البناء يفشل إذا استدعى كود التطبيق واجهة Nuxt بلا بديل هنا ولا مزوّد مستورد تلقائيًا من `@nuxt/ui` |
 | القصص | `apps/web/stories/**`؛ كل قصة مكوّن تذكر سياقها الحقيقي بـ `storyContext('ملف:سطر')` |
 | البيانات والـ API | `apps/web/stories/fixtures/**` تمر عبر مخططات `@liwan/contracts`؛ `apps/web/stories/handlers/api.ts` يحاكي `/api/v1` عبر MSW |
 | قائمة التغطية | `STORYBOOK_COMPONENTS` في `tools/ui_policy.py` |
@@ -76,13 +76,13 @@ Storybook في `apps/web` يعرض المكونات المتكررة وتوكن�
 
 | الملف | الغرض | يُراقبه |
 | --- | --- | --- |
-| `nuxt-shims.ts` | بدائل واجهات Nuxt وقت التشغيل (`useFetch`، `useState`، `useRoute`… راجع §4 في المواصفة) | فحص `nuxt-imports.mjs` وقت البناء يفشل إذا استدعى كود التطبيق واجهة بلا بديل هنا |
+| `nuxt-shims.ts` | بدائل واجهات Nuxt وقت التشغيل (`useFetch`، `useState`، `useRoute`… راجع §4 في المواصفة) | فحص `nuxt-imports.mjs` وقت البناء يفشل إذا استدعى كود التطبيق واجهة بلا بديل هنا ولا مزوّد مستورد تلقائيًا من `@nuxt/ui` مثل `useAppConfig` |
 | `nuxt-ui-imports-shim.mjs` | يوفّر `#imports` لداخليات Nuxt UI (`useAsyncData`، `onNuxtReady`…) التي لا يغطيها بديل `@nuxt/ui` نفسه | يُستخدم عبر alias `#imports` في `main.ts`؛ أي فشل في تحميله يظهر فورًا كخطأ بناء |
-| `nuxt-icon-client-bundle-shim.mjs` | يسجّل مجموعة lucide الكاملة عبر `addCollection` بدل حزمة العميل المولَّدة من `#build/nuxt-icon-client-bundle` | يُستدعى في `preview.ts` قبل أي عرض؛ راجع حد الانحراف أدناه |
+| `nuxt-icon-client-bundle-shim.mjs` | يسجّل مجموعة lucide الكاملة ومجموعتي `sadu` و`liwan` المخصصتين من `assets/icons` عبر `addCollection` بدل حزمة العميل المولَّدة من `#build/nuxt-icon-client-bundle` | يُستدعى في `preview.ts` قبل أي عرض؛ راجع حد الانحراف أدناه |
 | مُلحق استبدال `import.meta.*` | يستبدل `import.meta.server/client/dev` داخل `node_modules` لأن Vite dev-server يتجاوز ملفات `.js` الصالحة هناك | `importMetaEnvShim()` في `main.ts` |
 | متغيرات `defineNuxtConfig`/`defineAppConfig` العامة واستعادة خيارات الأيقونة | تُبقي `nuxt.config.ts`/`app.config.ts` الحقيقيين قابلين للاستيراد كما هما، وتستعيد `cssSelectorPrefix`/`collections` التي يوفرها Nuxt عادة | أعلى `main.ts` وداخل خيارات `ui()` فيه |
 
-**حد معروف — تعتيم الأيقونات:** يسجّل Storybook مجموعة lucide كاملة، بينما يشحن التطبيق فعليًا حزمة العميل الممسوحة فقط مع `icon: { fallbackToApi: false }` في `nuxt.config.ts`. أيقونة غائبة عن مسح التطبيق قد تظهر في Storybook ولا تظهر في التطبيق نفسه؛ هذا التعتيم متعمّد لسرعة العرض وليس خطأ في البديل.
+**حد معروف — تعتيم الأيقونات:** يسجّل Storybook مجموعة lucide كاملة ومجموعتي `sadu` و`liwan` المخصصتين، بينما يشحن التطبيق فعليًا حزمة العميل الممسوحة فقط مع `icon: { fallbackToApi: false }` في `nuxt.config.ts`. أيقونة غائبة عن مسح التطبيق قد تظهر في Storybook ولا تظهر في التطبيق نفسه؛ هذا التعتيم متعمّد لسرعة العرض وليس خطأ في البديل.
 
 حدود معروفة أخرى: الـ bus وmiddleware المسارات وplugins Nuxt غير محاكاة؛ كاش `useFetch` في البدائل مبسّط؛ أرشفة المشروع في `ProjectMenu` تعرض خطأ 422 بدل النجاح.
 

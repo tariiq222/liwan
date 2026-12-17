@@ -7,7 +7,7 @@ const manifest: AppManifest = {
   feature: 'ai.enabled',
   routePrefixes: ['/ai'],
   appCard: { category: 'team', plan: 'included' },
-  rail: [{ id: 'ai', labelKey: 'nav.ai', shortLabelKey: 'nav.rail.ai', icon: 'i-lucide-sparkles', to: '/ai', order: 60, core: 1 }],
+  rail: [{ id: 'ai', labelKey: 'nav.ai', shortLabelKey: 'nav.rail.ai', icon: 'i-lucide-sparkles', to: '/ai', order: 60, unpinned: true }],
   nav: [
     { to: '/ai', labelKey: 'nav.ai', icon: 'i-lucide-sparkles', shortcut: 'q', goKey: 'i', capability: 'ai.use' },
   ],

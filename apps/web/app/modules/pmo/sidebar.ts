@@ -12,7 +12,6 @@ const needsAttention = (route: AppSidebarRoute) => onPath(route, '/projects') &&
  * (at risk and off track together) is also a row, because it is the one answer to "what should I look at".
  */
 export const projectsSidebar: AppSidebarMenu = {
-  create: 'new-project',
   rows: [
     {
       id: 'project-dashboard', labelKey: 'nav.overview', icon: 'i-lucide-chart-no-axes-combined', to: { path: '/projects/dashboard' },
