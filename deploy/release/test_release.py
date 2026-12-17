@@ -46,8 +46,8 @@ BUILDS = ''.join(f'{REGISTRY}/{name}\t{name}\t{name[6:]}\tDockerfile\t.\t\n' for
 RELEASE_MANIFEST_IMAGE = {'odoo': 'liwan-odoo', 'web': 'liwan-web', 'guard': 'liwan-guard'}
 
 
-def document(commit, platforms=('linux/amd64', 'linux/arm64')):
-    first = ARM64 if 'linux/arm64' in platforms else AMD64  # release 23 names the arm64 digest when it lists arm64; an amd64-only document, the amd64 one
+def document(commit, platforms=('linux/amd64',)):  # what publish.sh writes; other platform sets are reader coverage
+    first = ARM64 if 'linux/arm64' in platforms else AMD64  # `images` names the arm64 digest when a document lists arm64, else the amd64 one
     images = {reference: f'{REGISTRY}/{reference}@{first}' for reference in REFERENCES}
     return {'schemaVersion': 1, 'commit': commit,
             'release': {'releaseId': f'r{commit[:12]}', 'liwanCommit': commit, 'odooCommit': 'd' * 40,
@@ -862,7 +862,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertFalse(self.product_pulls() or self.compose_stops() or self.worker_mutations())
 
     def test_a_carrier_without_amd64_is_not_published_on_any_host(self):
-        # The carrier of a release written before 23 holds linux/arm64 alone: it cannot be read, so it is refused
+        # A carrier published before the build moved to amd64 holds linux/arm64 alone: it cannot be read, so it is refused
         # before anything stops, whatever the host.
         self.carrier_platforms = ('linux/arm64',)
         for machine in ('x86_64', 'aarch64'):
@@ -873,6 +873,7 @@ class ReleaseTest(unittest.TestCase):
                 self.assertFalse(self.product_pulls() or self.compose_stops() or self.worker_mutations())
 
     def test_the_carrier_is_read_as_amd64_on_every_host(self):
+        self.document = document(NEW, platforms=('linux/amd64', 'linux/arm64'))  # generic reader coverage: a document listing both
         for machine in ('x86_64', 'aarch64'):
             with self.subTest(machine=machine):
                 self.machine = machine
@@ -946,6 +947,7 @@ class ReleaseTest(unittest.TestCase):
 
     # --- architectures -------------------------------------------------------------------------------------
     def test_host_pulls_the_digest_of_its_own_architecture(self):
+        self.document = document(NEW, platforms=('linux/amd64', 'linux/arm64'))  # generic reader coverage: a document listing both
         for machine, digest in (('x86_64', AMD64), ('aarch64', ARM64), ('arm64', ARM64)):
             with self.subTest(machine=machine):
                 self.machine = machine
@@ -955,6 +957,7 @@ class ReleaseTest(unittest.TestCase):
                 self.serve(OLD)
 
     def test_missing_architecture_is_refused_before_anything_stops(self):
+        self.document = document(NEW, platforms=('linux/amd64', 'linux/arm64'))  # generic reader coverage: a document listing both
         self.machine = 'aarch64'
         del self.document['platforms']['liwan-guard']['linux/arm64']
         self.assertEqual(self.main(), release.EXIT_REFUSED)

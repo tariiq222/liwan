@@ -1107,7 +1107,7 @@ case "$1 $2 $3" in
     echo "${tag%:*}@sha256:$(printf '%s' "$tag" | shasum -a 256 | cut -d' ' -f1)"; exit 0 ;;
   "create "*)
     [ -z "${STUB_CREATE_FAILS:-}" ] || { echo "ERROR: cannot create" >&2; exit 1; }
-    # STUB_CARRIER_PLATFORMS: the platforms the carrier image holds (a release before 23 holds linux/arm64 alone).
+    # STUB_CARRIER_PLATFORMS: the platforms the carrier image holds (a carrier published before the build moved to amd64 holds linux/arm64 alone).
     platform=""; for arg in "$@"; do [ "${prev:-}" = --platform ] && platform="$arg"; prev="$arg"; done
     case ",${STUB_CARRIER_PLATFORMS-linux/amd64}," in *",$platform,"*) ;; *) echo "ERROR: no matching manifest for $platform" >&2; exit 1 ;; esac
     # A local store: an image already in it is not refreshed by a buildx --push, only by a forced pull.
@@ -1268,7 +1268,7 @@ esac
         self.assertEqual(self.outputs()['state'], 'build')
 
     def test_an_existing_valid_document_that_records_amd64_is_final(self):
-        # A commit published for amd64 stays as it is, and release 23 (arm64 and amd64) too. A rerun rebuilds
+        # A commit published for amd64 stays as it is, and so would a document covering both. A rerun rebuilds
         # nothing, pushes nothing, writes nothing and still tells staging (state `published`).
         for name, platforms in (('amd-only', ['linux/amd64']), ('both', ['linux/arm64', 'linux/amd64'])):
             folder, _ = self.document(name, platforms)
@@ -1300,7 +1300,7 @@ esac
 
     def test_a_document_that_cannot_be_read_from_the_registry_is_never_replaced(self):
         # An unreadable document might be final: the run stops instead of treating it as absent. That includes the
-        # carrier of a release before 23, which holds linux/arm64 alone.
+        # carrier published before the build moved to amd64, which holds linux/arm64 alone.
         folder, _ = self.document('amd-only', ['linux/amd64'])
         for name, env in (('create fails', {'STUB_CREATE_FAILS': '1'}), ('arm64-only carrier', {'STUB_CARRIER_PLATFORMS': 'linux/arm64'})):
             for command in ('check', 'push', 'release'):

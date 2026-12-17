@@ -23,11 +23,11 @@
 #                  /release.json. `images` of the document names the digest of each image; `platforms` records it
 #                  under linux/amd64.
 # A document is final once a host could use it: valid for the commit and recording linux/amd64. A final document is never
-# rebuilt or rewritten, release 19.0.1.0.23 (which also covers linux/arm64) included. A host requires only its own platform
-# (deploy/release/source.py). A document that is readable but not valid for the commit, or does not record amd64, is not
-# final and is replaced. A carrier that cannot be read from the registry, including one without a linux/amd64 image
-# (fetch_document asks for that platform: every carrier written before release 23 is arm64 only), stops the run, because
-# the document might be final.
+# rebuilt or rewritten. A host requires only its own platform (deploy/release/source.py). A document that is readable but
+# not valid for the commit, or does not record amd64, is not final and is replaced. A carrier that cannot be read from the
+# registry, including one without a linux/amd64 image (fetch_document asks for that platform: every carrier published
+# before this script built for amd64 is arm64 only), stops the run, because the document might be final. The registry
+# tags are `<image>:<commit>`, which a later run overwrites: use one release tag per commit.
 # Because the tags are written only after the scan, a failed scan leaves no unscanned image in the registry.
 # Docker comes from the environment; nothing here names a socket. The job token is read from the environment and never
 # placed in an argument.

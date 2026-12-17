@@ -15,9 +15,8 @@ compatibility evidence that names this workflow run, not a human review. ``image
 published image, including the ones the release manifest format has no field for (proxy, AI egress,
 mail relay), each by the digest of its image (a document has one digest per image there). ``platforms`` carries, for
 the same references, the digest of the image of each architecture the document covers: ``linux/amd64`` alone for every
-document the publish workflow writes now (every LiwanOS server is x86_64); release 19.0.1.0.23 covers ``linux/arm64`` and
-``linux/amd64`` and the ones before it ``linux/arm64`` alone, and the reader still accepts all of them. Every reference
-covers the same architectures, and a host pulls the image of its own architecture. The document has no
+document the publish workflow writes (every LiwanOS server is x86_64); the reader also accepts a document that covers
+``linux/arm64`` or both. Every reference covers the same architectures, and a host pulls the image of its own architecture. The document has no
 signature: its trust is the registry write credential and the GitHub ``release/*`` tag commit (on ``main``) it names
 (plan decision D17).
 
