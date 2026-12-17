@@ -350,16 +350,16 @@
           "label": "Scheduled entries in a locked period",
           "options": {
             "refuse_notify": "Hold and notify",
-            "refuse_notifyHint": "Hold the scheduled draft and send a notification when its date falls in a locked period; the series pauses until resolved.",
+            "refuse_notifyHint": "Hold the due draft and send a notification when its date falls in a locked period, while future periodic occurrences continue as scheduled.",
             "next_open_day": "Post on the first open date",
-            "next_open_dayHint": "Post scheduled entries and vendor bills on the first open day after the lock. Locked customer invoices are always held."
+            "next_open_dayHint": "Post scheduled journal entries on the first open day after the lock. Vendor bills follow their own purchase document date policy, and locked customer invoices are always held."
           }
         },
         "assets_draft_in_locked_period": "Some draft assets start depreciating in a locked period. Review those assets before switching to refusal."
       },
       "recurringDisable": {
         "title": "Turn off recurring transactions?",
-        "description": "1 scheduled document will be held at its next posting date while this section is off. Turn it off? | {count} scheduled documents will be held at their next posting date while this section is off. Turn it off?",
+        "description": "1 active periodic schedule will be stopped immediately and will not resume automatically. Turn off this section? | {count} active periodic schedules will be stopped immediately and will not resume automatically. Turn off this section?",
         "confirm": "Turn off section"
       },
       "modules": {
@@ -647,7 +647,7 @@
         "author_unauthorized": "Scheduled posting was held because the scheduling author no longer has posting permission.",
         "invoice_date_past": "Scheduled posting was held because the sales invoice is dated before today.",
         "zatca_not_onboarded": "Scheduled posting was held because the sales journal is not onboarded to ZATCA.",
-        "supplier_invoice_required": "Scheduled posting was held because the vendor bill needs a vendor reference before posting.",
+        "supplier_invoice_required": "Scheduled posting was held because taxed vendor bills require reviewing the supplier tax invoice and posting manually.",
         "feature_not_included": "Scheduled posting was held because the subscription does not include Finance writes.",
         "module_disabled": "Scheduled posting was held because the recurring transactions section is turned off.",
         "posting_failed": "Scheduled posting was held due to an accounting validation error."
@@ -661,7 +661,7 @@
         "author_unauthorized": "Update the schedule as a user with posting permission, or post manually.",
         "invoice_date_past": "Update the invoice date to today or a future date, then post or reschedule.",
         "zatca_not_onboarded": "Onboard the sales journal to ZATCA in Finance settings and retry.",
-        "supplier_invoice_required": "Enter the vendor invoice reference on the draft, then post or reschedule.",
+        "supplier_invoice_required": "Review the draft details and tax amounts against the supplier tax invoice, then post it manually.",
         "feature_not_included": "Review the subscription in account settings, then post or reschedule.",
         "module_disabled": "Turn on recurring transactions in Finance settings, or post the document manually.",
         "posting_failed": "Review the document details and lines, then post manually or reschedule."
@@ -726,7 +726,7 @@
         "title": "Generate entry from template",
         "details": "New entry details",
         "partnerOverride": "Override partner for all lines (optional)",
-        "partnerHint": "Applied to template lines that do not already specify a partner.",
+        "partnerHint": "When selected, this partner is applied to all lines of the generated entry.",
         "amountsTitle": "Input line amounts",
         "amountsHint": "Enter an amount for each input line; computed lines are calculated automatically.",
         "allComputed": "All lines in this template are computed automatically and need no input amounts.",

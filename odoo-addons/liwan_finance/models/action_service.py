@@ -97,11 +97,10 @@ class LiwanFinanceActions(models.AbstractModel):
             onboarding = self._liwan_zatca_posting_block(invoice)
             transition = 'approval_frozen' if invoice.liwan_approval_request_id else None
             offers += self._liwan_schedule_offers(invoice, 'invoices', transition)
-            offers += [
-                ('edit', 'finance.invoices.manage', transition),
-                ('delete', 'finance.invoices.manage', transition),
-                ('post', 'finance.invoices.post', locked or post_block(invoice) or onboarding),
-            ]
+            offers.append(('edit', 'finance.invoices.manage', transition))
+            if not invoice._liwan_has_recurring_copies():
+                offers.append(('delete', 'finance.invoices.manage', transition))
+            offers.append(('post', 'finance.invoices.post', locked or post_block(invoice) or onboarding))
         elif not final:
             offers.append(('reset_to_draft', 'finance.invoices.post', transition))
         if invoice.state != 'cancel' and not final:
@@ -145,11 +144,10 @@ class LiwanFinanceActions(models.AbstractModel):
         if entry.state == 'draft':
             frozen = 'approval_frozen' if entry.liwan_approval_request_id else None
             offers += self._liwan_schedule_offers(entry, 'entries', frozen)
-            offers += [
-                ('edit', 'finance.entries.manage', frozen),
-                ('delete', 'finance.entries.manage', frozen),
-                ('post', 'finance.entries.post', locked or post_block(entry)),
-            ]
+            offers.append(('edit', 'finance.entries.manage', frozen))
+            if not entry._liwan_has_recurring_copies():
+                offers.append(('delete', 'finance.entries.manage', frozen))
+            offers.append(('post', 'finance.entries.post', locked or post_block(entry)))
         elif entry.state == 'posted':
             reconciled = entry.line_ids.filtered(lambda line: line.matched_debit_ids or line.matched_credit_ids)
             can_post = self.env['liwan.access.service']._liwan_has_capability(

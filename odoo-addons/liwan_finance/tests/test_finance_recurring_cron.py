@@ -140,10 +140,12 @@ class TestFinanceRecurringCron(RecurringCase):
                 self.assertEqual(result.status_code, 200, result.text)
                 self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
             self.assertRefused(self.api('PUT', f'{path}/schedule', json={'auto_post': 'monthly', 'until': None}), 422, 'approval_frozen')
+        pending_rev = pending.liwan_control_revision
         with patch.object(type(stopped), 'try_lock_for_update', autospec=True,
                           side_effect=lambda doc: doc.browse() if doc == stopped else doc):
             self.run_cron()
-        self.assertEqual((pending.liwan_hold_reason, pending.auto_post_origin_id), ('approval_required', pending))
+        self.assertEqual((pending.liwan_hold_reason, pending.auto_post_origin_id, pending.liwan_recurring_anchor_date,
+                          pending.liwan_control_revision), ('approval_required', pending, self.today, pending_rev))
         self.assertFalse(self.copies(pending).liwan_approval_request_id)
         self.assertEqual(accepted.state, 'posted')
         self.assertEqual(stopped.auto_post, 'monthly')
@@ -415,3 +417,133 @@ class TestFinanceRecurringCron(RecurringCase):
         self.assertEqual(posted.json()['state'], 'posted')
         self.assertIsNone(posted.json()['schedule']['held'])
         self.assertEqual(self.copies(entry), copy)
+
+    def test_origin_unlink_refused_and_orphaned_copy_fails_closed_for_segregation(self):
+        revision = self.configure(modules={'approvals': True})['revision']
+        self.assertEqual(self.api('POST', '/api/v1/finance/approval-processes/entry/default', json={'revision': revision}).status_code, 201)
+        self.configure(policy={'entry': {'segregation': 'creator_cannot_post'}})
+        caps = ['finance.entries.read', 'finance.entries.manage', 'finance.entries.post', 'finance.approvals.review']
+        user_a = self.user_with('r1_seg_origin_a', caps)
+        user_b = self.user_with('r1_seg_origin_b', caps)
+        self.authenticate(user_a.login, PASSWORD)
+        created = self.api('POST', '/api/v1/finance/entries', json={
+            'journal_id': self._journal(self.company, 'general').id, 'date': str(self.today), 'ref': 'SEG-ORIG',
+            'lines': [
+                {'account_id': self.account('101001').id, 'name': 'Rent', 'debit': 40},
+                {'account_id': self.account('500001').id, 'name': 'Rent', 'credit': 40},
+            ],
+        })
+        self.assertEqual(created.status_code, 201, created.text)
+        m1 = self.env['account.move'].browse(created.json()['id'])
+        self.assertEqual(self.api('PUT', f'/api/v1/finance/entries/{m1.id}/schedule',
+                                  json={'auto_post': 'monthly', 'until': None}).status_code, 200)
+        self.run_cron()
+        self.assertEqual((m1.state, m1.liwan_hold_reason), ('draft', 'poster_required'))
+        m2 = self.copies(m1).ensure_one()
+        self.assertEqual((m2.create_uid, m2.auto_post_origin_id, m2.liwan_recurring_author_id),
+                         (self.env.ref('base.user_root'), m1, user_a))
+        # Origin with recurring copies hides delete in action projection and refuses API + ORM unlink.
+        detail_m1 = self.api('GET', f'/api/v1/finance/entries/{m1.id}').json()
+        self.assertNotIn('delete', detail_m1['allowed_actions'])
+        self.assertNotIn('delete', [item['action'] for item in detail_m1['blocked_actions']])
+        self.assertRefused(self.api('DELETE', f'/api/v1/finance/entries/{m1.id}'), 422, 'has_recurring_copies')
+        with self.assertRaises(PostingRefused) as refused, self.env.cr.savepoint():
+            m1.with_user(user_a).unlink()
+        self.assertEqual(refused.exception.code, 'has_recurring_copies')
+        self.assertTrue(m1.exists())
+        # Same unlink protection applies to held periodic draft bills/invoices.
+        self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
+        bill_draft = self.create_invoice(self.bill_body(invoice_date=str(self.today)))
+        self.assertEqual(self.api('PUT', f"{INVOICES}/{bill_draft['id']}/schedule",
+                                  json={'auto_post': 'monthly', 'until': None}).status_code, 200)
+        self.run_cron()
+        bill_detail = self.api('GET', f"{INVOICES}/{bill_draft['id']}").json()
+        self.assertNotIn('delete', bill_detail['allowed_actions'])
+        self.assertRefused(self.api('DELETE', f"{INVOICES}/{bill_draft['id']}"), 422, 'has_recurring_copies')
+        # Even if auto_post_origin_id were ever cleared on a superuser-created copy, segregation fails closed.
+        self.env.cr.execute('UPDATE account_move SET auto_post_origin_id = NULL WHERE id = %s', (m2.id,))
+        self.env.invalidate_all()
+        self.assertFalse(m2.auto_post_origin_id)
+        self.assertEqual((m2.create_uid, m2.liwan_recurring_author_id), (self.env.ref('base.user_root'), user_a))
+        for login in (user_a.login, user_b.login):
+            self.authenticate(login, PASSWORD)
+            self.assertRefused(self.api('POST', f'/api/v1/finance/entries/{m2.id}/post', json={}), 403, 'segregation_violation')
+        # Under create_approve_post, User A is also blocked from approving the orphaned copy.
+        self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
+        self.configure(policy={'entry': {'approval': 'always', 'segregation': 'create_approve_post'}})
+        self.authenticate(user_b.login, PASSWORD)
+        m2_detail = self.api('GET', f'/api/v1/finance/entries/{m2.id}').json()
+        submitted = self.api('POST', f'/api/v1/finance/entries/{m2.id}/approval/submit', json={
+            'document_revision': m2_detail['approval']['document_revision'],
+        })
+        self.assertEqual(submitted.status_code, 201, submitted.text)
+        approval = submitted.json()['approval']
+        for login in (user_a.login, MANAGER_LOGIN):
+            self.authenticate(login, PASSWORD if login == user_a.login else MANAGER_PASSWORD)
+            self.assertRefused(self.api('POST', f'/api/v1/finance/entries/{m2.id}/approval/approve', json={
+                'request_id': approval['request_id'], 'revision': approval['revision'],
+            }), 403, 'segregation_violation')
+
+    def test_untaxed_bill_holds_when_first_open_day_is_future_or_bill_is_approved(self):
+        # (a) Lock covers today so first_open_period resolves to tomorrow (> today): hold period_locked cleanly.
+        today_bill = self.env['account.move'].browse(self.create_invoice(self.bill_body(
+            invoice_date=str(self.today),
+            lines=[{'name': 'Untaxed', 'quantity': 1, 'price_unit': 50, 'tax_ids': []}],
+        ))['id'])
+        today_bill.with_user(self.manager).auto_post = 'monthly'
+        self.force_lock(str(self.today))
+        self.run_cron()
+        self.assertEqual((today_bill.state, today_bill.date, today_bill.auto_post, today_bill.liwan_hold_reason),
+                         ('draft', self.today, 'no', 'period_locked'))
+        # (b) Approved untaxed bill whose period is locked after approval must hold period_locked, never redate.
+        self.company.fiscalyear_lock_date = False
+        self.user_with('r1_bill_lock_checker', ['finance.approvals.review', 'finance.invoices.read'])
+        revision = self.configure(modules={'approvals': True})['revision']
+        self.assertEqual(self.api('POST', '/api/v1/finance/approval-processes/vendor_bill/default',
+                                  json={'revision': revision}).status_code, 201)
+        self.configure(policy={'vendor_bill': {'approval': 'always', 'segregation': 'off'}},
+                       locked_bill_date='first_open_period')
+        past = date(self.today.year - 1, 3, 15)
+        approved_bill = self.env['account.move'].browse(self.create_invoice(self.bill_body(
+            invoice_date=str(past),
+            lines=[{'name': 'Untaxed approved', 'quantity': 1, 'price_unit': 75, 'tax_ids': []}],
+        ))['id'])
+        approved_date = approved_bill.date
+        path = f'{INVOICES}/{approved_bill.id}'
+        scheduled = self.api('PUT', f'{path}/schedule', json={'auto_post': 'monthly', 'until': None})
+        self.assertEqual(scheduled.status_code, 200, scheduled.text)
+        approval = self.api('POST', f'{path}/approval/submit', json={
+            'document_revision': scheduled.json()['approval']['document_revision'],
+        }).json()['approval']
+        self.authenticate('r1_bill_lock_checker', PASSWORD)
+        self.assertEqual(self.api('POST', f'{path}/approval/approve', json={
+            'request_id': approval['request_id'], 'revision': approval['revision'],
+        }).status_code, 200)
+        self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
+        self.force_lock(str(approved_date))
+        self.run_cron()
+        self.assertEqual((approved_bill.state, approved_bill.date, approved_bill.auto_post, approved_bill.liwan_hold_reason),
+                         ('draft', approved_date, 'no', 'period_locked'))
+        self.assertEqual(approved_bill.liwan_approval_request_id.state, 'done')
+
+    def test_held_month_end_origin_keeps_anchor_after_manual_post_on_later_day(self):
+        jan31 = date(self.today.year - 1, 1, 31)
+        feb_end = jan31 + relativedelta(months=1)
+        mar31 = date(jan31.year, 3, 31)
+        feb5 = date(jan31.year, 2, 5)
+        origin = self.draft_entry(jan31)
+        origin.with_user(self.manager).auto_post = 'monthly'
+        self.force_lock(str(jan31))
+        self.run_cron()
+        self.assertEqual((origin.state, origin.auto_post, origin.liwan_hold_reason, origin.liwan_recurring_anchor_date),
+                         ('draft', 'no', 'period_locked', jan31))
+        feb_copy = self.copies(origin).ensure_one()
+        self.assertEqual(feb_copy.date, feb_end)
+        self.company.fiscalyear_lock_date = False
+        origin.write({'date': feb5})
+        origin.action_post()
+        self.assertEqual((origin.state, origin.date, origin.liwan_recurring_anchor_date), ('posted', feb5, jan31))
+        self.run_cron()
+        self.assertEqual(feb_copy.state, 'posted')
+        copies = self.copies(origin)
+        self.assertEqual(copies.mapped('date'), [feb_end, mar31])

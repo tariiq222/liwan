@@ -135,7 +135,7 @@ export function useEntryRecord() {
     editing,
     edit,
     backTo,
-    scheduleTo: computed(() => validId.value ? recordChildTo(`${entryRecordPath(id.value)}/schedule`, route.query, [ENTRIES_PATH], route.hash) : null),
+    scheduleTo: computed(() => validId.value ? recordChildTo(`${entryRecordPath(id.value)}/schedule`, route.query, [ENTRIES_PATH, TEMPLATES_PATH], route.hash) : null),
     scheduleOriginTo: computed(() => {
       const originId = entry.value?.schedule.origin_id
       return originId && originId !== entry.value?.id ? { path: entryRecordPath(originId), query: { returnTo: backTo.value } } : null

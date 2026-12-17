@@ -25,7 +25,7 @@ const meta = {
   parameters: {
     layout: 'padded',
     a11y: { test: 'error' },
-    ...storyContext('apps/web/app/pages/finance/accounting/entries/[id]/schedule.vue:31', 'نموذج جدولة الترحيل والتكرار لمسودة قيد أو فاتورة عميل أو فاتورة مورد في صفحة الجدولة المخصّصة.'),
+    ...storyContext('apps/web/app/pages/finance/accounting/entries/[id]/schedule.vue:32', 'نموذج جدولة الترحيل والتكرار لمسودة قيد أو فاتورة عميل أو فاتورة مورد في صفحة الجدولة المخصّصة.'),
   },
   args: {
     family: 'entries',

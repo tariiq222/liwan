@@ -37,7 +37,7 @@ const saved = ref(false)
 const error = ref('')
 
 const periodic = computed(() => isPeriodicSchedule(draft.autoPost))
-const dirty = computed(() => !saved.value && (props.schedule.auto_post === 'no' || scheduleDraftDirty(draft, baseline.value)))
+const dirty = computed(() => !saved.value && scheduleDraftDirty(draft, baseline.value))
 const errors = computed(() => validateScheduleDraft(draft, props.recordDate))
 const shown = computed(() => attempted.value ? errors.value : null)
 const pending = computed(() => saveSchedule.isPending.value)

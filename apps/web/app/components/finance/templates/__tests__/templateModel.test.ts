@@ -122,13 +122,33 @@ describe('template generate draft & payload', () => {
 
     draft.until = '2027-12-31'
     expect(hasGenerateErrors(validateGenerateDraft(draft))).toBe(false)
-    const body = buildGeneratePayload(draft)
+    const body = buildGeneratePayload(draft, stored.ref)
     expect(FinanceTemplateEntryCreateSchema.parse(body)).toEqual({
       date: '2026-12-31',
       ref: 'RENT',
       amounts: [{ sequence: 1, amount: 12000 }],
       schedule: { auto_post: 'monthly', until: '2027-12-31' },
     })
+  })
+
+  it('sends empty ref when clearing a non-empty template default ref and omits ref when both are empty', () => {
+    const draft = generateDraftFromTemplate(stored)
+    draft.date = '2026-12-31'
+    draft.amounts[0]!.amount = '12000'
+    draft.ref = '   '
+    const cleared = buildGeneratePayload(draft, stored.ref)
+    expect(FinanceTemplateEntryCreateSchema.parse(cleared)).toEqual({
+      date: '2026-12-31',
+      ref: '',
+      amounts: [{ sequence: 1, amount: 12000 }],
+    })
+
+    const noDefault = buildGeneratePayload(draft, '')
+    expect(FinanceTemplateEntryCreateSchema.parse(noDefault)).toEqual({
+      date: '2026-12-31',
+      amounts: [{ sequence: 1, amount: 12000 }],
+    })
+    expect('ref' in noDefault).toBe(false)
   })
 
   it('maps template-specific error codes', () => {

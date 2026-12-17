@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import FinanceScheduleForm from '@/components/finance/schedule/FinanceScheduleForm.vue'
 import { ENTRIES_PATH, entryRecordPath, entryTitle } from '@/components/finance/accounting/entryPaths'
+import { TEMPLATES_PATH } from '@/components/finance/templates/templateModel'
 import { readFinanceActions } from '@/components/finance/financeActions'
 import { useFinanceEntry } from '@/composables/finance/useFinanceEntries'
 import { recordParentTo } from '@/utils/recordListOrigin'
@@ -19,7 +20,7 @@ const blockedReason = computed(() => actions.value?.blockedReason('schedule') ??
 const title = computed(() => entry.value ? entryTitle(entry.value, t('financeAccounting.draftNumber')) : undefined)
 const backTo = computed(() => validId.value ? recordParentTo(entryRecordPath(id.value), {
   ...route.query, listOrigin: route.query.listOrigin ?? route.query.returnTo ?? null,
-}, [ENTRIES_PATH], route.hash) : ENTRIES_PATH)
+}, [ENTRIES_PATH, TEMPLATES_PATH], route.hash) : ENTRIES_PATH)
 const saved = () => navigateTo(backTo.value, { replace: true })
 </script>
 

@@ -110,10 +110,26 @@ def segregation(doc):
     return policy(doc).segregation if enabled(doc) else 'off'
 
 
+def _is_root(uid):
+    return uid == SUPERUSER_ID
+
+
 def creators(doc):
-    if doc._name == 'account.move' and doc.auto_post_origin_id and doc.auto_post_origin_id != doc:
-        return set((doc.auto_post_origin_id.create_uid | doc.liwan_recurring_author_id).ids)
+    if doc._name == 'account.move':
+        if doc.auto_post_origin_id and doc.auto_post_origin_id != doc:
+            return set((doc.auto_post_origin_id.create_uid | doc.liwan_recurring_author_id).ids)
+        return set((doc.create_uid | doc.liwan_recurring_author_id).ids)
     return set(legs(doc).create_uid.ids)
+
+
+def unknown_creator(doc):
+    if not all(leg.create_uid for leg in legs(doc)):
+        return True
+    if doc._name != 'account.move':
+        return False
+    if doc.auto_post_origin_id and doc.auto_post_origin_id != doc:
+        return not doc.auto_post_origin_id.create_uid or not doc.liwan_recurring_author_id
+    return _is_root(doc.create_uid.id)
 
 
 def exposure(doc):
@@ -286,10 +302,7 @@ def post_block(doc):
     if not doc._liwan_posting_kind().policy or not enabled(doc):
         return None
     rule = segregation(doc)
-    if rule != 'off' and (not all(leg.create_uid for leg in legs(doc)) or doc.env.uid in creators(doc) or (
-        doc._name == 'account.move' and doc.auto_post_origin_id and doc.auto_post_origin_id != doc
-        and (not doc.auto_post_origin_id.create_uid or not doc.liwan_recurring_author_id)
-    )):
+    if rule != 'off' and (unknown_creator(doc) or doc.env.uid in creators(doc)):
         return 'segregation_violation'
     request = doc.liwan_approval_request_id
     if not request:
@@ -316,7 +329,7 @@ def post_block(doc):
 def check_post_right(doc, family):
     """Apply the same live posting grant to booking and undoing a booking."""
     env = doc.env
-    if env.uid == SUPERUSER_ID:
+    if _is_root(env.uid):
         return
     env['liwan.entitlement.service'].require('finance.enabled')
     access = env['liwan.access.service']

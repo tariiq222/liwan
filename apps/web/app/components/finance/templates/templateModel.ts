@@ -395,11 +395,12 @@ export function hasGenerateErrors(errors: TemplateGenerateErrors): boolean {
   return errors.date || errors.untilBeforeDate || errors.amounts.some(Boolean)
 }
 
-export function buildGeneratePayload(draft: TemplateGenerateDraft): FinanceTemplateEntryCreate {
+export function buildGeneratePayload(draft: TemplateGenerateDraft, templateDefaultRef = ''): FinanceTemplateEntryCreate {
   const ref = draft.ref.trim()
+  const defaultRef = templateDefaultRef.trim()
   return {
     date: draft.date!,
-    ...(ref ? { ref } : {}),
+    ...(ref || defaultRef ? { ref } : {}),
     ...(draft.partnerId !== null ? { partner_id: draft.partnerId } : {}),
     amounts: draft.amounts.map(row => ({ sequence: row.sequence, amount: parseNonNegativeAmount(row.amount)! })),
     ...(draft.enableSchedule ? { schedule: buildScheduleInput({ autoPost: draft.autoPost, until: draft.until }) } : {}),

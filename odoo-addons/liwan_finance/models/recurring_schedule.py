@@ -74,8 +74,15 @@ class AccountMove(models.Model):
         if not copying and vals.get('auto_post', context.get('default_auto_post', 'no')) != 'no':
             vals[_AUTHOR] = self.env.uid
 
+    def _liwan_has_recurring_copies(self):
+        if not self.ids:
+            return False
+        return bool(self.env['account.move'].search_count([
+            ('auto_post_origin_id', 'in', self.ids), ('id', 'not in', self.ids),
+        ], limit=1))
+
     def _liwan_schedule_metadata_write(self, vals):
-        return (is_marked_write(self, _RECURRING, {_ORIGIN}, vals)
+        return (is_marked_write(self, _RECURRING, {_ORIGIN, _ANCHOR}, vals)
                 or (vals.get('auto_post') == 'no' and is_marked_write(self, _SCHEDULE, {'auto_post', _HOLD}, vals)))
 
     def _liwan_prepare_schedule_write(self, vals):
@@ -111,7 +118,11 @@ class AccountMove(models.Model):
         # CE sets the source's own origin and carries it to the new draft. Only this operation may do so.
         with marked(self.env, {_RECURRING: self.ids}):
             for move in self:
+                first = not move.auto_post_origin_id
+                origin_date = move.date
                 super(AccountMove, move)._copy_recurring_entries()
+                if first and move.auto_post_origin_id == move and not move.liwan_recurring_anchor_date:
+                    move.write({_ANCHOR: origin_date})
 
     def _get_fields_to_copy_recurring_entries(self, values):
         values = super()._get_fields_to_copy_recurring_entries(values)
@@ -164,7 +175,8 @@ class AccountMove(models.Model):
             except PostingRefused:
                 return 'hold', 'approval_required'
         tax = self._affect_tax_report()
-        locked = is_period_locked(accounting_date(self), self.journal_id, tax, company=company)
+        target = accounting_date(self)
+        locked = is_period_locked(target, self.journal_id, tax, company=company)
         if self.move_type == 'out_invoice':
             if locked or is_period_locked(self.date, self.journal_id, tax, company=company) or (
                 control.rewrite_date(self) and is_period_locked(control.posting_day(self), self.journal_id, tax, company=company)
@@ -179,9 +191,9 @@ class AccountMove(models.Model):
         elif self.move_type == 'in_invoice':
             if not self.currency_id.is_zero(self.amount_tax):
                 return 'hold', 'supplier_invoice_required'
-            if locked:
+            if locked or target > fields.Date.context_today(self) or (target != self.date and self.liwan_approval_request_id):
                 return 'hold', 'period_locked'
-            if accounting_date(self) != self.date:
+            if target != self.date:
                 return 'post_anchored', None
         elif locked and not kind.system:
             if (kind.name == 'entry' and not self.liwan_approval_request_id

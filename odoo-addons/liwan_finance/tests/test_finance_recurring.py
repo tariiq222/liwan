@@ -88,8 +88,14 @@ class TestFinanceRecurring(RecurringCase):
         self.assertEqual(created.status_code, 201, created.text)
         self.assertEqual(self.setup_api('POST', f'{path}/entries', json=generation, headers=headers).json(), created.json())
         self.assertEqual(created.json()['state'], 'draft')
+        self.assertEqual(created.json()['ref'], 'ABC')
         self.assertEqual(created.json()['amount_total'], 100)
         self.assertEqual(created.json()['schedule']['auto_post'], 'monthly')
+        cleared_ref = self.api('POST', f'{path}/entries', json={
+            'amounts': [{'sequence': 1, 'amount': 100}], 'date': str(self.today), 'ref': '',
+        })
+        self.assertEqual(cleared_ref.status_code, 201, cleared_ref.text)
+        self.assertEqual(cleared_ref.json()['ref'], '')
         self.assertEqual(self.api('DELETE', path).status_code, 204)
         self.assertEqual(self.api('GET', path).status_code, 404)
 

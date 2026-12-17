@@ -71,8 +71,7 @@ const kindItems = computed(() => [
 const addActions = computed(() => [{ kind: 'line', label: t('finance.recurring.templates.form.addLine') }])
 const createLine = () => newTemplateLine(nextTemplateSequence(draft.lines), draft.lines.length % 2 === 0 ? 'debit' : 'credit')
 const lineHeading = (line: TemplateLineDraft, index: number) => t('finance.recurring.templates.form.lineHeading', {
-  number: index + 1,
-  code: `L${line.sequence.trim() || index + 1}`,
+  seq: line.sequence.trim() || index + 1,
 })
 const lineEditorErrors = computed(() => (shown.value?.lines ?? []).map(lineErr => ({
   ...(lineErr.name ? { name: t('financeAccounting.form.lineNameRequired') } : {}),

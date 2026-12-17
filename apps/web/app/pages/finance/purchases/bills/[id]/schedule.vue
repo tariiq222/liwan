@@ -29,7 +29,7 @@ const saved = () => navigateTo(backTo.value, { replace: true })
     <SharedPageHeader :title="t('finance.recurring.schedule.pageTitle')" :description="title" :back-to="backTo" />
     <SharedForbiddenState v-if="!canPost" :description="t('financeDocuments.forbidden')" />
     <SharedPageState v-else :loading="query.isLoading.value" :error="query.error.value" :empty="!invoice" :empty-text="t('errors.notFound')" @retry="query.refetch">
-      <FinanceScheduleForm v-if="invoice && allowsSchedule" :key="invoice.id" family="invoices" :record-id="invoice.id" :record-date="invoice.invoice_date ?? invoice.date" :schedule="invoice.schedule" :back-to="backTo" @saved="saved" />
+      <FinanceScheduleForm v-if="invoice && allowsSchedule" :key="invoice.id" family="invoices" :record-id="invoice.id" :record-date="invoice.date" :schedule="invoice.schedule" :back-to="backTo" @saved="saved" />
       <UAlert v-else color="warning" variant="subtle" :title="blockedReason ? t(`finance.actionBlocked.${blockedReason}`) : t('finance.recurring.errors.notSchedulable')" />
     </SharedPageState>
   </SharedPageContainer>

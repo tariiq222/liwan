@@ -1852,3 +1852,9 @@ msgstr "يجب أن ينتهي جدول الإهلاك بعد آخر سطر إه
 #: code:addons/liwan_finance/models/account_asset.py:0
 msgid "Cannot delete an asset that has posted depreciation or disposal entries in the ledger."
 msgstr "لا يمكن حذف أصل ثابت له قيود إهلاك أو استبعاد مرحّلة في دفتر الأستاذ."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_move.py:0
+msgid "This document is the origin of a recurring series and cannot be deleted."
+msgstr "هذا المستند هو بداية سلسلة متكررة ولا يمكن حذفه."

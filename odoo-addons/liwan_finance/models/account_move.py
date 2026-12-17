@@ -114,6 +114,11 @@ class AccountMove(models.Model):
 
     def unlink(self):
         control.guard_edit(self)
+        if self._liwan_has_recurring_copies():
+            raise PostingRefused(
+                self.env._('This document is the origin of a recurring series and cannot be deleted.'),
+                'has_recurring_copies',
+            )
         return super().unlink()
 
     def _liwan_detail_extras(self):

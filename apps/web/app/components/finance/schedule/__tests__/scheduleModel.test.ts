@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { FinanceActionBlockReasonSchema, FinanceHoldReasonSchema, FinanceScheduleInputSchema, type FinanceSchedule } from '@liwan/contracts'
 import ar from '../../../../../i18n/locales/ar/finance.json'
 import en from '../../../../../i18n/locales/en/finance.json'
+import { recordChildTo, recordParentTo } from '../../../../utils/recordListOrigin'
+import { ENTRIES_PATH, entryRecordPath } from '../../accounting/entryPaths'
+import { TEMPLATES_PATH } from '../../templates/templateModel'
 import {
   buildScheduleInput,
   hasScheduleDraftErrors,
@@ -88,5 +91,14 @@ describe('scheduleModel', () => {
       expect(ar.finance.actionBlocked[reason]).toBeTruthy()
       expect(en.finance.actionBlocked[reason]).toBeTruthy()
     }
+    expect(en.finance.recurring.holdNextStep.supplier_invoice_required).not.toMatch(/reschedule/i)
+    expect(ar.finance.recurring.holdNextStep.supplier_invoice_required).not.toContain('أعد جدولتها')
+  })
+
+  it('preserves templates list origin when navigating to and from an entry schedule editor', () => {
+    const child = recordChildTo(`${entryRecordPath(99)}/schedule`, { returnTo: TEMPLATES_PATH }, [ENTRIES_PATH, TEMPLATES_PATH])
+    expect(child).toEqual({ path: '/finance/accounting/entries/99/schedule', query: { listOrigin: TEMPLATES_PATH } })
+    const parent = recordParentTo(entryRecordPath(99), { listOrigin: TEMPLATES_PATH }, [ENTRIES_PATH, TEMPLATES_PATH])
+    expect(parent).toEqual({ path: '/finance/accounting/entries/99', query: { returnTo: TEMPLATES_PATH } })
   })
 })

@@ -60,7 +60,7 @@ async function submit() {
   try {
     const entry = await generate.mutateAsync({
       templateId: props.template.id,
-      body: buildGeneratePayload(draft),
+      body: buildGeneratePayload(draft, props.template.ref),
     })
     created.value = true
     await nextTick()

@@ -184,7 +184,7 @@ const makeInvoices = (): Record<number, FinanceInvoiceDetail> => ({
     partner: { id: 1, name: 'شركة الأفق' },
     journal: { id: 1, name: 'المبيعات' },
     date: '2027-01-15',
-    invoice_date: '2027-01-15',
+    invoice_date: '2027-01-10',
     invoice_date_due: '2027-02-15',
     payment_term: null,
     currency: 'SAR',
@@ -212,7 +212,7 @@ const makeInvoices = (): Record<number, FinanceInvoiceDetail> => ({
     partner: { id: 2, name: 'شركة العقارات' },
     journal: { id: 3, name: 'المشتريات' },
     date: '2027-01-15',
-    invoice_date: '2027-01-15',
+    invoice_date: '2027-01-10',
     invoice_date_due: '2027-02-15',
     payment_term: null,
     currency: 'SAR',
@@ -549,6 +549,8 @@ test.describe('Finance R1 recurring entries & schedules (mocked)', () => {
 
     await page.getByTestId('finance-template-edit-btn').click()
     await expect(page).toHaveURL(/\/finance\/accounting\/templates\/1\/edit/)
+    await expect(page.getByTestId('finance-template-form')).toContainText('بند L1')
+    await expect(page.getByTestId('finance-template-form')).not.toContainText('{seq}')
     const refInput = page.getByTestId('finance-template-ref')
     await expect(refInput).toBeEnabled()
     await refInput.fill('RENT-2027')
@@ -613,6 +615,10 @@ test.describe('Finance R1 recurring entries & schedules (mocked)', () => {
     await expect(page.getByTestId('finance-schedule-form')).toBeVisible()
 
     await page.goto(`${baseUrl}/finance/purchases/bills/61`)
-    await expect(page.getByTestId('finance-schedule-held-banner')).toContainText('مرجع المورد')
+    await expect(page.getByTestId('finance-schedule-held-banner')).toContainText('فاتورة المورد الضريبية')
+    await expect(page.getByTestId('finance-schedule-summary')).toContainText('2027-01-15')
+    await page.getByTestId('finance-schedule-edit-btn').click()
+    await expect(page).toHaveURL(/\/finance\/purchases\/bills\/61\/schedule/)
+    await expect(page.getByTestId('finance-schedule-starts-on')).toContainText('2027-01-15')
   })
 })
