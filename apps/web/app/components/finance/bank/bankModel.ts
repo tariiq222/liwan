@@ -22,6 +22,25 @@ export const pendingProposals = (lines: readonly FinanceBankLine[]) => lines.fla
 /** The most proposals one batch confirmation takes (the contract's limit). */
 export const BATCH_CONFIRM_LIMIT = 200
 
+export interface BatchPlan {
+  /** The proposals one request confirms: those whose rule still clears the line, at most the limit. */
+  ids: number[]
+  /** The pending proposals the statement holds. */
+  pending: number
+  /** Left out because the rule no longer clears the line: a person opens the line to review it. */
+  unbalanced: number
+  /** Whole proposals beyond the limit: they stay pending, to confirm in another round. */
+  rest: number
+}
+
+/** What confirming every pending proposal of a statement together does, and what it leaves for later. */
+export function batchPlan(lines: readonly FinanceBankLine[]): BatchPlan {
+  const all = pendingProposals(lines)
+  const clearing = all.filter(item => item.proposal.balanced)
+  const ids = clearing.slice(0, BATCH_CONFIRM_LIMIT).map(item => item.proposal.id)
+  return { ids, pending: all.length, unbalanced: all.length - clearing.length, rest: clearing.length - ids.length }
+}
+
 export interface AutoMatchCounts {
   matched: number
   proposed: number
@@ -57,20 +76,33 @@ export interface StatementSummary {
   openCount: number
   /** What the reconciled lines moved. */
   reconciledAmount: number
-  /** What is still to reconcile on the open lines. */
+  /** What is still to reconcile on the open lines, in the journal's currency. */
   openAmount: number
+  /** Open lines paid in another currency and partly reconciled: what is left of them is in that currency, so `openAmount` leaves them out. */
+  openOtherCurrency: number
   fullyReconciled: boolean
+}
+
+/**
+ * What is left of an open line in the journal's currency, or null when it cannot be told without a conversion: a line paid in
+ * another currency has its remainder in that currency, and only while it is untouched is the whole line (its own amount) still open.
+ */
+function openInJournalCurrency(line: FinanceBankLine): number | null {
+  if (!line.foreign_currency) return line.amount_residual
+  return sameMoney(line.amount_residual, line.amount_currency ?? 0) ? line.amount : null
 }
 
 /** The figures of one statement, from its own lines (the detail payload carries every line). */
 export function statementSummary(statement: Pick<FinanceBankStatementDetail, 'lines'>): StatementSummary {
   const reconciled = statement.lines.filter(line => line.is_reconciled)
   const open = statement.lines.filter(line => !line.is_reconciled)
+  const remainders = open.map(openInJournalCurrency)
   return {
     reconciledCount: reconciled.length,
     openCount: open.length,
     reconciledAmount: roundMoney(reconciled.reduce((sum, line) => sum + line.amount, 0)),
-    openAmount: roundMoney(open.reduce((sum, line) => sum + line.amount_residual, 0)),
+    openAmount: roundMoney(remainders.reduce<number>((sum, value) => sum + (value ?? 0), 0)),
+    openOtherCurrency: remainders.filter(value => value === null).length,
     fullyReconciled: statement.lines.length > 0 && open.length === 0,
   }
 }

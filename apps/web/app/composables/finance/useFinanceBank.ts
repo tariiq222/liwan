@@ -20,6 +20,7 @@ import {
   type FinanceBankStatementPatch,
   type FinanceBankStatementCreate,
 } from '@liwan/contracts'
+import { ApiError } from '../useApi'
 import type { BankListParams } from '@/components/finance/bank/bankListParams'
 import { financeInvoiceKeys } from './useFinanceInvoices'
 
@@ -74,10 +75,15 @@ export function useFinanceBankJournals(enabled: MaybeRefOrGetter<boolean> = true
 }
 
 
-function useBankWrite<T, R>(request: (input: T) => Promise<R>) {
+/** Decisions on a proposal the rule may have outlived (the rule was edited or archived, which removes its proposals). */
+const refusedAsStale = (error: unknown) => error instanceof ApiError && (error.status === 409 || error.status === 422)
+
+function useBankWrite<T, R>(request: (input: T) => Promise<R>, options: { refreshOnRefusal?: boolean } = {}) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: request,
+    // A refused decision shows the server's current proposals, so the dead one is not offered again.
+    onError: (error) => options.refreshOnRefusal && refusedAsStale(error) ? qc.invalidateQueries({ queryKey: financeBankKeys.all }) : undefined,
     // A write waits for the server: every statement, proposal list and the open items of the documents refresh from the answer.
     onSuccess: () => Promise.all([
       qc.invalidateQueries({ queryKey: financeBankKeys.all }),
@@ -133,21 +139,21 @@ export function useAutoReconcileFinanceBankStatement() {
 export function useConfirmFinanceBankProposal() {
   const { $api } = useApi()
   return useBankWrite(({ lineId, body }: { lineId: number; body: FinanceBankProposalConfirm }) =>
-    $api(`/api/v1/finance/bank-statement-lines/${lineId}/proposal/confirm`, { method: 'POST', body, schema: FinanceBankLineSchema }))
+    $api(`/api/v1/finance/bank-statement-lines/${lineId}/proposal/confirm`, { method: 'POST', body, schema: FinanceBankLineSchema }), { refreshOnRefusal: true })
 }
 
 /** Turns a proposal down: the rule is not proposed on that line again and the line stays open. */
 export function useRejectFinanceBankProposal() {
   const { $api } = useApi()
   return useBankWrite(({ lineId, body }: { lineId: number; body: FinanceBankProposalReject }) =>
-    $api(`/api/v1/finance/bank-statement-lines/${lineId}/proposal/reject`, { method: 'POST', body, schema: FinanceBankLineSchema }))
+    $api(`/api/v1/finance/bank-statement-lines/${lineId}/proposal/reject`, { method: 'POST', body, schema: FinanceBankLineSchema }), { refreshOnRefusal: true })
 }
 
 /** Confirms up to 200 proposals of a statement, each in its own step: the answer names the lines booked and each refusal. */
 export function useConfirmFinanceBankProposals() {
   const { $api } = useApi()
   return useBankWrite(({ id, body }: { id: number; body: FinanceBankProposalsBatchConfirm }) =>
-    $api(`/api/v1/finance/bank-statements/${id}/proposals/confirm`, { method: 'POST', body, schema: FinanceBankProposalsBatchConfirmResultSchema }))
+    $api(`/api/v1/finance/bank-statements/${id}/proposals/confirm`, { method: 'POST', body, schema: FinanceBankProposalsBatchConfirmResultSchema }), { refreshOnRefusal: true })
 }
 
 /** Corrects the name and the balances of a statement; the lines are not edited here. */

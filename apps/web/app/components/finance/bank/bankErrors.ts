@@ -13,10 +13,18 @@ const CODE_KEYS = {
   conflict: 'conflict',
   exchange_config_missing: 'exchangeConfigMissing',
   module_disabled: 'moduleDisabled',
-  rule_unbalanced: 'ruleUnbalanced',
+  time_spent: 'timeSpent',
 } as const
 
 export function bankErrorKey(code: string): string | null {
   const key = (CODE_KEYS as Record<string, string>)[code]
   return key ? `financeBank.errors.${key}` : null
+}
+
+/**
+ * The same for a decision on a rule's proposal: a refusal that names a proposal that is gone (422 `invalid`, the rule was edited
+ * or archived since the page was read) is explained too; the page has already been refreshed.
+ */
+export function proposalErrorKey(code: string): string | null {
+  return bankErrorKey(code) ?? (code === 'invalid' ? 'financeBank.errors.proposalStale' : null)
 }

@@ -6,11 +6,13 @@ import type { BankReconcileState } from './useBankReconcilePage'
 
 // The rule proposed for a line, as the server computes it from the rule as it is now: what the rule would book (account,
 // taxes, cost centers, the amount in the bank transaction's currency and in the company's) and the decision. Confirming books
-// it and reconciles the line; rejecting keeps the line open and the rule is not proposed on it again. Both ask first.
+// it and reconciles the line; rejecting keeps the line open and the rule is not proposed on it again. Both ask first. Each booked
+// line names its side: a positive amount is a debit and a negative one a credit, as in the entry itself.
 const props = defineProps<{ page: BankReconcileState; proposal: FinanceBankRuleProposal }>()
 const { t } = useI18n()
 const dash = computed(() => t('app.notAvailable'))
-const currency = computed(() => props.page.line?.foreign_currency ?? props.page.statement?.currency)
+const side = (line: Pick<FinanceBankProposalLine, 'amount'>) => (line.amount >= 0 ? 'debit' : 'credit')
+const currency = computed(() => props.page.currency)
 const foreign = computed(() => !!props.page.line?.foreign_currency)
 
 // The booked lines have no id of their own; their position keys the rows.
@@ -23,6 +25,7 @@ const columns = computed<TableColumn<Row>[]>(() => [
   { id: 'label', header: t('financeBank.proposal.columns.label') },
   { id: 'taxes', header: t('financeBank.proposal.columns.taxes') },
   { id: 'analytic', header: t('financeBank.proposal.columns.analytic') },
+  { id: 'side', header: t('financeBank.proposal.columns.side') },
   { id: 'amount', header: t('financeBank.proposal.columns.amount'), meta: end },
   ...(foreign.value ? [{ id: 'company_amount', header: t('financeBank.proposal.columns.companyAmount'), meta: end }] : []),
 ])
@@ -44,13 +47,14 @@ const ruleDecision = computed(() => props.page.deciding)
           <template #label-cell="{ row }">{{ row.original.label || dash }}</template>
           <template #taxes-cell="{ row }">{{ taxNames(row.original) }}</template>
           <template #analytic-cell="{ row }">{{ shares(row.original) }}</template>
+          <template #side-cell="{ row }"><SharedStatusBadge size="sm" tone="neutral" :label="t(`financeBank.proposal.sides.${side(row.original)}`)" /></template>
           <template #amount-cell="{ row }"><Money :amount="row.original.amount" :currency="currency" /></template>
           <template #company_amount-cell="{ row }"><Money :amount="row.original.company_amount" /></template>
           <template #mobile-row="{ row }">
             <div class="flex min-w-0 flex-col gap-1">
               <span class="flex items-center justify-between gap-2">
                 <span class="min-w-0 truncate font-semibold text-highlighted">{{ row.account.name }}</span>
-                <Money :amount="row.amount" :currency="currency" />
+                <span class="flex items-center gap-2"><SharedStatusBadge size="sm" tone="neutral" :label="t(`financeBank.proposal.sides.${side(row)}`)" /><Money :amount="row.amount" :currency="currency" /></span>
               </span>
               <span class="truncate text-sm text-muted">{{ row.label || dash }} · {{ taxNames(row) }}</span>
               <span v-if="row.analytic_distribution.length" class="truncate text-sm text-muted">{{ shares(row) }}</span>
@@ -63,7 +67,7 @@ const ruleDecision = computed(() => props.page.deciding)
         <dt>{{ t('financeBank.proposal.total') }}</dt>
         <dd data-testid="finance-bank-rule-proposal-total"><Money :amount="proposal.total" :currency="currency" /></dd>
       </dl>
-      <UAlert v-if="!proposal.balanced" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="t('financeBank.proposal.unbalanced')" data-testid="finance-bank-rule-proposal-unbalanced" />
+      <UAlert v-if="!proposal.balanced" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="t(proposal.lines.length ? 'financeBank.proposal.unbalanced' : 'financeBank.proposal.notComputed')" data-testid="finance-bank-rule-proposal-unbalanced" />
       <SharedInlineConfirm
         v-if="ruleDecision"
         :title="t(ruleDecision === 'confirm' ? 'financeBank.proposal.confirm.title' : 'financeBank.proposal.reject.title')"

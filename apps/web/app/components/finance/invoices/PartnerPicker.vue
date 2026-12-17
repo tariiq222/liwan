@@ -14,7 +14,8 @@ const props = defineProps<{
   ariaLabel?: string
   invalid?: boolean
 }>()
-const emit = defineEmits<{ 'update:modelValue': [value: number | null] }>()
+// `choose` also names the partner picked, for a caller that has to show it again after the search text changes.
+const emit = defineEmits<{ 'update:modelValue': [value: number | null]; choose: [value: { id: number; name: string } | null] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const q = ref('')
@@ -26,6 +27,12 @@ const items = computed(() => {
   const selected = props.known && !rows.some(row => row.value === props.known!.id) ? [{ label: props.known.name, value: props.known.id }] : []
   return [...selected, ...rows]
 })
+
+function pick(value: number | undefined) {
+  emit('update:modelValue', value ?? null)
+  const row = items.value.find(item => item.value === value)
+  emit('choose', row ? { id: row.value, name: row.label } : null)
+}
 </script>
 
 <template>
@@ -44,6 +51,6 @@ const items = computed(() => {
     :color="props.invalid ? 'error' : undefined"
     class="w-full"
     data-testid="finance-partner-picker"
-    @update:model-value="value => emit('update:modelValue', (value as number | undefined) ?? null)"
+    @update:model-value="value => pick(value as number | undefined)"
   />
 </template>

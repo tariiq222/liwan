@@ -1,8 +1,8 @@
 import type { FinanceBankLine } from '@liwan/contracts'
 import { useConfirmFinanceBankProposal, useConfirmFinanceBankProposals, useRejectFinanceBankProposal } from '@/composables/finance/useFinanceBank'
 import { financeErrorMessage } from '../financeErrors'
-import { bankErrorKey } from './bankErrors'
-import { BATCH_CONFIRM_LIMIT, pendingProposals } from './bankModel'
+import { proposalErrorKey } from './bankErrors'
+import { batchPlan, pendingProposals } from './bankModel'
 
 export interface ProposalFailure {
   proposalId: number
@@ -30,8 +30,10 @@ export function useBankProposalDecisions(statementId: () => number, lines: () =>
 
   const pending = computed(() => confirmOne.isPending.value || rejectOne.isPending.value || confirmMany.isPending.value)
   const proposals = computed(() => pendingProposals(lines()))
-  // A proposal whose rule no longer clears its line cannot be confirmed, so the batch leaves it to the line's own page.
-  const batchIds = computed(() => proposals.value.filter(item => item.proposal.balanced).slice(0, BATCH_CONFIRM_LIMIT).map(item => item.proposal.id))
+  // A proposal whose rule no longer clears its line cannot be confirmed, so the batch leaves it to the line's own page; one
+  // request takes at most the contract's limit, and the rest stay pending for another round.
+  const plan = computed(() => batchPlan(lines()))
+  const batchIds = computed(() => plan.value.ids)
 
   function reset() {
     error.value = ''
@@ -48,7 +50,7 @@ export function useBankProposalDecisions(statementId: () => number, lines: () =>
       if (current.mode === 'confirm') await confirmOne.mutateAsync({ lineId: current.line.id, body: { proposal_id: proposal.id } })
       else await rejectOne.mutateAsync({ lineId: current.line.id, body: { proposal_id: proposal.id } })
     } catch (cause) {
-      error.value = financeErrorMessage(cause, bankErrorKey, t)
+      error.value = financeErrorMessage(cause, proposalErrorKey, t)
     }
     deciding.value = null
   }
@@ -62,15 +64,15 @@ export function useBankProposalDecisions(statementId: () => number, lines: () =>
       failures.value = result.failed.map(item => ({
         proposalId: item.proposal_id,
         line: lines().find(line => line.id === item.line_id)?.payment_ref ?? String(item.line_id),
-        message: bankErrorKey(item.code) ? t(bankErrorKey(item.code)!) : item.message,
+        message: proposalErrorKey(item.code) ? t(proposalErrorKey(item.code)!) : item.message,
       }))
     } catch (cause) {
-      error.value = financeErrorMessage(cause, bankErrorKey, t)
+      error.value = financeErrorMessage(cause, proposalErrorKey, t)
     }
     confirmingAll.value = false
   }
 
-  return reactive({ deciding, confirmingAll, error, failures, confirmedCount, pending, proposals, batchIds, hydrated, decide, confirmAll })
+  return reactive({ deciding, confirmingAll, error, failures, confirmedCount, pending, proposals, plan, batchIds, hydrated, decide, confirmAll })
 }
 
 export type BankProposalDecisions = ReturnType<typeof useBankProposalDecisions>

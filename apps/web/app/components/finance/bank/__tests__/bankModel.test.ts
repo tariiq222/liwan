@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { bankErrorKey } from '../bankErrors'
-import type { FinanceBankAutoReconcile, FinanceBankRuleProposal } from '@liwan/contracts'
-import { autoMatchCounts, BATCH_CONFIRM_LIMIT, hasEndDifference, lineState, pendingProposals, reconcilePath, roundMoney, sameMoney, statementPath, statementSummary } from '../bankModel'
+import { bankErrorKey, proposalErrorKey } from '../bankErrors'
+import type { FinanceBankAutoReconcile, FinanceBankLine, FinanceBankRuleProposal } from '@liwan/contracts'
+import { autoMatchCounts, batchPlan, BATCH_CONFIRM_LIMIT, hasEndDifference, lineState, pendingProposals, reconcilePath, roundMoney, sameMoney, statementPath, statementSummary } from '../bankModel'
 
-const line = (id: number, amount: number, reconciled: boolean) => ({ id, date: '2026-09-01', payment_ref: 'x', partner: null, amount, foreign_currency: null, amount_currency: null, is_reconciled: reconciled, amount_residual: reconciled ? 0 : amount, proposal: null })
+const line = (id: number, amount: number, reconciled: boolean): FinanceBankLine => ({ id, date: '2026-09-01', payment_ref: 'x', partner: null, amount, foreign_currency: null, amount_currency: null, is_reconciled: reconciled, amount_residual: reconciled ? 0 : amount, proposal: null })
 
 describe('bank money', () => {
   it('compares to the cent', () => {
@@ -25,8 +25,17 @@ describe('bank routes', () => {
 describe('the statement summary', () => {
   it('counts and sums the reconciled and the open lines from the statement itself', () => {
     const summary = statementSummary({ lines: [line(1, 100.1, true), line(2, 50.2, true), line(3, -30, false), line(4, 5, false)] })
-    expect(summary).toEqual({ reconciledCount: 2, openCount: 2, reconciledAmount: 150.3, openAmount: -25, fullyReconciled: false })
+    expect(summary).toEqual({ reconciledCount: 2, openCount: 2, reconciledAmount: 150.3, openAmount: -25, openOtherCurrency: 0, fullyReconciled: false })
     expect(lineState(line(3, 1, false))).toBe('open')
+  })
+
+  it('adds the open lines in the journal currency only, never a foreign remainder to a journal amount', () => {
+    // SAR journal: a plain open line, an untouched USD line (its whole 375 SAR is open) and a USD line half reconciled (50 USD left).
+    const untouched = { ...line(2, 375, false), foreign_currency: 'USD', amount_currency: 100, amount_residual: 100 }
+    const partly = { ...line(3, 375, false), foreign_currency: 'USD', amount_currency: 100, amount_residual: 50 }
+    const summary = statementSummary({ lines: [line(1, 10, false), untouched, partly] })
+    expect(summary.openAmount).toBe(385)
+    expect(summary.openOtherCurrency).toBe(1)
   })
 
   it('is fully reconciled only with lines and none open', () => {
@@ -51,7 +60,7 @@ describe('bank error codes', () => {
     ['not_balanced', 'notBalanced'],
     ['exchange_config_missing', 'exchangeConfigMissing'],
     ['module_disabled', 'moduleDisabled'],
-    ['rule_unbalanced', 'ruleUnbalanced'],
+    ['time_spent', 'timeSpent'],
   ])('words the %s refusal', (code, key) => {
     expect(bankErrorKey(code)).toBe(`financeBank.errors.${key}`)
   })
@@ -70,6 +79,35 @@ describe('a line a rule proposed', () => {
     const lines = [{ ...line(1, 5, false), proposal }, line(2, 5, false), { ...line(3, 5, true), proposal }]
     expect(pendingProposals(lines).map(item => item.line.id)).toEqual([1])
     expect(BATCH_CONFIRM_LIMIT).toBe(200)
+  })
+})
+
+describe('confirming every pending proposal together', () => {
+  const pending = (id: number, balanced = true): FinanceBankLine => ({ ...line(id, -5, false), proposal: { ...proposal, id: 1000 + id, balanced } })
+
+  it('takes every balanced proposal when they fit one request', () => {
+    expect(batchPlan([pending(1), pending(2), line(3, 5, false)])).toEqual({ ids: [1001, 1002], pending: 2, unbalanced: 0, rest: 0 })
+  })
+
+  it('counts the proposals left out because their rule no longer clears the line', () => {
+    expect(batchPlan([pending(1), pending(2, false), pending(3, false)])).toEqual({ ids: [1001], pending: 3, unbalanced: 2, rest: 0 })
+  })
+
+  it('stops at the limit of one request and says how many wait for another round', () => {
+    const lines = Array.from({ length: 260 }, (_, index) => pending(index + 1))
+    const plan = batchPlan([...lines, pending(300, false)])
+    expect(plan.ids).toHaveLength(BATCH_CONFIRM_LIMIT)
+    expect(plan.ids[0]).toBe(1001)
+    expect(plan).toMatchObject({ pending: 261, unbalanced: 1, rest: 60 })
+  })
+})
+
+describe('a refused decision on a proposal', () => {
+  it('explains a proposal that is gone, and leaves other refusals to the usual words', () => {
+    expect(proposalErrorKey('invalid')).toBe('financeBank.errors.proposalStale')
+    expect(proposalErrorKey('conflict')).toBe('financeBank.errors.conflict')
+    expect(proposalErrorKey('boom')).toBeNull()
+    expect(bankErrorKey('invalid')).toBeNull()
   })
 })
 

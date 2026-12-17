@@ -28,7 +28,11 @@ import {
 // 3. Statement: dry run then apply of the automatic matching, confirm, reject and confirm all with a per-line failure.
 // 4. Line page: the proposal card (reject with a reason), a foreign-currency line with its exchange difference, and a rule that
 //    books the leftover.
-// 5. 390px: no sideways scroll on the rules list, the statement and the line page.
+// 5. Currencies: a SAR journal with a USD line and a USD invoice, a USD journal with SAR, USD and third-currency items. Every amount of
+//    the sums is in the currency of the line and labelled with its own; the mocks answer what the server answers.
+// 6. Stale and capped decisions, the question that names its line, the rule form's own checks and the server's refusals by field, and the
+//    read-only user (FIN-593) with direct links.
+// 7. 390px: no sideways scroll on the rules list, the statement and the line page.
 
 const WEB_ROOT = fileURLToPath(new URL('..', import.meta.url))
 process.env.NUXT_ODOO_DB = 'liwan_finance_bank_rules_unused_scratch'
@@ -36,7 +40,11 @@ process.env.NUXT_ODOO_DB = 'liwan_finance_bank_rules_unused_scratch'
 test.use({ extraHTTPHeaders: {} })
 
 const COMPANY = { id: 1, name: 'شركة المثال' }
-const CAPS = ['finance.setup.read', 'finance.setup.manage', 'finance.bank.read', 'finance.bank.manage', 'finance.accounts.read']
+const MANAGER_CAPS = ['finance.setup.read', 'finance.setup.manage', 'finance.bank.read', 'finance.bank.manage', 'finance.accounts.read']
+const READER_CAPS = ['finance.bank.read']
+// The heading of the page the route rules show a user who may not open a page.
+const NO_ACCESS = 'لا تملك صلاحية فتح هذه الصفحة'
+let CAPS = MANAGER_CAPS
 
 function me() {
   return {
@@ -128,6 +136,8 @@ const VAT_15 = { id: 5, name: 'ضريبة القيمة المضافة 15%' }
 const ACCOUNTS = [
   { id: 40, code: '540001', name: 'رسوم بنكية', account_type: 'expense', reconcile: false, currency: null, active: true },
   { id: 42, code: '540002', name: 'عمولات', account_type: 'expense', reconcile: false, currency: null, active: true },
+  { id: 43, code: '110001', name: 'ذمم العملاء', account_type: 'asset_receivable', reconcile: true, currency: null, active: true },
+  { id: 44, code: '990001', name: 'حساب نظامي', account_type: 'off_balance', reconcile: false, currency: null, active: true },
 ]
 
 const ACCOUNT_REFS = ACCOUNTS.map(({ id, code, name }) => ({ id, name: `${code} ${name}` }))
@@ -152,9 +162,11 @@ const booking = (lines: Array<[typeof FEE_ACCOUNT, number]>) => ({
   company_total: lines.reduce((sum, [, amount]) => sum + amount, 0),
   balanced: true,
 })
-const proposalFor = (id: number, amount: number): FinanceBankRuleProposal => ({
-  id, state: 'pending', ...booking([[FEE_ACCOUNT, Math.round(amount / 1.15 * 100) / 100], [VAT_ACCOUNT, Math.round((amount - amount / 1.15) * 100) / 100]]),
-})
+// A fee is money out (a credit on the bank), so what the rule books is the opposite side: debits, positive like journal items.
+const proposalFor = (id: number, amount: number): FinanceBankRuleProposal => {
+  const gross = Math.abs(amount)
+  return { id, state: 'pending', ...booking([[FEE_ACCOUNT, Math.round(gross / 1.15 * 100) / 100], [VAT_ACCOUNT, Math.round((gross - gross / 1.15) * 100) / 100]]) }
+}
 
 const LINES = [
   { id: 11, date: '2026-09-26', payment_ref: 'رسوم بنكية', partner: null, amount: -45.5 },
@@ -165,7 +177,7 @@ const PROPOSAL_IDS: Record<number, number> = { 11: 601, 12: 602, 13: 603 }
 const FOREIGN_LINE_ID = 14
 const FOREIGN_ITEM = {
   id: 901, date: '2026-09-10', entry: 'INV/2026/0002', label: 'فاتورة بالدولار', partner: { id: 1, name: 'شركة الأفق للتجارة' }, account: { id: 11, name: 'ذمم العملاء' },
-  currency: 'USD', amount_residual: 375, amount_residual_currency: 100, estimated_exchange_difference: -2.5, exact: false,
+  currency: 'USD', amount_residual: 375, amount_residual_currency: 100, amount_residual_line_currency: 100, estimated_exchange_difference: -2.5, exact: false,
 }
 
 let settings: FinanceSettings = makeSettings()
@@ -173,6 +185,10 @@ let rules: FinanceReconcileModel[] = makeRules()
 let proposalsSaved = false
 let decided = new Map<number, 'confirmed' | 'rejected'>()
 let writes: Array<{ path: string; body: unknown }> = []
+// What the next call is made to answer: a decision on a proposal the rule outlived, or a rule the server refuses on one field.
+let staleDecisions = false
+let ruleRefusal: { field: string } | null = null
+let statementReads = 0
 
 function bankLine(line: (typeof LINES)[number]): FinanceBankLine {
   const proposalId = PROPOSAL_IDS[line.id]!
@@ -182,21 +198,47 @@ function bankLine(line: (typeof LINES)[number]): FinanceBankLine {
     proposal: proposalsSaved && !decided.has(line.id) ? proposalFor(proposalId, line.amount) : null,
   }
 }
+// A line of 375 SAR paid as 100 USD in a SAR journal: what is left of it is 100, in USD (its own currency), never 375.
 const foreignLine = (): FinanceBankLine => ({
   id: FOREIGN_LINE_ID, date: '2026-09-29', payment_ref: 'تحويل وارد بالدولار', partner: null, amount: 375, foreign_currency: 'USD', amount_currency: 100,
-  is_reconciled: decided.get(FOREIGN_LINE_ID) === 'confirmed', amount_residual: decided.get(FOREIGN_LINE_ID) === 'confirmed' ? 0 : 375, proposal: null,
+  is_reconciled: decided.get(FOREIGN_LINE_ID) === 'confirmed', amount_residual: decided.get(FOREIGN_LINE_ID) === 'confirmed' ? 0 : 100, proposal: null,
 })
 const statement = (): FinanceBankStatementDetail => ({
   id: 1, name: 'BNK1/2026/0001', date: '2026-09-30', journal: BANK, currency: 'SAR', balance_start: 1000, balance_end: 1309, balance_end_real: 1309,
   lines_count: 4, lines: [...LINES.map(bankLine), foreignLine()],
 })
 
+// A USD journal: a line of 100 USD with open items in SAR, USD and a third currency (EUR); the server gives each one's figure in USD.
+const USD_LINE_ID = 21
+const usdItem = (id: number, entry: string, currency: string, company: number, own: number, inLine: number) => ({
+  id, date: '2026-09-10', entry, label: entry, partner: null, account: { id: 11, name: 'ذمم العملاء' },
+  currency, amount_residual: company, amount_residual_currency: own, amount_residual_line_currency: inLine, estimated_exchange_difference: 0, exact: false,
+})
+const USD_ITEMS = [usdItem(911, 'BILL/SAR', 'SAR', 375, 375, 100), usdItem(912, 'BILL/EUR', 'EUR', 360, 90, 96), usdItem(913, 'INV/USD', 'USD', 150, 40, 40)]
+const usdStatement = (): FinanceBankStatementDetail => ({
+  id: 2, name: 'BNK2/2026/0001', date: '2026-09-30', journal: { id: 4, name: 'بنك الدولار' }, currency: 'USD', balance_start: 0, balance_end: 100, balance_end_real: 100, lines_count: 1,
+  lines: [{ id: USD_LINE_ID, date: '2026-09-29', payment_ref: 'تحويل وارد بالدولار', partner: null, amount: 100, foreign_currency: null, amount_currency: null, is_reconciled: false, amount_residual: 100, proposal: null }],
+})
+
+// A statement with 260 pending proposals and one whose rule no longer clears its line: the batch takes 200 and says so.
+const MANY = 260
+const manyStatement = (): FinanceBankStatementDetail => ({
+  id: 3, name: 'BNK3/2026/0001', date: '2026-09-30', journal: BANK, currency: 'SAR', balance_start: 0, balance_end: -(MANY + 1) * 10, balance_end_real: -(MANY + 1) * 10, lines_count: MANY + 1,
+  lines: Array.from({ length: MANY + 1 }, (_, index) => ({
+    id: 300 + index, date: '2026-09-26', payment_ref: `رسوم ${index + 1}`, partner: null, amount: -10, foreign_currency: null, amount_currency: null, is_reconciled: false, amount_residual: -10,
+    proposal: { ...proposalFor(3000 + index, -10), balanced: index !== MANY },
+  })),
+})
+
 const autoReconcileAnswer = (apply: boolean): FinanceBankAutoReconcile => ({
   applied: apply,
   scope: 'rules_with_review',
   matched: [],
-  proposed: LINES.map(line => ({ ...booking([[FEE_ACCOUNT, line.amount]]), line_id: line.id, proposal_id: apply ? PROPOSAL_IDS[line.id]! : null })),
-  review: [{ line_id: FOREIGN_LINE_ID, reason: 'rule_unbalanced', candidates: [] }],
+  proposed: LINES.map(line => ({ ...booking([[FEE_ACCOUNT, -line.amount]]), line_id: line.id, proposal_id: apply ? PROPOSAL_IDS[line.id]! : null })),
+  review: [
+    { line_id: FOREIGN_LINE_ID, reason: 'rule_unbalanced', candidates: [] },
+    { line_id: 99, reason: 'failed', candidates: [], message: 'the time for matching rules in one request is spent; apply again for the lines left' },
+  ],
 })
 
 function jsonFor(urlStr: string): unknown {
@@ -218,11 +260,14 @@ function jsonFor(urlStr: string): unknown {
   const rule = path.match(/^\/api\/v1\/finance\/reconcile-models\/(\d+)$/)
   if (rule) return rules.find(item => item.id === Number(rule[1])) ?? null
   if (path === '/api/v1/finance/bank-statements/1') return statement()
+  if (path === '/api/v1/finance/bank-statements/2') return usdStatement()
+  if (path === '/api/v1/finance/bank-statements/3') return manyStatement()
   if (path === '/api/v1/finance/bank-statements') {
     const { lines: _lines, ...summary } = statement()
     return { items: [summary], total: 1 }
   }
   if (path === `/api/v1/finance/bank-statement-lines/${FOREIGN_LINE_ID}/reconcile-proposals`) return { items: [FOREIGN_ITEM], total: 1 }
+  if (path === `/api/v1/finance/bank-statement-lines/${USD_LINE_ID}/reconcile-proposals`) return { items: USD_ITEMS, total: USD_ITEMS.length }
   if (path.startsWith('/api/v1/')) return { items: [], total: 0 }
   return null
 }
@@ -275,6 +320,7 @@ async function interceptApi(page: Page) {
     if (req.method() === 'POST' && path === '/api/v1/finance/reconcile-models') {
       const create = FinanceReconcileModelCreateSchema.parse(body())
       writes.push({ path, body: create })
+      if (ruleRefusal) return json(422, { code: 'invalid', message: `${ruleRefusal.field} is refused by the server`, field: ruleRefusal.field })
       const created: FinanceReconcileModel = {
         id: 3, name: create.name, active: true, sequence: create.sequence ?? 10, configured: true, match_journals: [], match_partners: [],
         match_amount: create.match_amount ?? null, match_amount_min: create.match_amount_min ?? 0, match_amount_max: create.match_amount_max ?? 0,
@@ -299,13 +345,30 @@ async function interceptApi(page: Page) {
       if (apply) proposalsSaved = true
       return json(200, FinanceBankAutoReconcileSchema.parse(autoReconcileAnswer(apply)))
     }
+    if (req.method() === 'GET' && /^\/api\/v1\/finance\/bank-statements\/1$/.test(path)) statementReads += 1
     const decide = path.match(/^\/api\/v1\/finance\/bank-statement-lines\/(\d+)\/proposal\/(confirm|reject)$/)
+    if (req.method() === 'POST' && decide && staleDecisions) {
+      // The rule was edited or archived meanwhile: its proposals are gone and the one asked about is refused.
+      writes.push({ path, body: body() })
+      proposalsSaved = false
+      return json(409, { code: 'conflict', message: 'the proposal changed' })
+    }
     if (req.method() === 'POST' && decide) {
       const lineId = Number(decide[1])
       const parsed = decide[2] === 'confirm' ? FinanceBankProposalConfirmSchema.parse(body()) : FinanceBankProposalRejectSchema.parse(body())
       writes.push({ path, body: parsed })
       decided.set(lineId, decide[2] === 'confirm' ? 'confirmed' : 'rejected')
       return json(200, bankLine(LINES.find(line => line.id === lineId)!))
+    }
+    if (req.method() === 'POST' && path === '/api/v1/finance/bank-statements/3/proposals/confirm') {
+      const { proposal_ids } = FinanceBankProposalsBatchConfirmSchema.parse(body())
+      writes.push({ path, body: { proposal_ids } })
+      return json(200, { confirmed: [], failed: [] })
+    }
+    if (req.method() === 'POST' && path === '/api/v1/finance/bank-statements/1/proposals/confirm' && staleDecisions) {
+      writes.push({ path, body: body() })
+      proposalsSaved = false
+      return json(422, { code: 'invalid', message: 'proposal_ids must name proposals of this statement' })
     }
     if (req.method() === 'POST' && path === '/api/v1/finance/bank-statements/1/proposals/confirm') {
       const { proposal_ids } = FinanceBankProposalsBatchConfirmSchema.parse(body())
@@ -382,6 +445,10 @@ test.describe('Finance B1 bank reconciliation rules (mocked)', () => {
     proposalsSaved = false
     decided = new Map()
     writes = []
+    staleDecisions = false
+    ruleRefusal = null
+    statementReads = 0
+    CAPS = MANAGER_CAPS
   })
 
   const writesTo = (suffix: string) => writes.filter(write => write.path.endsWith(suffix))
@@ -463,6 +530,8 @@ test.describe('Finance B1 bank reconciliation rules (mocked)', () => {
     await page.getByTestId('finance-bank-auto-check').click()
     await expect(page.getByTestId('finance-bank-auto-proposed')).toContainText('3')
     await expect(page.getByTestId('finance-bank-auto-unbalanced')).toBeVisible()
+    // A line the time limit did not reach is not called refused: the text says to run the matching again.
+    await expect(page.getByTestId('finance-bank-auto-failed')).toContainText('أعد المطابقة')
     expect(writes).toHaveLength(1)
     expect(writes[0]!.body).toEqual({ apply: false })
     await page.getByTestId('finance-bank-auto-apply').click()
@@ -470,7 +539,13 @@ test.describe('Finance B1 bank reconciliation rules (mocked)', () => {
     expect(writes[1]!.body).toEqual({ apply: true })
 
     await expect(page.getByTestId('finance-bank-proposal-rule-11')).toContainText('رسوم بنكية')
+    // The question names the line, its amount and the rule, and it changes with the line it is about.
+    await page.getByTestId('finance-bank-proposal-confirm-12').click()
+    await expect(page.getByTestId('inline-confirm')).toContainText('رسوم تحويل')
+    await expect(page.getByTestId('inline-confirm')).toContainText('15.00')
     await page.getByTestId('finance-bank-proposal-confirm-11').click()
+    await expect(page.getByTestId('inline-confirm')).toContainText('45.50')
+    await expect(page.getByTestId('inline-confirm')).not.toContainText('رسوم تحويل')
     await page.getByTestId('inline-confirm-action').click()
     await expect.poll(() => writesTo('/proposal/confirm').length).toBe(1)
     expect(writes.at(-1)!.body).toEqual({ proposal_id: 601 })
@@ -509,11 +584,29 @@ test.describe('Finance B1 bank reconciliation rules (mocked)', () => {
     expect(writes.at(-1)!.body).toEqual({ proposal_id: 601, reason: 'ليست رسومًا' })
   })
 
-  test('shows a foreign-currency line with its exchange difference and books the leftover with a rule', async ({ page }) => {
+  test('reconciles a 100 USD line of a SAR journal with the 100 USD invoice without a difference', async ({ page }) => {
     await interceptApi(page)
     await page.goto(`${baseUrl}/finance/bank/statements/1/lines/${FOREIGN_LINE_ID}`)
+    await expect(page.getByTestId('finance-bank-foreign-amount')).toContainText('100.00')
     await expect(page.getByTestId('finance-bank-foreign-amount')).toContainText('USD')
+    await expect(page.getByTestId('finance-bank-reconcile-line')).toContainText(/100\.00\s*USD/)
+    await expect(page.getByTestId('finance-bank-reconcile-line')).not.toContainText(/375\.00\s*USD/)
     await expect(page.getByTestId('finance-bank-exchange-901')).toContainText('2.50')
+    const row = page.getByRole('row').filter({ hasText: 'INV/2026/0002' })
+    await row.getByRole('checkbox').click()
+    await expect(page.getByTestId('finance-bank-selected-total')).toHaveText(/^\s*100\.00\s*USD\s*$/)
+    await expect(page.getByTestId('finance-bank-difference-total')).toHaveText(/^\s*0\.00\s*USD\s*$/)
+    await expect(page.getByTestId('finance-bank-writeoff')).toHaveCount(0)
+    await page.getByTestId('finance-bank-reconcile-review').click()
+    await page.getByTestId('inline-confirm-action').click()
+    await expect.poll(() => writesTo('/reconcile').length).toBe(1)
+    expect(writes.at(-1)!.body).toEqual({ move_line_ids: [901] })
+  })
+
+  test('books the leftover of a foreign-currency line with a rule found by search', async ({ page }) => {
+    await interceptApi(page)
+    await page.goto(`${baseUrl}/finance/bank/statements/1/lines/${FOREIGN_LINE_ID}`)
+    await expect(page.getByTestId('finance-bank-difference-total')).toHaveText(/^\s*100\.00\s*USD\s*$/)
     await page.locator('#finance-bank-writeoff-mode').click()
     await page.getByRole('option', { name: 'بقاعدة مطابقة' }).click()
     await page.locator('#finance-bank-writeoff-rule').click()
@@ -522,6 +615,163 @@ test.describe('Finance B1 bank reconciliation rules (mocked)', () => {
     await page.getByTestId('inline-confirm-action').click()
     await expect.poll(() => writesTo('/reconcile').length).toBe(1)
     expect(writes.at(-1)!.body).toEqual({ reconcile_model_id: 1 })
+  })
+
+  test('adds up a USD journal line only in USD: SAR, USD and third-currency items each show their own currency', async ({ page }) => {
+    await interceptApi(page)
+    await page.goto(`${baseUrl}/finance/bank/statements/2/lines/${USD_LINE_ID}`)
+    await expect(page.getByTestId('finance-bank-reconcile-line')).toContainText(/100\.00\s*USD/)
+    // Each item shows what it is worth on the line in USD and, when it is in another currency, its own remainder.
+    await expect(page.getByTestId('finance-bank-item-currency-911')).toContainText(/375\.00\s*SAR/)
+    await expect(page.getByTestId('finance-bank-item-currency-912')).toContainText(/90\.00\s*EUR/)
+    await expect(page.getByTestId('finance-bank-item-currency-913')).toHaveCount(0)
+    await page.getByRole('row').filter({ hasText: 'BILL/SAR' }).getByRole('checkbox').click()
+    await expect(page.getByTestId('finance-bank-selected-total')).toHaveText(/^\s*100\.00\s*USD\s*$/)
+    await expect(page.getByTestId('finance-bank-difference-total')).toHaveText(/^\s*0\.00\s*USD\s*$/)
+    await page.getByRole('row').filter({ hasText: 'BILL/SAR' }).getByRole('checkbox').click()
+    await page.getByRole('row').filter({ hasText: 'BILL/EUR' }).getByRole('checkbox').click()
+    await expect(page.getByTestId('finance-bank-selected-total')).toHaveText(/^\s*96\.00\s*USD\s*$/)
+    await expect(page.getByTestId('finance-bank-difference-total')).toHaveText(/^\s*4\.00\s*USD\s*$/)
+    await expect(page.getByTestId('finance-bank-writeoff')).toBeVisible()
+    await expect(page.getByTestId('finance-bank-difference-estimate')).toHaveCount(0)
+    await page.getByRole('row').filter({ hasText: 'INV/USD' }).getByRole('checkbox').click()
+    await expect(page.getByTestId('finance-bank-selected-total')).toHaveText(/^\s*136\.00\s*USD\s*$/)
+    await expect(page.getByTestId('finance-bank-difference-total')).toHaveText(/^\s*-36\.00\s*USD\s*$/)
+    // Several items, one in another currency: the server values them one by one, so the page calls its figure an estimate.
+    await expect(page.getByTestId('finance-bank-difference-estimate')).toBeVisible()
+  })
+
+  test('offers only the accounts a rule may book, and checks the priority and the amount pattern before saving', async ({ page }) => {
+    await interceptApi(page)
+    await page.goto(`${baseUrl}/settings/apps/finance/reconcile-models/new`)
+    const form = page.getByTestId('finance-record-reconcile-model-form')
+    await expect(form.locator('#finance-record-reconcile-model-name')).toBeEnabled()
+    await form.locator('#finance-record-reconcile-model-name').fill('قاعدة')
+    await form.locator('#finance-record-reconcile-model-label-mode').click()
+    await page.getByRole('option', { name: 'يحوي', exact: true }).click()
+    await form.locator('#finance-record-reconcile-model-label-param').fill('رسوم')
+    await form.locator('#finance-record-reconcile-model-account-0').click()
+    await expect(page.getByRole('option', { name: '540001 رسوم بنكية' })).toBeVisible()
+    await expect(page.getByRole('option', { name: '110001 ذمم العملاء' })).toHaveCount(0)
+    await expect(page.getByRole('option', { name: '990001 حساب نظامي' })).toHaveCount(0)
+    await page.getByRole('option', { name: '540001 رسوم بنكية' }).click()
+    await expect(page.getByTestId('finance-record-reconcile-model-save')).toBeEnabled()
+    // The line's partner can be chosen and cleared.
+    await expect(form.locator('#finance-record-reconcile-model-partner-0')).toBeVisible()
+    // A cleared priority is caught here, not by a 422.
+    const priority = form.locator('#finance-record-reconcile-model-sequence')
+    await priority.fill('')
+    await expect(page.getByTestId('finance-record-reconcile-model-problem')).toContainText('الأولوية عدد صحيح')
+    await priority.fill('-1')
+    await expect(page.getByTestId('finance-record-reconcile-model-problem')).toContainText('الأولوية عدد صحيح')
+    await priority.fill('10')
+    // A pattern that reads the amount needs a group that captures it.
+    await form.locator('#finance-record-reconcile-model-type-0').click()
+    await page.getByRole('option', { name: 'مبلغ يُقرأ من البيان' }).click()
+    await form.locator('#finance-record-reconcile-model-value-0').fill('\\d+')
+    await expect(page.getByTestId('finance-record-reconcile-model-problem')).toContainText('مجموعة تلتقطه')
+    await form.locator('#finance-record-reconcile-model-value-0').fill('(?P<amount>\\d{1,10})')
+    await expect(page.getByTestId('finance-record-reconcile-model-save')).toBeEnabled()
+  })
+
+  test('shows a server refusal under its field in Arabic, not the server text on top', async ({ page }) => {
+    await interceptApi(page)
+    ruleRefusal = { field: 'lines[0].account_id' }
+    await page.goto(`${baseUrl}/settings/apps/finance/reconcile-models/new`)
+    const form = page.getByTestId('finance-record-reconcile-model-form')
+    await expect(form.locator('#finance-record-reconcile-model-name')).toBeEnabled()
+    await form.locator('#finance-record-reconcile-model-name').fill('قاعدة')
+    await form.locator('#finance-record-reconcile-model-label-mode').click()
+    await page.getByRole('option', { name: 'يحوي', exact: true }).click()
+    await form.locator('#finance-record-reconcile-model-label-param').fill('رسوم')
+    await form.locator('#finance-record-reconcile-model-account-0').click()
+    await page.getByRole('option', { name: '540001 رسوم بنكية' }).click()
+    await page.getByTestId('finance-record-reconcile-model-save').click()
+    await expect(form).toContainText('لا يقبل هذا الحساب قيود القاعدة')
+    await expect(form).not.toContainText('is refused by the server')
+    // Editing the form answers the refusal.
+    await form.locator('#finance-record-reconcile-model-name').fill('قاعدة ثانية')
+    await expect(form).not.toContainText('لا يقبل هذا الحساب قيود القاعدة')
+  })
+
+  test('refreshes and explains a decision on a proposal its rule outlived', async ({ page }) => {
+    await interceptApi(page)
+    proposalsSaved = true
+    staleDecisions = true
+    await page.goto(`${baseUrl}/finance/bank/statements/1`)
+    await expect(page.getByTestId('finance-bank-proposal-confirm-11')).toBeVisible()
+    const reads = statementReads
+    await page.getByTestId('finance-bank-proposal-confirm-11').click()
+    await page.getByTestId('inline-confirm-action').click()
+    await expect(page.getByTestId('finance-bank-proposal-batch')).toContainText('تغيّر الاقتراح')
+    // The dead proposal is no longer offered: the statement was read again and holds none.
+    await expect.poll(() => statementReads).toBeGreaterThan(reads)
+    await expect(page.getByTestId('finance-bank-proposal-confirm-11')).toHaveCount(0)
+  })
+
+  test('explains a refused batch in Arabic and refreshes the list', async ({ page }) => {
+    await interceptApi(page)
+    proposalsSaved = true
+    staleDecisions = true
+    await page.goto(`${baseUrl}/finance/bank/statements/1`)
+    await page.getByTestId('finance-bank-confirm-all').click()
+    await page.getByTestId('inline-confirm-action').click()
+    await expect(page.getByTestId('finance-bank-proposal-batch')).toContainText('لم تعد موجودة')
+    await expect(page.getByTestId('finance-bank-proposal-batch')).not.toContainText('proposal_ids must name')
+    await expect(page.getByTestId('finance-bank-confirm-all')).toHaveCount(0)
+  })
+
+  test('says that confirm all takes 200 of 260 and names the proposals left out', async ({ page }) => {
+    await interceptApi(page)
+    await page.goto(`${baseUrl}/finance/bank/statements/3`)
+    await expect(page.getByTestId('finance-bank-proposal-batch-rest')).toContainText('60')
+    await expect(page.getByTestId('finance-bank-proposal-batch-unbalanced')).toContainText('1')
+    await page.getByTestId('finance-bank-confirm-all').click()
+    await expect(page.getByTestId('inline-confirm')).toContainText('200')
+    await expect(page.getByTestId('inline-confirm')).toContainText('261')
+    await page.getByTestId('inline-confirm-action').click()
+    await expect.poll(() => writesTo('/proposals/confirm').length).toBe(1)
+    const ids = (writes.at(-1)!.body as { proposal_ids: number[] }).proposal_ids
+    expect(ids).toHaveLength(200)
+    expect(ids[0]).toBe(3000)
+    expect(ids).not.toContain(3260)
+  })
+
+  test('names the side of each booked line on the proposal card', async ({ page }) => {
+    await interceptApi(page)
+    proposalsSaved = true
+    await page.goto(`${baseUrl}/finance/bank/statements/1/lines/11`)
+    const card = page.getByTestId('finance-bank-rule-proposal')
+    await expect(card.getByText('مدين', { exact: true }).first()).toBeVisible()
+    await expect(card.getByText('دائن', { exact: true })).toHaveCount(0)
+    await expect(page.getByTestId('finance-bank-rule-proposal-total')).toContainText('45.50')
+  })
+
+  // FIN-593: a user who may only read the rules sees the list, and the pages that write answer with the no-access page.
+  test('lets a reader see the rules and keeps the create and edit pages closed even by direct link', async ({ page }) => {
+    CAPS = READER_CAPS
+    await interceptApi(page)
+    await page.goto(`${baseUrl}/settings/apps/finance/reconcile-models`)
+    await expect(page.getByTestId('finance-record-reconcile-model-1')).toContainText('رسوم بنكية')
+    await expect(page.getByTestId('finance-record-reconcile-model-new')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /إجراءات القاعدة/ })).toHaveCount(0)
+
+    await page.goto(`${baseUrl}/settings/apps/finance/reconcile-models/new`)
+    await expect(page.getByTestId('finance-record-reconcile-model-form')).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: NO_ACCESS })).toBeVisible()
+
+    await page.goto(`${baseUrl}/settings/apps/finance/reconcile-models/1/edit`)
+    await expect(page.getByTestId('finance-record-reconcile-model-form')).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: NO_ACCESS })).toBeVisible()
+    expect(writes).toHaveLength(0)
+  })
+
+  test('shows the no-access page to a user without any bank permission', async ({ page }) => {
+    CAPS = []
+    await interceptApi(page)
+    await page.goto(`${baseUrl}/settings/apps/finance/reconcile-models`)
+    await expect(page.getByRole('heading', { name: NO_ACCESS })).toBeVisible()
+    await expect(page.getByTestId('finance-record-reconcile-models')).toHaveCount(0)
   })
 
   // On a touch screen the controls this part adds are 44px targets; the shared controls keep the sizes DESIGN.md gives them.

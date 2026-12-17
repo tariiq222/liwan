@@ -8,12 +8,12 @@ const proposal: FinanceBankRuleProposal = {
   id: 5,
   state: 'pending',
   rule: { id: 2, name: 'رسوم بنكية' },
-  total: -57.5,
-  company_total: -215.63,
+  total: 57.5,
+  company_total: 215.63,
   balanced: true,
   lines: [
-    { account: { id: 40, name: '540001 رسوم بنكية' }, partner: null, label: 'رسوم', amount: -50, company_amount: -187.5, taxes: [{ id: 5, name: 'ضريبة 15%' }], analytic_distribution: [] },
-    { account: { id: 41, name: '240001 ضريبة المدخلات' }, partner: null, label: '', amount: -7.5, company_amount: -28.13, taxes: [], analytic_distribution: [] },
+    { account: { id: 40, name: '540001 رسوم بنكية' }, partner: null, label: 'رسوم', amount: 50, company_amount: 187.5, taxes: [{ id: 5, name: 'ضريبة 15%' }], analytic_distribution: [] },
+    { account: { id: 41, name: '240001 ضريبة المدخلات' }, partner: null, label: '', amount: 7.5, company_amount: 28.13, taxes: [], analytic_distribution: [] },
   ],
 }
 
@@ -25,6 +25,7 @@ async function render(overrides: { proposal?: FinanceBankRuleProposal; foreign?:
   const page = {
     line: { foreign_currency: overrides.foreign ? 'USD' : null },
     statement: { currency: 'SAR' },
+    currency: overrides.foreign ? 'USD' : 'SAR',
     deciding: overrides.deciding ?? null,
     rejectReason: '',
     pending: false,
@@ -36,7 +37,7 @@ async function render(overrides: { proposal?: FinanceBankRuleProposal; foreign?:
   const app = createSSRApp(BankRuleProposalCard, { page, proposal: overrides.proposal ?? proposal } as never)
   app.component('SharedRecordSection', pass).component('SharedDataTable', pass).component('SharedInlineConfirm', pass).component('UButton', button)
     .component('UAlert', defineComponent({ props: ['title'], setup: props => () => h('p', props.title) }))
-    .component('UFormField', pass).component('UInput', defineComponent({ setup: () => () => h('input') }))
+    .component('SharedStatusBadge', defineComponent({ props: ['label'], setup: props => () => h('span', props.label) })).component('UFormField', pass).component('UInput', defineComponent({ setup: () => () => h('input') }))
   return renderToString(app)
 }
 
@@ -60,4 +61,16 @@ it('asks inline instead of showing the buttons while a decision is open', async 
   const html = await render({ deciding: 'reject' })
   expect(html).toContain('financeBank.proposal.reject.title')
   expect(html).not.toContain('finance-bank-rule-proposal-confirm')
+})
+
+it('names the side of each booked line and keeps the sign the server gives', async () => {
+  const html = await render({ proposal: { ...proposal, total: 0, lines: [proposal.lines[0]!, { ...proposal.lines[1]!, amount: -50 }] } })
+  expect(html).toContain('financeBank.proposal.sides.debit')
+  expect(html).toContain('financeBank.proposal.sides.credit')
+})
+
+it('says a proposal the server could not work out in time is not computed, rather than that the rule does not clear the line', async () => {
+  const html = await render({ proposal: { ...proposal, lines: [], total: 0, company_total: 0, balanced: false } })
+  expect(html).toContain('financeBank.proposal.notComputed')
+  expect(html).not.toContain('>financeBank.proposal.unbalanced<')
 })

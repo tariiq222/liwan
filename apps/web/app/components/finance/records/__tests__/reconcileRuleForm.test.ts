@@ -1,6 +1,6 @@
 import { FinanceReconcileModelCreateSchema, FinanceReconcileModelPatchSchema, type FinanceReconcileModel } from '@liwan/contracts'
 import { describe, expect, it } from 'vitest'
-import { newRuleLine, rulePatch, ruleConditionParts, ruleCreate, ruleDraft, ruleProblem, type RuleDraft } from '../reconcileRuleForm'
+import { newRuleLine, patternProblem, rulePatch, ruleConditionParts, ruleCreate, ruleDraft, ruleLineFieldName, ruleProblem, ruleServerProblem, type RuleDraft } from '../reconcileRuleForm'
 
 const rule: FinanceReconcileModel = {
   id: 7,
@@ -64,6 +64,49 @@ describe('what keeps a rule from being saved', () => {
     expect(ruleProblem(draft)).toBe('regex')
   })
 
+  it('takes a priority that is a whole number from zero, the same the server takes', () => {
+    const draft = valid()
+    for (const value of ['', -1, 2.5, Number.NaN]) {
+      draft.sequence = value as number
+      expect(ruleProblem(draft)).toBe('sequence')
+    }
+    for (const value of [0, 10]) {
+      draft.sequence = value
+      expect(ruleProblem(draft)).toBeNull()
+    }
+  })
+
+  it('needs a capture group in the pattern that reads a line amount', () => {
+    const draft = valid()
+    draft.lines[0]!.amountType = 'regex'
+    draft.lines[0]!.amountString = '\\d+'
+    expect(ruleProblem(draft)).toBe('regexGroup')
+    draft.lines[0]!.amountString = '(?:\\d+)'
+    expect(ruleProblem(draft)).toBe('regexGroup')
+    draft.lines[0]!.amountString = '\\(\\d+\\)'
+    expect(ruleProblem(draft)).toBe('regexGroup')
+    draft.lines[0]!.amountString = '[(](\\d+)'
+    expect(ruleProblem(draft)).toBeNull()
+  })
+
+  it('accepts the named group the server accepts and refuses the lookaround and backreferences it refuses', () => {
+    expect(patternProblem('(?P<amount>\\d{1,10})', true)).toBeNull()
+    expect(patternProblem('رسوم (?P<x>\\d+)', false)).toBeNull()
+    for (const pattern of ['(?=x)(\\d+)', '(?!x)(\\d+)', '(?<=x)(\\d+)', '(?<!x)(\\d+)', '(a)\\1', '(?P<a>x)(?P=a)', '(?i)(\\d+)', '(?#c)(\\d+)', '(?<n>\\d+)']) {
+      expect(patternProblem(pattern, true), pattern).toBe('regexUnsafe')
+    }
+    expect(patternProblem('(unclosed', false)).toBe('regex')
+    expect(patternProblem('x'.repeat(256), false)).toBe('regexLength')
+  })
+
+  it('allows at most three lines that read their amount from the label', () => {
+    const draft = valid()
+    draft.lines = Array.from({ length: 4 }, () => ({ ...newRuleLine(), accountId: 40, amountType: 'regex' as const, amountString: '(\\d+)' }))
+    expect(ruleProblem(draft)).toBe('regexLines')
+    draft.lines = draft.lines.slice(0, 3)
+    expect(ruleProblem(draft)).toBeNull()
+  })
+
   it('needs the limits its amount condition uses, in order', () => {
     const draft = valid()
     draft.amountMode = 'between'
@@ -95,6 +138,8 @@ describe('what keeps a rule from being saved', () => {
     expect(ruleProblem(draft)).toBeNull()
     draft.lines[0]!.amountString = '('
     expect(ruleProblem(draft)).toBe('regex')
+    draft.lines[0]!.amountString = ''
+    expect(ruleProblem(draft)).toBe('amountValue')
     draft.lines[0]!.amountType = 'fixed'
     draft.lines[0]!.amountString = '5'
     draft.lines[0]!.shares = [{ accountId: 9, label: 'x', percent: '0' }]
@@ -163,5 +208,43 @@ describe('the conditions of a rule', () => {
 
   it('is empty for a rule that asks nothing', () => {
     expect(ruleConditionParts({ ...rule, match_journals: [], match_amount: null, match_label: null })).toEqual([])
+  })
+})
+
+describe('the server refusal of a rule', () => {
+  const refusal = (field: string) => Object.assign(new Error('English text'), { status: 422, code: 'invalid', field })
+
+  it('points a condition field of the rule to its form field', () => {
+    expect(ruleServerProblem(refusal('match_amount_min'), valid())).toEqual({ target: 'finance-record-reconcile-model-amount-min', messageKey: 'match_amount_min' })
+    expect(ruleServerProblem(refusal('name'), valid())).toEqual({ target: 'finance-record-reconcile-model-name', messageKey: 'name' })
+    expect(ruleServerProblem(refusal('match_label_param'), valid())?.target).toBe('finance-record-reconcile-model-label-param')
+  })
+
+  it('points a line field to the input of that line', () => {
+    const draft = valid()
+    draft.lines.push({ ...newRuleLine(), accountId: 40 })
+    expect(ruleServerProblem(refusal('lines[1].account_id'), draft)).toEqual({ target: ruleLineFieldName('account_id', 1), messageKey: 'account_id' })
+    expect(ruleServerProblem(refusal('lines[0].tax_ids'), draft)?.target).toBe('finance-record-reconcile-model-taxes-0')
+    expect(ruleServerProblem(refusal('lines[1].amount_type'), draft)?.target).toBe('finance-record-reconcile-model-type-1')
+  })
+
+  it('words an amount that is read from the label differently from a number', () => {
+    const draft = valid()
+    expect(ruleServerProblem(refusal('lines[0].amount_string'), draft)?.messageKey).toBe('amount_string')
+    draft.lines[0]!.amountType = 'regex'
+    expect(ruleServerProblem(refusal('lines[0].amount_string'), draft)?.messageKey).toBe('amount_string_regex')
+  })
+
+  it('has no input for the cost centers or the whole list of lines', () => {
+    expect(ruleServerProblem(refusal('lines[0].analytic_distribution'), valid())).toEqual({ target: null, messageKey: 'analytic_distribution' })
+    expect(ruleServerProblem(refusal('lines'), valid())).toEqual({ target: null, messageKey: 'lines' })
+  })
+
+  it('leaves what it cannot place to the server text', () => {
+    expect(ruleServerProblem(refusal('lines[7].account_id'), valid())).toBeNull()
+    expect(ruleServerProblem(refusal('something'), valid())).toBeNull()
+    expect(ruleServerProblem(Object.assign(new Error('x'), { status: 409, code: 'conflict', field: 'name' }), valid())).toBeNull()
+    expect(ruleServerProblem(new Error('offline'), valid())).toBeNull()
+    expect(ruleServerProblem(null, valid())).toBeNull()
   })
 })

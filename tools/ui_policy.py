@@ -1208,6 +1208,7 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
     (RECORD_EDITORS, ('<SharedUnsavedChanges', '<SharedFormActions', 'color="error" variant="subtle"', 'saveErrorMessage', ':disabled="!hydrated',
                       'app.saveChanges', 'app.create'), ()),
     ('components/finance/records/RecordArchiveConfirm.vue', ('<SharedInlineConfirm',), ()),
+    ('components/finance/records/ReconcileModelEditor.vue', ('<PartnerPicker', ':allow="canBookRuleLineTo"', ':error="fieldError('), ()),
     ('composables/finance/useFinanceRecords.ts', (), RECORD_PARTS + (NO_DELETE,)),
     # --- finance settings page: setup checklist, analytic cards, closing, ZATCA, audit and the fiscal cards -----------
     ('pages/settings/apps/finance/index.vue',
@@ -1420,7 +1421,7 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
      ()),
     ('components/finance/bank/BankRuleProposalCard.vue',
      ('<SharedRecordSection variant="tinted"', '<SharedDataTable', ' bare', '#mobile-row', '<SharedInlineConfirm', 'page.decide()'), ('variant="action"',)),
-    ('components/finance/bank/BankProposalBatch.vue', ('<SharedInlineConfirm', 'decisions.confirmAll()'), ()),
+    ('components/finance/bank/BankProposalBatch.vue', ('<SharedInlineConfirm', 'decisions.confirmAll()', 'decisions.plan.rest', 'decisions.plan.unbalanced'), ()),
     ('components/finance/bank/BankStatementBody.vue', ('<BankProposalBatch', '<SharedInlineConfirm', 'decisions.decide()'), ()),
     ('components/finance/bank/useBankCreatePage.ts', ("can('finance.bank.manage')", 'useBankListPage(true)'), ()),
     ('components/finance/bank/useBankReconcilePage.ts', ("can('finance.bank.manage')",), ()),

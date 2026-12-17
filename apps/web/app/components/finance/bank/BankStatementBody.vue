@@ -3,6 +3,7 @@ import type { TableColumn } from '@nuxt/ui'
 import type { FinanceBankLine } from '@liwan/contracts'
 import { useDeleteFinanceBankStatement, useUnreconcileFinanceBankLine } from '@/composables/finance/useFinanceBank'
 import { financeErrorMessage } from '../financeErrors'
+import { formatAmount } from '../invoices/formatAmount'
 import Money from '../invoices/Money.vue'
 import BankAutoMatch from './BankAutoMatch.vue'
 import BankProposalBatch from './BankProposalBatch.vue'
@@ -58,6 +59,11 @@ async function confirmDelete() {
 }
 const decisions = useBankProposalDecisions(() => props.record.id, () => statement.value?.lines ?? [])
 const showDecide = (line: FinanceBankLine) => canReconcile.value && !line.is_reconciled && !!line.proposal
+// The question names the line, its amount and the rule, so the answer to one line is never mistaken for the next one's.
+const decisionParams = computed(() => {
+  const line = decisions.deciding?.line
+  return { label: line?.payment_ref ?? '', amount: `${formatAmount(line?.amount ?? 0)} ${statement.value?.currency ?? ''}`.trim(), rule: line?.proposal?.rule.name ?? '' }
+})
 const hasOpenLines = computed(() => !!statement.value?.lines.some(line => !line.is_reconciled))
 const showUndo = (line: FinanceBankLine) => canReconcile.value && line.is_reconciled
 const showReconcile = (line: FinanceBankLine) => canReconcile.value && !line.is_reconciled
@@ -96,8 +102,9 @@ const showReconcile = (line: FinanceBankLine) => canReconcile.value && !line.is_
       <BankProposalBatch v-if="canReconcile" :decisions="decisions" />
       <SharedInlineConfirm
         v-if="decisions.deciding?.line.proposal"
+        :key="`${decisions.deciding.mode}-${decisions.deciding.line.id}`"
         class="m-(--liwan-card-pad-dense)"
-        :title="t(decisions.deciding.mode === 'confirm' ? 'financeBank.proposal.confirm.title' : 'financeBank.proposal.reject.title')"
+        :title="t(decisions.deciding.mode === 'confirm' ? 'financeBank.proposal.confirm.titleFor' : 'financeBank.proposal.reject.titleFor', decisionParams)"
         :description="t(decisions.deciding.mode === 'confirm' ? 'financeBank.proposal.confirm.hint' : 'financeBank.proposal.reject.hint')"
         :confirm-label="t(decisions.deciding.mode === 'confirm' ? 'financeBank.proposal.actions.confirm' : 'financeBank.proposal.actions.reject')"
         :color="decisions.deciding.mode === 'confirm' ? 'primary' : 'warning'"

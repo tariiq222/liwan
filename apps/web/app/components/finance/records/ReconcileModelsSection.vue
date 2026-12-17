@@ -29,6 +29,7 @@ const columns = computed<TableColumn<FinanceReconcileModel>[]>(() => [
   { id: 'name', header: t('financeRecords.reconcileModels.columns.name') },
   { id: 'conditions', header: t('financeRecords.reconcileModels.columns.conditions') },
   { id: 'lines', header: t('financeRecords.reconcileModels.columns.lines') },
+  { id: 'sequence', header: t('financeRecords.reconcileModels.columns.priority'), meta: { class: { th: 'w-0 text-end', td: 'w-0 text-end' } } },
   { id: 'state', header: t('financeRecords.columns.state') },
   ...(canManage.value ? [{ id: 'actions', header: () => h('span', { class: 'sr-only' }, t('app.actions')), meta: { class: { th: 'w-0', td: 'w-0 text-end' } } }] : []),
 ])
@@ -79,13 +80,19 @@ const actions = (rule: FinanceReconcileModel): RowAction[] => [
         <SharedEmptyState v-if="list.showEmpty.value" :icon="list.activeCount.value ? 'i-lucide-filter-x' : 'i-lucide-split'" class="m-(--liwan-card-pad-dense)" :title="t(list.activeCount.value ? 'app.noResults' : 'financeRecords.reconcileModels.empty')" />
         <div v-else class="min-w-0 [&_table]:w-full [&_table]:min-w-[max(100%,760px)]">
           <SharedDataTable bare :rows="list.items.value" :columns="columns" row-key="id" :loading="list.query.isPending.value" :caption="t('financeRecords.reconcileModels.title')">
-            <template #name-cell="{ row }"><span class="font-semibold text-highlighted" :data-testid="`finance-record-reconcile-model-${row.original.id}`">{{ row.original.name }}</span></template>
+            <template #name-cell="{ row }">
+              <span class="flex min-w-0 flex-col">
+                <span class="font-semibold text-highlighted" :data-testid="`finance-record-reconcile-model-${row.original.id}`">{{ row.original.name }}</span>
+                <span v-if="row.original.active && !row.original.configured" class="text-xs text-muted" :data-testid="`finance-record-reconcile-model-incomplete-${row.original.id}`">{{ t('financeRecords.reconcileModels.incompleteHint') }}</span>
+              </span>
+            </template>
             <template #conditions-cell="{ row }">
               <ul class="grid gap-0.5 text-sm">
                 <li v-for="text in conditionTexts(row.original)" :key="text">{{ text }}</li>
               </ul>
             </template>
             <template #lines-cell="{ row }"><span class="text-sm">{{ lineText(row.original) }}</span></template>
+            <template #sequence-cell="{ row }"><bdi class="tabular-nums">{{ row.original.sequence }}</bdi></template>
             <template #state-cell="{ row }"><SharedStatusBadge size="sm" :tone="stateTone(row.original)" :label="stateLabel(row.original)" /></template>
             <template #actions-cell="{ row }">
               <SharedRowActions :actions="actions(row.original)" :label="t('financeRecords.reconcileModels.actionsNamed', { name: row.original.name })" :disabled="!list.hydrated.value || archivingItem !== null" />
@@ -96,6 +103,7 @@ const actions = (rule: FinanceReconcileModel): RowAction[] => [
                   <span class="truncate font-semibold text-highlighted">{{ row.name }}</span>
                   <span v-for="text in conditionTexts(row)" :key="text" class="text-sm text-muted">{{ text }}</span>
                   <span class="text-sm text-muted">{{ lineText(row) }}</span>
+                  <span v-if="row.active && !row.configured" class="text-sm text-muted">{{ t('financeRecords.reconcileModels.incompleteHint') }}</span>
                   <SharedStatusBadge size="sm" class="w-fit" :tone="stateTone(row)" :label="stateLabel(row)" />
                 </div>
                 <SharedRowActions v-if="canManage" :actions="actions(row)" :label="t('financeRecords.reconcileModels.actionsNamed', { name: row.name })" :disabled="!list.hydrated.value || archivingItem !== null" />

@@ -84,11 +84,12 @@ const rules = [
   },
 ]
 
+// A bank fee leaves the account (a credit of 45.50 on the bank), so the rule books the other side: debits, positive like journal items.
 const feeProposal = {
-  id: 501, state: 'pending', rule: { id: 1, name: 'رسوم بنكية' }, total: -45.5, company_total: -45.5, balanced: true,
+  id: 501, state: 'pending', rule: { id: 1, name: 'رسوم بنكية' }, total: 45.5, company_total: 45.5, balanced: true,
   lines: [
-    { account: FEE_ACCOUNT, partner: null, label: 'رسوم بنكية', amount: -39.57, company_amount: -39.57, taxes: [VAT_15], analytic_distribution: [] },
-    { account: VAT_ACCOUNT, partner: null, label: 'ضريبة القيمة المضافة 15%', amount: -5.93, company_amount: -5.93, taxes: [], analytic_distribution: [] },
+    { account: FEE_ACCOUNT, partner: null, label: 'رسوم بنكية', amount: 39.57, company_amount: 39.57, taxes: [VAT_15], analytic_distribution: [] },
+    { account: VAT_ACCOUNT, partner: null, label: 'ضريبة القيمة المضافة 15%', amount: 5.93, company_amount: 5.93, taxes: [], analytic_distribution: [] },
   ],
 }
 
@@ -116,7 +117,7 @@ const statements = statementSpecs.map((spec, index) => {
 
 const summary = ({ lines: _lines, ...rest }) => rest
 
-const item = (id, date, entry, label, partner, account, amount, exact) => ({ id, date, entry, label, partner, account, amount_residual: amount, currency: CURRENCY, amount_residual_currency: amount, estimated_exchange_difference: 0, exact })
+const item = (id, date, entry, label, partner, account, amount, exact) => ({ id, date, entry, label, partner, account, amount_residual: amount, currency: CURRENCY, amount_residual_currency: amount, amount_residual_line_currency: amount, estimated_exchange_difference: 0, exact })
 
 // Open items by the direction of the line: money in clears receivables, money out clears payables.
 const openIn = [
