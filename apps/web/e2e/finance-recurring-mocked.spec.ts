@@ -179,7 +179,7 @@ const makeEntries = (): Record<number, JournalEntryDetail> => ({
   },
 })
 
-const makeInvoices = (): Record<number, FinanceInvoiceDetail> => ({
+const makeBaseInvoices = (): Record<number, FinanceInvoiceDetail> => ({
   51: {
     id: 51,
     name: null,
@@ -239,6 +239,13 @@ const makeInvoices = (): Record<number, FinanceInvoiceDetail> => ({
     lines: [{ id: 2, name: 'إيجار شهري', product: null, account: { id: 501, name: 'مصروف الإيجار' }, quantity: 1, price_unit: 5000, discount: 0, taxes: [], price_subtotal: 5000, price_total: 5750, analytic_distribution: [], asset_profile: null, asset: null, purchase_nature: null }],
   },
 })
+
+// The two withholding hold reasons of a scheduled vendor bill, on the same draft bill as the supplier-invoice hold.
+const makeInvoices = (): Record<number, FinanceInvoiceDetail> => {
+  const base = makeBaseInvoices()
+  const held = (id: number, reason: 'withholding_invalid' | 'withholding_required'): FinanceInvoiceDetail => ({ ...base[61]!, id, schedule: { ...base[61]!.schedule, origin_id: id, held: { reason } } })
+  return { ...base, 62: held(62, 'withholding_invalid'), 63: held(63, 'withholding_required') }
+}
 
 const SETUP = {
   chart: { loaded: true, template: 'sa', accounts_count: 180 },
@@ -627,5 +634,17 @@ test.describe('Finance R1 recurring entries & schedules (mocked)', () => {
     await page.getByTestId('finance-schedule-edit-btn').click()
     await expect(page).toHaveURL(/\/finance\/purchases\/bills\/61\/schedule/)
     await expect(page.getByTestId('finance-schedule-starts-on')).toContainText('2027-01-15')
+  })
+
+  test('explains both withholding hold reasons of a scheduled vendor bill with their next step', async ({ page }) => {
+    await interceptApi(page)
+    await page.goto(`${baseUrl}/finance/purchases/bills/62`)
+    const banner = page.getByTestId('finance-schedule-held-banner')
+    await expect(banner).toContainText('أحد بنود الفاتورة يحمل ضريبة استقطاع لا تصلح له')
+    await expect(banner).toContainText('صحّح ضريبة الاستقطاع في بنود الفاتورة')
+
+    await page.goto(`${baseUrl}/finance/purchases/bills/63`)
+    await expect(banner).toContainText('بند خدمات لهذا المورّد غير المقيم بلا ضريبة استقطاع')
+    await expect(banner).toContainText('أضف ضريبة الاستقطاع إلى كل بند خدمات')
   })
 })

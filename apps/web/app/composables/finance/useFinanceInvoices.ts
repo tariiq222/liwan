@@ -62,6 +62,8 @@ export function useFinanceInvoicesByIds(ids: MaybeRefOrGetter<readonly number[]>
       records: results.flatMap(result => result.data ? [result.data] : []),
       pending: results.some(result => result.isPending),
       error: results.find(result => result.error)?.error ?? null,
+      /** Asks again for the documents whose request failed. */
+      retry: () => { for (const result of results) if (result.error) void result.refetch() },
     }),
   })
 }

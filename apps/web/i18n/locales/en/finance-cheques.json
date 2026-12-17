@@ -11,6 +11,8 @@
     "yes": "Yes",
     "no": "No",
     "amountInWords": "Amount in words",
+    "grossAmount": "Gross amount",
+    "writtenAmount": "Amount written on the cheque",
     "printed": "Printed",
     "depositLink": "Deposit batch",
     "bouncedMove": "Bounce entry",
@@ -103,7 +105,10 @@
         "format": "Use digits only, up to 18.",
         "order": "Maturity must be after the payment date."
       },
-      "manualNumberHelp": "The journal assigns this cheque number automatically when it posts."
+      "manualNumberHelp": "The journal assigns this cheque number automatically when it posts.",
+      "billsLoading": "Loading the invoices…",
+      "billsError": "The invoices could not be loaded, so the cheque cannot be saved yet.",
+      "netNote": "The cheque is written for the net amount, after the withholding deducted from the vendor."
     },
     "setup": {
       "title": "Cheque journal is not ready",

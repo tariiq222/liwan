@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import Money from '../invoices/Money.vue'
-import { CHEQUE_DEPOSITS_PATH } from './chequeModel'
+import { CHEQUE_DEPOSITS_PATH, chequeHasDeduction } from './chequeModel'
 import type { ChequeRecordState } from './useChequeRecord'
 
 defineProps<{ record: ChequeRecordState }>()
@@ -12,7 +12,8 @@ const { t } = useI18n()
     <SharedPropertyRow :label="t('financeCheques.columns.number')"><bdi dir="ltr">{{ record.cheque.cheque_number || '—' }}</bdi></SharedPropertyRow>
     <SharedPropertyRow :label="t('financeCheques.form.bank')" :value="record.cheque.cheque_bank_name" />
     <SharedPropertyRow :label="t('financeCheques.columns.maturity')"><bdi dir="ltr" class="tabular-nums">{{ record.cheque.maturity_date || '—' }}</bdi></SharedPropertyRow>
-    <SharedPropertyRow :label="t('financeCheques.columns.amount')"><Money :amount="record.cheque.amount" :currency="record.cheque.currency" /></SharedPropertyRow>
+    <SharedPropertyRow :label="t(chequeHasDeduction(record.cheque) ? 'financeCheques.grossAmount' : 'financeCheques.columns.amount')" data-testid="finance-cheque-amount"><Money :amount="record.cheque.amount" :currency="record.cheque.currency" /></SharedPropertyRow>
+    <SharedPropertyRow v-if="chequeHasDeduction(record.cheque)" :label="t('financeCheques.writtenAmount')" data-testid="finance-cheque-written-amount"><Money :amount="record.cheque.net_amount" :currency="record.cheque.currency" /></SharedPropertyRow>
     <SharedPropertyRow :label="t('financeCheques.amountInWords')" :value="record.cheque.amount_in_words" />
     <SharedPropertyRow :label="t('financeCheques.printed')">
       <SharedStatusBadge size="sm" :tone="record.cheque.is_sent ? 'success' : 'neutral'" :label="t(record.cheque.is_sent ? 'financeCheques.yes' : 'financeCheques.no')" />
