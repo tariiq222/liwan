@@ -62,8 +62,11 @@ const eventsDescription = computed(() => previewDescription(eventRows.value.leng
         </SettingsPreviewCard>
       </section>
       <section v-if="shows('branches')" id="branches" class="liwan-settings-anchor">
-        <SharedRecordSection variant="panel" :title="t('access.branches.title')" :description="presetLabel ? t('access.branches.currentPreset', { preset: presetLabel }) : t('access.branches.description')">
-          <UButton to="/settings/team/branches" color="neutral" variant="outline" :label="t('access.branches.configure')" />
+        <SharedRecordSection variant="panel" :title="t('access.branches.title')" :description="presetLabel ? t('access.branches.currentPreset', { preset: presetLabel }) : undefined">
+          <template #actions>
+            <UButton to="/settings/team/branches" size="sm" color="neutral" variant="outline" :label="t('access.branches.configure')" data-testid="team-branches-configure" />
+          </template>
+          <p class="text-sm text-muted">{{ t('access.branches.description') }}</p>
         </SharedRecordSection>
       </section>
       <section v-if="shows('access-policy')" id="access-policy" class="liwan-settings-anchor">

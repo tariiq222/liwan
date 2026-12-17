@@ -1,9 +1,11 @@
 import { resolve } from 'node:path'
 import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
-import { DEFAULT_STUBS, renderShared } from '@liwan/ui/test/helpers/renderShared'
+import { DEFAULT_STUBS, loadShared, renderShared } from '@liwan/ui/test/helpers/renderShared'
+import { createHostNode, findNode, hostRenderer, type HostNode } from '@liwan/ui/test/helpers/hostRenderer'
 
 const file = resolve(import.meta.dirname, '../account/index.vue')
+const summaryCardFile = resolve(import.meta.dirname, '../../components/account/PersonalSummaryCard.vue')
 const passthrough = (tag: string) => Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs, slots }) => () => Vue.h(tag, attrs, slots.default?.()) })
 
 const SharedIdentityCard = Vue.defineComponent({
@@ -12,14 +14,21 @@ const SharedIdentityCard = Vue.defineComponent({
   setup: (props, { slots }) => () => Vue.h('section', { 'data-testid': 'identity-card', 'data-name': props.name, 'data-subtitle': props.subtitle ?? '' }, [
     Vue.h('p', props.name),
     Vue.h('p', props.subtitle ?? ''),
-    slots.badge?.(),
+    slots.badge ? Vue.h('div', { 'data-testid': 'identity-badge' }, slots.badge()) : null,
+    slots.actions ? Vue.h('div', { 'data-testid': 'identity-actions' }, slots.actions()) : null,
   ]),
+})
+
+const SharedRecordSection = Vue.defineComponent({
+  inheritAttrs: false,
+  props: { title: String, description: String, variant: String },
+  setup: (props, { attrs, slots }) => () => Vue.h('section', { ...attrs, 'data-title': props.title ?? '', 'data-description': props.description ?? '' }, slots.default?.()),
 })
 
 const PersonalSummaryCard = Vue.defineComponent({
   inheritAttrs: false,
-  props: { entry: { type: Object, required: true } },
-  setup: props => () => Vue.h('article', { 'data-card-id': (props.entry as { id: string }).id }),
+  props: { entry: { type: Object, required: true }, customize: Boolean },
+  setup: props => () => Vue.h('article', { 'data-card-id': (props.entry as { id: string }).id, 'data-customize': String(Boolean(props.customize)) }),
 })
 
 const SharedPageHeader = Vue.defineComponent({
@@ -39,38 +48,58 @@ const messages = {
   'account.subtitle': 'بياناتك وخدماتك الوظيفية في مكان واحد',
   'account.viewProfile': 'عرض ملفي الوظيفي',
   'account.customize': 'ترتيب البطاقات',
+  'account.finishCustomize': 'تم الترتيب',
   'account.settings': 'إعدادات حسابي',
   'account.noServices': 'لا توجد خدمات شخصية متاحة لحسابك حاليًا',
   'account.noServicesHint': 'يمكنك إدارة إعدادات حسابك.',
+  'account.otherServices': 'خدمات أخرى',
+  'account.otherServicesHint': 'لا توجد عناصر نشطة حاليًا — يمكنك فتح أي خدمة للاطلاع على تفاصيلها.',
+  'account.emptyPay': 'لا توجد قسائم راتب معتمدة بعد',
+  'account.emptyRequests': 'لا توجد طلبات مفتوحة حاليًا',
+  'account.emptyService': 'لا توجد عناصر حاليًا',
+  'account.openSection': 'فتح {name}',
+  'k.hr-insurance': 'تأميني',
+  'd.hr-insurance': 'تغطيتك التأمينية الطبية',
+  'k.hr-assets': 'عهدي',
+  'd.hr-assets': 'الأصول المسلّمة إليك',
+  'k.hr-onboarding': 'مهام التهيئة',
+  'd.hr-onboarding': 'الخطوات المسندة إليك في تهيئتك للعمل',
+  'k.hr-pay': 'راتبي وقسائم الرواتب',
+  'd.hr-pay': 'قسائم راتبك المعتمدة',
+  'k.operations-personal': 'طلباتي',
+  'd.operations-personal': 'طلبات خدماتك الوظيفية ومتابعة حالتها.',
 }
 
 interface CardFixture {
   id: string
   section: string
   to: string
-  data?: { value?: string; caption?: string }
+  data?: { value?: string; caption?: string; rows?: Array<{ id: number; label: string; to: string }> }
+  pending?: boolean
+  error?: unknown
+  action?: { id: string; labelKey: string; icon: string; to: string; capability: string } | null
 }
 
-function renderOverview({
+function overviewOptions({
   me = { id: 7, name: 'ريم العنزي', company: { id: 1, name: 'شركة الأفق' } } as { id: number; name: string; company: { id: number; name: string } } | null,
   cards = [] as CardFixture[],
 } = {}) {
   const mapped = cards.map(card => ({
     entry: { id: card.id, section: card.section, to: card.to, labelKey: `k.${card.id}`, descriptionKey: `d.${card.id}`, icon: 'i-lucide-circle', capability: 'liwan.internal' },
     data: card.data,
-    pending: false,
-    error: null,
-    action: null,
+    pending: Boolean(card.pending),
+    error: card.error ?? null,
+    action: card.action ?? null,
     retry: vi.fn(),
   }))
-  return renderShared(file, {}, {}, {
+  return {
     messages,
     stubs: {
       ...DEFAULT_STUBS,
       SharedPageContainer: passthrough('main'),
       SharedPageHeader,
       SharedIdentityCard,
-      SharedRecordSection: passthrough('section'),
+      SharedRecordSection,
       SharedEmptyState,
     },
     globals: {
@@ -88,11 +117,15 @@ function renderOverview({
         }),
       },
     },
-  })
+  }
+}
+
+function renderOverview(params?: Parameters<typeof overviewOptions>[0]) {
+  return renderShared(file, {}, {}, overviewOptions(params))
 }
 
 describe('account overview page', () => {
-  it('avoids repeating the user name in SharedIdentityCard, uses a secondary profile button, excludes only the profile summary card, and sizes settings button intrinsically', async () => {
+  it('places both employment profile and account settings buttons inside SharedIdentityCard #actions with no standalone footer settings button', async () => {
     const html = await renderOverview({
       cards: [
         { id: 'hr-profile', section: 'profile', to: '/account/profile', data: { value: 'ريم العنزي', caption: 'أخصائية موارد بشرية · الموارد البشرية' } },
@@ -102,14 +135,53 @@ describe('account overview page', () => {
     })
     expect(html).toContain('data-name="ريم العنزي"')
     expect(html).toContain('data-subtitle="أخصائية موارد بشرية · الموارد البشرية"')
-    expect(html).toContain('href="/account/profile"')
-    expect(html).toContain('variant="outline"')
-    expect(html).toContain('icon="i-lucide-user-round"')
+    const actionsBlock = html.match(/data-testid="identity-actions"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? ''
+    expect(actionsBlock).toContain('href="/account/profile"')
+    expect(actionsBlock).toContain('href="/account/settings"')
+    expect(actionsBlock).toContain('variant="outline"')
+    expect(actionsBlock).toContain('icon="i-lucide-user-round"')
+    expect(actionsBlock).toContain('icon="i-lucide-settings-2"')
+    // Account settings link appears only once (inside the banner, not duplicated at the bottom of the page).
+    expect(html.match(/href="\/account\/settings"/g)).toHaveLength(1)
     expect(html).not.toContain('data-card-id="hr-profile"')
     expect(html).toContain('data-card-id="hr-onboarding"')
     expect(html).toContain('data-card-id="hr-leave"')
-    expect(html).toContain('justify-self-start')
-    expect(html).not.toContain('class="self-start"')
+  })
+
+  it('renders the 4 everyday cards in a balanced 4-column desktop / 2x2 tablet grid and compacts empty read-only services into a single quiet panel', async () => {
+    const html = await renderOverview({
+      cards: [
+        { id: 'hr-profile', section: 'profile', to: '/account/profile', data: { value: 'ريم العنزي', caption: 'مديرة عمليات' } },
+        { id: 'hr-leave', section: 'leave', to: '/account/leave', data: { caption: '18 يومًا' } },
+        { id: 'operations-personal', section: 'requests', to: '/account/requests', data: { value: '0', rows: [] } },
+        { id: 'hr-schedule', section: 'schedule', to: '/account/schedule', data: { caption: 'لا توجد تكليفات' } },
+        { id: 'hr-pay', section: 'pay', to: '/account/pay', data: { value: '0', rows: [] } },
+        { id: 'hr-insurance', section: 'profile', to: '/account/insurance', data: { value: '0', caption: 'تغطيتك التأمينية الطبية', rows: [] } },
+        { id: 'hr-assets', section: 'assets', to: '/account/assets', data: { value: '0', caption: 'الأصول المسلّمة إليك', rows: [] } },
+        { id: 'hr-onboarding', section: 'profile', to: '/account/onboarding', data: { value: '0', caption: 'خطوات مفتوحة', rows: [] } },
+      ],
+    })
+    expect(html).toContain('data-testid="personal-primary-grid"')
+    expect(html).toContain('sm:grid-cols-2 xl:grid-cols-4')
+    expect(html).toContain('data-card-id="hr-leave"')
+    expect(html).toContain('data-card-id="operations-personal"')
+    expect(html).toContain('data-card-id="hr-schedule"')
+    expect(html).toContain('data-card-id="hr-pay"')
+    expect(html).not.toContain('data-card-id="hr-insurance"')
+    expect(html).not.toContain('data-card-id="hr-assets"')
+    expect(html).not.toContain('data-card-id="hr-onboarding"')
+
+    expect(html).toContain('data-testid="personal-other-services"')
+    expect(html).toContain('data-title="خدمات أخرى"')
+    expect(html).toContain('data-description="لا توجد عناصر نشطة حاليًا — يمكنك فتح أي خدمة للاطلاع على تفاصيلها."')
+    expect(html).toContain('data-testid="personal-quiet-hr-insurance"')
+    expect(html).toContain('data-testid="personal-quiet-hr-assets"')
+    expect(html).toContain('data-testid="personal-quiet-hr-onboarding"')
+    // Quiet onboarding tile uses its full description rather than the dangling count caption ("خطوات مفتوحة") or a bare 0.
+    expect(html).toContain('الخطوات المسندة إليك في تهيئتك للعمل')
+    expect(html).not.toContain('خطوات مفتوحة')
+    expect(html).toContain('i-lucide-chevron-left')
+    expect(html).toContain('ltr:rotate-180')
   })
 
   it('falls back to company name when profile value duplicates me.name with no caption or when employee is unlinked', async () => {
@@ -128,5 +200,70 @@ describe('account overview page', () => {
   it('shows the empty state when the account has no personal services at all', async () => {
     const html = await renderOverview({ cards: [] })
     expect(html).toContain('data-testid="account-empty"')
+  })
+
+  it('shows every card in the full PersonalSummaryCard grid while customize mode is active and restores quiet compaction afterwards', async () => {
+    const opts = overviewOptions({
+      cards: [
+        { id: 'hr-leave', section: 'leave', to: '/account/leave', data: { caption: '18 يومًا' } },
+        { id: 'hr-insurance', section: 'profile', to: '/account/insurance', data: { value: '0', rows: [] } },
+      ],
+    })
+    const Page = loadShared(file, opts)
+    const app = hostRenderer.createApp(Page)
+    for (const [name, stub] of Object.entries(opts.stubs)) app.component(name, stub)
+    const host = createHostNode()
+    app.mount(host)
+
+    const cardIds = (node: HostNode): string[] => [
+      ...(typeof node.props['data-card-id'] === 'string' ? [node.props['data-card-id']] : []),
+      ...node.children.flatMap(cardIds),
+    ]
+    expect(cardIds(host)).toEqual(['hr-leave'])
+    expect(findNode(host, node => node.props['data-testid'] === 'personal-other-services')).toBeTruthy()
+
+    const customizeBtn = findNode(host, node => node.props.label === 'ترتيب البطاقات')!
+    ;(customizeBtn.props.onClick as () => void)()
+    await Vue.nextTick()
+    expect(cardIds(host)).toEqual(['hr-leave', 'hr-insurance'])
+    expect(findNode(host, node => node.props['data-testid'] === 'personal-other-services')).toBeUndefined()
+
+    const doneBtn = findNode(host, node => node.props.label === 'تم الترتيب')!
+    ;(doneBtn.props.onClick as () => void)()
+    await Vue.nextTick()
+    expect(cardIds(host)).toEqual(['hr-leave'])
+    expect(findNode(host, node => node.props['data-testid'] === 'personal-other-services')).toBeTruthy()
+  })
+})
+
+describe('PersonalSummaryCard zero-value presentation', () => {
+  const renderCard = (props: Record<string, unknown>) => renderShared(summaryCardFile, props, {}, {
+    messages,
+    stubs: {
+      ...DEFAULT_STUBS,
+      SharedRecordSection,
+      SharedPageState: passthrough('div'),
+    },
+    globals: {
+      useHydrated: () => Vue.ref(true),
+    },
+  })
+
+  it('replaces a giant bold 0 with a quiet status line on zero-count cards while keeping text-xl for non-zero values', async () => {
+    const zeroPay = await renderCard({
+      entry: { id: 'hr-pay', section: 'pay', labelKey: 'k.hr-pay', descriptionKey: 'd.hr-pay', icon: 'i-lucide-receipt', to: '/account/pay', capability: 'hr.employees.read' },
+      data: { value: '0', caption: 'قسائم راتب معتمدة', rows: [] },
+    })
+    expect(zeroPay).toContain('data-testid="personal-summary-empty"')
+    expect(zeroPay).toContain('لا توجد قسائم راتب معتمدة بعد')
+    expect(zeroPay).not.toContain('text-xl font-semibold')
+
+    const nonZeroPay = await renderCard({
+      entry: { id: 'hr-pay', section: 'pay', labelKey: 'k.hr-pay', descriptionKey: 'd.hr-pay', icon: 'i-lucide-receipt', to: '/account/pay', capability: 'hr.employees.read' },
+      data: { value: '4', caption: 'قسائم راتب معتمدة', rows: [] },
+    })
+    expect(nonZeroPay).toContain('text-xl font-semibold')
+    expect(nonZeroPay).toContain('>4</p>')
+    expect(nonZeroPay).not.toContain('personal-summary-empty')
   })
 })

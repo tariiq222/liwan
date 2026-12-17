@@ -1,8 +1,8 @@
 import type { CompanyTax, CompanyTaxPatch } from '@liwan/contracts'
 
-/** The three answers of the one establishment-wide tax choice; `none` folds "not registered" over the price mode. */
-export type CompanyTaxChoice = CompanyTax['choice']
-/** The two price modes the stock setting stores; the one an unregistered establishment keeps for a later registration. */
+/** Whether the establishment is registered for VAT (the first two-way choice on the tax card). */
+export type CompanyTaxRegistration = 'unregistered' | 'registered'
+/** The two price modes the stock setting stores; kept even while unregistered for a later registration. */
 export type CompanyTaxPriceMode = CompanyTax['price_mode']
 
 /** What the tax card edits: whether the establishment is registered, and what a price typed on a product means. */
@@ -15,23 +15,17 @@ export function taxDraft(tax: CompanyTax): CompanyTaxDraft {
   return { registered: tax.registered, priceMode: tax.price_mode }
 }
 
-/** The option the three-way choice shows as selected. */
-export function chosenOption(draft: CompanyTaxDraft): CompanyTaxChoice {
-  return draft.registered ? draft.priceMode : 'none'
-}
-
-/** Picking an option: "no tax" keeps the price mode the establishment will register under later. */
-export function chooseOption(draft: CompanyTaxDraft, choice: CompanyTaxChoice): CompanyTaxDraft {
-  return choice === 'none' ? { ...draft, registered: false } : { registered: true, priceMode: choice }
+/** The registration option value shown as selected in the first radio group. */
+export function registrationChoice(draft: CompanyTaxDraft): CompanyTaxRegistration {
+  return draft.registered ? 'registered' : 'unregistered'
 }
 
 /**
- * Whether picking `choice` would change the price mode the establishment is locked to. Before the first accounting
- * entry nothing is locked; after it only "no tax" and the stored price mode stay open, so registration can still be
- * switched on and off.
+ * Whether picking `mode` would change the price mode the establishment is locked to. Before the first accounting
+ * entry nothing is locked; after it only the stored price mode stays open, while registration can always change.
  */
-export function optionLocked(tax: CompanyTax, choice: CompanyTaxChoice): boolean {
-  return tax.locked && choice !== 'none' && choice !== tax.price_mode
+export function optionLocked(tax: CompanyTax, mode: CompanyTaxPriceMode): boolean {
+  return tax.locked && mode !== tax.price_mode
 }
 
 /** The PATCH body: only the fields that changed, null when the draft holds the saved answer. */

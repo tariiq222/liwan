@@ -13,49 +13,57 @@ const messages = {
   'launcher.openShort': 'فتح',
   'launcher.pin': 'تثبيت في الشريط',
   'launcher.pinShort': 'تثبيت',
-  'launcher.pinned': 'مثبّت',
+  'launcher.unpinShort': 'إلغاء التثبيت',
   'launcher.unpin': 'إزالة من الشريط',
   'launcher.alwaysPinned': 'دائمًا في القائمة',
 }
 const render = (props: Record<string, unknown>) => renderShared(component, props, {}, { messages, stubs: { ...DEFAULT_STUBS, UTooltip, UButton } })
 
 describe('LauncherRow', () => {
-  it('opens the app with a short button whose name still says what it opens, and describes it', async () => {
+  it('stretches the title link across the card, keeps a desktop-only outline open button, and clamps the description responsively', async () => {
     const html = await render({ card: card(), description: 'وصف' })
-    expect(html).toContain('>المشاريع</h3>')
-    expect(html).toContain('>وصف</p>')
-    expect(html).toMatch(/aria-label="فتح التطبيق: المشاريع"[^>]*>فتح</)
+    expect(html).toContain('المشاريع')
+    expect(html).toContain('وصف')
+    expect(html).toContain('line-clamp-1')
+    expect(html).toContain('sm:line-clamp-2')
     expect(html).toContain('href="/projects"')
     expect(html).toContain('after:absolute after:inset-0')
     expect(html).toContain('relative z-10')
+    expect(html).toMatch(/size="xs"[^>]*color="neutral"[^>]*variant="outline"[^>]*class="relative z-10 hidden sm:inline-flex"[^>]*data-testid="launcher-open"[^>]*aria-label="فتح التطبيق: المشاريع"[^>]*>فتح</)
   })
 
-  it('draws the application icon as an identity tile scoped by its id', async () => {
+  it('draws the application icon as a compact identity tile scoped by its id', async () => {
     const html = await render({ card: card() })
     expect(html).toContain('data-app="projects"')
     expect(html).toContain('liwan-app-tile')
+    expect(html).toContain('size-10')
   })
 
-  it('has a labelled pin button that distinguishes pinned vs unpinned, and is disabled until the page is ready', async () => {
+  it('has a labelled pin toggle that distinguishes pinned (pin-off + primary soft + ring) vs unpinned (pin + neutral outline), and disables until hydrated', async () => {
     const free = await render({ card: card() })
     expect(free).toContain('aria-label="تثبيت في الشريط: المشاريع"')
     expect(free).toMatch(/aria-pressed="false"/)
-    expect(free).toMatch(/data-testid="launcher-pin"[^>]*>تثبيت</)
+    expect(free).toContain('icon="i-lucide-pin"')
     expect(free).toContain('color="neutral"')
     expect(free).toContain('variant="outline"')
+    expect(free).toMatch(/data-testid="launcher-pin"[^>]*><span class="hidden sm:inline">تثبيت<\/span>/)
+
     const pinned = await render({ card: card(), pinned: true })
     expect(pinned).toContain('aria-label="إزالة من الشريط: المشاريع"')
     expect(pinned).toMatch(/aria-pressed="true"/)
-    expect(pinned).toMatch(/data-testid="launcher-pin"[^>]*>مثبّت</)
+    expect(pinned).toContain('icon="i-lucide-pin-off"')
     expect(pinned).toContain('color="primary"')
     expect(pinned).toContain('variant="soft"')
+    expect(pinned).toContain('ring-primary/30')
+    expect(pinned).toMatch(/data-testid="launcher-pin"[^>]*><span class="hidden sm:inline">إلغاء التثبيت<\/span>/)
     expect(await render({ card: card(), pinPending: true })).toContain('disabled')
   })
 
-  it('shows an always-in-sidebar badge and no pin button for an application the sidebar always shows', async () => {
+  it('shows a quiet always-in-sidebar badge and no pin button for an application the sidebar always shows', async () => {
     const html = await render({ card: card({ pinnable: false }) })
     expect(html).not.toContain('launcher-pin')
     expect(html).toContain('data-testid="launcher-always-pinned"')
+    expect(html).toContain('size="xs"')
     expect(html).toContain('دائمًا في القائمة')
   })
 })

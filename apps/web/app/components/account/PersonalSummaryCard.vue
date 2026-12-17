@@ -1,9 +1,16 @@
 <script setup lang="ts">
 import type { AppCommand, AppPersonalEntry, AppPersonalSummary } from '@/modules/types'
-defineProps<{ entry: AppPersonalEntry; data?: AppPersonalSummary; pending?: boolean; error?: unknown; action?: AppCommand | null; customize?: boolean; first?: boolean; last?: boolean }>()
+const props = defineProps<{ entry: AppPersonalEntry; data?: AppPersonalSummary; pending?: boolean; error?: unknown; action?: AppCommand | null; customize?: boolean; first?: boolean; last?: boolean }>()
 defineEmits<{ retry: []; move: [direction: -1 | 1] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
+const isZeroValue = computed(() => props.data?.value?.trim() === '0' && !props.data?.rows?.length)
+const emptyStatus = computed(() => {
+  if (!isZeroValue.value) return null
+  if (props.entry.section === 'pay') return t('account.emptyPay')
+  if (props.entry.section === 'requests') return t('account.emptyRequests')
+  return t('account.emptyService')
+})
 </script>
 
 <template>
@@ -19,8 +26,14 @@ const hydrated = useHydrated()
       </div>
       <div class="flex-1">
         <SharedPageState :loading="pending" :error="error" @retry="$emit('retry')">
-          <p v-if="data?.value" class="text-xl font-semibold text-highlighted">{{ data.value }}</p>
-          <p class="mt-1 text-sm leading-6 text-muted">{{ data?.caption ?? t(entry.descriptionKey) }}</p>
+          <template v-if="isZeroValue">
+            <p class="text-sm leading-6 text-toned" data-testid="personal-summary-empty">{{ emptyStatus }}</p>
+            <p v-if="entry.section !== 'pay'" class="mt-1 text-sm leading-6 text-muted">{{ t(entry.descriptionKey) }}</p>
+          </template>
+          <template v-else>
+            <p v-if="data?.value" class="text-xl font-semibold text-highlighted tabular-nums">{{ data.value }}</p>
+            <p class="mt-1 text-sm leading-6 text-muted">{{ data?.caption ?? t(entry.descriptionKey) }}</p>
+          </template>
           <ul v-if="data?.rows?.length" class="mt-3 divide-y divide-default">
             <li v-for="row in data.rows" :key="row.id" class="py-2">
               <NuxtLink :to="row.to" class="block rounded-inner focus-visible:ring-2 focus-visible:ring-primary">

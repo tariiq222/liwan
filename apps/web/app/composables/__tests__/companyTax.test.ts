@@ -1,30 +1,24 @@
 import { describe, expect, it } from 'vitest'
 import { CompanyTaxPatchSchema, type CompanyTax } from '@liwan/contracts'
-import { chooseOption, chosenOption, optionLocked, taxDraft, taxErrorKey, taxUpdate } from '../companyTax'
+import { optionLocked, registrationChoice, taxDraft, taxErrorKey, taxUpdate } from '../companyTax'
 
 const TAX: CompanyTax = { registered: true, price_mode: 'included', choice: 'included', locked: false, can_change: true, is_root_session: true }
 const LOCKED: CompanyTax = { ...TAX, locked: true }
 const UNREGISTERED: CompanyTax = { ...TAX, registered: false, choice: 'none' }
 
 describe('the tax draft', () => {
-  it('starts from the saved answer, folding "not registered" into the none option', () => {
+  it('starts from the saved answer and maps registration status separately from the price mode', () => {
     expect(taxDraft(TAX)).toEqual({ registered: true, priceMode: 'included' })
     expect(taxDraft(UNREGISTERED)).toEqual({ registered: false, priceMode: 'included' })
-    expect(chosenOption(taxDraft(TAX))).toBe('included')
-    expect(chosenOption(taxDraft(UNREGISTERED))).toBe('none')
-  })
-
-  it('keeps the price mode when the establishment picks "no tax", so a later registration uses it', () => {
-    expect(chooseOption({ registered: true, priceMode: 'added' }, 'none')).toEqual({ registered: false, priceMode: 'added' })
-    expect(chooseOption({ registered: false, priceMode: 'added' }, 'included')).toEqual({ registered: true, priceMode: 'included' })
+    expect(registrationChoice(taxDraft(TAX))).toBe('registered')
+    expect(registrationChoice(taxDraft(UNREGISTERED))).toBe('unregistered')
   })
 })
 
 describe('optionLocked', () => {
-  it('locks only a price mode change once the establishment has a journal item', () => {
+  it('locks only a different price mode once the establishment has a journal item', () => {
     expect(optionLocked(LOCKED, 'added')).toBe(true)
     expect(optionLocked(LOCKED, 'included')).toBe(false)
-    expect(optionLocked(LOCKED, 'none')).toBe(false)
     expect(optionLocked(TAX, 'added')).toBe(false)
   })
 })

@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CompanyTax } from '@liwan/contracts'
 import { ApiError } from '../../../composables/useApi'
 import { useSettingsForm } from '../../../composables/settings/useSettingsForm'
-import { chooseOption, chosenOption, optionLocked, taxDraft, taxErrorKey, taxUpdate } from '../../../composables/companyTax'
+import { optionLocked, registrationChoice, taxDraft, taxErrorKey, taxUpdate } from '../../../composables/companyTax'
 
 const TAX: CompanyTax = { registered: true, price_mode: 'included', choice: 'included', locked: false, can_change: true, is_root_session: true }
 const LOCKED: CompanyTax = { ...TAX, locked: true }
@@ -24,7 +24,7 @@ function run(tax: CompanyTax = TAX, vatNumber: string | null | undefined = '3000
   const draft = Vue.ref(taxDraft(tax))
   const base = {
     _defineComponent: Vue.defineComponent, ref: Vue.ref, computed: Vue.computed, reactive: Vue.reactive, watch: Vue.watch, ApiError,
-    chooseOption, chosenOption, optionLocked, taxDraft, taxErrorKey, taxUpdate,
+    optionLocked, registrationChoice, taxDraft, taxErrorKey, taxUpdate,
     useI18n: () => ({ t: (key: string) => key }), useToast: () => ({ add: vi.fn() }), useHydrated: () => Vue.ref(true),
     useAccess: () => ({ can: () => false }),
     useSaveCompanyTax: () => ({ mutateAsync }),
@@ -55,22 +55,22 @@ describe('CompanyTaxCard: who may change the choice', () => {
 })
 
 describe('CompanyTaxCard: the options and the lock', () => {
-  it('offers the three choices with their worked examples', () => {
+  it('splits VAT registration and product pricing into two non-overlapping two-option groups', () => {
     const { state } = run()
-    expect(state.choices.map((option: { value: string }) => option.value)).toEqual(['none', 'included', 'added'])
+    expect(state.registrationOptions.map((option: { value: string }) => option.value)).toEqual(['unregistered', 'registered'])
     expect(state.priceModes.map((option: { value: string }) => option.value)).toEqual(['included', 'added'])
-    expect(state.choices.map((option: { label: string }) => option.label)).toEqual([
-      'settings.company.tax.choices.none.label', 'settings.company.tax.choices.included.label', 'settings.company.tax.choices.added.label',
+    expect(state.priceModes.map((option: { label: string }) => option.label)).toEqual([
+      'settings.company.tax.choices.included.label', 'settings.company.tax.choices.added.label',
     ])
   })
 
-  it('disables another price mode with its reason once the establishment is locked, keeping "no tax" open', () => {
+  it('disables only the non-stored price mode once locked, without repeating per-option reasons', () => {
     const { state } = run(LOCKED)
-    const byValue = Object.fromEntries(state.choices.map((option: { value: string; disabled: boolean; disabledReason?: string }) => [option.value, option]))
+    const byValue = Object.fromEntries(state.priceModes.map((option: { value: string; disabled: boolean; disabledReason?: string }) => [option.value, option]))
     expect(byValue.added.disabled).toBe(true)
-    expect(byValue.added.disabledReason).toBe('settings.company.tax.lockedOption')
+    expect(byValue.added.disabledReason).toBeUndefined()
     expect(byValue.included.disabled).toBe(false)
-    expect(byValue.none.disabled).toBe(false)
+    expect(state.registrationOptions.every((option: { disabled?: boolean }) => !option.disabled)).toBe(true)
   })
 })
 
@@ -133,11 +133,14 @@ const compiled = ts.transpileModule(compileScript(descriptor, { id: 'company-tax
 
 const messages: Record<string, string> = {
   'settings.company.tax.title': 'ضريبة المنشأة', 'settings.company.tax.hint': 'اختيار واحد للمنشأة',
-  'settings.company.tax.question': 'هل المنشأة مسجّلة في ضريبة القيمة المضافة؟',
-  'settings.company.tax.futureMode.question': 'بعد التسجيل، ماذا يعني السعر؟',
-  'settings.company.tax.futureMode.hint': 'اختر الآن', 'settings.company.tax.lockNotice': 'لا يتغير بعد أول قيد',
+  'settings.company.tax.registration.label': 'حالة التسجيل في ضريبة القيمة المضافة',
+  'settings.company.tax.priceMode.label': 'طريقة تسعير المنتجات بالضريبة',
+  'settings.company.tax.priceMode.activeHint': 'يُطبَّق الآن على أسعار المنتجات',
+  'settings.company.tax.priceMode.futureHint': 'يُحفظ الآن ويُطبَّق عند التسجيل لاحقًا',
+  'settings.company.tax.lockNotice': 'لا يتغير بعد أول قيد',
+  'settings.company.tax.lockedNotice': 'طريقة التسعير مثبَّتة بعد أول قيد، بينما يمكن تعديل التسجيل دائمًا',
   'settings.company.tax.changedFromRoot': 'تُغيَّر من الشركة الرئيسية', 'settings.company.vatManageHint': 'تحتاج صلاحية',
-  'settings.company.tax.lockedOption': 'هذا الخيار مثبَّت', 'settings.company.tax.saved': 'حُفظ',
+  'settings.company.tax.saved': 'حُفظ',
   'settings.company.errors.vatRequired': 'أدخل الرقم الضريبي',
 }
 
@@ -146,7 +149,7 @@ const MODULES: Record<string, unknown> = {
   '@/composables/useApi': { ApiError },
   '@/composables/useCompanyTax': { useSaveCompanyTax: () => ({ mutateAsync: MODULES.mutateAsync as (patch: object) => Promise<CompanyTax> }) },
   '@/composables/settings/useSettingsForm': { useSettingsForm },
-  '@/composables/companyTax': { chooseOption, chosenOption, optionLocked, taxDraft, taxErrorKey, taxUpdate },
+  '@/composables/companyTax': { optionLocked, registrationChoice, taxDraft, taxErrorKey, taxUpdate },
 }
 
 function loadCard(mutateAsync: (patch: object) => Promise<CompanyTax>, capabilities: string[]) {
@@ -178,10 +181,17 @@ function mount(tax: CompanyTax, vatNumber: string | null = '300000000000003', ca
       ])
     },
   })
+  const settingRow = Vue.defineComponent({
+    inheritAttrs: false,
+    props: ['label', 'description', 'stacked'],
+    setup(props, { slots }) {
+      return () => Vue.h('div', { 'data-row-label': props.label, 'data-row-description': props.description }, slots.default?.())
+    },
+  })
   const alert = Vue.defineComponent({
     inheritAttrs: false,
-    props: ['description'],
-    setup(props, { attrs }) { return () => Vue.h('div', { 'data-testid': attrs['data-testid'], role: 'alert' }, props.description) },
+    props: ['description', 'color', 'icon'],
+    setup(props, { attrs }) { return () => Vue.h('div', { 'data-testid': attrs['data-testid'], 'data-color': props.color, role: 'alert' }, props.description) },
   })
   const optionCards = Vue.defineComponent({
     inheritAttrs: false,
@@ -196,12 +206,13 @@ function mount(tax: CompanyTax, vatNumber: string | null = '300000000000003', ca
     },
   })
   app.component('SharedSettingsCard', card)
+  app.component('SharedSettingRow', settingRow)
   app.component('UAlert', alert)
   app.component('SharedOptionCards', optionCards)
   const root = node(); app.mount(root)
   const options = (testId: string) => {
     const group = byTestId(root, testId)
-    return group ? group.children.map(child => ({ value: child.props['data-option'] as string, label: text(child), disabled: child.props.disabled === true })) : []
+    return group ? group.children.map(child => ({ value: child.props['data-option'] as string, label: text(child), disabled: child.props.disabled === true, checked: child.props['aria-checked'] === 'true' })) : []
   }
   const pick = (testId: string, value: string) => {
     const group = byTestId(root, testId)!
@@ -212,44 +223,40 @@ function mount(tax: CompanyTax, vatNumber: string | null = '300000000000003', ca
 const settle = async () => { await new Promise(resolve => setTimeout(resolve)); await Vue.nextTick() }
 
 describe('CompanyTaxCard: the rendered choice', () => {
-  it('asks one question with the three choices and their own explanations', () => {
+  it('renders two non-overlapping two-option groups for registration and product price mode', () => {
     const card = mount(TAX)
-    const group = byTestId(card.root, 'company-tax-choice')!
-    expect(group.props['aria-label']).toBe('هل المنشأة مسجّلة في ضريبة القيمة المضافة؟')
-    expect(card.options('company-tax-choice').map(option => option.value)).toEqual(['none', 'included', 'added'])
-    expect(card.options('company-tax-choice').map(option => option.label)).toEqual([
-      'settings.company.tax.choices.none.labelsettings.company.tax.choices.none.hint',
-      'settings.company.tax.choices.included.labelsettings.company.tax.choices.included.hint',
-      'settings.company.tax.choices.added.labelsettings.company.tax.choices.added.hint',
-    ])
+    const regGroup = byTestId(card.root, 'company-tax-choice')!
+    const modeGroup = byTestId(card.root, 'company-tax-price-mode')!
+    expect(regGroup.props['aria-label']).toBe('حالة التسجيل في ضريبة القيمة المضافة')
+    expect(modeGroup.props['aria-label']).toBe('طريقة تسعير المنتجات بالضريبة')
+    expect(card.options('company-tax-choice').map(option => option.value)).toEqual(['unregistered', 'registered'])
+    expect(card.options('company-tax-price-mode').map(option => option.value)).toEqual(['included', 'added'])
+    expect(card.options('company-tax-choice').find(o => o.value === 'registered')!.checked).toBe(true)
+    expect(card.options('company-tax-price-mode').find(o => o.value === 'included')!.checked).toBe(true)
     card.app.unmount()
   })
 
-  it('shows the "price mode after registering" question only while unregistered, as its own group', () => {
-    const registered = mount(TAX)
-    expect(byTestId(registered.root, 'company-tax-future-mode')).toBeUndefined()
-    registered.app.unmount()
-
-    const unregistered = mount({ ...TAX, registered: false, choice: 'none' })
-    const group = byTestId(unregistered.root, 'company-tax-price-mode')!
-    expect(byTestId(unregistered.root, 'company-tax-future-mode')).toBeTruthy()
-    expect(group.props['aria-label']).toBe('بعد التسجيل، ماذا يعني السعر؟')
-    expect(group.props['aria-label']).not.toBe(byTestId(unregistered.root, 'company-tax-choice')!.props['aria-label'])
-    expect(unregistered.options('company-tax-price-mode').map(option => option.value)).toEqual(['included', 'added'])
-    unregistered.app.unmount()
+  it('updates the price mode description dynamically based on registration status', async () => {
+    const card = mount(TAX)
+    const priceRow = () => all(card.root).find(el => el.props['data-row-label'] === 'طريقة تسعير المنتجات بالضريبة')!
+    expect(priceRow().props['data-row-description']).toBe('يُطبَّق الآن على أسعار المنتجات')
+    card.pick('company-tax-choice', 'unregistered')
+    await Vue.nextTick()
+    expect(priceRow().props['data-row-description']).toBe('يُحفظ الآن ويُطبَّق عند التسجيل لاحقًا')
+    card.app.unmount()
   })
 
-  it('disables a price mode the first accounting entry locked, with its reason', () => {
+  it('disables only the non-stored price mode when locked and displays one clear locked notice', () => {
     const card = mount(LOCKED)
-    const added = card.options('company-tax-choice').find(option => option.value === 'added')!
+    const added = card.options('company-tax-price-mode').find(option => option.value === 'added')!
     expect(added.disabled).toBe(true)
-    expect(added.label).toContain('هذا الخيار مثبَّت')
-    expect(card.options('company-tax-choice').find(option => option.value === 'included')!.disabled).toBe(false)
-    expect(card.options('company-tax-choice').find(option => option.value === 'none')!.disabled).toBe(false)
+    expect(card.options('company-tax-price-mode').find(option => option.value === 'included')!.disabled).toBe(false)
+    expect(card.options('company-tax-choice').every(option => !option.disabled)).toBe(true)
+    expect(text(byTestId(card.root, 'company-tax-lock')!)).toBe('طريقة التسعير مثبَّتة بعد أول قيد، بينما يمكن تعديل التسجيل دائمًا')
     card.app.unmount()
   })
 
-  it('shows the lock notice on every state', () => {
+  it('shows the pre-lock warning notice before the first accounting entry', () => {
     const card = mount(TAX)
     expect(text(byTestId(card.root, 'company-tax-lock')!)).toBe('لا يتغير بعد أول قيد')
     card.app.unmount()
@@ -289,7 +296,7 @@ describe('CompanyTaxCard: saving from the rendered card', () => {
 
   it('sends only the registration when the establishment turns tax off', async () => {
     const card = mount(TAX)
-    card.pick('company-tax-choice', 'none')
+    card.pick('company-tax-choice', 'unregistered')
     card.save(); await settle()
     expect(card.mutateAsync).toHaveBeenCalledWith({ registered: false })
     card.app.unmount()

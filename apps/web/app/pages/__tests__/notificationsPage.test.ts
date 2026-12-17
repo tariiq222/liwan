@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
@@ -26,9 +27,9 @@ const SharedEmptyState = Vue.defineComponent({
 
 const messages = {
   'notifications.title': 'الإشعارات',
-  'notifications.subtitle': 'تنبيهات المهام والموافقات والإشارات في مكان واحد.',
+  'notifications.subtitle': 'التنبيهات والتحديثات المرتبطة بأعمالك.',
   'notifications.empty': 'لا توجد إشعارات',
-  'notifications.emptyHint': 'ستظهر هنا تنبيهات المهام والموافقات والإشارات فور وصولها.',
+  'notifications.emptyHint': 'ستظهر هنا الإشارات والمهام الموكلة وتحديثات الطلبات فور وصولها.',
   'notifications.emptyFiltered': 'لا توجد إشعارات في هذا التصنيف',
   'notifications.emptyFilteredHint': 'لا توجد تنبيهات مطابقة للتصفية الحالية. اعرض الكل لمشاهدة بقية الإشعارات.',
   'notifications.filterAll': 'الكل',
@@ -99,12 +100,23 @@ function renderNotifications({
 describe('notifications page', () => {
   it('passes a page header subtitle and renders a borderless empty state with helpful description inside SharedListCard', async () => {
     const html = await renderNotifications()
-    expect(html).toContain('data-description="تنبيهات المهام والموافقات والإشارات في مكان واحد."')
+    expect(html).toContain('data-description="التنبيهات والتحديثات المرتبطة بأعمالك."')
     expect(html).toContain('data-testid="notifications-empty-state"')
     expect(html).toContain('data-bordered="false"')
     expect(html).toContain('border-0! border-none!')
     expect(html).toContain('data-title="لا توجد إشعارات"')
-    expect(html).toContain('data-description="ستظهر هنا تنبيهات المهام والموافقات والإشارات فور وصولها."')
+    expect(html).toContain('data-description="ستظهر هنا الإشارات والمهام الموكلة وتحديثات الطلبات فور وصولها."')
+  })
+
+  it('keeps subtitle and emptyHint distinct across both Arabic and English locale files', () => {
+    for (const locale of ['ar', 'en'] as const) {
+      const catalog = JSON.parse(readFileSync(resolve(import.meta.dirname, `../../../i18n/locales/${locale}/notifications.json`), 'utf8')) as {
+        notifications: { subtitle: string; emptyHint: string }
+      }
+      expect(catalog.notifications.subtitle.trim().length).toBeGreaterThan(0)
+      expect(catalog.notifications.emptyHint.trim().length).toBeGreaterThan(0)
+      expect(catalog.notifications.emptyHint).not.toContain(catalog.notifications.subtitle)
+    }
   })
 
   it('shows filtered empty title and description when filter hides existing notifications', async () => {

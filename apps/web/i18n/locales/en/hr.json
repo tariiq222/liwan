@@ -382,8 +382,8 @@
       }
     },
     "shiftSettings": {
-      "title": "Schedule day reference",
-      "hint": "The timezone used to work out employees' current and upcoming schedules.",
+      "title": "Default work schedule and timezone",
+      "hint": "Choose the reference timezone used for employee schedules and the default work schedule assigned to new employees.",
       "reference": "Day reference",
       "company": "Company timezone (default)",
       "user": "Each user timezone",

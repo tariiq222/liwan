@@ -35,10 +35,17 @@ const card = Vue.defineComponent({
   },
 })
 const guard = Vue.defineComponent({ props: ['dirty'], setup: props => () => Vue.h('i', { 'data-guard': props.dirty }) })
+const recordSection = Vue.defineComponent({
+  inheritAttrs: false,
+  setup(_, { attrs, slots }) {
+    return () => Vue.h('div', attrs, [slots.actions ? Vue.h('div', { 'data-slot': 'actions' }, slots.actions()) : null, slots.default?.()])
+  },
+})
 const stubs = {
   ...DEFAULT_STUBS,
   SharedUnsavedChanges: guard,
-  ...Object.fromEntries(['UFormField', 'USelect', 'URadioGroup', 'SharedSettingRow', 'SharedSegmentedControl', 'SharedOptionCards', 'USwitch', 'UInputNumber', 'SharedRecordSection', 'StageListEditor', 'ChangeCategoriesPanel'].map(name => [name, passthrough])),
+  ...Object.fromEntries(['UFormField', 'USelect', 'URadioGroup', 'SharedSettingRow', 'SharedSegmentedControl', 'SharedOptionCards', 'USwitch', 'UInputNumber', 'StageListEditor', 'ChangeCategoriesPanel'].map(name => [name, passthrough])),
+  SharedRecordSection: recordSection,
   SharedSettingsCard: card,
 }
 
@@ -107,6 +114,7 @@ describe('ProjectSettingsForm production template', () => {
     expect(html).toContain('settings.projects.governance.hint')
     expect(html).toContain('settings.projects.finance.hint')
     expect(html).toContain('settings.projects.reminders.digest')
+    expect(html).toContain('data-testid="project-defaults-autosaved"')
     expect(html).not.toContain('data-card="project-extensions"')
   })
 

@@ -6,6 +6,7 @@ import { AUDIT_ACTION_LABELS } from '../../access/audit/auditActionLabels'
 import { eventPreview, rolePreview, userPreview } from '../../../utils/settingsPreview'
 
 const previewCardFile = resolve(import.meta.dirname, '../SettingsPreviewCard.vue')
+const previewRowFile = resolve(import.meta.dirname, '../SettingsPreviewRow.vue')
 const teamPageFile = resolve(import.meta.dirname, '../../../pages/settings/team/index.vue')
 
 const recordSection = Vue.defineComponent({
@@ -56,6 +57,20 @@ describe('SettingsPreviewCard', () => {
     expect(customHtml).toContain('data-description="Latest 5 of 12"')
     expect(customHtml).toContain('data-slot="actions"')
     expect(customHtml).toContain('/settings/team/users/new')
+    expect(customHtml).toContain('justify-start')
+    expect(customHtml).not.toContain('justify-end')
+  })
+
+  it('renders SettingsPreviewRow with a trailing directional chevron and toned secondary metadata', async () => {
+    const html = await renderShared(
+      previewRowFile,
+      { item: { id: 1, name: 'Tariq', secondary: 'tariq@liwan.sa', to: '/settings/team/users/1', icon: 'i-lucide-user' } },
+      {},
+      { stubs: { ...DEFAULT_STUBS, SharedPersonAvatar: passthrough, SharedStatusBadge: passthrough } },
+    )
+    expect(html).toContain('text-[0.8125rem] text-toned')
+    expect(html).toContain('i-lucide-chevron-left')
+    expect(html).toContain('ltr:rotate-180')
   })
 })
 
@@ -119,6 +134,7 @@ describe('team settings overview page', () => {
     expect(html).toContain('to="/settings/team/users/new"')
     expect(html).toContain('data-testid="team-role-new"')
     expect(html).toContain('to="/settings/team/roles/new"')
+    expect(html).toMatch(/id="branches"[\s\S]*data-slot="actions"[\s\S]*data-testid="team-branches-configure"/)
   })
 
   it('hides create actions when the viewer lacks grant/manage capabilities', async () => {

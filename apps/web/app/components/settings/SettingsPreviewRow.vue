@@ -12,8 +12,9 @@ defineProps<{ item: SettingsPreviewItem }>()
     <span v-else-if="item.icon" class="grid size-9 shrink-0 place-items-center rounded-tile bg-primary/10 text-primary" aria-hidden="true"><UIcon :name="item.icon" class="size-4" /></span>
     <span class="min-w-0 flex-1">
       <span class="block truncate text-sm font-semibold text-highlighted">{{ item.name }}</span>
-      <span v-if="item.secondary" class="block truncate text-xs text-muted">{{ item.secondary }}</span>
+      <span v-if="item.secondary" class="block truncate text-[0.8125rem] text-toned">{{ item.secondary }}</span>
     </span>
     <SharedStatusBadge v-if="item.badge" class="shrink-0" size="sm" :tone="item.badge.tone" :label="item.badge.label" />
+    <UIcon name="i-lucide-chevron-left" class="size-4 shrink-0 text-dimmed ltr:rotate-180" aria-hidden="true" />
   </NuxtLink>
 </template>

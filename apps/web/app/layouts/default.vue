@@ -3,6 +3,7 @@ import AppDrawer from '@/components/shell/AppDrawer.vue'
 import AppSidebar from '@/components/shell/AppSidebar.vue'
 import AppTabBar from '@/components/shell/AppTabBar.vue'
 import AppTopBar from '@/components/shell/AppTopBar.vue'
+import SettingsMobileNav from '@/components/settings/SettingsMobileNav.vue'
 import ShellNoticeBar from '@/components/shell/ShellNoticeBar.vue'
 import SlideOverHost from '@/components/shell/SlideOverHost.vue'
 import { appScopeFor } from '@/utils/appScope'
@@ -54,7 +55,15 @@ providePageApp(() => {
   const owner = rail.value.all.find(item => item.id === activeModule.value)
   if (!owner) return { icon: 'i-lucide-layout-grid' }
   const taglineKey = `launcher.apps.${owner.id}.description`
-  return { icon: owner.icon, id: owner.id, label: t(owner.labelKey), to: owner.to, tagline: route.path === owner.to && te(taglineKey) ? t(taglineKey) : undefined }
+  return {
+    icon: owner.icon,
+    id: owner.id,
+    tileAppId: appScope.value,
+    label: t(owner.labelKey),
+    to: owner.to,
+    tagline: route.path === owner.to && te(taglineKey) ? t(taglineKey) : undefined,
+    hideMobileRootTrail: activeModule.value === 'settings',
+  }
 })
 // The deleted route sheet restored focus when it closed; an ordinary page has
 // no such moment, so a keyboard or screen-reader user pressing Escape on a
@@ -91,6 +100,7 @@ watch(
     <template #topbar><AppTopBar /></template>
     <main ref="shellMain" tabindex="-1" data-testid="shell-main" class="liwan-shell-main focus:outline-none">
       <ShellNoticeBar v-if="notice" :notice="notice" class="mb-(--liwan-gap-card)" @dismiss="dismiss(notice)" />
+      <SettingsMobileNav v-if="activeModule === 'settings'" :identity="identity" class="mb-4 md:hidden" />
       <slot />
     </main>
     <template #bottom><AppTabBar v-model:open="drawerOpen" /></template>

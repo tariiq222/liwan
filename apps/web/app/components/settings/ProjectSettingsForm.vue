@@ -228,6 +228,10 @@ function onDeleteStage(id: number | string) {
   </SharedSettingsCard>
 
   <SharedRecordSection id="project-defaults" v-show="visible('project-defaults')" variant="panel" class="liwan-settings-anchor" :title="t('settings.projects.defaults.title')" :description="t('settings.projects.defaults.hint')">
+    <template #actions>
+      <UBadge v-if="canEdit" color="neutral" variant="soft" icon="i-lucide-check" :label="t('settings.projects.defaults.autoSaved')" data-testid="project-defaults-autosaved" />
+      <UBadge v-else color="neutral" variant="subtle" :label="t('app.viewOnly')" />
+    </template>
     <div class="grid gap-4">
       <SharedUnsavedChanges :dirty="isPending || !!failedStages" />
       <UAlert v-if="stageError" role="alert" color="error" variant="subtle" :title="t('app.saveFailed')" :description="stageError" data-testid="stage-save-feedback">

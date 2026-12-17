@@ -22,10 +22,15 @@ const props = withDefaults(defineProps<{
   updateBooking: (id: number, value: { status: 'cancelled'; revision: number }) => Promise<unknown>
 }>(), { canEdit: true })
 const { t, locale } = useI18n()
+const { me } = useMe()
 const hydrated = useHydrated()
+const defaultTimezone = computed(() => me.value?.tz || 'Asia/Riyadh')
 interface PreferenceDraft { timezone: string; weekday: number; startMinute: number; durationMinutes: number }
 const readPreference = (value: MaintenancePreference | null): PreferenceDraft => ({
-  timezone: value?.timezone ?? 'UTC', weekday: value?.weekday ?? 4, startMinute: value?.startMinute ?? 120, durationMinutes: value?.durationMinutes ?? 60,
+  timezone: value?.timezone ?? defaultTimezone.value,
+  weekday: value?.weekday ?? 4,
+  startMinute: value?.startMinute ?? 120,
+  durationMinutes: value?.durationMinutes ?? 60,
 })
 const { draft, state, save: savePreferenceDraft, revert, reload: reloadPreference } = useSettingsForm<MaintenancePreference | null, PreferenceDraft>({
   source: () => props.snapshot.preference,
@@ -37,12 +42,29 @@ const { draft, state, save: savePreferenceDraft, revert, reload: reloadPreferenc
   },
   reload: async () => (await props.reload()).preference,
 })
-const startTime = computed({
-  get: () => `${String(Math.floor(draft.value.startMinute / 60)).padStart(2, '0')}:${String(draft.value.startMinute % 60).padStart(2, '0')}`,
-  set: (value: string) => { const [hour, minute] = value.split(':').map(Number); draft.value.startMinute = hour! * 60 + minute! },
+const startTimeItems = computed(() => {
+  const activeLocale = locale?.value || 'ar'
+  const formatter = (() => {
+    try {
+      return new Intl.DateTimeFormat(activeLocale, { hour: '2-digit', minute: '2-digit', numberingSystem: 'latn', timeZone: 'UTC' })
+    } catch {
+      return null
+    }
+  })()
+  const slots = new Set<number>(Array.from({ length: 48 }, (_, index) => index * 30))
+  const current = Number(draft.value.startMinute)
+  if (Number.isInteger(current) && current >= 0 && current < 1440) slots.add(current)
+  return [...slots].sort((a, b) => a - b).map(value => {
+    const hour = Math.floor(value / 60)
+    const minute = value % 60
+    const label = formatter
+      ? formatter.format(new Date(Date.UTC(2020, 0, 1, hour, minute)))
+      : `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+    return { value, label }
+  })
 })
 // The saved window's zone formats the release deadlines; the draft only counts once it is saved.
-const timezone = computed(() => props.snapshot.preference?.timezone ?? 'UTC')
+const timezone = computed(() => props.snapshot.preference?.timezone ?? defaultTimezone.value)
 const timezoneItems = computed(() => {
   const intlZones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []
   const set = new Set<string>([...COMMON_TIMEZONES, ...intlZones])
@@ -85,7 +107,7 @@ async function cancelBooking() {
   } catch (cause) { error.value = message(cause) } finally { busy.value = false }
 }
 function formatDate(value: string, zone = timezone.value) {
-  try { return new Intl.DateTimeFormat(locale.value, { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) } catch { return value }
+  try { return new Intl.DateTimeFormat(locale?.value || 'ar', { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) } catch { return value }
 }
 </script>
 
@@ -94,7 +116,7 @@ function formatDate(value: string, zone = timezone.value) {
     <UAlert v-if="error" data-testid="maintenance-bookings-error" color="error" :title="error" />
     <SharedSettingsCard id="maintenance" v-bind="state" data-testid="maintenance-preference-form" :title="t('settings.maintenance.preference')" :description="t('settings.maintenance.preferenceHint')" :can-edit="props.canEdit" @save="savePreferenceDraft" @revert="revert" @reload="reloadPreference">
       <template v-if="props.canEdit && !props.snapshot.preference && !state.dirty" #actions>
-        <UButton type="button" size="xs" color="neutral" variant="outline" :loading="savingDefault" :disabled="locked" data-testid="maintenance-preference-confirm-default" @click="confirmDefaultPreference">
+        <UButton type="button" size="sm" color="neutral" variant="outline" :loading="savingDefault" :disabled="locked" data-testid="maintenance-preference-confirm-default" @click="confirmDefaultPreference">
           {{ t('settings.maintenance.saveDefault') }}
         </UButton>
       </template>
@@ -106,45 +128,57 @@ function formatDate(value: string, zone = timezone.value) {
           <USelect v-model="draft.weekday" class="w-full" :items="weekdays" :disabled="locked" />
         </UFormField>
         <UFormField :label="t('settings.maintenance.startTime')" name="startTime">
-          <UInput v-model="startTime" class="w-full" type="time" :disabled="locked" />
+          <USelect v-model="draft.startMinute" class="w-full" :items="startTimeItems" data-testid="maintenance-start-time" :disabled="locked" />
         </UFormField>
         <UFormField :label="t('settings.maintenance.duration')" :help="t('settings.maintenance.durationHint')" name="duration">
           <UInputNumber v-model="draft.durationMinutes" class="w-full" data-testid="maintenance-duration" :min="1" :max="1440" :step="1" :disabled="locked" />
         </UFormField>
       </div>
     </SharedSettingsCard>
-    <SharedRecordSection variant="list" :title="t('settings.maintenance.releases')">
-      <p v-if="!snapshot.releases.items.length" class="p-(--liwan-card-pad) text-sm text-muted">{{ t('settings.maintenance.noReleases') }}</p>
-      <article v-for="notice in snapshot.releases.items" :key="notice.id" class="space-y-2 p-(--liwan-card-pad)">
-        <div class="flex flex-wrap items-center gap-2">
-          <h3 class="font-semibold" dir="ltr">{{ notice.releaseId }}</h3>
-          <SharedStatusBadge tone="neutral" :label="t(`settings.maintenance.scope.${notice.scope}`)" />
-          <SharedStatusBadge tone="neutral" :label="t(`settings.maintenance.releaseStatus.${notice.status}`)" />
-          <SharedStatusBadge v-if="notice.urgency === 'security'" tone="warning" :label="t('settings.maintenance.security')" />
-          <SharedStatusBadge v-if="deadlinePassed(notice)" tone="destructive" :label="t('settings.maintenance.deadlinePassed')" />
-        </div>
-        <p>{{ t('settings.maintenance.deadline', { date: formatDate(notice.deadlineAt), zone: timezone }) }}</p>
-        <p>{{ t('settings.maintenance.estimate', { seconds: notice.estimatedSeconds }) }}</p>
-        <p class="whitespace-pre-wrap">{{ notice.policy }}</p>
-        <p v-if="notice.scope !== 'tenant'" class="text-muted">{{ t('settings.maintenance.sharedScope') }}</p>
-      </article>
-    </SharedRecordSection>
-    <SharedRecordSection variant="list" :title="t('settings.maintenance.bookings')">
-      <template #actions>
-        <UButton v-if="props.canEdit && available.length" to="/settings/system/maintenance/new" icon="i-lucide-plus" data-testid="maintenance-booking-add">{{ t('settings.maintenance.newBooking') }}</UButton>
+    <SharedRecordSection variant="panel" :title="t('settings.maintenance.updatesAndBookings')" data-testid="maintenance-updates-bookings">
+      <template v-if="props.canEdit && available.length" #actions>
+        <UButton to="/settings/system/maintenance/new" size="sm" icon="i-lucide-plus" data-testid="maintenance-booking-add">{{ t('settings.maintenance.newBooking') }}</UButton>
       </template>
-      <p v-if="!snapshot.bookings.items.length" class="p-(--liwan-card-pad) text-sm text-muted">{{ t('settings.maintenance.noBookings') }}</p>
-      <article v-for="booking in snapshot.bookings.items" :key="booking.id" class="space-y-2 p-(--liwan-card-pad)">
-        <h3 class="font-semibold">{{ snapshot.releases.items.find(item => item.id === booking.releaseId)?.releaseId ?? booking.releaseId }}</h3>
-        <p>{{ formatDate(booking.scheduledAt, booking.timezone) }} · {{ booking.timezone }}</p>
-        <p>{{ t('settings.maintenance.windowMinutes', { minutes: booking.durationMinutes }) }}</p>
-        <SharedStatusBadge tone="neutral" :label="t(`settings.maintenance.status.${booking.status}`)" />
-        <div v-if="props.canEdit && booking.status === 'scheduled'" class="flex gap-2">
-          <UButton :to="`/settings/system/maintenance/${booking.id}/edit`" color="neutral" variant="outline" :data-testid="`maintenance-edit-${booking.id}`">{{ t('settings.maintenance.editBooking') }}</UButton>
-          <UButton type="button" color="error" variant="outline" :disabled="disabled" :data-testid="`maintenance-cancel-${booking.id}`" @click="cancelTarget = { ...booking }">{{ t('settings.maintenance.cancelBooking') }}</UButton>
+      <div class="divide-y divide-default">
+        <div class="space-y-3 pb-4" data-testid="maintenance-releases">
+          <h3 class="text-xs font-semibold text-muted">{{ t('settings.maintenance.releases') }}</h3>
+          <p v-if="!snapshot.releases.items.length" class="text-sm text-muted">{{ t('settings.maintenance.noReleases') }}</p>
+          <div v-else class="grid gap-3">
+            <SharedSubCard v-for="notice in snapshot.releases.items" :key="notice.id" as="article" class="space-y-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <h4 class="font-semibold" dir="ltr">{{ notice.releaseId }}</h4>
+                <SharedStatusBadge tone="neutral" :label="t(`settings.maintenance.scope.${notice.scope}`)" />
+                <SharedStatusBadge tone="neutral" :label="t(`settings.maintenance.releaseStatus.${notice.status}`)" />
+                <SharedStatusBadge v-if="notice.urgency === 'security'" tone="warning" :label="t('settings.maintenance.security')" />
+                <SharedStatusBadge v-if="deadlinePassed(notice)" tone="destructive" :label="t('settings.maintenance.deadlinePassed')" />
+              </div>
+              <p class="text-sm">{{ t('settings.maintenance.deadline', { date: formatDate(notice.deadlineAt), zone: timezone }) }}</p>
+              <p class="text-sm">{{ t('settings.maintenance.estimate', { seconds: notice.estimatedSeconds }) }}</p>
+              <p class="whitespace-pre-wrap text-sm">{{ notice.policy }}</p>
+              <p v-if="notice.scope !== 'tenant'" class="text-sm text-muted">{{ t('settings.maintenance.sharedScope') }}</p>
+            </SharedSubCard>
+          </div>
         </div>
-        <SharedInlineConfirm v-if="props.canEdit && booking.status === 'scheduled' && cancelTarget?.id === booking.id" :title="t('settings.maintenance.confirmCancel')" :confirm-label="t('settings.maintenance.cancelBooking')" :pending="busy" :disabled="disabled" @confirm="cancelBooking" @cancel="cancelTarget = null" />
-      </article>
+        <div class="space-y-3 pt-4" data-testid="maintenance-bookings">
+          <h3 class="text-xs font-semibold text-muted">{{ t('settings.maintenance.bookings') }}</h3>
+          <p v-if="!snapshot.bookings.items.length" class="text-sm text-muted">{{ t('settings.maintenance.noBookings') }}</p>
+          <div v-else class="grid gap-3">
+            <SharedSubCard v-for="booking in snapshot.bookings.items" :key="booking.id" as="article" class="space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h4 class="font-semibold">{{ snapshot.releases.items.find(item => item.id === booking.releaseId)?.releaseId ?? booking.releaseId }}</h4>
+                <SharedStatusBadge tone="neutral" :label="t(`settings.maintenance.status.${booking.status}`)" />
+              </div>
+              <p class="text-sm">{{ formatDate(booking.scheduledAt, booking.timezone) }} · {{ booking.timezone }}</p>
+              <p class="text-sm text-muted">{{ t('settings.maintenance.windowMinutes', { minutes: booking.durationMinutes }) }}</p>
+              <div v-if="props.canEdit && booking.status === 'scheduled'" class="flex flex-wrap gap-2">
+                <UButton :to="`/settings/system/maintenance/${booking.id}/edit`" size="sm" color="neutral" variant="outline" :data-testid="`maintenance-edit-${booking.id}`">{{ t('settings.maintenance.editBooking') }}</UButton>
+                <UButton type="button" size="sm" color="error" variant="outline" :disabled="disabled" :data-testid="`maintenance-cancel-${booking.id}`" @click="cancelTarget = { ...booking }">{{ t('settings.maintenance.cancelBooking') }}</UButton>
+              </div>
+              <SharedInlineConfirm v-if="props.canEdit && booking.status === 'scheduled' && cancelTarget?.id === booking.id" :title="t('settings.maintenance.confirmCancel')" :confirm-label="t('settings.maintenance.cancelBooking')" :pending="busy" :disabled="disabled" @confirm="cancelBooking" @cancel="cancelTarget = null" />
+            </SharedSubCard>
+          </div>
+        </div>
+      </div>
     </SharedRecordSection>
   </div>
 </template>

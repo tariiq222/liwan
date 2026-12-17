@@ -230,18 +230,28 @@ function confirmDelete(stageId: StageRow['id']) {
       </SharedSubCard>
     </VueDraggable>
 
-    <div class="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+    <div class="grid max-w-md gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
       <UFormField :label="t('projects.stages.addPlaceholder')">
         <UInput
           id="stage-add-name"
           v-model="newName"
           class="w-full"
+          :placeholder="t('projects.stages.addPlaceholder')"
           data-testid="stage-add-input"
           :disabled="disabled"
           @keydown.enter="submitAdd"
         />
       </UFormField>
-      <UButton type="button" icon="i-lucide-plus" :disabled="disabled || !newName.trim()" :label="t('projects.stages.add')" @click="submitAdd" />
+      <UButton
+        type="button"
+        :color="newName.trim() ? 'primary' : 'neutral'"
+        :variant="newName.trim() ? 'solid' : 'outline'"
+        icon="i-lucide-plus"
+        :disabled="disabled || !newName.trim()"
+        :label="t('projects.stages.add')"
+        data-testid="stage-add-button"
+        @click="submitAdd"
+      />
     </div>
   </div>
 </template>

@@ -32,7 +32,18 @@ function card(approval: HrLeaveApprovalProcess, createDefault = vi.fn().mockReso
   const render = new Function('Vue', transpile(template.code))(Vue)
   const html = async () => {
     const app = Vue.createSSRApp(Vue.defineComponent({ setup: () => ({ ...state, approval, t: (key: string, values?: { number: number }) => values ? `${key}#${values.number}` : key }), render }))
-    for (const name of ['SharedRecordSection', 'SharedSubCard', 'SharedInlineConfirm', 'UAlert']) app.component(name, Vue.defineComponent({ props: ['title'], setup(props, { slots }) { return () => Vue.h('div', { 'data-component': name }, [props.title, slots.default?.()]) } }))
+    for (const name of ['SharedRecordSection', 'SharedSubCard', 'SharedInlineConfirm', 'UAlert']) {
+      app.component(name, Vue.defineComponent({
+        props: ['title'],
+        setup(props, { slots }) {
+          return () => Vue.h('div', { 'data-component': name }, [
+            props.title,
+            slots.actions ? Vue.h('div', { 'data-slot': 'actions' }, slots.actions()) : null,
+            slots.default?.(),
+          ])
+        },
+      }))
+    }
     app.component('UButton', Vue.defineComponent({ inheritAttrs: false, setup(_, { attrs }) { return () => Vue.h('button', { 'data-testid': attrs['data-testid'], 'data-to': attrs.to }, String(attrs.label)) } }))
     return renderToString(app)
   }
@@ -54,8 +65,9 @@ describe('leave approval settings card', () => {
   it('offers the default process only to a manager, and asks inline before creating it', async () => {
     expect(await card({ ...without, can_manage: false }).html()).not.toContain('hr-leave-approval-default')
     const c = card(without)
-    expect(await c.html()).toContain('hr-leave-approval-default')
-    expect(await c.html()).not.toContain('SharedInlineConfirm')
+    const beforeConfirm = await c.html()
+    expect(beforeConfirm).toMatch(/data-slot="actions"[\s\S]*hr-leave-approval-default/)
+    expect(beforeConfirm).not.toContain('SharedInlineConfirm')
     c.state.confirming.value = true
     expect(await c.html()).toContain('SharedInlineConfirm')
     expect(c.createDefault).not.toHaveBeenCalled()

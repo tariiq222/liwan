@@ -38,7 +38,7 @@
     "saveBar": "Save the page changes",
     "saveChanges": "Save changes",
     "allSaved": "All changes saved",
-    "saveHint": "After editing a card, select “Save changes”.",
+    "saveHint": "When you edit any field, the save bar pins to the bottom of the screen automatically.",
     "cardSaved": "Saved",
     "saveFailed": "Could not save",
     "saved": "Saved",

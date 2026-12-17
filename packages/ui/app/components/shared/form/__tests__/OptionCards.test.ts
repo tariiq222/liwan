@@ -15,6 +15,7 @@ describe('SharedOptionCards', () => {
     expect(html.match(/type="radio"/g)).toHaveLength(3)
     for (const option of options) expect(html).toContain(option.label)
     expect(html).toContain('تُغلق المشاريع مباشرة.')
+    expect(html).toContain('text-toned')
   })
 
   it('marks only the chosen card selected and checks only its radio', async () => {

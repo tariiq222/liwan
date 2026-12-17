@@ -2,11 +2,22 @@ import { resolve } from 'node:path'
 import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_STUBS, loadShared, renderShared } from '@liwan/ui/test/helpers/renderShared'
+import { createHostNode, findNode, hostRenderer, type HostNode } from '@liwan/ui/test/helpers/hostRenderer'
 
 const file = resolve(import.meta.dirname, '../apps/index.vue')
 const components = resolve(import.meta.dirname, '../../components')
 const section = (tag: string) => Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs, slots }) => () => Vue.h(tag, attrs, slots.default?.()) })
-const SharedEmptyState = Vue.defineComponent({ inheritAttrs: false, props: { title: { type: String, default: '' } }, setup: (props, { attrs }) => () => Vue.h('div', attrs, props.title) })
+const SharedEmptyState = Vue.defineComponent({ inheritAttrs: false, props: { title: { type: String, default: '' }, description: { type: String, default: '' } }, setup: (props, { attrs, slots }) => () => Vue.h('div', attrs, [props.title, props.description, slots.action?.()]) })
+const SharedFilterBar = Vue.defineComponent({
+  inheritAttrs: false,
+  props: { activeCount: Number, inline: Boolean },
+  setup: (props, { attrs, slots }) => () => Vue.h('div', { ...attrs, 'data-active-count': String(props.activeCount ?? 0) }, [slots.search?.(), slots.actions?.()]),
+})
+const SharedSegmentedControl = Vue.defineComponent({
+  inheritAttrs: false,
+  props: { modelValue: String, items: { type: Array, default: () => [] } },
+  setup: (props, { attrs }) => () => Vue.h('div', { ...attrs, 'data-value': props.modelValue }, (props.items as Array<{ value: string; label: string }>).map(item => Vue.h('button', { 'data-option': item.value }, item.label))),
+})
 const Row = Vue.defineComponent({
   props: { card: { type: Object, default: () => ({}) }, description: { type: String, default: '' }, pinned: Boolean, pinPending: Boolean },
   emits: ['togglePin'],
@@ -21,10 +32,15 @@ const AddonRow = Vue.defineComponent({
   }, (props.addon as { nameAr?: string }).nameAr ?? ''),
 })
 const messages = {
-  'nav.apps': 'التطبيقات', 'home.empty': 'لا توجد مساحات عمل', 'launcher.title': 'كل التطبيقات', 'launcher.subtitle': 'ثبّت التطبيقات التي تريدها لتظهر في قائمتك الجانبية.',
+  'nav.apps': 'التطبيقات', 'nav.ai': 'ليوان AI', 'nav.tasks': 'أعمالي', 'nav.crm': 'إدارة العملاء',
+  'home.empty': 'لا توجد مساحات عمل', 'launcher.title': 'كل التطبيقات', 'launcher.subtitle': 'ثبّت التطبيقات التي تريدها لتظهر في قائمتك الجانبية.',
   'launcher.included.title': 'الأساسية', 'launcher.included.subtitle': 'مشمولة مع منصة ليوان.', 'launcher.addon.title': 'الإضافية', 'launcher.addon.subtitle': 'تطبيقات متخصصة لشغلك.',
   'launcher.available.title': 'متاحة للإضافة', 'launcher.available.subtitle': 'تطبيقات إضافية يمكنك إضافتها إلى اشتراكك.',
+  'launcher.searchPlaceholder': 'ابحث عن تطبيق…',
+  'launcher.filter.label': 'تصفية التطبيقات', 'launcher.filter.all': 'الكل', 'launcher.filter.pinned': 'المثبّتة',
+  'launcher.noMatches': 'لا توجد تطبيقات مطابقة', 'launcher.noMatchesHint': 'جرّب عبارة بحث أخرى أو اعرض كل التطبيقات.',
   'launcher.apps.tasks.description': 'مهامك الشخصية',
+  'search.clear': 'مسح البحث',
   'subscription.sectionError': 'تعذّر تحميل هذا القسم.',
 }
 const t = (key: string, params: Record<string, unknown> = {}) => (messages[key as keyof typeof messages] ?? key).replace(/\{(\w+)\}/g, (_, name: string) => String(params[name]))
@@ -51,9 +67,11 @@ function setup({
   const refetch = vi.fn()
   const SharedErrorState = Vue.defineComponent({ inheritAttrs: false, props: { title: { type: String, default: '' } }, setup: (props, { attrs }) => () => Vue.h('div', attrs, props.title) })
   const USkeleton = Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs }) => () => Vue.h('div', attrs) })
+  const UInput = Vue.defineComponent({ inheritAttrs: false, props: { modelValue: String }, setup: (props, { attrs }) => () => Vue.h('input', { ...attrs, value: props.modelValue }) })
+  const SharedKpiToggle = Vue.defineComponent({ inheritAttrs: false, setup: () => () => null })
   const opts = {
     messages,
-    stubs: { ...DEFAULT_STUBS, SharedPageContainer: section('main'), SharedEmptyState, SharedErrorState, USkeleton,
+    stubs: { ...DEFAULT_STUBS, SharedPageContainer: section('main'), SharedEmptyState, SharedErrorState, SharedFilterBar, SharedSegmentedControl, SharedKpiToggle, USkeleton, UInput,
       SharedPageHeader: loadShared('PageHeader', { messages, globals: { usePageHeader, useFrameOwnsHeading: () => Vue.ref(false), useEscapeBack: vi.fn() } }),
     },
     globals: { useI18n: () => ({ t, te }), useHydrated: () => Vue.ref(hydrated), ref: Vue.ref, computed: Vue.computed },
@@ -162,5 +180,66 @@ describe('apps page', () => {
     const failedHtml = await renderShared(file, {}, {}, setup({ failed: true }).opts)
     expect(failedHtml).toContain('data-testid="apps-available-error"')
     expect(failedHtml).toContain('تعذّر تحميل هذا القسم.')
+  })
+
+  it('renders the inline search and All/Pinned filter toolbar and uses a compact 4-column desktop grid', async () => {
+    const html = await renderShared(file, {}, {}, setup().opts)
+    expect(html).toContain('data-testid="apps-toolbar"')
+    expect(html).toContain('data-testid="apps-search"')
+    expect(html).toContain('placeholder="ابحث عن تطبيق…"')
+    expect(html).toContain('data-testid="apps-filter"')
+    expect(html).toContain('data-option="all">الكل</button>')
+    expect(html).toContain('data-option="pinned">المثبّتة</button>')
+    expect(html).toContain('grid gap-2.5 sm:grid-cols-2 sm:gap-(--liwan-gap-card) lg:grid-cols-3 xl:grid-cols-4')
+  })
+
+  it('hides the search/filter toolbar when there are no apps or available add-ons', async () => {
+    const html = await renderShared(file, {}, {}, setup({ cards: [], addons: [] }).opts)
+    expect(html).not.toContain('data-testid="apps-toolbar"')
+  })
+
+  it('filters apps live by search query and pinned state, shows an empty-filter state with clear action, and restores all apps on clear', async () => {
+    const { opts } = setup({
+      cards: [card('ai', 'included', false), card('tasks', 'included'), card('crm', 'addon')],
+      pins: ['tasks'],
+      addons: [sampleAddon('b-hr', 'hr', 'الموارد البشرية')],
+    })
+    const Page = loadShared(file, opts)
+    const app = hostRenderer.createApp(Page)
+    for (const [name, stub] of Object.entries({ ...opts.stubs, SharedHeaderTags: section('div') })) app.component(name, stub)
+    const host = createHostNode()
+    app.mount(host)
+
+    const collectApps = (node: HostNode): string[] => [
+      ...(typeof node.props['data-app'] === 'string' ? [node.props['data-app']] : []),
+      ...node.children.flatMap(collectApps),
+    ]
+    expect(collectApps(host)).toEqual(['ai', 'tasks', 'crm'])
+
+    // Filter to pinned only: keeps pinned cards, hides unpinned and available add-ons.
+    const filter = findNode(host, node => node.props['data-testid'] === 'apps-filter')!
+    ;(filter.props['onUpdate:modelValue'] as (value: string) => void)('pinned')
+    await Vue.nextTick()
+    expect(collectApps(host)).toEqual(['tasks'])
+    expect(findNode(host, node => node.props['data-testid'] === 'apps-available')).toBeUndefined()
+
+    // Switch back to all, then search by name.
+    ;(filter.props['onUpdate:modelValue'] as (value: string) => void)('all')
+    await Vue.nextTick()
+    const searchInput = findNode(host, node => node.props['data-testid'] === 'apps-search')!
+    ;(searchInput.props['onUpdate:modelValue'] as (value: string) => void)('العملاء')
+    await Vue.nextTick()
+    expect(collectApps(host)).toEqual(['crm'])
+
+    // Unmatched query shows the empty-filter state with a clear button that restores every app.
+    ;(searchInput.props['onUpdate:modelValue'] as (value: string) => void)('تطبيق-غير-موجود')
+    await Vue.nextTick()
+    expect(collectApps(host)).toEqual([])
+    expect(findNode(host, node => node.props['data-testid'] === 'apps-no-matches')).toBeTruthy()
+    const clearButton = findNode(host, node => node.props['data-testid'] === 'apps-clear-filter')!
+    ;(clearButton.props.onClick as () => void)()
+    await Vue.nextTick()
+    expect(findNode(host, node => node.props['data-testid'] === 'apps-no-matches')).toBeUndefined()
+    expect(collectApps(host)).toEqual(['ai', 'tasks', 'crm'])
   })
 })

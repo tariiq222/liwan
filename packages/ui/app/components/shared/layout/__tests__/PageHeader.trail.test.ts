@@ -53,4 +53,21 @@ describe('SharedPageHeader trail', () => {
     const html = clean(await renderShared('PageHeader', { title: 'مهامي' }, {}, options()))
     expect(html).not.toContain('data-testid="page-header-trail"')
   })
+
+  it('hides a redundant single non-linked trail step on mobile, and keeps linked back breadcrumbs visible', async () => {
+    const unlinked = clean(await renderShared('PageHeader', { title: 'الشركة' }, {}, options([{ label: 'الإعدادات' }])))
+    expect(unlinked).toContain('max-md:hidden')
+    const settingsRoot = clean(await renderShared('PageHeader', { title: 'الشركة' }, {}, {
+      ...options([{ label: 'الإعدادات', to: '/settings' }]),
+      globals: {
+        ...options([{ label: 'الإعدادات', to: '/settings' }]).globals,
+        usePageApp: () => Vue.readonly(Vue.ref({ icon: 'i-lucide-settings', id: 'settings', label: 'الإعدادات', to: '/settings', hideMobileRootTrail: true })),
+      },
+    }))
+    expect(settingsRoot).toContain('max-md:hidden')
+    const linkedBack = clean(await renderShared('PageHeader', { title: 'إعدادات حسابي', backTo: '/account', backLabel: 'الخدمة الذاتية' }, {}, options([{ label: 'الخدمة الذاتية', to: '/account' }])))
+    expect(linkedBack).not.toContain('max-md:hidden')
+    const multiStep = clean(await renderShared('PageHeader', { title: 'المستخدمون' }, {}, options([{ label: 'الإعدادات', to: '/settings' }, { label: 'الفريق', to: '/settings/team' }])))
+    expect(multiStep).not.toContain('max-md:hidden')
+  })
 })

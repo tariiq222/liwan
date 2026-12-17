@@ -34,14 +34,20 @@ export default defineAppConfig({
         { size: 'md', square: true, class: 'min-w-(--liwan-control-h) justify-center' },
         { size: 'lg', square: true, class: 'min-w-(--liwan-control-h-lg) justify-center' },
         { size: 'xl', square: true, class: 'min-w-(--liwan-control-h-xl) justify-center' },
-        { color: 'primary', variant: 'solid', class: 'bg-(--primary-solid) text-(--primary-solid-foreground) shadow-[0_6px_14px_-6px_color-mix(in_srgb,var(--primary-solid)_45%,transparent)] hover:bg-(--primary-solid-hover) hover:text-(--primary-solid-hover-foreground) hover:shadow-[0_10px_20px_-8px_color-mix(in_srgb,var(--primary-solid)_50%,transparent)] active:bg-(--primary-solid-active) active:text-(--primary-solid-active-foreground) disabled:bg-(--primary-solid) aria-disabled:bg-(--primary-solid) dark:hover:brightness-110' },
+        { color: 'primary', variant: 'solid', class: 'bg-(--primary-solid) text-(--primary-solid-foreground) hover:bg-(--primary-solid-hover) hover:text-(--primary-solid-hover-foreground) active:bg-(--primary-solid-active) active:text-(--primary-solid-active-foreground) disabled:bg-(--primary-solid) aria-disabled:bg-(--primary-solid) dark:hover:brightness-110' },
       ],
     },
-    input: { slots: { base: 'rounded-control bg-default' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border)' }, size: { sm: { base: 'rounded-control' }, md: { base: 'min-h-(--liwan-control-h)' }, lg: { base: 'min-h-(--liwan-control-h-lg)' }, xl: { base: 'min-h-(--liwan-control-h-xl)' } } } },
-    inputNumber: { slots: { base: 'rounded-control bg-default' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border)' }, size: { sm: 'rounded-control', md: 'min-h-(--liwan-control-h)', lg: 'min-h-(--liwan-control-h-lg)', xl: 'min-h-(--liwan-control-h-xl)' } } },
+    input: { slots: { base: 'rounded-control bg-default read-only:bg-elevated/70 disabled:bg-elevated/60 read-only:text-default disabled:text-toned' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border)' }, size: { sm: { base: 'rounded-control' }, md: { base: 'min-h-(--liwan-control-h) max-md:min-h-11' }, lg: { base: 'min-h-(--liwan-control-h-lg)' }, xl: { base: 'min-h-(--liwan-control-h-xl)' } } } },
+    inputNumber: { slots: { base: 'rounded-control bg-default read-only:bg-elevated/70 disabled:bg-elevated/60 read-only:text-default disabled:text-toned' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border)' }, size: { sm: 'rounded-control', md: 'min-h-(--liwan-control-h) max-md:min-h-11', lg: 'min-h-(--liwan-control-h-lg)', xl: 'min-h-(--liwan-control-h-xl)' } } },
     textarea: { slots: { base: 'rounded-control bg-default' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border)' } } },
-    select: { slots: { base: 'rounded-control bg-default', content: 'z-[var(--liwan-ui-z-menu)] rounded-control shadow-lg ring ring-default' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border)' }, size: { sm: { base: 'rounded-control' }, md: { base: 'min-h-(--liwan-control-h)' }, lg: { base: 'min-h-(--liwan-control-h-lg)' }, xl: { base: 'min-h-(--liwan-control-h-xl)' } } } },
-    selectMenu: { slots: { base: 'rounded-control bg-default', content: 'z-[var(--liwan-ui-z-menu)] rounded-control shadow-lg ring ring-default' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border)' }, size: { sm: { base: 'rounded-control' }, md: { base: 'min-h-(--liwan-control-h)' }, lg: { base: 'min-h-(--liwan-control-h-lg)' }, xl: { base: 'min-h-(--liwan-control-h-xl)' } } } },
+    select: { slots: { base: 'rounded-control bg-default read-only:bg-elevated/70 disabled:bg-elevated/60 read-only:text-default disabled:text-toned', content: 'z-[var(--liwan-ui-z-menu)] rounded-control shadow-lg ring ring-default' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border) disabled:bg-elevated/60' }, size: { sm: { base: 'rounded-control' }, md: { base: 'min-h-(--liwan-control-h) max-md:min-h-11' }, lg: { base: 'min-h-(--liwan-control-h-lg)' }, xl: { base: 'min-h-(--liwan-control-h-xl)' } } } },
+    selectMenu: { slots: { base: 'rounded-control bg-default read-only:bg-elevated/70 disabled:bg-elevated/60 read-only:text-default disabled:text-toned', content: 'z-[var(--liwan-ui-z-menu)] rounded-control shadow-lg ring ring-default' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border) disabled:bg-elevated/60' }, size: { sm: { base: 'rounded-control' }, md: { base: 'min-h-(--liwan-control-h) max-md:min-h-11' }, lg: { base: 'min-h-(--liwan-control-h-lg)' }, xl: { base: 'min-h-(--liwan-control-h-xl)' } } } },
+    // Unchecked toggle tracks carry a visible mid-grey fill and a >= 3:1 outer ring on both light and dark cards.
+    switch: {
+      slots: {
+        base: 'data-[state=unchecked]:bg-(--ui-border-accented) ring-1 ring-(--ui-text-muted)/80 data-[state=checked]:ring-transparent',
+      },
+    },
     // Checkboxes keep a crisp rounded square (`rounded-tile`, 28% of the side) with a clear 1.5px border
     // (>= 3:1 non-text contrast in both modes) and an unclipped check icon sized cleanly inside the box.
     checkbox: {

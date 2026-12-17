@@ -123,4 +123,13 @@ describe('BrandingForm: the presets are one choice', () => {
     expect(draft.value.primary_color).toBe('#14102a')
     stop()
   })
+
+  it('renders a live document-header preview reflecting the selected color', async () => {
+    const html = await renderHtml('#0f766e')
+    expect(html).toContain('data-testid="branding-document-preview"')
+    expect(html).not.toContain('data-testid="branding-preview"')
+    expect(html).toContain('settings.branding.documentPreview.title')
+    expect(html).toContain('#001')
+    expect(html).toContain('background-color:#0f766e')
+  })
 })

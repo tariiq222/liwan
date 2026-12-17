@@ -203,6 +203,7 @@ html[dir="rtl"][style*="--scrollbar-width"] body { padding-right: 0 !important; 
 /* A setting row (SharedSettingRow): text on the start side, the control on the end side, centred; a phone stacks them.
    Options with explanations (`data-stacked`) go full width under the text. */
 .liwan-setting-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1rem 2rem; }
+.liwan-setting-row:not([data-stacked="true"]) { max-width: 52rem; }
 .liwan-setting-row-text { min-width: 0; max-width: 60ch; }
 .liwan-setting-row-control { min-width: 0; justify-self: end; }
 .liwan-setting-row-control [data-slot="segmented-control"] { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
@@ -217,7 +218,8 @@ html[dir="rtl"][style*="--scrollbar-width"] body { padding-right: 0 !important; 
 .liwan-option-card { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 0.5rem; padding: 0.875rem 1rem; border: 1.5px solid var(--ui-border); border-radius: var(--radius-control); background: var(--ui-bg); cursor: pointer; transition: border-color var(--liwan-motion-feedback) var(--liwan-motion-color-ease), background-color var(--liwan-motion-feedback) var(--liwan-motion-color-ease); }
 .liwan-option-card:hover:not([data-disabled]) { border-color: var(--ui-border-accented); }
 .liwan-option-card[data-selected="true"] { border-color: var(--app-accent, var(--liwan-ink)); background: color-mix(in srgb, var(--app-accent, var(--liwan-ink)) 8%, var(--ui-bg)); }
-.liwan-option-card[data-disabled] { cursor: default; opacity: 0.6; }
+.liwan-option-card[data-disabled] { cursor: default; opacity: 0.78; }
+.liwan-option-card[data-disabled]:not([data-selected="true"]) { background: color-mix(in srgb, var(--ui-bg-elevated) 40%, var(--ui-bg)); }
 .liwan-option-card:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
 .liwan-option-dot { position: relative; width: 1.125rem; height: 1.125rem; flex: none; border: 1.5px solid var(--ui-border-accented); border-radius: 999px; background: var(--ui-bg); }
 .liwan-option-card[data-selected="true"] .liwan-option-dot { border-color: var(--app-accent, var(--liwan-ink)); }

@@ -183,6 +183,20 @@ describe('contextual module links', () => {
     expect(contextLinksForModule('projects', full).map(link => link.id).at(-1)).not.toBe('project-settings')
     expect(contextLinksForModule('projects', employee).map(link => link.id)).not.toContain('project-settings')
   })
+  it('places all core settings (company, team, system, integrations, billing) before app settings in the sidebar', () => {
+    vi.stubGlobal('useRuntimeConfig', () => ({ public: { customerCommercialEnabled: true } }))
+    try {
+      const fullSettings = {
+        role: 'admin',
+        is_root_company: true,
+        capabilities: ['settings.company.read', 'access.users.read', 'settings.maintenance.manage', 'integrations.read', 'pmo.settings.manage', 'hr.leave.config'],
+      }
+      const links = contextLinksForModule('settings', fullSettings, '/settings/apps/projects')
+      expect(links.map(link => link.id)).toEqual(['settings-company', 'settings-team', 'settings-system', 'settings-integrations', 'settings-billing', 'settings-projects', 'settings-hr'])
+      expect(links.filter(link => !link.group).map(link => link.id)).toEqual(['settings-company', 'settings-team', 'settings-system', 'settings-integrations', 'settings-billing'])
+      expect(links.filter(link => link.group === 'settings.sections.apps.title').map(link => link.id)).toEqual(['settings-projects', 'settings-hr'])
+    } finally { vi.unstubAllGlobals() }
+  })
   it('lists the subscription pages in the settings sidebar only where the commercial flag is on', () => {
     // The settings administrator in the root company: only an explicit `is_root_company: true` buys (owner decision 2026-11-29).
     const settingsAdmin = { role: 'admin', capabilities: ['settings.branding.manage'], is_root_company: true }

@@ -95,4 +95,11 @@ describe('StageListEditor SSR', () => {
     // is reachable; a removed button would explain nothing.
     expect(html).toMatch(/data-tooltip-text="projects\.stages\.notEmpty:2"[\s\S]*data-testid="stage-delete"[^>]*disabled/)
   })
+
+  it('caps the add-stage input width, shows a placeholder and uses a neutral outline button while empty', async () => {
+    const html = await renderStages([])
+    expect(html).toContain('max-w-md')
+    expect(html).toMatch(/placeholder="projects\.stages\.addPlaceholder"[^>]*data-testid="stage-add-input"/)
+    expect(html).toMatch(/color="neutral"[^>]*variant="outline"[^>]*data-testid="stage-add-button"/)
+  })
 })

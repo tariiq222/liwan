@@ -31,15 +31,26 @@ async function logout() {
 <template>
   <SharedSettingsPage>
     <SharedPageHeader :title="t('account.settings')" :description="t('account.settingsDescription')" icon="i-lucide-settings-2" back-to="/account" :back-label="t('nav.account')" />
-    <SharedPropertiesPanel v-if="me" :title="t('account.identity')">
-      <SharedPropertyRow :label="t('auth.username')"><bdi dir="ltr">{{ me.login }}</bdi></SharedPropertyRow>
-      <SharedPropertyRow :label="t('account.mobile')">
-        <bdi v-if="me.mobile" dir="ltr">{{ me.mobile }}</bdi>
-        <span v-else class="text-muted">{{ t('account.noMobile') }}</span>
-        <UButton to="/account/mobile" color="neutral" variant="link" size="sm" :label="t(me.mobile ? 'account.changeMobile' : 'account.addMobile')" />
-      </SharedPropertyRow>
-      <SharedPropertyRow :label="t('account.company')" :value="me.company.name" />
-    </SharedPropertiesPanel>
+    <SharedRecordSection v-if="me" variant="panel" :title="t('account.identity')" data-testid="account-identity-card">
+      <dl class="grid gap-(--liwan-gap-card) md:grid-cols-3">
+        <div class="flex min-w-0 flex-col items-start gap-1.5">
+          <dt class="text-xs font-medium text-muted">{{ t('auth.username') }}</dt>
+          <dd class="min-w-0 max-w-full truncate text-sm font-medium text-highlighted"><bdi dir="ltr">{{ me.login }}</bdi></dd>
+        </div>
+        <div class="flex min-w-0 flex-col items-start gap-1.5">
+          <dt class="text-xs font-medium text-muted">{{ t('account.mobile') }}</dt>
+          <dd class="flex min-w-0 flex-wrap items-center gap-2">
+            <bdi v-if="me.mobile" dir="ltr" class="text-sm font-medium text-highlighted">{{ me.mobile }}</bdi>
+            <span v-else class="text-sm text-muted">{{ t('account.noMobile') }}</span>
+            <UButton to="/account/mobile" color="neutral" variant="outline" size="xs" :label="t(me.mobile ? 'account.changeMobile' : 'account.addMobile')" />
+          </dd>
+        </div>
+        <div class="flex min-w-0 flex-col items-start gap-1.5">
+          <dt class="text-xs font-medium text-muted">{{ t('account.company') }}</dt>
+          <dd class="min-w-0 max-w-full truncate text-sm font-medium text-highlighted">{{ me.company.name }}</dd>
+        </div>
+      </dl>
+    </SharedRecordSection>
     <SharedFormSection panel :title="t('account.preferences')" :description="t('account.preferencesHint')">
       <div class="grid gap-(--liwan-gap-card) md:grid-cols-3">
         <div class="flex min-w-0 flex-col items-start gap-2">

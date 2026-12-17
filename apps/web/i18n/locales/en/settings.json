@@ -35,11 +35,14 @@
       "empty": "No accessible files match this filter.",
       "resultCount": "{shown} of {total} files",
       "buy": "Buy storage",
-      "manageHint": "Open a linked record to manage files using that application’s permissions."
+      "manageHint": "Open a linked record to manage files using that application’s permissions.",
+      "summaryUsedOfLimit": "Used: {used} of {limit}",
+      "summaryUsedUnlimited": "Used: {used} (unlimited)",
+      "summaryFiles": "{count} file | {count} files",
+      "summaryNoFiles": "No files uploaded yet"
     },
     "branding": {
       "colorLabel": "Color",
-      "color": "Document and report color",
       "saved": "Document color saved",
       "errors": {
         "invalidColor": "Enter a six-digit colour"
@@ -52,19 +55,17 @@
         "teal": "Teal",
         "amber": "Amber"
       },
+      "documentPreview": {
+        "title": "Document header preview"
+      },
       "managedIdentity": "Name and logo are on the Company profile page. Here is the company colour for documents and reports only, not the interface."
     },
     "company": {
       "completeness": "{done} of {total} company details completed",
-      "identity": {
-        "title": "Company identity"
-      },
+      "missingFields": "Remaining to complete:",
       "address": {
         "title": "National address",
         "hint": "This address appears on invoices and official documents."
-      },
-      "contact": {
-        "title": "Contact details"
       },
       "logo": "Logo",
       "logoHint": "PNG or JPEG, up to 2 MB",
@@ -102,14 +103,25 @@
         "hint": "One choice for every branch of the establishment: whether it is registered for VAT, and what the price typed on a product means.",
         "changedFromRoot": "The establishment tax is changed from the main company only, not from a branch session.",
         "lockNotice": "You cannot switch between \"price includes tax\" and \"tax added to the price\" after the establishment or any branch records its first accounting entry (an invoice, a payment or a bank line). VAT registration can always be changed.",
-        "lockedOption": "This option is fixed after the first accounting entry.",
+        "lockedNotice": "Product price tax treatment is locked after the first accounting entry and cannot be changed. You can still change VAT registration status at any time.",
         "saved": "The establishment tax was saved",
-        "question": "Is the establishment registered for VAT, and what does a price typed on a product mean?",
-        "choices": {
-          "none": {
-            "label": "No tax",
-            "hint": "The establishment is not registered for VAT, so no tax is charged on product prices."
+        "registration": {
+          "label": "VAT registration status",
+          "unregistered": {
+            "label": "Not registered for VAT",
+            "hint": "VAT is not charged on product prices in quotes or invoices."
           },
+          "registered": {
+            "label": "Registered for VAT",
+            "hint": "VAT applies according to the product pricing mode selected below."
+          }
+        },
+        "priceMode": {
+          "label": "Product price tax treatment",
+          "activeHint": "Applies now to product prices on invoices and quotes.",
+          "futureHint": "Saved now and applied automatically if the establishment registers for VAT later."
+        },
+        "choices": {
           "included": {
             "label": "Price includes tax",
             "hint": "The price typed for the product is what the customer pays. Example: 100 = 86.96 before tax + 13.04 tax."
@@ -118,10 +130,6 @@
             "label": "Tax added to the price",
             "hint": "The tax is added on top of the price typed for the product. Example: 100 + 15 = 115 that the customer pays."
           }
-        },
-        "futureMode": {
-          "question": "After registering, what does the price you type for a product mean?",
-          "hint": "Choose now what the price typed on a product will mean if the establishment registers for VAT. This choice is fixed after the first accounting entry, and cannot be changed then."
         },
         "errors": {
           "locked": "The price mode cannot change after the first accounting entry in the establishment or any branch.",
@@ -146,10 +154,10 @@
       },
       "saved": "Settings saved",
       "createRequirements": {
-        "hint": "A project cannot be created until a manager is chosen.",
+        "hint": "When enabled, a project cannot be created without a manager.",
         "manager": "Require a project manager",
         "endDate": "Require an end date",
-        "endDateHint": "A project cannot be created until its end date is set."
+        "endDateHint": "When enabled, a project cannot be created without an end date."
       },
       "charterApproval": {
         "label": "Sponsor approval of the charter",
@@ -278,7 +286,8 @@
       },
       "defaults": {
         "title": "Project defaults",
-        "hint": "Stages and completion approval are copied into each new project; existing ones are unchanged."
+        "hint": "These stages are copied into each new project; existing projects are unchanged.",
+        "autoSaved": "Saved automatically"
       },
       "tools": {
         "title": "Project tools",
@@ -332,6 +341,7 @@
       "duration": "Window duration (minutes)",
       "durationHint": "From 1 to 1440 minutes.",
       "saveDefault": "Save default window",
+      "updatesAndBookings": "Updates & maintenance bookings",
       "releases": "Published updates",
       "noReleases": "No maintenance releases have been published.",
       "noBookings": "No maintenance is booked.",
@@ -453,8 +463,8 @@
         "description": "Company details, address, contact information and branding.",
         "profile": "Company profile",
         "address": "National address",
-        "contact": "Contact",
-        "branding": "Identity and documents",
+        "contact": "Contact details",
+        "branding": "Document and report color",
         "tax": "Establishment tax",
         "mail": "Outgoing email"
       },
@@ -466,7 +476,7 @@
         "title": "Apps"
       },
       "system": {
-        "title": "System and security",
+        "title": "System & data",
         "description": "Storage, maintenance schedules and data exports.",
         "descriptionNoExport": "Storage usage and scheduled maintenance windows."
       },
@@ -491,6 +501,8 @@
       "title": "Export your data",
       "description": "Get a complete copy of your organization's data in one file.",
       "open": "Open the export page",
+      "summaryEmpty": "No data export requested yet.",
+      "latestAt": "Latest export: {date}",
       "forbidden": "This page is for the system administrator only",
       "contents": {
         "title": "What the file contains",

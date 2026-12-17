@@ -72,9 +72,9 @@ export function appSettingsPages(): SettingsPage[] {
   return activeManifests().flatMap(manifest => (manifest.settings ? [{ ...manifest.settings, within: manifest.settings.to, group: APPS_GROUP }] : []))
 }
 
-/** The settings pages in their fixed order: company, team, the applications, integrations, system, billing. */
+/** The settings pages in their fixed order: company, team, system, integrations, billing, then the applications. */
 export function settingsPages(): SettingsPage[] {
-  return [COMPANY, TEAM, ...appSettingsPages(), INTEGRATIONS, SYSTEM, BILLING]
+  return [COMPANY, TEAM, SYSTEM, INTEGRATIONS, BILLING, ...appSettingsPages()]
 }
 
 const pathnameOf = (path: string) => path.split(/[?#]/, 1)[0] ?? path
