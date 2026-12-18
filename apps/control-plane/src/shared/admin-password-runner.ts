@@ -76,7 +76,12 @@ export function createAdminPasswordRunner(pool: Pool, config: Config, opts: Effe
     if (invitation.rowCount !== 1) throw Error('user_missing')
     if (signal.aborted) throw Error('script_failed')
     return runEffectChild({ config, effect: 'admin_password_effect', signal, allowedCodes: allowed, ...opts,
-      request: { action: 'set_admin_password', tenant: { database: rows.rows[0].database_name, host: rows.rows[0].host },
-        login: input.admin_login, password: input.password } })
+      request: {
+        action: 'set_admin_password',
+        tenant: { database: rows.rows[0].database_name, host: rows.rows[0].host },
+        login: input.admin_login,
+        password: input.password,
+        ...(input.remember_device === true ? { remember_device: true } : {}),
+      } })
   }
 }

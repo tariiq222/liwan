@@ -1,13 +1,16 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { createHmac } from 'node:crypto'
 import type { Pool } from 'pg'
+import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import { SIGNUP_HITS_MAX_ENTRIES, SignupService } from './service.js'
+import { HANDOFF_HEADER, signupHttp } from './http.js'
 
 const fakePool = {
   query: async () => ({ rowCount: 0, rows: [] }),
 } as unknown as Pool
 
-function makeService(options: { now: () => Date; maxHitEntries?: number }) {
-  return new SignupService(fakePool, {
+function makeService(options: { now: () => Date; maxHitEntries?: number; pool?: Pool }) {
+  return new SignupService(options.pool ?? fakePool, {
     secret: 'a'.repeat(32),
     planId: '00000000-0000-4000-8000-000000000001',
     dailyLimit: 100,
@@ -150,5 +153,131 @@ describe('SignupService bounded in-memory rate-limit hits map', () => {
       await expect(svc2.status('trigger-sweep', undefined)).rejects.toMatchObject({ status: 404 })
     }
     await expect(svc2.status('trigger-sweep', undefined)).rejects.toMatchObject({ code: 'rate_limited', status: 429 })
+  })
+})
+
+describe('SignupService checkEmail and saveSetupDraft', () => {
+  it('validates business emails without querying the database and rate limits by IP on its own family', async () => {
+    const query = vi.fn(async () => ({ rowCount: 0, rows: [] }))
+    const pool = { query } as unknown as Pool
+    const clockMs = Date.parse('2026-12-09T00:00:00Z')
+    const service = makeService({ now: () => new Date(clockMs), pool })
+
+    expect(await service.checkEmail('Founder@Acme.sa', '198.51.100.1')).toBe('ok')
+    expect(await service.checkEmail('user@gmail.com', '198.51.100.1')).toBe('business_email_required')
+    expect(await service.checkEmail('user@github.io', '198.51.100.1')).toBe('business_email_required')
+    expect(await service.checkEmail('user@com.sa', '198.51.100.1')).toBe('business_email_required')
+    expect(await service.checkEmail('not-an-email', '198.51.100.1')).toBe('invalid')
+    expect(await service.checkEmail(`${'a'.repeat(95)}@acme.sa`, '198.51.100.1')).toBe('invalid')
+    expect(query).not.toHaveBeenCalled()
+
+    // Exhaust the remaining 14/20 per-minute calls for this IP.
+    for (let i = 0; i < 14; i++) {
+      expect(await service.checkEmail(`u${i}@acme.sa`, '198.51.100.1')).toBe('ok')
+    }
+    await expect(service.checkEmail('over@acme.sa', '198.51.100.1')).rejects.toMatchObject({ code: 'rate_limited', status: 429 })
+    // Isolated from slug checks on the same IP.
+    expect(await service.checkSlug('acme-co', '198.51.100.1')).toBe('available')
+    expect(service.hitEntryCountFor('email:0')).toBe(1)
+    expect(service.hitEntryCountFor('email:1')).toBe(1)
+  })
+
+  it('authenticates saveSetupDraft with the handoff secret, enforces rate limits, and stores sanitized jsonb', async () => {
+    const clockMs = Date.parse('2026-12-09T00:00:00Z')
+    const secret = 'valid-handoff-secret'
+    const digest = createHmac('sha256', 'a'.repeat(32)).update(JSON.stringify(['handoff', secret])).digest()
+    const signupId = 'ba91699b-c25b-4a01-8c84-b2d39dc4b873'
+    const updates: Array<{ sql: string; params: unknown[] }> = []
+    let expiresAt = new Date(clockMs + 60_000)
+
+    const pool = {
+      query: vi.fn(async (sql: string, params: unknown[] = []) => {
+        if (sql.startsWith('SELECT slug,handoff_digest,handoff_expires_at FROM public_signups')) {
+          return params[0] === signupId
+            ? { rowCount: 1, rows: [{ slug: 'acme-co', handoff_digest: digest, handoff_expires_at: expiresAt }] }
+            : { rowCount: 0, rows: [] }
+        }
+        if (sql.startsWith('UPDATE public_signups SET setup_draft')) {
+          updates.push({ sql, params })
+          return { rowCount: 1, rows: [] }
+        }
+        return { rowCount: 0, rows: [] }
+      }),
+    } as unknown as Pool
+
+    const service = makeService({ now: () => new Date(clockMs), pool })
+
+    // Missing, wrong, unknown signup, or expired secret all refuse 404.
+    await expect(service.saveSetupDraft(signupId, undefined, {})).rejects.toMatchObject({ code: 'not_found', status: 404 })
+    await expect(service.saveSetupDraft(signupId, 'wrong-secret', {})).rejects.toMatchObject({ code: 'not_found', status: 404 })
+    await expect(service.saveSetupDraft('00000000-0000-4000-8000-000000000099', secret, {})).rejects.toMatchObject({ code: 'not_found', status: 404 })
+    expiresAt = new Date(clockMs - 1000)
+    await expect(service.saveSetupDraft(signupId, secret, {})).rejects.toMatchObject({ code: 'not_found', status: 404 })
+
+    // Valid secret stores sanitized draft.
+    expiresAt = new Date(clockMs + 60_000)
+    await expect(service.saveSetupDraft(signupId, secret, {
+      company_registry: ' 1010123456 ',
+      vat: ' 300000000000003 ',
+      city: ' Riyadh ',
+      website: ' https://acme.sa ',
+      team_emails: [' Alice@Acme.sa '],
+    })).resolves.toEqual({ ok: true })
+    expect(updates).toHaveLength(1)
+    expect(updates[0]?.params[0]).toBe(signupId)
+    expect(JSON.parse(updates[0]?.params[1] as string)).toEqual({
+      company_registry: '1010123456',
+      vat: '300000000000003',
+      city: 'Riyadh',
+      website: 'https://acme.sa',
+      team_emails: ['alice@acme.sa'],
+    })
+
+    // Rate limit enforces 30/min on the draft family (we used 4 calls on signupId above).
+    for (let i = 0; i < 26; i++) {
+      await expect(service.saveSetupDraft(signupId, secret, { city: 'Jeddah' })).resolves.toEqual({ ok: true })
+    }
+    await expect(service.saveSetupDraft(signupId, secret, { city: 'Dammam' })).rejects.toMatchObject({ code: 'rate_limited', status: 429 })
+  })
+
+  it('routes check-email and setup-draft through signed signupHttp', async () => {
+    const client = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes('INSERT INTO service_nonces')) return { rowCount: 1, rows: [{}] }
+        return { rowCount: 0, rows: [] }
+      }),
+      release: vi.fn(),
+    }
+    const pool = { connect: vi.fn(async () => client) } as unknown as Pool
+    const config = { issuer: 'signup-test', key: 'scratch-key'.repeat(5) }
+    const ip = '192.0.2.4'
+    const checkEmail = vi.fn(async () => 'business_email_required' as const)
+    const saveSetupDraft = vi.fn(async () => ({ ok: true as const }))
+    const service = { checkEmail, saveSetupDraft } as unknown as SignupService
+
+    const sign = (path: string, raw: string, extraHeaders: Record<string, string> = {}) => ({
+      method: 'POST',
+      path,
+      raw,
+      headers: {
+        ...signServiceRequest({ method: 'POST', path, body: `liwan-signup:${ip}\n${raw}`, actor: 'anonymous', anonymous: true, ...config }),
+        'x-liwan-signup-client': ip,
+        ...extraHeaders,
+      },
+    })
+
+    const emailRes = await signupHttp(pool, config, sign('/v1/customer/signup/check-email', JSON.stringify({ email: 'a@gmail.com' })), service)
+    expect(emailRes).toEqual({ status: 200, data: { result: 'business_email_required' } })
+    expect(checkEmail).toHaveBeenCalledWith('a@gmail.com', ip)
+
+    const signupId = 'ba91699b-c25b-4a01-8c84-b2d39dc4b873'
+    const draftRes = await signupHttp(
+      pool,
+      config,
+      sign('/v1/customer/signup/setup-draft', JSON.stringify({ signup_id: signupId, draft: { city: ' Riyadh ' } }), { [HANDOFF_HEADER]: 'sec-1' }),
+      service,
+    )
+    expect(draftRes).toEqual({ status: 200, data: { ok: true } })
+    expect(saveSetupDraft).toHaveBeenCalledWith(signupId, 'sec-1', { city: 'Riyadh' })
   })
 })

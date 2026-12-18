@@ -35,8 +35,21 @@ describe('effect request', () => {
     const [header, request] = written.join('').split('\n').filter(Boolean).map(line => JSON.parse(line))
     expect(header).toEqual({ effect: 'admin_password_effect' })
     expect(request).not.toHaveProperty('config')
+    expect(request).not.toHaveProperty('remember_device')
     reply(child, { result: { ok: 1 } }); child.emit('close', 0)
     expect(await p).toEqual({ ok: 1 })
+  })
+
+  it('forwards remember_device: true when requested and returns device_token in the effect result', async () => {
+    const child = fakeChild(); const { spawnChild, run } = runnerWith(child)
+    const written: string[] = []; child.stdin.on('data', c => written.push(String(c)))
+    const p = run({ ...input, remember_device: true }, new AbortController().signal)
+    await vi.waitFor(() => expect(spawnChild).toHaveBeenCalled())
+    const [, request] = written.join('').split('\n').filter(Boolean).map(line => JSON.parse(line))
+    expect(request.remember_device).toBe(true)
+    reply(child, { result: { login: input.admin_login, user_id: 2, changed_at: '2026-10-02T12:00:00Z', device_token: 'dev-tok-1' } })
+    child.emit('close', 0)
+    expect(await p).toEqual({ login: input.admin_login, user_id: 2, changed_at: '2026-10-02T12:00:00Z', device_token: 'dev-tok-1' })
   })
 })
 
