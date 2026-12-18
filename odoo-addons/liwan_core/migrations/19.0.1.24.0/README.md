@@ -1,0 +1,1 @@
+`liwan.setup.step.step_key` gains the `capacity` selection value: no stored row changes and no column changes, so there is no data change and no migration script. Existing rows keep their keys; the new step starts open in every company.
