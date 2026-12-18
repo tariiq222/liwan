@@ -154,13 +154,21 @@ describe('createEnrollment', () => {
   it('does not send a short password or a mismatched confirmation', async () => {
     const { enrollment, post } = await reachTotp()
     post.mockClear()
-    Object.assign(enrollment.form, { password: 'short', confirm: 'short', totpCode: '123456' })
+    Object.assign(enrollment.form, { password: 'a'.repeat(9), confirm: 'a'.repeat(9), totpCode: '123456' })
     await enrollment.complete()
     expect(enrollment.errorKey.value).toBe('adminAuth.enroll.errors.passwordShort')
     Object.assign(enrollment.form, { password: PASSWORD, confirm: `${PASSWORD}x`, totpCode: '123456' })
     await enrollment.complete()
     expect(enrollment.errorKey.value).toBe('adminAuth.enroll.errors.passwordMismatch')
     expect(post).not.toHaveBeenCalled()
+  })
+
+  it('accepts a password of exactly the minimum length', async () => {
+    const { enrollment, post } = await reachTotp()
+    post.mockClear()
+    Object.assign(enrollment.form, { password: 'a'.repeat(10), confirm: 'a'.repeat(10), totpCode: '123456' })
+    await enrollment.complete()
+    expect(post).toHaveBeenCalledWith('/api/auth/enroll/complete', expect.objectContaining({ password: 'a'.repeat(10) }))
   })
 
   it('shows a refused code and stays on the authenticator step', async () => {
