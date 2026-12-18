@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Stock adds base.user_admin (the vendor support account) to its manager group; only the superuser keeps it. -->
+    <record id="stock.group_stock_manager" model="res.groups">
+        <field name="user_ids" eval="[Command.unlink(ref('base.user_admin'))]"/>
+    </record>
+</odoo>
