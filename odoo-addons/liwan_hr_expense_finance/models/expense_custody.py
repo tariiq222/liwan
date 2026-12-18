@@ -50,7 +50,7 @@ class LiwanHrCustody(models.Model):
         payment = stage_or_post(entry, 'custody_return', journal, day, payment_values(self.employee_id, values['amount'], self.name, account, outbound=False))
         if payment.state != 'draft':
             entry.write({'state': 'posted', 'liwan_payment_id': payment.id})
-            self._liwan_book(revision, {})
+        self._liwan_book_or_touch(payment.state != 'draft', revision, {})
         return payment
 
     def action_close(self, revision):

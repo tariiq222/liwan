@@ -100,7 +100,7 @@ class TestExpensePayment(ExpenseFinanceCase):
         draft = self.env['account.payment'].browse(first.json()['finance']['draft_payment_id'])
         self.assertEqual((draft.state, bool(draft.move_id), draft._liwan_posting_kind().name), ('draft', False, 'expense_payment'))
         claim.invalidate_recordset()
-        self.assertEqual((claim.state, bool(claim.liwan_payment_id), claim.revision), ('posted', False, 2))
+        self.assertEqual((claim.state, bool(claim.liwan_payment_id), claim.revision), ('posted', False, 3))
         self.assertFalse(self._owed(claim).reconciled)
         self.assertIn(self.call(self.officer, 'POST', f'/api/v1/finance/payments/{draft.id}/post').status_code, (403, 422))
         result = self._pay(claim)

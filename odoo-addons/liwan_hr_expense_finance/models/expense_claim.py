@@ -104,6 +104,7 @@ class LiwanHrExpenseClaim(models.Model):
             facts=[(owed.id, owed.amount_residual)],
         )
         if payment.state == 'draft':
+            claim._liwan_touch()
             return payment
         (owed | payment.move_id.line_ids.filtered(lambda line: line.account_id == payable and line.debit > 0)).reconcile()
         if not owed.reconciled:

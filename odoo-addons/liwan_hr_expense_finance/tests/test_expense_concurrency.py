@@ -203,6 +203,34 @@ class TestExpenseConcurrency(TransactionCase):
         finally:
             self._cleanup(fixture)
 
+    def test_a_second_staged_return_on_a_snapshot_taken_before_the_first_is_told_to_retry(self):
+        fixture = self._fixture()
+        staged = Mock(state='draft')
+        custody_id = fixture['custodies'][0]
+        try:
+            with self.registry.cursor() as cursor:
+                self._admin(cursor, fixture)['liwan.hr.custody'].browse(custody_id).with_context(**{WRITE_CONTEXT: WRITE_TOKEN}).write({'state': 'issued'})
+                cursor.commit()
+            with self.registry.cursor() as first, self.registry.cursor() as second:
+                winner = self._env(first, fixture)['liwan.hr.custody'].browse(custody_id)
+                loser = self._env(second, fixture)['liwan.hr.custody'].browse(custody_id)
+                revision = winner.revision
+                journal = self._env(first, fixture)['account.journal'].browse(fixture['bank'])
+                second.execute('SELECT 1')
+                with patch('odoo.addons.liwan_hr_expense_finance.models.expense_custody.stage_or_post', return_value=staged):
+                    winner.action_return(revision, journal, DAY, 10.0)
+                first.commit()
+                self._assert_busy(loser.action_return, revision, self._env(second, fixture)['account.journal'].browse(fixture['bank']), DAY, 10.0)
+                second.rollback()
+            with self.registry.cursor() as cursor:
+                cursor.execute('SELECT count(*) FROM liwan_hr_custody_return WHERE custody_id = %s', [custody_id])
+                self.assertEqual(cursor.fetchone()[0], 1)
+        finally:
+            with self.registry.cursor() as cursor:
+                cursor.execute('DELETE FROM liwan_hr_custody_return WHERE custody_id = %s', [custody_id])
+                cursor.commit()
+            self._cleanup(fixture)
+
     def test_a_second_custody_claim_submitted_on_a_stale_snapshot_cannot_pass_the_balance_check(self):
         fixture = self._fixture()
         try:
