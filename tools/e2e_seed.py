@@ -91,6 +91,10 @@ BRIDGE_PERSONAS = (
     # Manages channels and CRM settings (CRM-150, CRM-151); `inbox_manager` holds the channel right alone (CRM-152).
     ('inbox_crm_admin', 'عبدالله القحطاني', 'مدير رسائل ومبيعات', 'المبيعات', 'crm_manager', ('employee', 'inbox_manager', 'crm_manager')),
 )
+# Books and pays expense claims and issues custody (the hr-expenses journey); seeded after the Customer Messages and CRM personas.
+EXPENSE_PERSONAS = (
+    ('expense_officer', 'هدى الشمراني', 'مسؤولة المصروفات', 'المالية', 'cfo', ('employee', 'expense_officer')),
+)
 # Branches (child companies of the root) and the people who work only there.
 BRANCHES = ('فرع جدة', 'فرع الدمام')
 BRANCH_PERSONAS = (
@@ -213,11 +217,26 @@ for key, name, job_title, department_name, manager_key, role_keys in PERSONAS + 
     ensure_persona(key, name, job_title, company, role_keys, departments[department_name], employees.get(manager_key, False))
 for key, name, job_title, branch_name, role_keys in BRANCH_PERSONAS:
     ensure_persona(key, name, job_title, branches[branch_name], role_keys)
-for key, name, job_title, department_name, manager_key, role_keys in INBOX_PERSONAS + TASKS_PERSONAS + BRIDGE_PERSONAS:
+for key, name, job_title, department_name, manager_key, role_keys in INBOX_PERSONAS + TASKS_PERSONAS + BRIDGE_PERSONAS + EXPENSE_PERSONAS:
     ensure_persona(key, name, job_title, company, role_keys, departments[department_name], employees.get(manager_key, False))
 
 for department_name, head_key in DEPARTMENT_HEADS.items():
     departments[department_name].manager_id = employees[head_key]
+
+# The expense policy of the hr-expenses journey: manager approval, no receipts, custody on, and the three accounts a booking
+# needs. Settings the finance bridge adds exist only while it is installed.
+expense_settings = env['liwan.hr.expense.settings'].search([('company_id', '=', company.id)])  # noqa: F821
+expense_accounts = env['account.account'].search([('company_ids', 'in', company.ids)])  # noqa: F821
+expense_values = {'claim_approval': 'manager', 'receipt_required': 'off', 'custody': 'on'}
+if 'journal_id' in expense_settings._fields:
+    expense_values.update({
+        'journal_id': env['account.journal'].search([('company_id', '=', company.id), ('type', '=', 'general')], limit=1).id,  # noqa: F821
+        'employee_payable_account_id': expense_accounts.filtered(lambda a: a.account_type == 'liability_payable')[:1].id,
+        'custody_account_id': expense_accounts.filtered(lambda a: a.account_type == 'asset_receivable')[:1].id,
+    })
+    env['liwan.hr.expense.category'].search([('company_id', '=', company.id)]).write(  # noqa: F821
+        {'account_id': expense_accounts.filtered(lambda a: a.account_type == 'expense')[:1].id})
+expense_settings.write(expense_values)
 
 # A WhatsApp channel with two conversations for the bridge rows CRM-140 and CRM-141. The Meta ids are made-up test
 # values and the connection holds no secrets (the scratch stack has no secret storage key): nothing here reaches Meta. The first contact has a fresh phone; the second one's phone is

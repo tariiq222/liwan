@@ -1177,7 +1177,7 @@ REPORT_TABLES = tuple('components/finance/reports/' + name + '.vue' for name in 
     'AnalyticTable', 'MisLinesTable', 'CashFlowTable', 'VatReturnTable'))
 REPORT_FOOTER_TABLES = tuple(path for path in REPORT_TABLES
                              if not path.endswith(('GeneralLedgerTable.vue', 'MisLinesTable.vue', 'VatReturnTable.vue')))
-HR_AREA_PAGES = tuple('pages/hr/' + area + '.vue' for area in ('onboarding', 'offboarding', 'recruitment', 'shifts', 'assets', 'warnings'))
+HR_AREA_PAGES = tuple('pages/hr/' + area + '.vue' for area in ('onboarding', 'offboarding', 'recruitment', 'shifts', 'assets', 'warnings', 'expenses', 'custody'))
 HR_CREATE_PAGES = ('pages/hr/employees/new.vue', 'pages/hr/departments/new.vue', 'pages/hr/self/leave/new.vue', 'pages/hr/leave/allocations/new.vue')
 HR_FORM_EDGES = (HAND_MADE_RADIUS, re.compile(r'h-\[calc|min-h-\[|min-w-52'), re.compile(r'<SharedFormSection[^>]*(mt-4|space-y-)'),
                  re.compile(r'liwan-auto-grid mt-4'))

@@ -31,6 +31,11 @@ PAYROLL = frozenset({
     'hr.payroll.read', 'hr.payroll.manage', 'hr.payroll.approve', 'hr.payroll.config',
     'hr.payroll.audit.read', 'hr.payroll.finance.manage',
 })
+# Expense claims and custody are a section of liwan_hr behind their own keys: the employee claims, the HR manager
+# approves and configures, the expense officer posts and manages custody.
+EXPENSES = frozenset({
+    'hr.expenses.submit', 'hr.expenses.approve', 'hr.expenses.post', 'hr.expenses.config', 'hr.custody.manage',
+})
 PMO = frozenset({
     'pmo.projects.read', 'pmo.projects.create', 'pmo.projects.manage',
     'pmo.settings.manage', 'pmo.tasks.read', 'pmo.tasks.create',
@@ -39,11 +44,11 @@ PMO = frozenset({
 MEETINGS = frozenset({'meetings.read', 'meetings.create', 'meetings.manage', 'meetings.settings.manage'})
 EMPLOYEE = frozenset({
     'hr.employees.read', 'hr.departments.read',
-    'hr.leave.read', 'hr.leave.request',
+    'hr.leave.read', 'hr.leave.request', 'hr.expenses.submit',
     'pmo.projects.read', 'pmo.tasks.read', 'pmo.tasks.create', 'pmo.tasks.write',
     'meetings.read',
 })
-CATALOG = SYSTEM | HR | PRIVATE_HR | PAYROLL | PMO | MEETINGS
+CATALOG = SYSTEM | HR | PRIVATE_HR | PAYROLL | EXPENSES | PMO | MEETINGS
 # Vendor support is closed by default: only the settings keys each application grants it.
 SUPPORT = (SYSTEM - {'settings.company.vat.manage'}) | {
     'inbox.channels.manage', 'inbox.settings.manage', 'chat.settings.manage', 'meetings.settings.manage',
@@ -53,7 +58,9 @@ SUPPORT = (SYSTEM - {'settings.company.vat.manage'}) | {
 # composition with its own keys, roles and groups; those are checked only for
 # what every application must satisfy (an installed owner, one domain per key).
 RELEASE_OWNERS = frozenset({'liwan_core', 'liwan_hr', 'liwan_pmo', 'liwan_meetings'})
-BUILT_IN_ROLES = frozenset({'employee', 'hr_manager', 'payroll_manager', 'pmo_manager', 'system_admin', 'vendor_support'})
+BUILT_IN_ROLES = frozenset({
+    'employee', 'hr_manager', 'payroll_manager', 'expense_officer', 'pmo_manager', 'system_admin', 'vendor_support',
+})
 DEPENDENCIES = {
     'access.users.read': {'access.roles.read'},
     'access.users.grant': {'access.users.read', 'access.roles.read'},
@@ -90,6 +97,11 @@ DEPENDENCIES = {
     'hr.payroll.config': {'hr.payroll.read'},
     'hr.payroll.audit.read': {'hr.payroll.read'},
     'hr.payroll.finance.manage': {'hr.payroll.read'},
+    'hr.expenses.submit': {'hr.employees.read'},
+    'hr.expenses.approve': {'hr.employees.read'},
+    'hr.expenses.post': {'hr.employees.read'},
+    'hr.expenses.config': {'hr.employees.read'},
+    'hr.custody.manage': {'hr.employees.read'},
     'pmo.projects.create': {'pmo.projects.read'},
     'pmo.projects.manage': {'pmo.projects.read', 'pmo.finance.read'},
     'pmo.finance.read': {'pmo.projects.read'},
@@ -134,10 +146,10 @@ class TestAccessComposition(TransactionCase):
     def _group(self, key):
         return self.env.ref(self.Permission.search([('key', '=', key)]).group_xmlid)
 
-    def test_catalog_has_the_approved_56_keys_each_owned_by_one_addon(self):
+    def test_catalog_has_the_approved_61_keys_each_owned_by_one_addon(self):
         catalog = self.service._liwan_capability_map()
         self.assertEqual(self._release(catalog), CATALOG)
-        self.assertEqual(len(self._release(catalog)), 56)
+        self.assertEqual(len(self._release(catalog)), 61)
         permissions = self.Permission.search([])
         self.assertEqual(sorted(permissions.mapped('key')), sorted(catalog))
         installed = set(self.env['ir.module.module'].search([('state', '=', 'installed')]).mapped('name'))
@@ -152,7 +164,10 @@ class TestAccessComposition(TransactionCase):
 
     def test_builtin_roles_hold_the_approved_grants(self):
         self.assertEqual(self._role_keys('employee'), EMPLOYEE)
-        self.assertEqual(self._role_keys('hr_manager'), HR | PRIVATE_HR)
+        self.assertEqual(self._role_keys('hr_manager'), HR | PRIVATE_HR | {'hr.expenses.approve', 'hr.expenses.config'})
+        self.assertEqual(
+            self._role_keys('expense_officer'), {'hr.employees.read', 'hr.expenses.post', 'hr.custody.manage'},
+        )
         self.assertEqual(self._role_keys('pmo_manager'), PMO)
         self.assertEqual(self._role_keys('system_admin'), SYSTEM | MEETINGS)
         self.assertEqual(self._role_keys('vendor_support'), self._release(SUPPORT & set(self.service._liwan_capability_map())))
@@ -198,7 +213,7 @@ class TestAccessComposition(TransactionCase):
         self.assertEqual(release_support, self._release(implied_keys))
         for xmlid in ('liwan_core.group_customer_admin', 'liwan_core.group_access_admin', 'liwan_platform.group_maintenance_manager'):
             self.assertNotIn(self.env.ref(xmlid), vendor.all_implied_ids, xmlid)
-        self.assertFalse(self._release(implied_keys) & (PAYROLL | PRIVATE_HR))
+        self.assertFalse(self._release(implied_keys) & (PAYROLL | PRIVATE_HR | EXPENSES))
         access_admin = self.env.ref('liwan_core.group_access_admin')
         self.assertIn(self._group('meetings.manage'), access_admin.all_implied_ids)
         legacy_admin = self.env.ref('liwan_core.group_customer_admin')

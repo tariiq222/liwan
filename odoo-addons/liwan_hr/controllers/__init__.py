@@ -6,6 +6,7 @@ from . import (
     employee_access,
     employee_accounts,
     employee_documents,
+    expenses,
     hr_departments,
     hr_employees,
     hr_leave,

@@ -346,6 +346,21 @@
       "handler": "delete_department",
       "no_capability_reason": null
     },
+    "DELETE /api/v1/hr/expenses/claims/{claim_id}/lines/{line_id}/attachments/{attachment_id}": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "delete_receipt",
+      "no_capability_reason": null
+    },
     "DELETE /api/v1/hr/leave/approval-process": {
       "addon": "liwan_hr",
       "auth": "user",
@@ -3877,6 +3892,187 @@
         "hr.enabled"
       ],
       "handler": "get_employee",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/hr/expenses/categories": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit",
+        "hr.expenses.approve",
+        "hr.expenses.post",
+        "hr.expenses.config"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "list_categories",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/hr/expenses/claims": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit",
+        "hr.expenses.approve",
+        "hr.expenses.post",
+        "hr.custody.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "list_claims",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/hr/expenses/claims/{claim_id}": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit",
+        "hr.expenses.approve",
+        "hr.expenses.post",
+        "hr.custody.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "get_claim",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/hr/expenses/claims/{claim_id}/lines/{line_id}/attachments": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit",
+        "hr.expenses.approve",
+        "hr.expenses.post",
+        "hr.custody.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "list_receipts",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/hr/expenses/claims/{claim_id}/lines/{line_id}/attachments/{attachment_id}/download": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit",
+        "hr.expenses.approve",
+        "hr.expenses.post",
+        "hr.custody.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "download_receipt",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/hr/expenses/claims/{claim_id}/posting-preview": {
+      "addon": "liwan_hr_expense_finance",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.post",
+        "finance.entries.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "finance.enabled"
+      ],
+      "handler": "get_posting_preview",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/hr/expenses/custody": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit",
+        "hr.expenses.approve",
+        "hr.expenses.post",
+        "hr.custody.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "hr.custody"
+      ],
+      "handler": "list_custody",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/hr/expenses/custody/{custody_id}": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit",
+        "hr.expenses.approve",
+        "hr.expenses.post",
+        "hr.custody.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "hr.custody"
+      ],
+      "handler": "get_custody",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/hr/expenses/finance-settings": {
+      "addon": "liwan_hr_expense_finance",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.config",
+        "hr.expenses.post"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "finance.enabled"
+      ],
+      "handler": "get_finance_settings",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/hr/expenses/settings": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit",
+        "hr.expenses.approve",
+        "hr.expenses.post",
+        "hr.expenses.config",
+        "hr.custody.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "get_settings",
       "no_capability_reason": null
     },
     "GET /api/v1/hr/expiring": {
@@ -9022,6 +9218,83 @@
       "handler": "patch_employee",
       "no_capability_reason": null
     },
+    "PATCH /api/v1/hr/expenses/categories/{category_id}": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.config"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "patch_category",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/hr/expenses/claims/{claim_id}": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "patch_claim",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/hr/expenses/custody/{custody_id}": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.custody.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "hr.custody"
+      ],
+      "handler": "patch_custody",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/hr/expenses/finance-settings": {
+      "addon": "liwan_hr_expense_finance",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.config"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "finance.enabled"
+      ],
+      "handler": "patch_finance_settings",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/hr/expenses/settings": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.config"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "patch_settings",
+      "no_capability_reason": null
+    },
     "PATCH /api/v1/hr/insurance/dependents/{dependent_id}": {
       "addon": "liwan_hr",
       "auth": "user",
@@ -13463,6 +13736,263 @@
         "hr.enabled"
       ],
       "handler": "unarchive_employee",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/categories": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.config"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "create_category",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/claims": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "create_claim",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/claims/{claim_id}/approval": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit",
+        "hr.expenses.approve"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "decide_approval",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/claims/{claim_id}/approve": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit",
+        "hr.expenses.approve"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "approve_claim",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/claims/{claim_id}/cancel": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "cancel_claim",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/claims/{claim_id}/lines/{line_id}/attachments": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "upload_receipt",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/claims/{claim_id}/payment": {
+      "addon": "liwan_hr_expense_finance",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.post",
+        "finance.payments.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "finance.enabled"
+      ],
+      "handler": "pay_claim",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/claims/{claim_id}/post": {
+      "addon": "liwan_hr_expense_finance",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.post",
+        "finance.entries.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "finance.enabled"
+      ],
+      "handler": "post_claim",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/claims/{claim_id}/refuse": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit",
+        "hr.expenses.approve"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "refuse_claim",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/claims/{claim_id}/submit": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "submit_claim",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/claims/{claim_id}/withdraw": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "withdraw_claim",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/custody": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.custody.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "hr.custody"
+      ],
+      "handler": "create_custody",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/custody/{custody_id}/cancel": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.custody.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "hr.custody"
+      ],
+      "handler": "cancel_custody",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/custody/{custody_id}/close": {
+      "addon": "liwan_hr_expense_finance",
+      "auth": "user",
+      "capability_keys": [
+        "hr.custody.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "hr.custody",
+        "finance.enabled"
+      ],
+      "handler": "close_custody",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/custody/{custody_id}/issue": {
+      "addon": "liwan_hr_expense_finance",
+      "auth": "user",
+      "capability_keys": [
+        "hr.custody.manage",
+        "finance.payments.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "hr.custody",
+        "finance.enabled"
+      ],
+      "handler": "issue_custody",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/custody/{custody_id}/returns": {
+      "addon": "liwan_hr_expense_finance",
+      "auth": "user",
+      "capability_keys": [
+        "hr.custody.manage",
+        "finance.payments.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "hr.custody",
+        "finance.enabled"
+      ],
+      "handler": "return_custody",
       "no_capability_reason": null
     },
     "POST /api/v1/hr/insurance/dependents/{dependent_id}/end": {

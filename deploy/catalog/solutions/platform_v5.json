@@ -115,7 +115,9 @@
         "boolean:hr.assets",
         "boolean:hr.warnings",
         "boolean:hr.insurance",
-        "boolean:hr.payroll"
+        "boolean:hr.payroll",
+        "boolean:hr.expenses",
+        "boolean:hr.custody"
       ]
     },
     {

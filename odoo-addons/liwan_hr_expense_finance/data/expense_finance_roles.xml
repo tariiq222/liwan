@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Built-in roles are noupdate records: this hook links the bridge's grants on install and on every upgrade. -->
+    <function model="liwan.access.service" name="_liwan_repair_builtin_role_grants"/>
+    <!-- The posting policies of the expense kinds exist for every company from install, and again after each upgrade. -->
+    <function model="liwan.finance.settings" name="_liwan_provision_all"/>
+</odoo>

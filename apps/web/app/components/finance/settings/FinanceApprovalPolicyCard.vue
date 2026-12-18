@@ -35,6 +35,8 @@ type PolicyMapDraft = {
   entry: FinancePostingPolicy
   payroll_entry?: FinancePostingPolicy
   salary_payment?: FinancePostingPolicy
+  expense_entry?: FinancePostingPolicy
+  expense_payment?: FinancePostingPolicy
 }
 
 function clonePolicy(source: FinanceSettings['policy']): PolicyMapDraft {
@@ -45,6 +47,8 @@ function clonePolicy(source: FinanceSettings['policy']): PolicyMapDraft {
     entry: { ...source.entry },
     ...(source.payroll_entry ? { payroll_entry: { ...source.payroll_entry } } : {}),
     ...(source.salary_payment ? { salary_payment: { ...source.salary_payment } } : {}),
+    ...(source.expense_entry ? { expense_entry: { ...source.expense_entry } } : {}),
+    ...(source.expense_payment ? { expense_payment: { ...source.expense_payment } } : {}),
   }
 }
 

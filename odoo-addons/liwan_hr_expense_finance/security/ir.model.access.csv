@@ -1,0 +1,7 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_liwan_hr_expense_finance_account_config,liwan.hr.expense.finance account.account expenses config,account.model_account_account,liwan_hr.group_cap_hr_expenses_config,1,0,0,0
+access_liwan_hr_expense_finance_journal_config,liwan.hr.expense.finance account.journal expenses config,account.model_account_journal,liwan_hr.group_cap_hr_expenses_config,1,0,0,0
+access_liwan_hr_expense_finance_analytic_config,liwan.hr.expense.finance account.analytic.account expenses config,analytic.model_account_analytic_account,liwan_hr.group_cap_hr_expenses_config,1,0,0,0
+access_liwan_hr_expense_finance_account_post,liwan.hr.expense.finance account.account expenses post,account.model_account_account,liwan_hr.group_cap_hr_expenses_post,1,0,0,0
+access_liwan_hr_expense_finance_journal_post,liwan.hr.expense.finance account.journal expenses post,account.model_account_journal,liwan_hr.group_cap_hr_expenses_post,1,0,0,0
+access_liwan_hr_expense_finance_analytic_post,liwan.hr.expense.finance account.analytic.account expenses post,analytic.model_account_analytic_account,liwan_hr.group_cap_hr_expenses_post,1,0,0,0
