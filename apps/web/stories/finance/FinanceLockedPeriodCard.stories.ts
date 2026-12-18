@@ -35,6 +35,7 @@ const settings = FinanceSettingsSchema.parse({
   pending_approval_count: 0,
   credit_limit_mode: 'off',
   credit_open_cheques: 'count',
+  vendor_withholding: 'suggest',
   account_default_credit_limit: 0,
   can_manage: true,
   revision: 1,
@@ -42,7 +43,7 @@ const settings = FinanceSettingsSchema.parse({
 
 const meta = {
   title: 'Finance/FinanceLockedPeriodCard', component: FinanceLockedPeriodCard,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:146', 'سياستا ترحيل الإهلاك ومستندات المشتريات عند قفل الفترة، في تبويب الأقسام بإعدادات المالية.') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:148', 'سياستا ترحيل الإهلاك ومستندات المشتريات عند قفل الفترة، في تبويب الأقسام بإعدادات المالية.') },
   render: args => ({
     components: { FinanceLockedPeriodCard },
     setup() {

@@ -35,6 +35,7 @@ const settings = FinanceSettingsSchema.parse({
   pending_approval_count: 0,
   credit_limit_mode: 'warn',
   credit_open_cheques: 'count',
+  vendor_withholding: 'suggest',
   account_default_credit_limit: 7500,
   can_manage: true,
   revision: 1,
@@ -46,7 +47,7 @@ const meta = {
   parameters: {
     layout: 'padded',
     a11y: { test: 'error' },
-    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:159', 'بطاقة حدود الائتمان للعملاء في تبويب التحليل والائتمان والإقفال بإعدادات المالية: الوضع (إيقاف/تحذير/منع) والحد الافتراضي ونطاق الشركة والمستندات المتأثرة.'),
+    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:161', 'بطاقة حدود الائتمان للعملاء في تبويب التحليل والائتمان والإقفال بإعدادات المالية: الوضع (إيقاف/تحذير/منع) والحد الافتراضي ونطاق الشركة والمستندات المتأثرة.'),
   },
   render: args => ({
     components: { FinanceCreditLimitCard },

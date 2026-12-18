@@ -17,6 +17,7 @@ const settings: FinanceSettings = {
   modules: { assets: true, budgets: true, analytic: true, multi_currency: false, recurring: false, cheques: false, approvals: false },
   cheques_postdated: 'off',
   credit_open_cheques: 'count',
+  vendor_withholding: 'suggest',
   statement_locked_lines: 'refuse_file',
   auto_match_scope: 'certain_only',
   locked_depreciation: 'carry_forward',

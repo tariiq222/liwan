@@ -40,6 +40,7 @@ const baseSettings: FinanceSettings = {
   pending_approval_count: 0,
   credit_limit_mode: 'warn',
   credit_open_cheques: 'count',
+  vendor_withholding: 'suggest',
   account_default_credit_limit: 7500,
   can_manage: true,
   revision: 2,

@@ -38,10 +38,11 @@ const actionable = computed(() => (counts.value?.matched ?? 0) + (counts.value?.
         :title="t(result.applied ? 'financeBank.auto.applied' : 'financeBank.auto.found', { matched: counts!.matched, review: counts!.review }, counts!.matched)"
         data-testid="finance-bank-auto-result"
       >
-        <template v-if="counts!.proposed || counts!.unbalanced || counts!.failed" #description>
+        <template v-if="counts!.proposed || counts!.unbalanced || counts!.failed || counts!.withholding" #description>
           <p v-if="counts!.proposed" data-testid="finance-bank-auto-proposed">{{ t(result.applied ? 'financeBank.auto.proposedApplied' : 'financeBank.auto.proposedFound', { count: counts!.proposed }, counts!.proposed) }}</p>
           <p v-if="counts!.unbalanced" data-testid="finance-bank-auto-unbalanced">{{ t('financeBank.auto.unbalanced', { count: counts!.unbalanced }, counts!.unbalanced) }}</p>
           <p v-if="counts!.failed" data-testid="finance-bank-auto-failed">{{ t('financeBank.auto.failed', { count: counts!.failed }, counts!.failed) }}</p>
+          <p v-if="counts!.withholding" data-testid="finance-bank-auto-withholding">{{ t('financeBank.auto.withholding', { count: counts!.withholding }, counts!.withholding) }}</p>
         </template>
       </UAlert>
     </template>

@@ -34,7 +34,7 @@ function pageState(overrides: { proposal?: FinanceBankRuleProposal; foreign?: st
 const meta = {
   title: 'Finance/BankRuleProposalCard',
   component: BankRuleProposalCard,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/finance/bank/ReconcileBody.vue:53', 'اقتراح قاعدة المطابقة على سطر كشف بنكي في صفحة تسوية السطر: القيود التي ستُسجَّل، وتأكيد الاقتراح أو رفضه.') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/finance/bank/ReconcileBody.vue:67', 'اقتراح قاعدة المطابقة على سطر كشف بنكي في صفحة تسوية السطر: القيود التي ستُسجَّل، وتأكيد الاقتراح أو رفضه.') },
   render: args => ({
     components: { BankRuleProposalCard },
     setup: () => ({ args }),

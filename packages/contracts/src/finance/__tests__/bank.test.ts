@@ -51,18 +51,25 @@ describe('finance bank schemas', () => {
     expect(() => FinanceBankStatementDetailSchema.parse({ ...STATEMENT, lines: [{ ...line, proposal: { ...proposal, state: 'rejected' } }] })).toThrow()
     expect(() => FinanceBankStatementDetailSchema.parse({ ...STATEMENT, lines: [{ ...LINE, proposal: undefined }] })).toThrow()
     expect(() => FinanceBankStatementDetailSchema.parse({ ...STATEMENT, lines: [{ ...line, proposal: { ...proposal, extra: 1 } }] })).toThrow()
+    const blocked = { ...proposal, lines: [], total: 0, company_total: 0, balanced: false, refusal: 'withholding_bill_first' }
+    expect(FinanceBankStatementDetailSchema.parse({ ...STATEMENT, lines: [{ ...line, proposal: blocked }] }).lines[0].proposal).toEqual(blocked)
+    expect(() => FinanceBankStatementDetailSchema.parse({ ...STATEMENT, lines: [{ ...line, proposal: { ...blocked, refusal: 'time_spent' } }] })).toThrow()
   })
 
   it('parse the matching answer with its scope, proposals and the unbalanced rule reason', () => {
     const answer = {
       applied: false, scope: 'rules_with_review', matched: [{ line_id: 1, move_line_id: 5, entry: 'INV/1' }],
       proposed: [{ line_id: 2, proposal_id: null, ...BOOKING }],
-      review: [{ line_id: 3, reason: 'rule_unbalanced', candidates: [] }, { line_id: 4, reason: 'failed', candidates: [], message: 'locked' }],
+      review: [
+        { line_id: 3, reason: 'rule_unbalanced', candidates: [] }, { line_id: 4, reason: 'failed', candidates: [], message: 'locked' },
+        { line_id: 6, reason: 'failed', candidates: [7], message: 'register the bill', code: 'withholding_registration_required' },
+      ],
     }
     expect(FinanceBankAutoReconcileSchema.parse(answer)).toEqual(answer)
     expect(() => FinanceBankAutoReconcileSchema.parse({ ...answer, scope: 'always' })).toThrow()
     expect(() => FinanceBankAutoReconcileSchema.parse({ ...answer, proposed: [{ ...answer.proposed[0], extra: 1 }] })).toThrow()
     expect(() => FinanceBankAutoReconcileSchema.parse({ ...answer, review: [{ line_id: 3, reason: 'rule', candidates: [] }] })).toThrow()
+    expect(() => FinanceBankAutoReconcileSchema.parse({ ...answer, review: [{ line_id: 6, reason: 'failed', candidates: [], code: 5 }] })).toThrow()
     const { scope: _scope, ...withoutScope } = answer
     expect(() => FinanceBankAutoReconcileSchema.parse(withoutScope)).toThrow()
   })

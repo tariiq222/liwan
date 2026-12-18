@@ -4,7 +4,10 @@ import {
   MAX_PREFILLED_INVOICES,
   PAYMENT_PAGE_SIZE,
   buildPaymentRegister,
+  blockerBills,
   buildStandalonePayment,
+  firstBillOnly,
+  withholdingCancelled,
   validateStandaloneDraft,
   paymentActiveFilterCount,
   paymentBatchProblem,
@@ -88,5 +91,39 @@ describe('payment form', () => {
     expect(buildStandalonePayment(draft)).toEqual({ payment_type: 'inbound', partner_id: 5, amount: 120, payment_date: '2026-05-02', journal_id: 8 })
     expect(buildStandalonePayment({ ...draft, paymentType: 'outbound' })).toMatchObject({ partner_type: 'customer' })
     expect(validateStandaloneDraft({ ...draft, partnerId: null, amount: '' })).toEqual({ amount: 'required', partnerId: 'required' })
+  })
+})
+
+describe('keeping the first bill of a partial payment', () => {
+  it('moves the amount to what that bill leaves due, whatever partial amount was typed for the larger selection', () => {
+    const bills = [invoice({ id: 31, amount_residual: 1000 }), invoice({ id: 32, amount_residual: 1000 })]
+    expect(firstBillOnly(bills, [31, 32])).toEqual({ ids: [31], amount: '1000' })
+    expect(validatePaymentDraft({ amount: '1500', paymentDate: '2026-12-16', journalId: 3, memo: '' }, 1000)).toEqual({ amount: 'exceeds' })
+    expect(validatePaymentDraft({ amount: firstBillOnly(bills, [31, 32])!.amount, paymentDate: '2026-12-16', journalId: 3, memo: '' }, 1000)).toEqual({})
+  })
+
+  it('follows the order of the selection and does nothing before the bills are loaded', () => {
+    const bills = [invoice({ id: 31, amount_residual: 1000 }), invoice({ id: 32, amount_residual: 250.5 })]
+    expect(firstBillOnly(bills, [32, 31])).toEqual({ ids: [32], amount: '250.5' })
+    expect(firstBillOnly([], [31])).toBeNull()
+  })
+})
+
+describe('blocker bills', () => {
+  const bills = [invoice({ id: 10, name: 'BILL/1' }), invoice({ id: 11, name: 'BILL/2' }), invoice({ id: 12, name: null })]
+  it('lists only the bills the refusal names, with their uncovered lines', () => {
+    expect(blockerBills({ details: { invoice_ids: [11], lines: { 11: [0, 2] }, setup: [], full_amount: null, partner_ids: [] } }, bills)).toEqual([{ id: 11, name: 'BILL/2', moveType: 'out_invoice', lines: [0, 2] }])
+  })
+  it('names a draft number and leaves out a bill the form does not hold', () => {
+    const named = blockerBills({ details: { invoice_ids: [12, 99], lines: {}, setup: [], full_amount: null, partner_ids: [] } }, bills)
+    expect(named).toEqual([{ id: 12, name: '#12', moveType: 'out_invoice', lines: [] }])
+  })
+})
+
+describe('cancelled withholding', () => {
+  it('is true only when there are rows and all are reversed', () => {
+    expect(withholdingCancelled([])).toBe(false)
+    expect(withholdingCancelled([{ stage: 'reversed' }, { stage: 'reversed' }])).toBe(true)
+    expect(withholdingCancelled([{ stage: 'reversed' }, { stage: 'posted' }])).toBe(false)
   })
 })

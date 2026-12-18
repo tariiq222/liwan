@@ -24134,7 +24134,17 @@
           "import_tax_mismatch",
           "tax_setup_missing",
           "fiscal_position_changed",
-          "invalid_tax_mapping"
+          "invalid_tax_mapping",
+          "withholding_duplicate",
+          "withholding_mixed",
+          "withholding_tax_invalid",
+          "withholding_not_service",
+          "withholding_required",
+          "withholding_bill_first",
+          "withholding_registration_required",
+          "withholding_payment_reallocation",
+          "withholding_setup_missing",
+          "withholding_split_required"
         ],
         "type": "string"
       },
@@ -25457,7 +25467,17 @@
                     "import_tax_mismatch",
                     "tax_setup_missing",
                     "fiscal_position_changed",
-                    "invalid_tax_mapping"
+                    "invalid_tax_mapping",
+                    "withholding_duplicate",
+                    "withholding_mixed",
+                    "withholding_tax_invalid",
+                    "withholding_not_service",
+                    "withholding_required",
+                    "withholding_bill_first",
+                    "withholding_registration_required",
+                    "withholding_payment_reallocation",
+                    "withholding_setup_missing",
+                    "withholding_split_required"
                   ],
                   "type": "string"
                 }
@@ -27017,7 +27037,17 @@
                     "import_tax_mismatch",
                     "tax_setup_missing",
                     "fiscal_position_changed",
-                    "invalid_tax_mapping"
+                    "invalid_tax_mapping",
+                    "withholding_duplicate",
+                    "withholding_mixed",
+                    "withholding_tax_invalid",
+                    "withholding_not_service",
+                    "withholding_required",
+                    "withholding_bill_first",
+                    "withholding_registration_required",
+                    "withholding_payment_reallocation",
+                    "withholding_setup_missing",
+                    "withholding_split_required"
                   ],
                   "type": "string"
                 }
@@ -27433,7 +27463,17 @@
                     "import_tax_mismatch",
                     "tax_setup_missing",
                     "fiscal_position_changed",
-                    "invalid_tax_mapping"
+                    "invalid_tax_mapping",
+                    "withholding_duplicate",
+                    "withholding_mixed",
+                    "withholding_tax_invalid",
+                    "withholding_not_service",
+                    "withholding_required",
+                    "withholding_bill_first",
+                    "withholding_registration_required",
+                    "withholding_payment_reallocation",
+                    "withholding_setup_missing",
+                    "withholding_split_required"
                   ],
                   "type": "string"
                 }
@@ -29489,6 +29529,9 @@
                   },
                   "type": "array"
                 },
+                "code": {
+                  "type": "string"
+                },
                 "line_id": {
                   "exclusiveMinimum": 0,
                   "maximum": 9007199254740991,
@@ -30453,6 +30496,10 @@
                           },
                           "type": "array"
                         },
+                        "refusal": {
+                          "const": "withholding_bill_first",
+                          "type": "string"
+                        },
                         "rule": {
                           "additionalProperties": false,
                           "properties": {
@@ -30963,6 +31010,10 @@
                     },
                     "type": "array"
                   },
+                  "refusal": {
+                    "const": "withholding_bill_first",
+                    "type": "string"
+                  },
                   "rule": {
                     "additionalProperties": false,
                     "properties": {
@@ -31396,6 +31447,10 @@
                             "type": "object"
                           },
                           "type": "array"
+                        },
+                        "refusal": {
+                          "const": "withholding_bill_first",
+                          "type": "string"
                         },
                         "rule": {
                           "additionalProperties": false,
@@ -31942,6 +31997,10 @@
             },
             "type": "array"
           },
+          "refusal": {
+            "const": "withholding_bill_first",
+            "type": "string"
+          },
           "rule": {
             "additionalProperties": false,
             "properties": {
@@ -32329,6 +32388,10 @@
                           },
                           "type": "array"
                         },
+                        "refusal": {
+                          "const": "withholding_bill_first",
+                          "type": "string"
+                        },
                         "rule": {
                           "additionalProperties": false,
                           "properties": {
@@ -32705,7 +32768,17 @@
                     "import_tax_mismatch",
                     "tax_setup_missing",
                     "fiscal_position_changed",
-                    "invalid_tax_mapping"
+                    "invalid_tax_mapping",
+                    "withholding_duplicate",
+                    "withholding_mixed",
+                    "withholding_tax_invalid",
+                    "withholding_not_service",
+                    "withholding_required",
+                    "withholding_bill_first",
+                    "withholding_registration_required",
+                    "withholding_payment_reallocation",
+                    "withholding_setup_missing",
+                    "withholding_split_required"
                   ],
                   "type": "string"
                 }
@@ -34343,7 +34416,17 @@
                     "import_tax_mismatch",
                     "tax_setup_missing",
                     "fiscal_position_changed",
-                    "invalid_tax_mapping"
+                    "invalid_tax_mapping",
+                    "withholding_duplicate",
+                    "withholding_mixed",
+                    "withholding_tax_invalid",
+                    "withholding_not_service",
+                    "withholding_required",
+                    "withholding_bill_first",
+                    "withholding_registration_required",
+                    "withholding_payment_reallocation",
+                    "withholding_setup_missing",
+                    "withholding_split_required"
                   ],
                   "type": "string"
                 }
@@ -34442,7 +34525,17 @@
                               "import_tax_mismatch",
                               "tax_setup_missing",
                               "fiscal_position_changed",
-                              "invalid_tax_mapping"
+                              "invalid_tax_mapping",
+                              "withholding_duplicate",
+                              "withholding_mixed",
+                              "withholding_tax_invalid",
+                              "withholding_not_service",
+                              "withholding_required",
+                              "withholding_bill_first",
+                              "withholding_registration_required",
+                              "withholding_payment_reallocation",
+                              "withholding_setup_missing",
+                              "withholding_split_required"
                             ],
                             "type": "string"
                           }
@@ -34561,7 +34654,17 @@
                           "import_tax_mismatch",
                           "tax_setup_missing",
                           "fiscal_position_changed",
-                          "invalid_tax_mapping"
+                          "invalid_tax_mapping",
+                          "withholding_duplicate",
+                          "withholding_mixed",
+                          "withholding_tax_invalid",
+                          "withholding_not_service",
+                          "withholding_required",
+                          "withholding_bill_first",
+                          "withholding_registration_required",
+                          "withholding_payment_reallocation",
+                          "withholding_setup_missing",
+                          "withholding_split_required"
                         ],
                         "type": "string"
                       }
@@ -34677,6 +34780,9 @@
                     "null"
                   ]
                 },
+                "net_amount": {
+                  "type": "number"
+                },
                 "partner": {
                   "anyOf": [
                     {
@@ -34728,6 +34834,66 @@
                 },
                 "unallocated": {
                   "type": "number"
+                },
+                "withholding_lines": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "amount": {
+                        "type": "number"
+                      },
+                      "base": {
+                        "type": "number"
+                      },
+                      "currency": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "kind": {
+                        "enum": [
+                          "D",
+                          "G"
+                        ],
+                        "type": "string"
+                      },
+                      "stage": {
+                        "enum": [
+                          "estimated",
+                          "posted",
+                          "reversed"
+                        ],
+                        "type": "string"
+                      },
+                      "tax": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991,
+                            "type": "integer"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "tax",
+                      "kind",
+                      "base",
+                      "amount",
+                      "currency",
+                      "stage"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
@@ -34743,6 +34909,8 @@
                 "memo",
                 "currency",
                 "amount",
+                "net_amount",
+                "withholding_lines",
                 "unallocated",
                 "exchange_difference",
                 "invoices",
@@ -35161,7 +35329,17 @@
                         "import_tax_mismatch",
                         "tax_setup_missing",
                         "fiscal_position_changed",
-                        "invalid_tax_mapping"
+                        "invalid_tax_mapping",
+                        "withholding_duplicate",
+                        "withholding_mixed",
+                        "withholding_tax_invalid",
+                        "withholding_not_service",
+                        "withholding_required",
+                        "withholding_bill_first",
+                        "withholding_registration_required",
+                        "withholding_payment_reallocation",
+                        "withholding_setup_missing",
+                        "withholding_split_required"
                       ],
                       "type": "string"
                     }
@@ -35462,7 +35640,17 @@
                     "import_tax_mismatch",
                     "tax_setup_missing",
                     "fiscal_position_changed",
-                    "invalid_tax_mapping"
+                    "invalid_tax_mapping",
+                    "withholding_duplicate",
+                    "withholding_mixed",
+                    "withholding_tax_invalid",
+                    "withholding_not_service",
+                    "withholding_required",
+                    "withholding_bill_first",
+                    "withholding_registration_required",
+                    "withholding_payment_reallocation",
+                    "withholding_setup_missing",
+                    "withholding_split_required"
                   ],
                   "type": "string"
                 }
@@ -35701,6 +35889,9 @@
               "null"
             ]
           },
+          "net_amount": {
+            "type": "number"
+          },
           "partner": {
             "anyOf": [
               {
@@ -35752,6 +35943,66 @@
           },
           "unallocated": {
             "type": "number"
+          },
+          "withholding_lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "amount": {
+                  "type": "number"
+                },
+                "base": {
+                  "type": "number"
+                },
+                "currency": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "D",
+                    "G"
+                  ],
+                  "type": "string"
+                },
+                "stage": {
+                  "enum": [
+                    "estimated",
+                    "posted",
+                    "reversed"
+                  ],
+                  "type": "string"
+                },
+                "tax": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tax",
+                "kind",
+                "base",
+                "amount",
+                "currency",
+                "stage"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -35767,6 +36018,8 @@
           "memo",
           "currency",
           "amount",
+          "net_amount",
+          "withholding_lines",
           "unallocated",
           "exchange_difference",
           "invoices",
@@ -35872,7 +36125,17 @@
                               "import_tax_mismatch",
                               "tax_setup_missing",
                               "fiscal_position_changed",
-                              "invalid_tax_mapping"
+                              "invalid_tax_mapping",
+                              "withholding_duplicate",
+                              "withholding_mixed",
+                              "withholding_tax_invalid",
+                              "withholding_not_service",
+                              "withholding_required",
+                              "withholding_bill_first",
+                              "withholding_registration_required",
+                              "withholding_payment_reallocation",
+                              "withholding_setup_missing",
+                              "withholding_split_required"
                             ],
                             "type": "string"
                           }
@@ -35991,7 +36254,17 @@
                           "import_tax_mismatch",
                           "tax_setup_missing",
                           "fiscal_position_changed",
-                          "invalid_tax_mapping"
+                          "invalid_tax_mapping",
+                          "withholding_duplicate",
+                          "withholding_mixed",
+                          "withholding_tax_invalid",
+                          "withholding_not_service",
+                          "withholding_required",
+                          "withholding_bill_first",
+                          "withholding_registration_required",
+                          "withholding_payment_reallocation",
+                          "withholding_setup_missing",
+                          "withholding_split_required"
                         ],
                         "type": "string"
                       }
@@ -36107,6 +36380,9 @@
                     "null"
                   ]
                 },
+                "net_amount": {
+                  "type": "number"
+                },
                 "partner": {
                   "anyOf": [
                     {
@@ -36158,6 +36434,66 @@
                 },
                 "unallocated": {
                   "type": "number"
+                },
+                "withholding_lines": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "amount": {
+                        "type": "number"
+                      },
+                      "base": {
+                        "type": "number"
+                      },
+                      "currency": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "kind": {
+                        "enum": [
+                          "D",
+                          "G"
+                        ],
+                        "type": "string"
+                      },
+                      "stage": {
+                        "enum": [
+                          "estimated",
+                          "posted",
+                          "reversed"
+                        ],
+                        "type": "string"
+                      },
+                      "tax": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991,
+                            "type": "integer"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "tax",
+                      "kind",
+                      "base",
+                      "amount",
+                      "currency",
+                      "stage"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
@@ -36173,6 +36509,8 @@
                 "memo",
                 "currency",
                 "amount",
+                "net_amount",
+                "withholding_lines",
                 "unallocated",
                 "exchange_difference",
                 "invoices",
@@ -36352,7 +36690,17 @@
                         "import_tax_mismatch",
                         "tax_setup_missing",
                         "fiscal_position_changed",
-                        "invalid_tax_mapping"
+                        "invalid_tax_mapping",
+                        "withholding_duplicate",
+                        "withholding_mixed",
+                        "withholding_tax_invalid",
+                        "withholding_not_service",
+                        "withholding_required",
+                        "withholding_bill_first",
+                        "withholding_registration_required",
+                        "withholding_payment_reallocation",
+                        "withholding_setup_missing",
+                        "withholding_split_required"
                       ],
                       "type": "string"
                     }
@@ -36471,7 +36819,17 @@
                     "import_tax_mismatch",
                     "tax_setup_missing",
                     "fiscal_position_changed",
-                    "invalid_tax_mapping"
+                    "invalid_tax_mapping",
+                    "withholding_duplicate",
+                    "withholding_mixed",
+                    "withholding_tax_invalid",
+                    "withholding_not_service",
+                    "withholding_required",
+                    "withholding_bill_first",
+                    "withholding_registration_required",
+                    "withholding_payment_reallocation",
+                    "withholding_setup_missing",
+                    "withholding_split_required"
                   ],
                   "type": "string"
                 }
@@ -36587,6 +36945,9 @@
               "null"
             ]
           },
+          "net_amount": {
+            "type": "number"
+          },
           "partner": {
             "anyOf": [
               {
@@ -36638,6 +36999,66 @@
           },
           "unallocated": {
             "type": "number"
+          },
+          "withholding_lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "amount": {
+                  "type": "number"
+                },
+                "base": {
+                  "type": "number"
+                },
+                "currency": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "D",
+                    "G"
+                  ],
+                  "type": "string"
+                },
+                "stage": {
+                  "enum": [
+                    "estimated",
+                    "posted",
+                    "reversed"
+                  ],
+                  "type": "string"
+                },
+                "tax": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tax",
+                "kind",
+                "base",
+                "amount",
+                "currency",
+                "stage"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -36653,6 +37074,8 @@
           "memo",
           "currency",
           "amount",
+          "net_amount",
+          "withholding_lines",
           "unallocated",
           "exchange_difference",
           "invoices",
@@ -39564,7 +39987,9 @@
           "feature_not_included",
           "module_disabled",
           "posting_failed",
-          "missing_exchange_rate"
+          "missing_exchange_rate",
+          "withholding_invalid",
+          "withholding_required"
         ],
         "type": "string"
       },
@@ -39842,7 +40267,17 @@
                         "import_tax_mismatch",
                         "tax_setup_missing",
                         "fiscal_position_changed",
-                        "invalid_tax_mapping"
+                        "invalid_tax_mapping",
+                        "withholding_duplicate",
+                        "withholding_mixed",
+                        "withholding_tax_invalid",
+                        "withholding_not_service",
+                        "withholding_required",
+                        "withholding_bill_first",
+                        "withholding_registration_required",
+                        "withholding_payment_reallocation",
+                        "withholding_setup_missing",
+                        "withholding_split_required"
                       ],
                       "type": "string"
                     }
@@ -40147,7 +40582,17 @@
                     "import_tax_mismatch",
                     "tax_setup_missing",
                     "fiscal_position_changed",
-                    "invalid_tax_mapping"
+                    "invalid_tax_mapping",
+                    "withholding_duplicate",
+                    "withholding_mixed",
+                    "withholding_tax_invalid",
+                    "withholding_not_service",
+                    "withholding_required",
+                    "withholding_bill_first",
+                    "withholding_registration_required",
+                    "withholding_payment_reallocation",
+                    "withholding_setup_missing",
+                    "withholding_split_required"
                   ],
                   "type": "string"
                 }
@@ -40479,11 +40924,26 @@
                       },
                       "name": {
                         "type": "string"
+                      },
+                      "withholding": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "D",
+                              "G"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       }
                     },
                     "required": [
                       "id",
-                      "name"
+                      "name",
+                      "withholding"
                     ],
                     "type": "object"
                   },
@@ -40649,7 +41109,9 @@
                           "feature_not_included",
                           "module_disabled",
                           "posting_failed",
-                          "missing_exchange_rate"
+                          "missing_exchange_rate",
+                          "withholding_invalid",
+                          "withholding_required"
                         ],
                         "type": "string"
                       }
@@ -41221,11 +41683,26 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "withholding": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "D",
+                        "G"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
                 "id",
-                "name"
+                "name",
+                "withholding"
               ],
               "type": "object"
             },
@@ -41327,7 +41804,17 @@
                               "import_tax_mismatch",
                               "tax_setup_missing",
                               "fiscal_position_changed",
-                              "invalid_tax_mapping"
+                              "invalid_tax_mapping",
+                              "withholding_duplicate",
+                              "withholding_mixed",
+                              "withholding_tax_invalid",
+                              "withholding_not_service",
+                              "withholding_required",
+                              "withholding_bill_first",
+                              "withholding_registration_required",
+                              "withholding_payment_reallocation",
+                              "withholding_setup_missing",
+                              "withholding_split_required"
                             ],
                             "type": "string"
                           }
@@ -41588,7 +42075,9 @@
                                 "feature_not_included",
                                 "module_disabled",
                                 "posting_failed",
-                                "missing_exchange_rate"
+                                "missing_exchange_rate",
+                                "withholding_invalid",
+                                "withholding_required"
                               ],
                               "type": "string"
                             }
@@ -41925,7 +42414,17 @@
                         "import_tax_mismatch",
                         "tax_setup_missing",
                         "fiscal_position_changed",
-                        "invalid_tax_mapping"
+                        "invalid_tax_mapping",
+                        "withholding_duplicate",
+                        "withholding_mixed",
+                        "withholding_tax_invalid",
+                        "withholding_not_service",
+                        "withholding_required",
+                        "withholding_bill_first",
+                        "withholding_registration_required",
+                        "withholding_payment_reallocation",
+                        "withholding_setup_missing",
+                        "withholding_split_required"
                       ],
                       "type": "string"
                     }
@@ -42230,7 +42729,17 @@
                     "import_tax_mismatch",
                     "tax_setup_missing",
                     "fiscal_position_changed",
-                    "invalid_tax_mapping"
+                    "invalid_tax_mapping",
+                    "withholding_duplicate",
+                    "withholding_mixed",
+                    "withholding_tax_invalid",
+                    "withholding_not_service",
+                    "withholding_required",
+                    "withholding_bill_first",
+                    "withholding_registration_required",
+                    "withholding_payment_reallocation",
+                    "withholding_setup_missing",
+                    "withholding_split_required"
                   ],
                   "type": "string"
                 }
@@ -42562,11 +43071,26 @@
                       },
                       "name": {
                         "type": "string"
+                      },
+                      "withholding": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "D",
+                              "G"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       }
                     },
                     "required": [
                       "id",
-                      "name"
+                      "name",
+                      "withholding"
                     ],
                     "type": "object"
                   },
@@ -42732,7 +43256,9 @@
                           "feature_not_included",
                           "module_disabled",
                           "posting_failed",
-                          "missing_exchange_rate"
+                          "missing_exchange_rate",
+                          "withholding_invalid",
+                          "withholding_required"
                         ],
                         "type": "string"
                       }
@@ -43118,7 +43644,17 @@
                         "import_tax_mismatch",
                         "tax_setup_missing",
                         "fiscal_position_changed",
-                        "invalid_tax_mapping"
+                        "invalid_tax_mapping",
+                        "withholding_duplicate",
+                        "withholding_mixed",
+                        "withholding_tax_invalid",
+                        "withholding_not_service",
+                        "withholding_required",
+                        "withholding_bill_first",
+                        "withholding_registration_required",
+                        "withholding_payment_reallocation",
+                        "withholding_setup_missing",
+                        "withholding_split_required"
                       ],
                       "type": "string"
                     }
@@ -43379,7 +43915,9 @@
                           "feature_not_included",
                           "module_disabled",
                           "posting_failed",
-                          "missing_exchange_rate"
+                          "missing_exchange_rate",
+                          "withholding_invalid",
+                          "withholding_required"
                         ],
                         "type": "string"
                       }
@@ -43584,11 +44122,26 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "withholding": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "D",
+                        "G"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
                 "id",
-                "name"
+                "name",
+                "withholding"
               ],
               "type": "object"
             },
@@ -43773,11 +44326,26 @@
                       },
                       "name": {
                         "type": "string"
+                      },
+                      "withholding": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "D",
+                              "G"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       }
                     },
                     "required": [
                       "id",
-                      "name"
+                      "name",
+                      "withholding"
                     ],
                     "type": "object"
                   },
@@ -43799,12 +44367,254 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "withholding": {
+            "additionalProperties": false,
+            "properties": {
+              "applicable": {
+                "type": "boolean"
+              },
+              "missing_line_indexes": {
+                "items": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "mode": {
+                "enum": [
+                  "off",
+                  "suggest",
+                  "enforce"
+                ],
+                "type": "string"
+              },
+              "options": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "active": {
+                      "type": "boolean"
+                    },
+                    "category": {
+                      "enum": [
+                        "rental",
+                        "tickets_or_air_freight",
+                        "international_telecommunication",
+                        "distributed_profits",
+                        "insurance_and_reinsurance",
+                        "royalties",
+                        "others",
+                        "managerial"
+                      ],
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "D",
+                        "G"
+                      ],
+                      "type": "string"
+                    },
+                    "rate": {
+                      "type": "number"
+                    },
+                    "tax": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "tax",
+                    "kind",
+                    "category",
+                    "rate",
+                    "active"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "mode",
+              "applicable",
+              "options",
+              "missing_line_indexes"
+            ],
+            "type": "object"
           }
         },
         "required": [
           "fiscal_position",
           "lines",
-          "currency"
+          "currency",
+          "withholding"
+        ],
+        "type": "object"
+      },
+      "FinanceInvoiceWithholdingOptionSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "category": {
+            "enum": [
+              "rental",
+              "tickets_or_air_freight",
+              "international_telecommunication",
+              "distributed_profits",
+              "insurance_and_reinsurance",
+              "royalties",
+              "others",
+              "managerial"
+            ],
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "D",
+              "G"
+            ],
+            "type": "string"
+          },
+          "rate": {
+            "type": "number"
+          },
+          "tax": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "tax",
+          "kind",
+          "category",
+          "rate",
+          "active"
+        ],
+        "type": "object"
+      },
+      "FinanceInvoiceWithholdingPreviewSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "applicable": {
+            "type": "boolean"
+          },
+          "missing_line_indexes": {
+            "items": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "mode": {
+            "enum": [
+              "off",
+              "suggest",
+              "enforce"
+            ],
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "active": {
+                  "type": "boolean"
+                },
+                "category": {
+                  "enum": [
+                    "rental",
+                    "tickets_or_air_freight",
+                    "international_telecommunication",
+                    "distributed_profits",
+                    "insurance_and_reinsurance",
+                    "royalties",
+                    "others",
+                    "managerial"
+                  ],
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "D",
+                    "G"
+                  ],
+                  "type": "string"
+                },
+                "rate": {
+                  "type": "number"
+                },
+                "tax": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tax",
+                "kind",
+                "category",
+                "rate",
+                "active"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "mode",
+          "applicable",
+          "options",
+          "missing_line_indexes"
         ],
         "type": "object"
       },
@@ -44929,6 +45739,40 @@
         ],
         "type": "object"
       },
+      "FinanceLineTaxSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "withholding": {
+            "anyOf": [
+              {
+                "enum": [
+                  "D",
+                  "G"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "withholding"
+        ],
+        "type": "object"
+      },
       "FinanceLockedBillDateSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
@@ -45164,6 +46008,9 @@
             "maxLength": 200,
             "minLength": 1,
             "type": "string"
+          },
+          "non_resident": {
+            "type": "boolean"
           },
           "state_id": {
             "anyOf": [
@@ -45410,6 +46257,9 @@
           "name": {
             "type": "string"
           },
+          "non_resident": {
+            "type": "boolean"
+          },
           "state": {
             "anyOf": [
               {
@@ -45458,6 +46308,7 @@
           "customer",
           "vendor",
           "active",
+          "non_resident",
           "fiscal_position_override",
           "effective_fiscal_position"
         ],
@@ -45630,6 +46481,9 @@
             "maxLength": 200,
             "minLength": 1,
             "type": "string"
+          },
+          "non_resident": {
+            "type": "boolean"
           },
           "state_id": {
             "anyOf": [
@@ -46062,7 +46916,17 @@
                         "import_tax_mismatch",
                         "tax_setup_missing",
                         "fiscal_position_changed",
-                        "invalid_tax_mapping"
+                        "invalid_tax_mapping",
+                        "withholding_duplicate",
+                        "withholding_mixed",
+                        "withholding_tax_invalid",
+                        "withholding_not_service",
+                        "withholding_required",
+                        "withholding_bill_first",
+                        "withholding_registration_required",
+                        "withholding_payment_reallocation",
+                        "withholding_setup_missing",
+                        "withholding_split_required"
                       ],
                       "type": "string"
                     }
@@ -46360,7 +47224,17 @@
                     "import_tax_mismatch",
                     "tax_setup_missing",
                     "fiscal_position_changed",
-                    "invalid_tax_mapping"
+                    "invalid_tax_mapping",
+                    "withholding_duplicate",
+                    "withholding_mixed",
+                    "withholding_tax_invalid",
+                    "withholding_not_service",
+                    "withholding_required",
+                    "withholding_bill_first",
+                    "withholding_registration_required",
+                    "withholding_payment_reallocation",
+                    "withholding_setup_missing",
+                    "withholding_split_required"
                   ],
                   "type": "string"
                 }
@@ -46480,6 +47354,9 @@
               "null"
             ]
           },
+          "net_amount": {
+            "type": "number"
+          },
           "paired_payment": {
             "anyOf": [
               {
@@ -46559,6 +47436,66 @@
           },
           "unallocated": {
             "type": "number"
+          },
+          "withholding_lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "amount": {
+                  "type": "number"
+                },
+                "base": {
+                  "type": "number"
+                },
+                "currency": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "D",
+                    "G"
+                  ],
+                  "type": "string"
+                },
+                "stage": {
+                  "enum": [
+                    "estimated",
+                    "posted",
+                    "reversed"
+                  ],
+                  "type": "string"
+                },
+                "tax": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tax",
+                "kind",
+                "base",
+                "amount",
+                "currency",
+                "stage"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -46574,6 +47511,8 @@
           "memo",
           "currency",
           "amount",
+          "net_amount",
+          "withholding_lines",
           "unallocated",
           "exchange_difference",
           "invoices",
@@ -46667,7 +47606,17 @@
                               "import_tax_mismatch",
                               "tax_setup_missing",
                               "fiscal_position_changed",
-                              "invalid_tax_mapping"
+                              "invalid_tax_mapping",
+                              "withholding_duplicate",
+                              "withholding_mixed",
+                              "withholding_tax_invalid",
+                              "withholding_not_service",
+                              "withholding_required",
+                              "withholding_bill_first",
+                              "withholding_registration_required",
+                              "withholding_payment_reallocation",
+                              "withholding_setup_missing",
+                              "withholding_split_required"
                             ],
                             "type": "string"
                           }
@@ -46783,7 +47732,17 @@
                           "import_tax_mismatch",
                           "tax_setup_missing",
                           "fiscal_position_changed",
-                          "invalid_tax_mapping"
+                          "invalid_tax_mapping",
+                          "withholding_duplicate",
+                          "withholding_mixed",
+                          "withholding_tax_invalid",
+                          "withholding_not_service",
+                          "withholding_required",
+                          "withholding_bill_first",
+                          "withholding_registration_required",
+                          "withholding_payment_reallocation",
+                          "withholding_setup_missing",
+                          "withholding_split_required"
                         ],
                         "type": "string"
                       }
@@ -46863,6 +47822,9 @@
                     "null"
                   ]
                 },
+                "net_amount": {
+                  "type": "number"
+                },
                 "partner": {
                   "anyOf": [
                     {
@@ -46914,6 +47876,66 @@
                 },
                 "unallocated": {
                   "type": "number"
+                },
+                "withholding_lines": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "amount": {
+                        "type": "number"
+                      },
+                      "base": {
+                        "type": "number"
+                      },
+                      "currency": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "kind": {
+                        "enum": [
+                          "D",
+                          "G"
+                        ],
+                        "type": "string"
+                      },
+                      "stage": {
+                        "enum": [
+                          "estimated",
+                          "posted",
+                          "reversed"
+                        ],
+                        "type": "string"
+                      },
+                      "tax": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991,
+                            "type": "integer"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "tax",
+                      "kind",
+                      "base",
+                      "amount",
+                      "currency",
+                      "stage"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
@@ -46929,6 +47951,8 @@
                 "memo",
                 "currency",
                 "amount",
+                "net_amount",
+                "withholding_lines",
                 "unallocated",
                 "exchange_difference",
                 "invoices",
@@ -47119,7 +48143,17 @@
                         "import_tax_mismatch",
                         "tax_setup_missing",
                         "fiscal_position_changed",
-                        "invalid_tax_mapping"
+                        "invalid_tax_mapping",
+                        "withholding_duplicate",
+                        "withholding_mixed",
+                        "withholding_tax_invalid",
+                        "withholding_not_service",
+                        "withholding_required",
+                        "withholding_bill_first",
+                        "withholding_registration_required",
+                        "withholding_payment_reallocation",
+                        "withholding_setup_missing",
+                        "withholding_split_required"
                       ],
                       "type": "string"
                     }
@@ -47235,7 +48269,17 @@
                     "import_tax_mismatch",
                     "tax_setup_missing",
                     "fiscal_position_changed",
-                    "invalid_tax_mapping"
+                    "invalid_tax_mapping",
+                    "withholding_duplicate",
+                    "withholding_mixed",
+                    "withholding_tax_invalid",
+                    "withholding_not_service",
+                    "withholding_required",
+                    "withholding_bill_first",
+                    "withholding_registration_required",
+                    "withholding_payment_reallocation",
+                    "withholding_setup_missing",
+                    "withholding_split_required"
                   ],
                   "type": "string"
                 }
@@ -47315,6 +48359,9 @@
               "null"
             ]
           },
+          "net_amount": {
+            "type": "number"
+          },
           "partner": {
             "anyOf": [
               {
@@ -47366,6 +48413,66 @@
           },
           "unallocated": {
             "type": "number"
+          },
+          "withholding_lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "amount": {
+                  "type": "number"
+                },
+                "base": {
+                  "type": "number"
+                },
+                "currency": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "D",
+                    "G"
+                  ],
+                  "type": "string"
+                },
+                "stage": {
+                  "enum": [
+                    "estimated",
+                    "posted",
+                    "reversed"
+                  ],
+                  "type": "string"
+                },
+                "tax": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tax",
+                "kind",
+                "base",
+                "amount",
+                "currency",
+                "stage"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -47381,6 +48488,8 @@
           "memo",
           "currency",
           "amount",
+          "net_amount",
+          "withholding_lines",
           "unallocated",
           "exchange_difference",
           "invoices",
@@ -47878,7 +48987,17 @@
                             "import_tax_mismatch",
                             "tax_setup_missing",
                             "fiscal_position_changed",
-                            "invalid_tax_mapping"
+                            "invalid_tax_mapping",
+                            "withholding_duplicate",
+                            "withholding_mixed",
+                            "withholding_tax_invalid",
+                            "withholding_not_service",
+                            "withholding_required",
+                            "withholding_bill_first",
+                            "withholding_registration_required",
+                            "withholding_payment_reallocation",
+                            "withholding_setup_missing",
+                            "withholding_split_required"
                           ],
                           "type": "string"
                         }
@@ -48176,7 +49295,17 @@
                         "import_tax_mismatch",
                         "tax_setup_missing",
                         "fiscal_position_changed",
-                        "invalid_tax_mapping"
+                        "invalid_tax_mapping",
+                        "withholding_duplicate",
+                        "withholding_mixed",
+                        "withholding_tax_invalid",
+                        "withholding_not_service",
+                        "withholding_required",
+                        "withholding_bill_first",
+                        "withholding_registration_required",
+                        "withholding_payment_reallocation",
+                        "withholding_setup_missing",
+                        "withholding_split_required"
                       ],
                       "type": "string"
                     }
@@ -48296,6 +49425,9 @@
                   "null"
                 ]
               },
+              "net_amount": {
+                "type": "number"
+              },
               "paired_payment": {
                 "anyOf": [
                   {
@@ -48375,6 +49507,66 @@
               },
               "unallocated": {
                 "type": "number"
+              },
+              "withholding_lines": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "amount": {
+                      "type": "number"
+                    },
+                    "base": {
+                      "type": "number"
+                    },
+                    "currency": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "D",
+                        "G"
+                      ],
+                      "type": "string"
+                    },
+                    "stage": {
+                      "enum": [
+                        "estimated",
+                        "posted",
+                        "reversed"
+                      ],
+                      "type": "string"
+                    },
+                    "tax": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "tax",
+                    "kind",
+                    "base",
+                    "amount",
+                    "currency",
+                    "stage"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               }
             },
             "required": [
@@ -48390,6 +49582,8 @@
               "memo",
               "currency",
               "amount",
+              "net_amount",
+              "withholding_lines",
               "unallocated",
               "exchange_difference",
               "invoices",
@@ -48478,7 +49672,17 @@
                             "import_tax_mismatch",
                             "tax_setup_missing",
                             "fiscal_position_changed",
-                            "invalid_tax_mapping"
+                            "invalid_tax_mapping",
+                            "withholding_duplicate",
+                            "withholding_mixed",
+                            "withholding_tax_invalid",
+                            "withholding_not_service",
+                            "withholding_required",
+                            "withholding_bill_first",
+                            "withholding_registration_required",
+                            "withholding_payment_reallocation",
+                            "withholding_setup_missing",
+                            "withholding_split_required"
                           ],
                           "type": "string"
                         }
@@ -48776,7 +49980,17 @@
                         "import_tax_mismatch",
                         "tax_setup_missing",
                         "fiscal_position_changed",
-                        "invalid_tax_mapping"
+                        "invalid_tax_mapping",
+                        "withholding_duplicate",
+                        "withholding_mixed",
+                        "withholding_tax_invalid",
+                        "withholding_not_service",
+                        "withholding_required",
+                        "withholding_bill_first",
+                        "withholding_registration_required",
+                        "withholding_payment_reallocation",
+                        "withholding_setup_missing",
+                        "withholding_split_required"
                       ],
                       "type": "string"
                     }
@@ -48896,6 +50110,9 @@
                   "null"
                 ]
               },
+              "net_amount": {
+                "type": "number"
+              },
               "paired_payment": {
                 "anyOf": [
                   {
@@ -48975,6 +50192,66 @@
               },
               "unallocated": {
                 "type": "number"
+              },
+              "withholding_lines": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "amount": {
+                      "type": "number"
+                    },
+                    "base": {
+                      "type": "number"
+                    },
+                    "currency": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "D",
+                        "G"
+                      ],
+                      "type": "string"
+                    },
+                    "stage": {
+                      "enum": [
+                        "estimated",
+                        "posted",
+                        "reversed"
+                      ],
+                      "type": "string"
+                    },
+                    "tax": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "tax",
+                    "kind",
+                    "base",
+                    "amount",
+                    "currency",
+                    "stage"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               }
             },
             "required": [
@@ -48990,6 +50267,8 @@
               "memo",
               "currency",
               "amount",
+              "net_amount",
+              "withholding_lines",
               "unallocated",
               "exchange_difference",
               "invoices",
@@ -49041,6 +50320,316 @@
           "to_journal_id",
           "amount",
           "payment_date"
+        ],
+        "type": "object"
+      },
+      "FinancePaymentWithholdingBlockerSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              "withholding_required",
+              "withholding_bill_first",
+              "withholding_registration_required",
+              "withholding_payment_reallocation",
+              "withholding_setup_missing",
+              "withholding_split_required"
+            ],
+            "type": "string"
+          },
+          "details": {
+            "additionalProperties": false,
+            "properties": {
+              "full_amount": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "invoice_ids": {
+                "items": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "lines": {
+                "additionalProperties": {
+                  "items": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "propertyNames": {
+                  "pattern": "^\\d+$",
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "partner_ids": {
+                "items": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "setup": {
+                "items": {
+                  "enum": [
+                    "tax_active",
+                    "withholding_sequence_id",
+                    "tax_cash_basis_journal_id"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "invoice_ids",
+              "lines",
+              "setup",
+              "full_amount",
+              "partner_ids"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "code",
+          "details"
+        ],
+        "type": "object"
+      },
+      "FinancePaymentWithholdingLineSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "type": "number"
+          },
+          "base": {
+            "type": "number"
+          },
+          "currency": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "D",
+              "G"
+            ],
+            "type": "string"
+          },
+          "stage": {
+            "enum": [
+              "estimated",
+              "posted",
+              "reversed"
+            ],
+            "type": "string"
+          },
+          "tax": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "tax",
+          "kind",
+          "base",
+          "amount",
+          "currency",
+          "stage"
+        ],
+        "type": "object"
+      },
+      "FinancePaymentWithholdingPreviewSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "type": "number"
+          },
+          "blockers": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "enum": [
+                    "withholding_required",
+                    "withholding_bill_first",
+                    "withholding_registration_required",
+                    "withholding_payment_reallocation",
+                    "withholding_setup_missing",
+                    "withholding_split_required"
+                  ],
+                  "type": "string"
+                },
+                "details": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "full_amount": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "invoice_ids": {
+                      "items": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "type": "array"
+                    },
+                    "lines": {
+                      "additionalProperties": {
+                        "items": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "type": "array"
+                      },
+                      "propertyNames": {
+                        "pattern": "^\\d+$",
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
+                    "partner_ids": {
+                      "items": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "type": "array"
+                    },
+                    "setup": {
+                      "items": {
+                        "enum": [
+                          "tax_active",
+                          "withholding_sequence_id",
+                          "tax_cash_basis_journal_id"
+                        ],
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "invoice_ids",
+                    "lines",
+                    "setup",
+                    "full_amount",
+                    "partner_ids"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "code",
+                "details"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "currency": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "net_amount": {
+            "type": "number"
+          },
+          "withholding_lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "amount": {
+                  "type": "number"
+                },
+                "base": {
+                  "type": "number"
+                },
+                "currency": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "D",
+                    "G"
+                  ],
+                  "type": "string"
+                },
+                "stage": {
+                  "enum": [
+                    "estimated",
+                    "posted",
+                    "reversed"
+                  ],
+                  "type": "string"
+                },
+                "tax": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tax",
+                "kind",
+                "base",
+                "amount",
+                "currency",
+                "stage"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "amount",
+          "net_amount",
+          "currency",
+          "withholding_lines",
+          "blockers"
         ],
         "type": "object"
       },
@@ -50797,7 +52386,9 @@
                       "feature_not_included",
                       "module_disabled",
                       "posting_failed",
-                      "missing_exchange_rate"
+                      "missing_exchange_rate",
+                      "withholding_invalid",
+                      "withholding_required"
                     ],
                     "type": "string"
                   }
@@ -51284,6 +52875,14 @@
             "enum": [
               "refuse_file",
               "import_open_lines"
+            ],
+            "type": "string"
+          },
+          "vendor_withholding": {
+            "enum": [
+              "off",
+              "suggest",
+              "enforce"
             ],
             "type": "string"
           }
@@ -52292,6 +53891,14 @@
               "import_open_lines"
             ],
             "type": "string"
+          },
+          "vendor_withholding": {
+            "enum": [
+              "off",
+              "suggest",
+              "enforce"
+            ],
+            "type": "string"
           }
         },
         "required": [
@@ -52315,6 +53922,7 @@
           "scheduled_document_count",
           "fx_revaluation_method",
           "fx_reversal",
+          "vendor_withholding",
           "credit_limit_mode",
           "credit_open_cheques",
           "account_default_credit_limit",
@@ -54422,6 +56030,37 @@
           "tax_amount"
         ],
         "type": "object"
+      },
+      "FinanceVendorWithholdingSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "off",
+          "suggest",
+          "enforce"
+        ],
+        "type": "string"
+      },
+      "FinanceWithholdingCategorySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "rental",
+          "tickets_or_air_freight",
+          "international_telecommunication",
+          "distributed_profits",
+          "insurance_and_reinsurance",
+          "royalties",
+          "others",
+          "managerial"
+        ],
+        "type": "string"
+      },
+      "FinanceWithholdingKindSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "D",
+          "G"
+        ],
+        "type": "string"
       },
       "FinanceWithholdingSummarySchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -107216,7 +108855,17 @@
                         "import_tax_mismatch",
                         "tax_setup_missing",
                         "fiscal_position_changed",
-                        "invalid_tax_mapping"
+                        "invalid_tax_mapping",
+                        "withholding_duplicate",
+                        "withholding_mixed",
+                        "withholding_tax_invalid",
+                        "withholding_not_service",
+                        "withholding_required",
+                        "withholding_bill_first",
+                        "withholding_registration_required",
+                        "withholding_payment_reallocation",
+                        "withholding_setup_missing",
+                        "withholding_split_required"
                       ],
                       "type": "string"
                     }
@@ -107515,7 +109164,17 @@
                     "import_tax_mismatch",
                     "tax_setup_missing",
                     "fiscal_position_changed",
-                    "invalid_tax_mapping"
+                    "invalid_tax_mapping",
+                    "withholding_duplicate",
+                    "withholding_mixed",
+                    "withholding_tax_invalid",
+                    "withholding_not_service",
+                    "withholding_required",
+                    "withholding_bill_first",
+                    "withholding_registration_required",
+                    "withholding_payment_reallocation",
+                    "withholding_setup_missing",
+                    "withholding_split_required"
                   ],
                   "type": "string"
                 }
@@ -107738,7 +109397,9 @@
                           "feature_not_included",
                           "module_disabled",
                           "posting_failed",
-                          "missing_exchange_rate"
+                          "missing_exchange_rate",
+                          "withholding_invalid",
+                          "withholding_required"
                         ],
                         "type": "string"
                       }
@@ -108046,7 +109707,17 @@
                               "import_tax_mismatch",
                               "tax_setup_missing",
                               "fiscal_position_changed",
-                              "invalid_tax_mapping"
+                              "invalid_tax_mapping",
+                              "withholding_duplicate",
+                              "withholding_mixed",
+                              "withholding_tax_invalid",
+                              "withholding_not_service",
+                              "withholding_required",
+                              "withholding_bill_first",
+                              "withholding_registration_required",
+                              "withholding_payment_reallocation",
+                              "withholding_setup_missing",
+                              "withholding_split_required"
                             ],
                             "type": "string"
                           }
@@ -108215,7 +109886,9 @@
                                 "feature_not_included",
                                 "module_disabled",
                                 "posting_failed",
-                                "missing_exchange_rate"
+                                "missing_exchange_rate",
+                                "withholding_invalid",
+                                "withholding_required"
                               ],
                               "type": "string"
                             }
@@ -108442,7 +110115,17 @@
                         "import_tax_mismatch",
                         "tax_setup_missing",
                         "fiscal_position_changed",
-                        "invalid_tax_mapping"
+                        "invalid_tax_mapping",
+                        "withholding_duplicate",
+                        "withholding_mixed",
+                        "withholding_tax_invalid",
+                        "withholding_not_service",
+                        "withholding_required",
+                        "withholding_bill_first",
+                        "withholding_registration_required",
+                        "withholding_payment_reallocation",
+                        "withholding_setup_missing",
+                        "withholding_split_required"
                       ],
                       "type": "string"
                     }
@@ -108611,7 +110294,9 @@
                           "feature_not_included",
                           "module_disabled",
                           "posting_failed",
-                          "missing_exchange_rate"
+                          "missing_exchange_rate",
+                          "withholding_invalid",
+                          "withholding_required"
                         ],
                         "type": "string"
                       }
@@ -169107,6 +170792,46 @@
           ],
           "feature_operation": "write",
           "handler": "create_transfer",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/finance/payments/withholding-preview": {
+      "post": {
+        "operationId": "liwan_finance.FinancePaymentController.preview_payment_withholding.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "What registering ``payload`` (the registration body) would withhold, persisting nothing.",
+        "tags": [
+          "liwan_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "finance",
+          "controller": "FinancePaymentController",
+          "feature_keys": [
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "preview_payment_withholding",
           "readonly": false,
           "route_type": "json2"
         }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import Money from '../invoices/Money.vue'
 import PaymentExchangeDifference from './PaymentExchangeDifference.vue'
+import { withholdingCancelled } from './paymentModel'
 import type { PaymentRecordState } from './usePaymentRecord'
 
 // The aside properties of a payment record page, including paired transfer payment link when present.
@@ -18,6 +19,9 @@ const { t } = useI18n()
     <SharedPropertyRow :label="t('financeDocuments.payments.amount')">
       <Money :amount="record.payment.amount" :currency="record.payment.currency" />
       <PaymentExchangeDifference :payment="record.payment" :currency="record.companyCurrency" />
+    </SharedPropertyRow>
+    <SharedPropertyRow v-if="record.payment.withholding_lines.length && !withholdingCancelled(record.payment.withholding_lines)" :label="t('financeDocuments.payments.withholding.netAmount')" data-testid="finance-payment-net-amount">
+      <Money :amount="record.payment.net_amount" :currency="record.payment.currency" />
     </SharedPropertyRow>
     <SharedPropertyRow v-if="record.payment.unallocated > 0" :label="t('financeDocuments.payments.unallocated')">
       <Money :amount="record.payment.unallocated" :currency="record.payment.currency" />

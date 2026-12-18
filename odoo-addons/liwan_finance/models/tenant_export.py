@@ -211,6 +211,21 @@ PAYMENT_FIELDS = (
     'liwan_cheque_bounced_move_id',
     'liwan_cheque_bounce_date',
     'liwan_cheque_bounce_reason',
+    'should_withhold_tax',
+    'create_date',
+    'write_date',
+)
+# The stock payment withholding lines (l10n_account_withholding_tax): the deducted withholding a payment carried.
+PAYMENT_WITHHOLDING_FIELDS = (
+    'id',
+    'payment_id',
+    'company_id',
+    'tax_id',
+    'name',
+    'base_amount',
+    'amount',
+    'account_id',
+    'analytic_distribution',
     'create_date',
     'write_date',
 )
@@ -227,6 +242,7 @@ PARTNER_FIELDS = (
     'state_id',
     'country_id',
     'property_account_position_id',
+    'liwan_non_resident',
     'email',
     'phone',
     'active',
@@ -348,6 +364,10 @@ class LiwanFinanceTenantExport(models.AbstractModel):
                 self.env, APP, 'finance_entry_template_lines', 'Entry template lines', 'account.move.template.line',
                 fields=('id', 'template_id', 'sequence', 'name', 'account_id', 'partner_id', 'analytic_distribution',
                         'type', 'python_code', 'move_line_type', 'company_id'),
+            ),
+            model_dataset(
+                self.env, APP, 'finance_payment_withholding', 'Payment withholding', 'account.payment.withholding.line',
+                fields=PAYMENT_WITHHOLDING_FIELDS,
             ),
             model_dataset(
                 self.env, APP, 'finance_partners', 'Finance partners', 'res.partner',

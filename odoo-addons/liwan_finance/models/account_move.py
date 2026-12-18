@@ -14,6 +14,7 @@ from .credit_limit import (
 )
 from .payment_transaction import remember_invoices
 from .purchase_tax import require_valid_move_taxes
+from .vendor_withholding import check_manual_payment_entry, check_partial
 from odoo.addons.liwan_core.models.protected_write import marked
 from odoo.addons.liwan_finance.models.posting_gate import (
     PostingKind,
@@ -31,24 +32,39 @@ _KIND = object()
 _CLOSING = object()
 _CASH_BASIS = 'liwan.finance.cash_basis'
 _REVERSAL = 'liwan.finance.reversal'
-_EXCHANGE_REVERSAL = 'liwan.finance.exchange_reversal'
 CHEQUE_DEPOSIT = object()
+# The rate difference and cash basis entries of the partials being unlinked, which stock reverses after the partials are
+# gone (``account.partial.reconcile.unlink``); set only there.
+_UNDONE_EXCHANGE = 'liwan.finance.undone_exchange'
+_UNDONE_CASH_BASIS = 'liwan.finance.undone_cash_basis'
 
 
 class AccountPartialReconcile(models.Model):
     _inherit = 'account.partial.reconcile'
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        """Every payable match (registration, allocation, bank matching, a direct ORM reconcile) passes the vendor
+        withholding guard; a refusal rolls the whole reconciliation back."""
+        partials = super().create(vals_list)
+        for partial in partials:
+            check_partial(partial)
+        return partials
 
     def _create_tax_cash_basis_moves(self):
         with marked(self.env, {_CASH_BASIS: self.ids}):
             return super()._create_tax_cash_basis_moves()
 
     def unlink(self):
-        """Stock reverses the rate difference entry of the partials it removes, so the reversal is the system entry
-        its original was, not the manual one its stored facts alone would make of it."""
-        exchange = self.exchange_move_id
-        if not exchange:
-            return super().unlink()
-        with marked(self.env, {_EXCHANGE_REVERSAL: set(self.env.cr.precommit.data.get(_EXCHANGE_REVERSAL, ())) | set(exchange.ids)}):
+        """Stock unlinks the partials first and then reverses their rate difference and cash basis entries, which by then
+        have lost the link that makes them system entries (``exchange_move_id``, ``tax_cash_basis_rec_id``). They keep
+        their kind for the call, so their reversals post as theirs, never as journal entries typed by hand."""
+        cash_basis = self.env['account.move'].search([('tax_cash_basis_rec_id', 'in', self.ids)])
+        undone = self.env.cr.precommit.data
+        with marked(self.env, {
+            _UNDONE_EXCHANGE: {*undone.get(_UNDONE_EXCHANGE, ()), *self.exchange_move_id.ids},
+            _UNDONE_CASH_BASIS: {*undone.get(_UNDONE_CASH_BASIS, ()), *cash_basis.ids},
+        }):
             return super().unlink()
 
 
@@ -249,6 +265,13 @@ class AccountMove(models.Model):
         before the post). The gate checks the kind against the registry, so a name sent from outside never counts."""
         return self.with_context(liwan_posting_kind=self._liwan_posting_kinds()[name], _liwan_origin=_KIND)
 
+    @api.model
+    def _liwan_creating_exchange_difference(self):
+        """Whether this environment is stock creating the rate difference entries of a reconciliation
+        (``account.move.line._create_exchange_difference_moves``, marked as the ``exchange_difference`` kind)."""
+        return (self.env.context.get('_liwan_origin') is _KIND
+                and self.env.context.get('liwan_posting_kind') == self._liwan_posting_kinds()['exchange_difference'])
+
     def _liwan_posting_kind(self):
         """The kind of this move: the one its caller marked, else what its stored facts say it is."""
         self.ensure_one()
@@ -258,9 +281,10 @@ class AccountMove(models.Model):
             if self.env.context.get('_liwan_origin') is not _KIND or marked not in kinds.values():
                 raise PostingRefused(self.env._('Unknown posting kind.'), 'invalid')
             return marked
-        if self.move_type == 'entry' and self.tax_cash_basis_rec_id:
+        undone = self.env.cr.precommit.data
+        if self.move_type == 'entry' and (self.tax_cash_basis_rec_id or self.id in undone.get(_UNDONE_CASH_BASIS, ())):
             return kinds['cash_basis']
-        if self.move_type == 'entry' and self.reversed_entry_id.id in self.env.cr.precommit.data.get(_EXCHANGE_REVERSAL, ()):
+        if self.move_type == 'entry' and self.id in undone.get(_UNDONE_EXCHANGE, ()):
             return kinds['exchange_difference']
         if self.move_type == 'entry' and self.reversed_entry_id and self.reversed_entry_id._liwan_posting_kind().system:
             return self.reversed_entry_id._liwan_posting_kind()  # the reversal of a rate difference or cash basis entry
@@ -319,6 +343,7 @@ class AccountMove(models.Model):
         control.lock_documents(controlled)
         self._liwan_require_postable(soft)
         self.invoice_line_ids._liwan_require_kept_taxes()
+        today = fields.Date.context_today(self)
         for move in self:
             if move.liwan_check_deposit_id or move.liwan_bounced_payment_id:
                 control.check_post_right(move, 'payments')
@@ -326,7 +351,9 @@ class AccountMove(models.Model):
                 require_valid_move_taxes(move)
             if move.origin_payment_id and not control.is_posting(move.origin_payment_id) and not move._liwan_posting_kind().system:
                 raise PostingRefused(self.env._('Post the originating payment instead.'), 'invalid_state')
-        today = fields.Date.context_today(self)
+            if not (soft and move.date > today):
+                # Checked when the entry posts, a scheduled or approved one included, not when it is scheduled.
+                check_manual_payment_entry(move)
         ready = controlled.filtered(lambda move: not soft or move.date <= today)
         for move in controlled - ready:
             control.check_schedule(move, move.auto_post if move.auto_post != 'no' else 'at_date')

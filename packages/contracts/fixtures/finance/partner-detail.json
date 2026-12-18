@@ -15,6 +15,7 @@
   "id": 1,
   "is_company": false,
   "name": "Riyadh Builders",
+  "non_resident": false,
   "state": null,
   "street": "",
   "vat": "",

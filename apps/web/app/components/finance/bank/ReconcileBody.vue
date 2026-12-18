@@ -75,7 +75,7 @@ const columns = computed<TableColumn<FinanceReconcileProposal>[]>(() => [
                 <span class="flex flex-wrap items-center gap-2">
                   <bdi :data-testid="`finance-bank-proposal-${row.original.id}`">{{ row.original.entry ?? dash }}</bdi>
                   <SharedStatusBadge v-if="row.original.exact" size="sm" tone="success" :label="t('financeBank.reconcile.exact')" />
-                  <SharedStatusBadge v-if="page.refusedItem === row.original.id" size="sm" tone="destructive" :label="t('financeBank.reconcile.itemRefused')" :data-testid="`finance-bank-item-refused-${row.original.id}`" />
+                  <SharedStatusBadge v-if="page.refusedItem === row.original.id" size="sm" tone="destructive" :label="page.refusedLabel" :data-testid="`finance-bank-item-refused-${row.original.id}`" />
                 </span>
               </template>
               <template #label-cell="{ row }">{{ row.original.label }}</template>
@@ -104,7 +104,7 @@ const columns = computed<TableColumn<FinanceReconcileProposal>[]>(() => [
                     <span class="min-w-0 truncate font-semibold text-highlighted"><bdi>{{ row.entry ?? row.label }}</bdi></span>
                     <SharedStatusBadge v-if="row.exact" size="sm" tone="success" :label="t('financeBank.reconcile.exact')" />
                   </span>
-                  <SharedStatusBadge v-if="page.refusedItem === row.id" size="sm" tone="destructive" :label="t('financeBank.reconcile.itemRefused')" />
+                  <SharedStatusBadge v-if="page.refusedItem === row.id" size="sm" tone="destructive" :label="page.refusedLabel" />
                   <span class="truncate text-sm text-muted">{{ row.partner?.name ?? dash }} · {{ row.account.name }}</span>
                   <Money :amount="row.amount_residual_line_currency" :currency="page.currency" />
                   <span v-if="inOtherCurrency(row, page.currency) || row.estimated_exchange_difference !== 0" class="grid gap-0.5 text-sm text-muted">

@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { FinanceChequePatchSchema, type FinanceCheque, type FinanceChequeSummary } from '@liwan/contracts'
+import { FinanceChequePatchSchema, type FinanceCheque, type FinanceChequeSummary, type FinancePaymentRegister } from '@liwan/contracts'
 import {
   CHEQUE_TIMINGS,
   buildChequeCreate,
   chequeActiveFilterCount,
   chequeFiltersFromQuery,
+  chequeCarriedDeduction,
+  chequeHasDeduction,
   chequeKpiTiles,
   chequeListParams,
   chequePatchFromDraft,
@@ -12,6 +14,7 @@ import {
   chequeTimingOf,
   chequeTimingQuery,
   chequeTitle,
+  settlementBillsState,
   validateChequeDraft,
   type ChequeDraft,
 } from '../chequeModel'
@@ -72,6 +75,40 @@ describe('cheque drafts', () => {
     expect(buildChequeCreate(draft({ mode: 'settlement', invoiceIds: [7, 8], chequeNumber: '', chequeBankName: '' }))).toEqual({
       invoice_ids: [7, 8], amount: 100, payment_date: '2026-12-01', journal_id: 2, maturity_date: '2026-12-20',
     })
+  })
+
+  it('builds a vendor-bill cheque from the previewed registration body, never from the live draft', () => {
+    const previewed: FinancePaymentRegister = { invoice_ids: [7, 8], amount: 900, payment_date: '2026-12-02', journal_id: 5, memo: 'previewed' }
+    // The draft moved on after the preview was taken (another bill, amount, date, journal and memo): none of it reaches the body.
+    const moved = draft({ mode: 'settlement', invoiceIds: [7, 8, 9], amount: '1400', paymentDate: '2026-12-09', journalId: 6, memo: 'later', chequeNumber: '', chequeBankName: 'الأهلي' })
+    expect(buildChequeCreate(moved, { direction: 'outbound' }, previewed)).toEqual({
+      invoice_ids: [7, 8], amount: 900, payment_date: '2026-12-02', journal_id: 5, memo: 'previewed', cheque_bank_name: 'الأهلي', maturity_date: '2026-12-20',
+    })
+    const noMemo = buildChequeCreate(moved, { direction: 'outbound' }, { ...previewed, memo: undefined })
+    expect(noMemo).not.toHaveProperty('memo')
+    expect(buildChequeCreate(moved, { direction: 'outbound', manualNumber: true }, previewed)).not.toHaveProperty('cheque_number')
+  })
+
+  it('tells a settlement whose bills are not all in hand from one that is ready', () => {
+    expect(settlementBillsState(0, { records: [], error: null })).toBe('idle')
+    expect(settlementBillsState(2, { records: [{}], error: null })).toBe('loading')
+    expect(settlementBillsState(2, { records: [{}], error: new Error('x') })).toBe('failed')
+    expect(settlementBillsState(2, { records: [{}, {}], error: null })).toBe('ready')
+  })
+
+  it('counts a cheque as written for the net only while a deducted withholding row is not reversed', () => {
+    const line = (kind: 'D' | 'G', stage: 'estimated' | 'posted' | 'reversed') => ({ tax: { id: 1, name: 'WHT' }, kind, base: 100, amount: 5, currency: 'SAR', stage })
+    expect(chequeHasDeduction({ withholding_lines: [] })).toBe(false)
+    expect(chequeHasDeduction({ withholding_lines: [line('D', 'estimated')] })).toBe(true)
+    expect(chequeHasDeduction({ withholding_lines: [line('D', 'posted'), line('G', 'posted')] })).toBe(true)
+    // Borne by the company never reduces the cheque; a bounced or cancelled cheque has every row reversed.
+    expect(chequeHasDeduction({ withholding_lines: [line('G', 'posted')] })).toBe(false)
+    expect(chequeHasDeduction({ withholding_lines: [line('D', 'reversed'), line('G', 'reversed')] })).toBe(false)
+    // A deduction that was reversed still tells that the paper and its words were written for the net.
+    expect(chequeCarriedDeduction({ withholding_lines: [line('D', 'reversed')] })).toBe(true)
+    expect(chequeCarriedDeduction({ withholding_lines: [line('D', 'posted')] })).toBe(true)
+    expect(chequeCarriedDeduction({ withholding_lines: [line('G', 'posted')] })).toBe(false)
+    expect(chequeCarriedDeduction({ withholding_lines: [] })).toBe(false)
   })
 
   it('emits null when clearing optional cheque number or bank name on a draft patch', () => {

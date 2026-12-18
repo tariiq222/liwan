@@ -108,6 +108,7 @@ describe('partner fiscal position override contracts', () => {
     customer: false,
     vendor: true,
     active: true,
+    non_resident: true,
     fiscal_position_override: { id: 3, name: 'Manual' },
     effective_fiscal_position: { id: 3, name: 'Manual' },
   }
@@ -170,8 +171,9 @@ describe('purchase nature, division tax read and tax preview contracts', () => {
 
     const res = {
       fiscal_position: { id: 2, name: 'GCC / Foreign' },
-      lines: [{ taxes: [{ id: 74, name: '15% RCM' }], untaxed: 1000, tax: 0, total: 1000 }],
+      lines: [{ taxes: [{ id: 74, name: '15% RCM', withholding: null }], untaxed: 1000, tax: 0, total: 1000 }],
       currency: 'SAR',
+      withholding: { mode: 'off', applicable: false, options: [], missing_line_indexes: [] },
     }
     expect(FinanceInvoiceTaxPreviewSchema.parse(res)).toEqual(res)
     expect(() => FinanceInvoiceTaxPreviewSchema.parse({ ...res, amount_total: 1000 })).toThrow()

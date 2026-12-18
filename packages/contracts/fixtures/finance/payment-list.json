@@ -38,6 +38,7 @@
       },
       "memo": "INV/2026/00004",
       "name": "PBNK1/2026/00002",
+      "net_amount": 1150.0,
       "partner": {
         "id": 2,
         "name": "Al Noor Trading"
@@ -45,7 +46,8 @@
       "partner_type": "customer",
       "payment_type": "inbound",
       "state": "paid",
-      "unallocated": 0.0
+      "unallocated": 0.0,
+      "withholding_lines": []
     },
     {
       "allowed_actions": [
@@ -85,6 +87,7 @@
       },
       "memo": "INV/2026/00001",
       "name": "PBNK1/2026/00001",
+      "net_amount": 400.0,
       "partner": {
         "id": 2,
         "name": "Al Noor Trading"
@@ -92,7 +95,8 @@
       "partner_type": "customer",
       "payment_type": "inbound",
       "state": "in_process",
-      "unallocated": 0.0
+      "unallocated": 0.0,
+      "withholding_lines": []
     }
   ],
   "total": 2

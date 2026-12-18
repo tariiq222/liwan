@@ -55,6 +55,7 @@
       "maturity_date": null,
       "memo": "",
       "name": "PBNK2/2026/00001",
+      "net_amount": 100.0,
       "partner": {
         "id": 5,
         "name": "Al Noor Trading"
@@ -62,7 +63,8 @@
       "partner_type": "customer",
       "payment_type": "inbound",
       "state": "paid",
-      "unallocated": 100.0
+      "unallocated": 100.0,
+      "withholding_lines": []
     }
   ],
   "cleared": true,

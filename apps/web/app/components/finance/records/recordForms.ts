@@ -271,6 +271,7 @@ export function assetProfilePatch(profile: FinanceAssetProfile, draft: AssetProf
 const ARCHIVE_ERROR_KEYS: Readonly<Record<string, string>> = {
   journal_has_drafts: 'financeRecords.errors.journal_has_drafts',
   protected_position: 'financeRecords.errors.protected_position',
+  withholding_in_use: 'financeRecords.errors.withholding_in_use',
   shared_tax_mapping: 'financeRecords.errors.shared_tax_mapping',
   position_in_use: 'financeRecords.errors.position_in_use',
   invalid_tax_mapping: 'financeRecords.errors.invalid_tax_mapping',

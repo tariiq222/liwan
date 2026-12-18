@@ -25,6 +25,7 @@ const SETTINGS = {
   scheduled_document_count: 0,
   fx_revaluation_method: 'open_items',
   fx_reversal: 'next_day',
+  vendor_withholding: 'suggest',
   credit_limit_mode: 'off',
   credit_open_cheques: 'count',
   account_default_credit_limit: 0,

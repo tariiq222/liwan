@@ -34,13 +34,20 @@ from odoo.addons.liwan_finance.models.bank_rule_engine import (
     line_amounts,
     load_rules,
     reconcile_data_lines,
+    withholding_refusal,
 )
 from odoo.addons.liwan_finance.models.finance_settings import RULES_WITH_REVIEW
 from odoo.addons.liwan_finance.models.fx_basis import missing_config
 from odoo.addons.liwan_finance.models.posting_gate import (
+    PostingRefused,
     attempt,
     is_period_locked,
     require_open_period,
+)
+from odoo.addons.liwan_finance.models.vendor_withholding import (
+    Booking,
+    check_bank_booking,
+    check_bank_match,
 )
 from odoo.addons.liwan_finance.serializers.bank import (
     dump_bank_line,
@@ -246,10 +253,13 @@ def _match_items(line, items, rule=None):
     the next item whole, settle a document nobody paid and leave its amount over (on the partner's receivable or payable
     when the line has a partner). Such an item is refused instead: 422 ``invalid`` on ``move_line_ids`` with
     ``details.move_line_id``. A cent the last item leaves on the wrong side stays visible as the leftover, which needs an
-    account to book. 422 ``period_locked`` when a lock date covers the line (the tax lock too when the rule books a tax).
+    account to book. 422 ``period_locked`` when a lock date covers the line (the tax lock too when the rule books a tax), and
+    the vendor withholding refusal the reconciliation of an item would meet (``check_bank_match``), so a preview answers it
+    as the booking does.
     """
     _require_fx_ready(line, items)
     require_open_period(line.date, line.journal_id, has_tax=bool(rule and rule.has_tax), company=line.company_id)
+    check_bank_match(line, items)
     line.reconcile_data_info = line._default_reconcile_data()
     for item in items:
         currency, left = _left_to_settle(line)
@@ -264,11 +274,30 @@ def _match_items(line, items, rule=None):
 
 
 def _book_leftover(line, account=None, label=None, rule=None):
-    """Books what the matched items leave over on ``account`` or with the lines of ``rule``; nothing without either."""
+    """Books what the matched items leave over on ``account`` or with the lines of ``rule``; nothing without either.
+
+    422 ``withholding_bill_first`` (on the field that named the rule or the account) when what it books pays a
+    non-resident vendor without a bill (``check_bank_booking``)."""
     if rule:
         _book_rule(line, rule)
     elif account:
         _suspense_to_account(line, account, label)
+    else:
+        return
+    check_bank_booking(line, _booked_lines(line), 'reconcile_model_id' if rule else 'account_id')
+
+
+def _booked_lines(line):
+    """The lines the reconciliation of ``line`` books besides its liquidity line, the items it matches and their rate
+    differences; OCA names a partner as ``[id, name]``, or ``(False, name)`` for a statement line's partner name with no
+    partner."""
+    Account, Partner = line.env['account.account'], line.env['res.partner']
+    booked = []
+    for item in line.reconcile_data_info['data']:
+        if item['kind'] == 'other' and not (item.get('counterpart_line_ids') or item.get('is_exchange_counterpart')):
+            partner_id = item['partner_id'] and item['partner_id'][0]
+            booked.append(Booking(Account.browse(item['account_id'][0]), Partner.browse(partner_id or ()), item['amount']))
+    return booked
 
 
 def _reconcile_line(line, items, account=None, label=None, rule=None):
@@ -422,8 +451,11 @@ def _plan_chunk(chunk, rules, fiscal_positions, pending, rejected):
             stale |= current or Proposal
             continue
         rule, computation = hit
+        refusal = withholding_refusal(line, computation, rule.budget)
         if not computation.balanced:
             problems[line.id] = ('rule_unbalanced', {'candidates': []})
+        elif refusal:
+            problems[line.id] = ('failed', {'candidates': [], 'message': str(refusal), 'code': refusal.code})
         elif is_period_locked(line.date, line.journal_id, computation.has_tax, company=company):
             problems[line.id] = ('failed', {'candidates': [], 'message': 'the accounting period is locked for this date'})
         else:
@@ -438,6 +470,12 @@ def _plan_chunk(chunk, rules, fiscal_positions, pending, rejected):
             continue
         stale |= current or Proposal
     return proposed, problems, kept, held, (creations, stale)
+
+
+def _failed(line, candidates, error):
+    """The review entry of a line a refusal left open: its message, and its code when it has one."""
+    code = getattr(error, 'code', None)
+    return {'line_id': line.id, 'reason': 'failed', 'candidates': candidates.ids, 'message': str(error), **({'code': code} if code else {})}
 
 
 def _write_chunk(chunk, proposed, writes):
@@ -839,8 +877,10 @@ class FinanceBankController(http.Controller):
         matched, review = [], []
         open_lines = statement.line_ids.filtered(lambda item: not item.is_reconciled and item.company_id == statement.company_id)
         found = _certain_matches(open_lines)
-        # the entry of every candidate is read once here, not once per matched line
-        request.env['account.move.line'].concat(*found.values()).move_id.fetch(['name'])
+        # the entry and the account type of every candidate are read once here, not once per matched line
+        every_candidate = request.env['account.move.line'].concat(*found.values())
+        every_candidate.move_id.fetch(['name'])
+        every_candidate.account_id.fetch(['account_type'])
         settled = request.env['account.move.line']
         for line in open_lines:
             # an item this run reconciled for an earlier line is no longer a candidate
@@ -865,7 +905,13 @@ class FinanceBankController(http.Controller):
                                 _clear_pending(line)
                             settled |= candidates
                 except (ApiError, UserError) as error:
-                    review.append({'line_id': line.id, 'reason': 'failed', 'candidates': candidates.ids, 'message': str(error)})
+                    review.append(_failed(line, candidates, error))
+                    continue
+            if not apply and len(candidates) == 1:
+                try:
+                    check_bank_match(line, candidates)
+                except PostingRefused as error:
+                    review.append(_failed(line, candidates, error))
                     continue
             if len(candidates) == 1:
                 matched.append({'line_id': line.id, 'move_line_id': candidates.id, 'entry': candidates.move_id.name})

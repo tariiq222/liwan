@@ -7,6 +7,8 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError
 
 from .posting_gate import PostingRefused
+from .vendor_withholding import check_register
+from odoo.addons.liwan_core.models.protected_write import marked
 
 PAYMENT_FIELDS = frozenset({
     'date', 'amount', 'payment_type', 'partner_type', 'memo', 'journal_id', 'company_id',
@@ -14,6 +16,9 @@ PAYMENT_FIELDS = frozenset({
     'payment_token_id',
     'liwan_is_cheque', 'check_number', 'liwan_cheque_number', 'liwan_cheque_bank_name', 'liwan_cheque_maturity_date',
 })
+# What the stock withholding preparer adds to a registration (l10n_account_withholding_tax): only a registration carries it.
+WITHHOLDING_FIELDS = frozenset({'should_withhold_tax', 'withholding_line_ids', 'outstanding_account_id'})
+REGISTER = 'liwan.finance.payment_register'
 
 
 def _stale(env):
@@ -21,9 +26,18 @@ def _stale(env):
                           'payment_intent_stale', 'invoice_ids')
 
 
+def pin_withholding_outstanding(wizard):
+    """Stock proposes the withholding outstanding account of the latest payment of the same method, so a draft's own
+    payment would change its recomputation. Keep the payment's ordinary outstanding account instead, the same at
+    registration, preparation and posting."""
+    if wizard.withholding_outstanding_account_id:
+        wizard.withholding_outstanding_account_id = False
+
+
 def _calculation(wizard):
     """Single grouped batch, using the same CE preparer for both preparation and execution."""
     wizard.ensure_one()
+    pin_withholding_outstanding(wizard)
     if len(wizard.batches) != 1 or not wizard.group_payment or not wizard.can_edit_wizard:
         raise PostingRefused(wizard.env._('Select invoices payable in a single batch.'), 'invalid', 'invoice_ids')
     batch = wizard.batches[0]
@@ -42,6 +56,15 @@ def _calculation(wizard):
     rate = wizard.currency_id._get_conversion_rate(wizard.currency_id, wizard.company_currency_id,
                                                    wizard.company_id, wizard.payment_date)
     return lines, values, rate
+
+
+def _withholding_facts(withholding_lines):
+    """The semantic withholding of a payment or register wizard, without transient ids, sorted."""
+    return sorted(
+        (line.tax_id.id, line.account_id.id, line.comodel_currency_id.id, line.base_amount, line.amount,
+         json.dumps(line.analytic_distribution or {}, sort_keys=True))
+        for line in withholding_lines
+    )
 
 
 def _intent_values(payment, lines, values, rate):
@@ -97,9 +120,11 @@ class LiwanFinancePaymentIntent(models.Model):
         lines, values, rate = _calculation(wizard)
         if set(lines.move_id.ids) != set(invoices.ids):
             raise _stale(self.env)
-        payment = self.env['account.payment'].create({
-            **{key: values[key] for key in PAYMENT_FIELDS if key in values}, **(cheque_values or {}),
-        })
+        keys = PAYMENT_FIELDS | WITHHOLDING_FIELDS
+        with marked(self.env, {REGISTER: wizard.ids}):
+            payment = self.env['account.payment'].create({
+                **{key: values[key] for key in keys if key in values}, **(cheque_values or {}),
+            })
         if not payment.outstanding_account_id:
             raise PostingRefused(self.env._('Set an outstanding account before paying invoices.'), 'invalid', 'journal_id')
         super().create(_intent_values(payment, lines, values, rate))
@@ -124,9 +149,10 @@ class LiwanFinancePaymentIntent(models.Model):
             'journal_id': payment.journal_id.id, 'payment_date': payment.date, 'amount': payment.amount,
             'payment_method_line_id': payment.payment_method_line_id.id, 'communication': payment.memo, 'group_payment': True,
         })
+        check_register(wizard, invoices)
         lines, values, rate = _calculation(wizard)
         rows = _intent_values(payment, lines, values, rate)
-        if len(rows) != len(self) or any(
+        if _withholding_facts(payment.withholding_line_ids) != _withholding_facts(wizard.withholding_line_ids) or len(rows) != len(self) or any(
             row.move_line_id.id != data['move_line_id'] or row.amount != data['amount']
             or row.currency_id.id != data['currency_id'] or row.fingerprint != data['fingerprint']
             for row, data in zip(self, rows)

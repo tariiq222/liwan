@@ -19,13 +19,14 @@ const visible = computed(() => !!props.decisions.error || props.decisions.confir
         </ul>
       </template>
     </UAlert>
-    <div v-if="decisions.proposals.length >= 2 && (decisions.plan.rest || decisions.plan.unbalanced)" class="grid gap-1 text-sm text-muted" data-testid="finance-bank-proposal-batch-notes">
+    <div v-if="decisions.proposals.length >= 2 && (decisions.plan.rest || decisions.plan.unbalanced || decisions.plan.withholding)" class="grid gap-1 text-sm text-muted" data-testid="finance-bank-proposal-batch-notes">
       <p v-if="decisions.plan.rest" data-testid="finance-bank-proposal-batch-rest">{{ t('financeBank.proposal.batch.rest', { count: decisions.batchIds.length, rest: decisions.plan.rest }, decisions.plan.rest) }}</p>
       <p v-if="decisions.plan.unbalanced" data-testid="finance-bank-proposal-batch-unbalanced">{{ t('financeBank.proposal.batch.unbalanced', { count: decisions.plan.unbalanced }, decisions.plan.unbalanced) }}</p>
+      <p v-if="decisions.plan.withholding" data-testid="finance-bank-proposal-batch-withholding">{{ t('financeBank.proposal.batch.withholding', { count: decisions.plan.withholding }, decisions.plan.withholding) }}</p>
     </div>
     <SharedInlineConfirm
       v-if="decisions.confirmingAll"
-      :title="decisions.plan.rest || decisions.plan.unbalanced ? t('financeBank.proposal.batch.titlePartial', { count: decisions.batchIds.length, total: decisions.plan.pending }) : t('financeBank.proposal.batch.title')"
+      :title="decisions.plan.rest || decisions.plan.unbalanced || decisions.plan.withholding ? t('financeBank.proposal.batch.titlePartial', { count: decisions.batchIds.length, total: decisions.plan.pending }) : t('financeBank.proposal.batch.title')"
       :description="t('financeBank.proposal.batch.hint')"
       :confirm-label="t('financeBank.proposal.batch.action', { count: decisions.batchIds.length }, decisions.batchIds.length)"
       color="primary"

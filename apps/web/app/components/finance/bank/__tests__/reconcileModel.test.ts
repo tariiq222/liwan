@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '../../../../composables/useApi'
-import { buildReconcileBody, canBookRuleLineTo, canWriteOffTo, inOtherCurrency, itemsLeftOpen, keepTickOrder, leavesCompanyMoneyOnly, leavesSomething, lineCurrency, matchBody, previewBody, refusedItemId, settledTotal, toggleSelected } from '../reconcileModel'
+import { buildReconcileBody, canBookRuleLineTo, canWriteOffTo, inOtherCurrency, itemsLeftOpen, keepTickOrder, leavesCompanyMoneyOnly, leavesSomething, lineCurrency, matchBody, previewBody, refusedForWithholding, refusedItemId, settledTotal, toggleSelected } from '../reconcileModel'
 
 // The server's preview of a reconciliation: what each ticked item settles and what stays open of it, and what is left.
 const item = (id: number, settled: number, open: number, currency = 'SAR') => ({ id, currency, settled, settled_company: settled, open_residual: open, exchange_difference: 0 })
@@ -67,6 +67,14 @@ describe('the preview of a reconciliation', () => {
     expect(refusedItemId(new ApiError(422, 'invalid', 'x', 'move_line_ids'))).toBeNull()
     expect(refusedItemId(new ApiError(422, 'not_balanced', 'x', 'reconcile_model_id', { move_line_id: 7 }))).toBeNull()
     expect(refusedItemId(null)).toBeNull()
+  })
+
+  it('tells a vendor withholding refusal of an item from an item ticked after the line is settled', () => {
+    const withholding = new ApiError(422, 'withholding_required', 'x', 'move_line_ids', { move_line_id: 9, invoice_ids: [4] })
+    expect(refusedItemId(withholding)).toBe(9)
+    expect(refusedForWithholding(withholding)).toBe(true)
+    expect(refusedForWithholding(new ApiError(422, 'invalid', 'x', 'move_line_ids', { move_line_id: 7 }))).toBe(false)
+    expect(refusedForWithholding(new ApiError(422, 'withholding_bill_first', 'x', 'reconcile_model_id', { partner_ids: [3] }))).toBe(false)
   })
 })
 

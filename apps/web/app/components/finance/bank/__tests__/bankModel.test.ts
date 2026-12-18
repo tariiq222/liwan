@@ -48,6 +48,9 @@ describe('bank error codes', () => {
   it('explains the reconciliation refusals and leaves the rest to the server message', () => {
     expect(bankErrorKey('not_balanced')).toBe('financeBank.errors.notBalanced')
     expect(bankErrorKey('invalid_state')).toBe('financeBank.errors.invalidState')
+    expect(bankErrorKey('withholding_required')).toBe('financeBank.errors.withholdingRequired')
+    expect(bankErrorKey('withholding_bill_first')).toBe('financeBank.errors.withholdingBillFirst')
+    expect(bankErrorKey('withholding_registration_required')).toBe('financeBank.errors.withholdingRegistrationRequired')
     expect(bankErrorKey('boom')).toBeNull()
   })
 
@@ -86,11 +89,16 @@ describe('confirming every pending proposal together', () => {
   const pending = (id: number, balanced = true): FinanceBankLine => ({ ...line(id, -5, false), proposal: { ...proposal, id: 1000 + id, balanced } })
 
   it('takes every balanced proposal when they fit one request', () => {
-    expect(batchPlan([pending(1), pending(2), line(3, 5, false)])).toEqual({ ids: [1001, 1002], pending: 2, unbalanced: 0, rest: 0 })
+    expect(batchPlan([pending(1), pending(2), line(3, 5, false)])).toEqual({ ids: [1001, 1002], pending: 2, unbalanced: 0, withholding: 0, rest: 0 })
   })
 
   it('counts the proposals left out because their rule no longer clears the line', () => {
-    expect(batchPlan([pending(1), pending(2, false), pending(3, false)])).toEqual({ ids: [1001], pending: 3, unbalanced: 2, rest: 0 })
+    expect(batchPlan([pending(1), pending(2, false), pending(3, false)])).toEqual({ ids: [1001], pending: 3, unbalanced: 2, withholding: 0, rest: 0 })
+  })
+
+  it('counts apart a proposal vendor withholding refuses, never as a rule that no longer clears the line', () => {
+    const refused: FinanceBankLine = { ...line(4, -5, false), proposal: { ...proposal, id: 1004, balanced: false, lines: [], refusal: 'withholding_bill_first' } }
+    expect(batchPlan([pending(1), pending(2, false), refused])).toEqual({ ids: [1001], pending: 3, unbalanced: 1, withholding: 1, rest: 0 })
   })
 
   it('stops at the limit of one request and says how many wait for another round', () => {
@@ -123,9 +131,11 @@ describe('the figures of an automatic matching', () => {
         { line_id: 4, reason: 'ambiguous', candidates: [1, 2] },
         { line_id: 5, reason: 'no_match', candidates: [] },
         { line_id: 6, reason: 'rule_unbalanced', candidates: [] },
-        { line_id: 7, reason: 'failed', candidates: [], message: 'locked' },
+        { line_id: 7, reason: 'failed', candidates: [], message: 'locked', code: 'period_locked' },
+        { line_id: 8, reason: 'failed', candidates: [11], message: 'register the bill', code: 'withholding_registration_required' },
       ],
     }
-    expect(autoMatchCounts(result)).toEqual({ matched: 1, proposed: 2, review: 3, unbalanced: 1, failed: 1 })
+    // A line vendor withholding refused needs a person, not another run: it counts apart from the failed ones.
+    expect(autoMatchCounts(result)).toEqual({ matched: 1, proposed: 2, review: 4, unbalanced: 1, failed: 1, withholding: 1 })
   })
 })

@@ -12817,6 +12817,20 @@
       "handler": "create_transfer",
       "no_capability_reason": null
     },
+    "POST /api/v1/finance/payments/withholding-preview": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "preview_payment_withholding",
+      "no_capability_reason": null
+    },
     "POST /api/v1/finance/payments/{payment_id}/allocate": {
       "addon": "liwan_finance",
       "auth": "user",

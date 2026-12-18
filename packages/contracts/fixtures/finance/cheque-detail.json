@@ -1,10 +1,7 @@
 {
-  "allowed_actions": [
-    "unallocate",
-    "bounce"
-  ],
-  "amount": 100.0,
-  "amount_in_words": "One Hundred Dollars",
+  "allowed_actions": [],
+  "amount": 400.0,
+  "amount_in_words": "Three Hundred And Eighty Riyal",
   "approval": {
     "allowed_actions": [],
     "blocked_actions": [],
@@ -22,21 +19,29 @@
   "blocked_actions": [
     {
       "action": "cancel",
-      "reason": "cheque_in_deposit"
+      "reason": "cheque_already_cleared"
+    },
+    {
+      "action": "unallocate",
+      "reason": "withholding_payment_reallocation"
+    },
+    {
+      "action": "bounce",
+      "reason": "cheque_already_cleared"
     }
   ],
   "bounce_date": null,
   "bounce_reason": null,
   "bounced_move": null,
-  "cheque_bank_name": "Drawer Bank",
-  "cheque_number": "USD-2",
-  "cheque_status": "deposited",
-  "currency": "USD",
+  "cheque_bank_name": "Vendor Bank",
+  "cheque_number": "RF-01",
+  "cheque_status": "cleared",
+  "currency": "SAR",
   "date": "2026-10-19",
   "deposit": {
     "deposit_date": "2026-10-19",
-    "id": 5,
-    "name": "DEP017",
+    "id": 6,
+    "name": "DEP006",
     "state": "done"
   },
   "exchange_difference": 0.0,
@@ -44,25 +49,39 @@
   "intended_allocations": [],
   "invoices": [
     {
-      "id": 4,
-      "name": "INV/2026/00002"
+      "id": 5,
+      "name": "RBILL/2026/10/0001"
     }
   ],
   "is_cheque": true,
   "is_sent": false,
   "journal": {
     "id": 3,
-    "name": "USD cheques (USD)"
+    "name": "Checks Received"
   },
   "maturity_date": null,
-  "memo": "INV/2026/00002",
-  "name": "PCQU/2026/00001",
+  "memo": "RBILL/2026/10/0001",
+  "name": "PBNK2/2026/00001",
+  "net_amount": 380.0,
   "partner": {
     "id": 2,
-    "name": "Al Noor Trading"
+    "name": "Overseas Consulting LLC"
   },
-  "partner_type": "customer",
+  "partner_type": "supplier",
   "payment_type": "inbound",
   "state": "paid",
-  "unallocated": 0.0
+  "unallocated": 0.0,
+  "withholding_lines": [
+    {
+      "amount": 20.0,
+      "base": 400.0,
+      "currency": "SAR",
+      "kind": "D",
+      "stage": "posted",
+      "tax": {
+        "id": 4,
+        "name": "5% WH R D"
+      }
+    }
+  ]
 }

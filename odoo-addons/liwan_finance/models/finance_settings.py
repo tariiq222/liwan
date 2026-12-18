@@ -42,6 +42,9 @@ LOCKED_BILL_DATE = (
 RULES_WITH_REVIEW = 'rules_with_review'
 AUTO_MATCH_SCOPE = (('certain_only', 'Certain matches only'), (RULES_WITH_REVIEW, 'Rules, each proposal reviewed'))
 CHEQUES_POSTDATED = (('off', 'Current-dated cheques only'), ('on', 'Accept postdated cheques'))
+# Vendor withholding on settlement of a non-resident vendor's service bill: no prompt (off), a prompt and a warning
+# (suggest), or a refused settlement while a service line lacks its withholding tax (enforce).
+VENDOR_WITHHOLDING = (('off', 'Off'), ('suggest', 'Suggest'), ('enforce', 'Enforce'))
 PAYMENT_MODE = [('immediate', 'Immediate'), ('draft_then_post', 'Draft then post')]
 BRANCH_POLICY = [('inherit_parent', 'Inherit parent'), ('own', 'Own policy')]
 NO_AGE_LIMIT = -1
@@ -59,6 +62,7 @@ CHOICES = {
     'recurring_on_lock': (RECURRING_ON_LOCK, 'refuse_notify'),
     'cheques_postdated': (CHEQUES_POSTDATED, 'off'),
     'credit_open_cheques': (CREDIT_OPEN_CHEQUES, 'count'),
+    'vendor_withholding': (VENDOR_WITHHOLDING, 'suggest'),
 }
 CHOICE_KEYS = tuple(CHOICES)
 CHOICE_DEFAULTS = {key: default for key, (_selection, default) in CHOICES.items()}
@@ -74,8 +78,8 @@ class LiwanFinanceSettings(models.Model):
     entitlement (``finance.enabled``) and its switch both hold. Switching a section off keeps its data and hides it; some
     sections refuse it while the data is still in use (``_liwan_switch_off_refusals``). The choice settings in
     ``CHOICES`` (``statement_locked_lines``, ``locked_depreciation``, ``locked_bill_date``, ``fx_revaluation_method``,
-    ``fx_reversal``, ``auto_match_scope``, ``credit_open_cheques``) govern future operations in locked periods, future revaluations and the
-    matching of future bank statements; ``_liwan_choice_refusals`` guards disallowed transitions and
+    ``fx_reversal``, ``auto_match_scope``, ``credit_open_cheques``, ``vendor_withholding``) govern future operations in locked
+    periods, future revaluations, future vendor settlements and the matching of future bank statements; ``_liwan_choice_refusals`` guards disallowed transitions and
     ``_liwan_switch_auto_match_scope`` applies the one change that touches existing rules and proposals.
     ``revision`` refuses a write based on a stale read. Changed by a holder of ``finance.setup.manage`` in the working company and in its parent.
     """
@@ -127,6 +131,10 @@ class LiwanFinanceSettings(models.Model):
     cheques_postdated = fields.Selection(CHEQUES_POSTDATED, required=True, default=CHOICE_DEFAULTS['cheques_postdated'])
     # Whether a received customer cheque stays in the credit exposure until the bank collects it.
     credit_open_cheques = fields.Selection(CREDIT_OPEN_CHEQUES, required=True, default=CHOICE_DEFAULTS['credit_open_cheques'])
+    vendor_withholding = fields.Selection(
+        VENDOR_WITHHOLDING, required=True, default=CHOICE_DEFAULTS['vendor_withholding'],
+        help='Whether settling a service bill of a non-resident vendor prompts for or requires its withholding tax.',
+    )
     # Only new stored fact for customer credit limits: CE res.company.account_use_credit_limit is the switch.
     credit_limit_block = fields.Boolean(default=False, copy=False)
     credit_limit_mode = fields.Selection(CREDIT_LIMIT_MODES, compute='_compute_credit_limit_settings', store=False)
@@ -288,6 +296,8 @@ class LiwanFinanceSettings(models.Model):
                 self._liwan_copy_parent_credit_limit(local, company, company.id in explicit)
             if company.parent_id:
                 self._liwan_effective(company).policy_ids._liwan_validate_effective(local)
+        if self.env.su:
+            self.env['account.tax']._liwan_provision_withholding_sequences(companies)
 
     @api.model
     def _liwan_current(self):

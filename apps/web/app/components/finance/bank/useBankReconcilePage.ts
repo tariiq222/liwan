@@ -6,7 +6,7 @@ import { useSetupReconcileModels } from '@/composables/finance/useFinanceRecords
 import { financeErrorMessage } from '../financeErrors'
 import { bankErrorKey, proposalErrorKey } from './bankErrors'
 import { BANK_STATEMENTS_PATH, statementPath } from './bankModel'
-import { buildReconcileBody, itemsLeftOpen, keepTickOrder, leavesCompanyMoneyOnly, leavesSomething, lineCurrency, matchBody, previewBody, refusedItemId, settledTotal, type WriteOffMode } from './reconcileModel'
+import { buildReconcileBody, itemsLeftOpen, keepTickOrder, leavesCompanyMoneyOnly, leavesSomething, lineCurrency, matchBody, previewBody, refusedForWithholding, refusedItemId, settledTotal, type WriteOffMode } from './reconcileModel'
 
 const RULES_LIMIT = 100
 const PREVIEW_DEBOUNCE_MS = 250
@@ -98,9 +98,10 @@ export function useBankReconcilePage() {
   const matchError = computed(() => selected.value.length && sameBody(matchAsked.value, matchNow.value) ? matched.error.value : null)
   // An item ticked after the line is already settled is named on its row; the server refuses it in booking and preview alike.
   const refusedItem = computed(() => refusedItemId(matchError.value))
+  const refusedLabel = computed(() => t(refusedForWithholding(matchError.value) ? 'financeBank.reconcile.itemWithholding' : 'financeBank.reconcile.itemRefused'))
   const previewing = computed(() => (!!matchNow.value && (!sameBody(matchAsked.value, matchNow.value) || matched.isFetching.value)) || (!!chosenNow.value && (!chosenCurrent.value || chosen.isFetching.value)))
   const previewError = computed(() => {
-    if (refusedItem.value !== null) return t('financeBank.reconcile.itemAfterSettled')
+    if (refusedItem.value !== null && !refusedForWithholding(matchError.value)) return t('financeBank.reconcile.itemAfterSettled')
     const cause = matchError.value ?? (chosenCurrent.value ? chosen.error.value : null)
     return cause ? financeErrorMessage(cause, bankErrorKey, t) : ''
   })
@@ -175,6 +176,7 @@ export function useBankReconcilePage() {
     leftover,
     accountOnly,
     refusedItem,
+    refusedLabel,
     previewing,
     previewError,
     balanced,

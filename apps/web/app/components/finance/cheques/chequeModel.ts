@@ -1,4 +1,4 @@
-import type { FinanceCheque, FinanceChequeCreate, FinanceChequeDeposit, FinanceChequePatch, FinanceChequeStatus, FinanceChequeSummary } from '@liwan/contracts'
+import type { FinanceCheque, FinanceChequeCreate, FinanceChequeDeposit, FinanceChequePatch, FinanceChequeStatus, FinanceChequeSummary, FinancePaymentRegister } from '@liwan/contracts'
 import type { StatusTone } from '@liwan/ui/app/utils/statusTone'
 import { kpiLink } from '@liwan/ui/app/utils/kpiLink'
 import type { KpiTile } from '@liwan/ui/app/utils/kpiTile'
@@ -173,21 +173,44 @@ export function validateChequeDraft(draft: ChequeDraft, options: ChequeDraftOpti
   }
 }
 
-export function buildChequeCreate(draft: ChequeDraft, options: ChequeDraftOptions = {}): FinanceChequeCreate {
+/** Where the documents a settlement cheque names stand: not picked yet, still loading, one request failed, or all in hand. */
+export type SettlementBills = 'idle' | 'loading' | 'failed' | 'ready'
+
+export function settlementBillsState(selected: number, loaded: { records: readonly unknown[]; error: unknown }): SettlementBills {
+  if (!selected) return 'idle'
+  if (loaded.records.length === selected) return 'ready'
+  return loaded.error ? 'failed' : 'loading'
+}
+
+/** True when the cheque ever carried withholding deducted from the vendor, live or reversed: its words and its paper were written for the net. */
+export function chequeCarriedDeduction(cheque: Pick<FinanceCheque, 'withholding_lines'>): boolean {
+  return cheque.withholding_lines.some(line => line.kind === 'D')
+}
+
+/** True when a posted cheque still carries withholding deducted from what the vendor receives (a reversed row deducts nothing). */
+export function chequeHasDeduction(cheque: Pick<FinanceCheque, 'withholding_lines'>): boolean {
+  return cheque.withholding_lines.some(line => line.kind === 'D' && line.stage !== 'reversed')
+}
+
+/**
+ * The create body. A cheque for vendor bills passes the registration body its withholding preview answered: the documents,
+ * amount, date, journal and memo come from that body alone, so what was previewed is exactly what is sent.
+ */
+export function buildChequeCreate(draft: ChequeDraft, options: ChequeDraftOptions = {}, previewed?: FinancePaymentRegister): FinanceChequeCreate {
   const number = draft.chequeNumber.trim()
   const bank = draft.chequeBankName.trim()
   const direction = options.direction ?? draft.paymentType
   const manual = !!options.manualNumber && direction === 'outbound'
+  const money = previewed
+    ? { amount: previewed.amount, payment_date: previewed.payment_date, journal_id: previewed.journal_id, ...(previewed.memo ? { memo: previewed.memo } : {}) }
+    : { amount: Number(draft.amount), payment_date: draft.paymentDate!, journal_id: draft.journalId!, ...(draft.memo.trim() ? { memo: draft.memo.trim() } : {}) }
   const shared = {
-    amount: Number(draft.amount),
-    payment_date: draft.paymentDate!,
-    journal_id: draft.journalId!,
+    ...money,
     ...(!manual && number ? { cheque_number: number } : {}),
     ...(bank ? { cheque_bank_name: bank } : {}),
     ...(draft.maturityDate ? { maturity_date: draft.maturityDate } : {}),
-    ...(draft.memo.trim() ? { memo: draft.memo.trim() } : {}),
   }
-  if (draft.mode === 'settlement') return { ...shared, invoice_ids: [...draft.invoiceIds] } as FinanceChequeCreate
+  if (draft.mode === 'settlement') return { ...shared, invoice_ids: [...(previewed ? previewed.invoice_ids : draft.invoiceIds)] } as FinanceChequeCreate
   return { ...shared, payment_type: draft.paymentType, partner_id: draft.partnerId! } as FinanceChequeCreate
 }
 

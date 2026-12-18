@@ -97,6 +97,10 @@ export const FinanceBankStatementCreateSchema = z.object({
  * POST /bank-statement-lines/{id}/reconcile: items to match, settled in the order sent (an item sent after the line is
  * settled is 422 `invalid` on `move_line_ids`, `details.move_line_id`), and/or what books the rest: an account (not receivable, payable
  * or liquidity) or a reconciliation rule whose lines clear the whole leftover (`reconcile_model_id`, exclusive with `account_id` and `label`).
+ * Vendor withholding: an item a bank line may not settle (a bill with a deducted tax, or a non-resident vendor's under
+ * `enforce`) is 422 with its `withholding_*` code on `move_line_ids`, `details.move_line_id` naming it; under `enforce`, an
+ * account or a rule that books a payable, an expense or a prepayment for a non-resident vendor (the rule line's partner,
+ * else the line's) out of money going out is 422 `withholding_bill_first` on `account_id` or `reconcile_model_id`.
  */
 export const FinanceBankReconcileSchema = z.object({
   move_line_ids: z.array(id).refine((ids) => new Set(ids).size === ids.length, 'ids must be distinct').optional(),
@@ -260,12 +264,14 @@ export const FinanceBankAutoReconcileSchema = z.object({
   matched: z.array(z.object({ line_id: id, move_line_id: id, entry: z.string() }).strict()),
   /** Lines a rule fits and clears; `proposal_id` is null until `apply` writes the proposal. */
   proposed: z.array(FinanceBankRuleBookingSchema.extend({ line_id: id, proposal_id: id.nullable() }).strict()),
-  /** Lines left to a person: several candidates, none, a rule that does not clear the line (`rule_unbalanced`), or refused (`failed`, with `message`: a locked period, or the matching time of the request ran out, so apply again). A line not reached in time that already has a pending proposal keeps it and is not listed. Two runs that apply at once: the later one is 409 `conflict`. */
+  /** Lines left to a person: several candidates, none, a rule that does not clear the line (`rule_unbalanced`), or refused (`failed`, with `message`: a locked period, a vendor withholding refusal of the item or of the rule's lines, or the matching time of the request ran out, so apply again). A line not reached in time that already has a pending proposal keeps it and is not listed. Two runs that apply at once: the later one is 409 `conflict`. */
   review: z.array(z.object({
     line_id: id,
     reason: z.enum(['ambiguous', 'no_match', 'rule_unbalanced', 'failed']),
     candidates: z.array(id),
     message: z.string().optional(),
+    /** The code of the refusal of a `failed` line when it has one: a `withholding_*` code says vendor withholding refused the item or the rule's lines, so running again changes nothing. */
+    code: z.string().optional(),
   }).strict()),
 }).strict()
 

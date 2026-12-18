@@ -3,6 +3,7 @@ import re
 
 from odoo import api, fields, models
 from odoo.exceptions import AccessError
+from odoo.tools.misc import formatLang
 
 from . import approval_control as control
 from .posting_gate import PostingRefused, is_period_locked
@@ -118,6 +119,30 @@ class AccountPaymentCheque(models.Model):
     def _liwan_cheque_bank(self):
         self.ensure_one()
         return self.liwan_cheque_bank_name or (self.journal_id.bank_id.name or self.journal_id.name if self.payment_type == 'outbound' else False)
+
+    def _liwan_net_amount(self):
+        """What the bank pays out: the gross ``amount`` less the withholding deducted from it (stock
+        ``l10n_account_withholding_tax`` books only this net on the liquidity line). A cheque is written for it."""
+        self.ensure_one()
+        if not self.should_withhold_tax:
+            return self.amount
+        return self.currency_id.round(self.amount - sum(self.withholding_line_ids.mapped('amount')))
+
+    @api.depends('should_withhold_tax', 'withholding_line_ids.amount')
+    def _compute_check_amount_in_words(self):
+        super()._compute_check_amount_in_words()
+        for payment in self.filtered(lambda item: item.currency_id and item.should_withhold_tax):
+            payment.check_amount_in_words = payment.currency_id.amount_to_text(payment._liwan_net_amount())
+
+    def _check_build_page_info(self, i, p):
+        info = super()._check_build_page_info(i, p)
+        if i == 0:
+            net = self._liwan_net_amount()
+            info['amount'] = formatLang(self.env, net, currency_obj=self.currency_id)
+            # The stub lists the bills at gross: it also names the tax withheld, so the net matches the cheque.
+            withheld = self.currency_id.round(self.amount - net)
+            info['withheld'] = False if self.currency_id.is_zero(withheld) else formatLang(self.env, -withheld, currency_obj=self.currency_id)
+        return info
 
     def _liwan_cheque_deposit(self):
         self.ensure_one()
@@ -308,10 +333,15 @@ class AccountPaymentCheque(models.Model):
                 deposit._liwan_without_cheque(self)
             partner.remove_move_reconcile()
             # Reverse booked amounts, currencies and any real payment discount/write-off instead of using today's rate.
-            reverse = self.move_id.with_context(liwan_cheque_origin=(CHEQUE_BOUNCE, self.id))._reverse_moves([{
-                'date': bounce_date, 'journal_id': journal.id, 'liwan_bounced_payment_id': self.id,
-                'ref': self.env._('Bounced cheque %(number)s: %(reason)s', number=self._liwan_cheque_number() or self.name, reason=reason.strip()),
-            }])
+            # Like a stock cancelling reversal, the copy is not re-synchronised: the tax sync would recompute a deducted
+            # withholding tax line from its base (stock leaves it out of tax totals) and strip its tax and tags, so the
+            # withholding would stay in the Withholding Return.
+            move = self.move_id.with_context(liwan_cheque_origin=(CHEQUE_BOUNCE, self.id))
+            with move._disable_recursion({'records': move}, 'skip_invoice_sync'):
+                reverse = move._reverse_moves([{
+                    'date': bounce_date, 'journal_id': journal.id, 'liwan_bounced_payment_id': self.id,
+                    'ref': self.env._('Bounced cheque %(number)s: %(reason)s', number=self._liwan_cheque_number() or self.name, reason=reason.strip()),
+                }])
             if status == 'deposited':
                 deposit_account = deposit._liwan_deposit_counterpart().account_id
                 if len(deposit_account) != 1:

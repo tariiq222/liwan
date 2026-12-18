@@ -51,12 +51,18 @@ export function previewBody(body: FinanceBankReconcile | null): FinanceBankRecon
   return rest
 }
 
-/** The open item a preview refused because the items ticked before it already settle the line, if that is the refusal. */
+/**
+ * The open item a preview or a booking refused, named on its row: the items ticked before it already settle the line
+ * (`invalid`), or vendor withholding forbids settling it with a bank line (a `withholding_*` code).
+ */
 export function refusedItemId(error: unknown): number | null {
   if (!(error instanceof Error) || !('details' in error) || (error as { field?: string }).field !== 'move_line_ids') return null
   const id = (error as { details?: Record<string, unknown> }).details?.move_line_id
   return typeof id === 'number' ? id : null
 }
+
+/** Whether the refusal of an item is vendor withholding's rather than an item ticked after the line is settled. */
+export const refusedForWithholding = (error: unknown) => refusedItemId(error) !== null && String((error as { code?: unknown }).code).startsWith('withholding_')
 
 /** What the ticked items settle of the line, in its currency: the server's figures added up. */
 export const settledTotal = (preview: Pick<FinanceBankReconcilePreview, 'items'>) => roundMoney(preview.items.reduce((sum, item) => sum + item.settled, 0))

@@ -19,6 +19,10 @@ const canReadTaxes = computed(() => can('finance.taxes.read'))
     <SharedPropertyRow :label="t('finance.partners.form.city')" :value="partner.city" />
     <SharedPropertyRow :label="t('finance.partners.form.state')" :value="partner.state?.name" />
     <SharedPropertyRow :label="t('finance.partners.form.country')" :value="partner.country?.name" />
+    <SharedPropertyRow :label="t('finance.partners.form.nonResident')" data-testid="finance-partner-non-resident-row">
+      <SharedStatusBadge size="sm" :tone="partner.non_resident ? 'warning' : 'neutral'" :label="t(partner.non_resident ? 'finance.partners.form.nonResidentYes' : 'finance.partners.form.nonResidentNo')" />
+      <p class="mt-1 text-xs text-muted">{{ t('finance.partners.form.nonResidentShared') }}</p>
+    </SharedPropertyRow>
     <SharedPropertyRow
       v-if="canReadTaxes"
       :label="t('finance.partners.form.fiscalPositionEffective')"

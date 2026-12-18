@@ -29,6 +29,8 @@ export interface BatchPlan {
   pending: number
   /** Left out because the rule no longer clears the line: a person opens the line to review it. */
   unbalanced: number
+  /** Left out because vendor withholding refuses the rule's lines (`refusal`): a person opens the line to see why. */
+  withholding: number
   /** Whole proposals beyond the limit: they stay pending, to confirm in another round. */
   rest: number
 }
@@ -37,8 +39,9 @@ export interface BatchPlan {
 export function batchPlan(lines: readonly FinanceBankLine[]): BatchPlan {
   const all = pendingProposals(lines)
   const clearing = all.filter(item => item.proposal.balanced)
+  const withholding = all.filter(item => !item.proposal.balanced && item.proposal.refusal).length
   const ids = clearing.slice(0, BATCH_CONFIRM_LIMIT).map(item => item.proposal.id)
-  return { ids, pending: all.length, unbalanced: all.length - clearing.length, rest: clearing.length - ids.length }
+  return { ids, pending: all.length, unbalanced: all.length - clearing.length - withholding, withholding, rest: clearing.length - ids.length }
 }
 
 export interface AutoMatchCounts {
@@ -47,18 +50,25 @@ export interface AutoMatchCounts {
   /** Lines left to a person: several candidates, none, or a rule that does not clear them. */
   review: number
   unbalanced: number
+  /** Lines refused for a locked period or the matching time: running again may settle them. */
   failed: number
+  /** Lines vendor withholding refused (a bill or a rule that would pay a non-resident vendor without one): they need a person. */
+  withholding: number
 }
+
+const refusedForWithholding = (item: FinanceBankAutoReconcile['review'][number]) => item.reason === 'failed' && !!item.code?.startsWith('withholding_')
 
 /** The figures of an auto-reconcile answer: what it matched, what rules proposed and what is left to a person. */
 export function autoMatchCounts(result: FinanceBankAutoReconcile): AutoMatchCounts {
-  const failed = result.review.filter(item => item.reason === 'failed').length
+  const withholding = result.review.filter(refusedForWithholding).length
+  const failed = result.review.filter(item => item.reason === 'failed').length - withholding
   return {
     matched: result.matched.length,
     proposed: result.proposed.length,
     review: result.review.length - failed,
     unbalanced: result.review.filter(item => item.reason === 'rule_unbalanced').length,
     failed,
+    withholding,
   }
 }
 
