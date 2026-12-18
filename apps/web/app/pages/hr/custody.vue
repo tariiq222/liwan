@@ -3,7 +3,7 @@ import EmployeeSearchSelect from '@/components/hr/EmployeeSearchSelect.vue'
 import CustodyTable from '@/components/hr/expenses/CustodyTable.vue'
 import { HR_CUSTODY_STATES, type HrCustody, type HrCustodyState } from '@liwan/contracts'
 import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
-import { ApiError } from '@/composables/useApi'
+import { useHrExpenseSettings } from '@/composables/useHrExpenses'
 import { HR_CUSTODY_PAGE_SIZE } from '@/composables/useHrCustody'
 
 const route = useRoute()
@@ -48,8 +48,9 @@ const items = computed(() => custodies.data.value?.items ?? [])
 const total = computed(() => custodies.data.value?.total ?? 0)
 const page = computed(() => Math.floor(offset.value / LIMIT) + 1)
 const pages = computed(() => Math.max(1, Math.ceil(total.value / LIMIT)))
-// Custody switched off in the settings answers the list with 409 `custody_off`: that is a state to explain, not a failure.
-const off = computed(() => custodies.error.value instanceof ApiError && custodies.error.value.code === 'custody_off')
+// Custody switched off in the settings answers the list with an empty page: the settings say why, and that is a state to explain.
+const settings = useHrExpenseSettings()
+const off = computed(() => settings.data.value?.custody === 'off')
 const showEmpty = computed(() => !custodies.isLoading.value && !custodies.error.value && items.value.length === 0)
 const activeFilterCount = computed(() => [employeeId.value, state.value === 'all' ? null : state.value].filter(Boolean).length)
 

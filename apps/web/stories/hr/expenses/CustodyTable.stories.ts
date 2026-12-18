@@ -10,7 +10,7 @@ const meta = {
   component: CustodyTable,
   parameters: {
     layout: 'fullscreen',
-    ...storyContext('apps/web/app/pages/hr/custody.vue:156', 'جدول العهد داخل بطاقة القائمة: الموظف والغرض والمبلغ والرصيد المتبقي وحالة العهدة.'),
+    ...storyContext('apps/web/app/pages/hr/custody.vue:157', 'جدول العهد داخل بطاقة القائمة: الموظف والغرض والمبلغ والرصيد المتبقي وحالة العهدة.'),
   },
   args: {
     custodies: [

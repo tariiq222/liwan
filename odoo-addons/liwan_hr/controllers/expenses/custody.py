@@ -2,7 +2,8 @@
 """/api/v1/hr/expenses/custody: money the company hands an employee to spend for it.
 
 HR drafts, edits and cancels a custody; the finance bridge adds issue, return and close. Every route answers 409
-`custody_off` while the company has custody off. A custody is read through the caller's record rules: an employee
+`custody_off` while the company has custody off, except the list, which answers an empty page (the settings tell
+a client why). A custody is read through the caller's record rules: an employee
 reads their own, a manager their reports', the custody and expense capability holders the company's.
 """
 from odoo import http
@@ -57,7 +58,8 @@ class HrCustodyController(http.Controller):
     )
     def list_custody(self, **_):
         Custody = request.env[CUSTODY]
-        Custody._liwan_require_on()
+        if not Custody._liwan_is_on():
+            return {'items': [], 'total': 0}
         args = request.httprequest.args
         limit, offset = parse_page(args)
         domain = [('company_id', '=', request.env.company.id)]

@@ -125,9 +125,13 @@ class LiwanHrCustody(models.Model):
         return bool(self.env.cr.rowcount)
 
     @api.model
+    def _liwan_is_on(self):
+        return self.env['liwan.hr.expense.settings']._liwan_effective(self.env.company)['custody'] == 'on'
+
+    @api.model
     def _liwan_require_on(self):
-        """Custody is a company option: every custody route answers 409 while the company has it off."""
-        if self.env['liwan.hr.expense.settings']._liwan_effective(self.env.company)['custody'] != 'on':
+        """Custody is a company option: every custody route but the list answers 409 while the company has it off."""
+        if not self._liwan_is_on():
             raise ApiError(409, 'custody_off', 'custody is not used in this company')
 
     @api.model

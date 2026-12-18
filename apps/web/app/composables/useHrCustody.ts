@@ -83,7 +83,7 @@ export const returnHrCustody = ($api: Api, qc: QueryClient, id: number, body: Hr
 export const closeHrCustody = ($api: Api, qc: QueryClient, id: number, revision: number) =>
   writeCustody($api, qc, `${CUSTODY_PATH}/${id}/close`, 'POST', { revision })
 
-/** The custody list. The server answers 409 `custody_off` while the company has custody switched off, which the page reads as its empty state. */
+/** The custody list; an empty page while the company has custody switched off. */
 export function useHrCustodyList(input: MaybeRefOrGetter<HrCustodyInput>, enabled: MaybeRefOrGetter<boolean> = true) {
   const { $api } = useApi()
   return useQuery({

@@ -174,11 +174,13 @@ class TestHrCustody(LiwanHrCase):
 
     # --- the option ---------------------------------------------------------------------------------------
 
-    def test_every_route_answers_409_while_custody_is_off(self):
+    def test_the_list_answers_empty_and_every_other_route_409_while_custody_is_off(self):
         body = self.draft()
         self.settings.write({'custody': 'off'})
+        listed = self.call(self.officer, 'GET', '', None)
+        self.assertEqual((listed.status_code, listed.json()), (200, {'items': [], 'total': 0}), listed.text)
         for method, path, payload in (
-            ('GET', '', None), ('GET', f"/{body['id']}", None),
+            ('GET', f"/{body['id']}", None),
             ('POST', '', {'employee_id': self.holder_emp.id, 'amount': 5, 'purpose': 'x'}),
             ('PATCH', f"/{body['id']}", {'amount': 5, 'revision': 1}), ('POST', f"/{body['id']}/cancel", {'revision': 1}),
         ):
