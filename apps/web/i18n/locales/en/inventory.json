@@ -1,9 +1,308 @@
 {
   "inventory": {
     "title": "Inventory",
-    "empty": "No records yet",
+    "forbidden": "You do not have permission to view inventory.",
+    "forbiddenManage": "Changing inventory needs the \"Manage inventory\" permission.",
+    "route": "{source} → {destination}",
     "nav": {
-      "records": "Records"
+      "operations": "Operations",
+      "places": "Places"
+    },
+    "filters": {
+      "allLocations": "All locations",
+      "location": "Location",
+      "negative": "Balance",
+      "negativeOnly": "Negative only",
+      "allKinds": "All kinds",
+      "allStates": "All states",
+      "kind": "Kind",
+      "state": "State",
+      "allUsages": "All usages",
+      "usage": "Usage",
+      "archived": "Archive",
+      "archivedOnly": "Archived only"
+    },
+    "stock": {
+      "title": "Stock on hand",
+      "description": "The quantity of each product in each internal location, and how much of it is reserved.",
+      "empty": "No stock yet. Make the first move with a transfer or a count.",
+      "search": "Search by product name",
+      "negative": "Negative",
+      "footer": "Showing {shown} of {total} balance | Showing {shown} of {total} balances",
+      "columns": {
+        "product": "Product",
+        "location": "Location",
+        "warehouse": "Warehouse",
+        "quantity": "Quantity",
+        "reserved": "Reserved",
+        "available": "Available"
+      }
+    },
+    "moves": {
+      "title": "Move ledger",
+      "description": "Every stock move, newest first, read only.",
+      "empty": "No moves yet.",
+      "footer": "Showing {shown} of {total} move | Showing {shown} of {total} moves",
+      "columns": {
+        "date": "Date",
+        "product": "Product",
+        "kind": "Kind",
+        "route": "From and to",
+        "reference": "Reference",
+        "quantity": "Quantity",
+        "state": "State"
+      }
+    },
+    "moveKinds": {
+      "receipt": "Receipt",
+      "delivery": "Delivery",
+      "internal": "Internal transfer",
+      "adjustment": "Count",
+      "scrap": "Scrap"
+    },
+    "moveStates": {
+      "draft": "Draft",
+      "waiting": "Waiting",
+      "confirmed": "Confirmed",
+      "partially_available": "Partly available",
+      "assigned": "Reserved",
+      "done": "Done",
+      "cancelled": "Cancelled"
+    },
+    "pickings": {
+      "title": "Transfers and documents",
+      "description": "Receipts, deliveries and internal transfers. Receipts and deliveries come from their own applications and are completed here.",
+      "empty": "No stock documents yet.",
+      "search": "Search by number or source",
+      "footer": "Showing {shown} of {total} document | Showing {shown} of {total} documents",
+      "record": "Stock document",
+      "details": "Details",
+      "sourceDocument": "Source document",
+      "backorderOf": "Backorder of",
+      "linesTitle": "Lines",
+      "actionError": "The action could not be done",
+      "cancelTitle": "Cancel {name}?",
+      "cancelBody": "The document is cancelled and its reservations are released. A cancellation cannot be undone.",
+      "validateTitle": "Validate {name}",
+      "validateBody": "Type the quantity done on each line, then confirm. Stock moves when you confirm.",
+      "validateBackorder": "{count} line is below its demand: a backorder is made for the rest. | {count} lines are below their demand: a backorder is made for the rest.",
+      "columns": {
+        "name": "Number",
+        "kind": "Kind",
+        "route": "From and to",
+        "partner": "Partner",
+        "scheduled": "Scheduled",
+        "state": "State",
+        "warehouse": "Warehouse"
+      },
+      "lines": {
+        "product": "Product",
+        "demand": "Demand",
+        "reserved": "Reserved",
+        "done": "Done"
+      }
+    },
+    "pickingKinds": {
+      "receipt": "Receipt",
+      "delivery": "Delivery",
+      "internal": "Internal transfer"
+    },
+    "pickingStates": {
+      "draft": "Draft",
+      "waiting": "Waiting",
+      "confirmed": "Confirmed",
+      "assigned": "Ready",
+      "done": "Done",
+      "cancelled": "Cancelled"
+    },
+    "adjustments": {
+      "title": "Counts",
+      "description": "Applied stock counts: what the system held, what was counted and the difference.",
+      "empty": "No counts yet.",
+      "footer": "Showing {shown} of {total} line | Showing {shown} of {total} lines",
+      "columns": {
+        "date": "Date",
+        "product": "Product",
+        "location": "Location",
+        "previous": "Before",
+        "counted": "Counted",
+        "difference": "Difference"
+      }
+    },
+    "scraps": {
+      "title": "Scrap",
+      "description": "Stock that was scrapped. A scrap is done the moment it is saved.",
+      "empty": "No scrap yet.",
+      "footer": "Showing {shown} of {total} record | Showing {shown} of {total} records",
+      "columns": {
+        "date": "Date",
+        "name": "Number",
+        "product": "Product",
+        "location": "Location",
+        "quantity": "Quantity",
+        "reason": "Reason"
+      }
+    },
+    "warehouses": {
+      "title": "Warehouses",
+      "description": "The company's warehouses, read only. Their internal places are managed on the locations page.",
+      "empty": "No warehouses.",
+      "columns": {
+        "name": "Name",
+        "code": "Code",
+        "stockLocation": "Stock location",
+        "company": "Company"
+      }
+    },
+    "locations": {
+      "title": "Locations",
+      "description": "Where stock is kept. Only internal locations are created and edited.",
+      "empty": "No locations.",
+      "search": "Search by location name",
+      "footer": "Showing {shown} of {total} location | Showing {shown} of {total} locations",
+      "record": "Location",
+      "details": "Details",
+      "active": "Active",
+      "archived": "Archived",
+      "archive": "Archive",
+      "restore": "Restore",
+      "archiveTitle": "Archive \"{name}\"?",
+      "archiveBody": "The location no longer appears in new choices. Archiving is refused while it holds stock or open moves.",
+      "restoreTitle": "Restore \"{name}\"?",
+      "restoreBody": "The location returns to the choices.",
+      "archiveError": "The location could not be changed",
+      "readOnlyHint": "This location is not internal, so it is not edited here.",
+      "columns": {
+        "name": "Name",
+        "usage": "Usage",
+        "warehouse": "Warehouse",
+        "status": "State",
+        "company": "Company"
+      }
+    },
+    "usages": {
+      "internal": "Internal",
+      "view": "View",
+      "supplier": "Vendors",
+      "customer": "Customers",
+      "inventory": "Count differences",
+      "production": "Production",
+      "transit": "Transit"
+    },
+    "transfer": {
+      "new": "New transfer",
+      "saveError": "The transfer could not be saved",
+      "route": "From and to",
+      "routeHint": "Choose the location the goods leave and the location they arrive at.",
+      "source": "From location",
+      "destination": "To location",
+      "scheduled": "Scheduled date",
+      "note": "Note",
+      "lines": "Lines",
+      "linesHint": "Add products and type a quantity for each. The transfer is saved as a draft and confirmed from its page.",
+      "create": "Create transfer",
+      "choosePlace": "Choose a location",
+      "sourceRequired": "Choose the location the goods leave",
+      "destinationRequired": "Choose the location they arrive at",
+      "sameLocation": "The destination must differ from the source"
+    },
+    "count": {
+      "new": "New count",
+      "saveError": "The count could not be applied",
+      "place": "Location",
+      "placeHint": "Choose the location where you counted.",
+      "location": "Counted location",
+      "locationRequired": "Choose the counted location",
+      "note": "Note",
+      "lines": "Counted products",
+      "linesHint": "Type the actual count of each product, and zero if none is left. The count replaces the system balance.",
+      "apply": "Apply count"
+    },
+    "scrapForm": {
+      "new": "New scrap",
+      "saveError": "The scrap could not be saved",
+      "what": "What is scrapped",
+      "whatHint": "Choose the product, the location and the quantity. The scrap is done when you save.",
+      "product": "Product",
+      "productRequired": "Choose a product",
+      "location": "Location",
+      "locationRequired": "Choose a location",
+      "quantity": "Quantity",
+      "quantityRequired": "Type a quantity above zero",
+      "reason": "Reason",
+      "reasonHint": "Optional. It shows in the scrap list.",
+      "apply": "Scrap stock"
+    },
+    "locationForm": {
+      "new": "New location",
+      "saveError": "The location could not be saved",
+      "title": "Location details",
+      "hint": "The name and the location it sits under.",
+      "name": "Name",
+      "nameRequired": "Type the location name",
+      "parent": "Sits under",
+      "parentRequired": "Choose the parent location"
+    },
+    "lines": {
+      "listLabel": "Form lines",
+      "quantity": "Quantity",
+      "counted": "Count",
+      "quantityInvalid": "Type a valid number",
+      "remove": "Remove {name}",
+      "empty": "No products added yet.",
+      "add": "Add a product",
+      "addHint": "Search for the product and choose it to add a line.",
+      "full": "The limit of {count} lines is reached."
+    },
+    "actions": {
+      "confirm": "Confirm",
+      "reserve": "Reserve",
+      "validate": "Validate",
+      "cancel": "Cancel"
+    },
+    "errors": {
+      "itemsLabel": "The products and locations named",
+      "negativeStock": "The move would leave a balance below zero. These products do not have enough in their location:",
+      "negativeStockExists": "Blocking negative stock is refused while negative balances exist. Correct them first:",
+      "invalidState": "The document changed and this action is no longer open. Reload the page.",
+      "productInUse": "The product holds stock or has open moves.",
+      "locationInUse": "The location holds stock or open moves, so it cannot be archived.",
+      "notStorable": "This product does not track stock. Turn on \"Track inventory\" in its details.",
+      "featureNotIncluded": "Inventory is not included in your subscription.",
+      "forbidden": "You do not have permission for this action.",
+      "notFound": "The record was not found.",
+      "conflict": "The stock changed while you worked. Reload the page and try again."
+    },
+    "settings": {
+      "readOnlyTitle": "Read only",
+      "readOnly": "Inventory settings are changed in the main company by someone who may manage them.",
+      "negativeStock": {
+        "title": "Negative stock",
+        "hint": "May a move take more out of an internal location than it holds?",
+        "block": "Block",
+        "blockHint": "A move that would leave it below zero is refused, and the products are listed.",
+        "allow": "Allow",
+        "allowHint": "The move is done and the balance is recorded as negative to be corrected later.",
+        "existsTitle": "Negative balances exist"
+      },
+      "presets": {
+        "title": "Sector presets",
+        "hint": "A preset sets the settings together. Choose one to see what it would change; nothing is written until you confirm.",
+        "apply": "Apply preset",
+        "current": "current",
+        "nothingToChange": "The settings already match this preset.",
+        "preview": "{count} setting would change | {count} settings would change",
+        "confirmTitle": "Apply the {name} preset?",
+        "confirmBody": "Only the settings listed above are written. Past moves do not change.",
+        "services": "Services and consulting",
+        "servicesHint": "Little stock and a clean record: negative stock is blocked.",
+        "trading": "Trading and retail",
+        "tradingHint": "Exact balances reviewed often: negative stock is blocked.",
+        "contracting": "Contracting and projects",
+        "contractingHint": "Materials sometimes issued before their receipt is recorded: negative stock is allowed and corrected later.",
+        "import_distribution": "Import and distribution",
+        "import_distributionHint": "Balances must match reality before each shipment: negative stock is blocked."
+      }
     }
   }
 }

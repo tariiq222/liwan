@@ -1,31 +1,13 @@
 <script setup lang="ts">
-import { useQuery } from '@tanstack/vue-query'
-import { InventoryRecordListSchema } from '@liwan/contracts'
+import { INVENTORY_PATH } from '@/composables/inventory/inventoryPaths'
 
+// Stock on hand: the landing page of Inventory.
 const { t } = useI18n()
-const { $api } = useApi()
-const records = useQuery({
-  queryKey: ['inventory', 'records'],
-  queryFn: () => $api('/api/v1/inventory/records', { schema: InventoryRecordListSchema }),
-})
-const items = computed(() => records.data.value?.items ?? [])
+const { can } = useAccess()
 </script>
 
 <template>
-  <SharedPageContainer width="list">
-    <SharedPageHeader :title="t('inventory.title')" />
-    <SharedPageState
-      :loading="records.isPending.value"
-      :error="records.error.value"
-      :empty="items.length === 0"
-      :empty-text="t('inventory.empty')"
-      @retry="records.refetch()"
-    >
-      <ul class="divide-y divide-default rounded-card border border-default">
-        <li v-for="item in items" :key="item.id" class="px-4 py-3 text-start">
-          {{ item.name }}
-        </li>
-      </ul>
-    </SharedPageState>
-  </SharedPageContainer>
+  <SharedListPage :title="t('inventory.stock.title')" :description="t('inventory.stock.description')" :create-to="can('inventory.stock.manage') ? { path: `${INVENTORY_PATH}/pickings/new` } : undefined" :create-label="t('inventory.transfer.new')" create-test-id="inventory-transfer-new">
+    <InventoryStockList />
+  </SharedListPage>
 </template>

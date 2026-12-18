@@ -76,6 +76,7 @@ function mountProductForm(options: { product?: Product; updateImpl?: () => Promi
       '@/utils/formFeedback': formFeedback,
       '@/composables/products/productErrors': productErrors,
       '@/composables/products/productPayload': productPayload,
+      '@/composables/products/productInventory': { useProductInventoryOffered: () => Vue.ref(false) },
       '@/composables/products/productManagement': {
         useNewProductManagedElsewhere: () => Vue.ref(null),
         useProductManagedElsewhere: () => Vue.ref(null),
