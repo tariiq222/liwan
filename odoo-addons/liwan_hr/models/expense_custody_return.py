@@ -25,6 +25,10 @@ class LiwanHrCustodyReturn(models.Model):
 
     _amount_positive = models.Constraint('CHECK(amount > 0)', 'a returned amount must be positive')
 
+    def _liwan_finance_view(self):
+        """The accounting block of the answer: none without the finance bridge, which overrides it."""
+        return
+
     def _liwan_require_open(self):
         if not self._liwan_open():
             raise AccessError(self.env._('A custody return is recorded by the custody actions.'))

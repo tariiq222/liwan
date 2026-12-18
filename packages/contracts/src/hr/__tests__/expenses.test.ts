@@ -11,6 +11,7 @@ import {
   HrExpenseCategoryListSchema,
   HrExpenseCategoryPatchSchema,
   HrExpenseClaimCreateSchema,
+  HrExpenseClaimDecisionSchema,
   HrExpenseClaimListSchema,
   HrExpenseClaimPatchSchema,
   HrExpenseClaimPaymentSchema,
@@ -175,6 +176,14 @@ describe('expense claims', () => {
     expect(() => HrExpenseClaimPatchSchema.parse({ revision: 2 })).toThrow()
     expect(() => HrExpenseClaimPatchSchema.parse({ funding: 'custody', custody_id: 5 })).toThrow()
     expect(() => HrExpenseClaimPatchSchema.parse({ revision: 2, funding: 'out_of_pocket', custody_id: 5 })).toThrow()
+  })
+
+  it('decides through the approval request with an action, the claim revision and a reason on refusal', () => {
+    expect(HrExpenseClaimDecisionSchema.parse({ action: 'approve', revision: 3 }).action).toBe('approve')
+    expect(HrExpenseClaimDecisionSchema.parse({ action: 'refuse', revision: 3, reason: ' Over budget ' }).reason).toBe('Over budget')
+    expect(() => HrExpenseClaimDecisionSchema.parse({ action: 'refuse', revision: 3 })).toThrow()
+    expect(() => HrExpenseClaimDecisionSchema.parse({ action: 'reject', revision: 3 })).toThrow()
+    expect(() => HrExpenseClaimDecisionSchema.parse({ action: 'approve' })).toThrow()
   })
 
   it('carries the revision on every step, a reason on refuse, and a journal and day on payment', () => {

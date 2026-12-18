@@ -256,6 +256,17 @@ export const HrExpenseClaimPatchSchema = z.object({
 /** Submit, withdraw, cancel, approve and post (POST /claims/{id}/<action>). */
 export const HrExpenseClaimRevisionSchema = z.object({ revision }).strict()
 export const HrExpenseClaimRefuseSchema = z.object({ revision, reason: trimmed }).strict()
+/**
+ * POST /claims/{id}/approval (`process` mode): a reviewer of the approval process decides through its request;
+ * `revision` is the claim's. A refusal needs its reason.
+ */
+export const HrExpenseClaimDecisionSchema = z.object({
+  action: z.enum(['approve', 'refuse']),
+  revision,
+  reason: trimmed.optional(),
+}).strict().refine(decision => decision.action === 'approve' || decision.reason !== undefined, {
+  message: 'A refusal needs its reason', path: ['reason'],
+})
 /** POST /claims/{id}/payment (bridge): the bank or cash journal that pays the claimant, and the payment day. */
 export const HrExpenseClaimPaymentSchema = z.object({ revision, journal_id: recordId, date: isoDate }).strict()
 
@@ -364,6 +375,7 @@ export type HrExpenseClaimCreate = z.infer<typeof HrExpenseClaimCreateSchema>
 export type HrExpenseClaimPatch = z.infer<typeof HrExpenseClaimPatchSchema>
 export type HrExpenseClaimRevision = z.infer<typeof HrExpenseClaimRevisionSchema>
 export type HrExpenseClaimRefuse = z.infer<typeof HrExpenseClaimRefuseSchema>
+export type HrExpenseClaimDecision = z.infer<typeof HrExpenseClaimDecisionSchema>
 export type HrExpenseClaimPayment = z.infer<typeof HrExpenseClaimPaymentSchema>
 export type HrExpensePostingLine = z.infer<typeof HrExpensePostingLineSchema>
 export type HrExpensePostingPreview = z.infer<typeof HrExpensePostingPreviewSchema>
