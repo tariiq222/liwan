@@ -31,7 +31,7 @@ LIWAN_ADDONS = (
     'liwan_hr_finance', 'liwan_pmo_finance', 'liwan_products_account', 'liwan_appointments',
     'liwan_sales', 'liwan_sales_crm', 'liwan_sales_finance', 'liwan_helpdesk', 'liwan_helpdesk_crm',
     'liwan_helpdesk_documents', 'liwan_helpdesk_inbox', 'liwan_helpdesk_sales',
-    'liwan_helpdesk_tasks', 'liwan_telephony',
+    'liwan_helpdesk_tasks', 'liwan_telephony', 'liwan_inventory',
 )
 SCRATCH_LIFECYCLE_TOKEN = 'CREATE_NEW_SCRATCH'
 FORBIDDEN_DB_RE = re.compile(

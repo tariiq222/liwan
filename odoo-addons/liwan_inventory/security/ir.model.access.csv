@@ -1,0 +1,4 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_liwan_inventory_record_employee,liwan.inventory.record.employee,model_liwan_inventory_record,liwan_core.group_employee,1,0,0,0
+access_liwan_inventory_record_reader,liwan.inventory.record.reader,model_liwan_inventory_record,group_cap_inventory_records_read,1,0,0,0
+access_liwan_inventory_record_manager,liwan.inventory.record.manager,model_liwan_inventory_record,group_cap_inventory_records_manage,1,1,1,1

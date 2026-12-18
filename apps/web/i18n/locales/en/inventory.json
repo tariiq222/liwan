@@ -1,0 +1,9 @@
+{
+  "inventory": {
+    "title": "Inventory",
+    "empty": "No records yet",
+    "nav": {
+      "records": "Records"
+    }
+  }
+}
