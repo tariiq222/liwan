@@ -1,6 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import fields, models
-from odoo.exceptions import AccessError
 
 from .posting import can, finance_view, payment_values, require_payment_journal
 from odoo.addons.liwan_api.controllers.common import ApiError
@@ -60,11 +59,6 @@ class LiwanHrExpenseClaim(models.Model):
         journal, lines = self._liwan_posting_lines()
         warnings = [{'code': 'period_locked'}] if is_period_locked(self.date, journal, company=self.company_id) else []
         return journal, lines, warnings
-
-    def _liwan_require_other_than_claimant(self):
-        """The claimant never books or pays their own claim, whatever else they hold."""
-        if self.employee_user_id == self.env.user:
-            raise AccessError(self.env._('Another user books and pays a claim.'))
 
     def action_post(self, revision):
         """Post the entry of the approved claim; the claim becomes ``posted``. Under a finance approval the entry stays a

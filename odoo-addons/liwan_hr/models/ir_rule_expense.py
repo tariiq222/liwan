@@ -9,7 +9,8 @@ CUSTODY_RETURN = 'liwan.hr.custody.return'
 EXPENSE_MODELS = (CLAIM, LINE, CUSTODY, CUSTODY_RETURN)
 # A claim a reviewer or an officer never reads: a draft is the claimant's own, a cancelled claim was never submitted.
 NOT_SUBMITTED = ('draft', 'cancelled')
-# What the claimant may still move (submit, withdraw), what the approve holders move, what the post holders move.
+# What the claimant may still move (submit, withdraw), what the approve holders move (they also refuse an approved
+# claim), what the post holders move.
 CLAIMANT_WRITABLE = ('draft', 'submitted')
 POST_READABLE_EXCLUDED = ('draft', 'submitted', 'refused', 'cancelled')
 POST_WRITABLE = ('approved', 'posted')
@@ -79,7 +80,7 @@ class LiwanHrExpenseIrRule(models.Model):
             return own & Domain('state', '=', 'draft')
         if mode == 'write':
             return ((own & Domain('state', 'in', CLAIMANT_WRITABLE)) | ((manager | approve) & submitted)
-                    | (post & Domain('state', 'in', POST_WRITABLE)))
+                    | (approve & Domain('state', '=', 'approved')) | (post & Domain('state', 'in', POST_WRITABLE)))
         return Domain.FALSE
 
     @api.model

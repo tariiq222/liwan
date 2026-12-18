@@ -8,6 +8,7 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
+from odoo.addons.liwan_hr.models.expense_constants import EXPENSE_CAPABILITIES
 from odoo.addons.liwan_hr.serializers.expenses.settings import (
     dump_settings,
     parse_settings_patch,
@@ -16,7 +17,7 @@ from odoo.addons.liwan_hr.serializers.expenses.settings import (
 SETTINGS = 'liwan.hr.expense.settings'
 
 
-def _current():
+def current_settings():
     """The company's saved policy, or an unsaved record holding the defaults."""
     return request.env[SETTINGS]._liwan_current() or request.env[SETTINGS].new({'company_id': request.env.company.id})
 
@@ -26,18 +27,16 @@ class HrExpenseSettingsController(http.Controller):
     @http.route('/api/v1/hr/expenses/settings', type='json2', auth='user', methods=['GET'], readonly=False)
     @api_handler
     @requires_feature('hr.enabled', 'hr.expenses', operation='read')
-    @requires_capability(
-        'hr.expenses.submit', 'hr.expenses.approve', 'hr.expenses.post', 'hr.expenses.config', match='any',
-    )
+    @requires_capability(*EXPENSE_CAPABILITIES, match='any')
     def get_settings(self, **_):
-        return dump_settings(_current())
+        return dump_settings(current_settings())
 
     @http.route('/api/v1/hr/expenses/settings', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
     @requires_feature('hr.enabled', 'hr.expenses', operation='write')
     @requires_capability('hr.expenses.config')
     def patch_settings(self, **payload):
-        vals, revision = parse_settings_patch(payload, _current())
+        vals, revision = parse_settings_patch(payload, current_settings())
         model = request.env[SETTINGS]
         before = request.env['liwan.hr.audit.event']._liwan_policy_snapshot(model._liwan_current())
         row = model.action_save(vals, revision)

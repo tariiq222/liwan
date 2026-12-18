@@ -1,4 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo import Command
 from odoo.exceptions import AccessError
 from odoo.tests import new_test_user, tagged
 
@@ -167,6 +168,24 @@ class TestHrExpenseFoundation(LiwanHrCase):
         self.assert_status(self.patch(custody='off'), 409, 'custody_open')
         custody.write({'state': 'cancelled'})
         self.assert_status(self.patch(custody='off'), 200)
+
+    def test_the_custody_switch_counts_open_custody_the_caller_cannot_read(self):
+        self.settings_row().write({'custody': 'on'})
+        employee = self.env['hr.employee'].create({'name': 'Custody of a colleague', 'company_id': self.company.id})
+        custody = self.env['liwan.hr.custody'].create({'employee_id': employee.id, 'amount': 100, 'purpose': 'Trip'})
+        role = self.env['liwan.access.role'].with_company(self.company).create({
+            'key': 'exp_config_submit', 'name_ar': 'exp_config_submit', 'name_en': 'exp_config_submit', 'type': 'custom',
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([
+                ('key', 'in', ['hr.employees.read', 'hr.expenses.submit', 'hr.expenses.config']),
+            ]).ids)],
+        })
+        user = new_test_user(self.env, login='exp_config_submit', password='exp_config_submit_pass_123', groups='base.group_user')
+        self.env['liwan.access.service']._liwan_replace_assignments(user, [{'role_id': role.id, 'company_id': self.company.id}])
+        self.assertFalse(self.env['liwan.hr.custody'].with_user(user).search_count([('id', '=', custody.id)]))
+        self.assert_status(self.patch(user, custody='off'), 409, 'custody_open')
+        self.assertEqual(self.settings_row().custody, 'on')
+        custody.write({'state': 'cancelled'})
+        self.assert_status(self.patch(user, custody='off'), 200)
 
     def test_custody_is_refused_when_the_tenant_does_not_hold_it(self):
         set_hr_feature(self, 'hr.custody', False)

@@ -143,6 +143,11 @@ class LiwanHrExpenseClaim(models.Model):
         if not self._liwan_is_claimant():
             raise AccessError(self.env._('Only the claimant does this.'))
 
+    def _liwan_require_other_than_claimant(self):
+        """The claimant never books or pays their own claim, whatever else they hold."""
+        if self.employee_user_id == self.env.user:
+            raise AccessError(self.env._('Another user books and pays a claim.'))
+
     @api.model
     def _liwan_line_commands(self, company, lines, existing=None):
         """The commands that make a claim's lines exactly ``lines``: an entry with an ``id`` updates that line, one without creates, a line left out is deleted."""
@@ -283,8 +288,7 @@ class LiwanHrExpenseClaim(models.Model):
         custody.invalidate_recordset()
         if custody.state != 'issued' or custody.employee_id != self.employee_id:
             raise ApiError(422, 'custody_insufficient', 'the custody has not been issued to the claimant', field='custody_id')
-        waiting = custody.claim_ids.filtered(lambda claim: claim.state in RESERVING_STATES and claim != self)
-        if self.currency_id.compare_amounts(self.total, custody.balance - sum(waiting.mapped('total'))) > 0:
+        if self.currency_id.compare_amounts(self.total, custody.balance - custody._liwan_held_by_claims(exclude=self)) > 0:
             raise ApiError(422, 'custody_insufficient', 'the claim is more than the custody still holds', field='custody_id')
 
     # --- approval ----------------------------------------------------------------------------------------
@@ -364,8 +368,22 @@ class LiwanHrExpenseClaim(models.Model):
         self._liwan_manager_decision(revision)._liwan_decide(True)
         return self
 
+    def _liwan_can_refuse_approved(self):
+        """An approve holder other than the claimant may still refuse a claim that is approved and not yet posted."""
+        self.ensure_one()
+        return self.employee_user_id != self.env.user and self._liwan_can('hr.expenses.approve', self.company_id)
+
     def action_refuse(self, revision, reason):
-        self._liwan_manager_decision(revision)._liwan_decide(False, reason)
+        """Refuse a submitted claim as its decider, or an approved one that is not posted as an approve holder (terminal).
+
+        Anyone else meets the claim as it stands for the direct manager: a decided claim is a conflict.
+        """
+        self.ensure_one()
+        if self.state == 'approved' and self._liwan_can_refuse_approved():
+            claim = self._liwan_begin(revision, 'approved')
+        else:
+            claim = self._liwan_manager_decision(revision)
+        claim._liwan_decide(False, reason)
         return self
 
     def action_decide(self, revision, approved, reason=False):
@@ -391,6 +409,8 @@ class LiwanHrExpenseClaim(models.Model):
                 actions.append('withdraw')
         if self.state == 'submitted' and self.approval_mode == 'manager' and self.env.user in self._liwan_manager_deciders():
             actions += ['approve', 'refuse']
+        if self.state == 'approved' and self._liwan_can_refuse_approved():
+            actions.append('refuse')
         return actions
 
     def _liwan_finance_view(self):

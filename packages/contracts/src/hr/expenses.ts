@@ -36,7 +36,10 @@ export const HR_CUSTODY_MODES = ['off', 'on'] as const
 export const HrCustodyModeSchema = z.enum(HR_CUSTODY_MODES)
 export const HR_CUSTODY_STATES = ['draft', 'issued', 'closed', 'cancelled'] as const
 export const HrCustodyStateSchema = z.enum(HR_CUSTODY_STATES)
-/** What the caller may do with a claim now (`allowed_actions`); `post` and `pay` appear only with the finance bridge. */
+/**
+ * What the caller may do with a claim now (`allowed_actions`); `post` and `pay` appear only with the finance bridge.
+ * `refuse` is offered on a submitted claim to its decider and on an approved, unposted one to an approve holder who is not the claimant.
+ */
 export const HR_EXPENSE_CLAIM_ACTIONS = ['edit', 'submit', 'withdraw', 'cancel', 'approve', 'refuse', 'post', 'pay'] as const
 export const HrExpenseClaimActionSchema = z.enum(HR_EXPENSE_CLAIM_ACTIONS)
 /** What the caller may do with a custody now; `issue`, `return` and `close` appear only with the finance bridge. */
@@ -50,6 +53,8 @@ export const HR_EXPENSE_ERROR_CODES = [
   'receipt_required', 'custody_insufficient', 'custody_limit_exceeded', 'no_approver',
   'process_required', 'approval_process_missing',
   'settings_incomplete', 'finance_required', 'period_locked',
+  // What the posting gate refuses on the bridge routes: the entry or payment was already booked, waits for or lacks a finance approval, or needs another user.
+  'duplicate', 'invalid_state', 'approval_required', 'approval_stale', 'approval_frozen', 'segregation_violation',
 ] as const
 export const HrExpenseErrorCodeSchema = z.enum(HR_EXPENSE_ERROR_CODES)
 export const HrExpenseErrorSchema = ApiErrorSchema.extend({ code: HrExpenseErrorCodeSchema })

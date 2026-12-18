@@ -5,6 +5,7 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
 from .expense_constants import EXPENSE_CAPABILITIES, KIND
+from .expense_custody import OPEN_STATES
 from odoo.addons.liwan_api.controllers.common import ApiError
 
 CLAIM_APPROVALS = ('off', 'manager', 'process')
@@ -142,9 +143,7 @@ class LiwanHrExpenseSettings(models.Model):
             service.require(CUSTODY_FEATURE)
             if not service._liwan_feature_write(FINANCE_FEATURE):
                 raise ApiError(422, 'finance_required', 'custody needs the finance application', field='custody')
-        if vals['custody'] == 'off' and was_on and self.env['liwan.hr.custody'].search_count([
-            ('company_id', '=', company.id), ('state', 'in', ('draft', 'issued')),
-        ]):
+        if vals['custody'] == 'off' and was_on and self.env['liwan.hr.custody']._liwan_exists_in(company, OPEN_STATES):
             raise ApiError(409, 'custody_open', 'close or cancel the open custody before turning custody off')
 
     @api.model

@@ -4044,8 +4044,7 @@
       "auth": "user",
       "capability_keys": [
         "hr.expenses.config",
-        "hr.expenses.post",
-        "finance.setup.read"
+        "hr.expenses.post"
       ],
       "capability_match": "any",
       "capability_source": "decorator",
@@ -4064,7 +4063,8 @@
         "hr.expenses.submit",
         "hr.expenses.approve",
         "hr.expenses.post",
-        "hr.expenses.config"
+        "hr.expenses.config",
+        "hr.custody.manage"
       ],
       "capability_match": "any",
       "capability_source": "decorator",

@@ -69556,7 +69556,13 @@
           "approval_process_missing",
           "settings_incomplete",
           "finance_required",
-          "period_locked"
+          "period_locked",
+          "duplicate",
+          "invalid_state",
+          "approval_required",
+          "approval_stale",
+          "approval_frozen",
+          "segregation_violation"
         ],
         "type": "string"
       },
@@ -69581,7 +69587,13 @@
               "approval_process_missing",
               "settings_incomplete",
               "finance_required",
-              "period_locked"
+              "period_locked",
+              "duplicate",
+              "invalid_state",
+              "approval_required",
+              "approval_stale",
+              "approval_frozen",
+              "segregation_violation"
             ],
             "type": "string"
           },

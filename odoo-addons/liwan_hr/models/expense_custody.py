@@ -2,6 +2,7 @@
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, LockError, ValidationError
 
+from .expense_claim import RESERVING_STATES
 from .expense_constants import POSTED, WRITE_CONTEXT, WRITE_TOKEN
 from odoo.addons.liwan_api.controllers.common import ApiError
 
@@ -50,6 +51,17 @@ class LiwanHrCustody(models.Model):
             returned = sum(custody._liwan_posted_returns().mapped('amount'))
             custody.balance = custody.amount - spent - returned
 
+    def _liwan_held_by_claims(self, exclude=None):
+        """What the submitted and approved claims on this custody still hold of it, ``exclude`` left out."""
+        return sum(
+            claim.total for claim in self.claim_ids if claim.state in RESERVING_STATES and claim != exclude
+        )
+
+    def _liwan_returnable(self):
+        """What the employee holds and no claim is waiting on: the most a return or a close can take back."""
+        self.ensure_one()
+        return self.balance - self._liwan_held_by_claims()
+
     def _liwan_posted_returns(self):
         """The returns that moved money back, newest first."""
         return self.return_ids.filtered(lambda entry: entry.state == POSTED)
@@ -91,6 +103,15 @@ class LiwanHrCustody(models.Model):
     # --- the lifecycle HR owns: draft, edit, cancel -------------------------------------------------------
     # The finance bridge extends it (issue, return, close) through the same helpers: it locks the employee and
     # checks the limit with ``_liwan_check_limit``, and it moves the state with ``_liwan_save`` under the write token.
+
+    @api.model
+    def _liwan_exists_in(self, company, states):
+        """Whether ``company`` has a custody in ``states``, whatever the caller's record rules let the caller read."""
+        self.flush_model(['company_id', 'state'])
+        self.env.cr.execute(
+            'SELECT 1 FROM liwan_hr_custody WHERE company_id = %s AND state IN %s LIMIT 1', [company.id, tuple(states)],
+        )
+        return bool(self.env.cr.rowcount)
 
     @api.model
     def _liwan_require_on(self):
@@ -150,6 +171,15 @@ class LiwanHrCustody(models.Model):
             self._liwan_check_limit(self.employee_id, vals['amount'], exclude=self)
         return self._liwan_save(revision, vals)
 
+    def _liwan_require_other_than_holder(self):
+        """The employee who holds a custody never issues, takes back or closes it, whatever else they hold."""
+        if self.employee_user_id == self.env.user:
+            raise AccessError(self.env._('Another user issues, takes back and closes a custody.'))
+
+    def _liwan_book(self, revision, vals):
+        """Save ``vals`` of a booking step (the state and the accounting links) at ``revision``, under the write token."""
+        return self.with_context(**{WRITE_CONTEXT: WRITE_TOKEN})._liwan_save(revision, vals)
+
     def action_cancel(self, revision):
         """Cancel a draft custody at ``revision``; an issued one is closed, never cancelled."""
         self._liwan_require_draft()
@@ -162,7 +192,7 @@ class LiwanHrCustody(models.Model):
             raise ApiError(409, 'conflict', 'a draft claim is filed against this custody; cancel or move it first')
         if self._liwan_has_pending_payment():
             raise ApiError(409, 'conflict', 'a payment waiting for finance is filed against this custody; finance cancels it first')
-        return self.with_context(**{WRITE_CONTEXT: WRITE_TOKEN})._liwan_save(revision, {'state': 'cancelled'})
+        return self._liwan_book(revision, {'state': 'cancelled'})
 
     def _liwan_has_pending_payment(self):
         """Whether a payment of this draft custody waits for finance: none without the finance bridge, which overrides it."""

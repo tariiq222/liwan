@@ -12,15 +12,12 @@ from odoo.addons.liwan_api.controllers.common import (
 )
 from odoo.addons.liwan_api.serializers.common import ref
 from odoo.addons.liwan_finance.controllers.write_support import company_records
+from odoo.addons.liwan_hr.controllers.expenses.settings import current_settings
 from odoo.addons.liwan_hr.serializers.assets.common import reject_unknown
 
 FEATURES = ('hr.enabled', 'hr.expenses', 'finance.enabled')
 SETTINGS = 'liwan.hr.expense.settings'
 FIELDS = ('journal_id', 'employee_payable_account_id', 'custody_account_id')
-
-
-def _current():
-    return request.env[SETTINGS]._liwan_current() or request.env[SETTINGS].new({'company_id': request.env.company.id})
 
 
 def _dump(settings):
@@ -54,9 +51,9 @@ class HrExpenseFinanceSettingsController(http.Controller):
     @http.route('/api/v1/hr/expenses/finance-settings', type='json2', auth='user', methods=['GET'], readonly=False)
     @api_handler
     @requires_feature(*FEATURES, operation='read')
-    @requires_capability('hr.expenses.config', 'hr.expenses.post', 'finance.setup.read', match='any')
+    @requires_capability('hr.expenses.config', 'hr.expenses.post', match='any')
     def get_finance_settings(self, **_):
-        return _dump(_current())
+        return _dump(current_settings())
 
     @http.route('/api/v1/hr/expenses/finance-settings', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler

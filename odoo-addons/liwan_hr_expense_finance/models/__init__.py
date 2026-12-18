@@ -6,4 +6,5 @@ from . import (
     expense_claim,
     expense_custody,
     expense_settings,
+    tenant_export,
 )

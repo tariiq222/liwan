@@ -6,9 +6,8 @@
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',
-    # The bridge between two applications (spec 2.1, rank 5): liwan_hr owns claims and custody up to approval, liwan_finance
-    # the posting gate. The bridge adds the states after approval, the accounting mapping and the routes that post, pay,
-    # issue, take back and close. It defines no model of its own and uses no sudo().
+    # Bridge (rank 5): liwan_hr owns claims and custody up to approval, liwan_finance the posting gate; the bridge adds
+    # the states after approval, the accounting mapping and the routes that post, pay, issue, take back and close.
     'depends': ['liwan_hr', 'liwan_finance'],
     'data': [
         'security/ir.model.access.csv',
