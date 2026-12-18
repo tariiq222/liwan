@@ -191,6 +191,10 @@ class LiwanHrCustody(models.Model):
         """Save ``vals`` of a booking step (the state and the accounting links) at ``revision``, under the write token."""
         return self.with_context(**{WRITE_CONTEXT: WRITE_TOKEN})._liwan_save(revision, vals)
 
+    def _liwan_book_or_touch(self, booked, revision, vals):
+        """``_liwan_book`` once the booking is done, else only touch the row (see ``_liwan_save_or_touch``)."""
+        return self.with_context(**{WRITE_CONTEXT: WRITE_TOKEN})._liwan_save_or_touch(booked, revision, vals)
+
     def _liwan_begin(self, revision, state):
         """Re-read the custody, require it at ``revision`` in ``state`` (else 409) and custody on; the company's settings."""
         self.invalidate_recordset()
@@ -227,6 +231,7 @@ class LiwanHrCustody(models.Model):
     def action_cancel(self, revision):
         """Cancel a draft custody at ``revision``; an issued one is closed, never cancelled."""
         self._liwan_require_draft()
+        self._liwan_lock()
         # Existence only: a draft claim is its claimant's own, so the custody manager's record rules never show it.
         self.env['liwan.hr.expense.claim'].flush_model(['custody_id', 'state'])
         self.env.cr.execute(

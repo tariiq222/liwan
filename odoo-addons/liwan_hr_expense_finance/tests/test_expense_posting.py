@@ -209,7 +209,7 @@ class TestExpensePosting(ExpenseFinanceCase):
         draft = self.env['account.move'].browse(first.json()['finance']['draft_entry_id'])
         self.assertEqual((draft.state, draft._liwan_posting_kind().name), ('draft', 'expense_receipt'))
         claim.invalidate_recordset()
-        self.assertEqual((claim.state, bool(claim.liwan_move_id), claim.revision), ('approved', False, 1))
+        self.assertEqual((claim.state, bool(claim.liwan_move_id), claim.revision), ('approved', False, 2))
         with self.assertRaises(UserError):
             draft.write({'ref': 'Not from the claim'})
         self.assertEqual(self._post(claim).status_code, 403)

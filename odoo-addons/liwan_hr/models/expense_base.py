@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, fields, models
 from odoo.exceptions import LockError
+from odoo.tools import SQL
 
 from .expense_constants import WRITE_CONTEXT, WRITE_TOKEN
 from odoo.addons.liwan_api.controllers.common import ApiError
@@ -42,8 +43,13 @@ class LiwanHrExpenseRevisioned(models.AbstractModel):
         change that read an older snapshot fails on the lock instead of passing a stale check.
         """
         self._liwan_lock()
-        self.env.cr.execute(f'UPDATE {self._table} SET revision = revision + 1 WHERE id = %s', [self.id])
+        self.env.cr.execute(SQL('UPDATE %s SET revision = revision + 1 WHERE id = %s', SQL.identifier(self._table), self.id))
         self.invalidate_recordset(['revision'])
+
+    def _liwan_save_or_touch(self, booked, revision, vals):
+        """Save ``vals`` once the booking is done; a booking still waiting for finance only touches the row, so a stale
+        snapshot cannot decide on it meanwhile."""
+        return self._liwan_save(revision, vals) if booked else self._liwan_touch()
 
     def _liwan_save(self, revision, vals):
         """Write ``vals`` at ``revision`` and bump it; a stale revision is a 409."""

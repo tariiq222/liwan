@@ -78,8 +78,7 @@ class LiwanHrExpenseClaim(models.Model):
         journal, lines = claim._liwan_posting_lines()
         entry = [{key: value for key, value in line.items() if key != 'employee_id'} for line in lines]
         move = stage_or_post(claim, 'expense_receipt', journal, claim.date, {'ref': claim.name}, lines=entry)
-        if move.state == 'posted':
-            claim._liwan_save(revision, {'state': 'posted', 'liwan_move_id': move.id})
+        claim._liwan_save_or_touch(move.state == 'posted', revision, {'state': 'posted', 'liwan_move_id': move.id})
         return move
 
     def action_pay(self, revision, journal, day):

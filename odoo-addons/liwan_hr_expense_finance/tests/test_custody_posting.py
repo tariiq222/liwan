@@ -173,7 +173,7 @@ class TestCustodyPosting(ExpenseFinanceCase):
         draft = self.env['account.payment'].browse(first.json()['finance']['draft_payment_id'])
         self.assertEqual((draft.state, draft._liwan_posting_kind().name), ('draft', 'custody_issue'))
         custody.invalidate_recordset()
-        self.assertEqual((custody.state, bool(custody.liwan_payment_id), custody.revision), ('draft', False, 1))
+        self.assertEqual((custody.state, bool(custody.liwan_payment_id), custody.revision), ('draft', False, 2))
         self.assertEqual(self._issue(custody).status_code, 403)
         finisher = self._user('ef_finisher', ['liwan_hr.role_expense_officer'])
         done = self._issue(custody, finisher)

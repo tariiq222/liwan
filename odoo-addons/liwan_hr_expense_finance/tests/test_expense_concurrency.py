@@ -1,4 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from psycopg2.errors import SerializationFailure
@@ -158,6 +159,47 @@ class TestExpenseConcurrency(TransactionCase):
                 self._assert_busy(loser.action_save_finance, {'custody_account_id': False}, loser._liwan_current().revision)
                 second.rollback()
                 first.rollback()
+        finally:
+            self._cleanup(fixture)
+
+    def test_a_refusal_on_a_snapshot_taken_before_a_staged_post_cannot_orphan_the_staged_entry(self):
+        fixture = self._fixture()
+        staged = Mock(state='draft')
+        try:
+            with self.registry.cursor() as first, self.registry.cursor() as second:
+                winner = self._env(first, fixture)['liwan.hr.expense.claim'].browse(fixture['claim'])
+                loser = self._env(second, fixture)['liwan.hr.expense.claim'].browse(fixture['claim'])
+                revision = winner.revision
+                second.execute('SELECT 1')
+                with patch('odoo.addons.liwan_hr_expense_finance.models.expense_claim.stage_or_post', return_value=staged):
+                    winner.action_post(revision)
+                first.commit()
+                self._assert_busy(loser.action_refuse, revision, 'late')
+                second.rollback()
+            with self.registry.cursor() as cursor:
+                cursor.execute('SELECT state, revision FROM liwan_hr_expense_claim WHERE id = %s', [fixture['claim']])
+                self.assertEqual(cursor.fetchone(), ('approved', revision + 1))
+        finally:
+            self._cleanup(fixture)
+
+    def test_a_cancel_of_a_draft_custody_on_a_snapshot_taken_before_a_staged_issue_is_told_to_retry(self):
+        fixture = self._fixture()
+        staged = Mock(state='draft')
+        try:
+            with self.registry.cursor() as first, self.registry.cursor() as second:
+                winner = self._env(first, fixture)['liwan.hr.custody'].browse(fixture['custodies'][0])
+                loser = self._env(second, fixture)['liwan.hr.custody'].browse(fixture['custodies'][0])
+                revision = winner.revision
+                journal = self._env(first, fixture)['account.journal'].browse(fixture['bank'])
+                second.execute('SELECT 1')
+                with patch('odoo.addons.liwan_hr_expense_finance.models.expense_custody.stage_or_post', return_value=staged):
+                    winner.action_issue(revision, journal, DAY)
+                first.commit()
+                self._assert_busy(loser.action_cancel, revision)
+                second.rollback()
+            with self.registry.cursor() as cursor:
+                cursor.execute('SELECT state, revision FROM liwan_hr_custody WHERE id = %s', [fixture['custodies'][0]])
+                self.assertEqual(cursor.fetchone(), ('draft', revision + 1))
         finally:
             self._cleanup(fixture)
 

@@ -37,8 +37,7 @@ class LiwanHrCustody(models.Model):
         require_payment_journal(journal, self.company_id)
         self._liwan_check_limit(self.employee_id, self.amount, exclude=self)
         payment = stage_or_post(self, 'custody_issue', journal, day, payment_values(self.employee_id, self.amount, self.name, settings.custody_account_id, outbound=True))
-        if payment.state != 'draft':
-            self._liwan_book(revision, {'state': 'issued', 'issued_at': fields.Datetime.now(), 'liwan_payment_id': payment.id})
+        self._liwan_book_or_touch(payment.state != 'draft', revision, {'state': 'issued', 'issued_at': fields.Datetime.now(), 'liwan_payment_id': payment.id})
         return payment
 
     def action_return(self, revision, journal, day, amount, note=None):
