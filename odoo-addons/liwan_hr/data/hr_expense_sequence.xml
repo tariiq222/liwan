@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo noupdate="1">
+    <!-- One system-wide counter per record kind: a number is never reused, and every company draws from it.
+         ``company_id`` stays empty so no company owns the row. -->
+    <record id="sequence_hr_expense_claim" model="ir.sequence">
+        <field name="name">Expense claims</field>
+        <field name="code">liwan.hr.expense.claim</field>
+        <field name="prefix">EXP/</field>
+        <field name="padding">5</field>
+        <field name="company_id" eval="False"/>
+    </record>
+    <record id="sequence_hr_custody" model="ir.sequence">
+        <field name="name">Custody</field>
+        <field name="code">liwan.hr.custody</field>
+        <field name="prefix">CUS/</field>
+        <field name="padding">5</field>
+        <field name="company_id" eval="False"/>
+    </record>
+</odoo>

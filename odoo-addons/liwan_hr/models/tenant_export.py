@@ -193,6 +193,84 @@ WARNING_SETTINGS_FIELDS = (
     'create_date',
     'write_date',
 )
+EXPENSE_CATEGORY_FIELDS = (
+    'id',
+    'company_id',
+    'name',
+    'code',
+    'sequence',
+    'requires_receipt',
+    'active',
+    'create_date',
+    'write_date',
+)
+EXPENSE_SETTINGS_FIELDS = (
+    'id',
+    'company_id',
+    'claim_approval',
+    'claim_threshold',
+    'process_id',
+    'receipt_required',
+    'receipt_threshold',
+    'custody',
+    'custody_limit_per_employee',
+    'revision',
+    'create_date',
+    'write_date',
+)
+EXPENSE_CLAIM_FIELDS = (
+    'id',
+    'name',
+    'employee_id',
+    'company_id',
+    'date',
+    'state',
+    'funding',
+    'custody_id',
+    'total',
+    'approval_mode',
+    'submitted_at',
+    'decided_by_id',
+    'decided_at',
+    'refusal_reason',
+    'create_date',
+    'write_date',
+)
+EXPENSE_LINE_FIELDS = (
+    'id',
+    'claim_id',
+    'company_id',
+    'date',
+    'category_id',
+    'description',
+    'merchant',
+    'amount',
+    'create_date',
+    'write_date',
+)
+CUSTODY_FIELDS = (
+    'id',
+    'name',
+    'employee_id',
+    'company_id',
+    'amount',
+    'purpose',
+    'state',
+    'issued_at',
+    'create_date',
+    'write_date',
+)
+CUSTODY_RETURN_FIELDS = (
+    'id',
+    'custody_id',
+    'company_id',
+    'date',
+    'amount',
+    'note',
+    'state',
+    'create_date',
+    'write_date',
+)
 
 COMPENSATION_MODELS = (
     'liwan.hr.compensation',
@@ -258,6 +336,29 @@ class LiwanHrTenantExport(models.AbstractModel):
             model_dataset(
                 self.env, APP, 'hr_warning_settings', 'Warning settings', 'liwan.hr.warning.settings',
                 fields=WARNING_SETTINGS_FIELDS,
+            ),
+            model_dataset(
+                self.env, APP, 'hr_expense_categories', 'Expense categories', 'liwan.hr.expense.category',
+                fields=EXPENSE_CATEGORY_FIELDS,
+            ),
+            model_dataset(
+                self.env, APP, 'hr_expense_settings', 'Expense settings', 'liwan.hr.expense.settings',
+                fields=EXPENSE_SETTINGS_FIELDS,
+            ),
+            model_dataset(
+                self.env, APP, 'hr_expense_claims', 'Expense claims', 'liwan.hr.expense.claim',
+                fields=EXPENSE_CLAIM_FIELDS,
+            ),
+            model_dataset(
+                self.env, APP, 'hr_expense_lines', 'Expense claim lines', 'liwan.hr.expense.line',
+                fields=EXPENSE_LINE_FIELDS,
+            ),
+            model_dataset(
+                self.env, APP, 'hr_custody', 'Custody', 'liwan.hr.custody', fields=CUSTODY_FIELDS,
+            ),
+            model_dataset(
+                self.env, APP, 'hr_custody_returns', 'Custody returns', 'liwan.hr.custody.return',
+                fields=CUSTODY_RETURN_FIELDS,
             ),
         ]
 

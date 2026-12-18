@@ -18,7 +18,7 @@ const INCLUDED = ['tasks.enabled', 'chat.enabled', 'meetings.enabled', 'ai.enabl
 const SOLD = ['crm.enabled', 'inbox.enabled', 'hr.enabled', 'finance.enabled', 'pmo.enabled', 'appointments.enabled', 'sales.enabled', 'helpdesk.enabled', 'telephony.enabled']
 /** Every key of one sold application (the keys of the catalog tier), used to prove a purchase opens only its own. */
 const KEYS_OF: Record<string, string[]> = {
-  people: ['hr.enabled', 'hr.recruitment', 'hr.shifts', 'hr.onboarding', 'hr.offboarding', 'hr.assets', 'hr.warnings', 'hr.insurance', 'hr.payroll'],
+  people: ['hr.enabled', 'hr.recruitment', 'hr.shifts', 'hr.onboarding', 'hr.offboarding', 'hr.assets', 'hr.warnings', 'hr.insurance', 'hr.payroll', 'hr.expenses', 'hr.custody'],
   finance: ['finance.enabled'],
   projects: ['pmo.enabled', 'pmo.change_control', 'pmo.baselines', 'pmo.evm'],
 }

@@ -1,0 +1,53 @@
+{
+  "allowed_actions": [
+    "withdraw"
+  ],
+  "approval": {
+    "can_review": false,
+    "mode": "manager",
+    "request_id": null,
+    "state": null,
+    "steps": []
+  },
+  "approval_mode": "manager",
+  "currency": "SAR",
+  "custody": null,
+  "date": "2026-12-01",
+  "decided_at": null,
+  "decided_by": null,
+  "employee": {
+    "id": 1,
+    "name": "Expense Claimant"
+  },
+  "finance": null,
+  "funding": "out_of_pocket",
+  "id": 1,
+  "line_count": 1,
+  "lines": [
+    {
+      "amount": 45.5,
+      "attachments": [
+        {
+          "id": 3,
+          "mimetype": "application/pdf",
+          "name": "receipt.pdf",
+          "url": "/api/v1/hr/expenses/claims/1/lines/1/attachments/3/download"
+        }
+      ],
+      "category": {
+        "id": 2,
+        "name": "Travel"
+      },
+      "date": "2026-12-01",
+      "description": "Taxi to the client",
+      "id": 1,
+      "merchant": "City Taxi"
+    }
+  ],
+  "name": "EXP/0001",
+  "refusal_reason": null,
+  "revision": 3,
+  "state": "submitted",
+  "submitted_at": "2026-01-01T00:00:00Z",
+  "total": 45.5
+}

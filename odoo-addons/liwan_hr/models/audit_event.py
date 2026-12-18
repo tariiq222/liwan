@@ -70,6 +70,13 @@ TRACKED_FIELDS = {
     'liwan.hr.insurance.settings': ((
         'insurance_visibility', 'insurance_expiry_alert_days', 'insurance_require_dependent_id',
     ), ()),
+    # Expenses: the company policy and the value list of categories; claims and custody are not audited here, their
+    # lifecycle (who decided, when, why) is on the record itself.
+    'liwan.hr.expense.settings': ((
+        'claim_approval', 'claim_threshold', 'process_id', 'receipt_required', 'receipt_threshold', 'custody',
+        'custody_limit_per_employee',
+    ), ()),
+    'liwan.hr.expense.category': (('name', 'sequence', 'requires_receipt', 'active'), ()),
 }
 
 # A refusal names the fields the caller tried to write and nothing else: the record still holds the values the
@@ -122,6 +129,9 @@ ACTIONS = {
     'dependent_ended': ('liwan.hr.insurance.dependent', SELF_AUTHORIZED),
     'dependent_cancelled': ('liwan.hr.insurance.dependent', SELF_AUTHORIZED),
     'insurance_settings_changed': ('liwan.hr.insurance.settings', 'hr.insurance.manage'),
+    'expense_settings_changed': ('liwan.hr.expense.settings', 'hr.expenses.config'),
+    'expense_category_created': ('liwan.hr.expense.category', 'hr.expenses.config'),
+    'expense_category_changed': ('liwan.hr.expense.category', 'hr.expenses.config'),
 }
 # The warning trail is never listed with the payroll audit: it is confidential to the warnings capabilities.
 WARNING_MODELS = ('liwan.hr.warning', 'liwan.hr.warning.type', 'liwan.hr.warning.settings')
@@ -130,7 +140,9 @@ INSURANCE_MODELS = (
     'liwan.hr.insurance.provider', 'liwan.hr.insurance.plan', 'liwan.hr.insurance.enrollment',
     'liwan.hr.insurance.dependent', 'liwan.hr.insurance.settings',
 )
-NON_PAYROLL_MODELS = WARNING_MODELS + INSURANCE_MODELS
+# Nor is the expense trail: it belongs to the expense configuration capability.
+EXPENSE_MODELS = ('liwan.hr.expense.settings', 'liwan.hr.expense.category')
+NON_PAYROLL_MODELS = WARNING_MODELS + INSURANCE_MODELS + EXPENSE_MODELS
 # Actions logged ahead of the record's unlink, inside the caller's savepoint: the old side keeps the values.
 DELETE_ACTIONS = frozenset({'gosi_rate_deleted', 'bank_profile_deleted', 'run_cancelled'})
 PAYROLL_ACTION_SELECTION = [
@@ -177,7 +189,14 @@ INSURANCE_ACTION_SELECTION = [
     ('dependent_cancelled', 'Insurance dependent cancelled'),
     ('insurance_settings_changed', 'Insurance settings changed'),
 ]
-ACTION_SELECTION = PAYROLL_ACTION_SELECTION + WARNING_ACTION_SELECTION + INSURANCE_ACTION_SELECTION
+EXPENSE_ACTION_SELECTION = [
+    ('expense_settings_changed', 'Expense settings changed'),
+    ('expense_category_created', 'Expense category created'),
+    ('expense_category_changed', 'Expense category changed'),
+]
+ACTION_SELECTION = (
+    PAYROLL_ACTION_SELECTION + WARNING_ACTION_SELECTION + INSURANCE_ACTION_SELECTION + EXPENSE_ACTION_SELECTION
+)
 
 
 def _render(record, name):

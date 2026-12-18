@@ -1,0 +1,36 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo import api, fields, models
+
+from .expense_constants import WRITE_CONTEXT, WRITE_TOKEN
+from odoo.addons.liwan_api.controllers.common import ApiError
+
+
+class LiwanHrExpenseRevisioned(models.AbstractModel):
+    """What the expense and custody records share: a revision a writer must read before saving, and the capability test."""
+
+    _name = 'liwan.hr.expense.revisioned'
+    _description = 'LiwanOS HR expense record with a revision'
+
+    revision = fields.Integer(required=True, default=1)
+
+    _revision_positive = models.Constraint('CHECK(revision > 0)', 'a saved revision must be positive')
+
+    @api.model
+    def _liwan_can(self, key, company):
+        return self.env.is_superuser() or self.env['liwan.access.service']._liwan_has_capability(
+            self.env.user, key, company=company,
+        )
+
+    def _liwan_open(self):
+        """The superuser, or an action method that holds the write token."""
+        return self.env.is_superuser() or self.env.context.get(WRITE_CONTEXT) is WRITE_TOKEN
+
+    def _liwan_save(self, revision, vals):
+        """Write ``vals`` at ``revision`` and bump it; a stale revision is a 409."""
+        self.ensure_one()
+        self.lock_for_update()
+        self.invalidate_recordset()
+        if revision != self.revision:
+            raise ApiError(409, 'conflict', 'the record changed; reload before saving')
+        self.write({**vals, 'revision': revision + 1})
+        return self

@@ -1,0 +1,23 @@
+{
+  "items": [
+    {
+      "active": true,
+      "finance": null,
+      "id": 1,
+      "name": "Travel",
+      "requires_receipt": null,
+      "revision": 1,
+      "sequence": 10
+    },
+    {
+      "active": true,
+      "finance": null,
+      "id": 2,
+      "name": "Meals",
+      "requires_receipt": null,
+      "revision": 1,
+      "sequence": 20
+    }
+  ],
+  "total": 2
+}
