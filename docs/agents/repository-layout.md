@@ -53,6 +53,11 @@ application declares its AI agent and tools in its own addon (see `liwan_ai` bel
   `409 tax_mode_locked` once stock would refuse the change. A new establishment starts at "price includes tax",
   and every purchase tax without an override is set to "tax added" at install and after a chart is loaded. It has
   no `sudo()`.
+- `odoo-addons/liwan_api_stock` (bridge, rank 5, `auto_install` on `liwan_api` and stock `stock`) owns the
+  invariant that every company, branches and archived ones included, has one warehouse: stock creates one for
+  the first company only, so `res.company.create` creates the missing one through stock's own
+  `stock.warehouse.create` and `post_init_hook` backfills the existing companies. It defines no model and has no
+  `sudo()`.
 - `odoo-addons/liwan_notify` (shared service, rank 3) owns the notification bell:
   the generic `mail.message` columns `liwan_notification`, `liwan_notification_kind`
   and `liwan_notification_key` with its unique index, the `liwan.notify.registry`

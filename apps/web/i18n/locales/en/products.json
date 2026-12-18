@@ -100,8 +100,11 @@
         "list_price": "The price is not valid",
         "description": "The description is not valid",
         "image": "The system did not accept this image. Make sure it really is a JPEG or PNG",
-        "taxes": "The system did not accept this tax"
-      }
+        "taxes": "The system did not accept this tax",
+        "productInUse": "Inventory tracking cannot be turned off and the product type cannot change: the product holds stock or has open moves."
+      },
+      "trackInventory": "Track inventory",
+      "trackInventoryHint": "Turn on to have the system keep this product's balance and enforce the inventory settings on it."
     },
     "settings": {
       "readOnlyTitle": "Settings are view only",

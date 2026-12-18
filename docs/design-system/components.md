@@ -744,3 +744,29 @@ Storybook هو فهرس المكونات الملزم، وقاعدة ما يُش
 | `apps/web/app/components/telephony/TelephonyQueueReportTable.vue` | عرض عدد المكالمات والرد والتخلي ومتوسط الانتظار والتحدث بحسب الطابور أو الموظف أو تاريخ المكالمة | SharedListCard، SharedDataTable |
 | `apps/web/app/components/telephony/TelephonyReportSchedulesCard.vue` | جداول تقارير الطوابير وموعد الإرسال القادم وحالة آخر تشغيل | SharedListCard، SharedDataTable، SharedStatusBadge، UButton |
 | `apps/web/app/components/telephony/TelephonyReportScheduleForm.vue` | ضبط توقيت تقرير دوري ونطاقه واختيار مستلمين مخولين داخل الشركة | SharedFormSection، SharedFormActions، SharedSettingRow، SharedUnsavedChanges، USelectMenu، UFormField، UInput، USelect، USwitch، UButton، UAlert |
+
+## مكونات المخزون
+
+تطبيق المخزون صفحات قوائم وسجل وإنشاء وإعدادات محلية للتطبيق (`components/inventory`)؛ يتشارك قوائمه `InventoryListCard`، وتأتي بنوده من `SharedProductPicker`. لا قصص لها لأنها ليست في `STORYBOOK_COMPONENTS` (لا تعاد في تطبيق آخر).
+
+| المكوّن | الوظيفة | القصة | مكونات الأساس |
+|---|---|---|---|
+| `apps/web/app/components/inventory/InventoryListCard.vue` | بطاقة كل قوائم المخزون: شريط التصفية والبحث والجدول وحالتا الفراغ والخطأ والترقيم، وخلايا الجدول من القائمة نفسها | — | SharedListCard, SharedFilterBar, UInput, SharedPageState, SharedEmptyState, SharedDataTable, SharedListFooter |
+| `apps/web/app/components/inventory/InventoryStockList.vue` | قائمة المخزون الحالي: منتج وموقع وكمية ومحجوز ومتاح، وشارة للرصيد السالب، والتصفية في الرابط | — | SharedForbiddenState, SharedFilterField, USelect, UCheckbox, SharedStatusBadge |
+| `apps/web/app/components/inventory/InventoryMoveList.vue` | سجل حركات المخزون للقراءة فقط بنوع وحالة ومرجع يفتح مستند الحركة | — | SharedForbiddenState, SharedFilterField, USelect, SharedStatusBadge |
+| `apps/web/app/components/inventory/InventoryPickingList.vue` | قائمة مستندات المخزون (استلام وتسليم وتحويل داخلي) وخلفية لوحة التحويل الجديد | — | SharedForbiddenState, SharedFilterField, USelect, SharedStatusBadge |
+| `apps/web/app/components/inventory/InventoryAdjustmentList.vue` | قائمة بنود الجرد المطبّقة: قبل الجرد والمعدود والفرق | — | SharedForbiddenState |
+| `apps/web/app/components/inventory/InventoryScrapList.vue` | قائمة الإتلاف المنفّذ بالكمية والسبب | — | SharedForbiddenState |
+| `apps/web/app/components/inventory/InventoryWarehouseList.vue` | قائمة المستودعات للعرض فقط | — | SharedForbiddenState, SharedListCard, SharedPageState, SharedEmptyState, SharedDataTable |
+| `apps/web/app/components/inventory/InventoryLocationList.vue` | قائمة المواقع بتصفية الاستخدام والأرشيف وخلفية لوحة الموقع الجديد | — | SharedForbiddenState, SharedFilterField, USelect, UCheckbox, SharedStatusBadge |
+| `apps/web/app/components/inventory/InventoryLinesEditor.vue` | بنود تحويل أو جرد: يُضاف المنتج من منتقي المنتجات ثم تُكتب الكمية أو العدد ويُحذف البند | — | UFormField, UInputNumber, UButton, SharedProductPicker |
+| `apps/web/app/components/inventory/InventoryTransferForm.vue` | لوحة إنشاء تحويل داخلي: الموقعان والموعد والملاحظة والبنود، ويُحفظ مسودة | — | SharedUnsavedChanges, UForm, SharedFormSection, USelect, SharedDateField, UTextarea, SharedFormActions |
+| `apps/web/app/components/inventory/InventoryCountForm.vue` | لوحة تطبيق جرد: الموقع والمنتجات المعدودة، ويُرفض إن تغيّر المخزون أثناء العد | — | SharedUnsavedChanges, UForm, SharedFormSection, USelect, UTextarea, SharedFormActions |
+| `apps/web/app/components/inventory/InventoryScrapForm.vue` | لوحة إتلاف مخزون: المنتج والموقع والكمية والسبب، وتُنفَّذ عند الحفظ | — | SharedUnsavedChanges, UForm, SharedFormSection, SharedProductPicker, USelect, UInputNumber, SharedFormActions |
+| `apps/web/app/components/inventory/InventoryLocationForm.vue` | إنشاء موقع داخلي أو تعديله: الاسم والموقع الأعلى | — | SharedUnsavedChanges, UForm, SharedFormSection, UInput, USelect, SharedFormActions |
+| `apps/web/app/components/inventory/InventoryPickingActions.vue` | إجراءات رأس مستند المخزون: تأكيد وحجز واعتماد وإلغاء، وما يعرضه الخادم فقط | — | UButton |
+| `apps/web/app/components/inventory/InventoryPickingBody.vue` | جسم مستند المخزون: رفض آخر إجراء وتأكيد الإلغاء والاعتماد بالكميات المنجزة والتفاصيل والبنود | — | SharedInlineConfirm, SharedRecordSection, SharedPropertyRow, SharedDataTable, UInputNumber |
+| `apps/web/app/components/inventory/InventoryRefusal.vue` | رفض عملية مخزون بنص مفهوم، وتحته قائمة المنتجات والمواقع حين يكون الرفض رصيدًا سالبًا | — | UAlert, InventoryNegativeItems |
+| `apps/web/app/components/inventory/InventoryNegativeItems.vue` | قائمة المنتجات والمواقع التي يذكرها رفض الرصيد السالب مع رصيد كل منها | — | — |
+| `apps/web/app/components/inventory/InventoryNegativeStockCard.vue` | بطاقة سياسة الرصيد السالب (منع أو سماح) بحفظ برقم المراجعة وقائمة الأرصدة السالبة القائمة عند رفض المنع | — | SharedSettingsCard, SharedOptionCards, InventoryNegativeItems |
+| `apps/web/app/components/inventory/InventoryPresetsCard.vue` | بطاقة قوالب القطاع لإعدادات المخزون: معاينة التغيير وتأكيد مضمّن | — | SharedSettingsCard, SharedOptionCards, SharedInlineConfirm, UAlert |

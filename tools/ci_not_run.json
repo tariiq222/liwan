@@ -75,6 +75,7 @@
         "e2e/tests/hr-expenses.e2e.ts",
         "e2e/tests/inbox-channel-opportunity-mode.e2e.ts",
         "e2e/tests/inbox-opportunity.e2e.ts",
+        "e2e/tests/inventory-journey.e2e.ts",
         "e2e/tests/operations-register.e2e.ts",
         "e2e/tests/projects-register.e2e.ts",
         "e2e/tests/tasks-register.e2e.ts"

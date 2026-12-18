@@ -24,6 +24,7 @@
     "liwan_sales": 4,
     "liwan_helpdesk": 4,
     "liwan_telephony": 4,
+    "liwan_inventory": 4,
     "liwan_meetings_pmo": 5,
     "liwan_crm_tasks": 5,
     "liwan_crm_meetings": 5,
@@ -43,6 +44,7 @@
     "liwan_sales_crm": 5,
     "liwan_sales_finance": 5,
     "liwan_api_account": 5,
+    "liwan_api_stock": 5,
     "liwan_products_account": 5,
     "liwan_payments_customers": 5,
     "liwan_integrations_payments": 5,
@@ -228,6 +230,17 @@
       "composables": [
         "composables/useSoftphone",
         "composables/telephony/*"
+      ]
+    },
+    "inventory": {
+      "components": [
+        "inventory"
+      ],
+      "pages": [
+        "inventory"
+      ],
+      "composables": [
+        "composables/inventory/*"
       ]
     }
   },

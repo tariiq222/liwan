@@ -21,13 +21,22 @@ const PRODUCT = {
 }
 const PICK = { id: 9, name: 'Haircut', type: 'service', ...PRICE }
 
+describe('the inventory contribution', () => {
+  it('is an optional boolean on the product and on its writes', () => {
+    expect(ProductSchema.parse({ ...PRODUCT, track_inventory: true }).track_inventory).toBe(true)
+    expect(() => ProductSchema.parse({ ...PRODUCT, track_inventory: 'yes' })).toThrow()
+    expect(ProductCreateSchema.parse({ name: 'Oil', type: 'goods', track_inventory: true }).track_inventory).toBe(true)
+    expect(ProductPatchSchema.parse({ track_inventory: false }).track_inventory).toBe(false)
+  })
+})
+
 describe('ProductSchema', () => {
   it('accepts the serializer fields, with or without the tax contribution', () => {
     expect(ProductSchema.parse(PRODUCT)).toEqual(PRODUCT)
     const { taxes: _taxes, ...untaxed } = PRODUCT
     expect(ProductSchema.parse(untaxed).taxes).toBeUndefined()
     expect(Object.keys(ProductSchema.shape).sort()).toEqual(
-      ['active', 'company', 'description', 'has_image', 'id', 'list_price', 'name', 'price', 'taxes', 'type'],
+      ['active', 'company', 'description', 'has_image', 'id', 'list_price', 'name', 'price', 'taxes', 'track_inventory', 'type'],
     )
     expect(() => ProductSchema.parse({ ...PRODUCT, image: null })).toThrow()
     expect(() => ProductSchema.parse({ ...PRODUCT, has_image: undefined })).toThrow()

@@ -1,0 +1,39 @@
+{
+  "items": [
+    {
+      "counted": 14.0,
+      "date": "2026-01-01T00:00:00Z",
+      "difference": 4.0,
+      "id": 1,
+      "location": {
+        "id": 3,
+        "name": "INVR/Stock"
+      },
+      "previous": 10.0,
+      "product": {
+        "id": 2,
+        "name": "Count goods"
+      },
+      "reference": "Stock count",
+      "unit": "Units"
+    },
+    {
+      "counted": 5.0,
+      "date": "2026-01-01T00:00:00Z",
+      "difference": 5.0,
+      "id": 4,
+      "location": {
+        "id": 3,
+        "name": "INVR/Stock"
+      },
+      "previous": 0.0,
+      "product": {
+        "id": 5,
+        "name": "Count other"
+      },
+      "reference": "Stock count",
+      "unit": "Units"
+    }
+  ],
+  "total": 2
+}

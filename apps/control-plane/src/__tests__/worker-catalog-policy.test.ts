@@ -83,7 +83,7 @@ describe('worker catalog policy wire', () => {
     expect(calls[0].policyBytes && JSON.parse(calls[0].policyBytes.toString()).modules).toEqual([
       'liwan_core', 'liwan_platform', 'liwan_api', 'liwan_documents', 'liwan_operations',
       'liwan_ai', 'liwan_chat', 'liwan_integrations_sa', 'liwan_meetings', 'liwan_payments', 'liwan_tasks',
-      'liwan_crm', 'liwan_inbox', 'liwan_pmo', 'liwan_hr', 'liwan_finance', 'liwan_appointments', 'liwan_sales', 'liwan_helpdesk', 'liwan_telephony',
+      'liwan_crm', 'liwan_inbox', 'liwan_pmo', 'liwan_hr', 'liwan_finance', 'liwan_appointments', 'liwan_sales', 'liwan_helpdesk', 'liwan_telephony', 'liwan_inventory',
     ])
   })
 })

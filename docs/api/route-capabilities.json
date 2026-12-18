@@ -6356,6 +6356,189 @@
       "handler": "read_test",
       "no_capability_reason": null
     },
+    "GET /api/v1/inventory/adjustments": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "list_adjustments",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/locations": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "list_locations",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/locations/{location_id}": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "get_location",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/moves": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "list_moves",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/pickings": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "list_pickings",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/pickings/{picking_id}": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "get_picking",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/scraps": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "list_scraps",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/settings": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read",
+        "inventory.settings.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "read_settings",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/settings/presets": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "read_presets",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/stock": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "list_stock",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/stock/products/{product_id}": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "get_product_stock",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/warehouses": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "list_warehouses",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/warehouses/{warehouse_id}": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "get_warehouse",
+      "no_capability_reason": null
+    },
     "GET /api/v1/mail/domain": {
       "addon": "liwan_notify",
       "auth": "user",
@@ -10019,6 +10202,48 @@
         "integrations.enabled"
       ],
       "handler": "patch_sender",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/inventory/locations/{location_id}": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "update_location",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/inventory/pickings/{picking_id}": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "update_picking",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/inventory/settings": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "write_settings",
       "no_capability_reason": null
     },
     "PATCH /api/v1/me/appearance": {
@@ -15716,6 +15941,146 @@
         "integrations.enabled"
       ],
       "handler": "send_test",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/inventory/adjustments": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "create_adjustment",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/inventory/locations": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "create_location",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/inventory/locations/{location_id}/archive": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "archive_location",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/inventory/locations/{location_id}/restore": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "restore_location",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/inventory/pickings": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "create_picking",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/inventory/pickings/{picking_id}/cancel": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "cancel_picking",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/inventory/pickings/{picking_id}/confirm": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "confirm_picking",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/inventory/pickings/{picking_id}/reserve": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "reserve_picking",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/inventory/pickings/{picking_id}/validate": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "validate_picking",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/inventory/scraps": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "create_scrap",
       "no_capability_reason": null
     },
     "POST /api/v1/mail/domain/start": {

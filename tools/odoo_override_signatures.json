@@ -693,6 +693,15 @@
           "decorators": [],
           "params": "self, soft ~ True",
           "body_sha256": "6f25d525f3ecf3a4"
+        },
+        {
+          "module": "stock_account",
+          "file": "addons/stock_account/models/account_move.py",
+          "line": 29,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self, soft ~ True",
+          "body_sha256": "84910d8a8a5cf6bd"
         }
       ]
     },
@@ -906,6 +915,15 @@
           "decorators": [],
           "params": "self, soft ~ True",
           "body_sha256": "6f25d525f3ecf3a4"
+        },
+        {
+          "module": "stock_account",
+          "file": "addons/stock_account/models/account_move.py",
+          "line": 29,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self, soft ~ True",
+          "body_sha256": "84910d8a8a5cf6bd"
         }
       ]
     },
@@ -1353,6 +1371,15 @@
           "decorators": [],
           "params": "self",
           "body_sha256": "55130e77cb21e034"
+        },
+        {
+          "module": "sale_stock",
+          "file": "addons/sale_stock/models/sale_order.py",
+          "line": 213,
+          "class": "SaleOrder",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "90015c58e4133fd9"
         }
       ]
     },
@@ -1372,6 +1399,81 @@
           "decorators": [],
           "params": "self",
           "body_sha256": "c8afb9156fe0bca6"
+        },
+        {
+          "module": "sale_stock",
+          "file": "addons/sale_stock/models/sale_order.py",
+          "line": 252,
+          "class": "SaleOrder",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "a7714af6a113a175"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_inventory",
+      "file": "odoo-addons/liwan_inventory/models/account_move_line.py",
+      "line": 8,
+      "class": "AccountMoveLine",
+      "model": "account.move.line",
+      "method": "_get_sale_stock_move",
+      "stock": [
+        {
+          "module": "sale_stock",
+          "file": "addons/sale_stock/models/account_move.py",
+          "line": 163,
+          "class": "AccountMoveLine",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "b0c5ca494428caab"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_inventory",
+      "file": "odoo-addons/liwan_inventory/models/sale_order_line.py",
+      "line": 8,
+      "class": "SaleOrderLine",
+      "model": "sale.order.line",
+      "method": "_action_launch_stock_rule",
+      "stock": [
+        {
+          "module": "sale_stock",
+          "file": "addons/sale_stock/models/sale_order_line.py",
+          "line": 385,
+          "class": "SaleOrderLine",
+          "decorators": [],
+          "params": "self, *, previous_product_uom_qty ~ False",
+          "body_sha256": "a096b528a4312dbb"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_inventory",
+      "file": "odoo-addons/liwan_inventory/models/stock_move.py",
+      "line": 13,
+      "class": "StockMove",
+      "model": "stock.move",
+      "method": "_action_done",
+      "stock": [
+        {
+          "module": "stock",
+          "file": "addons/stock/models/stock_move.py",
+          "line": 2244,
+          "class": "StockMove",
+          "decorators": [],
+          "params": "self, cancel_backorder ~ False",
+          "body_sha256": "5b49782947fc5978"
+        },
+        {
+          "module": "stock_account",
+          "file": "addons/stock_account/models/stock_move.py",
+          "line": 177,
+          "class": "StockMove",
+          "decorators": [],
+          "params": "self, cancel_backorder ~ False",
+          "body_sha256": "5a33ed1675895e0e"
         }
       ]
     },
@@ -2267,6 +2369,15 @@
           "decorators": [],
           "params": "self",
           "body_sha256": "87d0766210b82f25"
+        },
+        {
+          "module": "sale_stock",
+          "file": "addons/sale_stock/report/sale_report.py",
+          "line": 12,
+          "class": "SaleReport",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "db1f6bc174843139"
         }
       ]
     },
@@ -2286,6 +2397,15 @@
           "decorators": [],
           "params": "self",
           "body_sha256": "cfff17ad06a273d9"
+        },
+        {
+          "module": "sale_stock",
+          "file": "addons/sale_stock/report/sale_report.py",
+          "line": 17,
+          "class": "SaleReport",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "2d9f563211a740b5"
         }
       ]
     },
@@ -2305,6 +2425,15 @@
           "decorators": [],
           "params": "self",
           "body_sha256": "c0f6150f76a7aa2f"
+        },
+        {
+          "module": "sale_stock",
+          "file": "addons/sale_stock/models/sale_order.py",
+          "line": 298,
+          "class": "SaleOrder",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "b41de1d2a7b43337"
         }
       ]
     },

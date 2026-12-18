@@ -11,6 +11,8 @@ export interface ProductDraft {
   price: number | null
   taxId: number | null
   image: ProductImageChange
+  /** Whether stock is kept for the product; null while the form does not offer the switch (no inventory), so it is never sent. */
+  trackInventory: boolean | null
 }
 
 /** What the session may write: the definition (`products.manage`) and the price (`products.prices.manage`) are separate rights. */
@@ -28,6 +30,8 @@ export function productCreateBody(draft: ProductDraft, abilities: ProductAbiliti
     ...(description ? { description } : {}),
     ...(draft.image.kind === 'set' ? { image: draft.image.image } : {}),
     ...(draft.taxId !== null ? { taxes: [draft.taxId] } : {}),
+    // Only a goods product that asks for tracking sends the key; the default is off.
+    ...(draft.trackInventory ? { track_inventory: true } : {}),
   }
 }
 
@@ -41,6 +45,7 @@ function definitionPatch(product: Product, draft: ProductDraft): ProductPatch {
   // A product that carries several taxes is rewritten only when the user picks one; the same single tax is no change.
   const current = product.taxes ?? []
   if (draft.taxId !== null && !(current.length === 1 && current[0]!.id === draft.taxId)) patch.taxes = [draft.taxId]
+  if (draft.trackInventory !== null && draft.trackInventory !== (product.track_inventory ?? false)) patch.track_inventory = draft.trackInventory
   return patch
 }
 

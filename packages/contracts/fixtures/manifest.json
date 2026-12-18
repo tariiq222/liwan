@@ -1863,6 +1863,142 @@
       "route": "/api/v1/telephony/supervision",
       "status": 200,
       "schema": "TelephonySupervisionSchema"
+    },
+    {
+      "name": "inventory/warehouse-list",
+      "addon": "liwan_inventory",
+      "method": "GET",
+      "route": "/api/v1/inventory/warehouses",
+      "status": 200,
+      "schema": "InventoryWarehouseListSchema"
+    },
+    {
+      "name": "inventory/warehouse-detail",
+      "addon": "liwan_inventory",
+      "method": "GET",
+      "route": "/api/v1/inventory/warehouses/{id}",
+      "status": 200,
+      "schema": "InventoryWarehouseSchema"
+    },
+    {
+      "name": "inventory/location-list",
+      "addon": "liwan_inventory",
+      "method": "GET",
+      "route": "/api/v1/inventory/locations",
+      "status": 200,
+      "schema": "InventoryLocationListSchema"
+    },
+    {
+      "name": "inventory/location-detail",
+      "addon": "liwan_inventory",
+      "method": "GET",
+      "route": "/api/v1/inventory/locations/{id}",
+      "status": 200,
+      "schema": "InventoryLocationSchema"
+    },
+    {
+      "name": "inventory/location-create",
+      "addon": "liwan_inventory",
+      "method": "POST",
+      "route": "/api/v1/inventory/locations",
+      "status": 200,
+      "schema": "InventoryLocationSchema"
+    },
+    {
+      "name": "inventory/location-update",
+      "addon": "liwan_inventory",
+      "method": "PATCH",
+      "route": "/api/v1/inventory/locations/{id}",
+      "status": 200,
+      "schema": "InventoryLocationSchema"
+    },
+    {
+      "name": "inventory/stock-list",
+      "addon": "liwan_inventory",
+      "method": "GET",
+      "route": "/api/v1/inventory/stock",
+      "status": 200,
+      "schema": "InventoryStockListSchema"
+    },
+    {
+      "name": "inventory/product-stock",
+      "addon": "liwan_inventory",
+      "method": "GET",
+      "route": "/api/v1/inventory/stock/products/{id}",
+      "status": 200,
+      "schema": "InventoryProductStockSchema"
+    },
+    {
+      "name": "inventory/move-list",
+      "addon": "liwan_inventory",
+      "method": "GET",
+      "route": "/api/v1/inventory/moves",
+      "status": 200,
+      "schema": "InventoryMoveListSchema"
+    },
+    {
+      "name": "inventory/picking-list",
+      "addon": "liwan_inventory",
+      "method": "GET",
+      "route": "/api/v1/inventory/pickings",
+      "status": 200,
+      "schema": "InventoryPickingListSchema"
+    },
+    {
+      "name": "inventory/picking-detail",
+      "addon": "liwan_inventory",
+      "method": "GET",
+      "route": "/api/v1/inventory/pickings/{id}",
+      "status": 200,
+      "schema": "InventoryPickingDetailSchema"
+    },
+    {
+      "name": "inventory/picking-create",
+      "addon": "liwan_inventory",
+      "method": "POST",
+      "route": "/api/v1/inventory/pickings",
+      "status": 200,
+      "schema": "InventoryPickingDetailSchema"
+    },
+    {
+      "name": "inventory/picking-validate",
+      "addon": "liwan_inventory",
+      "method": "POST",
+      "route": "/api/v1/inventory/pickings/{id}/validate",
+      "status": 200,
+      "schema": "InventoryPickingDetailSchema"
+    },
+    {
+      "name": "inventory/adjustment-list",
+      "addon": "liwan_inventory",
+      "method": "GET",
+      "route": "/api/v1/inventory/adjustments",
+      "status": 200,
+      "schema": "InventoryAdjustmentListSchema"
+    },
+    {
+      "name": "inventory/adjustment-create",
+      "addon": "liwan_inventory",
+      "method": "POST",
+      "route": "/api/v1/inventory/adjustments",
+      "status": 200,
+      "schema": "InventoryAdjustmentListSchema"
+    },
+    {
+      "name": "inventory/scrap-list",
+      "addon": "liwan_inventory",
+      "method": "GET",
+      "route": "/api/v1/inventory/scraps",
+      "status": 200,
+      "schema": "InventoryScrapListSchema"
+    },
+    {
+      "name": "inventory/scrap-create",
+      "addon": "liwan_inventory",
+      "method": "POST",
+      "route": "/api/v1/inventory/scraps",
+      "status": 200,
+      "schema": "InventoryScrapSchema"
     }
   ]
 }

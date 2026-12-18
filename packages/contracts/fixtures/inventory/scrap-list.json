@@ -1,0 +1,53 @@
+{
+  "items": [
+    {
+      "date": "2026-01-01T00:00:00Z",
+      "id": 1,
+      "location": {
+        "id": 3,
+        "name": "INVR/Stock"
+      },
+      "name": "SP/00010",
+      "product": {
+        "id": 2,
+        "name": "Scrap other"
+      },
+      "quantity": 1.0,
+      "reason": null,
+      "unit": "Units"
+    },
+    {
+      "date": "2026-01-01T00:00:00Z",
+      "id": 4,
+      "location": {
+        "id": 3,
+        "name": "INVR/Stock"
+      },
+      "name": "SP/00009",
+      "product": {
+        "id": 5,
+        "name": "Scrap goods"
+      },
+      "quantity": 2.0,
+      "reason": "Wet",
+      "unit": "Units"
+    },
+    {
+      "date": "2026-01-01T00:00:00Z",
+      "id": 6,
+      "location": {
+        "id": 3,
+        "name": "INVR/Stock"
+      },
+      "name": "SP/00008",
+      "product": {
+        "id": 5,
+        "name": "Scrap goods"
+      },
+      "quantity": 1.0,
+      "reason": null,
+      "unit": "Units"
+    }
+  ],
+  "total": 3
+}

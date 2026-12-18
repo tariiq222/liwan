@@ -187,6 +187,18 @@
         "boolean:telephony.ivr",
         "limit:telephony.extensions"
       ]
+    },
+    {
+      "id": "inventory",
+      "name": "Inventory",
+      "description": "The Inventory application.",
+      "sellable": false,
+      "modules": [
+        "liwan_inventory"
+      ],
+      "features": [
+        "boolean:inventory.enabled"
+      ]
     }
   ]
 }
