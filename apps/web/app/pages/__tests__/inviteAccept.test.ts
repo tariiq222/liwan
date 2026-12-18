@@ -195,7 +195,14 @@ describe('invite accept page', () => {
         checkResponse: { usable: true, mode: 'founder', has_setup_draft: true },
         apiHandler: async (url) => {
           if (url === '/api/v1/admin/roles') {
-            return { items: [{ id: 9, assignable: true, protected: false }] }
+            return {
+              items: [
+                { id: 1, key: 'finance_accountant', assignable: true, protected: true },
+                { id: 2, key: 'system_admin', assignable: true, protected: true },
+                { id: 9, key: 'employee', assignable: true, protected: true },
+                { id: 12, key: 'vendor_support', assignable: false, protected: true },
+              ],
+            }
           }
           return { ok: true }
         },
@@ -243,6 +250,31 @@ describe('invite accept page', () => {
       options: { method: 'PUT', body: { step: 'team', outcome: 'done' } },
     })
     expect(router.replace).toHaveBeenCalledWith('/')
+  })
+
+  it('skips inviting teammates when the built-in employee role is missing or not assignable', async () => {
+    for (const roles of [
+      [{ id: 1, key: 'finance_accountant', assignable: true, protected: true }, { id: 2, key: 'system_admin', assignable: true, protected: true }],
+      [{ id: 1, key: 'finance_accountant', assignable: true, protected: true }, { id: 9, key: 'employee', assignable: false, protected: true }],
+    ]) {
+      const { state, router, apiCalls } = await mountInviteAccept(
+        () => Promise.resolve({
+          login: 'founder@acme.sa',
+          signed_in: true,
+          setup_draft: { team_emails: ['teammate@acme.sa'] },
+        }),
+        {
+          checkResponse: { usable: true, mode: 'founder', has_setup_draft: true },
+          apiHandler: async (url) => (url === '/api/v1/admin/roles' ? { items: roles } : { ok: true }),
+        },
+      )
+      state.password.value = 'A-long-enough-secret-1'
+      state.confirm.value = 'A-long-enough-secret-1'
+      await state.submit()
+      expect(apiCalls.some(call => call.url === '/api/v1/admin/users')).toBe(false)
+      expect(apiCalls.some(call => call.url === '/api/v1/setup/progress' && (call.options?.body as { step?: string })?.step === 'team')).toBe(false)
+      expect(router.replace).toHaveBeenCalledWith('/')
+    }
   })
 
   it('never blocks entering / when best-effort company or team setup calls fail', async () => {

@@ -317,34 +317,23 @@ describe('trialReadyDestination', () => {
   /** A founder: the root company, may open home, setup, and the CRM, not finance or the inbox. */
   const founder = { id: 42, is_root_company: true, capabilities: ['settings.company.manage', 'settings.company.read', 'crm.leads.read'], platform: { readable_features: ['crm.enabled'], writable_features: ['crm.enabled'], state: 'active', read_only: false } }
   const pages = ['/', '/setup', '/crm', '/finance', '/inbox']
-  const progress = (closed_at: string | null) => ({ steps: [], closed_at, complete: false })
-  const reads = (setup: () => Promise<ReturnType<typeof progress> | undefined>) => ({
-    setupProgress: setup,
+  const reads = {
     routeExists: (path: string) => pages.includes(path.split(/[?#]/, 1)[0] ?? ''),
+  }
+  it('follows a deep link the founder chose', async () => {
+    expect(await trialReadyDestination(founder, '/crm?view=board', reads)).toBe('/crm?view=board')
   })
-  const closed = reads(async () => progress('2026-11-30T09:00:00.000Z'))
-  it('follows a deep link the founder chose even while the setup wizard is open', async () => {
-    expect(await trialReadyDestination(founder, '/crm?view=board', reads(async () => progress(null)))).toBe('/crm?view=board')
-  })
-  it('lands directly on home `/` for home entry even while the setup wizard is open', async () => {
-    expect(await trialReadyDestination(founder, '/', reads(async () => progress(null)))).toBe('/')
-    expect(await trialReadyDestination(founder, undefined, reads(async () => progress(null)))).toBe('/')
-  })
-  it('follows a deep link the founder may open once the wizard is closed', async () => {
-    expect(await trialReadyDestination(founder, '/crm?view=board', closed)).toBe('/crm?view=board')
-  })
-  it('does not hold the founder when the setup progress cannot be read', async () => {
-    expect(await trialReadyDestination(founder, '/crm', reads(async () => { throw new Error('offline') }))).toBe('/crm')
-    expect(await trialReadyDestination(founder, '/', reads(async () => { throw new Error('offline') }))).toBe('/')
+  it('lands directly on home `/` for home entry', async () => {
+    expect(await trialReadyDestination(founder, '/', reads)).toBe('/')
+    expect(await trialReadyDestination(founder, undefined, reads)).toBe('/')
   })
   it('falls back to home `/` for a stale bookmark or forbidden deep link when home is reachable', async () => {
-    expect(await trialReadyDestination(founder, '/old-module/7', closed)).toBe('/')
-    expect(await trialReadyDestination(founder, '/finance', closed)).toBe('/')
+    expect(await trialReadyDestination(founder, '/old-module/7', reads)).toBe('/')
+    expect(await trialReadyDestination(founder, '/finance', reads)).toBe('/')
   })
   it('keeps home entry queries and falls back safely for untrusted next targets', async () => {
-    expect(await trialReadyDestination(founder, '/', closed)).toBe('/')
-    expect(await trialReadyDestination(founder, '/?welcome=1', closed)).toBe('/?welcome=1')
-    for (const next of [undefined, null, '', '//evil.example', '/subscription/activate']) expect(await trialReadyDestination(founder, next, closed), String(next)).toBe('/')
-    expect(await trialReadyDestination({ capabilities: [] }, '/crm', closed)).toBe('/')
+    expect(await trialReadyDestination(founder, '/?welcome=1', reads)).toBe('/?welcome=1')
+    for (const next of [undefined, null, '', '//evil.example', '/subscription/activate']) expect(await trialReadyDestination(founder, next, reads), String(next)).toBe('/')
+    expect(await trialReadyDestination({ capabilities: [] }, '/crm', reads)).toBe('/')
   })
 })

@@ -30,7 +30,6 @@ export function signupOfferTotals(
 
 import { humanizeId } from '@liwan/ui/app/utils/humanizeId'
 import { safeSameAppPath } from '@liwan/ui/app/utils/safeReturnTo'
-import type { SetupProgress } from '@liwan/contracts'
 import { canReachPath, type AccessIdentity } from './accessPolicy'
 import { statusBadgeEntry, type StatusBadgeEntry } from '@liwan/ui/app/utils/statusBadge'
 
@@ -310,21 +309,17 @@ export function trialActivationReturnPath(next: unknown): string {
 /** The applications a founder whose trial is ready opens first, in this order, when no deep link applies: `/inbox`, then
  *  `/crm`, else the home page `/` when the identity may open neither. */
 const TRIAL_FIRST_APPS = ['/inbox', '/crm']
-/** What the readiness rule reads from the running app: the setup wizard's progress, and whether a path is a page. */
+/** What the readiness rule reads from the running app: whether a path matches an app route. */
 export type TrialReadyReads = {
-  setupProgress: () => Promise<SetupProgress | undefined>
   routeExists: (path: string) => boolean
 }
-/** A `next` that names the home page: no page of its own was chosen, so the entry is the home one. */
-const isHomeEntry = (path: string) => (path.split(/[?#]/, 1)[0] ?? '') === '/'
 /** Where a founder goes once their trial workspace is ready; the route guard and the activation page share this one
- *  rule. A deep link (`next` naming a page other than `/`) the identity may open wins, so a founder who chose that
- *  page keeps it. For home entry (`next` missing, unusable, or naming `/`), the founder lands directly on `/` when
- *  reachable (where `SetupHomeCard` already guides first-run setup), falling back to `/inbox` then `/crm` otherwise. */
+ *  rule. A deep link (`next`) the identity may open wins, so a founder who chose that page keeps it. Otherwise the
+ *  founder lands directly on `/` when reachable (where `SetupHomeCard` already guides first-run setup), falling back
+ *  to `/inbox` then `/crm` if `/` is not reachable. */
 export async function trialReadyDestination(identity: NonNullable<AccessIdentity>, next: unknown, reads: TrialReadyReads): Promise<string> {
   const deepLink = trialActivationDeepLink(next)
   const reachable = deepLink && reads.routeExists(deepLink) && canReachPath(identity, deepLink) ? deepLink : null
-  if (reachable && !isHomeEntry(reachable)) return reachable
   if (reachable) return reachable
   if (canReachPath(identity, '/')) return '/'
   return TRIAL_FIRST_APPS.find(path => canReachPath(identity, path)) ?? '/'

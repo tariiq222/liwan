@@ -55,16 +55,8 @@ const offerTotals = computed(() => offer.value
   : { subtotalMinor: 0, taxMinor: 0, totalMinor: 0, requiresAppSelection: false })
 const canSubmitApps = computed(() => !offerTotals.value.requiresAppSelection || selectedApps.value.length > 0)
 const currencyExponent = computed(() => offer.value?.currency_exponent ?? 2)
-const minorDivisor = computed(() => 10 ** currencyExponent.value)
 // Western 0-9 digits in Arabic and English alike (DESIGN.md §7).
 const numberLocale = computed(() => (locale.value === 'ar' ? 'ar-SA-u-nu-latn' : locale.value))
-const money = computed(() => new Intl.NumberFormat(numberLocale.value, {
-  style: 'currency',
-  currency: offer.value?.currency ?? 'SAR',
-  minimumFractionDigits: currencyExponent.value,
-  maximumFractionDigits: currencyExponent.value,
-}))
-const formatMoney = (minor: number) => money.value.format(minor / minorDivisor.value)
 const quantity = computed(() => new Intl.NumberFormat(numberLocale.value))
 const vatRate = computed(() => offer.value?.tax.kind === 'vat_exclusive' ? quantity.value.format(offer.value.tax.rate_bps / 100) : undefined)
 const basePriceMinor = computed(() => {

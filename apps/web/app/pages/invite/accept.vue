@@ -32,7 +32,7 @@ const state = ref<'checking' | 'form' | 'finalizing' | 'invalid' | 'accountUnava
 // unavailable keeps the form; the last two keep the typed password so the same button retries.
 const formError = ref<'passwordRejected' | 'inProgress' | 'unavailable' | null>(null)
 const login = ref<string | null>(null)
-const inviteMode = ref<'founder' | 'member' | null>(null)
+const inviteMode = ref<'founder' | 'invite' | null>(null)
 const hasSetupDraft = ref(false)
 const showQuickSetup = ref(false)
 const quickSetupDraft = ref<SignupSetupDraft>({})
@@ -120,11 +120,11 @@ async function applyOnboardingDraft() {
   const companyId = me.value?.company?.id
   if (invitees.length > 0 && companyId) {
     try {
-      const roles = await $api<{ items?: Array<{ id: number; assignable?: boolean; protected?: boolean }> }>('/api/v1/admin/roles', {
+      const roles = await $api<{ items?: Array<{ id: number; key?: string; assignable?: boolean }> }>('/api/v1/admin/roles', {
         query: { status: 'active', limit: 50 },
       })
       const items = roles?.items ?? []
-      const defaultRole = items.find(role => role.assignable && !role.protected) ?? items.find(role => role.assignable) ?? items[0]
+      const defaultRole = items.find(role => role.key === 'employee' && role.assignable === true)
       if (defaultRole) {
         let invited = 0
         for (const email of invitees) {
@@ -221,9 +221,9 @@ onMounted(async () => {
     return
   }
   try {
-    const res = await $fetch<{ usable: boolean; mode?: 'founder' | 'member'; has_setup_draft?: boolean }>('/api/invitations/check', { method: 'POST', body: { token: token.value } })
+    const res = await $fetch<{ usable: boolean; mode?: 'founder' | 'invite'; has_setup_draft?: boolean }>('/api/invitations/check', { method: 'POST', body: { token: token.value } })
     if (res?.usable === true) {
-      inviteMode.value = res.mode === 'founder' ? 'founder' : 'member'
+      inviteMode.value = res.mode === 'founder' ? 'founder' : 'invite'
       hasSetupDraft.value = res.has_setup_draft === true
       state.value = 'form'
     } else {

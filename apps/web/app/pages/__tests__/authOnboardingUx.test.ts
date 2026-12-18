@@ -143,7 +143,6 @@ describe('register UX enhancements', () => {
 
     // Western 0-9 digits even when locale is Arabic.
     expect(state.quantity.value.format(14)).toBe('14')
-    expect(state.formatMoney(9900)).toMatch(/99\.00/)
   })
 
   it('does not pre-disable submit on invalid slug and reveals the inline slug error on submit', async () => {
