@@ -322,7 +322,8 @@ jobs:
     if: contains(fromJSON(needs.scope.outputs.stages), 'odoo-app-standalone')
     runs-on: ubuntu-24.04
     # A group of five apps installs and tests five modules in one job, and overran thirty minutes on a slower runner.
-    timeout-minutes: 60
+    # liwan_finance alone passed 60 minutes with vendor withholding (run 50193793196).
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.scope.outputs.matrices)['odoo-app-standalone'] }}
