@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { formatDate } from '@liwan/ui/app/utils/formatDate'
-import { csrfTokenFor, FREE_BASE_BADGE, rememberTrialActivationCheck, trialActivationCheck, trialActivationReturnPath, trialReadyDestination, initialBundleSelection, isStaleTrialCheckout, orderOutcome, payKindKey, refusalCode, refusalKey, sameQuoteEconomics, signupOfferTotals, trialDaysRemaining, type SignupOffer } from '../subscription'
+import { csrfTokenFor, FREE_BASE_BADGE, hasAnnualSignupPricing, rememberTrialActivationCheck, trialActivationCheck, trialActivationReturnPath, trialReadyDestination, initialBundleSelection, isStaleTrialCheckout, orderOutcome, payKindKey, refusalCode, refusalKey, sameQuoteEconomics, signupOfferTotals, trialDaysRemaining, type SignupOffer } from '../subscription'
 
 const money = (minor: number) => ({ currency: 'SAR', exponent: 2, minor })
 const t = (key: string) => `t:${key}`
@@ -188,6 +188,38 @@ describe('signupOfferTotals', () => {
     expect(signupOfferTotals(withIncluded, []).requiresAppSelection).toBe(false)
     expect(signupOfferTotals({ ...baseOffer, apps: [] }, []).requiresAppSelection).toBe(false)
   })
+
+  it('detects complete annual pricing and computes annual totals with VAT, falling back to monthly when incomplete', () => {
+    expect(hasAnnualSignupPricing(baseOffer)).toBe(false)
+    const annualOffer: SignupOffer = {
+      ...baseOffer,
+      base_monthly_minor: 10000,
+      base_annual_minor: 100000,
+      tax: { kind: 'vat_exclusive', rate_bps: 1500 },
+      apps: [
+        { id: 'crm', name_ar: 'إدارة العملاء', name_en: 'CRM', monthly_minor: 9900, annual_minor: 99000, limits: {} },
+        { id: 'inbox', name_ar: 'رسائل العملاء', name_en: 'Inbox', monthly_minor: 25000, annual_minor: 250000, limits: {} },
+      ],
+    }
+    expect(hasAnnualSignupPricing(annualOffer)).toBe(true)
+    // Annual: 100000 + 99000 = 199000; 15% VAT = 29850; total = 228850.
+    expect(signupOfferTotals(annualOffer, ['crm'], 'year')).toEqual({
+      subtotalMinor: 199000,
+      taxMinor: 29850,
+      totalMinor: 228850,
+      requiresAppSelection: false,
+    })
+    // Incomplete annual pricing (missing one app's annual_minor) reports false and falls back to monthly.
+    const partialAnnual: SignupOffer = {
+      ...annualOffer,
+      apps: [
+        annualOffer.apps[0]!,
+        { id: 'inbox', name_ar: 'رسائل العملاء', name_en: 'Inbox', monthly_minor: 25000, limits: {} },
+      ],
+    }
+    expect(hasAnnualSignupPricing(partialAnnual)).toBe(false)
+    expect(signupOfferTotals(partialAnnual, ['crm'], 'year')).toEqual(signupOfferTotals(partialAnnual, ['crm'], 'month'))
+  })
 })
 
 describe('initialBundleSelection', () => {
@@ -282,7 +314,7 @@ describe('trialActivationReturnPath', () => {
 })
 
 describe('trialReadyDestination', () => {
-  /** A founder: the root company, may open the setup page and the CRM, not finance or the inbox. */
+  /** A founder: the root company, may open home, setup, and the CRM, not finance or the inbox. */
   const founder = { id: 42, is_root_company: true, capabilities: ['settings.company.manage', 'settings.company.read', 'crm.leads.read'], platform: { readable_features: ['crm.enabled'], writable_features: ['crm.enabled'], state: 'active', read_only: false } }
   const pages = ['/', '/setup', '/crm', '/finance', '/inbox']
   const progress = (closed_at: string | null) => ({ steps: [], closed_at, complete: false })
@@ -294,9 +326,9 @@ describe('trialReadyDestination', () => {
   it('follows a deep link the founder chose even while the setup wizard is open', async () => {
     expect(await trialReadyDestination(founder, '/crm?view=board', reads(async () => progress(null)))).toBe('/crm?view=board')
   })
-  it('opens the setup wizard while it is open for a founder who came from the home page', async () => {
-    expect(await trialReadyDestination(founder, '/', reads(async () => progress(null)))).toBe('/setup')
-    expect(await trialReadyDestination(founder, undefined, reads(async () => progress(null)))).toBe('/setup')
+  it('lands directly on home `/` for home entry even while the setup wizard is open', async () => {
+    expect(await trialReadyDestination(founder, '/', reads(async () => progress(null)))).toBe('/')
+    expect(await trialReadyDestination(founder, undefined, reads(async () => progress(null)))).toBe('/')
   })
   it('follows a deep link the founder may open once the wizard is closed', async () => {
     expect(await trialReadyDestination(founder, '/crm?view=board', closed)).toBe('/crm?view=board')
@@ -305,19 +337,14 @@ describe('trialReadyDestination', () => {
     expect(await trialReadyDestination(founder, '/crm', reads(async () => { throw new Error('offline') }))).toBe('/crm')
     expect(await trialReadyDestination(founder, '/', reads(async () => { throw new Error('offline') }))).toBe('/')
   })
-  it('replaces a deep link that is no page (a stale bookmark) with the first application', async () => {
-    expect(await trialReadyDestination(founder, '/old-module/7', closed)).toBe('/crm')
+  it('falls back to home `/` for a stale bookmark or forbidden deep link when home is reachable', async () => {
+    expect(await trialReadyDestination(founder, '/old-module/7', closed)).toBe('/')
+    expect(await trialReadyDestination(founder, '/finance', closed)).toBe('/')
   })
-  it('replaces a deep link the identity may not open with the first application', async () => {
-    expect(await trialReadyDestination(founder, '/finance', closed)).toBe('/crm')
-  })
-  it('opens the first application without a deep link, and the home page without any application', async () => {
-    expect(await trialReadyDestination(founder, undefined, closed)).toBe('/crm')
-    expect(await trialReadyDestination({ capabilities: [] }, '/crm', closed)).toBe('/')
-  })
-  it('keeps a founder who asked for the home page on it: only a missing or refused deep link opens the first application', async () => {
+  it('keeps home entry queries and falls back safely for untrusted next targets', async () => {
     expect(await trialReadyDestination(founder, '/', closed)).toBe('/')
     expect(await trialReadyDestination(founder, '/?welcome=1', closed)).toBe('/?welcome=1')
-    for (const next of [undefined, null, '', '//evil.example', '/subscription/activate']) expect(await trialReadyDestination(founder, next, closed), String(next)).toBe('/crm')
+    for (const next of [undefined, null, '', '//evil.example', '/subscription/activate']) expect(await trialReadyDestination(founder, next, closed), String(next)).toBe('/')
+    expect(await trialReadyDestination({ capabilities: [] }, '/crm', closed)).toBe('/')
   })
 })

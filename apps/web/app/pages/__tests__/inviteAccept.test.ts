@@ -6,6 +6,7 @@ import ts from 'typescript'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MIN_PASSWORD_LENGTH } from '@liwan/contracts'
 import { discoverLocaleFiles } from '@liwan/ui/i18n/localeFiles'
+import { displayNameFromEmail, mergeQuickSetupDraft } from '../../components/auth/quickSetup'
 
 const root = resolve(import.meta.dirname, '../../..')
 const read = (p: string) => readFileSync(resolve(root, p), 'utf8')
@@ -22,7 +23,17 @@ function makeStorage(initial: Record<string, string> = {}) {
   }
 }
 
-async function mountInviteAccept(acceptHandler: () => Promise<unknown>) {
+async function mountInviteAccept(
+  acceptHandler: () => Promise<unknown>,
+  opts: {
+    checkResponse?: Record<string, unknown>
+    activateTrial?: () => Promise<{ state: string; trial_ends_at?: string }>
+    trialActivation?: () => Promise<{ state: string; trial_ends_at?: string }>
+    apiHandler?: (url: string, options?: Record<string, unknown>) => Promise<unknown>
+    meValue?: Record<string, unknown> | null
+    canManageSubscription?: boolean
+  } = {},
+) {
   const storage = makeStorage()
   const replaceState = vi.fn()
   vi.stubGlobal('sessionStorage', storage)
@@ -30,29 +41,54 @@ async function mountInviteAccept(acceptHandler: () => Promise<unknown>) {
   vi.stubGlobal('window', { location: { hash: '#token=tok-123', pathname: '/invite/accept', search: '' } })
 
   const mounted: Array<() => Promise<void>> = []
-  const fetch = vi.fn((url: string) => (url.endsWith('/check') ? Promise.resolve({ usable: true }) : acceptHandler()))
+  const unmounted: Array<() => void> = []
+  const fetch = vi.fn((url: string) => (url.endsWith('/check') ? Promise.resolve(opts.checkResponse ?? { usable: true }) : acceptHandler()))
+  const apiCalls: Array<{ url: string; options?: Record<string, unknown> }> = []
+  const $api = vi.fn((url: string, options?: Record<string, unknown>) => {
+    apiCalls.push({ url, options })
+    return opts.apiHandler ? opts.apiHandler(url, options) : Promise.resolve({ ok: true })
+  })
+  const router = { replace: vi.fn(async () => {}) }
+  const trialChecked = Vue.ref<number | null>(null)
+  const me = Vue.ref<Record<string, unknown> | null>(opts.meValue ?? { id: 42, login: 'founder@acme.sa', company: { id: 7 } })
+  const refresh = vi.fn(async () => {})
+  const activateTrial = vi.fn(opts.activateTrial ?? (async () => ({ state: 'ready' })))
+  const trialActivation = vi.fn(opts.trialActivation ?? (async () => ({ state: 'ready' })))
+
   const filename = resolve(root, 'app/pages/invite/accept.vue')
   const descriptor = parse(page, { filename }).descriptor
   const script = stripImports(compileScript(descriptor, { id: 'invite-accept-behavioral' }).content).replace('export default', 'return')
   const bindings = {
     MIN_PASSWORD_LENGTH,
+    formatDateTime: (iso: string) => `on:${iso}`,
+    displayNameFromEmail,
+    mergeQuickSetupDraft,
     _defineComponent: Vue.defineComponent, computed: Vue.computed, ref: Vue.ref,
     onMounted: (fn: () => Promise<void>) => mounted.push(fn),
+    onBeforeUnmount: (fn: () => void) => unmounted.push(fn),
     definePageMeta: () => {}, useHead: () => {}, useHydrated: () => Vue.ref(true),
     useI18n: () => ({ t: (key: string) => key }),
     useBranding: () => ({ branding: Vue.ref(null) }),
+    useRequestURL: () => new URL('https://acme.liwan.example/invite/accept'),
+    useRouter: () => router,
+    useMe: () => ({ me, refresh }),
+    useCustomerCapabilities: () => ({ can: () => opts.canManageSubscription ?? true }),
+    useSubscriptionApi: () => ({ activateTrial, trialActivation }),
+    useTrialActivationChecked: () => trialChecked,
+    useApi: () => ({ $api }),
     $fetch: fetch,
   }
   const state = new Function(...Object.keys(bindings), transpile(script))(...Object.values(bindings)).setup({}, { expose: () => {} })
   await mounted[0]!()
-  return { state, storage, fetch }
+  return { state, storage, fetch, router, trialChecked, refresh, activateTrial, trialActivation, $api, apiCalls, unmount: () => unmounted.forEach(fn => fn()) }
 }
 
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('invite accept page', () => {
-  it('is public, reads the token from the hash and uses UFormField', () => {
+  it('is public, uses split standalone layout, reads the token from the hash and uses UFormField', () => {
     expect(page).toContain('<SharedStandalonePage')
+    expect(page).toContain('variant="split"')
     expect(page).not.toContain('<main')
     expect(page).toContain('window.location.hash')
     expect(page).toContain('history.replaceState')
@@ -63,8 +99,8 @@ describe('invite accept page', () => {
     expect(page).toContain('useHydrated')
     expect(page).toContain("access: 'public'")
   })
-  it('handles invalid, unavailable and success states with login link', () => {
-    for (const s of ['invalid', 'success']) expect(page).toContain(`'${s}'`)
+  it('handles invalid, finalizing, unavailable and success states with login link', () => {
+    for (const s of ['invalid', 'finalizing', 'success']) expect(page).toContain(`'${s}'`)
     expect(page).toContain("path: '/login'")
     expect(page).not.toMatch(/console\./)
   })
@@ -82,13 +118,13 @@ describe('invite accept page', () => {
   })
   it('checks the link before showing the form and falls back to the form when the check is unavailable', () => {
     expect(page).toContain("'/api/invitations/check'")
-    expect(page).toContain("if (res?.usable === true)")
+    expect(page).toContain('if (res?.usable === true)')
     expect(page).toMatch(/catch \{\s*state\.value = 'form'/)
-    expect(page).toContain("v-if=\"state === 'checking'\"")
+    expect(page).toContain('v-if="state === \'checking\'"')
     expect(page).toMatch(/<form v-else-if="state === 'form'"/)
   })
   it('offers sign-in and forgot-password when the link cannot be used, and starts in checking for SSR safety', () => {
-    expect(page).toContain("ref<'checking' | 'form' | 'invalid' | 'accountUnavailable' | 'success'>('checking')")
+    expect(page).toContain("ref<'checking' | 'form' | 'finalizing' | 'invalid' | 'accountUnavailable' | 'success'>('checking')")
     expect(page).toContain("state === 'invalid'")
     expect(page).not.toContain("'/api/invitations/reissue'")
     expect(page).not.toContain('invite.resend')
@@ -110,7 +146,7 @@ describe('invite accept page', () => {
   it('keeps the form, sessionStorage token and typed password on transient 429/5xx/network failures', async () => {
     const transientErrors = [
       { statusCode: 429, data: { code: 'rate_limited' } },
-      { status: 500 },
+      { statusCode: 500 },
       { response: { status: 502 } },
       { statusCode: 504 },
       new TypeError('Failed to fetch'),
@@ -141,6 +177,91 @@ describe('invite accept page', () => {
       expect(state.password.value).toBe('')
       expect(state.confirm.value).toBe('')
     }
+  })
+
+  it('activates trial in-place, applies quick setup draft best-effort, and navigates directly to / when signed_in is true', async () => {
+    const { state, router, trialChecked, activateTrial, apiCalls } = await mountInviteAccept(
+      () => Promise.resolve({
+        login: 'founder@acme.sa',
+        signed_in: true,
+        setup_draft: {
+          company_registry: '1010123456',
+          vat: '300123456789003',
+          city: 'الرياض',
+          team_emails: ['sara.ahmed@acme.sa', 'founder@acme.sa'],
+        },
+      }),
+      {
+        checkResponse: { usable: true, mode: 'founder', has_setup_draft: true },
+        apiHandler: async (url) => {
+          if (url === '/api/v1/admin/roles') {
+            return { items: [{ id: 9, assignable: true, protected: false }] }
+          }
+          return { ok: true }
+        },
+      },
+    )
+
+    expect(state.isFounder.value).toBe(true)
+    expect(state.hasSetupDraft.value).toBe(true)
+
+    state.password.value = 'A-long-enough-secret-1'
+    state.confirm.value = 'A-long-enough-secret-1'
+    await state.submit()
+
+    expect(state.state.value).toBe('finalizing')
+    expect(activateTrial).toHaveBeenCalledOnce()
+    expect(trialChecked.value).toBe(42)
+    expect(apiCalls).toContainEqual({
+      url: '/api/v1/setup/progress',
+      options: { method: 'PUT', body: { step: 'apps', outcome: 'done' } },
+    })
+    expect(apiCalls).toContainEqual({
+      url: '/api/v1/admin/company',
+      options: {
+        method: 'PATCH',
+        body: { company_registry: '1010123456', vat: '300123456789003', vat_registered: true, city: 'الرياض' },
+      },
+    })
+    expect(apiCalls).toContainEqual({
+      url: '/api/v1/setup/progress',
+      options: { method: 'PUT', body: { step: 'company', outcome: 'done' } },
+    })
+    expect(apiCalls).toContainEqual({
+      url: '/api/v1/admin/users',
+      options: {
+        method: 'POST',
+        body: {
+          name: 'Sara Ahmed',
+          login: 'sara.ahmed@acme.sa',
+          assignments: [{ role_id: 9, scope: { kind: 'company', id: 7 } }],
+        },
+      },
+    })
+    expect(apiCalls).toContainEqual({
+      url: '/api/v1/setup/progress',
+      options: { method: 'PUT', body: { step: 'team', outcome: 'done' } },
+    })
+    expect(router.replace).toHaveBeenCalledWith('/')
+  })
+
+  it('never blocks entering / when best-effort company or team setup calls fail', async () => {
+    const { state, router } = await mountInviteAccept(
+      () => Promise.resolve({
+        login: 'founder@acme.sa',
+        signed_in: true,
+        setup_draft: { vat: '300123456789003', team_emails: ['a@acme.sa'] },
+      }),
+      {
+        checkResponse: { usable: true, mode: 'founder', has_setup_draft: false },
+        apiHandler: async () => { throw new Error('temporary failure') },
+      },
+    )
+
+    state.password.value = 'A-long-enough-secret-1'
+    state.confirm.value = 'A-long-enough-secret-1'
+    await state.submit()
+    expect(router.replace).toHaveBeenCalledWith('/')
   })
 
   it('uses logical properties only and registers both locales', () => {

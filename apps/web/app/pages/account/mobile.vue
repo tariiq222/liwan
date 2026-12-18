@@ -151,19 +151,16 @@ async function signOut() {
 </script>
 
 <template>
-  <SharedStandalonePage>
-    <template #header>
-      <div class="flex flex-col items-center gap-2 text-center">
-        <div class="flex w-full items-center justify-between gap-2">
-          <SharedBrandWordmark size="md" />
-          <AuthLocaleToggle />
-        </div>
-        <h1 class="font-display text-2xl font-bold text-highlighted">{{ pageTitle }}</h1>
-      </div>
-    </template>
+  <SharedStandalonePage
+    variant="split"
+    :headline="t('accountLink.mobileStep.brandHeadline')"
+    :lead="t('accountLink.mobileStep.brandLead')"
+    :title="pageTitle"
+    :subtitle="step === 'number' ? t('accountLink.mobileStep.subtitle') : undefined"
+  >
+    <template #topbar-end><AuthLocaleToggle /></template>
 
     <form v-if="step === 'number'" class="liwan-form" novalidate @submit.prevent="send">
-      <p class="-mt-2 text-center text-sm text-muted">{{ t('accountLink.mobileStep.subtitle') }}</p>
       <UFormField :label="t('accountLink.mobileLabel')" name="mobile" :help="t('accountLink.mobileHint')" :error="mobileError ? t(`accountLink.${mobileError}`) : undefined" required>
         <UInput
           id="mobile"
@@ -188,7 +185,7 @@ async function signOut() {
     </form>
 
     <form v-else class="liwan-form" novalidate @submit.prevent="verify">
-      <p class="-mt-2 text-center text-sm text-muted">
+      <p class="text-sm text-muted">
         <i18n-t keypath="accountLink.mobileStep.codeSubtitle" tag="span">
           <template #mobile><bdi dir="ltr" class="font-medium text-highlighted">{{ mobileValue }}</bdi></template>
         </i18n-t>

@@ -23,11 +23,11 @@ const progress = (done: number, closed_at: string | null = null) => SetupProgres
   complete: done >= SETUP_STEP_KEYS.length,
 })
 
-async function render({ allowed = true, data = progress(2) as ReturnType<typeof progress> | null } = {}) {
+async function render({ allowed = true, data = progress(2) as ReturnType<typeof progress> | null, me = { capabilities: [] } as Record<string, unknown> } = {}) {
   const useSetupProgress = vi.fn((_enabled: () => boolean) => ({ data: Vue.ref(data ?? undefined) }))
   const html = await renderShared(file, {}, {}, {
     messages, stubs: { ...DEFAULT_STUBS, UButton, SharedProgress },
-    globals: { useMe: () => ({ me: Vue.ref({ capabilities: [] }) }) },
+    globals: { useMe: () => ({ me: Vue.ref(me) }) },
     modules: {
       '@/composables/setup/useSetupProgress': { useSetupProgress },
       '@/composables/setup/setupSteps': { ...(await import('../../../composables/setup/setupSteps')), canUseSetup: () => allowed },
@@ -66,5 +66,17 @@ describe('SetupHomeCard', () => {
   it('shows nothing once the wizard is closed or when the progress could not be read', async () => {
     expect((await render({ data: progress(6, '2026-11-13T10:00:00') })).html).not.toContain('setup-home-card')
     expect((await render({ data: null })).html).not.toContain('setup-home-card')
+  })
+
+  it('shrinks the total to visible in-plan steps and marks complete when all visible steps are done', async () => {
+    const noInboxOrCustomers = {
+      is_root_company: true,
+      capabilities: ['settings.company.manage', 'settings.company.read', 'access.users.read'],
+      platform: { readable_features: ['crm.enabled'], writable_features: ['crm.enabled'], state: 'active', read_only: false },
+    }
+    const { html } = await render({ data: progress(4, null), me: noInboxOrCustomers })
+    expect(html).toContain('4 من 4 خطوات')
+    expect(html).toContain('اكتملت خطوات الإعداد')
+    expect(html).toContain('data-value="100"')
   })
 })

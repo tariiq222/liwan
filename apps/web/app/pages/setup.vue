@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { SetupOutcome, SetupStepKey } from '@liwan/contracts'
 import SetupStepItem from '@/components/setup/SetupStepItem.vue'
-import { handledSteps, isBranchSession, SETUP_STEP_COUNT, setupTargetAccess } from '@/composables/setup/setupSteps'
+import { handledVisibleSteps, isBranchSession, isVisibleSetupComplete, SETUP_STEP_COUNT, setupTargetAccess, visibleSetupSteps } from '@/composables/setup/setupSteps'
 import { useChangeSetupProgress, useSetupProgress } from '@/composables/setup/useSetupProgress'
 
 // The first-run checklist: six steps, each linking to the page that owns its work, with done and skip, and a finish
@@ -23,8 +23,10 @@ const { data: progress, isLoading, error, refetch } = useSetupProgress(() => !in
 const change = useChangeSetupProgress()
 const pending = ref<PendingAction>(null)
 const closed = computed(() => progress.value?.closed_at != null)
-const complete = computed(() => progress.value?.complete === true)
-const done = computed(() => (progress.value ? handledSteps(progress.value) : 0))
+const steps = computed(() => (progress.value ? visibleSetupSteps(me.value, progress.value) : []))
+const total = computed(() => steps.value.length || SETUP_STEP_COUNT)
+const complete = computed(() => (progress.value ? (steps.value.length > 0 ? isVisibleSetupComplete(me.value, progress.value) : progress.value.complete === true) : false))
+const done = computed(() => (progress.value ? handledVisibleSteps(me.value, progress.value) : 0))
 
 function toggleClosed() {
   if (change.isPending.value) return
@@ -80,8 +82,8 @@ function stepChange(step: SetupStepKey, outcome: SetupOutcome | null) {
     <SharedPageState v-else :loading="isLoading" :error="error" @retry="refetch()">
       <template v-if="progress">
         <div class="flex flex-col gap-2" data-testid="setup-progress">
-          <p class="text-sm font-medium text-highlighted tabular-nums">{{ t('setup.progress', { done, total: SETUP_STEP_COUNT }, SETUP_STEP_COUNT) }}</p>
-          <SharedProgress :value="(done / SETUP_STEP_COUNT) * 100" size="md" :label="t('setup.progressLabel')" />
+          <p class="text-sm font-medium text-highlighted tabular-nums">{{ t('setup.progress', { done, total }, total) }}</p>
+          <SharedProgress :value="steps.length ? (done / steps.length) * 100 : 0" size="md" :label="t('setup.progressLabel')" />
         </div>
         <UAlert
           v-if="complete && !closed"
@@ -127,7 +129,7 @@ function stepChange(step: SetupStepKey, outcome: SetupOutcome | null) {
         />
         <ol class="flex flex-col gap-(--liwan-gap-card)" :aria-label="t('setup.title')">
           <SetupStepItem
-            v-for="(step, index) in progress.steps"
+            v-for="(step, index) in steps"
             :key="step.key"
             :step-key="step.key"
             :index="index + 1"

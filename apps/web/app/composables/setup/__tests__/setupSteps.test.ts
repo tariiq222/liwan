@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { SETUP_STEP_KEYS, SetupProgressSchema } from '@liwan/contracts'
-import { canUseSetup, handledSteps, setupIsOpen, setupTargetAccess } from '../setupSteps'
+import { canUseSetup, handledSteps, handledVisibleSteps, isVisibleSetupComplete, setupIsOpen, setupTargetAccess, visibleSetupSteps } from '../setupSteps'
 
 const everything = ['settings.company.manage', 'settings.company.read', 'access.users.read', 'inbox.channels.manage', 'customers.read']
 const platform = (features: string[]) => ({ readable_features: features, writable_features: features, state: 'active', read_only: false })
@@ -63,5 +63,17 @@ describe('progress helpers', () => {
     expect(setupIsOpen(progress([]))).toBe(true)
     expect(setupIsOpen(progress([], '2026-11-13T10:00:00'))).toBe(false)
     expect(setupIsOpen(undefined)).toBe(false)
+  })
+
+  it('filters out-of-plan steps and computes visible progress and completion', () => {
+    const crmOnly = { ...admin, platform: platform(['crm.enabled']) }
+    const p = progress(['done', 'done', 'done', 'done', null, null])
+    expect(visibleSetupSteps(crmOnly, p).map(s => s.key)).toEqual(['company', 'apps', 'access', 'team'])
+    expect(handledVisibleSteps(crmOnly, p)).toBe(4)
+    expect(isVisibleSetupComplete(crmOnly, p)).toBe(true)
+
+    const partial = progress(['done', null, 'skipped', null, 'done', 'done'])
+    expect(handledVisibleSteps(crmOnly, partial)).toBe(2)
+    expect(isVisibleSetupComplete(crmOnly, partial)).toBe(false)
   })
 })

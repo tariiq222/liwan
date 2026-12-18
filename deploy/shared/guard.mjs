@@ -99,13 +99,13 @@ export function sessionCodec(keys, activeKid, now = () => Math.floor(Date.now() 
  * The prospect origin belongs to no tenant. Only the listed public flows and built assets reach Nuxt.
  * Caddy replaces the signup client address with the socket peer. The guard is on the private network.
  */
-const signupApi = /^\/api\/commercial\/signup\/(?:terms|offer|check-slug|start|resend|verify|complete|status)$/
+const signupApi = /^\/api\/commercial\/signup\/(?:terms|offer|check-slug|check-email|start|resend|verify|complete|status|setup-draft)$/
 // The waiting page's "start a new signup": drops the handoff cookie on the common host; no control-plane route.
 const signupResetApi = /^\/api\/commercial\/signup-reset$/
-const signupStatusPath = '/api/commercial/signup/status'
+const signupHandoffPaths = new Set(['/api/commercial/signup/status', '/api/commercial/signup/setup-draft'])
 const SIGNUP_CLIENT_HEADER = 'x-liwan-signup-client'
 // The waiting page names its signup only through the HttpOnly cookie the `complete` answer set. The common host keeps no
-// session, so on the status call alone that one pair is passed on and every other cookie is dropped.
+// session, so on the status and setup-draft calls alone that one pair is passed on and every other cookie is dropped.
 const signupCookiePair = /^__Host-liwan_signup=[A-Za-z0-9_.-]{1,300}$/
 function signupCookie(cookie) {
   const pairs = (typeof cookie === 'string' ? cookie.split(';') : []).map(value => value.trim()).filter(value => signupCookiePair.test(value))
@@ -161,8 +161,8 @@ export function prospectPlan(req, prospectHost, token) {
     headers[CLIENT_ADDRESS_HEADER] = ip
   }
   delete headers.authorization
-  // The waiting page resumes through the one HttpOnly cookie its own completion set; every other prospect request carries none.
-  const waiting = url.pathname === signupStatusPath ? signupCookie(req.headers.cookie) : undefined
+  // The waiting page resumes and saves its setup draft through the one HttpOnly cookie its own completion set; every other prospect request carries none.
+  const waiting = signupHandoffPaths.has(url.pathname) ? signupCookie(req.headers.cookie) : undefined
   if (waiting) headers.cookie = waiting
   else delete headers.cookie
   headers['x-liwan-proxy-token'] = token
@@ -295,7 +295,10 @@ export function requestPlan(req, registry, token, codec) {
   const verifyPath = internal ? '/api/v1/auth/verify' : '/api/auth/verify'
   const readDevice = exact && ((method === 'POST' && url.pathname === devicePath)
     || (method === 'DELETE' && url.pathname === forgetPath))
-  const writeDevice = exact && method === 'POST' && [devicePath, verifyPath].includes(url.pathname)
+  const writeDevice = exact && method === 'POST' && (
+    [devicePath, verifyPath].includes(url.pathname)
+    || (!internal && url.pathname === '/api/invitations/accept')
+  )
   const devices = cookies.filter(value => value.startsWith(deviceCookieName))
   const device = readDevice && devices.length === 1 && deviceToken.test(devices[0].slice(deviceCookieName.length))
     ? devices[0] : null

@@ -169,6 +169,20 @@ describe('setup page', () => {
     expect(html).toContain('تعذّر حفظ التغيير.')
   })
 
+  it('hides out-of-plan steps and computes progress over visible steps only', async () => {
+    const crmOnly = {
+      ...rootAdmin,
+      platform: { readable_features: ['crm.enabled'], writable_features: ['crm.enabled'], state: 'active', read_only: false },
+    }
+    const { html } = await renderPage({ me: crmOnly, progress: makeProgress(['done', 'done', 'done', 'done', null, null]) })
+    expect(html).toContain('4 من 4 خطوات')
+    expect(html).toContain('data-testid="step-stub-company" data-index="1"')
+    expect(html).toContain('data-testid="step-stub-team" data-index="4"')
+    expect(html).not.toContain('step-stub-channels')
+    expect(html).not.toContain('step-stub-contacts')
+    expect(html).toContain('data-testid="setup-complete"')
+  })
+
   it('tracks the clicked action for loading while pending and navigates home after finishAndGoHome succeeds', async () => {
     const mutateCalls: Array<{ body: SetupProgressChange; resolve: () => void }> = []
     const isPending = Vue.ref(false)

@@ -32,6 +32,22 @@ export function setupTargetAccess(identity: AccessIdentity, key: SetupStepKey): 
 export const handledSteps = (progress: SetupProgress): number => progress.steps.filter(step => step.outcome !== null).length
 export const SETUP_STEP_COUNT = SETUP_STEP_KEYS.length
 
+/** Setup steps relevant to the tenant's enabled plan (steps whose application is outside the plan are hidden). */
+export function visibleSetupSteps(identity: AccessIdentity, progress: SetupProgress) {
+  return progress.steps.filter(step => setupTargetAccess(identity, step.key).kind !== 'feature')
+}
+
+/** Handled steps among those visible for this tenant's plan. */
+export function handledVisibleSteps(identity: AccessIdentity, progress: SetupProgress): number {
+  return visibleSetupSteps(identity, progress).filter(step => step.outcome !== null).length
+}
+
+/** True when every visible step for this tenant's plan has an outcome (done or skipped). */
+export function isVisibleSetupComplete(identity: AccessIdentity, progress: SetupProgress): boolean {
+  const steps = visibleSetupSteps(identity, progress)
+  return steps.length > 0 && steps.every(step => step.outcome !== null)
+}
+
 /** The wizard belongs to the root company: a branch session never uses it, whatever it holds. */
 export const isBranchSession = (identity: AccessIdentity): boolean => !isRootCompanySession(identity)
 

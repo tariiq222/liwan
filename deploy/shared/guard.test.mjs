@@ -151,6 +151,55 @@ test('remembered device cookies are scoped on both shared HTTP hops', async t =>
   }
 })
 
+test('invitation accept may write a remembered device and sealed session cookie on the external POST hop only', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'liwan-guard-accept-device-'))
+  const path = join(root, 'registry.json')
+  writeFileSync(path, JSON.stringify(registry))
+  const device = 'liwan_device=founder-device-token-0123456789'
+  const validSession = 'session_id=' + codec.seal('founder-sid', targets[0])
+  const calls = []
+  let replyCookies = [validSession + '; Path=/; HttpOnly; Secure; SameSite=Lax', device + '; Path=/; HttpOnly; Secure; SameSite=Lax']
+  const backend = http.createServer((req, res) => {
+    calls.push({ url: req.url, cookie: req.headers.cookie })
+    res.setHeader('set-cookie', replyCookies)
+    res.end(JSON.stringify({ login: 'founder@company.sa', signed_in: true }))
+  })
+  const upstream = await listen(backend)
+  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: upstream, webUrl: upstream })
+  const url = await listen(guard)
+  t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
+
+  const external = {
+    host: targets[0].host,
+    'content-type': 'application/json',
+    'x-liwan-client-ip': '203.0.113.7',
+    cookie: '__Host-' + device + '; other=value',
+  }
+  const accepted = await call(url, '/api/invitations/accept', external, '{}')
+  assert.equal(accepted.status, 200)
+  assert.ok(!(calls.at(-1).cookie ?? '').includes('liwan_device='))
+  assert.ok(accepted.headers['set-cookie'].includes('__Host-' + validSession + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=3600'))
+  assert.ok(accepted.headers['set-cookie'].includes('__Host-' + device + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000'))
+
+  // A forged (unsealed) session_id is still dropped on /api/invitations/accept.
+  replyCookies = ['session_id=forged-raw-sid; Path=/; HttpOnly', device + '; Path=/; HttpOnly']
+  const forgedSession = await call(url, '/api/invitations/accept', external, '{}')
+  assert.equal(forgedSession.status, 200)
+  assert.ok(!(forgedSession.headers['set-cookie'] ?? []).some(cookie => cookie.includes('session_id=')))
+  assert.ok(forgedSession.headers['set-cookie'].includes('__Host-' + device + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000'))
+
+  // Trailing slash, GET, or internal hop never grants writeDevice on /api/invitations/accept.
+  replyCookies = [device + '; Path=/; HttpOnly']
+  for (const [targetPath, headers, method, body] of [
+    ['/api/invitations/accept/', external, 'POST', '{}'],
+    ['/api/invitations/accept', { host: targets[0].host }, 'GET', undefined],
+    ['/api/invitations/accept', { host: targets[0].host, 'content-type': 'application/json', 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' }, 'POST', '{}'],
+  ]) {
+    const res = await call(url, targetPath, headers, body, method)
+    assert.ok(!(res.headers['set-cookie'] ?? []).some(cookie => cookie.includes('liwan_device=')))
+  }
+})
+
 test('actual HTTP guard login/MFA/content/BFF, cookie propagation and fresh disable (mock upstream only)', async t => {
   const root = mkdtempSync(join(tmpdir(), 'liwan-guard-test-'))
   const path = join(root, 'registry.json'); writeFileSync(path, JSON.stringify(registry))
@@ -859,6 +908,12 @@ test('public signup allows only its exact routes and relays the address supplied
   }
   assert.throws(() => prospectPlan(prospect('/fonts/LICENSE.txt'), 'app.liwan.test', token))
   assert.equal(prospectPlan(prospect('/api/commercial/signup/terms', { 'x-liwan-signup-client': '192.0.2.9' }, 'POST'), 'app.liwan.test', token).headers['x-liwan-signup-client'], '192.0.2.9')
+  for (const action of ['check-email', 'setup-draft']) {
+    const allowed = prospectPlan(prospect(`/api/commercial/signup/${action}`, { 'x-liwan-signup-client': '192.0.2.9' }, 'POST'), 'app.liwan.test', token)
+    assert.equal(allowed.headers['x-liwan-signup-client'], '192.0.2.9')
+    assert.throws(() => prospectPlan(prospect(`/api/commercial/signup/${action}`, { 'x-liwan-signup-client': '192.0.2.9' }, 'GET'), 'app.liwan.test', token))
+    assert.throws(() => prospectPlan(prospect(`/api/commercial/signup/${action}?x=1`, { 'x-liwan-signup-client': '192.0.2.9' }, 'POST'), 'app.liwan.test', token))
+  }
   const path = '/api/commercial/signup/start'
   const plan = prospectPlan(prospect(path, {
     'x-liwan-signup-client': '192.0.2.9', cookie: 'session_id=forged',
@@ -869,14 +924,16 @@ test('public signup allows only its exact routes and relays the address supplied
     assert.throws(() => prospectPlan(prospect(target, {}, method), 'app.liwan.test', token))
   }
 })
-test('the signup status call carries only the signup handoff cookie, and no other signup call carries any', () => {
+test('only the signup status and setup-draft calls carry the signup handoff cookie, and no other signup call carries any', () => {
   const ip = { 'x-liwan-signup-client': '192.0.2.9' }
   const handoff = '__Host-liwan_signup=00000000-0000-4000-8000-0000000000aa.' + 's'.repeat(43)
-  const status = prospectPlan(prospect('/api/commercial/signup/status', { ...ip, cookie: `session_id=forged; ${handoff}; other=1` }, 'POST'), 'app.liwan.test', token)
-  assert.equal(status.headers.cookie, handoff)
-  assert.equal(prospectPlan(prospect('/api/commercial/signup/status', ip, 'POST'), 'app.liwan.test', token).headers.cookie, undefined)
-  assert.equal(prospectPlan(prospect('/api/commercial/signup/status', { ...ip, cookie: `${handoff}; ${handoff}` }, 'POST'), 'app.liwan.test', token).headers.cookie, undefined)
-  for (const action of ['start', 'complete', 'verify']) {
+  for (const action of ['status', 'setup-draft']) {
+    const plan = prospectPlan(prospect(`/api/commercial/signup/${action}`, { ...ip, cookie: `session_id=forged; ${handoff}; other=1` }, 'POST'), 'app.liwan.test', token)
+    assert.equal(plan.headers.cookie, handoff)
+    assert.equal(prospectPlan(prospect(`/api/commercial/signup/${action}`, ip, 'POST'), 'app.liwan.test', token).headers.cookie, undefined)
+    assert.equal(prospectPlan(prospect(`/api/commercial/signup/${action}`, { ...ip, cookie: `${handoff}; ${handoff}` }, 'POST'), 'app.liwan.test', token).headers.cookie, undefined)
+  }
+  for (const action of ['start', 'complete', 'verify', 'check-email']) {
     assert.equal(prospectPlan(prospect(`/api/commercial/signup/${action}`, { ...ip, cookie: handoff }, 'POST'), 'app.liwan.test', token).headers.cookie, undefined)
   }
 })
