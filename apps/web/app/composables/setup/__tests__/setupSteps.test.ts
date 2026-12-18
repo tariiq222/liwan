@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { SETUP_STEP_KEYS, SetupProgressSchema } from '@liwan/contracts'
 import { canUseSetup, firstOpenStep, handledSteps, setupIsOpen, setupTargetAccess } from '../setupSteps'
 
-const everything = ['settings.company.manage', 'settings.company.read', 'access.users.read', 'inbox.channels.manage', 'customers.read']
+const everything = ['settings.company.manage', 'settings.company.read', 'settings.branding.manage', 'access.users.read', 'inbox.channels.manage', 'customers.read']
 const platform = (features: string[]) => ({ readable_features: features, writable_features: features, state: 'active', read_only: false })
 const admin = { capabilities: everything, is_root_company: true, platform: platform(['inbox.enabled', 'customers.enabled']) }
 const progress = (outcomes: Array<'done' | 'skipped' | null>, closed_at: string | null = null) => SetupProgressSchema.parse({
@@ -32,11 +32,20 @@ describe('setupTargetAccess', () => {
     expect(SETUP_STEP_KEYS).toEqual(['company', 'apps', 'capacity', 'access', 'team', 'channels', 'contacts'])
     expect(setupTargetAccess(admin, 'company')).toEqual({ kind: 'open', to: '/settings/company' })
     expect(setupTargetAccess(admin, 'apps')).toEqual({ kind: 'open', to: '/apps' })
-    expect(setupTargetAccess(admin, 'capacity')).toEqual({ kind: 'open', to: '/subscription/change' })
+    expect(setupTargetAccess(admin, 'capacity', { commercialEnabled: true })).toEqual({ kind: 'open', to: '/subscription/change' })
     expect(setupTargetAccess(admin, 'access')).toEqual({ kind: 'open', to: '/settings/team/users' })
     expect(setupTargetAccess(admin, 'channels')).toEqual({ kind: 'open', to: '/settings/apps/inbox?tab=channels#channels' })
     expect(setupTargetAccess(admin, 'team')).toEqual({ kind: 'open', to: '/settings/team/users' })
     expect(setupTargetAccess(admin, 'contacts')).toEqual({ kind: 'open', to: '/customers' })
+  })
+
+  it('gates capacity by commercial mode (R8) and root-company subscription.manage permission', () => {
+    // non_saas: never links to /subscription/change even for a billing admin.
+    expect(setupTargetAccess(admin, 'capacity', { commercialEnabled: false })).toEqual({ kind: 'feature' })
+    // SaaS without subscription.manage (only settings.company.manage + access.users.read -> subscription.read only).
+    expect(setupTargetAccess({ ...admin, capabilities: ['settings.company.manage', 'access.users.read'] }, 'capacity', { commercialEnabled: true })).toEqual({ kind: 'permission' })
+    // SaaS in a branch company: subscription.manage is stripped on branches.
+    expect(setupTargetAccess({ ...admin, is_root_company: false }, 'capacity', { commercialEnabled: true })).toEqual({ kind: 'permission' })
   })
 
   it('opens the apps step for an identity with no capabilities, as the page itself is open to every session', () => {

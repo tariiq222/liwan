@@ -9,6 +9,7 @@ const props = defineProps<{ busy?: boolean }>()
 const emit = defineEmits<{
   done: []
   skip: []
+  navigate: []
 }>()
 
 const { t, te, locale } = useI18n()
@@ -17,11 +18,20 @@ const { cards } = useAppCards({ assistant: false })
 const { pins, toggle } = useRailPins(() => cards.value.filter(card => card.pinnable).map(card => card.id))
 const { addons: availableAddons, loading: addonsLoading, failed: addonsFailed, refetch: refetchAddons } = useAvailableAddons()
 const { isSaas, canRead, canManage, catalog, trialDays, hasAppliedSubscription, loading: catalogLoading, failed: catalogFailed, refetch: refetchCatalog } = useSetupCatalog()
-const { selectedBundleIds, toggleBundle } = useSetupWizard()
+const { selectedBundleIds, trialStarted, toggleBundle } = useSetupWizard()
 
 const showCommercialAddons = computed(() => isSaas.value && canRead.value)
 const commercialLoading = computed(() => addonsLoading.value || catalogLoading.value)
 const commercialFailed = computed(() => addonsFailed.value || catalogFailed.value)
+// Multi-select checkboxes feed Step 3's startTrial() builder only when the workspace has no applied subscription yet.
+// Once a subscription (or signup trial) is already applied, adding an add-on opens /subscription/change?add=<bundleId>.
+const canSelectForTrial = computed(() => (
+  showCommercialAddons.value
+  && canManage.value
+  && !hasAppliedSubscription.value
+  && !trialStarted.value
+  && trialDays.value > 0
+))
 
 function retryCommercial() {
   void Promise.all([refetchAddons(), refetchCatalog()])
@@ -54,39 +64,23 @@ function addonPrices(addon: AvailableAddonModel) {
 
 const selectedAddons = computed(() => availableAddons.value.filter(addon => selectedBundleIds.value.includes(addon.bundleId)))
 
-const subtotalMonthly = computed(() => {
+function subtotalFor(unit: 'month' | 'year') {
+  if (!selectedAddons.value.length) return null
   let minor = 0
   let currency = 'SAR'
   let exponent = 2
-  let count = 0
   for (const addon of selectedAddons.value) {
-    const monthly = addonPrices(addon).monthly
-    if (monthly) {
-      minor += monthly.amount.minor
-      currency = monthly.amount.currency
-      exponent = monthly.amount.exponent
-      count++
-    }
+    const price = unit === 'month' ? addonPrices(addon).monthly : addonPrices(addon).yearly
+    if (!price) return null
+    minor += price.amount.minor
+    currency = price.amount.currency
+    exponent = price.amount.exponent
   }
-  return count > 0 ? { minor, currency, exponent } : null
-})
+  return { minor, currency, exponent }
+}
 
-const subtotalYearly = computed(() => {
-  let minor = 0
-  let currency = 'SAR'
-  let exponent = 2
-  let count = 0
-  for (const addon of selectedAddons.value) {
-    const yearly = addonPrices(addon).yearly
-    if (yearly) {
-      minor += yearly.amount.minor
-      currency = yearly.amount.currency
-      exponent = yearly.amount.exponent
-      count++
-    }
-  }
-  return count > 0 ? { minor, currency, exponent } : null
-})
+const subtotalMonthly = computed(() => subtotalFor('month'))
+const subtotalYearly = computed(() => subtotalFor('year'))
 </script>
 
 <template>
@@ -142,7 +136,7 @@ const subtotalYearly = computed(() => {
         <div class="flex flex-wrap items-center gap-2">
           <h4 class="text-sm font-semibold text-highlighted">{{ t('setup.apps.addonsTitle') }}</h4>
           <SharedStatusBadge
-            v-if="trialDays > 0 && !hasAppliedSubscription"
+            v-if="trialDays > 0 && !hasAppliedSubscription && !trialStarted"
             tone="success"
             size="sm"
             :label="t('setup.pricing.trialBadge', { days: trialDays })"
@@ -167,7 +161,8 @@ const subtotalYearly = computed(() => {
         {{ t('setup.apps.allAddonsActive') }}
       </p>
 
-      <div v-else class="grid gap-3 sm:grid-cols-2">
+      <!-- Fresh SaaS tenant with trial available: multi-select add-ons feeding Step 3 -->
+      <div v-else-if="canSelectForTrial" class="grid gap-3 sm:grid-cols-2" data-testid="setup-apps-trial-selector">
         <label
           v-for="addon in availableAddons"
           :key="addon.bundleId"
@@ -180,7 +175,7 @@ const subtotalYearly = computed(() => {
         >
           <UCheckbox
             :model-value="selectedBundleIds.includes(addon.bundleId)"
-            :disabled="!hydrated || !canManage"
+            :disabled="!hydrated || Boolean(props.busy)"
             class="mt-1 shrink-0"
             @update:model-value="toggleBundle(addon.bundleId)"
           />
@@ -212,9 +207,60 @@ const subtotalYearly = computed(() => {
         </label>
       </div>
 
-      <!-- Live Add-on Subtotal -->
+      <!-- Existing applied subscription (including signup trial) or read-only viewer: direct link to /subscription/change?add=<bundleId> -->
+      <div v-else class="grid gap-3 sm:grid-cols-2" data-testid="setup-apps-upgrade-list">
+        <article
+          v-for="addon in availableAddons"
+          :key="addon.bundleId"
+          :data-app="addon.appId"
+          class="flex items-start gap-3 rounded-card border border-default bg-default p-3.5"
+          :data-testid="`setup-addon-${addon.appId}`"
+        >
+          <span class="liwan-app-tile size-10 shrink-0" aria-hidden="true">
+            <UIcon :name="addon.icon" class="size-5" />
+          </span>
+          <div class="min-w-0 flex-1 space-y-1">
+            <p class="text-sm font-semibold text-highlighted">{{ addonTitle(addon) }}</p>
+            <p v-if="addonDescription(addon)" class="line-clamp-2 text-xs text-muted">{{ addonDescription(addon) }}</p>
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs" data-testid="setup-addon-prices">
+              <span v-if="addonPrices(addon).monthly" class="font-semibold text-highlighted">
+                <SetupSarAmount
+                  :minor="addonPrices(addon).monthly!.amount.minor"
+                  :currency="addonPrices(addon).monthly!.amount.currency"
+                  :exponent="addonPrices(addon).monthly!.amount.exponent"
+                  :period="t('setup.pricing.perMonth')"
+                />
+              </span>
+              <span v-if="addonPrices(addon).yearly" class="text-muted">
+                <SetupSarAmount
+                  :minor="addonPrices(addon).yearly!.amount.minor"
+                  :currency="addonPrices(addon).yearly!.amount.currency"
+                  :exponent="addonPrices(addon).yearly!.amount.exponent"
+                  :period="t('setup.pricing.perYear')"
+                />
+              </span>
+            </div>
+            <p v-if="!canManage" class="pt-1 text-xs text-muted">{{ t('subscription.addons.readOnlyHint') }}</p>
+          </div>
+          <UButton
+            v-if="canManage"
+            :to="{ path: '/subscription/change', query: { add: addon.bundleId } }"
+            size="xs"
+            color="neutral"
+            variant="outline"
+            icon="i-lucide-plus"
+            :label="t('launcher.available.addShort')"
+            :aria-label="`${t('launcher.available.addAction')}: ${addonTitle(addon)}`"
+            :disabled="!hydrated"
+            :data-testid="`setup-addon-upgrade-${addon.appId}`"
+            @click="emit('navigate')"
+          />
+        </article>
+      </div>
+
+      <!-- Live Add-on Subtotal (only while building a fresh trial selection) -->
       <div
-        v-if="selectedAddons.length > 0"
+        v-if="canSelectForTrial && selectedAddons.length > 0"
         class="flex flex-wrap items-center justify-between gap-3 rounded-card border border-default bg-elevated/60 px-4 py-3"
         data-testid="setup-apps-subtotal"
       >

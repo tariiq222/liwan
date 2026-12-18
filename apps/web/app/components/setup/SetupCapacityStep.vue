@@ -108,8 +108,15 @@ const storageSelectItems = computed(() => storageMonthChoices.value.map(option =
     : `${option.totalGb} ${t('subscription.change.gib')}`,
 })))
 
-const selectedBundles = computed(() => {
-  const ids = new Set(selectedBundleIds.value)
+// When a subscription is already applied, summarize its applied add-ons rather than unsaved trial drafts.
+const activeBundleIds = computed(() => (
+  hasAppliedSubscription.value
+    ? [...(subscription.value?.applied?.bundle_revision_ids ?? [])]
+    : selectedBundleIds.value
+))
+
+const displayedBundles = computed(() => {
+  const ids = new Set(activeBundleIds.value)
   return (catalog.value?.bundles ?? []).filter(bundle => ids.has(bundle.id))
 })
 
@@ -117,36 +124,76 @@ const extraUsersCount = computed(() => Math.max(0, users.value - minUsers.value)
 const extraBranchesCount = computed(() => Math.max(0, extraBranches.value - minBranches.value))
 
 const currencyMeta = computed(() => {
-  const sample = baseMonth.value?.amount ?? userMonth.value?.amount ?? baseYear.value?.amount
+  const sample = baseMonth.value?.amount ?? userMonth.value?.amount ?? baseYear.value?.amount ?? userYear.value?.amount
   return {
     currency: sample?.currency ?? 'SAR',
     exponent: sample?.exponent ?? 2,
   }
 })
 
-const totalMonthMinor = computed(() => {
-  if (!baseMonth.value && !userMonth.value) return null
-  let minor = baseMonth.value?.amount.minor ?? 0
-  for (const bundle of selectedBundles.value) {
-    minor += findCadencePrice(bundle.prices, 'month')?.amount.minor ?? 0
-  }
-  minor += extraUsersCount.value * (userMonth.value?.amount.minor ?? 0)
-  minor += selectedStorageMonth.value?.amount?.minor ?? 0
-  minor += extraBranchesCount.value * (branchMonth.value?.amount.minor ?? 0)
-  return minor
+// Only cadences with complete plan, user, and storage unit prices are selectable (matching pages/subscription/change.vue).
+function isFullyPriced(unit: 'month' | 'year'): boolean {
+  const current = plan.value
+  if (!current) return false
+  return Boolean(
+    findCadencePrice(current.prices, unit)
+    && findCadencePrice(current.user_prices, unit)
+    && findCadencePrice(current.storage_prices, unit),
+  )
+}
+
+const cadenceItems = computed(() => {
+  const items: Array<{ value: 'month' | 'year'; label: string }> = []
+  if (isFullyPriced('month')) items.push({ value: 'month', label: t('setup.pricing.monthly') })
+  if (isFullyPriced('year')) items.push({ value: 'year', label: t('setup.pricing.yearly') })
+  return items
 })
 
-const totalYearMinor = computed(() => {
-  if (!baseYear.value && !userYear.value) return null
-  let minor = baseYear.value?.amount.minor ?? 0
-  for (const bundle of selectedBundles.value) {
-    minor += findCadencePrice(bundle.prices, 'year')?.amount.minor ?? 0
+watch(cadenceItems, (items) => {
+  if (items.length && !items.some(item => item.value === billingCadence.value)) {
+    billingCadence.value = items[0]!.value
   }
-  minor += extraUsersCount.value * (userYear.value?.amount.minor ?? 0)
-  minor += selectedStorageYear.value?.amount?.minor ?? 0
-  minor += extraBranchesCount.value * (branchYear.value?.amount.minor ?? 0)
+}, { immediate: true })
+
+// Computes an exact recurring total for `unit`, returning null whenever any selected item lacks a live price for that cadence.
+function computeRecurringTotal(unit: 'month' | 'year'): number | null {
+  const base = unit === 'month' ? baseMonth.value : baseYear.value
+  if (!base) return null
+  let minor = base.amount.minor
+  for (const bundle of displayedBundles.value) {
+    const bundlePrice = findCadencePrice(bundle.prices, unit)
+    if (!bundlePrice) return null
+    minor += bundlePrice.amount.minor
+  }
+  if (extraUsersCount.value > 0) {
+    const userPrice = unit === 'month' ? userMonth.value : userYear.value
+    if (!userPrice) return null
+    minor += extraUsersCount.value * userPrice.amount.minor
+  }
+  const storageChoice = unit === 'month' ? selectedStorageMonth.value : selectedStorageYear.value
+  if (storageChoice && storageChoice.extraMb > 0) {
+    if (!storageChoice.amount) return null
+    minor += storageChoice.amount.minor
+  }
+  if (extraBranchesCount.value > 0) {
+    const branchPrice = unit === 'month' ? branchMonth.value : branchYear.value
+    if (!branchPrice) return null
+    minor += extraBranchesCount.value * branchPrice.amount.minor
+  }
   return minor
-})
+}
+
+const totalMonthMinor = computed(() => computeRecurringTotal('month'))
+const totalYearMinor = computed(() => computeRecurringTotal('year'))
+
+const controlsLocked = computed(() => (
+  !hydrated.value
+  || !canManage.value
+  || hasAppliedSubscription.value
+  || trialStarted.value
+  || startingTrial.value
+  || Boolean(props.busy)
+))
 
 const canStartTrial = computed(() => (
   isSaas.value
@@ -155,15 +202,14 @@ const canStartTrial = computed(() => (
   && !trialStarted.value
   && trialDays.value > 0
   && Boolean(plan.value)
+  && cadenceItems.value.length > 0
 ))
 
-const cadenceItems = computed(() => [
-  { value: 'month', label: t('setup.pricing.monthly') },
-  { value: 'year', label: t('setup.pricing.yearly') },
-])
+const canContinue = computed(() => !isSaas.value || (canRead.value && Boolean(plan.value)))
 
 async function handleStartTrial() {
-  if (!hydrated.value || startingTrial.value || !plan.value || overCap.value) return
+  if (controlsLocked.value || !plan.value || overCap.value) return
+  if (!cadenceItems.value.some(item => item.value === billingCadence.value)) return
   startingTrial.value = true
   trialError.value = ''
   try {
@@ -197,7 +243,7 @@ async function handleStartTrial() {
       <div class="flex flex-wrap items-center gap-2">
         <h3 class="text-base font-semibold text-highlighted">{{ t('setup.steps.capacity.title') }}</h3>
         <SharedStatusBadge
-          v-if="isSaas && trialDays > 0 && !hasAppliedSubscription"
+          v-if="isSaas && trialDays > 0 && !hasAppliedSubscription && !trialStarted"
           tone="success"
           size="sm"
           :label="t('setup.pricing.trialBadge', { days: trialDays })"
@@ -208,29 +254,25 @@ async function handleStartTrial() {
     </div>
 
     <!-- Non-SaaS mode: cleanly hides commercial pricing per Rule R8 -->
-    <template v-if="!isSaas">
-      <SharedSubCard data-testid="setup-capacity-non-saas">
-        <div class="flex items-start gap-3">
-          <UIcon name="i-lucide-server" class="mt-0.5 size-5 shrink-0 text-primary" aria-hidden="true" />
-          <div class="space-y-1">
-            <p class="text-sm font-semibold text-highlighted">{{ t('setup.capacity.nonSaasTitle') }}</p>
-            <p class="text-sm text-muted">{{ t('setup.capacity.nonSaasDescription') }}</p>
-          </div>
+    <SharedSubCard v-if="!isSaas" data-testid="setup-capacity-non-saas">
+      <div class="flex items-start gap-3">
+        <UIcon name="i-lucide-server" class="mt-0.5 size-5 shrink-0 text-primary" aria-hidden="true" />
+        <div class="space-y-1">
+          <p class="text-sm font-semibold text-highlighted">{{ t('setup.capacity.nonSaasTitle') }}</p>
+          <p class="text-sm text-muted">{{ t('setup.capacity.nonSaasDescription') }}</p>
         </div>
-      </SharedSubCard>
-      <div class="flex flex-wrap items-center justify-end gap-2 border-t border-default pt-4">
-        <UButton color="neutral" variant="outline" :label="t('setup.actions.skip')" :disabled="!hydrated || props.busy" class="pointer-coarse:min-h-11" @click="emit('skip')" />
-        <UButton color="primary" :label="t('setup.actions.continue')" :loading="props.busy" :disabled="!hydrated || props.busy" class="pointer-coarse:min-h-11" @click="emit('done')" />
       </div>
-    </template>
+    </SharedSubCard>
 
     <!-- SaaS without subscription.read permission -->
-    <template v-else-if="!canRead">
-      <UAlert color="neutral" variant="subtle" icon="i-lucide-lock" :title="t('setup.notes.permission')" />
-      <div class="flex flex-wrap items-center justify-end gap-2 border-t border-default pt-4">
-        <UButton color="neutral" variant="outline" :label="t('setup.actions.skip')" :disabled="!hydrated || props.busy" class="pointer-coarse:min-h-11" @click="emit('skip')" />
-      </div>
-    </template>
+    <UAlert
+      v-else-if="!canRead"
+      color="neutral"
+      variant="subtle"
+      icon="i-lucide-lock"
+      :title="t('setup.notes.permissionHolder', { holder: t('setup.steps.capacity.holder') })"
+      data-testid="setup-capacity-no-permission"
+    />
 
     <!-- SaaS live catalog capacity & combined summary -->
     <template v-else>
@@ -246,7 +288,11 @@ async function handleStartTrial() {
         @retry="refetch"
       />
 
-      <template v-else-if="plan">
+      <SharedSubCard v-else-if="!plan" data-testid="setup-capacity-empty">
+        <p class="text-sm text-muted">{{ t('subscription.change.empty') }}</p>
+      </SharedSubCard>
+
+      <template v-else>
         <UAlert
           v-if="hasAppliedSubscription || trialStarted"
           color="info"
@@ -289,7 +335,7 @@ async function handleStartTrial() {
               v-model="users"
               :min="minUsers"
               :max="100"
-              :disabled="!hydrated || !canManage || hasAppliedSubscription"
+              :disabled="controlsLocked"
               class="w-full sm:w-36"
               data-testid="setup-capacity-users-input"
             />
@@ -313,7 +359,7 @@ async function handleStartTrial() {
             <USelect
               v-model="storageMb"
               :items="storageSelectItems"
-              :disabled="!hydrated || !canManage || hasAppliedSubscription || !storageSelectItems.length"
+              :disabled="controlsLocked || !storageSelectItems.length"
               class="w-full sm:w-48"
               data-testid="setup-capacity-storage-select"
             />
@@ -336,31 +382,32 @@ async function handleStartTrial() {
             <UInputNumber
               v-model="extraBranches"
               :min="minBranches"
-              :disabled="!hydrated || !canManage || hasAppliedSubscription"
+              :disabled="controlsLocked"
               class="w-full sm:w-36"
               data-testid="setup-capacity-branches-input"
             />
           </div>
         </div>
 
-        <!-- Combined Live Summary (Apps from Step 2 + Capacity from Step 3) -->
+        <!-- Combined Live Summary (Apps + Capacity) -->
         <section class="space-y-3 rounded-card border border-default bg-elevated/50 p-4" data-testid="setup-capacity-summary">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h4 class="text-sm font-semibold text-highlighted">{{ t('setup.capacity.summaryTitle') }}</h4>
             <UButton
+              v-if="!hasAppliedSubscription && !trialStarted"
               type="button"
               color="neutral"
               variant="ghost"
               size="xs"
               :label="t('setup.capacity.editApps')"
-              :disabled="!hydrated"
+              :disabled="!hydrated || startingTrial || Boolean(props.busy)"
               @click="emit('backToApps')"
             />
           </div>
 
-          <div v-if="selectedBundles.length" class="flex flex-wrap gap-1.5">
+          <div v-if="displayedBundles.length" class="flex flex-wrap gap-1.5" data-testid="setup-capacity-bundles">
             <SharedStatusBadge
-              v-for="bundle in selectedBundles"
+              v-for="bundle in displayedBundles"
               :key="bundle.id"
               tone="primary"
               size="sm"
@@ -393,6 +440,7 @@ async function handleStartTrial() {
               :model-value="billingCadence"
               :items="cadenceItems"
               :label="t('subscription.change.cadence')"
+              :disabled="controlsLocked"
               @update:model-value="billingCadence = $event as 'month' | 'year'"
             />
             <UButton
@@ -400,7 +448,7 @@ async function handleStartTrial() {
               color="primary"
               :label="t('setup.capacity.startTrial', { days: trialDays })"
               :loading="startingTrial"
-              :disabled="!hydrated || startingTrial || overCap"
+              :disabled="controlsLocked || overCap"
               class="pointer-coarse:min-h-11"
               data-testid="setup-capacity-start-trial"
               @click="handleStartTrial"
@@ -409,31 +457,33 @@ async function handleStartTrial() {
         </section>
 
         <UAlert v-if="trialError" color="error" variant="subtle" role="alert" icon="i-lucide-circle-alert" :title="trialError" data-testid="setup-capacity-trial-error" />
-
-        <div class="flex flex-wrap items-center justify-end gap-2 border-t border-default pt-4">
-          <UButton
-            type="button"
-            color="neutral"
-            variant="outline"
-            :label="t('setup.actions.skip')"
-            :disabled="!hydrated || startingTrial || props.busy"
-            class="pointer-coarse:min-h-11"
-            data-testid="setup-capacity-skip"
-            @click="emit('skip')"
-          />
-          <UButton
-            type="button"
-            :color="canStartTrial ? 'neutral' : 'primary'"
-            :variant="canStartTrial ? 'outline' : 'solid'"
-            :label="t('setup.actions.continue')"
-            :loading="props.busy"
-            :disabled="!hydrated || startingTrial || props.busy"
-            class="pointer-coarse:min-h-11"
-            data-testid="setup-capacity-done"
-            @click="emit('done')"
-          />
-        </div>
       </template>
     </template>
+
+    <!-- Always rendered so Skip stays available on catalog 503, empty plans, missing permission, or non-SaaS -->
+    <div class="flex flex-wrap items-center justify-end gap-2 border-t border-default pt-4">
+      <UButton
+        type="button"
+        color="neutral"
+        variant="outline"
+        :label="t('setup.actions.skip')"
+        :disabled="!hydrated || startingTrial || Boolean(props.busy)"
+        class="pointer-coarse:min-h-11"
+        data-testid="setup-capacity-skip"
+        @click="emit('skip')"
+      />
+      <UButton
+        v-if="canContinue"
+        type="button"
+        :color="canStartTrial ? 'neutral' : 'primary'"
+        :variant="canStartTrial ? 'outline' : 'solid'"
+        :label="t('setup.actions.continue')"
+        :loading="props.busy"
+        :disabled="!hydrated || startingTrial || Boolean(props.busy)"
+        class="pointer-coarse:min-h-11"
+        data-testid="setup-capacity-done"
+        @click="emit('done')"
+      />
+    </div>
   </div>
 </template>

@@ -18,6 +18,7 @@ const LOGO_TYPES = ['image/png', 'image/jpeg']
 const { t } = useI18n()
 const { can } = useAccess()
 const hydrated = useHydrated()
+const formId = useId()
 const canRead = computed(() => can('settings.company.read'))
 const canManage = computed(() => can('settings.company.manage'))
 
@@ -141,10 +142,11 @@ async function saveAndContinue() {
       variant="subtle"
       icon="i-lucide-lock"
       :title="t('setup.notes.permission')"
+      data-testid="setup-company-no-permission"
     />
 
     <SharedPageState v-else :loading="isLoading" :error="error" @retry="refetch()">
-      <form v-if="profile" class="flex flex-col gap-5" @submit.prevent="saveAndContinue">
+      <form v-if="profile" :id="formId" class="flex flex-col gap-5" @submit.prevent="saveAndContinue">
         <div class="flex flex-wrap items-center gap-4 rounded-card border border-default bg-elevated/40 p-4">
           <UAvatar v-bind="logoAvatar" size="xl" class="size-12 shrink-0" data-testid="setup-company-logo-preview" />
           <div class="min-w-0 flex-1 space-y-1">
@@ -187,40 +189,45 @@ async function saveAndContinue() {
         </div>
 
         <UAlert v-if="saveError" color="error" variant="subtle" role="alert" icon="i-lucide-circle-alert" :title="saveError" data-testid="setup-company-error" />
-
-        <div class="flex flex-wrap items-center justify-between gap-2 border-t border-default pt-4">
-          <UButton
-            to="/settings/company"
-            color="neutral"
-            variant="ghost"
-            size="sm"
-            icon="i-lucide-external-link"
-            :label="t('setup.company.openFullSettings')"
-            @click="emit('navigate')"
-          />
-          <div class="flex flex-wrap items-center gap-2">
-            <UButton
-              type="button"
-              color="neutral"
-              variant="outline"
-              :label="t('setup.actions.skip')"
-              :disabled="!hydrated || update.isPending.value || props.busy"
-              class="pointer-coarse:min-h-11"
-              data-testid="setup-company-skip"
-              @click="emit('skip')"
-            />
-            <UButton
-              type="submit"
-              color="primary"
-              :label="t('setup.actions.saveAndContinue')"
-              :loading="update.isPending.value || props.busy"
-              :disabled="!hydrated || update.isPending.value || props.busy"
-              class="pointer-coarse:min-h-11"
-              data-testid="setup-company-save"
-            />
-          </div>
-        </div>
       </form>
     </SharedPageState>
+
+    <!-- Always rendered so Skip remains available even on permission refusal or API failure -->
+    <div class="flex flex-wrap items-center justify-between gap-2 border-t border-default pt-4">
+      <UButton
+        v-if="canRead"
+        to="/settings/company"
+        color="neutral"
+        variant="ghost"
+        size="sm"
+        icon="i-lucide-external-link"
+        :label="t('setup.company.openFullSettings')"
+        @click="emit('navigate')"
+      />
+      <span v-else />
+      <div class="flex flex-wrap items-center gap-2">
+        <UButton
+          type="button"
+          color="neutral"
+          variant="outline"
+          :label="t('setup.actions.skip')"
+          :disabled="!hydrated || update.isPending.value || props.busy"
+          class="pointer-coarse:min-h-11"
+          data-testid="setup-company-skip"
+          @click="emit('skip')"
+        />
+        <UButton
+          v-if="canRead && profile"
+          type="submit"
+          :form="formId"
+          color="primary"
+          :label="t('setup.actions.saveAndContinue')"
+          :loading="update.isPending.value || props.busy"
+          :disabled="!hydrated || update.isPending.value || props.busy"
+          class="pointer-coarse:min-h-11"
+          data-testid="setup-company-save"
+        />
+      </div>
+    </div>
   </div>
 </template>

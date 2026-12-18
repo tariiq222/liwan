@@ -116,7 +116,7 @@ async function renderPage(opts: {
       '@/components/setup/SetupStepItem.vue': { __esModule: true, default: SetupStepItemStub },
       '@/composables/setup/setupSteps': setupSteps,
       '@/composables/setup/useSetupProgress': { useSetupProgress, useChangeSetupProgress },
-      '@/composables/setup/useSetupWizard': { useSetupWizard: () => ({ openWizard: vi.fn() }) },
+      '@/composables/setup/useSetupWizard': { useSetupWizard: () => ({ openWizard: vi.fn() }), isSetupSaas: () => true },
     },
   })
   return { html, usePageHeader, useHead, navigateTo, useSetupProgress, mutate }
@@ -219,7 +219,7 @@ describe('setup page', () => {
       modules: {
         '@/components/setup/SetupStepItem.vue': { __esModule: true, default: CapturingStep },
         '@/composables/setup/setupSteps': setupSteps,
-        '@/composables/setup/useSetupWizard': { useSetupWizard: () => ({ openWizard: vi.fn() }) },
+        '@/composables/setup/useSetupWizard': { useSetupWizard: () => ({ openWizard: vi.fn() }), isSetupSaas: () => true },
         '@/composables/setup/useSetupProgress': {
           useSetupProgress: () => ({ data: progress, isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }),
           useChangeSetupProgress: () => ({

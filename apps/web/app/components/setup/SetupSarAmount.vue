@@ -3,6 +3,7 @@ import { formatCommercialMoney } from '@liwan/commercial-ui/app/utils/commercial
 
 // Renders a monetary amount using the official Saudi Riyal (SAR) symbol SVG placed to the left of the numeral
 // (per SAMA guidelines, in both RTL and LTR layouts). Falls back to Intl currency formatting for non-SAR currencies.
+// Visual tokens are aria-hidden; a sibling .sr-only span announces the currency-qualified amount cleanly.
 const props = withDefaults(defineProps<{
   minor: number
   currency?: string
@@ -42,8 +43,8 @@ const accessibleText = computed(() => (
 </script>
 
 <template>
-  <span class="inline-flex items-baseline gap-1 tabular-nums" :aria-label="accessibleText" data-testid="setup-sar-amount">
-    <span v-if="isSar" dir="ltr" class="inline-flex items-baseline gap-1">
+  <span class="inline-flex items-baseline gap-1 tabular-nums" data-testid="setup-sar-amount">
+    <span v-if="isSar" dir="ltr" aria-hidden="true" class="inline-flex items-baseline gap-1" data-testid="setup-sar-visual">
       <svg
         xmlns="http://www.w3.org/2000/svg"
         viewBox="0 0 1124.14 1256.39"
@@ -57,7 +58,8 @@ const accessibleText = computed(() => (
       </svg>
       <span data-testid="setup-sar-number">{{ formattedNumber }}</span>
     </span>
-    <span v-else dir="ltr" data-testid="setup-sar-fallback">{{ fallbackFormatted }}</span>
-    <span v-if="props.period" class="text-xs font-normal text-muted" data-testid="setup-sar-period">{{ props.period }}</span>
+    <span v-else dir="ltr" aria-hidden="true" data-testid="setup-sar-fallback">{{ fallbackFormatted }}</span>
+    <span v-if="props.period" aria-hidden="true" class="text-xs font-normal text-muted" data-testid="setup-sar-period">{{ props.period }}</span>
+    <span class="sr-only" data-testid="setup-sar-sr">{{ accessibleText }}</span>
   </span>
 </template>

@@ -25,13 +25,16 @@ async function render(props: {
 }
 
 describe('SetupSarAmount', () => {
-  it('renders the official Saudi Riyal SVG to the left of the numeral inside an LTR span', async () => {
-    const html = await render({ minor: 14900, currency: 'SAR', exponent: 2 })
-    expect(html).toContain('dir="ltr"')
+  it('renders the official Saudi Riyal SVG to the left of the numeral inside an aria-hidden LTR span with a sibling sr-only text', async () => {
+    const html = await render({ minor: 14900, currency: 'SAR', exponent: 2 }, 'en')
+    expect(html).not.toContain('aria-label=')
+    expect(html).toContain('data-testid="setup-sar-visual"')
+    expect(html).toMatch(/<span[^>]*dir="ltr"[^>]*aria-hidden="true"[^>]*data-testid="setup-sar-visual"|<span[^>]*aria-hidden="true"[^>]*dir="ltr"[^>]*data-testid="setup-sar-visual"/)
     expect(html).toContain('data-testid="setup-sar-symbol"')
     expect(html).toContain('data-testid="setup-sar-number"')
     expect(html).toContain('>149<')
     expect(html.indexOf('data-testid="setup-sar-symbol"')).toBeLessThan(html.indexOf('data-testid="setup-sar-number"'))
+    expect(html).toMatch(/class="sr-only"[^>]*data-testid="setup-sar-sr"[^>]*>[^<]*SAR[^<]*149\.00/)
   })
 
   it('keeps decimals when the amount has fractional halalas or showDecimals is always', async () => {
@@ -42,10 +45,11 @@ describe('SetupSarAmount', () => {
     expect(forced).toContain('>149.00<')
   })
 
-  it('renders zero and an optional period label cleanly', async () => {
-    const html = await render({ minor: 0, currency: 'SAR', exponent: 2, period: '/ شهريًا' })
+  it('renders zero and an optional period label in both visual and sr-only spans', async () => {
+    const html = await render({ minor: 0, currency: 'SAR', exponent: 2, period: '/ شهريًا' }, 'ar')
     expect(html).toContain('>0<')
     expect(html).toContain('/ شهريًا')
+    expect(html).toMatch(/class="sr-only"[^>]*data-testid="setup-sar-sr"[^>]*>[^<]*\/ شهريًا</)
   })
 
   it('falls back to Intl currency formatting without SAR SVG for non-SAR currencies', async () => {
@@ -53,5 +57,6 @@ describe('SetupSarAmount', () => {
     expect(html).not.toContain('data-testid="setup-sar-symbol"')
     expect(html).toContain('data-testid="setup-sar-fallback"')
     expect(html).toContain('25.00')
+    expect(html).toMatch(/class="sr-only"[^>]*data-testid="setup-sar-sr"[^>]*>[^<]*25\.00/)
   })
 })

@@ -37,7 +37,8 @@
       "capacity": {
         "title": "Capacity",
         "purpose": "Choose the user seats, storage, and extra branches that fit your team.",
-        "action": "Open subscription settings"
+        "action": "Open subscription settings",
+        "holder": "The subscription manager"
       },
       "access": {
         "title": "Access",

@@ -1,6 +1,11 @@
 <script setup lang="ts">
+import { useQuery } from '@tanstack/vue-query'
+import { CustomerListSchema } from '@liwan/contracts'
 import type { SetupTargetAccess } from '@/composables/setup/setupSteps'
-import { useCreateCustomer, useCustomers } from '@/composables/customers/useCustomers'
+import { customerKeys } from '@/composables/customers/customerKeys'
+import { partyKindForm } from '@/composables/customers/customerPartyKind'
+import { useCreateCustomer } from '@/composables/customers/useCustomers'
+import { useCustomerSettings } from '@/composables/customers/useCustomerSettings'
 import { saveErrorMessage } from '@/utils/formFeedback'
 
 const props = defineProps<{
@@ -16,33 +21,61 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const { $api } = useApi()
 const { can } = useAccess()
 const hydrated = useHydrated()
 
-const canManageCustomers = computed(() => props.access.kind === 'open' && can('customers.manage'))
-const customersQuery = props.access.kind === 'open'
-  ? useCustomers({ q: '', archived: false, page: 1 })
-  : null
+const isOpen = computed(() => props.access.kind === 'open')
+const canManageCustomers = computed(() => isOpen.value && can('customers.manage'))
+
+const SETUP_CONTACTS_PREVIEW_LIMIT = 5
+
+// Reactive queries gated by `isOpen`: never issue unauthorized customer requests when access is closed.
+// Keep `limit` in the query key so this 5-row preview never collides with `/customers` page 1 (`limit: 25`),
+// while staying under `customerKeys.list(...)` so `useCreateCustomer()` still invalidates it via `isCustomerListing`.
+const customersQuery = useQuery({
+  queryKey: customerKeys.list({ q: '', archived: false, page: 1, limit: SETUP_CONTACTS_PREVIEW_LIMIT }),
+  enabled: isOpen,
+  queryFn: () => $api('/api/v1/customers', {
+    query: { limit: SETUP_CONTACTS_PREVIEW_LIMIT, offset: 0 },
+    schema: CustomerListSchema,
+  }),
+})
+const settingsQuery = useCustomerSettings(isOpen)
 const createCustomer = useCreateCustomer()
 
 const customerName = ref('')
-const customerKind = ref<'company' | 'person'>('company')
+const customerKind = ref<'company' | 'person'>('person')
 const customerPhone = ref('')
 const customerEmail = ref('')
 const createError = ref('')
 const createdName = ref('')
+
+const partyKind = computed(() => (
+  settingsQuery.data.value ? partyKindForm(settingsQuery.data.value.party_kinds, false) : null
+))
+const canChooseKind = computed(() => partyKind.value?.canChoose === true)
+const effectiveIsCompany = computed(() => (
+  canChooseKind.value ? customerKind.value === 'company' : (partyKind.value?.isCompany ?? false)
+))
+
+watch(partyKind, (value) => {
+  if (!value) return
+  if (!value.canChoose) customerKind.value = value.isCompany ? 'company' : 'person'
+}, { immediate: true })
 
 const kindItems = computed(() => [
   { value: 'company', label: t('setup.contacts.kindCompany') },
   { value: 'person', label: t('setup.contacts.kindPerson') },
 ])
 
-const customers = computed(() => (customersQuery?.data.value?.items ?? []).slice(0, 5))
-const totalCustomers = computed(() => customersQuery?.data.value?.total ?? 0)
+const customers = computed(() => (customersQuery.data.value?.items ?? []).slice(0, 5))
+const totalCustomers = computed(() => customersQuery.data.value?.total ?? 0)
 
 const canSubmit = computed(() => (
   hydrated.value
   && canManageCustomers.value
+  && partyKind.value !== null
   && !createCustomer.isPending.value
   && customerName.value.trim().length > 0
 ))
@@ -50,11 +83,11 @@ const canSubmit = computed(() => (
 async function submitCustomer() {
   createError.value = ''
   createdName.value = ''
-  if (!canSubmit.value) return
+  if (!canSubmit.value || !partyKind.value) return
   try {
     const saved = await createCustomer.mutateAsync({
       name: customerName.value.trim(),
-      is_company: customerKind.value === 'company',
+      is_company: effectiveIsCompany.value,
       ...(customerPhone.value.trim() ? { phone: customerPhone.value.trim() } : {}),
       ...(customerEmail.value.trim() ? { email: customerEmail.value.trim() } : {}),
     })
@@ -76,54 +109,63 @@ async function submitCustomer() {
     </div>
 
     <template v-if="props.access.kind === 'open'">
-      <!-- Inline quick-add customer form -->
-      <form
+      <!-- Inline quick-add customer form respecting tenant party_kinds -->
+      <SharedPageState
         v-if="canManageCustomers"
-        class="space-y-4 rounded-card border border-default bg-elevated/40 p-4"
-        data-testid="setup-contacts-form"
-        @submit.prevent="submitCustomer"
+        :loading="settingsQuery.isLoading.value"
+        :error="settingsQuery.error.value"
+        @retry="settingsQuery.refetch()"
       >
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h4 class="text-sm font-semibold text-highlighted">{{ t('setup.contacts.quickAddTitle') }}</h4>
-          <SharedSegmentedControl
-            :model-value="customerKind"
-            :items="kindItems"
-            :label="t('setup.contacts.kindLabel')"
-            @update:model-value="customerKind = $event as 'company' | 'person'"
-          />
-        </div>
+        <form
+          v-if="partyKind"
+          class="space-y-4 rounded-card border border-default bg-elevated/40 p-4"
+          data-testid="setup-contacts-form"
+          @submit.prevent="submitCustomer"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h4 class="text-sm font-semibold text-highlighted">{{ t('setup.contacts.quickAddTitle') }}</h4>
+            <SharedSegmentedControl
+              v-if="canChooseKind"
+              :model-value="customerKind"
+              :items="kindItems"
+              :label="t('setup.contacts.kindLabel')"
+              data-testid="setup-contacts-kind"
+              @update:model-value="customerKind = $event as 'company' | 'person'"
+            />
+          </div>
 
-        <div class="liwan-auto-grid gap-3">
-          <UFormField name="customerName" :label="t('setup.contacts.nameLabel')" required>
-            <UInput v-model="customerName" autocomplete="off" class="w-full" :disabled="!hydrated || createCustomer.isPending.value" data-testid="setup-contacts-name" />
-          </UFormField>
-          <UFormField name="customerPhone" :label="t('setup.contacts.phoneLabel')">
-            <UInput v-model="customerPhone" type="tel" dir="ltr" autocomplete="off" class="w-full" placeholder="+9665XXXXXXXX" :disabled="!hydrated || createCustomer.isPending.value" data-testid="setup-contacts-phone" />
-          </UFormField>
-          <UFormField name="customerEmail" :label="t('setup.contacts.emailLabel')">
-            <UInput v-model="customerEmail" type="email" dir="ltr" autocomplete="off" class="w-full" :disabled="!hydrated || createCustomer.isPending.value" data-testid="setup-contacts-email" />
-          </UFormField>
-        </div>
+          <div class="liwan-auto-grid gap-3">
+            <UFormField name="customerName" :label="t('setup.contacts.nameLabel')" required>
+              <UInput v-model="customerName" autocomplete="off" class="w-full" :disabled="!hydrated || createCustomer.isPending.value" data-testid="setup-contacts-name" />
+            </UFormField>
+            <UFormField name="customerPhone" :label="t('setup.contacts.phoneLabel')">
+              <UInput v-model="customerPhone" type="tel" dir="ltr" autocomplete="off" class="w-full" placeholder="+9665XXXXXXXX" :disabled="!hydrated || createCustomer.isPending.value" data-testid="setup-contacts-phone" />
+            </UFormField>
+            <UFormField name="customerEmail" :label="t('setup.contacts.emailLabel')">
+              <UInput v-model="customerEmail" type="email" dir="ltr" autocomplete="off" class="w-full" :disabled="!hydrated || createCustomer.isPending.value" data-testid="setup-contacts-email" />
+            </UFormField>
+          </div>
 
-        <UAlert v-if="createError" color="error" variant="subtle" role="alert" icon="i-lucide-circle-alert" :title="createError" data-testid="setup-contacts-error" />
-        <UAlert v-else-if="createdName" color="success" variant="subtle" role="status" icon="i-lucide-circle-check" :title="t('setup.contacts.added', { name: createdName })" data-testid="setup-contacts-added" />
+          <UAlert v-if="createError" color="error" variant="subtle" role="alert" icon="i-lucide-circle-alert" :title="createError" data-testid="setup-contacts-error" />
+          <UAlert v-else-if="createdName" color="success" variant="subtle" role="status" icon="i-lucide-circle-check" :title="t('setup.contacts.added', { name: createdName })" data-testid="setup-contacts-added" />
 
-        <div class="flex justify-end">
-          <UButton
-            type="submit"
-            color="primary"
-            size="sm"
-            icon="i-lucide-plus"
-            :label="t('setup.contacts.addAction')"
-            :loading="createCustomer.isPending.value"
-            :disabled="!canSubmit"
-            data-testid="setup-contacts-submit"
-          />
-        </div>
-      </form>
+          <div class="flex justify-end">
+            <UButton
+              type="submit"
+              color="primary"
+              size="sm"
+              icon="i-lucide-plus"
+              :label="t('setup.contacts.addAction')"
+              :loading="createCustomer.isPending.value"
+              :disabled="!canSubmit"
+              data-testid="setup-contacts-submit"
+            />
+          </div>
+        </form>
+      </SharedPageState>
 
       <!-- Live customers preview -->
-      <section v-if="customersQuery" class="space-y-2.5" data-testid="setup-contacts-list">
+      <section class="space-y-2.5" data-testid="setup-contacts-list">
         <div class="flex items-center justify-between gap-2">
           <h4 class="text-sm font-semibold text-highlighted">{{ t('setup.contacts.recentTitle') }}</h4>
           <span v-if="totalCustomers > 0" class="text-xs text-muted tabular-nums">

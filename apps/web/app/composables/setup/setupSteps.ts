@@ -1,7 +1,7 @@
 // Relative imports: unit-tested directly under plain vitest.
 import { SETUP_STEP_KEYS, type SetupProgress, type SetupStepKey } from '@liwan/contracts'
 import { canReach, canReachPath, type AccessIdentity } from '../../utils/accessPolicy'
-import { isRootCompanySession } from '../../utils/customerCapabilities'
+import { isRootCompanySession, sessionCustomerCapabilities } from '../../utils/customerCapabilities'
 import { hasFeature } from '../../modules/registry'
 
 /** Path of the wizard and the capability that opens it (the server's `settings.company.manage`, on the root company). */
@@ -33,8 +33,23 @@ export const SETUP_STEP_ICONS: Record<SetupStepKey, string> = {
 /** `open`: link to the page; `feature`: the tenant's plan does not include its application; `permission`: this user cannot open it. */
 export type SetupTargetAccess = { kind: 'open'; to: string } | { kind: 'feature' | 'permission' }
 
-export function setupTargetAccess(identity: AccessIdentity, key: SetupStepKey): SetupTargetAccess {
+export interface SetupTargetAccessOptions {
+  /** Whether commercial SaaS billing is active for this runtime and tenant. Pass `false` in `non_saas` (Rule R8). */
+  commercialEnabled?: boolean
+}
+
+export function setupTargetAccess(
+  identity: AccessIdentity,
+  key: SetupStepKey,
+  options?: SetupTargetAccessOptions,
+): SetupTargetAccess {
   const target = TARGETS[key]
+  if (key === 'capacity') {
+    if (options?.commercialEnabled === false) return { kind: 'feature' }
+    const canManageBilling = isRootCompanySession(identity)
+      && sessionCustomerCapabilities(identity).includes('subscription.manage')
+    return canManageBilling ? { kind: 'open', to: target.to } : { kind: 'permission' }
+  }
   const reachable = target.capability ? canReach(identity, target.capability, target.path, target.feature) : canReachPath(identity, target.path)
   if (reachable) return { kind: 'open', to: target.to }
   return { kind: hasFeature(identity, target.feature ?? null) ? 'permission' : 'feature' }

@@ -50,8 +50,8 @@ const doneCount = computed(() => (progress.value ? handledSteps(progress.value) 
 const progressPercent = computed(() => Math.round((doneCount.value / SETUP_STEP_COUNT) * 100))
 const outcomes = computed(() => new Map((progress.value?.steps ?? []).map(step => [step.key, step.outcome])))
 
-const channelsAccess = computed(() => setupTargetAccess(me.value, 'channels'))
-const contactsAccess = computed(() => setupTargetAccess(me.value, 'contacts'))
+const channelsAccess = computed(() => setupTargetAccess(me.value, 'channels', { commercialEnabled: isSaas.value }))
+const contactsAccess = computed(() => setupTargetAccess(me.value, 'contacts', { commercialEnabled: isSaas.value }))
 
 watch(
   [hydrated, progress, () => me.value?.company?.id, () => me.value?.id, () => route.path],
@@ -63,8 +63,33 @@ watch(
 )
 
 watch(() => route.fullPath, () => {
-  if (open.value) closeWizard()
+  if (open.value) handleClose()
 })
+
+watch(open, (isOpen) => {
+  if (!isOpen) change.reset?.()
+})
+
+watch(view, () => {
+  change.reset?.()
+})
+
+function selectStep(step: SetupStepKey) {
+  if (change.isPending.value) return
+  change.reset?.()
+  goToStep(step)
+}
+
+function handlePrev() {
+  if (change.isPending.value) return
+  change.reset?.()
+  goPrev()
+}
+
+function handleClose() {
+  change.reset?.()
+  closeWizard()
+}
 
 function markAndAdvance(step: SetupStepKey, outcome: SetupOutcome) {
   if (change.isPending.value) return
@@ -80,7 +105,7 @@ function finishSetup() {
   if (change.isPending.value) return
   change.mutate({ closed: true }, {
     onSuccess: () => {
-      closeWizard()
+      handleClose()
     },
   })
 }
@@ -108,7 +133,7 @@ const modalTitle = computed(() => {
             :progress="progress"
             :company-name="companyName"
             @start="startWizard(progress)"
-            @later="closeWizard()"
+            @later="handleClose()"
           />
         </div>
 
@@ -119,8 +144,8 @@ const modalTitle = computed(() => {
             :busy="change.isPending.value"
             :error="change.isError.value"
             @finish="finishSetup"
-            @review="step => goToStep(step)"
-            @close="closeWizard()"
+            @review="step => selectStep(step)"
+            @close="handleClose()"
           />
         </div>
 
@@ -146,7 +171,7 @@ const modalTitle = computed(() => {
                 :label="t('setup.actions.previous')"
                 :disabled="!hydrated || change.isPending.value"
                 data-testid="setup-modal-prev"
-                @click="goPrev()"
+                @click="handlePrev()"
               />
               <UButton
                 color="neutral"
@@ -156,7 +181,7 @@ const modalTitle = computed(() => {
                 :aria-label="t('app.close')"
                 :disabled="!hydrated"
                 data-testid="setup-modal-close"
-                @click="closeWizard()"
+                @click="handleClose()"
               />
             </div>
           </header>
@@ -173,13 +198,13 @@ const modalTitle = computed(() => {
                 :key="key"
                 type="button"
                 :aria-current="activeStep === key ? 'step' : undefined"
-                :disabled="!hydrated"
+                :disabled="!hydrated || change.isPending.value"
                 :data-testid="`setup-rail-${key}`"
-                class="flex shrink-0 items-center gap-2.5 rounded-control px-2.5 py-2 text-start text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none md:w-full"
+                class="flex shrink-0 items-center gap-2.5 rounded-control px-2.5 py-2 text-start text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-50 motion-reduce:transition-none md:w-full"
                 :class="activeStep === key
                   ? 'bg-default font-semibold text-highlighted ring ring-default'
                   : 'text-toned hover:bg-muted/70 hover:text-highlighted'"
-                @click="goToStep(key)"
+                @click="selectStep(key)"
               >
                 <span
                   class="grid size-6 shrink-0 place-items-center rounded-inner text-xs font-semibold tabular-nums"
@@ -217,35 +242,36 @@ const modalTitle = computed(() => {
                 :busy="change.isPending.value"
                 @done="markAndAdvance('company', 'done')"
                 @skip="markAndAdvance('company', 'skipped')"
-                @navigate="closeWizard()"
+                @navigate="handleClose()"
               />
               <SetupAppsStep
                 v-else-if="activeStep === 'apps'"
                 :busy="change.isPending.value"
                 @done="markAndAdvance('apps', 'done')"
                 @skip="markAndAdvance('apps', 'skipped')"
+                @navigate="handleClose()"
               />
               <SetupCapacityStep
                 v-else-if="activeStep === 'capacity'"
                 :busy="change.isPending.value"
                 @done="markAndAdvance('capacity', 'done')"
                 @skip="markAndAdvance('capacity', 'skipped')"
-                @back-to-apps="goToStep('apps')"
-                @navigate="closeWizard()"
+                @back-to-apps="selectStep('apps')"
+                @navigate="handleClose()"
               />
               <SetupAccessStep
                 v-else-if="activeStep === 'access'"
                 :busy="change.isPending.value"
                 @done="markAndAdvance('access', 'done')"
                 @skip="markAndAdvance('access', 'skipped')"
-                @navigate="closeWizard()"
+                @navigate="handleClose()"
               />
               <SetupTeamStep
                 v-else-if="activeStep === 'team'"
                 :busy="change.isPending.value"
                 @done="markAndAdvance('team', 'done')"
                 @skip="markAndAdvance('team', 'skipped')"
-                @navigate="closeWizard()"
+                @navigate="handleClose()"
               />
               <SetupChannelsStep
                 v-else-if="activeStep === 'channels'"
@@ -254,8 +280,8 @@ const modalTitle = computed(() => {
                 :busy="change.isPending.value"
                 @done="markAndAdvance('channels', 'done')"
                 @skip="markAndAdvance('channels', 'skipped')"
-                @go-apps="goToStep('apps')"
-                @navigate="closeWizard()"
+                @go-apps="selectStep('apps')"
+                @navigate="handleClose()"
               />
               <SetupContactsStep
                 v-else-if="activeStep === 'contacts'"
@@ -264,8 +290,8 @@ const modalTitle = computed(() => {
                 :busy="change.isPending.value"
                 @done="markAndAdvance('contacts', 'done')"
                 @skip="markAndAdvance('contacts', 'skipped')"
-                @go-apps="goToStep('apps')"
-                @navigate="closeWizard()"
+                @go-apps="selectStep('apps')"
+                @navigate="handleClose()"
               />
             </div>
           </div>

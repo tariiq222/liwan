@@ -1,4 +1,4 @@
-import { computed, type ComputedRef } from 'vue'
+import { computed, watch, type ComputedRef } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import { SETUP_STEP_KEYS, type SetupProgress, type SetupStepKey } from '@liwan/contracts'
 import { firstOpenStep, handledSteps, setupIsOpen } from './setupSteps'
@@ -70,7 +70,8 @@ export interface SetupSubscriptionSummary {
   } | null
 }
 
-interface SetupWizardState {
+export interface SetupWizardState {
+  ownerKey: string | null
   open: boolean
   view: SetupWizardView
   activeStep: SetupStepKey
@@ -80,6 +81,7 @@ interface SetupWizardState {
   requestedExtraBranches: number | null
   billingCadence: 'month' | 'year'
   trialStarted: boolean
+  autoOpenedKey: string | null
 }
 
 const SETUP_CATALOG_STALE_MS = 5 * 60_000
@@ -88,6 +90,31 @@ const AUTO_OPEN_EXCLUDED_PREFIXES = ['/setup', '/subscription/activate']
 function isMissingStatus(cause: unknown): boolean {
   const err = cause as { statusCode?: number; status?: number; response?: { status?: number } } | null | undefined
   return (err?.statusCode ?? err?.status ?? err?.response?.status) === 404
+}
+
+/** Session ownership key (`companyId:userId`) so switching company or signing out/in never leaks wizard state. */
+export function setupWizardOwnerKey(
+  me: { id?: number | null; company?: { id?: number | null } | null } | null | undefined,
+): string | null {
+  const companyId = me?.company?.id
+  const userId = me?.id
+  return companyId && userId ? `${companyId}:${userId}` : null
+}
+
+export function freshSetupWizardState(ownerKey: string | null): SetupWizardState {
+  return {
+    ownerKey,
+    open: false,
+    view: 'welcome',
+    activeStep: SETUP_STEP_KEYS[0],
+    selectedBundleIds: [],
+    requestedUsers: null,
+    requestedStorageMb: null,
+    requestedExtraBranches: null,
+    billingCadence: 'month',
+    trialStarted: false,
+    autoOpenedKey: null,
+  }
 }
 
 /** Whether commercial SaaS UI is active for this runtime and tenant session (Rule R8). */
@@ -201,20 +228,22 @@ export function useSetupCatalog(): {
 
 /**
  * Shared state for the first-entry welcome screen and 7-step setup wizard modal.
- * Shared across `SetupHeaderBar`, `SetupWizardModal`, `pages/setup.vue`, and all 7 step views.
+ * Scoped by `ownerKey` (`companyId:userId`) so switching company or signing out/in resets all draft and modal state.
  */
 export function useSetupWizard() {
-  const state = useState<SetupWizardState>('liwan-setup-wizard', () => ({
-    open: false,
-    view: 'welcome',
-    activeStep: SETUP_STEP_KEYS[0],
-    selectedBundleIds: [],
-    requestedUsers: null,
-    requestedStorageMb: null,
-    requestedExtraBranches: null,
-    billingCadence: 'month',
-    trialStarted: false,
-  }))
+  const meRef = typeof useMe === 'function' ? useMe().me : null
+  const currentOwner = computed(() => setupWizardOwnerKey(meRef?.value))
+  const state = useState<SetupWizardState>('liwan-setup-wizard', () => freshSetupWizardState(currentOwner.value))
+
+  function syncOwner(ownerKey: string | null) {
+    if (state.value.ownerKey !== ownerKey) {
+      state.value = freshSetupWizardState(ownerKey)
+    }
+  }
+
+  if (meRef) {
+    watch(currentOwner, (next) => syncOwner(next), { immediate: true })
+  }
 
   const open = computed({
     get: () => state.value.open,
@@ -316,17 +345,22 @@ export function useSetupWizard() {
     companyId: number | undefined,
     userId: number | undefined,
     currentPath: string,
+    storage?: Pick<Storage, 'getItem' | 'setItem'> | null,
   ): boolean {
-    if (!import.meta.client || !companyId || !userId) return false
+    const isBrowser = storage !== undefined || (typeof window !== 'undefined' && typeof window.sessionStorage !== 'undefined')
+    if (!isBrowser || !companyId || !userId) return false
     if (!setupIsOpen(progress) || handledSteps(progress) > 0) return false
     if (AUTO_OPEN_EXCLUDED_PREFIXES.some(prefix => currentPath === prefix || currentPath.startsWith(`${prefix}/`))) return false
     const storageKey = autoOpenStorageKey(companyId, userId)
+    if (state.value.autoOpenedKey === storageKey) return false
+    const store = storage === undefined ? window.sessionStorage : storage
     try {
-      if (window.sessionStorage.getItem(storageKey) === '1') return false
-      window.sessionStorage.setItem(storageKey, '1')
+      if (store?.getItem(storageKey) === '1') return false
+      store?.setItem(storageKey, '1')
     } catch {
       return false
     }
+    state.value = { ...state.value, autoOpenedKey: storageKey }
     openWizard({ view: 'welcome', progress })
     return true
   }
@@ -341,6 +375,7 @@ export function useSetupWizard() {
     requestedExtraBranches,
     billingCadence,
     trialStarted,
+    syncOwner,
     openWizard,
     closeWizard,
     startWizard,
