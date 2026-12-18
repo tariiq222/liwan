@@ -5,7 +5,11 @@ from odoo.tests import tagged
 
 from .common import LiwanInventoryCase
 from .stock_support import make_delivery, put_stock, validate
-from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_api.tests.common import (
+    PROBE_FEATURE,
+    register_probe_feature,
+    set_probe_feature,
+)
 
 PRODUCTS = '/api/v1/products'
 
@@ -23,7 +27,7 @@ class TestProductKey(LiwanInventoryCase):
         self.assertEqual(response.status_code, expect, response.text)
         return response.json()
 
-    def patch(self, product_id, expect=200, **values):
+    def patch_product(self, product_id, expect=200, **values):
         response = self.api_as(self.catalog, 'PATCH', f'{PRODUCTS}/{product_id}', values)
         self.assertEqual(response.status_code, expect, response.text)
         return response.json()
@@ -43,8 +47,8 @@ class TestProductKey(LiwanInventoryCase):
 
     def test_the_key_is_turned_on_and_off_on_a_clean_product(self):
         product_id = self.create()['id']
-        self.assertTrue(self.patch(product_id, track_inventory=True)['track_inventory'])
-        self.assertIs(self.patch(product_id, track_inventory=False)['track_inventory'], False)
+        self.assertTrue(self.patch_product(product_id, track_inventory=True)['track_inventory'])
+        self.assertIs(self.patch_product(product_id, track_inventory=False)['track_inventory'], False)
         self.assertFalse(self.env['product.template'].browse(product_id).is_storable)
 
     def test_the_key_is_read_in_the_list_and_the_detail(self):
@@ -77,26 +81,26 @@ class TestProductKey(LiwanInventoryCase):
     def test_turning_it_off_is_refused_while_the_product_holds_stock(self):
         product_id = self.create(track_inventory=True)['id']
         put_stock(self.env, self.variant(product_id), self.warehouse.lot_stock_id, 3)
-        refused = self.patch(product_id, expect=422, track_inventory=False)
+        refused = self.patch_product(product_id, expect=422, track_inventory=False)
         self.assertEqual((refused['code'], refused['field']), ('product_in_use', 'track_inventory'))
         self.assertTrue(self.env['product.template'].browse(product_id).is_storable)
 
     def test_turning_it_off_is_refused_while_a_move_is_open(self):
         product_id = self.create(track_inventory=True)['id']
         make_delivery(self.env, self.warehouse, [(self.variant(product_id), 1)])
-        self.assertEqual(self.patch(product_id, expect=422, track_inventory=False)['code'], 'product_in_use')
+        self.assertEqual(self.patch_product(product_id, expect=422, track_inventory=False)['code'], 'product_in_use')
 
     def test_turning_it_off_passes_once_the_stock_is_gone_and_the_moves_are_done(self):
         product_id = self.create(track_inventory=True)['id']
         variant = self.variant(product_id)
         put_stock(self.env, variant, self.warehouse.lot_stock_id, 2)
         validate(make_delivery(self.env, self.warehouse, [(variant, 2)]))
-        self.assertIs(self.patch(product_id, track_inventory=False)['track_inventory'], False)
+        self.assertIs(self.patch_product(product_id, track_inventory=False)['track_inventory'], False)
 
     def test_changing_the_type_is_refused_while_the_product_holds_stock(self):
         product_id = self.create(track_inventory=True)['id']
         put_stock(self.env, self.variant(product_id), self.warehouse.lot_stock_id, 3)
-        refused = self.patch(product_id, expect=422, type='service')
+        refused = self.patch_product(product_id, expect=422, type='service')
         self.assertEqual((refused['code'], refused['field']), ('product_in_use', 'type'))
         template = self.env['product.template'].browse(product_id)
         self.assertEqual((template.type, template.is_storable), ('consu', True))
@@ -104,36 +108,56 @@ class TestProductKey(LiwanInventoryCase):
     def test_changing_the_type_is_refused_while_a_move_is_open(self):
         product_id = self.create(track_inventory=True)['id']
         make_delivery(self.env, self.warehouse, [(self.variant(product_id), 1)])
-        self.assertEqual(self.patch(product_id, expect=422, type='service')['code'], 'product_in_use')
+        self.assertEqual(self.patch_product(product_id, expect=422, type='service')['code'], 'product_in_use')
 
     def test_changing_the_type_passes_without_stock_or_open_moves(self):
         product_id = self.create(track_inventory=True)['id']
-        self.assertEqual(self.patch(product_id, type='service')['type'], 'service')
+        self.assertEqual(self.patch_product(product_id, type='service')['type'], 'service')
         template = self.env['product.template'].browse(product_id)
         self.assertEqual((template.type, template.is_storable), ('service', False))
 
     def test_changing_the_type_of_an_untracked_product_passes_even_with_stock(self):
         product_id = self.create()['id']
-        self.assertEqual(self.patch(product_id, type='service')['type'], 'service')
+        self.assertEqual(self.patch_product(product_id, type='service')['type'], 'service')
 
     def test_stock_in_a_branch_the_user_reads_keeps_the_key_on(self):
         self.join_branch(self.catalog, ['products.read', 'products.manage', 'inventory.stock.read'], self.branch)
         product_id = self.create(track_inventory=True)['id']
         branch_env = self.env(context={**self.env.context, 'allowed_company_ids': [self.branch.id]})
         put_stock(branch_env, self.variant(product_id), self.in_branch.warehouse.lot_stock_id, 1)
-        self.assertEqual(self.patch(product_id, expect=422, track_inventory=False)['code'], 'product_in_use')
+        self.assertEqual(self.patch_product(product_id, expect=422, track_inventory=False)['code'], 'product_in_use')
 
     def test_stock_in_a_branch_the_user_has_no_grant_in_still_keeps_the_key_on_and_the_type(self):
         product_id = self.create(track_inventory=True)['id']
         branch_env = self.env(context={**self.env.context, 'allowed_company_ids': [self.branch.id]})
         put_stock(branch_env, self.variant(product_id), self.in_branch.warehouse.lot_stock_id, 1)
-        self.assertEqual(self.patch(product_id, expect=422, track_inventory=False)['code'], 'product_in_use')
-        refused = self.patch(product_id, expect=422, type='service')
+        self.assertEqual(self.patch_product(product_id, expect=422, track_inventory=False)['code'], 'product_in_use')
+        refused = self.patch_product(product_id, expect=422, type='service')
         self.assertEqual((refused['code'], refused['field']), ('product_in_use', 'type'))
         template = self.env['product.template'].browse(product_id)
         self.assertEqual((template.type, template.is_storable), ('consu', True))
 
+    def test_inventory_registers_its_feature_on_the_products_service(self):
+        self.assertIn('inventory.enabled', self.env['liwan.products.service']._liwan_products_feature_keys())
+
+    def test_a_product_manager_without_stock_rights_archives_and_restores_a_product_with_a_reordering_rule(self):
+        product_id = self.create(track_inventory=True)['id']
+        rule = self.env['stock.warehouse.orderpoint'].create({
+            'product_id': self.variant(product_id).id, 'location_id': self.warehouse.lot_stock_id.id,
+            'product_min_qty': 1, 'product_max_qty': 5,
+        })
+        for action, active in (('archive', False), ('restore', True)):
+            with self.subTest(action=action):
+                response = self.api_as(self.catalog, 'POST', f'{PRODUCTS}/{product_id}/{action}')
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(self.env['product.template'].with_context(active_test=False).browse(product_id).active, active)
+                self.assertEqual(rule.with_context(active_test=False).active, active)
+
     def test_a_closed_feature_hides_the_key_and_refuses_it(self):
+        # Another application keeps the products routes open (Inventory alone would close them with its own feature).
+        self.patch(type(self.env['liwan.products.service']), '_liwan_products_feature_keys', lambda model: (PROBE_FEATURE,))
+        register_probe_feature(self)
+        set_probe_feature(self)
         product_id = self.create(track_inventory=True)['id']
         set_probe_feature(self, key='inventory.enabled', enabled=False)
         self.assertNotIn('track_inventory', self.api_as(self.catalog, 'GET', f'{PRODUCTS}/{product_id}').json())

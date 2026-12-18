@@ -50,8 +50,8 @@ const dash = computed(() => t('app.notAvailable'))
       <SharedFilterField :label="t('inventory.filters.usage')" for="inventory-filter-usage">
         <USelect id="inventory-filter-usage" class="w-full md:w-44" :model-value="filters.usage ?? 'all'" :items="usageItems" :disabled="!hydrated" @update:model-value="setUsage" />
       </SharedFilterField>
-      <SharedFilterField :label="t('inventory.filters.archived')" for="inventory-filter-archived">
-        <UCheckbox id="inventory-filter-archived" :model-value="filters.archived" :label="t('inventory.filters.archivedOnly')" :disabled="!hydrated" @update:model-value="setArchived" />
+      <SharedFilterField :label="t('inventory.filters.archived')">
+        <UCheckbox :model-value="filters.archived" :label="t('inventory.filters.archivedOnly')" :disabled="!hydrated" @update:model-value="setArchived" />
       </SharedFilterField>
     </template>
     <template #name-cell="{ row }">

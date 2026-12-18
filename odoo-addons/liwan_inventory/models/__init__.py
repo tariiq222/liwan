@@ -5,6 +5,7 @@ from . import (
     feature_registry,
     inventory_settings,
     product_template,
+    products_service,
     sale_order_line,
     stock_move,
     tenant_export,

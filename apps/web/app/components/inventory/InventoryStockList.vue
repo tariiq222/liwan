@@ -56,8 +56,8 @@ const rowKey = (row: InventoryStockRow) => `${row.product.id}-${row.location.id}
       <SharedFilterField :label="t('inventory.filters.location')" for="inventory-filter-location">
         <USelect id="inventory-filter-location" class="w-full md:w-56" :model-value="filters.locationId ? String(filters.locationId) : 'all'" :items="locationItems" :disabled="!hydrated" @update:model-value="setLocation" />
       </SharedFilterField>
-      <SharedFilterField :label="t('inventory.filters.negative')" for="inventory-filter-negative">
-        <UCheckbox id="inventory-filter-negative" :model-value="filters.negative" :label="t('inventory.filters.negativeOnly')" :disabled="!hydrated" @update:model-value="setNegative" />
+      <SharedFilterField :label="t('inventory.filters.negative')">
+        <UCheckbox :model-value="filters.negative" :label="t('inventory.filters.negativeOnly')" :disabled="!hydrated" @update:model-value="setNegative" />
       </SharedFilterField>
     </template>
     <template #product-cell="{ row }">

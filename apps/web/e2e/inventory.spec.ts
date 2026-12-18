@@ -30,7 +30,7 @@ test('stock on hand marks a negative balance and filters by it in the address', 
   await expect(page.getByTestId('inventory-stock-row-203-3')).toBeVisible()
   await expect(page.getByText('سالب', { exact: true })).toBeVisible()
   await shot(page, 'stock')
-  await page.getByRole("checkbox", { name: "السالب فقط" }).click()
+  await page.getByRole('checkbox', { name: 'السالب فقط' }).click()
   await expect(page).toHaveURL(/negative=true/)
   await expect(page.getByTestId('inventory-stock-row-201-2')).toHaveCount(0)
   await expect(page.getByTestId('inventory-stock-row-203-3')).toBeVisible()

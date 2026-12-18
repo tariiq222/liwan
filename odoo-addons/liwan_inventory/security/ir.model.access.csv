@@ -15,3 +15,4 @@ access_stock_picking_type_inventory_read,stock.picking.type inventory reader,sto
 access_product_product_inventory_read,product.product inventory reader,product.model_product_product,group_cap_inventory_stock_read,1,0,0,0
 access_product_template_inventory_read,product.template inventory reader,product.model_product_template,group_cap_inventory_stock_read,1,0,0,0
 access_uom_uom_inventory_read,uom.uom inventory reader,uom.model_uom_uom,group_cap_inventory_stock_read,1,0,0,0
+access_stock_warehouse_orderpoint_products_writer,stock.warehouse.orderpoint product writer (archiving a product archives its reordering rules),stock.model_stock_warehouse_orderpoint,liwan_products.group_products_writer,1,1,0,0
