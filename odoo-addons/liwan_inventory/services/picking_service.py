@@ -84,11 +84,14 @@ class LiwanInventoryPickingService(models.AbstractModel):
 
     @api.model
     def _liwan_internal_type(self, source):
-        """The internal transfer operation of the warehouse that holds ``source``, else of any warehouse of the company."""
-        types = self.env['stock.picking.type'].search([('code', '=', 'internal'), ('company_id', '=', self.env.company.id)])
-        picking_type = types.filtered(lambda candidate: candidate.warehouse_id == source.warehouse_id)[:1] or types[:1]
+        """The internal transfer operation of the warehouse that holds ``source``.
+
+        Read from the warehouse, whatever its active flag: Odoo keeps it archived until multi-locations is on, and a
+        search by code could pick another internal operation of the warehouse, such as quality control.
+        """
+        picking_type = source.warehouse_id.int_type_id
         if not picking_type:
-            invalid('the company has no internal transfer operation; set up a warehouse first', code='invalid_state')
+            invalid('the location has no warehouse internal transfer operation; set up a warehouse first', code='invalid_state')
         return picking_type
 
     @api.model

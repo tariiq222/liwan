@@ -61,6 +61,31 @@ class TestInventoryPickings(LiwanInventoryCase):
         self.assertEqual((line['product']['id'], line['demand'], line['reserved'], line['done']), (self.goods.id, 4, 0, 0))
         self.assertEqual(body['actions'], {'edit': True, 'confirm': True, 'reserve': False, 'validate': False, 'cancel': True})
 
+    def test_a_transfer_is_made_and_validated_while_the_internal_operations_are_archived(self):
+        internal = self.env['stock.picking.type'].search([('code', '=', 'internal'), ('warehouse_id', '=', self.warehouse.id)])
+        internal.active = False
+        self.assertFalse(self.warehouse.int_type_id.active)
+        picking_id = self.transfer().json()['id']
+        picking = self.env['stock.picking'].browse(picking_id)
+        self.assertEqual(picking.picking_type_id, self.warehouse.int_type_id)
+        self.assertEqual(self.api_as(self.keeper, 'GET', f'{PICKINGS}/{picking_id}').json()['kind'], 'internal')
+        self.assertEqual(self.act(picking_id, 'confirm').status_code, 200)
+        response = self.act(picking_id, 'validate')
+        self.assertEqual((response.status_code, response.json()['state']), (200, 'done'), response.text)
+        listed = self.api_as(self.keeper, 'GET', f'{PICKINGS}?kind=internal').json()['items']
+        self.assertIn(picking_id, [item['id'] for item in listed])
+        self.assertEqual((on_hand(self.env, self.goods, self.stock), on_hand(self.env, self.goods, self.shelf)), (6, 4))
+
+    def test_the_plain_internal_operation_is_chosen_when_another_internal_one_exists(self):
+        quality = self.env['stock.picking.type'].create({
+            'name': 'Quality control', 'code': 'internal', 'sequence_code': 'QC', 'warehouse_id': self.warehouse.id,
+            'default_location_src_id': self.stock.id, 'default_location_dest_id': self.shelf.id, 'sequence': 0,
+        })
+        picking_id = self.transfer().json()['id']
+        picking_type = self.env['stock.picking'].browse(picking_id).picking_type_id
+        self.assertEqual(picking_type, self.warehouse.int_type_id)
+        self.assertNotEqual(picking_type, quality)
+
     def test_a_reader_may_do_nothing_with_a_picking(self):
         picking_id = self.transfer().json()['id']
         body = self.api_as(self.reader, 'GET', f'{PICKINGS}/{picking_id}').json()
