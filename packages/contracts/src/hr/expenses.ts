@@ -98,13 +98,17 @@ export const HrExpenseFinanceSettingsSchema = z.object({
   journal: HrRefSchema.nullable(),
   employee_payable_account: HrRefSchema.nullable(),
   custody_account: HrRefSchema.nullable(),
+  /** The revision of the company's expense settings row, shared with the policy; 0 until it is first saved. */
+  revision: z.number().int().nonnegative(),
 }).strict()
 
+/** What a PATCH sends: the mapping fields it changes (null clears one) and the revision it read. */
 export const HrExpenseFinanceSettingsPatchSchema = z.object({
   journal_id: recordId.nullable(),
   employee_payable_account_id: recordId.nullable(),
   custody_account_id: recordId.nullable(),
-}).partial().strict().refine(patch => Object.keys(patch).length > 0, { message: 'At least one field is required' })
+}).partial().extend({ revision: z.number().int().nonnegative() }).strict()
+  .refine(requirePatchField, { message: 'At least one field is required' })
 
 // ---- Accounting links (null without the bridge) ----
 /** The accounting records of a claim, or of a custody return; filled by the bridge only. */
@@ -217,6 +221,8 @@ export const HrExpenseClaimSchema = z.object({
   approval: HrExpenseApprovalSchema.nullable(),
   decided_by: HrRefSchema.nullable(),
   decided_at: z.iso.datetime().nullable(),
+  refused_by: HrRefSchema.nullable(),
+  refused_at: z.iso.datetime().nullable(),
   refusal_reason: z.string().nullable(),
   allowed_actions: z.array(HrExpenseClaimActionSchema),
   finance: HrExpenseFinanceSchema.nullable(),

@@ -74,6 +74,8 @@ const CLAIM = {
   },
   decided_by: null,
   decided_at: null,
+  refused_by: null,
+  refused_at: null,
   refusal_reason: null,
   allowed_actions: ['withdraw'],
   finance: null,
@@ -111,10 +113,12 @@ describe('expense settings', () => {
   })
 
   it('carries the bridge accounts as references and patches them by id', () => {
-    const finance = { journal: null, employee_payable_account: REF, custody_account: null }
+    const finance = { journal: null, employee_payable_account: REF, custody_account: null, revision: 3 }
     expect(HrExpenseFinanceSettingsSchema.parse(finance).employee_payable_account?.id).toBe(7)
-    expect(HrExpenseFinanceSettingsPatchSchema.parse({ custody_account_id: null }).custody_account_id).toBeNull()
-    expect(() => HrExpenseFinanceSettingsPatchSchema.parse({})).toThrow()
+    expect(() => HrExpenseFinanceSettingsSchema.parse({ ...finance, revision: undefined })).toThrow()
+    expect(HrExpenseFinanceSettingsPatchSchema.parse({ custody_account_id: null, revision: 3 }).custody_account_id).toBeNull()
+    expect(() => HrExpenseFinanceSettingsPatchSchema.parse({ custody_account_id: null })).toThrow()
+    expect(() => HrExpenseFinanceSettingsPatchSchema.parse({ revision: 3 })).toThrow()
   })
 })
 
@@ -155,7 +159,7 @@ describe('expense claims', () => {
   })
 
   it('lists summaries without lines', () => {
-    const { lines: _lines, approval: _approval, decided_by: _by, decided_at: _at, refusal_reason: _reason, allowed_actions: _actions, finance: _finance, ...summary } = CLAIM
+    const { lines: _lines, approval: _approval, decided_by: _by, decided_at: _at, refused_by: _refusedBy, refused_at: _refusedAt, refusal_reason: _reason, allowed_actions: _actions, finance: _finance, ...summary } = CLAIM
     expect(HrExpenseClaimListSchema.parse({ items: [summary], total: 1 }).items[0]?.line_count).toBe(1)
     expect(() => HrExpenseClaimListSchema.parse({ items: [CLAIM], total: 1 })).toThrow()
   })

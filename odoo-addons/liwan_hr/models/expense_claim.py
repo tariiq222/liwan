@@ -53,7 +53,12 @@ class LiwanHrExpenseClaim(models.Model):
     submitted_at = fields.Datetime(readonly=True, copy=False)
     decided_by_id = fields.Many2one('res.users', readonly=True, copy=False)
     decided_at = fields.Datetime(readonly=True, copy=False)
+    refused_by_id = fields.Many2one('res.users', readonly=True, copy=False)
+    refused_at = fields.Datetime(readonly=True, copy=False)
     refusal_reason = fields.Text(readonly=True, copy=False)
+    # Existence only: whether an entry of this claim waits for finance, whatever the caller may read. The finance
+    # bridge computes it; without it nothing ever waits.
+    liwan_staged = fields.Boolean(compute='_compute_staged', compute_sudo=True)
     # The approval request of the published process that decides this claim; empty in the other modes.
     liwan_approval_request_id = fields.Many2one(
         'liwan.operation.request', readonly=True, copy=False, ondelete='set null', index='btree_not_null',
@@ -281,11 +286,9 @@ class LiwanHrExpenseClaim(models.Model):
         if policy['custody'] != 'on':
             raise ApiError(409, 'custody_off', 'custody is not used in this company')
         custody = self.custody_id
-        try:
-            custody.lock_for_update(allow_referencing=True)
-        except LockError:
-            raise ApiError(409, 'conflict', 'another change to this custody is in progress; try again') from None
-        custody.invalidate_recordset()
+        # Touching the custody row makes a concurrent submit, return or close that read its claims before this one
+        # committed fail on the lock instead of passing the balance check on a stale snapshot.
+        custody._liwan_touch()
         if custody.state != 'issued' or custody.employee_id != self.employee_id:
             raise ApiError(422, 'custody_insufficient', 'the custody has not been issued to the claimant', field='custody_id')
         if self.currency_id.compare_amounts(self.total, custody.balance - custody._liwan_held_by_claims(exclude=self)) > 0:
@@ -347,11 +350,16 @@ class LiwanHrExpenseClaim(models.Model):
         self.write({'liwan_approval_request_id': record.id})
 
     def _liwan_decide(self, approved, reason=False):
-        """Record the decision of the caller on a submitted claim; the callers have checked who may decide."""
+        """Record the decision of the caller; the callers have checked who may decide.
+
+        The approver stays on the claim a later refusal does not overwrite: the refuser is recorded apart.
+        """
         self.ensure_one()
+        now = fields.Datetime.now()
+        who = {'decided_by_id': self.env.uid, 'decided_at': now} if approved else {'refused_by_id': self.env.uid, 'refused_at': now}
         return self.write({
-            'state': 'approved' if approved else 'refused', 'decided_by_id': self.env.uid, 'decided_at': fields.Datetime.now(),
-            'refusal_reason': False if approved else reason, 'revision': self.revision + 1,
+            **who, 'state': 'approved' if approved else 'refused', 'refusal_reason': False if approved else reason,
+            'revision': self.revision + 1,
         })
 
     def _liwan_manager_decision(self, revision):
@@ -368,19 +376,32 @@ class LiwanHrExpenseClaim(models.Model):
         self._liwan_manager_decision(revision)._liwan_decide(True)
         return self
 
+    @api.depends_context('uid')
+    def _compute_staged(self):
+        self.liwan_staged = False
+
+    def _liwan_has_staged(self):
+        self.invalidate_recordset(['liwan_staged'])
+        return self.liwan_staged
+
     def _liwan_can_refuse_approved(self):
         """An approve holder other than the claimant may still refuse a claim that is approved and not yet posted."""
         self.ensure_one()
         return self.employee_user_id != self.env.user and self._liwan_can('hr.expenses.approve', self.company_id)
 
     def action_refuse(self, revision, reason):
-        """Refuse a submitted claim as its decider, or an approved one that is not posted as an approve holder (terminal).
+        """Refuse a submitted claim as its decider, or an approved one as an approve holder while no entry of it waits
+        for finance and no approval process governs it (terminal).
 
         Anyone else meets the claim as it stands for the direct manager: a decided claim is a conflict.
         """
         self.ensure_one()
         if self.state == 'approved' and self._liwan_can_refuse_approved():
             claim = self._liwan_begin(revision, 'approved')
+            if claim.approval_mode == 'process':
+                raise ApiError(409, 'governed_by_process', 'this claim was decided through its approval process')
+            if claim._liwan_has_staged():
+                raise ApiError(409, 'conflict', 'an entry of this claim waits for finance; finance cancels it first')
         else:
             claim = self._liwan_manager_decision(revision)
         claim._liwan_decide(False, reason)
@@ -409,7 +430,7 @@ class LiwanHrExpenseClaim(models.Model):
                 actions.append('withdraw')
         if self.state == 'submitted' and self.approval_mode == 'manager' and self.env.user in self._liwan_manager_deciders():
             actions += ['approve', 'refuse']
-        if self.state == 'approved' and self._liwan_can_refuse_approved():
+        if self.state == 'approved' and self.approval_mode != 'process' and self._liwan_can_refuse_approved() and not self._liwan_has_staged():
             actions.append('refuse')
         return actions
 

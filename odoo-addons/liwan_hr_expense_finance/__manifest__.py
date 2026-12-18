@@ -9,10 +9,7 @@
     # Bridge (rank 5): liwan_hr owns claims and custody up to approval, liwan_finance the posting gate; the bridge adds
     # the states after approval, the accounting mapping and the routes that post, pay, issue, take back and close.
     'depends': ['liwan_hr', 'liwan_finance'],
-    'data': [
-        'security/ir.model.access.csv',
-        'data/expense_finance_roles.xml',
-    ],
+    'data': ['security/ir.model.access.csv', 'data/expense_finance_roles.xml'],
     'auto_install': True,
     'installable': True,
     'application': False,

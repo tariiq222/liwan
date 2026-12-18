@@ -7,7 +7,8 @@ import { hrExpenseErrorMessage } from '@/utils/hrExpenses'
 // The accounting mapping of expenses: the journal the claim entries go to, the employee payable account the claimant
 // is owed through, and the custody account the issued money sits in. It exists only when the finance bridge answers,
 // saves only what changed, and only for `finance.setup.manage`; the pickers are filled from the finance lookups the user
-// may read. The mapping carries no revision, so the card saves the changed parts alone.
+// may read. It saves with the revision of the settings row the manager read, shared with the policy card: a save after
+// someone else's answers 409, keeps the draft and locks the card until the mapping is reloaded.
 const props = defineProps<{
   settings: HrExpenseFinanceSettings
   canEdit: boolean
@@ -36,13 +37,13 @@ const { draft, state, save, revert, reload } = useSettingsForm<HrExpenseFinanceS
   save: async (values, latest) => {
     refused.value = null
     const before = read(latest)
-    const changes: HrExpenseFinanceSettingsPatch = {}
+    const changes: Partial<HrExpenseFinanceSettingsPatch> = {}
     if (values.journal !== before.journal) changes.journal_id = recordId(values.journal)
     if (values.payable !== before.payable) changes.employee_payable_account_id = recordId(values.payable)
     if (values.custody !== before.custody) changes.custody_account_id = recordId(values.custody)
     if (!Object.keys(changes).length) return latest
     try {
-      return await saveSettings(changes)
+      return await saveSettings({ ...changes, revision: latest.revision })
     } catch (error) {
       refused.value = error
       throw error
@@ -55,7 +56,7 @@ const disabled = computed(() => !hydrated.value || !props.canEdit || state.value
 const none = { value: NO_RECORD, label: t('hrExpenses.financeSettings.none') }
 const items = (choices: FinanceChoice[], current: { id: number; name: string } | null) => [none, ...withCurrent(choices, current).map(choice => ({ value: String(choice.id), label: choice.code ? `${choice.code} ${choice.name}` : choice.name }))]
 const readOnly = (record: { name: string } | null) => record?.name ?? t('hrExpenses.financeSettings.notSet')
-const refusal = computed(() => refused.value ? hrExpenseErrorMessage(refused.value, t, te) : undefined)
+const refusal = computed(() => refused.value && !state.value.conflict ? hrExpenseErrorMessage(refused.value, t, te) : undefined)
 const submit = () => {
   if (disabled.value) return
   return save()

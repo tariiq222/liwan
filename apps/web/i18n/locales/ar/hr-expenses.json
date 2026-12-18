@@ -81,7 +81,9 @@
       "custody": "العهدة",
       "submittedAt": "تاريخ التقديم",
       "decidedBy": "اتخذ القرار",
-      "decidedAt": "تاريخ القرار"
+      "decidedAt": "تاريخ القرار",
+      "refusedBy": "رفضها",
+      "refusedAt": "تاريخ الرفض"
     },
     "receipts": {
       "empty": "لا إيصالات لهذا البند",

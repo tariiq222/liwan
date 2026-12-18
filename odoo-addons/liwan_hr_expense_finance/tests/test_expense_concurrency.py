@@ -1,6 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from uuid import uuid4
 
+from psycopg2.errors import SerializationFailure
+
 from odoo import SUPERUSER_ID, Command, api
 from odoo.tests import TransactionCase, new_test_user, tagged
 
@@ -10,8 +12,9 @@ from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_hr.models.expense_constants import WRITE_CONTEXT, WRITE_TOKEN
 
 BUSY = 409
-# The policy lock answers one, the claim or employee lock the other.
-BUSY_ERRORS = (ApiError, LiwanAccessRule)
+# The policy lock answers one, the claim or employee lock the other; a row another transaction committed since this one
+# began cannot be locked on its stale snapshot, which the database refuses (Odoo replays such a request).
+BUSY_ERRORS = (ApiError, LiwanAccessRule, SerializationFailure)
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -62,6 +65,9 @@ class TestExpenseConcurrency(TransactionCase):
     def _env(self, cursor, fixture):
         return api.Environment(cursor, fixture['user'], {'allowed_company_ids': [fixture['company']]})
 
+    def _admin(self, cursor, fixture):
+        return api.Environment(cursor, SUPERUSER_ID, {'allowed_company_ids': [fixture['company']]})
+
     def _cleanup(self, fixture):
         with self.registry.cursor() as cursor:
             env = api.Environment(cursor, SUPERUSER_ID, {'allowed_company_ids': [fixture['company']]})
@@ -81,7 +87,7 @@ class TestExpenseConcurrency(TransactionCase):
         try:
             action(*args)
         except BUSY_ERRORS as error:
-            self.assertEqual(error.status, BUSY)
+            self.assertEqual(getattr(error, 'status', BUSY), BUSY)
         else:
             self.fail('the second transaction was not told to retry')
 
@@ -122,4 +128,85 @@ class TestExpenseConcurrency(TransactionCase):
                 cursor.execute('SELECT state FROM liwan_hr_custody WHERE id IN %s', [tuple(fixture['custodies'])])
                 self.assertEqual([row[0] for row in cursor.fetchall()], ['draft', 'draft'])
         finally:
+            self._cleanup(fixture)
+
+    def test_a_save_of_the_mapping_in_flight_tells_a_second_save_and_a_stale_one_to_retry(self):
+        fixture = self._fixture()
+        try:
+            with self.registry.cursor() as first, self.registry.cursor() as second:
+                winner = self._admin(first, fixture)['liwan.hr.expense.settings']
+                loser = self._admin(second, fixture)['liwan.hr.expense.settings']
+                revision = winner._liwan_current().revision
+                winner.action_save_finance({'custody_account_id': False}, revision)
+                self._assert_busy(loser.action_save_finance, {'custody_account_id': False}, revision)
+                first.commit()
+                second.rollback()
+            with self.registry.cursor() as cursor:
+                stale = self._admin(cursor, fixture)['liwan.hr.expense.settings']
+                self.assertEqual(stale._liwan_current().revision, revision + 1)
+                self._assert_busy(stale.action_save_finance, {'custody_account_id': False}, revision)
+        finally:
+            self._cleanup(fixture)
+
+    def test_a_change_of_the_custody_account_in_flight_with_an_issue_is_told_to_retry(self):
+        fixture = self._fixture()
+        try:
+            with self.registry.cursor() as first, self.registry.cursor() as second:
+                one = self._env(first, fixture)['liwan.hr.custody'].browse(fixture['custodies'][0])
+                one.action_issue(one.revision, self._env(first, fixture)['account.journal'].browse(fixture['bank']), DAY)
+                loser = self._admin(second, fixture)['liwan.hr.expense.settings']
+                self._assert_busy(loser.action_save_finance, {'custody_account_id': False}, loser._liwan_current().revision)
+                second.rollback()
+                first.rollback()
+        finally:
+            self._cleanup(fixture)
+
+    def test_a_second_custody_claim_submitted_on_a_stale_snapshot_cannot_pass_the_balance_check(self):
+        fixture = self._fixture()
+        try:
+            with self.registry.cursor() as cursor:
+                env = api.Environment(cursor, SUPERUSER_ID, {'allowed_company_ids': [fixture['company']]})
+                settings = env['liwan.hr.expense.settings'].browse(fixture['settings_id'])
+                fixture['receipt_required'] = settings.receipt_required
+                settings.write({'receipt_required': 'off'})
+                holder = new_test_user(env, login='exp_hold_' + uuid4().hex, groups='liwan_core.group_employee', company_id=fixture['company'],
+                                       company_ids=[Command.set([fixture['company']])], context={'no_reset_password': True})
+                env['liwan.access.service']._liwan_replace_assignments(
+                    holder, [{'role_id': env.ref('liwan_core.role_employee').id, 'company_id': fixture['company']}])
+                employee = env['hr.employee'].create({'name': 'Race holder', 'company_id': fixture['company'], 'user_id': holder.id})
+                custody = env['liwan.hr.custody'].create({'employee_id': employee.id, 'amount': 100.0, 'purpose': 'Race'})
+                custody.with_context(**{WRITE_CONTEXT: WRITE_TOKEN}).write({'state': 'issued'})
+                claims = env['liwan.hr.expense.claim'].create([{
+                    'employee_id': employee.id, 'date': DAY, 'funding': 'custody', 'custody_id': custody.id,
+                    'line_ids': [Command.create({'date': DAY, 'category_id': fixture['category'], 'description': 'Race', 'amount': 60.0})],
+                } for _ in range(2)])
+                fixture.update({'holder': holder.id, 'holder_partner': holder.partner_id.id, 'holder_employee': employee.id,
+                                'holder_custody': custody.id, 'holder_claims': claims.ids})
+                cursor.commit()
+            with self.registry.cursor() as first, self.registry.cursor() as second:
+                env_one, env_two = (api.Environment(cursor, fixture['holder'], {'allowed_company_ids': [fixture['company']]}) for cursor in (first, second))
+                winner = env_one['liwan.hr.expense.claim'].browse(fixture['holder_claims'][0])
+                loser = env_two['liwan.hr.expense.claim'].browse(fixture['holder_claims'][1])
+                second.execute('SELECT 1')
+                winner.action_submit(winner.revision)
+                self.assertEqual(winner.state, 'approved')
+                first.commit()
+                self._assert_busy(loser.action_submit, loser.revision)
+                second.rollback()
+            with self.registry.cursor() as cursor:
+                cursor.execute('SELECT state FROM liwan_hr_expense_claim WHERE id IN %s ORDER BY id', [tuple(fixture['holder_claims'])])
+                self.assertEqual([row[0] for row in cursor.fetchall()], ['approved', 'draft'])
+        finally:
+            with self.registry.cursor() as cursor:
+                if 'holder' in fixture:
+                    cursor.execute('DELETE FROM liwan_hr_expense_line WHERE claim_id IN %s', [tuple(fixture['holder_claims'])])
+                    cursor.execute('DELETE FROM liwan_hr_expense_claim WHERE id IN %s', [tuple(fixture['holder_claims'])])
+                    cursor.execute('DELETE FROM liwan_hr_custody WHERE id = %s', [fixture['holder_custody']])
+                    env = api.Environment(cursor, SUPERUSER_ID, {'allowed_company_ids': [fixture['company']]})
+                    env['hr.employee'].browse(fixture['holder_employee']).unlink()
+                    env['res.users'].browse(fixture['holder']).unlink()
+                    env['res.partner'].browse(fixture['holder_partner']).unlink()
+                if 'receipt_required' in fixture:
+                    cursor.execute('UPDATE liwan_hr_expense_settings SET receipt_required = %s WHERE id = %s', [fixture['receipt_required'], fixture['settings_id']])
+                cursor.commit()
             self._cleanup(fixture)

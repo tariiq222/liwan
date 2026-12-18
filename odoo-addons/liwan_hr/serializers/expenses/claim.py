@@ -73,6 +73,8 @@ def dump_claim(claim):
         'approval': _dump_approval(claim, allowed),
         'decided_by': ref(claim.decided_by_id),
         'decided_at': iso(claim.decided_at),
+        'refused_by': ref(claim.refused_by_id),
+        'refused_at': iso(claim.refused_at),
         'refusal_reason': claim.refusal_reason or None,
         'allowed_actions': allowed,
         'finance': claim._liwan_finance_view(),

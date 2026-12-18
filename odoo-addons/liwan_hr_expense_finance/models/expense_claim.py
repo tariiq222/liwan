@@ -1,9 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo import fields, models
+from odoo import api, fields, models
 
 from .posting import can, finance_view, payment_values, require_payment_journal
 from odoo.addons.liwan_api.controllers.common import ApiError
-from odoo.addons.liwan_finance.models import approval_control as control
 from odoo.addons.liwan_finance.models.posting_gate import is_period_locked
 from odoo.addons.liwan_finance.models.posting_source import (
     draft_ref,
@@ -27,6 +26,11 @@ class LiwanHrExpenseClaim(models.Model):
     liwan_payment_id = fields.Many2one(
         'account.payment', string='Payment', copy=False, readonly=True, index='btree_not_null', ondelete='restrict',
     )
+
+    @api.depends_context('uid')
+    def _compute_staged(self):
+        for claim in self:
+            claim.liwan_staged = bool(self.env['account.move'].search_count([('liwan_expense_claim_id', '=', claim.id), ('state', '=', 'draft')], limit=1))
 
     def _liwan_posting_lines(self):
         """``(journal, lines)`` of the entry: a debit per line on its category account, one credit to the payable or custody
@@ -68,7 +72,7 @@ class LiwanHrExpenseClaim(models.Model):
         claim = self._liwan_begin(revision, 'approved')
         custody = claim.custody_id
         if custody:
-            control.lock(custody)
+            custody._liwan_lock()
             if custody.state != 'issued' or claim.currency_id.compare_amounts(claim.total, custody.balance) > 0:
                 raise ApiError(422, 'custody_insufficient', 'the custody does not hold the amount of this claim', field='custody_id')
         journal, lines = claim._liwan_posting_lines()

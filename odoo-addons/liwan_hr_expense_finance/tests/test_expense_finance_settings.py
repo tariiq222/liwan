@@ -14,8 +14,13 @@ OFFICER_FINANCE = {
 @tagged('post_install', '-at_install', 'liwan')
 class TestExpenseFinanceSettings(ExpenseFinanceCase):
 
-    def _patch(self, body, user=None):
-        return self.call(user or self.hr_manager, 'PATCH', SETTINGS, body)
+    def _patch(self, body, user=None, revision=None):
+        return self.patch_finance(body, user, revision)
+
+    def _events(self):
+        return self.env['liwan.hr.audit.event'].search([
+            ('res_model', '=', 'liwan.hr.expense.settings'), ('res_id', '=', self.settings.id), ('action', '=', 'expense_finance_changed'),
+        ])
 
     def test_the_settings_answer_the_journal_and_the_two_accounts(self):
         result = self.call(self.hr_manager, 'GET', SETTINGS)
@@ -24,6 +29,7 @@ class TestExpenseFinanceSettings(ExpenseFinanceCase):
             'journal': {'id': self.general_journal.id, 'name': self.general_journal.name},
             'employee_payable_account': {'id': self.payable.id, 'name': self.payable.name},
             'custody_account': {'id': self.custody_account.id, 'name': self.custody_account.name},
+            'revision': self.settings.revision,
         })
         self.assertEqual(self.call(self.officer, 'GET', SETTINGS).status_code, 200)
         for user in (self.claimant, self.user_with('ef_nobody', ['hr.employees.read'])):
@@ -37,6 +43,58 @@ class TestExpenseFinanceSettings(ExpenseFinanceCase):
         self.assertEqual((result.json()['employee_payable_account']['id'], result.json()['custody_account']), (other.id, None))
         self.settings.invalidate_recordset()
         self.assertEqual((self.settings.employee_payable_account_id, self.settings.revision), (other, revision + 1))
+
+    def test_a_save_needs_the_revision_the_manager_read(self):
+        for revision in (None, -1, '1', True, 1.5):
+            with self.subTest(revision=revision):
+                body = {'custody_account_id': None} if revision is None else {'custody_account_id': None, 'revision': revision}
+                result = self.call(self.hr_manager, 'PATCH', SETTINGS, body)
+                self.assertEqual((result.status_code, result.json()['code'], result.json()['field']), (422, 'invalid', 'revision'), result.text)
+        only = self.call(self.hr_manager, 'PATCH', SETTINGS, {'revision': self.settings.revision})
+        self.assertEqual((only.status_code, only.json()['field']), (422, 'journal_id'), only.text)
+
+    def test_a_stale_revision_is_a_conflict_and_changes_nothing(self):
+        stale = self.settings.revision
+        self.assertEqual(self._patch({'custody_account_id': None}).status_code, 200)
+        self.settings.invalidate_recordset()
+        other = self._account('liability_payable', (self.payable,))
+        result = self._patch({'employee_payable_account_id': other.id}, revision=stale)
+        self.assertEqual((result.status_code, result.json()['code']), (409, 'conflict'), result.text)
+        self.settings.invalidate_recordset()
+        self.assertEqual((self.settings.employee_payable_account_id, self.settings.revision), (self.payable, stale + 1))
+        self.assertEqual(len(self._events()), 1)
+
+    def test_the_policy_and_the_mapping_share_one_revision(self):
+        read = self.call(self.hr_manager, 'GET', f'{API}/settings').json()['revision']
+        self.assertEqual(read, self.settings.revision)
+        self.assertEqual(self.call(self.hr_manager, 'PATCH', f'{API}/settings', {'receipt_required': 'always', 'revision': read}).status_code, 200)
+        stale = self._patch({'custody_account_id': None}, revision=read)
+        self.assertEqual((stale.status_code, stale.json()['code']), (409, 'conflict'), stale.text)
+        self.assertEqual(self._patch({'custody_account_id': None}).status_code, 200)
+        policy = self.call(self.hr_manager, 'PATCH', f'{API}/settings', {'receipt_required': 'always', 'revision': read + 1})
+        self.assertEqual((policy.status_code, policy.json()['code']), (409, 'conflict'), policy.text)
+
+    def test_a_change_of_the_mapping_is_audited_with_what_moved(self):
+        other = self._account('liability_payable', (self.payable,))
+        self.assertFalse(self._events())
+        result = self._patch({'employee_payable_account_id': other.id, 'custody_account_id': None})
+        self.assertEqual(result.status_code, 200, result.text)
+        event = self._events()
+        self.assertEqual((event.company_id, event.create_uid), (self.company, self.hr_manager))
+        changes = {change.field_name: (change.old_value, change.new_value) for change in event.change_ids}
+        self.assertEqual(set(changes), {'employee_payable_account_id', 'custody_account_id'})
+        self.assertEqual(changes['employee_payable_account_id'], (self.payable.display_name, other.display_name))
+        self.assertEqual(changes['custody_account_id'], (self.custody_account.display_name, False))
+        refused = self._patch({'journal_id': 0})
+        self.assertEqual(refused.status_code, 422, refused.text)
+        self.assertEqual(len(self._events()), 1)
+
+    def test_a_policy_change_still_logs_the_policy_event_only(self):
+        read = self.settings.revision
+        self.assertEqual(self.call(self.hr_manager, 'PATCH', f'{API}/settings', {'receipt_required': 'always', 'revision': read}).status_code, 200)
+        events = self.env['liwan.hr.audit.event'].search([('res_model', '=', 'liwan.hr.expense.settings'), ('res_id', '=', self.settings.id)])
+        self.assertEqual(events.mapped('action'), ['expense_settings_changed'])
+        self.assertEqual(events.change_ids.mapped('field_name'), ['receipt_required'])
 
     def test_the_mapping_is_checked_against_the_company(self):
         foreign = self.env['account.account'].search([('company_ids', 'in', self.other_company.ids)], limit=1)

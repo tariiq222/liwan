@@ -115,6 +115,15 @@ class TestHrExpenseApproval(ExpenseClaimCase):
         self.assertTrue(self.get(self.manager, claim['id'])['approval']['can_review'])
         self.assertFalse(self.get(self.hr, claim['id'])['approval']['can_review'])
 
+    def test_an_approved_process_claim_is_not_refused_directly(self):
+        self.publish_process()
+        claim = self.submitted()
+        approved = self.ok(self.decide(self.hr, self.ok(self.decide(self.manager, claim, 'approve')), 'approve'))
+        self.assertEqual((approved['state'], approved['approval_mode']), ('approved', 'process'))
+        self.assertNotIn('refuse', self.get(self.hr, claim['id'])['allowed_actions'])
+        self.refused(self.step(self.hr, approved, 'refuse', reason='No'), 409, 'governed_by_process')
+        self.assertEqual(self.row(claim).state, 'approved')
+
     def test_each_stage_of_the_process_decides_and_the_last_approves_the_claim(self):
         self.publish_process()
         claim = self.submitted()

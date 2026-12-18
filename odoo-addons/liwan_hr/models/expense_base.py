@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, fields, models
+from odoo.exceptions import LockError
 
 from .expense_constants import WRITE_CONTEXT, WRITE_TOKEN
 from odoo.addons.liwan_api.controllers.common import ApiError
@@ -25,11 +26,28 @@ class LiwanHrExpenseRevisioned(models.AbstractModel):
         """The superuser, or an action method that holds the write token."""
         return self.env.is_superuser() or self.env.context.get(WRITE_CONTEXT) is WRITE_TOKEN
 
+    def _liwan_lock(self):
+        """Lock this row and re-read it; a row another request holds answers 409."""
+        self.ensure_one()
+        try:
+            self.lock_for_update(allow_referencing=True)
+        except LockError:
+            raise ApiError(409, 'conflict', 'another change to this record is in progress; try again') from None
+        self.invalidate_recordset()
+
+    def _liwan_touch(self):
+        """Lock this row and bump its revision, whatever the caller may write.
+
+        A booking that relies on a row as it stands (a custody balance, an account mapping) touches it, so a concurrent
+        change that read an older snapshot fails on the lock instead of passing a stale check.
+        """
+        self._liwan_lock()
+        self.env.cr.execute(f'UPDATE {self._table} SET revision = revision + 1 WHERE id = %s', [self.id])
+        self.invalidate_recordset(['revision'])
+
     def _liwan_save(self, revision, vals):
         """Write ``vals`` at ``revision`` and bump it; a stale revision is a 409."""
-        self.ensure_one()
-        self.lock_for_update()
-        self.invalidate_recordset()
+        self._liwan_lock()
         if revision != self.revision:
             raise ApiError(409, 'conflict', 'the record changed; reload before saving')
         self.write({**vals, 'revision': revision + 1})

@@ -1,8 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_api.serializers.common import ref
 from odoo.addons.liwan_finance.serializers.parsing import parse_day, parse_id
 from odoo.addons.liwan_hr.serializers.assets.common import reject_unknown
+from odoo.addons.liwan_hr.serializers.expenses.custody import parse_amount, parse_note
 from odoo.addons.liwan_hr.serializers.warnings.warning import parse_revision
 
 
@@ -40,10 +40,4 @@ def parse_booking(payload, extra=()):
 def parse_return(payload):
     """The checked body of a custody return: the booking fields, a positive amount and an optional note."""
     revision, journal_id, day = parse_booking(payload, ('amount', 'note'))
-    amount = payload.get('amount')
-    if isinstance(amount, bool) or not isinstance(amount, int | float) or amount <= 0:
-        raise ApiError(422, 'invalid', 'amount must be a positive amount', field='amount')
-    note = payload.get('note')
-    if note is not None and (not isinstance(note, str) or not note.strip()):
-        raise ApiError(422, 'invalid', 'note must not be empty', field='note')
-    return revision, journal_id, day, float(amount), note.strip() if note else None
+    return revision, journal_id, day, parse_amount(payload.get('amount')), parse_note(payload.get('note'))

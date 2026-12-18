@@ -69324,6 +69324,43 @@
               "null"
             ]
           },
+          "refused_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refused_by": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "revision": {
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
@@ -69376,6 +69413,8 @@
           "approval",
           "decided_by",
           "decided_at",
+          "refused_by",
+          "refused_at",
           "refusal_reason",
           "allowed_actions",
           "finance"
@@ -69729,8 +69768,16 @@
                 "type": "null"
               }
             ]
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
           }
         },
+        "required": [
+          "revision"
+        ],
         "type": "object"
       },
       "HrExpenseFinanceSettingsSchema": {
@@ -69811,12 +69858,18 @@
                 "type": "null"
               }
             ]
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
           "journal",
           "employee_payable_account",
-          "custody_account"
+          "custody_account",
+          "revision"
         ],
         "type": "object"
       },

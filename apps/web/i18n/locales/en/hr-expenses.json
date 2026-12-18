@@ -81,7 +81,9 @@
       "custody": "Custody",
       "submittedAt": "Submitted",
       "decidedBy": "Decided by",
-      "decidedAt": "Decided on"
+      "decidedAt": "Decided on",
+      "refusedBy": "Refused by",
+      "refusedAt": "Refused on"
     },
     "receipts": {
       "empty": "No receipts for this line",

@@ -69,6 +69,8 @@
   ],
   "name": "EXP/00019",
   "refusal_reason": null,
+  "refused_at": null,
+  "refused_by": null,
   "revision": 2,
   "state": "submitted",
   "submitted_at": "2026-01-01T00:00:00Z",

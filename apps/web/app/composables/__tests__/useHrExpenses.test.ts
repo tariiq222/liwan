@@ -38,7 +38,7 @@ describe('the contract fixtures the pages are written against', () => {
     expect(HrExpenseSettingsSchema.parse(fixture('expense-settings')).claim_approval).toBe('manager')
     expect(HrExpenseCategoryListSchema.parse(fixture('expense-category-list')).items.length).toBeGreaterThan(0)
     expect(HrExpenseClaimListSchema.parse(fixture('expense-claim-list')).total).toBeGreaterThan(0)
-    expect(HrCustodySchema.parse(fixture('custody-detail')).state).toBe('draft')
+    expect(HrCustodySchema.parse(fixture('custody-detail')).state).toBe('issued')
   })
 })
 
@@ -147,11 +147,15 @@ describe('settings and categories', () => {
 
   it('put the answer of an accounting mapping write into the cache', async () => {
     const qc = new QueryClient()
-    const mapping = { journal: { id: 1, name: 'General' }, employee_payable_account: null, custody_account: null }
+    const mapping = { journal: { id: 1, name: 'General' }, employee_payable_account: null, custody_account: null, revision: 3 }
+    const policy = HrExpenseSettingsSchema.parse({ ...fixture('expense-settings'), revision: 2 })
+    qc.setQueryData(hrExpenseKeys.settings, policy)
     const api = vi.fn().mockResolvedValue(mapping)
-    await patchHrExpenseFinanceSettings(api, qc, { journal_id: 1 })
-    expect(api).toHaveBeenCalledWith('/api/v1/hr/expenses/finance-settings', { method: 'PATCH', body: { journal_id: 1 }, schema: expect.anything() })
+    await patchHrExpenseFinanceSettings(api, qc, { journal_id: 1, revision: 2 })
+    expect(api).toHaveBeenCalledWith('/api/v1/hr/expenses/finance-settings', { method: 'PATCH', body: { journal_id: 1, revision: 2 }, schema: expect.anything() })
     expect(qc.getQueryData(hrExpenseKeys.financeSettings)).toEqual(mapping)
+    // The policy card shares the row: its next save carries the revision this one produced.
+    expect(qc.getQueryData(hrExpenseKeys.settings)).toEqual({ ...policy, revision: 3 })
   })
 
   it('create and patch categories, then refresh the category lists', async () => {

@@ -232,6 +232,8 @@ EXPENSE_CLAIM_FIELDS = (
     'submitted_at',
     'decided_by_id',
     'decided_at',
+    'refused_by_id',
+    'refused_at',
     'refusal_reason',
     'create_date',
     'write_date',

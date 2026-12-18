@@ -78,6 +78,12 @@ class ExpenseFinanceCase(AnalyticCase):
         self.login_as(user)
         return self.api(method, path, json=json)
 
+    def patch_finance(self, body, user=None, revision=None):
+        """PATCH the accounting mapping as ``user`` (the HR manager) at ``revision`` (the row's current one by default)."""
+        self.settings.invalidate_recordset(['revision'])
+        revision = self.settings.revision if revision is None else revision
+        return self.call(user or self.hr_manager, 'PATCH', f'{API}/finance-settings', {**body, 'revision': revision})
+
     def claim(self, amounts=(40.0,), category=None, funding='out_of_pocket', custody=None, employee=None, state='approved', day=DAY):
         """A claim of ``employee`` with a line per amount, moved to ``state`` as an action method does (past the editing gate)."""
         category = category or self.travel

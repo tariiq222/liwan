@@ -22,6 +22,8 @@ export const claimFixture = (over: Partial<HrExpenseClaim> = {}): HrExpenseClaim
   approval: null,
   decided_by: null,
   decided_at: null,
+  refused_by: null,
+  refused_at: null,
   refusal_reason: null,
   allowed_actions: ['withdraw'],
   finance: null,
@@ -29,7 +31,7 @@ export const claimFixture = (over: Partial<HrExpenseClaim> = {}): HrExpenseClaim
 })
 
 export const claimSummaryFixture = (over: Partial<HrExpenseClaimSummary> = {}): HrExpenseClaimSummary => {
-  const { lines: _lines, approval: _approval, decided_by: _by, decided_at: _at, refusal_reason: _reason, allowed_actions: _actions, finance: _finance, ...summary } = claimFixture()
+  const { lines: _lines, approval: _approval, decided_by: _by, decided_at: _at, refused_by: _refusedBy, refused_at: _refusedAt, refusal_reason: _reason, allowed_actions: _actions, finance: _finance, ...summary } = claimFixture()
   return { ...summary, ...over }
 }
 

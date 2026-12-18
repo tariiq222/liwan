@@ -34,10 +34,18 @@ def dump_custody(row):
     }
 
 
-def _amount(value):
+def parse_amount(value):
+    """A positive amount."""
     if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
         raise ApiError(422, 'invalid', 'amount must be a positive amount', field='amount')
     return float(value)
+
+
+def parse_note(value):
+    """An optional note, trimmed; None when it is absent."""
+    if value is not None and (not isinstance(value, str) or not value.strip()):
+        raise ApiError(422, 'invalid', 'note must not be empty', field='note')
+    return value.strip() if value else None
 
 
 def _purpose(value):
@@ -50,7 +58,7 @@ def parse_custody_create(payload):
     reject_unknown(payload, ('employee_id', 'amount', 'purpose'))
     return {
         'employee_id': parse_positive_int(payload.get('employee_id'), 'employee_id'),
-        'amount': _amount(payload.get('amount')),
+        'amount': parse_amount(payload.get('amount')),
         'purpose': _purpose(payload.get('purpose')),
     }
 
@@ -61,7 +69,7 @@ def parse_custody_patch(payload):
     revision = parse_revision(payload)
     vals = {}
     if 'amount' in payload:
-        vals['amount'] = _amount(payload['amount'])
+        vals['amount'] = parse_amount(payload['amount'])
     if 'purpose' in payload:
         vals['purpose'] = _purpose(payload['purpose'])
     if not vals:

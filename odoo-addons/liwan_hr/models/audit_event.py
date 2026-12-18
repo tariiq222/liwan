@@ -249,12 +249,17 @@ class LiwanHrAuditEvent(models.Model):
         raise AccessError(IMMUTABLE)
 
     @api.model
+    def _liwan_audited(self):
+        """``(TRACKED_FIELDS, ACTIONS)``: what the trail records and the actions it accepts; a bridge adds its own."""
+        return TRACKED_FIELDS, ACTIONS
+
+    @api.model
     def _liwan_policy_snapshot(self, record):
         """``{field: text}`` of the tracked fields of ``record`` read in the caller's environment; {} when absent."""
         if not record:
             return {}
         record.ensure_one()
-        value_fields, name_fields = TRACKED_FIELDS[record._name]
+        value_fields, name_fields = self._liwan_audited()[0][record._name]
         return {name: _render(record, name) for name in (*value_fields, *name_fields)}
 
     @api.model
@@ -266,7 +271,8 @@ class LiwanHrAuditEvent(models.Model):
         without any value (the input codes of a payslip). Every value comes from ``record`` and the
         environment, never from the request.
         """
-        target = ACTIONS.get(action)
+        tracked, actions = self._liwan_audited()
+        target = actions.get(action)
         if not target:
             msg = 'audit_action_unknown'
             raise AccessError(msg)
@@ -293,7 +299,7 @@ class LiwanHrAuditEvent(models.Model):
         event = super().create([{
             'company_id': company.id, 'action': action, 'res_model': res_model, 'res_id': record.id,
         }])
-        value_fields = TRACKED_FIELDS[res_model][0]
+        value_fields = tracked[res_model][0]
         rows = [
             {
                 'event_id': event.id,

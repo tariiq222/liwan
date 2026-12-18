@@ -15,7 +15,7 @@ PIXEL = base64.b64encode(
 ).decode()
 CLAIM_KEYS = {
     'id', 'name', 'employee', 'date', 'state', 'funding', 'custody', 'total', 'currency', 'line_count',
-    'approval_mode', 'submitted_at', 'revision', 'lines', 'approval', 'decided_by', 'decided_at', 'refusal_reason',
+    'approval_mode', 'submitted_at', 'revision', 'lines', 'approval', 'decided_by', 'decided_at', 'refused_by', 'refused_at', 'refusal_reason',
     'allowed_actions', 'finance',
 }
 SUMMARY_KEYS = {

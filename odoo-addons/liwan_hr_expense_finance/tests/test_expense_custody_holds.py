@@ -5,8 +5,6 @@ from odoo.tests import tagged
 
 from .common import API, DAY, ExpenseFinanceCase
 
-SETTINGS = f'{API}/finance-settings'
-
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestExpenseCustodyHolds(ExpenseFinanceCase):
@@ -59,6 +57,37 @@ class TestExpenseCustodyHolds(ExpenseFinanceCase):
         self.assertEqual(self._actions(custody), ['close'])
         self.assertEqual(self._close(custody).status_code, 200)
 
+    def test_an_approved_claim_with_an_entry_waiting_for_finance_is_not_refused_and_a_refused_one_has_none(self):
+        self.separate_duties('expense_entry')
+        claim = self.claim((40.0,))
+        staged = self.book(self.officer, f'claims/{claim.id}/post', claim)
+        self.assertEqual((staged.status_code, staged.json()['state']), (200, 'approved'), staged.text)
+        self.assertTrue(staged.json()['finance']['draft_entry_id'])
+        # The HR manager refuses claims but reads no entries: the draft is still found, and the refusal is not offered.
+        self.assertNotIn('refuse', self.call(self.hr_manager, 'GET', f'{API}/claims/{claim.id}').json()['allowed_actions'])
+        result = self.book(self.hr_manager, f'claims/{claim.id}/refuse', claim, reason='Not ours')
+        self.assertEqual((result.status_code, result.json()['code']), (409, 'conflict'), result.text)
+        claim.invalidate_recordset()
+        self.assertEqual((claim.state, claim.refused_by_id), ('approved', self.env['res.users']))
+        finisher = self._user('ef_finisher', ['liwan_hr.role_expense_officer'])
+        self.assertEqual(self.book(finisher, f'claims/{claim.id}/post', claim).status_code, 200)
+
+    def test_submitting_a_custody_claim_touches_the_custody_so_a_stale_check_cannot_pass(self):
+        custody = self.issued_custody(300.0)
+        revision = custody.revision
+        claim = self.claim((100.0,), funding='custody', custody=custody, state='draft')
+        result = self.book(self.claimant, f'claims/{claim.id}/submit', claim)
+        self.assertEqual((result.status_code, result.json()['state']), (200, 'approved'), result.text)
+        custody.invalidate_recordset()
+        self.assertEqual(custody.revision, revision + 1)
+
+    def test_an_issue_touches_the_settings_so_a_change_of_the_custody_account_cannot_pass_beside_it(self):
+        revision = self.settings.revision
+        self.issued_custody(200.0)
+        self.settings.invalidate_recordset()
+        self.assertEqual(self.settings.revision, revision + 1)
+        self.assertEqual(self.patch_finance({'custody_account_id': None}, revision=revision).status_code, 409)
+
     def test_a_posted_claim_is_not_refused(self):
         claim = self.claim((40.0,))
         self.assertEqual(self.book(self.officer, f'claims/{claim.id}/post', claim).status_code, 200)
@@ -77,17 +106,17 @@ class TestExpenseCustodyHolds(ExpenseFinanceCase):
 
     def test_the_custody_account_stays_while_a_custody_is_issued(self):
         other = self._account('liability_payable', (self.payable,))
-        self.assertEqual(self.call(self.hr_manager, 'PATCH', SETTINGS, {'custody_account_id': other.id}).status_code, 200)
-        self.assertEqual(self.call(self.hr_manager, 'PATCH', SETTINGS, {'custody_account_id': self.custody_account.id}).status_code, 200)
+        self.assertEqual(self.patch_finance({'custody_account_id': other.id}).status_code, 200)
+        self.assertEqual(self.patch_finance({'custody_account_id': self.custody_account.id}).status_code, 200)
         custody = self.issued_custody(200.0)
         for body in ({'custody_account_id': other.id}, {'custody_account_id': None}):
-            refused = self.call(self.hr_manager, 'PATCH', SETTINGS, body)
+            refused = self.patch_finance(body)
             self.assertEqual((refused.status_code, refused.json()['code']), (409, 'custody_open'), refused.text)
         self.settings.invalidate_recordset()
         self.assertEqual(self.settings.custody_account_id, self.custody_account)
-        same = self.call(self.hr_manager, 'PATCH', SETTINGS, {'custody_account_id': self.custody_account.id, 'employee_payable_account_id': other.id})
+        same = self.patch_finance({'custody_account_id': self.custody_account.id, 'employee_payable_account_id': other.id})
         self.assertEqual(same.status_code, 200, same.text)
         self.assertEqual(self._return(custody, 200.0).status_code, 200)
         self.assertEqual(self._close(custody).status_code, 200)
-        moved = self.call(self.hr_manager, 'PATCH', SETTINGS, {'custody_account_id': other.id})
+        moved = self.patch_finance({'custody_account_id': other.id})
         self.assertEqual(moved.status_code, 200, moved.text)

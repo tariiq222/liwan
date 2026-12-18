@@ -221,6 +221,8 @@ const entryLinks = computed(() => {
         <SharedPropertyRow v-if="claim.submitted_at" :label="t('hrExpenses.record.submittedAt')" :value="formatDateTime(claim.submitted_at)" />
         <SharedPropertyRow v-if="claim.decided_by" :label="t('hrExpenses.record.decidedBy')" :value="claim.decided_by.name" />
         <SharedPropertyRow v-if="claim.decided_at" :label="t('hrExpenses.record.decidedAt')" :value="formatDateTime(claim.decided_at)" />
+        <SharedPropertyRow v-if="claim.refused_by" :label="t('hrExpenses.record.refusedBy')" :value="claim.refused_by.name" />
+        <SharedPropertyRow v-if="claim.refused_at" :label="t('hrExpenses.record.refusedAt')" :value="formatDateTime(claim.refused_at)" />
       </SharedPropertiesPanel>
     </template>
   </SharedRecordPage>

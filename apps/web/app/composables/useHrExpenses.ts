@@ -18,7 +18,9 @@ import {
   type HrExpenseClaimPatch,
   type HrExpenseClaimPayment,
   type HrExpenseClaimState,
+  type HrExpenseFinanceSettings,
   type HrExpenseFinanceSettingsPatch,
+  type HrExpenseSettings,
   type HrExpenseSettingsPatch,
   type HrCustodyState,
 } from '@liwan/contracts'
@@ -175,12 +177,15 @@ export function patchHrExpenseCategory($api: Api, qc: QueryClient, id: number, b
 export async function patchHrExpenseSettings($api: Api, qc: QueryClient, body: HrExpenseSettingsPatch) {
   const settings = await $api(`${EXPENSES_PATH}/settings`, { method: 'PATCH', body, schema: HrExpenseSettingsSchema })
   qc.setQueryData(hrExpenseKeys.settings, settings)
+  // The mapping lives on the same row: its revision moved with this save.
+  qc.setQueryData(hrExpenseKeys.financeSettings, (mapping?: HrExpenseFinanceSettings) => mapping && { ...mapping, revision: settings.revision })
   return settings
 }
 
 export async function patchHrExpenseFinanceSettings($api: Api, qc: QueryClient, body: HrExpenseFinanceSettingsPatch) {
   const settings = await $api(`${EXPENSES_PATH}/finance-settings`, { method: 'PATCH', body, schema: HrExpenseFinanceSettingsSchema })
   qc.setQueryData(hrExpenseKeys.financeSettings, settings)
+  qc.setQueryData(hrExpenseKeys.settings, (policy?: HrExpenseSettings) => policy && { ...policy, revision: settings.revision })
   return settings
 }
 

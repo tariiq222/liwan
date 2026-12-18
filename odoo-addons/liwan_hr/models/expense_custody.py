@@ -41,6 +41,9 @@ class LiwanHrCustody(models.Model):
     return_ids = fields.One2many('liwan.hr.custody.return', 'custody_id')
     # What the employee still holds: the amount less the posted claims and the posted returns.
     balance = fields.Monetary(currency_field='currency_id', compute='_compute_balance')
+    # Existence only: whether a document of this custody waits for finance, whatever the caller may read. The finance
+    # bridge computes it; without it nothing ever waits.
+    liwan_staged = fields.Boolean(compute='_compute_staged', compute_sudo=True)
 
     _amount_positive = models.Constraint('CHECK(amount > 0)', 'a custody amount must be positive')
 
@@ -50,6 +53,14 @@ class LiwanHrCustody(models.Model):
             spent = sum(custody.claim_ids.filtered(lambda claim: claim.state == POSTED).mapped('total'))
             returned = sum(custody._liwan_posted_returns().mapped('amount'))
             custody.balance = custody.amount - spent - returned
+
+    @api.depends_context('uid')
+    def _compute_staged(self):
+        self.liwan_staged = False
+
+    def _liwan_has_staged(self):
+        self.invalidate_recordset(['liwan_staged'])
+        return self.liwan_staged
 
     def _liwan_held_by_claims(self, exclude=None):
         """What the submitted and approved claims on this custody still hold of it, ``exclude`` left out."""
@@ -180,6 +191,39 @@ class LiwanHrCustody(models.Model):
         """Save ``vals`` of a booking step (the state and the accounting links) at ``revision``, under the write token."""
         return self.with_context(**{WRITE_CONTEXT: WRITE_TOKEN})._liwan_save(revision, vals)
 
+    def _liwan_begin(self, revision, state):
+        """Re-read the custody, require it at ``revision`` in ``state`` (else 409) and custody on; the company's settings."""
+        self.invalidate_recordset()
+        if revision != self.revision or self.state != state:
+            raise ApiError(409, 'conflict', 'the custody changed; reload before saving')
+        self.with_company(self.company_id)._liwan_require_on()
+        return self.env['liwan.hr.expense.settings'].with_company(self.company_id)._liwan_current()
+
+    def _liwan_return_values(self, day, amount, note):
+        """The values of a return of ``amount`` on ``day``; what the employee holds free of pending claims is the most."""
+        amount = self.currency_id.round(amount)
+        if amount <= 0 or self.currency_id.compare_amounts(amount, self._liwan_returnable()) > 0:
+            raise ApiError(422, 'custody_insufficient', 'the employee does not hold that amount free of pending claims', field='amount')
+        return {'custody_id': self.id, 'date': day, 'amount': amount, 'note': note or False}
+
+    def _liwan_draft_return(self, values):
+        """The return waiting for finance, rebuilt with ``values`` (never two of them), or a new one."""
+        returns = self.env['liwan.hr.custody.return'].with_context(**{WRITE_CONTEXT: WRITE_TOKEN})
+        entry = returns.browse(self.return_ids.filtered(lambda row: row.state == 'draft').ids)
+        if not entry:
+            return returns.create(values)
+        entry.write(values)
+        return entry
+
+    def _liwan_require_closable(self):
+        """Refuse a close while the employee holds a balance or a claim or a return still waits on the custody."""
+        if self.currency_id.compare_amounts(self.balance, 0):
+            raise ApiError(422, 'invalid', 'the custody still holds a balance', field='balance')
+        if self._liwan_held_by_claims():
+            raise ApiError(422, 'invalid', 'a submitted or approved claim still waits on this custody', field='state')
+        if self.return_ids.filtered(lambda row: row.state == 'draft'):
+            raise ApiError(422, 'invalid', 'a custody return is waiting for finance', field='state')
+
     def action_cancel(self, revision):
         """Cancel a draft custody at ``revision``; an issued one is closed, never cancelled."""
         self._liwan_require_draft()
@@ -190,13 +234,9 @@ class LiwanHrCustody(models.Model):
         )
         if self.env.cr.rowcount:
             raise ApiError(409, 'conflict', 'a draft claim is filed against this custody; cancel or move it first')
-        if self._liwan_has_pending_payment():
+        if self._liwan_has_staged():
             raise ApiError(409, 'conflict', 'a payment waiting for finance is filed against this custody; finance cancels it first')
         return self._liwan_book(revision, {'state': 'cancelled'})
-
-    def _liwan_has_pending_payment(self):
-        """Whether a payment of this draft custody waits for finance: none without the finance bridge, which overrides it."""
-        return False
 
     # --- what the answer shows ---------------------------------------------------------------------------
 

@@ -40,12 +40,18 @@ def _amount(value, field):
     return float(value)
 
 
-def parse_settings_patch(payload, current):
-    """The whole policy after applying the fields ``payload`` sends over ``current``, plus the revision it read."""
-    reject_unknown(payload, (*POLICY_FIELDS, 'revision'))
+def parse_settings_revision(payload):
+    """The revision of the settings the caller read; 0 is a company that never saved them."""
     revision = payload.get('revision')
     if type(revision) is not int or revision < 0:
         raise ApiError(422, 'invalid', 'revision must be a nonnegative integer', field='revision')
+    return revision
+
+
+def parse_settings_patch(payload, current):
+    """The whole policy after applying the fields ``payload`` sends over ``current``, plus the revision it read."""
+    reject_unknown(payload, (*POLICY_FIELDS, 'revision'))
+    revision = parse_settings_revision(payload)
     if not set(payload) - {'revision'}:
         raise ApiError(422, 'invalid', 'send at least one field to change', field='claim_approval')
     vals = {name: current[name] for name in POLICY_FIELDS if name != 'process_id'}
