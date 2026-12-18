@@ -60,6 +60,8 @@ export const ProductSchema = z.object({
   company: RefSchema.nullable(),
   active: z.boolean(),
   taxes: z.array(ProductTaxSchema).optional(),
+  // Whether stock is kept for the product (the inventory application); absent while the tenant has no inventory.
+  track_inventory: z.boolean().optional(),
 }).strict()
 
 export const ProductListSchema = z.object({
@@ -97,6 +99,8 @@ const DefinitionFields = {
   image: ProductImageSchema.nullable(),
   // The establishment's own sale taxes (`ProductTaxChoiceSchema` ids): accepted only when it is registered for VAT.
   taxes: z.array(Id).min(1),
+  // Goods only, and only while the tenant has inventory; turning it off is refused while the product holds stock.
+  track_inventory: z.boolean(),
 }
 
 export const ProductCreateSchema = z.object({
@@ -106,6 +110,7 @@ export const ProductCreateSchema = z.object({
   description: DefinitionFields.description.optional(),
   image: ProductImageSchema.optional(),
   taxes: DefinitionFields.taxes.optional(),
+  track_inventory: DefinitionFields.track_inventory.optional(),
 }).strict()
 
 export const ProductPatchSchema = z.object(DefinitionFields).partial().strict()
