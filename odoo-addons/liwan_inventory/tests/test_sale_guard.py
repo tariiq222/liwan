@@ -8,6 +8,9 @@ from odoo.tests import tagged
 from .common import LiwanInventoryCase
 from .stock_support import put_stock, storable_product, validate
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.sale_stock.models.account_move import (
+    AccountMoveLine as SaleStockMoveLine,
+)
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -18,10 +21,10 @@ class TestSaleGuard(LiwanInventoryCase):
         self.product = storable_product(self.env, 'Sold bolt', list_price=10.0)
         self.partner = self.env['res.partner'].create({'name': 'Sale guard customer'})
 
-    def order(self, quantity=2):
+    def order(self, quantity=2, product=None):
         order = self.env['sale.order'].create({
             'partner_id': self.partner.id,
-            'order_line': [Command.create({'product_id': self.product.id, 'product_uom_qty': quantity, 'price_unit': 10.0})],
+            'order_line': [Command.create({'product_id': (product or self.product).id, 'product_uom_qty': quantity, 'price_unit': 10.0})],
         })
         order.action_confirm()
         return order
@@ -30,6 +33,21 @@ class TestSaleGuard(LiwanInventoryCase):
         return patch.object(
             type(self.env['liwan.inventory.settings']), '_liwan_delivery_pickings_enabled', return_value=True,
         )
+
+    def invoice_lines_of(self, order):
+        """The line of a draft invoice of ``order``, made as the superuser, with the sale line read once as a ledger read does."""
+        journal = self.env['account.journal'].search([('type', '=', 'sale'), ('company_id', '=', self.env.company.id)], limit=1)
+        journal = journal or self.env['account.journal'].create({
+            'name': 'Sale guard sales', 'code': 'SGS', 'type': 'sale', 'company_id': self.env.company.id,
+        })
+        invoice = self.env['account.move'].create({
+            'move_type': 'out_invoice', 'partner_id': self.partner.id, 'journal_id': journal.id,
+            'invoice_line_ids': [Command.create({
+                'product_id': order.order_line.product_id.id, 'quantity': 2, 'price_unit': 10.0, 'sale_line_ids': [Command.link(order.order_line.id)],
+            })],
+        })
+        self.assertEqual(invoice.invoice_line_ids.sale_line_ids, order.order_line)
+        return invoice.invoice_line_ids
 
     def test_confirming_a_sale_of_goods_creates_no_delivery_and_delivers_nothing(self):
         order = self.order()
@@ -89,3 +107,18 @@ class TestSaleGuard(LiwanInventoryCase):
         delivery.move_ids.picked = True
         validate(delivery)
         self.assertEqual(order.order_line.qty_delivered, 2)
+
+    def test_with_deliveries_off_an_invoice_line_reads_no_sale_line_of_its_order(self):
+        # `stock_account` asks every posted sale document for its stock moves; sale_stock answers by reading the order lines,
+        # which a poster whose Sales visibility hides the order may not do.
+        service = self.env['product.product'].create({'name': 'Sold service', 'type': 'service', 'list_price': 10.0})
+        lines = self.invoice_lines_of(self.order(product=service))
+        with patch.object(SaleStockMoveLine, '_get_sale_stock_move', side_effect=AssertionError('read the sale lines')):
+            self.assertFalse(lines._get_stock_moves())
+
+    def test_with_the_hook_on_an_invoice_line_finds_the_delivery_moves_of_its_sale_line(self):
+        with self.delivery_enabled():
+            order = self.order()
+            lines = self.invoice_lines_of(order)
+            self.assertTrue(order.order_line.move_ids)
+            self.assertEqual(lines._get_stock_moves(), order.order_line.move_ids)

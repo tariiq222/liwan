@@ -9,7 +9,7 @@ from odoo.addons.liwan_products.models.product_template import (
     PRODUCT_MARKER,
 )
 
-WRITER_GROUPS = 'base.group_user,liwan_products.group_products_writer'
+WRITER_GROUPS = 'base.group_user,liwan_products.group_products_writer,liwan_products.group_cap_products_manage'
 REFUSED = 'use_liwan_products_service'
 
 

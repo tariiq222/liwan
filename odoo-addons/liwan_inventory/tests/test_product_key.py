@@ -153,6 +153,25 @@ class TestProductKey(LiwanInventoryCase):
                 self.assertEqual(self.env['product.template'].with_context(active_test=False).browse(product_id).active, active)
                 self.assertEqual(rule.with_context(active_test=False).active, active)
 
+    def test_a_prices_only_user_cannot_archive_a_product_and_its_reordering_rule_stays(self):
+        product_id = self.create(track_inventory=True)['id']
+        rule = self.env['stock.warehouse.orderpoint'].create({
+            'product_id': self.variant(product_id).id, 'location_id': self.warehouse.lot_stock_id.id,
+            'product_min_qty': 1, 'product_max_qty': 5,
+        })
+        pricer = self.custom_user('inventory_pricer', ['products.read', 'products.prices.manage'])
+        response = self.api_as(pricer, 'POST', f'{PRODUCTS}/{product_id}/archive')
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertTrue(self.env['product.template'].browse(product_id).active)
+        self.assertTrue(rule.active)
+
+    def test_the_products_routes_follow_the_inventory_feature(self):
+        self.patch(type(self.env['liwan.products.service']), '_liwan_products_feature_keys', lambda model: ('inventory.enabled',))
+        self.assertEqual(self.api_as(self.catalog, 'GET', PRODUCTS).status_code, 200)
+        set_probe_feature(self, key='inventory.enabled', enabled=False)
+        refused = self.api_as(self.catalog, 'GET', PRODUCTS)
+        self.assertEqual((refused.status_code, refused.json()['code']), (403, 'feature_not_included'))
+
     def test_a_closed_feature_hides_the_key_and_refuses_it(self):
         # Another application keeps the products routes open (Inventory alone would close them with its own feature).
         self.patch(type(self.env['liwan.products.service']), '_liwan_products_feature_keys', lambda model: (PROBE_FEATURE,))

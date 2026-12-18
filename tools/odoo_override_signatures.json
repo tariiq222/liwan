@@ -1413,6 +1413,25 @@
     },
     {
       "addon": "liwan_inventory",
+      "file": "odoo-addons/liwan_inventory/models/account_move_line.py",
+      "line": 8,
+      "class": "AccountMoveLine",
+      "model": "account.move.line",
+      "method": "_get_sale_stock_move",
+      "stock": [
+        {
+          "module": "sale_stock",
+          "file": "addons/sale_stock/models/account_move.py",
+          "line": 163,
+          "class": "AccountMoveLine",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "b0c5ca494428caab"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_inventory",
       "file": "odoo-addons/liwan_inventory/models/sale_order_line.py",
       "line": 8,
       "class": "SaleOrderLine",
