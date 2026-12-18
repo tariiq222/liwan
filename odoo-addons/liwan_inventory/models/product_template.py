@@ -9,8 +9,8 @@ FEATURE = 'inventory.enabled'
 CLOSED_MOVE_STATES = ('done', 'cancel')
 
 
-def _refuse(code, message):
-    raise LiwanAccessRule(code, message, field=TRACK_INVENTORY, status=422)
+def _refuse(code, message, field=TRACK_INVENTORY):
+    raise LiwanAccessRule(code, message, field=field, status=422)
 
 
 def _parse_track_inventory(env, value, company):
@@ -37,6 +37,15 @@ class ProductTemplate(models.Model):
             'dump': lambda product: product.is_storable,
         }]
 
+    def write(self, vals):
+        """A tracked product that holds stock or has an open move stays goods: stock clears ``is_storable`` by itself
+        when ``type`` leaves ``consu``, which would bypass the ``track_inventory`` guard."""
+        if 'type' in vals and vals['type'] != 'consu':
+            for product in self.filtered(lambda template: template.type == 'consu' and template.is_storable):
+                if product._liwan_in_use():
+                    _refuse('product_in_use', 'the product holds stock or has an open move', field='type')
+        return super().write(vals)
+
     def _liwan_store_track_inventory(self, tracked):
         """Store ``tracked`` on this product: 422 ``invalid`` for a product that is not goods, 422 ``product_in_use`` when
         turning it off while the product holds stock or has an open move."""
@@ -50,15 +59,15 @@ class ProductTemplate(models.Model):
         self.write({'is_storable': tracked})
 
     def _liwan_in_use(self):
-        """Whether this product holds a quantity in an internal location or has a move that is not finished, in the
-        companies the caller's session reads (the working company and the branches where the caller holds the stock
-        capability: the branch fence of ``liwan_core``)."""
-        variants = self.with_context(active_test=False).product_variant_ids
-        quants = self.env['stock.quant'].search([
-            ('product_id', 'in', variants.ids), ('location_id.usage', '=', 'internal'),
-        ])
-        if any(not quant.product_uom_id.is_zero(quant.quantity) for quant in quants):
+        """Whether this product holds a quantity in an internal location or has a move that is not finished, in any
+        company of the tenant: a product shared by the root company is used by every branch, so the caller's branch
+        fence must not hide a branch's stock from the check (only counts are read, see ``_liwan_count_everywhere``)."""
+        settings = self.env['liwan.inventory.settings']
+        variants = self.with_context(active_test=False).product_variant_ids.ids
+        if settings._liwan_count_everywhere('stock.quant', [
+            ('product_id', 'in', variants), ('location_id.usage', '=', 'internal'), ('quantity', '!=', 0),
+        ]):
             return True
-        return bool(self.env['stock.move'].search_count([
-            ('product_id', 'in', variants.ids), ('state', 'not in', CLOSED_MOVE_STATES),
-        ], limit=1))
+        return bool(settings._liwan_count_everywhere('stock.move', [
+            ('product_id', 'in', variants), ('state', 'not in', CLOSED_MOVE_STATES),
+        ]))

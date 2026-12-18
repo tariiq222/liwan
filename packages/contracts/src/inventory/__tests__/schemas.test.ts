@@ -197,8 +197,10 @@ describe('error details', () => {
   })
 
   it('negative_stock_exists names the quants that already sit below zero', () => {
-    const details = { items: [{ product: REF, location: REF, quantity: -1 }] }
+    const details = { items: [{ product: REF, location: REF, quantity: -1 }], hidden: 2 }
     expect(InventoryNegativeStockExistsDetailsSchema.parse(details)).toEqual(details)
-    expect(() => InventoryNegativeStockExistsDetailsSchema.parse({ items: [{ product: REF, location: REF, quantity_after: -1 }] })).toThrow()
+    expect(InventoryNegativeStockExistsDetailsSchema.parse({ items: [], hidden: 1 })).toEqual({ items: [], hidden: 1 })
+    expect(() => InventoryNegativeStockExistsDetailsSchema.parse({ items: [{ product: REF, location: REF, quantity_after: -1 }], hidden: 0 })).toThrow()
+    expect(() => InventoryNegativeStockExistsDetailsSchema.parse({ items: [] })).toThrow()
   })
 })

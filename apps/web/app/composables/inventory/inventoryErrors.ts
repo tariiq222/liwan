@@ -19,6 +19,13 @@ export function negativeStockItems(error: unknown): NegativeStockItem[] {
   }
   return []
 }
+/** How many negative quantities a `negative_stock_exists` refusal leaves unnamed because the caller reads nothing where they sit; 0 for any other refusal. */
+export function negativeStockHidden(error: unknown): number {
+  const failure = error as Refusal | null
+  if (failure?.status !== 422 || failure.code !== 'negative_stock_exists') return 0
+  const parsed = InventoryNegativeStockExistsDetailsSchema.safeParse(failure.details)
+  return parsed.success ? parsed.data.hidden : 0
+}
 const fromAfter = (details: InventoryNegativeStockDetails): NegativeStockItem[] =>
   details.items.map(item => ({ product: item.product.name, location: item.location.name, quantity: item.quantity_after }))
 

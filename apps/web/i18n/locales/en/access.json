@@ -292,7 +292,7 @@
         "payroll_finance_manager": "Posts payroll journal entries, manages payroll payments and handles payroll accounting.",
         "payroll_offboarding_officer": "Manages payroll, approves payroll runs and handles offboarding settlements.",
         "helpdesk_agent": "Works and replies to support tickets and follows up on support requests.",
-        "inventory_keeper": "Views stock balances, moves, warehouses and locations.",
+        "inventory_keeper": "Manages transfers, counts, scrap and locations and validates any transfer.",
         "inventory_manager": "Manages transfers, counts, scrap and locations and sets the negative stock policy.",
         "helpdesk_supervisor": "Monitors support tickets, assigns, closes and merges them, and views support reports.",
         "helpdesk_manager": "Manages support tickets, assignments, reports and support desk settings.",

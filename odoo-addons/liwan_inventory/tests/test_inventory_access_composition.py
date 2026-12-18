@@ -76,6 +76,8 @@ class TestInventoryAccessComposition(TransactionCase):
             self.assertFalse(implied[key], key)
 
     def test_the_support_account_does_not_hold_the_stock_administrator_group(self):
+        # The bridge liwan_api_stock owns the unlinking: it is installed whenever liwan_api and stock are.
+        self.assertEqual(self.env['ir.module.module']._get('liwan_api_stock').state, 'installed')
         administrators = self.env.ref('stock.group_stock_manager').user_ids
         self.assertNotIn(self.env.ref('base.user_admin'), administrators)
 

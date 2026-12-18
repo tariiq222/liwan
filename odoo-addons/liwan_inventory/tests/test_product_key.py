@@ -93,12 +93,45 @@ class TestProductKey(LiwanInventoryCase):
         validate(make_delivery(self.env, self.warehouse, [(variant, 2)]))
         self.assertIs(self.patch(product_id, track_inventory=False)['track_inventory'], False)
 
+    def test_changing_the_type_is_refused_while_the_product_holds_stock(self):
+        product_id = self.create(track_inventory=True)['id']
+        put_stock(self.env, self.variant(product_id), self.warehouse.lot_stock_id, 3)
+        refused = self.patch(product_id, expect=422, type='service')
+        self.assertEqual((refused['code'], refused['field']), ('product_in_use', 'type'))
+        template = self.env['product.template'].browse(product_id)
+        self.assertEqual((template.type, template.is_storable), ('consu', True))
+
+    def test_changing_the_type_is_refused_while_a_move_is_open(self):
+        product_id = self.create(track_inventory=True)['id']
+        make_delivery(self.env, self.warehouse, [(self.variant(product_id), 1)])
+        self.assertEqual(self.patch(product_id, expect=422, type='service')['code'], 'product_in_use')
+
+    def test_changing_the_type_passes_without_stock_or_open_moves(self):
+        product_id = self.create(track_inventory=True)['id']
+        self.assertEqual(self.patch(product_id, type='service')['type'], 'service')
+        template = self.env['product.template'].browse(product_id)
+        self.assertEqual((template.type, template.is_storable), ('service', False))
+
+    def test_changing_the_type_of_an_untracked_product_passes_even_with_stock(self):
+        product_id = self.create()['id']
+        self.assertEqual(self.patch(product_id, type='service')['type'], 'service')
+
     def test_stock_in_a_branch_the_user_reads_keeps_the_key_on(self):
         self.join_branch(self.catalog, ['products.read', 'products.manage', 'inventory.stock.read'], self.branch)
         product_id = self.create(track_inventory=True)['id']
         branch_env = self.env(context={**self.env.context, 'allowed_company_ids': [self.branch.id]})
         put_stock(branch_env, self.variant(product_id), self.in_branch.warehouse.lot_stock_id, 1)
         self.assertEqual(self.patch(product_id, expect=422, track_inventory=False)['code'], 'product_in_use')
+
+    def test_stock_in_a_branch_the_user_has_no_grant_in_still_keeps_the_key_on_and_the_type(self):
+        product_id = self.create(track_inventory=True)['id']
+        branch_env = self.env(context={**self.env.context, 'allowed_company_ids': [self.branch.id]})
+        put_stock(branch_env, self.variant(product_id), self.in_branch.warehouse.lot_stock_id, 1)
+        self.assertEqual(self.patch(product_id, expect=422, track_inventory=False)['code'], 'product_in_use')
+        refused = self.patch(product_id, expect=422, type='service')
+        self.assertEqual((refused['code'], refused['field']), ('product_in_use', 'type'))
+        template = self.env['product.template'].browse(product_id)
+        self.assertEqual((template.type, template.is_storable), ('consu', True))
 
     def test_a_closed_feature_hides_the_key_and_refuses_it(self):
         product_id = self.create(track_inventory=True)['id']

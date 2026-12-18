@@ -2,7 +2,7 @@
 import type { InventoryNegativeStock, InventorySettings } from '@liwan/contracts'
 import { ApiError } from '@/composables/useApi'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
-import { negativeStockItems } from '@/composables/inventory/inventoryErrors'
+import { negativeStockHidden, negativeStockItems } from '@/composables/inventory/inventoryErrors'
 import { useSaveInventorySettings } from '@/composables/inventory/useInventorySettings'
 
 // Whether a move may take a tracked product below zero in an internal place: `allow` lets it, `block` refuses the move
@@ -32,7 +32,8 @@ const modes: InventoryNegativeStock[] = ['block', 'allow']
 const items = computed(() => modes.map(value => ({ value, label: t(`inventory.settings.negativeStock.${value}`), description: t(`inventory.settings.negativeStock.${value}Hint`) })))
 const locked = computed(() => !hydrated.value || !props.canEdit || state.value.saving || state.value.reloading)
 const existing = computed(() => negativeStockItems(refusal.value))
-const message = computed(() => existing.value.length ? t('inventory.errors.negativeStockExists') : state.value.message)
+const hidden = computed(() => negativeStockHidden(refusal.value))
+const message = computed(() => existing.value.length || hidden.value ? t('inventory.errors.negativeStockExists') : state.value.message)
 watch(() => draft.value.negative_stock, () => { refusal.value = null })
 </script>
 
@@ -43,5 +44,6 @@ watch(() => draft.value.negative_stock, () => { refusal.value = null })
       <h3 class="text-sm font-medium text-highlighted">{{ t('inventory.settings.negativeStock.existsTitle') }}</h3>
       <InventoryNegativeItems :items="existing" />
     </section>
+    <p v-if="hidden" class="text-sm text-muted" data-testid="inventory-negative-hidden">{{ t('inventory.settings.negativeStock.hiddenCount', { count: hidden }) }}</p>
   </SharedSettingsCard>
 </template>

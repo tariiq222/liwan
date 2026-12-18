@@ -230,7 +230,7 @@ export async function handleInventory(req, res, path, url, { json, readBody }) {
   } else if (sub === '/settings' && req.method === 'PATCH') {
     if (!need('inventory.settings.manage')) return true
     if (body.revision !== settings.revision) return send(refusal(409, 'conflict', 'stale revision')), true
-    if (body.negative_stock === 'block' && settings.negative_stock === 'allow' && negativeItems().length) return send(refusal(422, 'negative_stock_exists', 'negative stock exists', { details: { items: negativeItems() } })), true
+    if (body.negative_stock === 'block' && settings.negative_stock === 'allow' && negativeItems().length) return send(refusal(422, 'negative_stock_exists', 'negative stock exists', { details: { items: negativeItems(), hidden: 0 } })), true
     settings = { negative_stock: body.negative_stock ?? settings.negative_stock, revision: settings.revision + 1 }
     json(res, 200, { ...settings, can_manage: true })
   } else if (sub === '/settings/presets' && req.method === 'GET') {

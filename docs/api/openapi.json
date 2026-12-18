@@ -109615,6 +109615,11 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "hidden": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
           "items": {
             "items": {
               "additionalProperties": false,
@@ -109671,7 +109676,8 @@
           }
         },
         "required": [
-          "items"
+          "items",
+          "hidden"
         ],
         "type": "object"
       },

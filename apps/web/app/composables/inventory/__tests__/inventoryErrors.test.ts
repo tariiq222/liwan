@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { inventoryErrorKey, inventoryErrorMessage, negativeStockItems } from '../inventoryErrors'
+import { inventoryErrorKey, inventoryErrorMessage, negativeStockHidden, negativeStockItems } from '../inventoryErrors'
 
 const ref = (id: number, name: string) => ({ id, name })
 
@@ -10,8 +10,15 @@ describe('negativeStockItems', () => {
   })
 
   it('reads the negative balances that keep the block setting from being turned on', () => {
-    const error = { status: 422, code: 'negative_stock_exists', details: { items: [{ product: ref(1, 'سكر'), location: ref(2, 'مخزن'), quantity: -1.5 }] } }
+    const error = { status: 422, code: 'negative_stock_exists', details: { items: [{ product: ref(1, 'سكر'), location: ref(2, 'مخزن'), quantity: -1.5 }], hidden: 0 } }
     expect(negativeStockItems(error)).toEqual([{ product: 'سكر', location: 'مخزن', quantity: -1.5 }])
+  })
+
+  it('counts the negative balances the caller reads nothing about', () => {
+    expect(negativeStockHidden({ status: 422, code: 'negative_stock_exists', details: { items: [], hidden: 3 } })).toBe(3)
+    expect(negativeStockHidden({ status: 422, code: 'negative_stock_exists', details: { items: [] } })).toBe(0)
+    expect(negativeStockHidden({ status: 422, code: 'negative_stock', details: { items: [], hidden: 3 } })).toBe(0)
+    expect(negativeStockHidden(null)).toBe(0)
   })
 
   it('is empty for any other refusal or a malformed list', () => {

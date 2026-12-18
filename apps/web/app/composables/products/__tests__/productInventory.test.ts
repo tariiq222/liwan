@@ -16,9 +16,8 @@ describe('inventoryTrackingOffered', () => {
 })
 
 describe('productInventoryRefusalKey', () => {
-  it('names the two refusals of the switch', () => {
+  it('names the refusal of the switch and of a type change', () => {
     expect(productInventoryRefusalKey({ status: 422, code: 'product_in_use' })).toBe('products.form.errors.productInUse')
-    expect(productInventoryRefusalKey({ status: 422, code: 'not_storable' })).toBe('products.form.errors.notStorable')
   })
 
   it('leaves every other refusal to the generic message', () => {

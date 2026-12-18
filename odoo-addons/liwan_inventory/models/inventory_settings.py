@@ -85,25 +85,38 @@ class LiwanInventorySettings(models.Model):
         self.write({**values, 'revision': revision + 1})
 
     def _liwan_refuse_negative_quants(self):
-        """422 ``negative_stock_exists`` listing the first ``LISTED_NEGATIVES`` negative quants of storable products in
-        internal locations, if there is one. The quants are those the caller's session reads: the working company and the
-        branches where the caller holds the stock capability (the branch fence of ``liwan_core``)."""
-        quants = self.env['stock.quant'].search([
+        """422 ``negative_stock_exists`` when a storable product holds a negative quantity in an internal location of any
+        company of the tenant. ``details.items`` lists the first ``LISTED_NEGATIVES`` of the quants the caller's session
+        reads (the working company and the branches where the caller holds the stock capability: the branch fence of
+        ``liwan_core``); ``details.hidden`` counts the others, which the caller may not read and which are never named."""
+        domain = [
             ('quantity', '<', 0),
             ('product_id.is_storable', '=', True),
             ('location_id.usage', '=', 'internal'),
-        ], order='id', limit=LISTED_NEGATIVES)
+        ]
+        Quant = self.env['stock.quant']
+        quants = Quant.search(domain, order='id', limit=LISTED_NEGATIVES)
         negatives = quants.filtered(lambda quant: quant.product_uom_id.compare(quant.quantity, 0.0) < 0)
-        if negatives:
+        hidden = self._liwan_count_everywhere('stock.quant', domain) - Quant.search_count(domain)
+        if negatives or hidden:
             code = 'negative_stock_exists'
             raise LiwanAccessRule(
                 code, 'turn blocking on after the negative quantities are corrected', field='negative_stock', status=422,
-                details={'items': [
-                    {
-                        'product': {'id': quant.product_id.id, 'name': quant.product_id.display_name},
-                        'location': {'id': quant.location_id.id, 'name': quant.location_id.display_name},
-                        'quantity': quant.quantity,
-                    }
-                    for quant in negatives
-                ]},
+                details={
+                    'items': [
+                        {
+                            'product': {'id': quant.product_id.id, 'name': quant.product_id.display_name},
+                            'location': {'id': quant.location_id.id, 'name': quant.location_id.display_name},
+                            'quantity': quant.quantity,
+                        }
+                        for quant in negatives
+                    ],
+                    'hidden': hidden,
+                },
             )
+
+    @api.model
+    def _liwan_count_everywhere(self, model, domain):
+        """How many records of ``model`` match ``domain`` in every company of the tenant: a count only, never a record or
+        a field, so that a check that protects stock across branches does not stop at the caller's branch fence."""
+        return self.env[model].sudo().search_count(domain)

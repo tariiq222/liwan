@@ -122,11 +122,22 @@ class TestInventorySettings(LiwanInventoryCase):
         response = self.patch(self.manager, revision=1, negative_stock='block')
         self.assertEqual((response.status_code, response.json()['code']), (422, 'negative_stock_exists'), response.text)
 
-    def test_a_branch_negative_the_manager_has_no_capability_in_is_not_listed(self):
+    def test_a_branch_negative_the_manager_has_no_capability_in_refuses_block_and_is_counted_not_named(self):
         self.settings().negative_stock = 'allow'
         self.go_negative(location=self.in_branch.warehouse.lot_stock_id)
         self.join_branch(self.manager, ['inventory.stock.read'], self.branch)
-        self.assertEqual(self.patch(self.manager, revision=1, negative_stock='block').status_code, 200)
+        response = self.patch(self.manager, revision=1, negative_stock='block')
+        self.assertEqual((response.status_code, response.json()['code']), (422, 'negative_stock_exists'), response.text)
+        self.assertEqual(response.json()['details'], {'items': [], 'hidden': 1})
+        self.assertEqual((self.settings().negative_stock, self.settings().revision), ('allow', 1))
+
+    def test_visible_negatives_are_listed_and_the_hidden_ones_only_counted(self):
+        self.settings().negative_stock = 'allow'
+        self.go_negative()
+        self.go_negative(2, location=self.in_branch.warehouse.lot_stock_id)
+        response = self.patch(self.manager, revision=1, negative_stock='block')
+        details = response.json()['details']
+        self.assertEqual((response.status_code, len(details['items']), details['hidden']), (422, 1, 2), response.text)
 
     def test_allow_is_free_and_block_over_block_never_looks_at_the_stock(self):
         self.settings().negative_stock = 'allow'

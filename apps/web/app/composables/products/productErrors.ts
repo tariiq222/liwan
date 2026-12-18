@@ -37,11 +37,10 @@ export function isProductSharingTransferRequired(error: unknown): boolean {
   return failure?.status === 409 && failure.code === 'sharing_transfer_required'
 }
 
-/** The locale key of a refused inventory-tracking change: the product still holds stock or has open moves, or it is not a goods product. */
+/** The locale key of a refused inventory-tracking or type change: the product still holds stock or has open moves. */
 export function productInventoryRefusalKey(error: unknown): string | null {
   const failure = error as Refusal | null
   if (failure?.status !== 422) return null
   if (failure.code === 'product_in_use') return 'products.form.errors.productInUse'
-  if (failure.code === 'not_storable') return 'products.form.errors.notStorable'
   return null
 }

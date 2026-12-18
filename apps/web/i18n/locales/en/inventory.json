@@ -283,7 +283,8 @@
         "blockHint": "A move that would leave it below zero is refused, and the products are listed.",
         "allow": "Allow",
         "allowHint": "The move is done and the balance is recorded as negative to be corrected later.",
-        "existsTitle": "Negative balances exist"
+        "existsTitle": "Negative balances exist",
+        "hiddenCount": "{count} more negative balances sit in branches you have no access to."
       },
       "presets": {
         "title": "Sector presets",
