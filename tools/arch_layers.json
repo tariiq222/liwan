@@ -237,6 +237,9 @@
       ],
       "pages": [
         "inventory"
+      ],
+      "composables": [
+        "composables/inventory/*"
       ]
     }
   },

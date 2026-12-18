@@ -1,2 +1,2 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from . import inventory_records
+from . import adjustments, locations, pickings, scraps, settings, stock, warehouses

@@ -1,0 +1,47 @@
+{
+  "items": [
+    {
+      "destination_location": {
+        "id": 3,
+        "name": "INVR/Stock"
+      },
+      "id": 1,
+      "kind": "receipt",
+      "name": "INVR/IN/00005",
+      "partner": null,
+      "scheduled_date": "2026-01-01T00:00:00Z",
+      "source": null,
+      "source_location": {
+        "id": 2,
+        "name": "Vendors"
+      },
+      "state": "draft",
+      "warehouse": {
+        "id": 4,
+        "name": "Warehouse INVR"
+      }
+    },
+    {
+      "destination_location": {
+        "id": 6,
+        "name": "INVR/Stock/Transfer shelf"
+      },
+      "id": 5,
+      "kind": "internal",
+      "name": "INVR/INT/00016",
+      "partner": null,
+      "scheduled_date": "2026-01-01T00:00:00Z",
+      "source": null,
+      "source_location": {
+        "id": 3,
+        "name": "INVR/Stock"
+      },
+      "state": "draft",
+      "warehouse": {
+        "id": 4,
+        "name": "Warehouse INVR"
+      }
+    }
+  ],
+  "total": 2
+}

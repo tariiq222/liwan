@@ -1,0 +1,19 @@
+{
+  "active": true,
+  "company": {
+    "id": 4,
+    "name": "My Company"
+  },
+  "complete_name": "INVR/Stock/Archived parent/Its child",
+  "id": 1,
+  "name": "Its child",
+  "parent": {
+    "id": 2,
+    "name": "INVR/Stock/Archived parent"
+  },
+  "usage": "internal",
+  "warehouse": {
+    "id": 3,
+    "name": "Warehouse INVR"
+  }
+}

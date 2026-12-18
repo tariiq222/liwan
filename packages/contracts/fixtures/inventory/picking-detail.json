@@ -1,0 +1,46 @@
+{
+  "actions": {
+    "cancel": false,
+    "confirm": false,
+    "edit": false,
+    "reserve": false,
+    "validate": false
+  },
+  "backorder_of": {
+    "id": 5,
+    "name": "INVR/INT/00005"
+  },
+  "destination_location": {
+    "id": 3,
+    "name": "INVR/Stock/Transfer shelf"
+  },
+  "id": 1,
+  "kind": "internal",
+  "lines": [
+    {
+      "demand": 4.0,
+      "done": 0.0,
+      "id": 6,
+      "product": {
+        "id": 7,
+        "name": "Transfer goods"
+      },
+      "reserved": 4.0,
+      "unit": "Units"
+    }
+  ],
+  "name": "INVR/INT/00006",
+  "note": null,
+  "partner": null,
+  "scheduled_date": "2026-01-01T00:00:00Z",
+  "source": null,
+  "source_location": {
+    "id": 2,
+    "name": "INVR/Stock"
+  },
+  "state": "assigned",
+  "warehouse": {
+    "id": 4,
+    "name": "Warehouse INVR"
+  }
+}

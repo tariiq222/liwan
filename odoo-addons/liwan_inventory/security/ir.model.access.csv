@@ -1,4 +1,17 @@
 id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
-access_liwan_inventory_record_employee,liwan.inventory.record.employee,model_liwan_inventory_record,liwan_core.group_employee,1,0,0,0
-access_liwan_inventory_record_reader,liwan.inventory.record.reader,model_liwan_inventory_record,group_cap_inventory_records_read,1,0,0,0
-access_liwan_inventory_record_manager,liwan.inventory.record.manager,model_liwan_inventory_record,group_cap_inventory_records_manage,1,1,1,1
+access_liwan_inventory_settings_user,liwan.inventory.settings user,model_liwan_inventory_settings,base.group_user,1,0,0,0
+access_liwan_inventory_settings_manage,liwan.inventory.settings manager,model_liwan_inventory_settings,group_cap_inventory_settings_manage,1,1,0,0
+access_stock_picking_inventory_read,stock.picking inventory reader,stock.model_stock_picking,group_cap_inventory_stock_read,1,0,0,0
+access_stock_move_inventory_read,stock.move inventory reader,stock.model_stock_move,group_cap_inventory_stock_read,1,0,0,0
+access_stock_scrap_inventory_read,stock.scrap inventory reader,stock.model_stock_scrap,group_cap_inventory_stock_read,1,0,0,0
+access_stock_location_inventory_manage,stock.location inventory manager,stock.model_stock_location,group_cap_inventory_stock_manage,1,1,1,0
+access_stock_move_products_manage,stock.move product manager (the open moves a product in use holds),stock.model_stock_move,liwan_products.group_cap_products_manage,1,0,0,0
+access_stock_move_inventory_unlink,stock.move inventory manager unlink (draft and cancelled moves only: stock refuses the rest),stock.model_stock_move,group_cap_inventory_stock_manage,0,0,0,1
+access_stock_quant_inventory_read,stock.quant inventory reader,stock.model_stock_quant,group_cap_inventory_stock_read,1,0,0,0
+access_stock_location_inventory_read,stock.location inventory reader,stock.model_stock_location,group_cap_inventory_stock_read,1,0,0,0
+access_stock_warehouse_inventory_read,stock.warehouse inventory reader,stock.model_stock_warehouse,group_cap_inventory_stock_read,1,0,0,0
+access_stock_move_line_inventory_read,stock.move.line inventory reader,stock.model_stock_move_line,group_cap_inventory_stock_read,1,0,0,0
+access_stock_picking_type_inventory_read,stock.picking.type inventory reader,stock.model_stock_picking_type,group_cap_inventory_stock_read,1,0,0,0
+access_product_product_inventory_read,product.product inventory reader,product.model_product_product,group_cap_inventory_stock_read,1,0,0,0
+access_product_template_inventory_read,product.template inventory reader,product.model_product_template,group_cap_inventory_stock_read,1,0,0,0
+access_uom_uom_inventory_read,uom.uom inventory reader,uom.model_uom_uom,group_cap_inventory_stock_read,1,0,0,0
