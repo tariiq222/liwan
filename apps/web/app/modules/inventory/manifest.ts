@@ -41,7 +41,7 @@ const manifest: AppManifest = {
   routePrefixes: ['/inventory'],
   rail: [{ id: 'inventory', labelKey: 'inventory.title', icon: 'i-lucide-boxes', to: INVENTORY_PATH, order: 120 }],
   nav: [
-    { to: INVENTORY_PATH, labelKey: 'inventory.stock.title', icon: 'i-lucide-boxes', shortcut: '0', capability: READ },
+    { to: INVENTORY_PATH, labelKey: 'inventory.stock.title', icon: 'i-lucide-boxes', shortcut: '', capability: READ },
     { to: MOVES_PATH, labelKey: 'inventory.moves.title', icon: 'i-lucide-arrow-left-right', shortcut: '', capability: READ },
     { to: PICKINGS_PATH, labelKey: 'inventory.pickings.title', icon: 'i-lucide-truck', shortcut: '', capability: READ },
     { to: ADJUSTMENTS_PATH, labelKey: 'inventory.adjustments.title', icon: 'i-lucide-clipboard-check', shortcut: '', capability: READ },
