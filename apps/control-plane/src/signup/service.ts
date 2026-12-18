@@ -380,8 +380,15 @@ export class SignupService {
     const now = this.now()
     if (this.overLimit('draft', id, DRAFT_LIMIT, now)) refuse('rate_limited', 429)
     await this.verifyHandoff(id, secret, now)
-    const sanitized = signupSetupDraftSchema.parse(draft)
-    await this.pool.query('UPDATE public_signups SET setup_draft=$2::jsonb WHERE id=$1', [id, JSON.stringify(sanitized)])
+    const parsed = signupSetupDraftSchema.parse(draft)
+    const cleaned: SignupSetupDraft = {}
+    if (parsed.company_registry) cleaned.company_registry = parsed.company_registry
+    if (parsed.vat) cleaned.vat = parsed.vat
+    if (parsed.city) cleaned.city = parsed.city
+    if (parsed.website) cleaned.website = parsed.website
+    if (parsed.team_emails?.length) cleaned.team_emails = parsed.team_emails
+    const payload = Object.keys(cleaned).length > 0 ? JSON.stringify(cleaned) : null
+    await this.pool.query('UPDATE public_signups SET setup_draft=$2::jsonb WHERE id=$1', [id, payload])
     return ok
   }
 

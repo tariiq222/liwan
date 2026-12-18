@@ -233,8 +233,14 @@ describe('SignupService checkEmail and saveSetupDraft', () => {
       team_emails: ['alice@acme.sa'],
     })
 
-    // Rate limit enforces 30/min on the draft family (we used 4 calls on signupId above).
-    for (let i = 0; i < 26; i++) {
+    // Clearing all fields (empty object or blank strings / empty array) writes SQL NULL instead of '{}'.
+    await expect(service.saveSetupDraft(signupId, secret, {})).resolves.toEqual({ ok: true })
+    expect(updates[1]?.params).toEqual([signupId, null])
+    await expect(service.saveSetupDraft(signupId, secret, { city: '   ', vat: '', team_emails: [] })).resolves.toEqual({ ok: true })
+    expect(updates[2]?.params).toEqual([signupId, null])
+
+    // Rate limit enforces 30/min on the draft family (we used 6 calls on signupId above).
+    for (let i = 0; i < 24; i++) {
       await expect(service.saveSetupDraft(signupId, secret, { city: 'Jeddah' })).resolves.toEqual({ ok: true })
     }
     await expect(service.saveSetupDraft(signupId, secret, { city: 'Dammam' })).rejects.toMatchObject({ code: 'rate_limited', status: 429 })
