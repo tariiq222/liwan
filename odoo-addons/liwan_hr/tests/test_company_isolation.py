@@ -6,6 +6,7 @@ the current company and its branches see the record, every other company gets
 the route's byte-identical not-found answer under every company forgery — and
 the leak cases MUST fail on current main, before the pin in api_handler lands.
 """
+from odoo import Command
 from odoo.exceptions import AccessError
 from odoo.tests import new_test_user, tagged
 
@@ -13,7 +14,9 @@ from odoo.addons.liwan_api.tests.common import (
     CompanyIsolationCase,
     assert_isolation_discovery,
     cover_isolation_routes,
+    exempt_isolation_route,
 )
+from odoo.addons.liwan_hr.models.expense_constants import WRITE_CONTEXT, WRITE_TOKEN
 
 # (current company tag, tags visible through the pinned set, tags that must stay hidden)
 MATRIX = (
@@ -50,11 +53,14 @@ CURRENT_COMPANY_ROUTES = {
     # Insurance is private to the current company: a branch or a parent never reads it.
     'insurance_plan': '/api/v1/hr/insurance/plans/{}',
     'insurance_enrollment': '/api/v1/hr/insurance/enrollments/{}',
+    # Expense claims and custody are read in the current company only.
+    'expense_claim': '/api/v1/hr/expenses/claims/{}',
+    'custody': '/api/v1/hr/expenses/custody/{}',
 }
 
 # Every GET /api/v1 record, export or file route of liwan_hr, counted by the discovery test: the pillar's own 27,
-# the own-employee document routes (3) and the leave approval route (1).
-EXPECTED_GET_RECORD_ROUTES = 31
+# the own-employee document routes (3), the leave approval route (1) and the expense claim, receipt and custody routes (4).
+EXPECTED_GET_RECORD_ROUTES = 35
 
 # The lists the pillar serves, with the fixture key whose id must be the only one.
 LISTS = (
@@ -83,7 +89,7 @@ class TestHrCompanyIsolation(CompanyIsolationCase):
         # visibility difference can only come from the pinned request company.
         Assignment = cls.env['liwan.access.assignment'].sudo()
         for company in cls.by_tag.values():
-            for xmlid in ('liwan_hr.role_hr_manager', 'liwan_hr.role_payroll_manager'):
+            for xmlid in ('liwan_hr.role_hr_manager', 'liwan_hr.role_payroll_manager', 'liwan_hr.role_expense_officer'):
                 Assignment.create({
                     'user_id': cls.iso_user.id, 'role_id': cls.env.ref(xmlid).id, 'company_id': company.id,
                 })
@@ -124,8 +130,21 @@ class TestHrCompanyIsolation(CompanyIsolationCase):
                 'company_id': company.id, 'provider_id': insurance_provider.id, 'name': f'Isolation Plan {tag.upper()}',
                 'valid_from': '2026-01-01', 'valid_to': '2026-12-31',
             })
+            cls.env['liwan.hr.expense.settings'].search([('company_id', '=', company.id)]).write({'custody': 'on'})
+            expense_category = cls.env['liwan.hr.expense.category'].search([('company_id', '=', company.id)], limit=1)
+            expense_claim = cls.env['liwan.hr.expense.claim'].create({
+                'employee_id': employee.id,
+                'line_ids': [Command.create({
+                    'date': '2026-05-04', 'category_id': expense_category.id, 'description': 'Isolation', 'amount': 10,
+                })],
+            })
+            expense_claim.with_context(**{WRITE_CONTEXT: WRITE_TOKEN}).write({'state': 'submitted'})
             cls.recs[tag] = {
                 'employee': employee,
+                'expense_claim': expense_claim,
+                'custody': cls.env['liwan.hr.custody'].create({
+                    'employee_id': employee.id, 'amount': 100, 'purpose': 'Isolation',
+                }),
                 'insurance_plan': insurance_plan,
                 'insurance_enrollment': cls.env['liwan.hr.insurance.enrollment'].create({
                     'employee_id': employee.id, 'plan_id': insurance_plan.id, 'date_from': '2026-02-01',
@@ -564,6 +583,14 @@ class TestHrCompanyIsolation(CompanyIsolationCase):
         self.assertEqual(ids, {self.recs[tag]['employee'].id for tag in ('p', 'p1', 'p2')})
 
 
+exempt_isolation_route(
+    '/api/v1/hr/expenses/claims/<int:claim_id>/lines/<int:line_id>/attachments',
+    'the receipts are read through their claim, which the current-company matrix of the claim route covers',
+)
+exempt_isolation_route(
+    '/api/v1/hr/expenses/claims/<int:claim_id>/lines/<int:line_id>/attachments/<int:attachment_id>/download',
+    'the receipt is read through its claim, which the current-company matrix of the claim route covers',
+)
 cover_isolation_routes((
     '/api/v1/hr/employees/<int:employee_id>',
     '/api/v1/hr/departments/<int:department_id>',
@@ -586,4 +613,6 @@ cover_isolation_routes((
     '/api/v1/hr/warnings/standing/<int:employee_id>',
     '/api/v1/hr/insurance/plans/<int:plan_id>',
     '/api/v1/hr/insurance/enrollments/<int:enrollment_id>',
+    '/api/v1/hr/expenses/claims/<int:claim_id>',
+    '/api/v1/hr/expenses/custody/<int:custody_id>',
 ), source='liwan_hr/tests/test_company_isolation.py')

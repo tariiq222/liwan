@@ -17,6 +17,8 @@ const AREA_CREATE: Array<[prefix: string, link: AppContextLink]> = [
   ['/hr/assets', { id: 'new-asset', labelKey: 'hrAssets.new', icon: plus, to: '/hr/assets/new', capability: 'hr.assets.manage', pinned: true }],
   ['/hr/warnings', { id: 'new-warning', labelKey: 'hrWarnings.new', icon: plus, to: '/hr/warnings/new', capability: 'hr.warnings.manage', pinned: true }],
   ['/hr/insurance', { id: 'new-insurance-enrollment', labelKey: 'hrInsurance.newEnrollment', icon: plus, to: '/hr/insurance/enrollments/new', capability: 'hr.insurance.manage', pinned: true }],
+  ['/hr/expenses', { id: 'new-expense', labelKey: 'hrExpenses.new', icon: plus, to: '/hr/expenses/new', capability: 'hr.expenses.submit', pinned: true }],
+  ['/hr/custody', { id: 'new-custody', labelKey: 'hrExpenses.custody.new', icon: plus, to: '/hr/custody/new', capability: 'hr.custody.manage', pinned: true }],
   ['/hr/payroll', { id: 'new-payroll-run', labelKey: 'hrPayroll.runs.new', icon: plus, to: '/hr/payroll/new', capability: 'hr.payroll.manage', pinned: true }],
 ]
 const NEW_EMPLOYEE: AppContextLink = { id: 'new-employee', labelKey: 'hr.directory.newEmployee', icon: plus, to: '/hr/employees/new', capability: 'hr.employees.manage', pinned: true }
@@ -25,7 +27,10 @@ function createLink(path?: string): AppContextLink {
   return AREA_CREATE.find(([prefix]) => path?.startsWith(prefix))?.[1] ?? NEW_EMPLOYEE
 }
 
-const areaTargets = ['/hr/recruitment', '/hr/shifts', '/hr/onboarding', '/hr/offboarding', '/hr/assets', '/hr/warnings', '/hr/insurance']
+const areaTargets = ['/hr/recruitment', '/hr/shifts', '/hr/onboarding', '/hr/offboarding', '/hr/assets', '/hr/warnings', '/hr/insurance', '/hr/expenses', '/hr/custody']
+
+// Everyone who works with claims opens the claims list; the server shows each reader what his role covers.
+const EXPENSE_READERS = ['hr.expenses.approve', 'hr.expenses.post', 'hr.expenses.config']
 
 const section = (id: HrSection, labelKey: string, icon: AppContextLink['icon'], to: string, capability: string, feature?: string): AppContextLink =>
   ({ id: `section-${id}`, labelKey, icon, to, capability, within: hrSectionTarget(id), ...(feature ? { feature } : {}) })
@@ -36,10 +41,11 @@ const SECTIONS: AppContextLink[] = [
   section('people', 'hr.nav.people', 'i-lucide-id-card', '/hr', 'hr.employees.read'),
   section('time', 'hr.nav.time', 'i-lucide-calendar-clock', '/hr/leave', 'hr.leave.read'),
   section('pay', 'hr.nav.pay', 'i-lucide-banknote', '/hr/payroll', 'hr.payroll.read', 'hr.payroll'),
+  { ...section('expenses', 'hrExpenses.nav.section', 'i-lucide-receipt', '/hr/expenses', 'hr.expenses.submit', 'hr.expenses'), anyCapabilities: EXPENSE_READERS },
 ]
 
-const page = (id: string, labelKey: string, icon: AppContextLink['icon'], to: string, capability: string, owner: HrSection, feature?: string): AppContextLink =>
-  ({ id, labelKey, icon, to, capability, section: SECTIONS.find(link => link.id === `section-${owner}`)!.labelKey, ...(feature ? { feature } : {}) })
+const page = (id: string, labelKey: string, icon: AppContextLink['icon'], to: string, capability: string, owner: HrSection, feature?: string, anyCapabilities?: string[]): AppContextLink =>
+  ({ id, labelKey, icon, to, capability, ...(anyCapabilities ? { anyCapabilities } : {}), section: SECTIONS.find(link => link.id === `section-${owner}`)!.labelKey, ...(feature ? { feature } : {}) })
 
 const SUB_LISTS: Record<HrSection, AppContextLink[]> = {
   hiring: [
@@ -63,6 +69,10 @@ const SUB_LISTS: Record<HrSection, AppContextLink[]> = {
   pay: [
     page('payroll', 'nav.payroll', 'i-lucide-banknote', '/hr/payroll', 'hr.payroll.read', 'pay', 'hr.payroll'),
   ],
+  expenses: [
+    page('expenses', 'hrExpenses.title', 'i-lucide-receipt', '/hr/expenses', 'hr.expenses.submit', 'expenses', 'hr.expenses', EXPENSE_READERS),
+    page('custody', 'hrExpenses.custody.title', 'i-lucide-hand-coins', '/hr/custody', 'hr.custody.manage', 'expenses', 'hr.custody', ['hr.expenses.submit']),
+  ],
 }
 
 const manifest: AppManifest = {
@@ -83,6 +93,8 @@ const manifest: AppManifest = {
     { to: '/hr/warnings', labelKey: 'nav.warnings', icon: 'i-lucide-triangle-alert', shortcut: '', capability: 'hr.warnings.read' },
     { to: '/hr/insurance', labelKey: 'nav.insurance', icon: 'i-lucide-heart-pulse', shortcut: '', capability: 'hr.insurance.read' },
     { to: '/hr/payroll', labelKey: 'nav.payroll', icon: 'i-lucide-banknote', shortcut: '', capability: 'hr.payroll.read' },
+    { to: '/hr/expenses', labelKey: 'hrExpenses.title', icon: 'i-lucide-receipt', shortcut: '', capability: 'hr.expenses.submit', anyCapabilities: EXPENSE_READERS },
+    { to: '/hr/custody', labelKey: 'hrExpenses.custody.title', icon: 'i-lucide-hand-coins', shortcut: '', capability: 'hr.custody.manage', anyCapabilities: ['hr.expenses.submit'], feature: 'hr.custody' },
     { to: '/hr/reports', labelKey: 'hr.reports.title', icon: 'i-lucide-chart-pie', shortcut: 'r', capability: 'hr.employees.manage' },
   ],
   // The application's settings are one page under Settings > Applications; payroll is its first card.
@@ -95,12 +107,13 @@ const manifest: AppManifest = {
       { id: 'shifts', labelKey: 'hr.shiftSettings.title', icon: 'i-lucide-calendar-clock', capability: 'hr.shifts.manage' },
       { id: 'warnings', labelKey: 'hrWarnings.settings.title', icon: 'i-lucide-triangle-alert', capability: 'hr.warnings.manage' },
       { id: 'insurance', labelKey: 'hrInsurance.settings.title', icon: 'i-lucide-heart-pulse', capability: 'hr.insurance.manage' },
+      { id: 'expenses', labelKey: 'hrExpenses.settings.title', icon: 'i-lucide-receipt', capability: 'hr.expenses.config', feature: 'hr.expenses' },
       { id: 'branch-access', labelKey: 'access.branches.strict.hr.title', icon: 'i-lucide-git-branch', capability: 'hr.employees.manage' },
     ],
     // The page's tabs; the payroll audit log has a page of its own and stays in the sidebar.
     groups: [
       { id: 'leave', labelKey: 'hr.settingsGroups.leave', parts: ['leave', 'shifts'] },
-      { id: 'payroll', labelKey: 'hr.settingsGroups.payroll', parts: ['payroll', 'insurance'] },
+      { id: 'payroll', labelKey: 'hr.settingsGroups.payroll', parts: ['payroll', 'insurance', 'expenses'] },
       { id: 'conduct', labelKey: 'hr.settingsGroups.conduct', parts: ['warnings', 'branch-access'] },
     ],
   },
@@ -119,6 +132,7 @@ const manifest: AppManifest = {
     { path: '/hr/warnings', capability: 'hr.warnings.read' },
     { path: '/hr/insurance', capability: 'hr.insurance.read' },
     { path: '/hr/payroll', capability: 'hr.payroll.read' },
+    { path: '/hr/expenses', capability: 'hr.expenses.submit', anyCapabilities: EXPENSE_READERS },
   ],
   attention: [leaveApprovalAttention, leaveCancellationAttention],
   bell: {
@@ -135,6 +149,8 @@ const manifest: AppManifest = {
     { id: 'hr.new-onboarding', labelKey: 'hrOnboarding.runs.new', icon: 'i-lucide-user-plus', to: '/hr/onboarding/new', capability: 'hr.onboarding.manage' },
     { id: 'hr.new-departure', labelKey: 'hrOffboarding.departures.new', icon: 'i-lucide-user-minus', to: '/hr/offboarding/new', capability: 'hr.offboarding.manage' },
     { id: 'hr.new-asset', labelKey: 'hrAssets.new', icon: 'i-lucide-laptop', to: '/hr/assets/new', capability: 'hr.assets.manage' },
+    { id: 'hr.new-expense', labelKey: 'hrExpenses.new', icon: 'i-lucide-receipt', to: '/hr/expenses/new', capability: 'hr.expenses.submit' },
+    { id: 'hr.new-custody', labelKey: 'hrExpenses.custody.new', icon: 'i-lucide-hand-coins', to: '/hr/custody/new', capability: 'hr.custody.manage' },
     { id: 'hr.new-payroll-run', labelKey: 'hrPayroll.runs.new', icon: 'i-lucide-banknote', to: '/hr/payroll/new', capability: 'hr.payroll.manage' },
   ],
   subFeatures: {
@@ -146,6 +162,8 @@ const manifest: AppManifest = {
     'hr.warnings.': 'hr.warnings',
     'hr.insurance.': 'hr.insurance',
     'hr.payroll.': 'hr.payroll',
+    'hr.expenses.': 'hr.expenses',
+    'hr.custody.': 'hr.custody',
   },
   routeCapabilities: [
     { pattern: /^\/hr\/documents\/(?:employee|department)-[1-9]\d*$/, capability: 'documents.items.read', capabilityFeature: 'hr.enabled' },
@@ -186,6 +204,10 @@ const manifest: AppManifest = {
     { pattern: /^\/hr\/employees\/[^/]+\/compensation$/, capability: 'hr.payroll.manage', feature: 'hr.payroll' },
     { pattern: /^\/hr\/payroll\/new$/, capability: 'hr.payroll.manage', feature: 'hr.payroll' },
     { pattern: /^\/hr\/payroll(?:\/|$)/, capability: 'hr.payroll.read', feature: 'hr.payroll' },
+    { pattern: /^\/hr\/expenses\/new$/, capability: 'hr.expenses.submit', feature: 'hr.expenses' },
+    { pattern: /^\/hr\/expenses(?:\/|$)/, capability: 'hr.expenses.submit', anyCapabilities: EXPENSE_READERS, match: 'any', feature: 'hr.expenses' },
+    { pattern: /^\/hr\/custody\/new$/, capability: 'hr.custody.manage', feature: 'hr.custody' },
+    { pattern: /^\/hr\/custody(?:\/|$)/, capability: 'hr.custody.manage', anyCapabilities: ['hr.expenses.submit'], match: 'any', feature: 'hr.custody' },
     { pattern: /^\/hr\/employees\/(new|[^/]+\/edit)$/, capability: 'hr.employees.manage' },
     { pattern: /^\/hr\/departments\/(new|[^/]+\/edit)$/, capability: 'hr.departments.manage' },
     { pattern: /^\/hr\/employees\/[^/]+\/access$/, capability: 'access.users.grant' },

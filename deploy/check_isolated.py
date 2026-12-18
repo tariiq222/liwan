@@ -28,10 +28,11 @@ LIWAN_ADDONS = (
     'liwan_products', 'liwan_crm', 'liwan_crm_meetings', 'liwan_crm_tasks',
     'liwan_payments_customers', 'liwan_inbox', 'liwan_crm_inbox', 'liwan_pmo', 'liwan_meetings_pmo',
     'liwan_operations_pmo', 'liwan_tasks_pmo', 'liwan_hr', 'liwan_finance', 'liwan_api_account',
-    'liwan_hr_finance', 'liwan_pmo_finance', 'liwan_products_account', 'liwan_appointments',
-    'liwan_sales', 'liwan_sales_crm', 'liwan_sales_finance', 'liwan_helpdesk', 'liwan_helpdesk_crm',
-    'liwan_helpdesk_documents', 'liwan_helpdesk_inbox', 'liwan_helpdesk_sales',
-    'liwan_helpdesk_tasks', 'liwan_telephony', 'liwan_inventory', 'liwan_api_stock',
+    'liwan_hr_expense_finance', 'liwan_hr_finance', 'liwan_pmo_finance', 'liwan_products_account',
+    'liwan_appointments', 'liwan_sales', 'liwan_sales_crm', 'liwan_sales_finance', 'liwan_helpdesk',
+    'liwan_helpdesk_crm', 'liwan_helpdesk_documents', 'liwan_helpdesk_inbox',
+    'liwan_helpdesk_sales', 'liwan_helpdesk_tasks', 'liwan_telephony', 'liwan_inventory',
+    'liwan_api_stock',
 )
 SCRATCH_LIFECYCLE_TOKEN = 'CREATE_NEW_SCRATCH'
 FORBIDDEN_DB_RE = re.compile(

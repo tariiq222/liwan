@@ -193,6 +193,96 @@ WARNING_SETTINGS_FIELDS = (
     'create_date',
     'write_date',
 )
+EXPENSE_CATEGORY_FIELDS = (
+    'id',
+    'company_id',
+    'name',
+    'code',
+    'sequence',
+    'requires_receipt',
+    'active',
+    'create_date',
+    'write_date',
+)
+EXPENSE_SETTINGS_FIELDS = (
+    'id',
+    'company_id',
+    'claim_approval',
+    'claim_threshold',
+    'process_id',
+    'receipt_required',
+    'receipt_threshold',
+    'custody',
+    'custody_limit_per_employee',
+    'revision',
+    'create_date',
+    'write_date',
+)
+EXPENSE_CLAIM_FIELDS = (
+    'id',
+    'name',
+    'employee_id',
+    'company_id',
+    'date',
+    'state',
+    'funding',
+    'custody_id',
+    'total',
+    'approval_mode',
+    'submitted_at',
+    'decided_by_id',
+    'decided_at',
+    'refused_by_id',
+    'refused_at',
+    'refusal_reason',
+    'create_date',
+    'write_date',
+)
+EXPENSE_LINE_FIELDS = (
+    'id',
+    'claim_id',
+    'company_id',
+    'date',
+    'category_id',
+    'description',
+    'merchant',
+    'amount',
+    'create_date',
+    'write_date',
+)
+CUSTODY_FIELDS = (
+    'id',
+    'name',
+    'employee_id',
+    'company_id',
+    'amount',
+    'purpose',
+    'state',
+    'issued_at',
+    'create_date',
+    'write_date',
+)
+CUSTODY_RETURN_FIELDS = (
+    'id',
+    'custody_id',
+    'company_id',
+    'date',
+    'amount',
+    'note',
+    'state',
+    'create_date',
+    'write_date',
+)
+
+# (key, title, model, columns, whether the records' files go with it): the receipts hang on the claim lines.
+EXPENSE_DATASETS = (
+    ('hr_expense_categories', 'Expense categories', 'liwan.hr.expense.category', EXPENSE_CATEGORY_FIELDS, False),
+    ('hr_expense_settings', 'Expense settings', 'liwan.hr.expense.settings', EXPENSE_SETTINGS_FIELDS, False),
+    ('hr_expense_claims', 'Expense claims', 'liwan.hr.expense.claim', EXPENSE_CLAIM_FIELDS, False),
+    ('hr_expense_lines', 'Expense claim lines', 'liwan.hr.expense.line', EXPENSE_LINE_FIELDS, True),
+    ('hr_custody', 'Custody', 'liwan.hr.custody', CUSTODY_FIELDS, False),
+    ('hr_custody_returns', 'Custody returns', 'liwan.hr.custody.return', CUSTODY_RETURN_FIELDS, False),
+)
 
 COMPENSATION_MODELS = (
     'liwan.hr.compensation',
@@ -223,7 +313,13 @@ class LiwanHrTenantExport(models.AbstractModel):
     _inherit = 'liwan.tenant.export.hooks'
 
     @api.model
+    def _liwan_expense_export_columns(self):
+        """The columns the finance bridge adds to the expense datasets, by model: none without it."""
+        return {}
+
+    @api.model
     def _liwan_export_datasets(self):
+        extra = self._liwan_expense_export_columns()
         return [
             *super()._liwan_export_datasets(),
             model_dataset(self.env, APP, 'hr_departments', 'Departments', 'hr.department', fields=DEPARTMENT_FIELDS),
@@ -258,6 +354,10 @@ class LiwanHrTenantExport(models.AbstractModel):
             model_dataset(
                 self.env, APP, 'hr_warning_settings', 'Warning settings', 'liwan.hr.warning.settings',
                 fields=WARNING_SETTINGS_FIELDS,
+            ),
+            *(
+                model_dataset(self.env, APP, key, title, model, fields=(*fields, *extra.get(model, ())), attachments=files or None)
+                for key, title, model, fields, files in EXPENSE_DATASETS
             ),
         ]
 

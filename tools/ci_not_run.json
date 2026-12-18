@@ -72,6 +72,7 @@
         "e2e/tests/helpdesk-bridges.e2e.ts",
         "e2e/tests/helpdesk-settings.e2e.ts",
         "e2e/tests/helpdesk.e2e.ts",
+        "e2e/tests/hr-expenses.e2e.ts",
         "e2e/tests/inbox-channel-opportunity-mode.e2e.ts",
         "e2e/tests/inbox-opportunity.e2e.ts",
         "e2e/tests/inventory-journey.e2e.ts",

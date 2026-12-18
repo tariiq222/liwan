@@ -7,6 +7,7 @@ import { HrRefSchema } from './ref'
 // report shapes below.
 export * from './assets'
 export * from './bell'
+export * from './expenses'
 export * from './offboarding'
 export * from './onboarding'
 export * from './insurance'

@@ -648,7 +648,9 @@
           "payment": "Payments & transfers",
           "entry": "Manual journal entries",
           "payroll_entry": "Payroll & EOS entries",
-          "salary_payment": "Salary payments"
+          "salary_payment": "Salary payments",
+          "expense_entry": "Expense entries",
+          "expense_payment": "Expense and custody payments"
         },
         "fields": {
           "segregation": "Segregation of duties",

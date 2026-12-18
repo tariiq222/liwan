@@ -1,0 +1,113 @@
+{
+  "items": [
+    {
+      "active": true,
+      "finance": {
+        "account": null,
+        "analytic_account": null
+      },
+      "id": 1,
+      "name": "سفر",
+      "requires_receipt": null,
+      "revision": 1,
+      "sequence": 10
+    },
+    {
+      "active": false,
+      "finance": {
+        "account": null,
+        "analytic_account": null
+      },
+      "id": 2,
+      "name": "Parking fees",
+      "requires_receipt": null,
+      "revision": 4,
+      "sequence": 10
+    },
+    {
+      "active": true,
+      "finance": {
+        "account": null,
+        "analytic_account": null
+      },
+      "id": 3,
+      "name": "إقامة",
+      "requires_receipt": null,
+      "revision": 1,
+      "sequence": 20
+    },
+    {
+      "active": true,
+      "finance": {
+        "account": null,
+        "analytic_account": null
+      },
+      "id": 4,
+      "name": "وجبات",
+      "requires_receipt": null,
+      "revision": 1,
+      "sequence": 30
+    },
+    {
+      "active": true,
+      "finance": {
+        "account": null,
+        "analytic_account": null
+      },
+      "id": 5,
+      "name": "مواصلات",
+      "requires_receipt": null,
+      "revision": 1,
+      "sequence": 40
+    },
+    {
+      "active": true,
+      "finance": {
+        "account": null,
+        "analytic_account": null
+      },
+      "id": 6,
+      "name": "وقود",
+      "requires_receipt": null,
+      "revision": 1,
+      "sequence": 50
+    },
+    {
+      "active": true,
+      "finance": {
+        "account": null,
+        "analytic_account": null
+      },
+      "id": 7,
+      "name": "مستلزمات مكتبية",
+      "requires_receipt": null,
+      "revision": 1,
+      "sequence": 60
+    },
+    {
+      "active": true,
+      "finance": {
+        "account": null,
+        "analytic_account": null
+      },
+      "id": 8,
+      "name": "اتصالات",
+      "requires_receipt": null,
+      "revision": 1,
+      "sequence": 70
+    },
+    {
+      "active": true,
+      "finance": {
+        "account": null,
+        "analytic_account": null
+      },
+      "id": 9,
+      "name": "مصروفات أخرى",
+      "requires_receipt": null,
+      "revision": 1,
+      "sequence": 80
+    }
+  ],
+  "total": 9
+}

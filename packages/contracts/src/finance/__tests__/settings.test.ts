@@ -119,7 +119,7 @@ describe('finance settings contract', () => {
     const own_policy = { policy: POLICY_MAP, payment_posting_mode: 'draft_then_post', approved_invoice_max_age_days: 0 }
     const inheritance = { ...SETTINGS, policy_inherited: true, policy_read_only: true, own_policy, effective_source_revision: 0 }
     expect(FinanceSettingsSchema.parse(inheritance)).toEqual(inheritance)
-    const withPayroll = { ...SETTINGS, policy: { ...POLICY_MAP, payroll_entry: POLICY, salary_payment: POLICY } }
+    const withPayroll = { ...SETTINGS, policy: { ...POLICY_MAP, payroll_entry: POLICY, salary_payment: POLICY, expense_entry: POLICY, expense_payment: POLICY } }
     expect(FinanceSettingsSchema.parse(withPayroll)).toEqual(withPayroll)
     for (const bad of [
       { policy: { ...POLICY_MAP, payment: undefined } }, { policy: { ...POLICY_MAP, custom: POLICY } },
@@ -160,7 +160,7 @@ describe('finance settings contract', () => {
 
   it('validates conflicts known from the patch without guessing omitted persisted values', () => {
     const gated = { segregation: 'creator_cannot_post' }
-    for (const kind of ['payment', 'salary_payment']) {
+    for (const kind of ['payment', 'salary_payment', 'expense_payment']) {
       const patch = { revision: 1, modules: { approvals: true }, payment_posting_mode: 'immediate', policy: { [kind]: gated } }
       const invalid = FinanceSettingsPatchSchema.safeParse(patch)
       expect(invalid.error?.issues).toEqual(expect.arrayContaining([expect.objectContaining({ path: ['payment_posting_mode'] })]))

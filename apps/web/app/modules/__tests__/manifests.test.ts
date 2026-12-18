@@ -299,6 +299,8 @@ describe('palette declarations', () => {
       ['/hr/offboarding', 'hr.new-departure', '/hr/offboarding/new', 'hr.offboarding.manage'],
       ['/hr/assets', 'hr.new-asset', '/hr/assets/new', 'hr.assets.manage'],
       ['/hr/payroll/4', 'hr.new-payroll-run', '/hr/payroll/new', 'hr.payroll.manage'],
+      ['/hr/expenses/4', 'hr.new-expense', '/hr/expenses/new', 'hr.expenses.submit'],
+      ['/hr/custody', 'hr.new-custody', '/hr/custody/new', 'hr.custody.manage'],
       ['/hr', 'hr.new-employee', '/hr/employees/new', 'hr.employees.manage'],
     ])('pins the own create action on %s', (path, commandId, to, capability) => {
       const pinned = links(path).filter(link => link.pinned)
@@ -316,8 +318,8 @@ describe('palette declarations', () => {
       expect(hr.commands!.some(entry => entry.to === '/hr/warnings/new')).toBe(false)
     })
 
-    it('keeps the four section links fixed and lists only the open section\'s pages under its heading', () => {
-      const sectionIds = ['section-hiring', 'section-people', 'section-time', 'section-pay']
+    it('keeps the five section links fixed and lists only the open section\'s pages under its heading', () => {
+      const sectionIds = ['section-hiring', 'section-people', 'section-time', 'section-pay', 'section-expenses']
       const subIds = (path: string) => links(path).filter(link => link.section).map(link => link.id)
       for (const path of ['/hr', '/hr/recruitment/jobs', '/hr/leave', '/hr/payroll/4']) {
         expect(links(path).filter(link => link.id.startsWith('section-')).map(link => link.id), path).toEqual(sectionIds)
@@ -326,6 +328,7 @@ describe('palette declarations', () => {
       expect(subIds('/hr/employees/7')).toEqual(['employees', 'departments', 'onboarding', 'offboarding', 'assets', 'warnings', 'insurance', 'reports'])
       expect(subIds('/hr/shifts/schedules')).toEqual(['leave', 'shifts'])
       expect(subIds('/hr/payroll/4/gosi')).toEqual(['payroll'])
+      expect(subIds('/hr/custody/3')).toEqual(['expenses', 'custody'])
     })
 
     it('lights a section link on every page of its section only', () => {
@@ -335,6 +338,8 @@ describe('palette declarations', () => {
       expect(lit('/hr/offboarding/5')).toEqual(['section-people'])
       expect(lit('/hr/shifts')).toEqual(['section-time'])
       expect(lit('/hr/payroll/4')).toEqual(['section-pay'])
+      expect(lit('/hr/expenses/9')).toEqual(['section-expenses'])
+      expect(lit('/hr/custody/new')).toEqual(['section-expenses'])
     })
 
     it('lights the applicants page and the jobs page separately', () => {
@@ -357,7 +362,7 @@ describe('palette declarations', () => {
     })
 
     it('lists the same pages in nav and in the context links', () => {
-      const listed = ['/hr', '/hr/recruitment', '/hr/leave', '/hr/payroll']
+      const listed = ['/hr', '/hr/recruitment', '/hr/leave', '/hr/payroll', '/hr/expenses']
         .flatMap(path => links(path).filter(link => link.section).map(link => link.to))
       expect(new Set(hr.nav.map(item => item.to))).toEqual(new Set(listed.filter(to => !['/account/assets', '/hr/recruitment/jobs'].includes(to))))
     })

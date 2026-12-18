@@ -22,6 +22,8 @@ export const PERSONA_KEYS = [
   'inbox_crm_agent',
   // Channel and CRM settings rights together (CRM-150, CRM-151); seeded after the bridge agent.
   'inbox_crm_admin',
+  // Books and pays expense claims and issues custody (hr-expenses journey); seeded after the CRM personas.
+  'expense_officer',
 ] as const;
 
 export type PersonaKey = typeof PERSONA_KEYS[number];
