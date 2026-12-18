@@ -1,10 +1,23 @@
 {
   "setup": {
     "title": "LiwanOS setup",
-    "description": "Six short steps to get your company ready. Open the right page, then mark the step done or skip it.",
+    "description": "Seven short steps to get your company ready. Fill in details directly or skip steps to revisit later.",
     "progress": "{done} of {total} step | {done} of {total} steps",
     "progressLabel": "Setup progress",
     "reopenEntry": "Initial setup wizard",
+    "header": {
+      "label": "Complete setup",
+      "completeLabel": "Finish setup"
+    },
+    "welcome": {
+      "badge": "Quick start",
+      "title": "Welcome to LiwanOS",
+      "titleNamed": "Welcome to LiwanOS, {company}",
+      "subtitle": "A few quick steps to configure your company profile, apps, workspace capacity, and team. You can complete them now or resume anytime from the top bar.",
+      "resumeHint": "Your progress is saved automatically after each step.",
+      "start": "Start setup",
+      "later": "Later"
+    },
     "state": {
       "todo": "To do",
       "done": "Done",
@@ -13,35 +26,136 @@
     "steps": {
       "company": {
         "title": "Company details",
-        "purpose": "Your company name, logo and address appear on invoices and messages.",
+        "purpose": "Your company name, logo and contact details appear on documents and messages.",
         "action": "Open company details"
       },
       "apps": {
         "title": "Apps",
-        "purpose": "Review the apps in your plan and pin the ones your team needs to the sidebar.",
+        "purpose": "Pin your workspace apps to the sidebar and browse optional add-on apps for your plan.",
         "action": "Open apps"
+      },
+      "capacity": {
+        "title": "Capacity",
+        "purpose": "Choose the user seats, storage, and extra branches that fit your team.",
+        "action": "Open subscription settings"
       },
       "access": {
         "title": "Access",
-        "purpose": "Choose each user's role so everyone sees only what concerns them.",
+        "purpose": "Review workspace roles so everyone sees only what concerns them.",
         "action": "Open access"
-      },
-      "channels": {
-        "title": "Contact channels",
-        "purpose": "Connect a WhatsApp number or another channel so customers can reach your team.",
-        "action": "Open channels",
-        "holder": "A Customer Messages manager"
       },
       "team": {
         "title": "Team",
-        "purpose": "Add your colleagues to LiwanOS so they can start working with you.",
+        "purpose": "Invite your colleagues to LiwanOS so they can start working with you right away.",
         "action": "Open users"
+      },
+      "channels": {
+        "title": "Contact channels",
+        "purpose": "Connect a WhatsApp number, email, or another channel so customers can reach your team.",
+        "action": "Open channels",
+        "holder": "A Customer Messages manager"
       },
       "contacts": {
         "title": "Contacts",
         "purpose": "Add your existing customers so they are ready in every app.",
         "action": "Open customers"
       }
+    },
+    "pricing": {
+      "trialBadge": "{days}-day free trial",
+      "monthly": "Monthly",
+      "yearly": "Yearly",
+      "perMonth": "/ mo",
+      "perYear": "/ yr"
+    },
+    "company": {
+      "openFullSettings": "Full company settings"
+    },
+    "apps": {
+      "includedTitle": "Workspace apps",
+      "pinHint": "Pin what your team needs to the sidebar",
+      "pin": "Pin",
+      "pinned": "Pinned",
+      "includedBadge": "Included",
+      "noActiveApps": "No active apps right now.",
+      "addonsTitle": "Available add-on apps",
+      "addonsSubtitle": "Select apps to include in your workspace trial",
+      "allAddonsActive": "All available add-on apps are already active in your workspace.",
+      "selectedCount": "{count} add-on selected | {count} add-ons selected",
+      "capacityNextHint": "In the next step you configure users, storage, and branches and review your total."
+    },
+    "capacity": {
+      "nonSaasTitle": "Capacity is managed locally",
+      "nonSaasDescription": "In this deployment, user seats, storage, and branches are managed by your workspace administrator without cloud subscription limits.",
+      "existingSubTitle": "Your subscription is already active",
+      "existingSubDescription": "You can adjust apps or capacity anytime from the subscription management page.",
+      "trialStartedTitle": "Free trial started",
+      "trialStartedDescription": "Your selected apps and capacity are now active in your free trial.",
+      "openBilling": "Manage subscription",
+      "perExtraUserMonth": "/ extra user monthly",
+      "perExtraUserYear": "/ extra user yearly",
+      "storageIncludedHint": "Included: {gb} {unit}",
+      "perExtraBranchMonth": "/ extra branch monthly",
+      "perExtraBranchYear": "/ extra branch yearly",
+      "summaryTitle": "Apps & capacity summary",
+      "editApps": "Edit apps",
+      "noSelectedApps": "No paid add-on apps selected — you can add them now or later.",
+      "dueToday": "Due today",
+      "freeDuringTrial": "Free during your {days}-day trial",
+      "afterTrial": "Estimated total after trial",
+      "estimatedTotal": "Estimated total",
+      "startTrial": "Start {days}-day free trial"
+    },
+    "access": {
+      "builtIn": "Built-in",
+      "custom": "Custom",
+      "memberCount": "{count} member | {count} members",
+      "empty": "No active roles found.",
+      "manageRoles": "Manage roles & permissions"
+    },
+    "team": {
+      "inviteTitle": "Invite a teammate",
+      "seatsUsed": "Seats used: {used} of {limit}",
+      "inviteSent": "Invitation sent to {email}",
+      "currentMembers": "Current team members",
+      "statusActive": "Active",
+      "statusPending": "Invitation pending",
+      "statusStopped": "Disabled",
+      "empty": "No other users yet."
+    },
+    "channels": {
+      "openHint": "Open channel settings to connect direct customer messaging accounts.",
+      "outOfPlanTitle": "Customer Messages is not active yet",
+      "goToApps": "Add in Apps step",
+      "items": {
+        "whatsapp": {
+          "title": "WhatsApp Business",
+          "description": "Receive and reply to customer messages from one shared inbox."
+        },
+        "email": {
+          "title": "Email",
+          "description": "Route support and sales emails directly to your team."
+        },
+        "social": {
+          "title": "Digital channels",
+          "description": "Keep every customer conversation linked to one unified contact record."
+        }
+      }
+    },
+    "contacts": {
+      "quickAddTitle": "Quick-add a customer",
+      "kindLabel": "Customer type",
+      "kindCompany": "Company",
+      "kindPerson": "Individual",
+      "nameLabel": "Customer name",
+      "phoneLabel": "Phone number",
+      "emailLabel": "Email address",
+      "addAction": "Add customer",
+      "added": "Added customer \"{name}\".",
+      "recentTitle": "Recent customers",
+      "totalCount": "{count} customer | {count} customers",
+      "empty": "No customers yet. Add your first customer above or come back later.",
+      "outOfPlanTitle": "Customer directory is not active yet"
     },
     "notes": {
       "feature": "Out of plan: this app is not included in your plan. You can skip the step.",
@@ -52,6 +166,11 @@
       "done": "Mark done",
       "skip": "Skip",
       "reopen": "Back to to do",
+      "previous": "Back",
+      "continue": "Save & continue",
+      "saveAndContinue": "Save & continue",
+      "completeStep": "Complete step",
+      "openInteractive": "Open guided wizard",
       "finish": "Finish setup",
       "finishAndGoHome": "Finish setup and go to Today",
       "reopenWizard": "Reopen setup",
@@ -59,24 +178,20 @@
     },
     "complete": {
       "title": "All setup steps are complete",
-      "description": "LiwanOS is ready for your team. Finish setup now to hide the card from Today — you can reopen it any time from company settings."
+      "description": "LiwanOS is ready for your team. Finish setup now to hide the setup bar from the top bar — you can reopen it any time from company settings.",
+      "modalDescription": "Your workspace is ready to go. Finish setup to hide the setup bar from the top bar, or review any step before closing.",
+      "summary": "{done} done and {skipped} skipped ({handled} of {total})",
+      "editStep": "Review",
+      "keepOpen": "Keep bar visible"
     },
     "closed": {
       "title": "Setup is finished",
-      "description": "The setup card no longer shows on Today. Reopen setup above if you want to update step statuses."
+      "description": "The setup bar no longer shows in the top bar. Reopen setup above if you want to update step statuses."
     },
     "branch": {
       "title": "Setup is not available in a branch",
       "description": "The setup checklist belongs to the main company only. Switch to the main company to continue setup."
     },
-    "failed": "The change could not be saved. Try again.",
-    "home": {
-      "title": "Finish setting up your company",
-      "description": "A few steps are left to get LiwanOS ready for your team.",
-      "open": "Continue setup",
-      "completeTitle": "Setup steps are complete",
-      "completeDescription": "Review your steps and finish setup to hide this card.",
-      "finish": "Finish setup"
-    }
+    "failed": "The change could not be saved. Try again."
   }
 }

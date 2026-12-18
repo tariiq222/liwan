@@ -12,10 +12,22 @@ interface SetupTarget { to: string; path: string; capability?: string; feature?:
 const TARGETS: Record<SetupStepKey, SetupTarget> = {
   company: { to: '/settings/company', path: '/settings/company', capability: 'settings.company.read' },
   apps: { to: '/apps', path: '/apps' },
+  capacity: { to: '/subscription/change', path: '/subscription/change' },
   access: { to: '/settings/team/users', path: '/settings/team/users', capability: 'access.users.read' },
   team: { to: '/settings/team/users', path: '/settings/team/users', capability: 'access.users.read' },
   channels: { to: '/settings/apps/inbox?tab=channels#channels', path: '/settings/apps/inbox', capability: 'inbox.channels.manage', feature: 'inbox.enabled' },
   contacts: { to: '/customers', path: '/customers', capability: 'customers.read', feature: 'customers.enabled' },
+}
+
+/** Lucide icon for each setup step, shared between the welcome view and the step rail. */
+export const SETUP_STEP_ICONS: Record<SetupStepKey, string> = {
+  company: 'i-lucide-building-2',
+  apps: 'i-lucide-layout-grid',
+  capacity: 'i-lucide-sliders-horizontal',
+  access: 'i-lucide-shield-check',
+  team: 'i-lucide-users',
+  channels: 'i-lucide-message-square',
+  contacts: 'i-lucide-contact',
 }
 
 /** `open`: link to the page; `feature`: the tenant's plan does not include its application; `permission`: this user cannot open it. */
@@ -32,9 +44,14 @@ export function setupTargetAccess(identity: AccessIdentity, key: SetupStepKey): 
 export const handledSteps = (progress: SetupProgress): number => progress.steps.filter(step => step.outcome !== null).length
 export const SETUP_STEP_COUNT = SETUP_STEP_KEYS.length
 
+/** First step without an outcome yet, or null when all steps have been handled. */
+export function firstOpenStep(progress: SetupProgress | undefined): SetupStepKey | null {
+  return progress?.steps.find(step => step.outcome === null)?.key ?? null
+}
+
 /** The wizard belongs to the root company: a branch session never uses it, whatever it holds. */
 export const isBranchSession = (identity: AccessIdentity): boolean => !isRootCompanySession(identity)
 
-/** The home card shows while the wizard is open, the session is in the root company and the user may use its route. */
+/** The setup bar and wizard show while the wizard is open, the session is in the root company and the user may use its route. */
 export const canUseSetup = (identity: AccessIdentity): boolean => !isBranchSession(identity) && canReachPath(identity, SETUP_PATH)
 export const setupIsOpen = (progress: SetupProgress | undefined): progress is SetupProgress => progress !== undefined && progress.closed_at === null
