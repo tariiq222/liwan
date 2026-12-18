@@ -93,7 +93,9 @@ describe('passwords', () => {
   })
   it('enforces length', () => {
     expect(passwordAcceptable('short')).toBe(false)
-    expect(passwordAcceptable('a'.repeat(12))).toBe(true)
+    expect(passwordAcceptable('a'.repeat(9))).toBe(false)
+    expect(passwordAcceptable('a'.repeat(10))).toBe(true)
+    expect(passwordAcceptable('a'.repeat(256))).toBe(true)
     expect(passwordAcceptable('a'.repeat(257))).toBe(false)
   })
 })
