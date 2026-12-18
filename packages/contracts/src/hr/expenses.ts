@@ -62,7 +62,7 @@ const settingsPolicy = {
   /** The published approval process (kind `hr_expense_claim`); required when `claim_approval` is `process`. */
   process: HrRefSchema.nullable(),
   receipt_required: HrExpenseReceiptPolicySchema,
-  /** The total above which a receipt is required under `above_amount`. */
+  /** The amount of a single expense (one claim line) above which a receipt is required under `above_amount`. */
   receipt_threshold: amount.nullable(),
   custody: HrCustodyModeSchema,
   /** The most an employee may hold in open custody; null means no limit. */

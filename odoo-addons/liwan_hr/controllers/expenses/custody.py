@@ -29,7 +29,7 @@ from odoo.addons.liwan_hr.serializers.warnings.warning import parse_revision_onl
 CUSTODY = 'liwan.hr.custody'
 
 
-def _custody(custody_id):
+def find_custody(custody_id):
     """A custody of the current company the caller's record rules show → 404 otherwise (never a 403)."""
     custody = request.env[CUSTODY].search([('id', '=', custody_id), ('company_id', '=', request.env.company.id)], limit=1)
     if not custody:
@@ -93,7 +93,7 @@ class HrCustodyController(http.Controller):
     )
     def get_custody(self, custody_id, **_):
         request.env[CUSTODY]._liwan_require_on()
-        return dump_custody(_custody(custody_id))
+        return dump_custody(find_custody(custody_id))
 
     @http.route('/api/v1/hr/expenses/custody/<int:custody_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
@@ -102,7 +102,7 @@ class HrCustodyController(http.Controller):
     def patch_custody(self, custody_id, **payload):
         request.env[CUSTODY]._liwan_require_on()
         revision, vals = parse_custody_patch(payload)
-        return dump_custody(_custody(custody_id).action_edit(revision, vals))
+        return dump_custody(find_custody(custody_id).action_edit(revision, vals))
 
     @http.route(
         '/api/v1/hr/expenses/custody/<int:custody_id>/cancel', type='json2', auth='user', methods=['POST'],
@@ -114,4 +114,4 @@ class HrCustodyController(http.Controller):
     def cancel_custody(self, custody_id, **payload):
         request.env[CUSTODY]._liwan_require_on()
         revision = parse_revision_only(payload)
-        return dump_custody(_custody(custody_id).action_cancel(revision))
+        return dump_custody(find_custody(custody_id).action_cancel(revision))

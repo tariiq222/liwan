@@ -9,7 +9,7 @@ from odoo.addons.liwan_api.controllers.common import (
 )
 from odoo.addons.liwan_finance.controllers.write_support import company_records
 from odoo.addons.liwan_hr.controllers.expenses.claims import find_claim
-from odoo.addons.liwan_hr.controllers.expenses.custody import _custody
+from odoo.addons.liwan_hr.controllers.expenses.custody import find_custody
 from odoo.addons.liwan_hr.serializers.expenses.claim import dump_claim
 from odoo.addons.liwan_hr.serializers.expenses.custody import dump_custody
 from odoo.addons.liwan_hr.serializers.warnings.warning import parse_revision_only
@@ -69,7 +69,7 @@ class HrExpensePostingController(http.Controller):
     @requires_capability(*ISSUE, match='all')
     def issue_custody(self, custody_id, **payload):
         revision, journal_id, day = parse_booking(payload)
-        custody = _custody(custody_id)
+        custody = find_custody(custody_id)
         custody.action_issue(revision, journal_of(journal_id, custody.company_id), day)
         return dump_custody(custody)
 
@@ -79,7 +79,7 @@ class HrExpensePostingController(http.Controller):
     @requires_capability(*ISSUE, match='all')
     def return_custody(self, custody_id, **payload):
         revision, journal_id, day, amount, note = parse_return(payload)
-        custody = _custody(custody_id)
+        custody = find_custody(custody_id)
         custody.action_return(revision, journal_of(journal_id, custody.company_id), day, amount, note)
         return dump_custody(custody)
 
@@ -88,4 +88,4 @@ class HrExpensePostingController(http.Controller):
     @requires_feature(*CUSTODY_FEATURES, operation='write')
     @requires_capability('hr.custody.manage')
     def close_custody(self, custody_id, **payload):
-        return dump_custody(_custody(custody_id).action_close(parse_revision_only(payload)))
+        return dump_custody(find_custody(custody_id).action_close(parse_revision_only(payload)))

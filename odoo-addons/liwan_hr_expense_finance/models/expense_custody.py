@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo import fields, models
+from odoo import api, fields, models
+from odoo.exceptions import AccessError
 
 from .posting import can, finance_view, payment_values, require_payment_journal
 from odoo.addons.liwan_api.controllers.common import ApiError
@@ -22,6 +23,13 @@ class LiwanHrCustody(models.Model):
     liwan_payment_id = fields.Many2one(
         'account.payment', string='Issue payment', copy=False, readonly=True, index='btree_not_null', ondelete='restrict',
     )
+    # Existence only: a custody manager may not read payments, yet a draft payment waiting for finance stops the cancel.
+    liwan_payment_pending = fields.Boolean(compute='_compute_payment_pending', compute_sudo=True)
+
+    def _liwan_require_other_than_holder(self):
+        """The employee who holds a custody never issues, takes back or closes it, whatever else they hold."""
+        if self.employee_user_id == self.env.user:
+            raise AccessError(self.env._('Another user issues, takes back and closes a custody.'))
 
     def _liwan_book(self, revision, vals):
         return self.with_context(**{WRITE_CONTEXT: WRITE_TOKEN})._liwan_save(revision, vals)
@@ -42,6 +50,7 @@ class LiwanHrCustody(models.Model):
 
     def action_issue(self, revision, journal, day):
         """Hand the drafted custody to the employee: an outbound payment from ``journal`` to the custody account."""
+        self._liwan_require_other_than_holder()
         account = self._liwan_begin_booking(revision, 'draft')
         require_payment_journal(journal, self.company_id)
         self._liwan_check_limit(self.employee_id, self.amount, exclude=self)
@@ -54,6 +63,7 @@ class LiwanHrCustody(models.Model):
 
     def action_return(self, revision, journal, day, amount, note=None):
         """Take ``amount`` back from the employee: an inbound payment into ``journal`` against the custody account."""
+        self._liwan_require_other_than_holder()
         account = self._liwan_begin_booking(revision, 'issued')
         currency = self.currency_id
         require_payment_journal(journal, self.company_id)
@@ -79,6 +89,7 @@ class LiwanHrCustody(models.Model):
 
     def action_close(self, revision):
         """Close the custody once the employee holds nothing of it."""
+        self._liwan_require_other_than_holder()
         self._liwan_begin_booking(revision, 'issued')
         if self.currency_id.compare_amounts(self.balance, 0):
             raise ApiError(422, 'invalid', 'the custody still holds a balance', field='balance')
@@ -86,9 +97,20 @@ class LiwanHrCustody(models.Model):
             raise ApiError(422, 'invalid', 'a custody return is waiting for finance', field='state')
         return self._liwan_book(revision, {'state': 'closed'})
 
+    @api.depends_context('uid')
+    def _compute_payment_pending(self):
+        for custody in self:
+            custody.liwan_payment_pending = bool(
+                self.env['account.payment'].search_count([('liwan_custody_id', '=', custody.id), ('state', '=', 'draft')], limit=1),
+            )
+
+    def _liwan_has_pending_payment(self):
+        self.invalidate_recordset(['liwan_payment_pending'])
+        return self.liwan_payment_pending
+
     def _liwan_allowed_actions(self):
         actions = super()._liwan_allowed_actions()
-        if not self._liwan_can('hr.custody.manage', self.company_id):
+        if not self._liwan_can('hr.custody.manage', self.company_id) or self.employee_user_id == self.env.user:
             return actions
         if self.state == 'draft' and can(self.env, 'finance.payments.post', self.company_id):
             actions.append('issue')

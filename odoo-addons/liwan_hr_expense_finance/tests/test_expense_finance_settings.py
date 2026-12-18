@@ -60,6 +60,24 @@ class TestExpenseFinanceSettings(ExpenseFinanceCase):
             self.assertEqual(self._patch({'custody_account_id': None}, user).status_code, 403)
         self.assertEqual(self.settings.custody_account_id, self.custody_account)
 
+    def test_a_category_takes_and_shows_its_accounts_through_the_hr_routes(self):
+        created = self.call(self.hr_manager, 'POST', f'{API}/categories', {
+            'name': 'Training', 'account_id': self.travel_account.id, 'analytic_account_id': self.riyadh.id,
+        })
+        self.assertEqual(created.status_code, 201, created.text)
+        body = created.json()
+        self.assertEqual(body['finance']['account']['id'], self.travel_account.id)
+        self.assertEqual(body['finance']['analytic_account']['id'], self.riyadh.id)
+        patched = self.call(self.hr_manager, 'PATCH', f"{API}/categories/{body['id']}", {
+            'revision': body['revision'], 'analytic_account_id': None,
+        })
+        self.assertEqual(patched.status_code, 200, patched.text)
+        self.assertEqual(patched.json()['finance'], {
+            'account': {'id': self.travel_account.id, 'name': self.travel_account.name}, 'analytic_account': None,
+        })
+        refused = self.call(self.hr_manager, 'POST', f'{API}/categories', {'name': 'Bad', 'account_id': 'x'})
+        self.assertEqual((refused.status_code, refused.json()['field']), (422, 'account_id'), refused.text)
+
     def test_the_mapping_models_refuse_a_foreign_company_or_a_currency_mismatch(self):
         with self.assertRaises(ValidationError):
             self.settings.journal_id = self._journal(self.other_company, 'general')

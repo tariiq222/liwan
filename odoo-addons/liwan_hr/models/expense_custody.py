@@ -160,7 +160,13 @@ class LiwanHrCustody(models.Model):
         )
         if self.env.cr.rowcount:
             raise ApiError(409, 'conflict', 'a draft claim is filed against this custody; cancel or move it first')
+        if self._liwan_has_pending_payment():
+            raise ApiError(409, 'conflict', 'a payment waiting for finance is filed against this custody; finance cancels it first')
         return self.with_context(**{WRITE_CONTEXT: WRITE_TOKEN})._liwan_save(revision, {'state': 'cancelled'})
+
+    def _liwan_has_pending_payment(self):
+        """Whether a payment of this draft custody waits for finance: none without the finance bridge, which overrides it."""
+        return False
 
     # --- what the answer shows ---------------------------------------------------------------------------
 

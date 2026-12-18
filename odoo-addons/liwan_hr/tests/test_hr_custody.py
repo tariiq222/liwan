@@ -80,7 +80,7 @@ class TestHrCustody(LiwanHrCase):
             },
         )
         self.assertEqual(
-            (body['employee'], body['currency'], body['allowed_actions'], body['revision']),
+            (body['employee'], body['currency'], body['allowed_actions'][:2], body['revision']),
             ({'id': self.holder_emp.id, 'name': 'Expense Claimant'}, self.company.currency_id.name, ['edit', 'cancel'], 1),
         )
         listed = self.assert_status(self.call(self.officer, 'GET'), 200).json()

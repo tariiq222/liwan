@@ -39,6 +39,10 @@ class LiwanHrExpenseCategory(models.Model):
     _code_unique = models.Constraint('UNIQUE(company_id, code)', 'a company has one expense category per seeded code')
     _name_unique = models.Constraint('UNIQUE(company_id, name)', 'a company has one expense category per name')
 
+    def _liwan_finance_view(self):
+        """The accounting block of the answer: none without the finance bridge, which overrides it."""
+        return
+
     @api.model
     def _liwan_require_config(self, company):
         if not self._liwan_can('hr.expenses.config', company):

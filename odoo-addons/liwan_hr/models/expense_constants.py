@@ -10,4 +10,7 @@ WRITE_CONTEXT = 'liwan_hr_expense_write'
 WRITE_TOKEN = object()
 # The state of a claim, custody return or custody issue that moved money: the bridge adds it to the selections.
 POSTED = 'posted'
-EXPENSE_CAPABILITIES = ('hr.expenses.submit', 'hr.expenses.approve', 'hr.expenses.post', 'hr.expenses.config')
+# Who reads the company's expense settings: custody managers too, since every custody route checks the custody option.
+EXPENSE_CAPABILITIES = (
+    'hr.expenses.submit', 'hr.expenses.approve', 'hr.expenses.post', 'hr.expenses.config', 'hr.custody.manage',
+)

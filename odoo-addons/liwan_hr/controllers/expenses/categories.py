@@ -45,7 +45,7 @@ class HrExpenseCategoryController(http.Controller):
     @requires_feature('hr.enabled', 'hr.expenses', operation='write')
     @requires_capability('hr.expenses.config')
     def create_category(self, **payload):
-        vals = parse_category_create(payload)
+        vals = parse_category_create(payload, request.env[CATEGORY])
         with unique_conflict(DUPLICATE):
             row = request.env[CATEGORY].create({**vals, 'company_id': request.env.company.id})
         _audit('expense_category_created', row)
@@ -59,7 +59,7 @@ class HrExpenseCategoryController(http.Controller):
     @requires_feature('hr.enabled', 'hr.expenses', operation='write')
     @requires_capability('hr.expenses.config')
     def patch_category(self, category_id, **payload):
-        revision, vals = parse_category_patch(payload)
+        revision, vals = parse_category_patch(payload, request.env[CATEGORY])
         row = request.env[CATEGORY].with_context(active_test=False).search([
             ('id', '=', category_id), ('company_id', '=', request.env.company.id),
         ], limit=1)

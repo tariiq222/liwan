@@ -213,7 +213,9 @@ class TestHrExpenseFoundation(LiwanHrCase):
         self.assert_status(self.call(self.nothing, 'GET', CATEGORIES), 403, 'forbidden')
         self.assert_status(self.call(self.worker, 'POST', CATEGORIES, {'name': 'Gifts'}), 403, 'forbidden')
         created = self.assert_status(self.call(self.hr, 'POST', CATEGORIES, {'name': ' Gifts ', 'requires_receipt': True}), 201).json()
-        self.assertEqual((created['name'], created['requires_receipt'], created['revision'], created['finance']), ('Gifts', True, 1, None))
+        self.assertEqual((created['name'], created['requires_receipt'], created['revision']), ('Gifts', True, 1))
+        # Only the finance bridge shows the accounts, and a new category has none.
+        self.assertIn(created['finance'], (None, {'account': None, 'analytic_account': None}))
         self.assert_status(self.call(self.hr, 'POST', CATEGORIES, {'name': 'Gifts'}), 409, 'conflict')
         self.assert_status(self.call(self.hr, 'POST', CATEGORIES, {'name': ''}), 422, 'invalid')
         self.assert_status(self.call(self.hr, 'POST', CATEGORIES, {'name': 'Bad', 'code': 'x'}), 422, 'invalid')

@@ -139,7 +139,7 @@ describe('finance approval process binding and editor', () => {
       ...process, description: '', purpose: 'work', state: 'published', stage_approval_mode: 'single',
       execution_kind: 'finance_vendor_bill', steps: [{ ...STAGE, reviewer_ids: [], ineligible_reviewer_ids: [] }],
     }
-    for (const kind of ['customer_invoice', 'vendor_bill', 'payment', 'entry', 'payroll_entry', 'salary_payment']) {
+    for (const kind of ['customer_invoice', 'vendor_bill', 'payment', 'entry', 'payroll_entry', 'salary_payment', 'expense_entry', 'expense_payment']) {
       expect(FinanceApprovalProcessEditorSchema.parse({ ...result, execution_kind: `finance_${kind}` }).execution_kind).toBe(`finance_${kind}`)
     }
     for (const invalid of [

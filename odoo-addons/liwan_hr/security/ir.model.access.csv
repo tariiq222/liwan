@@ -130,6 +130,7 @@ access_liwan_hr_expense_category_config,liwan.hr.expense.category.config,model_l
 access_liwan_hr_expense_settings_submit,liwan.hr.expense.settings.submit,model_liwan_hr_expense_settings,group_cap_hr_expenses_submit,1,0,0,0
 access_liwan_hr_expense_settings_approve,liwan.hr.expense.settings.approve,model_liwan_hr_expense_settings,group_cap_hr_expenses_approve,1,0,0,0
 access_liwan_hr_expense_settings_post,liwan.hr.expense.settings.post,model_liwan_hr_expense_settings,group_cap_hr_expenses_post,1,0,0,0
+access_liwan_hr_expense_settings_custody,liwan.hr.expense.settings.custody,model_liwan_hr_expense_settings,group_cap_hr_custody_manage,1,0,0,0
 access_liwan_hr_expense_settings_config,liwan.hr.expense.settings.config,model_liwan_hr_expense_settings,group_cap_hr_expenses_config,1,1,1,0
 access_liwan_hr_expense_claim_submit,liwan.hr.expense.claim.submit,model_liwan_hr_expense_claim,group_cap_hr_expenses_submit,1,1,1,0
 access_liwan_hr_expense_claim_approve,liwan.hr.expense.claim.approve,model_liwan_hr_expense_claim,group_cap_hr_expenses_approve,1,1,0,0
@@ -144,6 +145,7 @@ access_liwan_hr_custody_post,liwan.hr.custody.post,model_liwan_hr_custody,group_
 access_liwan_hr_custody_manage,liwan.hr.custody.manage,model_liwan_hr_custody,group_cap_hr_custody_manage,1,1,1,0
 access_liwan_hr_custody_return_submit,liwan.hr.custody.return.submit,model_liwan_hr_custody_return,group_cap_hr_expenses_submit,1,0,0,0
 access_liwan_hr_custody_return_post,liwan.hr.custody.return.post,model_liwan_hr_custody_return,group_cap_hr_expenses_post,1,0,0,0
+access_liwan_hr_custody_return_approve,liwan.hr.custody.return.approve,model_liwan_hr_custody_return,group_cap_hr_expenses_approve,1,0,0,0
 access_liwan_hr_custody_return_manage,liwan.hr.custody.return.manage,model_liwan_hr_custody_return,group_cap_hr_custody_manage,1,1,1,0
 access_liwan_hr_audit_event_expenses_config,liwan.hr.audit.event.expenses_config,model_liwan_hr_audit_event,group_cap_hr_expenses_config,0,0,1,0
 access_liwan_hr_audit_change_expenses_config,liwan.hr.audit.change.expenses_config,model_liwan_hr_audit_change,group_cap_hr_expenses_config,0,0,1,0

@@ -146,6 +146,19 @@ class TestCustodyPosting(ExpenseFinanceCase):
         self.assertNotIn('issue', owner_view.json()['allowed_actions'])
         self.assertIn('issue', self.call(self.officer, 'GET', f'{API}/custody/{custody.id}').json()['allowed_actions'])
 
+    def test_the_holder_never_issues_takes_back_or_closes_their_own_custody(self):
+        holder = self._user('ef_holder_officer', ['liwan_hr.role_expense_officer'])
+        mine = self.custody(300.0, employee=self._employee('Officer Holder', holder))
+        self.assertEqual(self._issue(mine, holder).status_code, 403)
+        self.assertNotIn('issue', self.call(holder, 'GET', f'{API}/custody/{mine.id}').json()['allowed_actions'])
+        self.assertEqual(self._issue(mine).status_code, 200)
+        mine.invalidate_recordset()
+        body = {'journal_id': self.bank_journal.id, 'date': DAY.isoformat(), 'amount': 50.0}
+        self.assertEqual(self.book(holder, f'custody/{mine.id}/returns', mine, **body).status_code, 403)
+        self.assertEqual(self.book(holder, f'custody/{mine.id}/close', mine).status_code, 403)
+        self.assertEqual(self.call(holder, 'GET', f'{API}/custody/{mine.id}').json()['allowed_actions'], [])
+        self.assertEqual(self._return(mine, 50.0).status_code, 200)
+
     def test_a_custody_of_another_company_is_a_404(self):
         outsider = self._employee('Other Custody Employee', company=self.other_company)
         custody = self.custody(employee=outsider)
@@ -166,6 +179,15 @@ class TestCustodyPosting(ExpenseFinanceCase):
         done = self._issue(custody, finisher)
         self.assertEqual(done.status_code, 200, done.text)
         self.assertEqual((done.json()['state'], done.json()['finance']['payment_id']), ('issued', draft.id))
+
+    def test_a_draft_custody_with_a_payment_waiting_for_finance_is_not_cancelled(self):
+        self.separate_duties('expense_payment')
+        custody = self.custody(250.0)
+        self.assertEqual(self._issue(custody).status_code, 200)
+        custody.invalidate_recordset()
+        refused = self.book(self.officer, f'custody/{custody.id}/cancel', custody)
+        self.assertEqual((refused.status_code, refused.json()['code']), (409, 'conflict'), refused.text)
+        self.assertEqual(custody.state, 'draft')
 
     def test_a_return_awaiting_finance_is_rebuilt_not_doubled(self):
         custody = self.issued_custody(300.0)

@@ -1,23 +1,59 @@
 {
   "items": [
     {
-      "approval_mode": "manager",
+      "approval_mode": null,
       "currency": "SAR",
       "custody": null,
-      "date": "2026-12-01",
+      "date": "2026-12-18",
       "employee": {
-        "id": 1,
-        "name": "Expense Claimant"
+        "id": 2,
+        "name": "Clm Claimant"
       },
       "funding": "out_of_pocket",
       "id": 1,
       "line_count": 1,
-      "name": "EXP/0001",
-      "revision": 3,
+      "name": "EXP/00055",
+      "revision": 2,
+      "state": "cancelled",
+      "submitted_at": null,
+      "total": 40.0
+    },
+    {
+      "approval_mode": "manager",
+      "currency": "SAR",
+      "custody": null,
+      "date": "2026-12-18",
+      "employee": {
+        "id": 2,
+        "name": "Clm Claimant"
+      },
+      "funding": "out_of_pocket",
+      "id": 3,
+      "line_count": 1,
+      "name": "EXP/00054",
+      "revision": 2,
       "state": "submitted",
       "submitted_at": "2026-01-01T00:00:00Z",
-      "total": 45.5
+      "total": 40.0
+    },
+    {
+      "approval_mode": null,
+      "currency": "SAR",
+      "custody": null,
+      "date": "2026-12-18",
+      "employee": {
+        "id": 2,
+        "name": "Clm Claimant"
+      },
+      "funding": "out_of_pocket",
+      "id": 4,
+      "line_count": 1,
+      "name": "EXP/00053",
+      "revision": 1,
+      "state": "draft",
+      "submitted_at": null,
+      "total": 40.0
     }
   ],
-  "total": 1
+  "total": 3
 }
