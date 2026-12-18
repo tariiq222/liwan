@@ -150,7 +150,8 @@ export function createMockControl() {
     '/v1/admin/auth/enroll/complete': ({ body }, res) => {
       const inv = invitationOf(body.token)
       if (!inv) return json(res, 401, { code: 'auth_failed' })
-      if (!inv.passkey || body.password.length < 12 || body.totp_code !== TOTP_CODE) return json(res, 422, { code: 'invalid' })
+      // Minimum length mirrors apps/control-plane/src/admin-auth/passwords.ts.
+      if (!inv.passkey || body.password.length < 10 || body.totp_code !== TOTP_CODE) return json(res, 422, { code: 'invalid' })
       const account = accounts.get(inv.accountId)
       Object.assign(account, { password: body.password, active: true })
       account.recovery = new Set(Array.from({ length: 10 }, (_, i) => `mock-${String(i).padStart(2, '0')}-${b64url(3).slice(0, 4).toLowerCase()}`.slice(0, 14).padEnd(14, 'x')))
