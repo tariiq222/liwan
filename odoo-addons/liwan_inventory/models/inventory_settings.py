@@ -46,9 +46,9 @@ class LiwanInventorySettings(models.Model):
         )
 
     @api.model
-    def _liwan_delivery_pickings_enabled(self):
-        """Whether confirming a sale creates its delivery transfers. No: Inventory ships the engine, and the application
-        that delivers goods overrides this with its own setting (``sale.order.line._action_launch_stock_rule``)."""
+    def _liwan_delivery_pickings_enabled(self, company):
+        """Whether confirming a sale of ``company`` creates its delivery transfers. No: Inventory ships the engine, and the
+        application that delivers goods overrides this with its own setting (``sale.order.line._action_launch_stock_rule``)."""
         return False
 
     @api.model

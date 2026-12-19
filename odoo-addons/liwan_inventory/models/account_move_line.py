@@ -14,6 +14,6 @@ class AccountMoveLine(models.Model):
         sold) is refused with a 403 on posting, whatever the product. While deliveries are off no sale line has a move
         (``sale.order.line._action_launch_stock_rule``), so there is nothing to read and the order is not read.
         """
-        if not self.env['liwan.inventory.settings']._liwan_delivery_pickings_enabled():
+        if not self.env['liwan.inventory.settings']._liwan_delivery_pickings_enabled(self.env.company):
             return self.env['stock.move']
         return super()._get_sale_stock_move()

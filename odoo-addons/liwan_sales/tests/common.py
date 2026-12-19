@@ -28,6 +28,7 @@ MODES = {'saas': 'control_plane', 'non_saas': 'local_policy'}
 # Sales tests compare the keys the rest of Sales owns, so they pass with or without them.
 BRIDGE_KEYS = frozenset({
     'opportunity', 'opportunity_win', 'opportunity_win_amount', 'invoicing', 'invoice_down_payment', 'invoice_actor',
+    'delivery_mode', 'goods_invoice_policy_default',
 })
 # The settings of the online payment: Sales' own, carried only while the tenant takes payments.
 PAYMENT_KEYS = frozenset({'payment_to_confirm', 'prepayment_percent'})

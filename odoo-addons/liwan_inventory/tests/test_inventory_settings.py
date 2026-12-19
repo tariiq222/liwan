@@ -151,7 +151,7 @@ class TestInventorySettings(LiwanInventoryCase):
         self.assertEqual(settings._liwan_patch_parsers(), {})
         self.assertEqual(self.settings()._liwan_wire_extras(), {})
         self.assertEqual(self.settings()._liwan_preset_extras(), {})
-        self.assertFalse(settings._liwan_delivery_pickings_enabled())
+        self.assertFalse(settings._liwan_delivery_pickings_enabled(self.company))
 
     def test_one_record_serves_the_tenant(self):
         self.assertEqual(self.env['liwan.inventory.settings'].search_count([]), 1)

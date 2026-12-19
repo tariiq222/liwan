@@ -84,6 +84,24 @@ class TestSaleGuard(LiwanInventoryCase):
         self.assertEqual(delivery.move_ids.product_id, self.product)
         self.assertEqual(delivery.move_ids.product_uom_qty, 2)
 
+    def test_each_line_follows_the_hook_of_its_own_company(self):
+        branch = self.in_branch.company
+        root_order = self.order()
+        branch_order = self.env['sale.order'].with_company(branch).create({
+            'partner_id': self.partner.id, 'company_id': branch.id,
+            'order_line': [Command.create({'product_id': self.product.id, 'product_uom_qty': 2, 'price_unit': 10.0})],
+        })
+        branch_order.action_confirm()
+        lines = root_order.order_line | branch_order.order_line
+
+        def only_branch(settings, company):
+            return company == branch
+
+        with patch.object(type(self.env['liwan.inventory.settings']), '_liwan_delivery_pickings_enabled', only_branch):
+            lines._action_launch_stock_rule()
+        self.assertFalse(root_order.order_line.move_ids)
+        self.assertTrue(branch_order.order_line.move_ids)
+
     def test_a_delivery_beyond_the_stock_leaves_the_delivered_quantity_untouched(self):
         with self.delivery_enabled():
             order = self.order(quantity=4)
