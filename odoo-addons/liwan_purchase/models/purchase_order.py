@@ -6,10 +6,11 @@ from .access_service import ORDERS_MANAGE, RECEIPTS_MANAGE
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_core.models.protected_write import is_marked_write, marked
 
-# The fields only the Purchasing services write: the revision a client reads and echoes, and the approval request that
-# stamps the order. ``_liwan_protected_write`` marks the write; any other writer other than the superuser is refused.
+# The fields only the Purchasing services write: the revision a client reads and echoes, the approval request that
+# stamps the order and the last decision on it. ``_liwan_protected_write`` marks the write; any other writer other than
+# the superuser is refused.
 PROTECTED_MARKER = 'liwan_purchase.order_protected_write'
-PROTECTED_FIELDS = frozenset({'liwan_revision', 'liwan_approval_request_id'})
+PROTECTED_FIELDS = frozenset({'liwan_revision', 'liwan_approval_request_id', 'liwan_approval_decision'})
 # The wire state of each stock state; the approval states (``pending_approval``, ``approved``) come from the approval
 # request and are added by ``_liwan_wire_state``'s override.
 STATE_WIRE = {'draft': 'draft', 'sent': 'draft', 'to approve': 'pending_approval', 'purchase': 'confirmed', 'cancel': 'cancelled'}

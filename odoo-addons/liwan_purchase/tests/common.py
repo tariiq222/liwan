@@ -103,5 +103,19 @@ class LiwanPurchaseCase(LiwanApiCase):
         profile.invalidate_recordset()
 
     @classmethod
+    def seed_approval_process(cls, *stages, company=None):
+        """Publish the purchase approval process of ``company`` (default: the root) as the installer would.
+
+        Each stage is a list of named reviewers; no stage means one stage of the ``purchase_approvers`` resolver.
+        """
+        company = company or cls.company
+        steps = [
+            {'name': f'Stage {number}', 'reviewer_ids': [user.id for user in users], 'resolver': None}
+            for number, users in enumerate(stages, 1)
+        ] or [{'name': 'Approvers', 'reviewer_ids': [], 'resolver': 'purchase_approvers'}]
+        values = {'name': 'Purchase approval', 'execution_kind': 'purchase_order', 'purpose': 'work'}
+        return cls.env['liwan.operation.process']._operations_seed(company, values, steps)
+
+    @classmethod
     def settings(cls):
         return cls.env['liwan.purchase.settings']._liwan_current()
