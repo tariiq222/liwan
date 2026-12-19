@@ -11,8 +11,10 @@ export type ControlRequest = {
   /** Control-plane path including any query, starting with /v1/. */
   path: string
   method: string
-  /** A JSON string (signed and sent byte for byte) or an object (serialised once). */
-  body?: string | object
+  /** A JSON string (signed and sent byte for byte), an object (serialised once) or raw bytes (a file upload, signed as received). */
+  body?: string | object | Uint8Array
+  /** The media type of a raw-bytes body; JSON bodies are always `application/json`. */
+  contentType?: string
   session?: AdminSession
   /** Pre-session routes are signed as the anonymous actor; the session header may still ride along. */
   anonymous?: boolean
@@ -23,6 +25,8 @@ export type ControlRequest = {
 }
 
 export type ControlResult = { status: number; data: unknown }
+/** A stored file the control plane answered with: only its bytes and the two headers that decide how a browser treats it. */
+export type ControlFile = { status: 200; file: { bytes: Uint8Array; contentType: string; disposition: string } }
 
 const unavailable = (): never => bffFail(503, 'vendor_unavailable')
 
@@ -37,22 +41,17 @@ function parseJson(text: string): unknown {
   try { return JSON.parse(text) } catch { return unavailable() }
 }
 
-/**
- * One signed control-plane request. Request headers are built from scratch: no browser header or
- * cookie is forwarded, and x-liwan-client-ip always carries the address this BFF observed.
- * 2xx and 4xx come back as data; anything else (5xx, network, timeout, redirect) is 503, except a 502 whose code the
- * caller listed in `passThrough502`: that one answers with its code alone.
- */
-export async function controlCall(event: H3Event, request: ControlRequest): Promise<ControlResult> {
+/** Signs and sends one request; a network failure, a timeout or a redirect is 503. */
+async function dispatch(event: H3Event, request: ControlRequest, accept: string): Promise<Response> {
   const config = bffConfig(event)
   const method = request.method.toUpperCase()
-  const rawBody = typeof request.body === 'object' ? JSON.stringify(request.body) : request.body
+  const raw = request.body instanceof Uint8Array ? request.body : typeof request.body === 'object' ? JSON.stringify(request.body) : request.body
   const target = new URL(request.path, config.controlBase)
   if (!request.anonymous && !request.session) bffFail(401, 'unauthorized')
   const signed = signServiceRequest({
     method,
     path: `${target.pathname}${target.search}`,
-    body: rawBody,
+    body: raw,
     actor: request.anonymous ? 'anonymous' : (request.session as AdminSession).accountId,
     ...(request.anonymous ? { anonymous: true as const } : {}),
     issuer: config.installationId,
@@ -63,24 +62,46 @@ export async function controlCall(event: H3Event, request: ControlRequest): Prom
   if (request.anonymous && !ip) unavailable()
   const headers: Record<string, string> = {
     ...signed,
-    accept: 'application/json',
-    ...(rawBody === undefined ? {} : { 'content-type': 'application/json' }),
+    accept,
+    ...(raw === undefined ? {} : { 'content-type': request.body instanceof Uint8Array ? request.contentType ?? 'application/octet-stream' : 'application/json' }),
     ...(ip ? { 'x-liwan-client-ip': ip } : {}),
     ...(request.session ? { 'x-liwan-session': request.session.value } : {}),
   }
-  let response: Response
   try {
-    response = await fetch(target, { method, body: rawBody, headers, redirect: 'error', signal: AbortSignal.timeout(request.timeoutMs ?? UPSTREAM_TIMEOUT_MS) })
+    return await fetch(target, { method, body: raw as BodyInit | undefined, headers, redirect: 'error', signal: AbortSignal.timeout(request.timeoutMs ?? UPSTREAM_TIMEOUT_MS) })
   } catch {
     return unavailable()
   }
+}
+
+/** A 4xx answer as data (the control plane's JSON, or a generic code when it is not JSON). */
+function refusal(status: number, text: string): ControlResult {
+  let data: unknown
+  try { data = text ? JSON.parse(text) : undefined } catch { data = undefined }
+  return { status, data: data ?? { code: 'vendor_request_failed' } }
+}
+
+/**
+ * One signed control-plane request. Request headers are built from scratch: no browser header or
+ * cookie is forwarded, and x-liwan-client-ip always carries the address this BFF observed.
+ * 2xx and 4xx come back as data; anything else (5xx, network, timeout, redirect) is 503, except a 502 whose code the
+ * caller listed in `passThrough502`: that one answers with its code alone.
+ */
+export async function controlCall(event: H3Event, request: ControlRequest): Promise<ControlResult> {
+  const response = await dispatch(event, request, 'application/json')
   if (response.status === 502 && request.passThrough502) return passedThrough502(await response.text(), request.passThrough502)
   if (response.status < 200 || response.status >= 500) unavailable()
   const text = await response.text()
-  if (response.status >= 400) {
-    let data: unknown
-    try { data = text ? JSON.parse(text) : undefined } catch { data = undefined }
-    return { status: response.status, data: data ?? { code: 'vendor_request_failed' } }
-  }
+  if (response.status >= 400) return refusal(response.status, text)
   return { status: response.status, data: parseJson(text) }
+}
+
+/** A stored file (a payment receipt) as a download. It is never parsed: a refusal still comes back as the usual JSON data. */
+export async function controlFile(event: H3Event, request: ControlRequest): Promise<ControlResult | ControlFile> {
+  const response = await dispatch(event, request, '*/*')
+  if (response.status !== 200) {
+    if (response.status < 200 || response.status >= 500) unavailable()
+    return response.status >= 400 ? refusal(response.status, await response.text()) : { status: response.status, data: undefined }
+  }
+  return { status: 200, file: { bytes: new Uint8Array(await response.arrayBuffer()), contentType: response.headers.get('content-type') ?? '', disposition: response.headers.get('content-disposition') ?? '' } }
 }

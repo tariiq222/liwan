@@ -342,12 +342,14 @@ export function usageMetricLabel(metric: Pick<UsageMetric, 'key' | 'unit'>, t: (
   return humanizeId(metric.key)
 }
 
-export type OrderOutcome = 'applied' | 'cancelled' | 'awaiting_payment' | 'processing' | 'recovering' | 'activation_failed' | 'refund'
+export type OrderOutcome = 'applied' | 'cancelled' | 'awaiting_payment' | 'processing' | 'recovering' | 'activation_failed' | 'refund' | 'reversed'
 
 /** What the customer should see for an order, whether it is still open or already closed. */
 export function orderOutcome(order: Pick<Order, 'payment_state' | 'fulfillment_state'> & { cancelled?: boolean }): OrderOutcome {
   // A refund can follow activation and leaves fulfillment_state as it was, so the payment outcome wins.
   if (order.payment_state === 'refund_pending' || order.payment_state === 'refunded') return 'refund'
+  // Finance did not confirm the transfer that paid this order: no money is owed back, and a replacement invoice collects it.
+  if (order.payment_state === 'reversed') return 'reversed'
   if (order.fulfillment_state === 'applied') return 'applied'
   if (order.fulfillment_state === 'failed' || order.fulfillment_state === 'needs_intervention') {
     return order.payment_state === 'paid' && !order.cancelled ? 'recovering' : 'activation_failed'
@@ -365,6 +367,12 @@ export function trialDaysRemaining(endsAt: string | null | undefined, now: Date 
 /** The invoice page asks for bank-transfer instructions only for a permitted reader of an invoice that is still `issued`. */
 export function invoiceWantsTransfer(allowed: boolean, invoice: { status: string } | null | undefined): boolean {
   return allowed && invoice?.status === 'issued'
+}
+
+/** The day an unpaid invoice falls due, on the Riyadh calendar, as the control plane states it (a rejected transfer moves it); empty for any other invoice. */
+export function invoiceDueOn(invoice: { status: string; due_at: string | null } | null | undefined, locale: string): string {
+  if (invoice?.status !== 'issued' || !invoice.due_at) return ''
+  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'Asia/Riyadh' }).format(new Date(invoice.due_at))
 }
 
 /** Today's calendar day in Riyadh, the latest date a transfer can carry. */

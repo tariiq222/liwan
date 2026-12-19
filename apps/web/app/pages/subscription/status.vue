@@ -47,7 +47,7 @@ onMounted(() => {
   }, POLL_INTERVAL_MS)
 })
 onBeforeUnmount(() => clearInterval(timer))
-const OUTCOME_COLOR = { applied: 'success', processing: 'info', recovering: 'info', awaiting_payment: 'warning', cancelled: 'neutral', activation_failed: 'error', refund: 'error' } as const
+const OUTCOME_COLOR = { applied: 'success', processing: 'info', recovering: 'info', awaiting_payment: 'warning', cancelled: 'neutral', activation_failed: 'error', refund: 'error', reversed: 'warning' } as const
 // This tab opened the card form for the order and the order is still unpaid: the payment did not go through (declined, or the
 // bank's check was not finished). Nothing was charged and the order stays payable; the pay page takes another card.
 const cameBackUnpaid = ref(false)
@@ -101,6 +101,7 @@ definePageMeta({ middleware: 'customer-commercial' })
             <UButton v-if="canCancel && !cancelOpen" color="error" variant="outline" :disabled="!hydrated" @click="cancelOpen = true">{{ t('subscription.status.cancel.action') }}</UButton>
             <UButton v-if="canRetry && order" :to="payPath(order.id)" data-testid="pay-order">{{ t('subscription.status.retryPayment') }}</UButton>
             <UButton v-if="!order || outcome === 'applied' || outcome === 'cancelled' || outcome === 'activation_failed' || outcome === 'refund'" to="/subscription" color="neutral" variant="outline">{{ t('subscription.status.viewSubscription') }}</UButton>
+            <UButton v-if="outcome === 'reversed'" to="/subscription/invoices" data-testid="open-invoices">{{ t('subscription.invoices.title') }}</UButton>
             <UButton color="neutral" variant="outline" :loading="pending" :disabled="!hydrated || pending" @click="refresh()">{{ t('subscription.status.refresh') }}</UButton>
           </div>
         </div>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { invoiceStatusBadge } from '@liwan/commercial-ui/app/utils/commercialBadges'
-import { adjustmentStatusBadge, paymentAttemptBadge } from '@/utils/vendorBadges'
+import { adjustmentStatusBadge, paymentAttemptBadge, transferReviewBadge } from '@/utils/vendorBadges'
 import { formatCommercialMoney } from '@liwan/commercial-ui/app/utils/commercial'
 import { commercialErrorKey } from '@/utils/vendorCommercial'
 import { ownerOnlyAccess } from '@/utils/ownerOnly'
@@ -8,12 +8,18 @@ import { showsStuckRefund } from '@/utils/stuckRefund'
 import { aiTopupRefundable, invoiceHasAiTopup, invoicePrintable, invoicesReturnTo, isNotAvailable, parseTransferAmount, parseUnitsUsed, refundErrorKey, refundRequestBlock, transferFormDefaults, validRefundDraft, validRefundReason, validVoidDraft, vendorInvoiceLineViews, voidAction, voidErrorKey, voidReasonKey } from '@/utils/vendorSubscriptions'
 import { useVendorSubscriptions } from '@/composables/useVendorSubscriptions'
 import { useCopyLink } from '@/composables/useCopyLink'
+import { useReceiptDownload } from '@/composables/useReceiptDownload'
+import { formatFileSize, receiptProblem, RECEIPT_ACCEPT, recordedTransferOutcomeKey, REJECTION_REASONS, transferReviewState } from '@/utils/vendorTransfers'
+import type { RecordedTransferResult, TransferRejectionReason, TransferReviewResult } from '@liwan/commercial-contracts'
 import { formatBusinessDate, formatBusinessDateTime } from '@/utils/vendorTime'
 definePageMeta({ capability: 'vendor.invoices.read' })
 const { t, locale } = useI18n(); const route = useRoute(); const api = useVendorSubscriptions()
 const { can } = useVendorContext()
 const hydrated = useHydrated()
 const canBilling = computed(() => can('vendor.billing.manage'))
+// Sales records a transfer with its receipt; finance reviews it and may confirm a transfer itself. The control plane enforces both grants.
+const canSales = computed(() => can('vendor.subscriptions.manage'))
+const { me } = useAdminSession()
 // Voiding ends a debt and may drop the customer to the free base: the control plane needs both grants, so the page offers it to neither alone.
 const id = computed(() => String(route.params.id))
 const backTo = computed(() => invoicesReturnTo(route.query.returnTo))
@@ -142,6 +148,83 @@ async function recordTransfer() {
   } catch (cause) { transferFailure.value = t(commercialErrorKey(cause)) }
   finally { try { await refresh() } finally { transferBusy.value = false } }
 }
+// The transfer sales recorded with its receipt, and finance's decision on it.
+const review = computed(() => data.value?.transfer_review ?? null)
+const reviewPending = computed(() => review.value?.state === 'pending')
+const reviewAccess = computed(() => transferReviewState(review.value, { canReview: canBilling.value && !unavailable.value, accountId: me.value?.id }))
+const receiptFile = useReceiptDownload()
+const recordedOutcome = ref<RecordedTransferResult | null>(null)
+const recordOpen = ref(false)
+const recordFile = ref<File | null>(null)
+const recordReference = ref('')
+const recordAmount = ref('')
+const recordDate = ref('')
+const recordBusy = ref(false)
+const recordFailure = ref<string | undefined>()
+const recordStart = ref({ amount: '', valueDate: '' })
+const fileInput = useTemplateRef<{ reset: () => void }>('recordFileInput')
+/** The receipt already stored for the chosen file: a retry after a refused recording does not upload it again. */
+const storedReceipt = ref<{ key: string; id: string } | null>(null)
+const fileKey = (file: File) => `${file.name}:${file.size}:${file.lastModified}`
+const recordParsed = computed(() => parseTransferAmount(recordAmount.value, data.value?.total.exponent ?? 2))
+const recordAmountError = computed(() => {
+  if (!recordAmount.value.trim() || 'minor' in recordParsed.value) return undefined
+  return t(recordParsed.value.issue === 'decimals' ? 'vendor.invoices.transfer.amountDecimals' : 'vendor.invoices.transfer.amountInvalid')
+})
+const recordFileProblem = computed(() => (recordFile.value ? receiptProblem(recordFile.value) : null))
+const recordFileError = computed(() => (recordFileProblem.value ? t(`vendor.invoices.recordedTransfer.receiptProblem.${recordFileProblem.value}`) : undefined))
+const recordValid = computed(() => Boolean(recordFile.value) && recordFileProblem.value === null && recordReference.value.trim().length >= 3 && 'minor' in recordParsed.value && /^\d{4}-\d{2}-\d{2}$/.test(recordDate.value))
+function openRecord() {
+  begin(() => {
+    recordOpen.value = true; recordFailure.value = undefined; recordedOutcome.value = null
+    const start = data.value ? transferFormDefaults(data.value.total) : { amount: '', valueDate: '', reference: '' }
+    recordAmount.value = start.amount; recordDate.value = start.valueDate; recordReference.value = start.reference
+    recordStart.value = { amount: start.amount, valueDate: start.valueDate }
+  })
+}
+function closeRecord() { recordOpen.value = false; recordFile.value = null; fileInput.value?.reset(); recordFailure.value = undefined }
+function chooseReceipt(event: Event) { recordFile.value = (event.target as HTMLInputElement).files?.[0] ?? null }
+async function recordWithReceipt() {
+  const amount = recordParsed.value
+  const file = recordFile.value
+  if (!hydrated.value || recordBusy.value || !canSales.value || !recordValid.value || !data.value || !file || !('minor' in amount)) return
+  recordBusy.value = true; recordFailure.value = undefined
+  try {
+    const key = fileKey(file)
+    if (storedReceipt.value?.key !== key) storedReceipt.value = { key, id: (await api.uploadReceipt(data.value.id, file)).id }
+    recordedOutcome.value = await api.recordTransfer(data.value.id, { receipt_id: storedReceipt.value.id, reference: recordReference.value, amount: amount.minor, value_date: recordDate.value })
+    closeRecord()
+  } catch (cause) { recordFailure.value = t(commercialErrorKey(cause)) }
+  finally { try { await refresh() } finally { recordBusy.value = false } }
+}
+const reviewMode = ref<'approve' | 'reject' | null>(null)
+const reviewReason = ref<TransferRejectionReason | undefined>()
+const reviewBusy = ref(false)
+const reviewFailure = ref<string | undefined>()
+const reviewResult = ref<TransferReviewResult | null>(null)
+const reviewReasons = computed(() => REJECTION_REASONS.map(value => ({ value, label: t(`vendor.invoices.transferReview.reasons.${value}`) })))
+const reviewValid = computed(() => reviewMode.value === 'approve' || (reviewMode.value === 'reject' && reviewReason.value !== undefined))
+// What a rejection does depends on whether the transfer already activated the account.
+const rejectConsequenceKey = computed(() => `vendor.invoices.transferReview.reject.consequence.${review.value?.activated ? 'activated' : 'held'}`)
+const approveHintKey = computed(() => `vendor.invoices.transferReview.approve.hint.${review.value?.activated ? 'activated' : 'held'}`)
+function openReview(mode: 'approve' | 'reject') { begin(() => { reviewMode.value = mode; reviewReason.value = undefined; reviewFailure.value = undefined; reviewResult.value = null }) }
+function closeReview() { reviewMode.value = null; reviewReason.value = undefined; reviewFailure.value = undefined }
+watch(() => reviewAccess.value.kind, kind => { if (kind !== 'available') closeReview() })
+async function reviewTransfer() {
+  if (!hydrated.value || reviewBusy.value || reviewAccess.value.kind !== 'available' || !reviewValid.value || !data.value || !reviewMode.value) return
+  reviewBusy.value = true; reviewFailure.value = undefined
+  try {
+    reviewResult.value = await api.reviewTransfer(data.value.id, reviewMode.value === 'approve' ? { decision: 'approve' } : { decision: 'reject', reason_code: reviewReason.value as TransferRejectionReason })
+    closeReview()
+  } catch (cause) { reviewFailure.value = t(commercialErrorKey(cause)) }
+  finally { try { await Promise.all([refresh(), refreshAttempts()]) } finally { reviewBusy.value = false } }
+}
+const reviewDone = computed(() => {
+  const result = reviewResult.value
+  if (!result) return ''
+  if (result.decision === 'approve') return t('vendor.invoices.transferReview.approve.done')
+  return result.due_at ? t('vendor.invoices.transferReview.reject.done', { date: formatBusinessDate(result.due_at) }) : t('vendor.invoices.transferReview.reject.doneNoDate')
+})
 // Voiding an unpaid renewal invoice: the server says whether it applies and what blocks it; the vendor picks what happens to the subscription.
 const voidState = computed(() => (data.value ? voidAction(data.value, voidAccess.value) : { kind: 'hidden' as const }))
 const voidOpen = ref(false)
@@ -197,7 +280,7 @@ const pendingOpen = ref<(() => void) | null>(null)
 const stuckFormShown = computed(() => stuckForm.value !== null && Boolean(data.value?.adjustments.some(note => note.id === stuckForm.value?.note && showsStuckRefund(note, canBilling.value))))
 watch(stuckFormShown, shown => { if (!shown) closeStuck() })
 function closeStuck() { stuckForm.value = null; stuckDirty.value = false }
-function closeForms() { closeRequest(); closeRefund(); closeTransfer(); closeVoid(); closeStuck() }
+function closeForms() { closeRequest(); closeRefund(); closeTransfer(); closeRecord(); closeReview(); closeVoid(); closeStuck() }
 function begin(open: () => void) {
   if (dirty.value) { pendingOpen.value = open; return }
   closeForms(); open()
@@ -209,6 +292,8 @@ function stuckDraft(typed: boolean) { stuckDirty.value = typed }
 const dirty = computed(() => Boolean(requestFormShown.value && (requestReason.value.trim() || requestUnitsUsed.value.trim()))
   || Boolean(refundFormShown.value && (refundReason.value.trim() || refundReference.value.trim()))
   || stuckDirty.value
+  || Boolean(recordOpen.value && (recordFile.value || recordReference.value.trim() || recordAmount.value !== recordStart.value.amount || recordDate.value !== recordStart.value.valueDate))
+  || Boolean(reviewMode.value === 'reject' && reviewReason.value)
   || Boolean(transferOpen.value && (transferReference.value.trim() || transferAmount.value !== transferStart.value.amount || transferDate.value !== transferStart.value.valueDate))
   || Boolean(voidOpen.value && (voidReason.value.trim() || voidOutcome.value)))
 const badge = computed(() => (data.value ? invoiceStatusBadge(data.value.status, 'vendor.invoices.status') : null))
@@ -259,8 +344,28 @@ const badge = computed(() => (data.value ? invoiceStatusBadge(data.value.status,
       <UAlert v-if="requestFailure" class="mt-3" color="error" variant="subtle" :title="requestFailure" data-testid="request-refund-failure" />
     </SharedRecordSection>
 
+    <!-- Sales records a transfer with its receipt. Whether the account activates now or waits for finance is the billing setting; the answer says which. -->
+    <SharedRecordSection v-if="canSales && data.status === 'issued' && !reviewPending" :title="t('vendor.invoices.recordedTransfer.title')">
+      <p class="text-sm text-muted">{{ t('vendor.invoices.recordedTransfer.hint') }}</p>
+      <SharedInlineConfirm v-if="recordOpen" :title="t('vendor.invoices.recordedTransfer.confirmTitle')" :description="t('vendor.invoices.recordedTransfer.confirmHint')"
+        :confirm-label="t('vendor.invoices.recordedTransfer.confirm')" :pending="recordBusy" :disabled="!hydrated || recordBusy || !recordValid" color="primary"
+        @confirm="recordWithReceipt" @cancel="closeRecord">
+        <div class="mt-3 grid gap-4 sm:grid-cols-2">
+          <UFormField class="sm:col-span-2" :label="t('vendor.invoices.recordedTransfer.receipt')" :help="t('vendor.invoices.recordedTransfer.receiptHint')" :error="recordFileError" required>
+            <SharedFileField ref="recordFileInput" :accept="RECEIPT_ACCEPT" :label="t('vendor.invoices.recordedTransfer.receiptChoose')" :disabled="!hydrated || recordBusy" data-testid="record-receipt" @change="chooseReceipt" />
+            <p v-if="recordFile && !recordFileProblem" class="mt-1 text-xs text-muted tabular-nums"><bdi dir="ltr">{{ formatFileSize(recordFile.size, locale) }}</bdi></p>
+          </UFormField>
+          <UFormField :label="t('vendor.invoices.transfer.reference')" :help="t('vendor.invoices.recordedTransfer.referenceHint')" required><UInput v-model="recordReference" :maxlength="200" dir="ltr" :disabled="!hydrated || recordBusy" class="w-full" data-testid="record-reference" /></UFormField>
+          <UFormField :label="t('vendor.invoices.transfer.amount')" :help="t('vendor.invoices.transfer.amountHint')" :error="recordAmountError" required><UInput v-model="recordAmount" inputmode="decimal" dir="ltr" :disabled="!hydrated || recordBusy" class="w-full" data-testid="record-amount" /></UFormField>
+          <UFormField :label="t('vendor.invoices.transfer.valueDate')" required><UInput v-model="recordDate" type="date" dir="ltr" :disabled="!hydrated || recordBusy" class="w-full" data-testid="record-date" /></UFormField>
+        </div>
+      </SharedInlineConfirm>
+      <UButton v-else color="primary" size="sm" :disabled="!hydrated || recordBusy" data-testid="record-transfer-action" @click="openRecord">{{ t('vendor.invoices.recordedTransfer.action') }}</UButton>
+      <UAlert v-if="recordFailure" class="mt-3" color="error" variant="subtle" role="alert" :title="recordFailure" data-testid="record-transfer-failure" />
+    </SharedRecordSection>
+
     <!-- Only an issued (unpaid) invoice can still receive a transfer. -->
-    <SharedRecordSection v-if="canBilling && data.status === 'issued'" :title="t('vendor.invoices.transfer.title')">
+    <SharedRecordSection v-if="canBilling && data.status === 'issued' && !reviewPending" :title="t('vendor.invoices.transfer.title')">
       <p class="text-sm text-muted">{{ t('vendor.invoices.transfer.hint') }}</p>
       <UAlert v-if="data.bank_transfer_claim" color="info" variant="subtle" icon="i-lucide-landmark" data-testid="bank-transfer-claimed"
         :title="t('vendor.invoices.transfer.claimed', { date: data.bank_transfer_claim.value_date })"
@@ -274,8 +379,51 @@ const badge = computed(() => (data.value ? invoiceStatusBadge(data.value.status,
           <UFormField :label="t('vendor.invoices.transfer.valueDate')" required><UInput v-model="transferDate" type="date" dir="ltr" :disabled="!hydrated || transferBusy" class="w-full" /></UFormField>
         </div>
       </SharedInlineConfirm>
-      <UButton v-else color="primary" variant="soft" size="sm" :disabled="!hydrated || transferBusy" data-testid="bank-transfer-action" @click="openTransfer">{{ t('vendor.invoices.transfer.action') }}</UButton>
+      <UButton v-else :color="canSales ? 'neutral' : 'primary'" :variant="canSales ? 'outline' : 'soft'" size="sm" :disabled="!hydrated || transferBusy" data-testid="bank-transfer-action" @click="openTransfer">{{ t('vendor.invoices.transfer.action') }}</UButton>
       <UAlert v-if="transferFailure" class="mt-3" color="error" variant="subtle" :title="transferFailure" data-testid="transfer-failure" />
+    </SharedRecordSection>
+
+
+    <UAlert v-if="recordedOutcome" color="success" variant="subtle" icon="i-lucide-circle-check" role="status" data-testid="recorded-transfer-outcome"
+      :title="t(recordedOutcome.replay ? 'vendor.invoices.recordedTransfer.replay' : recordedTransferOutcomeKey(recordedOutcome.state))" />
+    <UAlert v-if="reviewDone" color="success" variant="subtle" icon="i-lucide-circle-check" role="status" data-testid="transfer-review-done" :title="reviewDone" />
+
+    <!-- The transfer sales recorded: anyone who reads invoices sees it; only finance decides, and never a transfer it recorded itself. -->
+    <SharedRecordSection v-if="review" :title="t('vendor.invoices.transferReview.title')" data-testid="transfer-review">
+      <p class="text-sm text-muted">{{ t('vendor.invoices.transferReview.hint') }}</p>
+      <div class="mt-3 flex flex-wrap items-center gap-3">
+        <SharedStatusBadge :tone="transferReviewBadge(review.state).tone" :label="t(transferReviewBadge(review.state).labelKey)" />
+        <span class="text-sm text-muted">{{ t(`vendor.invoices.transferReview.activated.${review.activated ? 'yes' : 'no'}`) }}</span>
+      </div>
+      <dl class="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+        <div><dt class="text-muted">{{ t('vendor.invoices.transferReview.recordedBy') }}</dt><dd><bdi>{{ review.recorded_by_name ?? t('vendor.common.unknown') }}</bdi></dd></div>
+        <div><dt class="text-muted">{{ t('vendor.invoices.transfer.reference') }}</dt><dd><bdi dir="ltr" class="select-all font-mono">{{ review.reference }}</bdi></dd></div>
+        <div><dt class="text-muted">{{ t('vendor.invoices.transfer.valueDate') }}</dt><dd><bdi dir="ltr">{{ formatBusinessDate(review.value_date) }}</bdi></dd></div>
+        <div v-if="review.reviewed_at"><dt class="text-muted">{{ t('vendor.invoices.transferReview.reviewedBy') }}</dt><dd><bdi>{{ review.reviewed_by_name ?? t('vendor.common.unknown') }}</bdi> · {{ attemptTime(review.reviewed_at) }}</dd></div>
+        <div v-if="review.reason_code"><dt class="text-muted">{{ t('vendor.invoices.transferReview.reason') }}</dt><dd>{{ t(`vendor.invoices.transferReview.reasons.${review.reason_code}`) }}</dd></div>
+      </dl>
+      <div class="mt-3 flex flex-wrap items-center gap-3">
+        <UButton color="neutral" variant="outline" size="sm" icon="i-lucide-download" :loading="receiptFile.busyId.value === review.receipt_id" :disabled="!hydrated || receiptFile.busyId.value !== null" data-testid="receipt-download" @click="receiptFile.download(review.receipt_id)">{{ t('vendor.invoices.transferReview.download') }}</UButton>
+        <UButton v-if="review.replacement_invoice_id" :to="{ path: `/invoices/${encodeURIComponent(review.replacement_invoice_id)}` }" color="neutral" variant="outline" size="sm" icon="i-lucide-receipt" data-testid="replacement-invoice">{{ t('vendor.invoices.transferReview.replacement') }}</UButton>
+      </div>
+      <p v-if="receiptFile.failureKey.value" role="alert" class="mt-2 text-sm text-error" data-testid="receipt-download-failure">{{ t(receiptFile.failureKey.value) }}</p>
+      <template v-if="review.state === 'pending'">
+        <UAlert v-if="reviewAccess.kind === 'self'" class="mt-3" color="info" variant="subtle" icon="i-lucide-user-lock" data-testid="transfer-self-review" :title="t('vendor.invoices.transferReview.self')" />
+        <p v-else-if="reviewAccess.kind === 'hidden'" class="mt-3 text-sm text-muted" data-testid="transfer-finance-only">{{ t('vendor.invoices.transferReview.financeOnly') }}</p>
+        <template v-else>
+          <SharedInlineConfirm v-if="reviewMode === 'approve'" class="mt-3" :title="t('vendor.invoices.transferReview.approve.title')" :description="t(approveHintKey)" color="primary"
+            :confirm-label="t('vendor.invoices.transferReview.approve.confirm')" :pending="reviewBusy" :disabled="!hydrated || reviewBusy" @confirm="reviewTransfer" @cancel="closeReview" />
+          <SharedInlineConfirm v-else-if="reviewMode === 'reject'" class="mt-3" :title="t('vendor.invoices.transferReview.reject.title')" :description="t(rejectConsequenceKey)"
+            :confirm-label="t('vendor.invoices.transferReview.reject.confirm')" :pending="reviewBusy" :disabled="!hydrated || reviewBusy || !reviewValid" @confirm="reviewTransfer" @cancel="closeReview">
+            <UFormField class="mt-3" :label="t('vendor.invoices.transferReview.reject.reason')" required><USelect v-model="reviewReason" :items="reviewReasons" :placeholder="t('vendor.invoices.transferReview.reject.choose')" :disabled="!hydrated || reviewBusy" class="w-full" data-testid="reject-reason" /></UFormField>
+          </SharedInlineConfirm>
+          <div v-else class="mt-3 flex flex-wrap items-center gap-3">
+            <UButton color="primary" size="sm" :disabled="!hydrated" data-testid="approve-transfer-action" @click="openReview('approve')">{{ t('vendor.invoices.transferReview.approve.action') }}</UButton>
+            <UButton color="error" variant="soft" size="sm" :disabled="!hydrated" data-testid="reject-transfer-action" @click="openReview('reject')">{{ t('vendor.invoices.transferReview.reject.action') }}</UButton>
+          </div>
+        </template>
+        <UAlert v-if="reviewFailure" class="mt-3" color="error" variant="subtle" role="alert" :title="reviewFailure" data-testid="transfer-review-failure" />
+      </template>
     </SharedRecordSection>
 
     <!-- An unpaid renewal invoice can be voided instead of paid; a paid one is refunded (above), never voided, so the two never share an invoice. -->

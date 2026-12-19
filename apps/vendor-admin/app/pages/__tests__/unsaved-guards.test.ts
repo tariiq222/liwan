@@ -14,6 +14,7 @@ import { operationTargetTo } from '../../utils/vendorOperations'
 import { canAbandonJob } from '../../utils/sharedJobAbandon'
 import { canRecoverJob, recoveryTextKey } from '../../utils/sharedJobRecovery'
 import { mountPage } from '../../__tests__/pageHarness'
+import { transferBindings } from '../../__tests__/transferBindings'
 
 const mounted: { stop: () => void }[] = []
 afterEach(() => mounted.splice(0).forEach(page => page.stop()))
@@ -34,6 +35,7 @@ async function invoicePage() {
     requestRefund: vi.fn(async () => ({})), refundCreditNote: vi.fn(async () => ({})), recordBankTransfer: vi.fn(async () => ({})), voidRenewalInvoice: vi.fn(async () => ({})), refundAiTopup: vi.fn(async () => ({})),
   }
   const page = await mountPage('invoices/[id].vue', {
+    ...transferBindings,
     ...subscriptions, ...ownerOnly, ...stuckRefund, ...commercial, formatBusinessDate, formatBusinessDateTime, invoiceStatusBadge, adjustmentStatusBadge, paymentAttemptBadge, formatCommercialMoney,
     useRoute: () => ({ params: { id: 'invoice1' }, path: '/invoices/invoice1', query: {} }),
     useVendorContext: () => ({ can: () => true }), useVendorSubscriptions: () => api, useCopyLink: () => ({ copy: vi.fn(), outcomeFor: () => null }),

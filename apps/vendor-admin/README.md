@@ -28,6 +28,10 @@ service key and forwards each call to the control plane (`apps/control-plane`) a
 - Without a service key of at least 32 bytes every API route answers `503 { "code": "vendor_unavailable" }`.
 - Request bodies are capped at 64 KiB at every hop: the edge (`request_body { max_size 64KB }` in
   `deploy/vendor-admin/Caddyfile.snippet`), this BFF (`413 payload_too_large`) and the control plane.
+  The one exception is a payment receipt, `POST /api/vendor/v1/commercial/invoices/{id}/receipts`: the BFF reads the raw bytes of a PDF, JPEG or PNG up to 5 MB
+  (`413 payload_too_large` above that, `415 unsupported_media_type` for any other type), signs those bytes and forwards them with their type. The edge block
+  must allow the larger body on that path only. A stored receipt comes back through `GET /api/vendor/v1/commercial/receipts/{id}` as an attachment
+  (`Content-Disposition: attachment`, `nosniff`, `no-store`), never inline.
 
 ## Environment
 
