@@ -1,7 +1,12 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import fields, models
 
-from .access_service import ORDERS_MANAGE, READ, WRITE_PERMISSIONS
+from .access_service import (
+    LINE_WRITE_PERMISSIONS,
+    ORDERS_MANAGE,
+    READ,
+    WRITE_PERMISSIONS,
+)
 
 
 class ResUsers(models.Model):
@@ -14,6 +19,8 @@ class ResUsers(models.Model):
     liwan_purchase_read_company_ids = fields.Many2many('res.company', compute='_compute_liwan_purchase_company_ids')
     # The companies where this user acts on an order (buys, receives or approves), so writes it.
     liwan_purchase_write_company_ids = fields.Many2many('res.company', compute='_compute_liwan_purchase_company_ids')
+    # The companies where this user buys or receives, so writes the lines of an order (an approver does not).
+    liwan_purchase_line_write_company_ids = fields.Many2many('res.company', compute='_compute_liwan_purchase_company_ids')
     # The companies where this user buys, so creates and deletes an order.
     liwan_purchase_manage_company_ids = fields.Many2many('res.company', compute='_compute_liwan_purchase_company_ids')
 
@@ -24,6 +31,9 @@ class ResUsers(models.Model):
             user.liwan_purchase_read_company_ids = user.company_ids.filtered(lambda company, keys=keys: READ in keys[company])
             user.liwan_purchase_write_company_ids = user.company_ids.filtered(
                 lambda company, keys=keys: keys[company] & WRITE_PERMISSIONS,
+            )
+            user.liwan_purchase_line_write_company_ids = user.company_ids.filtered(
+                lambda company, keys=keys: keys[company] & LINE_WRITE_PERMISSIONS,
             )
             user.liwan_purchase_manage_company_ids = user.company_ids.filtered(
                 lambda company, keys=keys: ORDERS_MANAGE in keys[company],

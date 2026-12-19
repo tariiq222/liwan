@@ -103,6 +103,18 @@ class TestPurchaseApproval(LiwanPurchaseApprovalCase):
         self.assertEqual((first['state'], first['approval']['last_decision']), ('pending_approval', None))
         self.assertEqual(self.approve(first, user=self.approver_two)['state'], 'approved')
 
+    def test_one_approver_cannot_decide_two_stages_of_the_same_order(self):
+        self.archive_process()
+        self.seed_approval_process([self.approver, self.approver_two], [self.approver, self.approver_two])
+        sent = self.sent_order()
+        first = self.approve(sent, user=self.approver)
+        self.assertEqual(first['state'], 'pending_approval')
+        self.assertFalse(self.get_order(first, user=self.approver)['actions']['approve'])
+        self.refused(first, 'approval/approve', self.approver, 403, 'forbidden')
+        self.refused(first, 'approval/reject', self.approver, 403, 'forbidden', comment='changed my mind')
+        self.assertTrue(self.get_order(first, user=self.approver_two)['actions']['approve'])
+        self.assertEqual(self.approve(first, user=self.approver_two)['state'], 'approved')
+
     def test_a_rejection_needs_its_comment_and_returns_the_order_to_its_buyer(self):
         sent = self.sent_order()
         for body in ({}, {'comment': ''}, {'comment': '   '}, {'comment': 7}, {'comment': 'x' * 1001}):

@@ -58,10 +58,22 @@ class PurchaseOperationsRequest(models.Model):
             'decided_at': fields.Datetime.now().isoformat(timespec='seconds') + 'Z',
         }
 
-    def _purchase_can_decide(self):
-        """Whether the caller is a current reviewer of this request, from the stage the request stands at."""
+    def _purchase_approved_earlier(self):
+        """Whether the caller already approved a stage of this cycle: the stages of one order need different people.
+
+        The engine would let one holder of the approver permission decide every stage of the default process, so a second
+        stage would check nothing. The stage reviews are rebuilt at every submission, so only this cycle's count.
+        """
         self.ensure_one()
-        return self.state == 'pending' and self.requester_id != self.env.user and bool(self._decidable_reviews())
+        return any(review.status == 'approved' and review.done_by == self.env.user for review in self.review_ids)
+
+    def _purchase_can_decide(self):
+        """Whether the caller is a current reviewer of this request who has not approved an earlier stage of it."""
+        self.ensure_one()
+        return (
+            self.state == 'pending' and self.requester_id != self.env.user
+            and bool(self._decidable_reviews()) and not self._purchase_approved_earlier()
+        )
 
     @api.model
     def _operations_target_values(self, process, target_id):

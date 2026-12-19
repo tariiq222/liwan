@@ -16,8 +16,12 @@ class TestPurchaseRecordRules(LiwanPurchaseCase):
         super().setUpClass()
         cls.order = cls.purchase_order()
         cls.branch_order = cls.purchase_order(cls.branch)
+        # A LiwanOS product carries no purchase tax (liwan_products_account clears it). Stock's default would give it the
+        # root company's tax, which a branch session cannot read under the company fence, and the order service never
+        # writes taxes, so the fixture must not carry one either.
         cls.goods = cls.env['product.product'].create({
-            'name': 'Rule goods', 'type': 'consu', 'purchase_ok': True, 'standard_price': 5.0,
+            'name': 'Rule goods', 'type': 'consu', 'purchase_ok': True, 'standard_price': 5.0, 'liwan_product': True,
+            'supplier_taxes_id': [Command.clear()],
         })
 
     def as_orm(self, user, record):
@@ -47,6 +51,8 @@ class TestPurchaseRecordRules(LiwanPurchaseCase):
         order.write({'partner_ref': 'ref'})
         order.order_line.write({'price_unit': 11.0})
         created = self.as_orm(self.buyer, self.env['purchase.order']).create({'partner_id': self.order.partner_id.id})
+        # Stock deletes only a cancelled order.
+        created.button_cancel()
         created.unlink()
         self.assertEqual(self.order.partner_ref, 'ref')
 
@@ -74,10 +80,15 @@ class TestPurchaseRecordRules(LiwanPurchaseCase):
 
     def test_the_company_where_the_capability_is_held_decides_for_a_user_of_two_companies(self):
         self.join_branch(self.reader, ['purchase.orders.read', 'purchase.orders.manage'], self.branch)
+        # The session company decides what a session may touch (the pin of the API does the same): the reader works in
+        # the branch where it buys, and in the root company where it only reads.
         reader = self.reader.with_context(allowed_company_ids=[self.company.id, self.branch.id])
-        self.as_orm(reader, self.branch_order).write({'partner_ref': 'branch'})
+        in_branch = self.branch_order.with_user(reader).with_company(self.branch)
+        in_branch.write({'partner_ref': 'branch'})
+        self.assertEqual(self.branch_order.partner_ref, 'branch')
+        in_root = self.order.with_user(reader).with_company(self.company)
         with self.assertRaises(AccessError):
-            self.as_orm(reader, self.order).write({'partner_ref': 'root'})
+            in_root.write({'partner_ref': 'root'})
 
     def test_a_receipts_only_user_validates_the_receipt_of_a_confirmed_order_as_itself(self):
         vendor = self.order.partner_id

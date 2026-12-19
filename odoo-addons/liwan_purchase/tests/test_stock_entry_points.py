@@ -35,7 +35,9 @@ class TestStockEntryPoints(TransactionCase):
         for name in ('quantity', 'picked', 'product_uom_qty', 'purchase_line_id', 'picking_id', 'state'):
             self.assertIn(name, move._fields, name)
         self.assertTrue(callable(getattr(move, '_is_purchase_return', None)))
-        self.assertIn('skip_backorder', inspect.getsource(type(picking)._pre_action_done_hook))
+        # Another module (SMS) overrides the hook last, so the attribute alone is not stock's: look through every override.
+        hooks = [inspect.getsource(klass.__dict__['_pre_action_done_hook']) for klass in type(picking).__mro__ if '_pre_action_done_hook' in klass.__dict__]
+        self.assertTrue(any('skip_backorder' in source for source in hooks))
 
     def test_the_report_engine_still_takes_the_data_the_pdf_route_passes(self):
         parameters = list(inspect.signature(type(self.env['ir.actions.report'])._render_qweb_pdf).parameters)

@@ -6,7 +6,8 @@
          multi-company rule has no notion of an operation:
          - read: the companies where the user holds purchase.orders.read;
          - write: the companies where they hold purchase.orders.manage, .approve or purchase.receipts.manage (the receiver
-           and the approver leave chatter on the order, which is a write); order lines follow the same sets;
+           and the approver leave chatter on the order, which is a write); order lines are written where they hold manage or
+           purchase.receipts.manage, never by an approver alone;
          - create and delete: the companies where they hold purchase.orders.manage.
          Users outside the capability group (the accountant who reads a bill's order) keep the stock rules alone.
          models/res_users.py holds the company sets. -->
@@ -51,10 +52,10 @@
         <field name="perm_unlink" eval="False"/>
     </record>
     <record id="rule_purchase_order_line_write" model="ir.rule">
-        <field name="name">liwan Purchase order lines: the companies where the user acts on an order (write)</field>
+        <field name="name">liwan Purchase order lines: the companies where the user buys or receives (write)</field>
         <field name="model_id" ref="purchase.model_purchase_order_line"/>
         <field name="groups" eval="[Command.link(ref('group_cap_purchase_orders_read'))]"/>
-        <field name="domain_force">[('company_id', 'in', user.liwan_purchase_write_company_ids.ids)]</field>
+        <field name="domain_force">[('company_id', 'in', user.liwan_purchase_line_write_company_ids.ids)]</field>
         <field name="perm_read" eval="False"/>
         <field name="perm_write" eval="True"/>
         <field name="perm_create" eval="False"/>

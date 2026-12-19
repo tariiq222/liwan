@@ -120,6 +120,8 @@ class LiwanPurchaseApprovalService(models.AbstractModel):
         if user in order._liwan_approval_subjects() or request.requester_id == user:
             _refuse('forbidden', 'the creator, the buyer and the sender of an order cannot decide it', status=403)
         lock_or_conflict(request, 'write')
+        if request._purchase_approved_earlier():
+            _refuse('forbidden', 'you approved an earlier stage of this order; another approver must decide the next one', status=403)
         if order._liwan_approval_digest() != request.purchase_digest:
             _refuse('approval_stale', 'the order changed after it was sent; withdraw the approval and send it again')
         try:

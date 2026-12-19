@@ -16,6 +16,8 @@ PERMISSION_DEPENDENCIES = {
 # The capabilities whose holder acts on an order in the ORM (a write), whatever the action: the buyer writes it, the
 # receiver records what arrived (and the chatter of that), the approver decides it.
 WRITE_PERMISSIONS = frozenset({ORDERS_MANAGE, ORDERS_APPROVE, RECEIPTS_MANAGE})
+# The capabilities whose holder changes the lines of an order: the approver decides an order, never what it holds.
+LINE_WRITE_PERMISSIONS = frozenset({ORDERS_MANAGE, RECEIPTS_MANAGE})
 
 
 class LiwanPurchaseAccessService(models.AbstractModel):
