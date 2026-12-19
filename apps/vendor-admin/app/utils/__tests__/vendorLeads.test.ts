@@ -52,6 +52,8 @@ describe('leads inbox helpers', () => {
     expect(leadRequestedLines({})).toEqual([])
     expect(leadRequestedLines({ app_ids: ['hr', 'finance'], users: 40, storage_gb: 50, extra_branches: 0 })).toEqual([
       { key: 'apps', value: 'hr · finance' }, { key: 'users', value: 40 }, { key: 'storage', value: 50 }, { key: 'branches', value: 0 }])
+    // The page names each application the way the console names it everywhere else.
+    expect(leadRequestedLines({ app_ids: ['hr', 'finance'] }, id => ({ hr: 'الموارد البشرية', finance: 'المالية' })[id] ?? id)).toEqual([{ key: 'apps', value: 'الموارد البشرية · المالية' }])
   })
   it('names a lead that already has a customer apart from a stale edit', () => {
     expect(leadErrorKey({ status: 409, data: { code: 'lead_already_linked' } })).toBe('vendor.leads.errors.alreadyLinked')

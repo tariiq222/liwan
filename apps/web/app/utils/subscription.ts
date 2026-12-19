@@ -1,4 +1,4 @@
-import { changeRequestBodySchema, daysBetween, riyadhDate, type ChangeRequestBody, type ChangeRequestTopic, type Money, type Order, type SubscriptionDisplayState, type SubscriptionState, type SubscriptionView, type TrialEndPreview, type UsageMetric, type UsageSnapshot } from '@liwan/commercial-contracts'
+import { changeRequestBodySchema, daysBetween, riyadhDate, type BranchSummary, type ChangeRequestBody, type ChangeRequestTopic, type Money, type Order, type SubscriptionDisplayState, type SubscriptionState, type SubscriptionView, type TrialEndPreview, type UsageMetric, type UsageSnapshot } from '@liwan/commercial-contracts'
 import { humanizeId } from '@liwan/ui/app/utils/humanizeId'
 import { safeSameAppPath } from '@liwan/ui/app/utils/safeReturnTo'
 import { canReachPath, type AccessIdentity } from './accessPolicy'
@@ -276,6 +276,17 @@ export function deletionErrorKey(code: unknown): string {
   return ['invalid_code', 'company_name_mismatch', 'rate_limited', 'deletion_pending', 'deletion_in_progress', 'tenant_retired', 'tenant_retiring', 'no_workspace', 'no_manager_address'].includes(String(code))
     ? `subscription.deletion.errors.${code}` : 'subscription.deletion.failed'
 }
+
+/**
+ * The extra branches the tenant manages alone are the ones its configuration already covers, and a change must leave the paid number as it is
+ * (the control plane enforces it). Room is what is still free: none while a paid branch exists.
+ */
+type BranchCounts = Pick<BranchSummary, 'free_extra_allowed' | 'free_extra_used' | 'paid'>
+export const branchRoom = (summary: BranchCounts): number => (summary.paid > 0 ? 0 : Math.max(0, summary.free_extra_allowed - summary.free_extra_used))
+/** Archiving is the tenant's own only while nothing is paid; once a paid branch exists any archive would change the paid number. */
+export const archiveCovered = (summary: BranchCounts): boolean => summary.paid === 0
+/** Restoring takes a place back, so it needs a free one. */
+export const restoreCovered = (summary: BranchCounts): boolean => branchRoom(summary) > 0
 
 /** The request panel opens over the subscription page; a tenant asks for a change here, it never changes or prices its own subscription. */
 export const CHANGE_REQUEST_PATH = '/subscription/requests/new'

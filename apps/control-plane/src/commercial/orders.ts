@@ -13,7 +13,7 @@ import { compilePurchasedEntitlement, unresolvedFreeBaseLock } from './free-base
 import { issueInvoiceFromQuote } from './invoices.js'
 import { enqueueOutbox } from './outbox.js'
 import { lookup } from './payments.js'
-import { reserveBranchesForOrder, restoreBranchesForOrder } from './branches.js'
+import { assertCoveredBranchChange, reserveBranchesForOrder, restoreBranchesForOrder } from './branches.js'
 import type { PaymentAdapter } from './payment-adapter.js'
 import { assertDowngradeFitsUsage } from './usage.js'
 
@@ -211,6 +211,12 @@ export async function acceptQuoteOn(client: PoolClient, input: AcceptQuoteReques
   // arriving against the trial configuration and the wait for the lapse would never end.
   if (new Date(quote.expires_at).getTime() <= now.getTime()) throw new CommercialHttpError('quote_expired', 422)
   const branchRequest = (await client.query('SELECT * FROM branch_quote_requests WHERE quote_id=$1', [quote.id])).rows[0]
+  // A customer places only a branch change its configuration already covers, whoever made the quote: checked here, under the subscription lock,
+  // against what is applied now, so a stale quote or a second request for the same place cannot pass the covered number.
+  if (principal.kind === 'customer' && branchRequest && subscription.applied_revision_id) {
+    const applied = (await client.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [subscription.applied_revision_id])).rows[0].snapshot
+    assertCoveredBranchChange(applied, { extra_branches: quote.requested_extra_branches, due_now_minor: quote.due_now.minor })
+  }
   const kind = branchRequest ? (branchRequest.adds.length ? 'branch_add' : branchRequest.restore.length ? 'branch_restore' : 'branch_archive') : quote.subscription_id && subscription.applied_revision_id ? 'change' : 'new'
   const previous = subscription.applied_revision_id ? (await client.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [subscription.applied_revision_id])).rows[0]?.snapshot : null
   // Only a new sale needs every revision sellable; a change keeps the revisions the subscription already applied.

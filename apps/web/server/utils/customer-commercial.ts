@@ -82,6 +82,8 @@ const ROUTES: Route[] = [
   // "I made the transfer": records a claim only; the vendor confirms the transfer by hand.
   { method: 'POST', pattern: /^invoices\/[A-Za-z0-9_-]{1,128}\/bank-transfer-claim$/ },
   { method: 'GET', pattern: /^branches$/ },
+  // The branches the configuration already covers: the control plane refuses anything that would change what is paid (403 self_change_disabled).
+  { method: 'POST', pattern: /^branch-quotes$/ },
   { method: 'GET', pattern: /^usage$/ },
   { method: 'POST', pattern: /^auto-renew$/ },
   // The customer's saved cards: a masked list, and removal (the control plane deletes the token at the provider first).
@@ -99,6 +101,7 @@ const NEEDS: Array<[RegExp, string, CustomerCommercialCapability]> = [
   [/^deletion\/(request|confirm|withdraw)$/, 'POST', 'tenant.delete'],
   [/^quotes$|^orders|^auto-renew$|^subscription\/(cancel|resume)$|^change-request$|^trial\/(convert|retry)$|^payment-methods\/[^/]+\/remove$/, 'POST', 'subscription.manage'],
   [/^invoices\/[^/]+\/bank-transfer-claim$/, 'POST', 'subscription.manage'],
+  [/^branch-quotes$/, 'POST', 'branches.manage'],
   [/^invoices|^payment-methods$/, 'GET', 'billing.read'],
   [/./, 'GET', 'subscription.read'],
 ]

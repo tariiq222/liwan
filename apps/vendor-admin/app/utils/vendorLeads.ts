@@ -36,10 +36,11 @@ const SOURCE_BADGES = Object.fromEntries(LEAD_SOURCES.map(source => [source, { t
 export const leadSourceBadge = (source: string): StatusBadgeEntry => statusBadgeEntry(SOURCE_BADGES, source)
 
 /** The topics and numbers a tenant asked for, as lines the page prints: a topic label key and the number when it has one. Never a price. */
-export function leadRequestedLines(requested: { app_ids?: string[]; users?: number; storage_gb?: number; extra_branches?: number } | undefined): { key: string; value: string | number }[] {
+/** An application is named by `appLabel` (the console's own app names), never by its raw key. */
+export function leadRequestedLines(requested: { app_ids?: string[]; users?: number; storage_gb?: number; extra_branches?: number } | undefined, appLabel: (id: string) => string = id => id): { key: string; value: string | number }[] {
   if (!requested) return []
   return [
-    ...(requested.app_ids?.length ? [{ key: 'apps', value: requested.app_ids.join(' · ') }] : []),
+    ...(requested.app_ids?.length ? [{ key: 'apps', value: requested.app_ids.map(appLabel).join(' · ') }] : []),
     ...(requested.users !== undefined ? [{ key: 'users', value: requested.users }] : []),
     ...(requested.storage_gb !== undefined ? [{ key: 'storage', value: requested.storage_gb }] : []),
     ...(requested.extra_branches !== undefined ? [{ key: 'branches', value: requested.extra_branches }] : []),

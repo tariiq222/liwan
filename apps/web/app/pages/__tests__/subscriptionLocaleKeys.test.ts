@@ -30,6 +30,7 @@ const FILES = [
   'app/components/subscription/PaymentMethodPanel.vue',
   'app/components/subscription/AutoRenewControl.vue',
   'app/pages/subscription/branches.vue',
+  'app/pages/subscription/branches/new.vue',
   'app/components/subscription/UsagePanel.vue',
   'app/components/subscription/TrialEndPanel.vue',
   'app/components/subscription/BranchSummary.vue',

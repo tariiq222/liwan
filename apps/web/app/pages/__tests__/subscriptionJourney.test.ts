@@ -45,12 +45,12 @@ describe('usage never shows unknown as 0', () => {
 describe('permission gating', () => {
   it('pages gate on customer capabilities and use hydration', () => {
     expect(page('requests/new.vue')).toContain('canRequest'); expect(page('requests/new.vue')).toContain('useHydrated')
-    expect(page('branches.vue')).toContain('canRequest'); expect(page('invoices/index.vue')).toContain("can('billing.read')")
+    expect(page('branches.vue')).toContain('canRequest'); expect(page('branches/new.vue')).toContain("can('branches.manage')"); expect(page('invoices/index.vue')).toContain("can('billing.read')")
     expect(read('app/components/subscription/AutoRenewControl.vue')).toContain('consent')
     expect(deriveCustomerCapabilities(['access.users.read'])).not.toContain('subscription.manage')
   })
   it('uses shared structure: page state, create panel, unsaved changes, the shared price breakdown', () => {
-    expect(overview()).toContain('SharedPageState'); expect(overview()).toContain('isMissing'); expect(page('requests/new.vue')).toContain('<SubscriptionOverview />')
+    expect(overview()).toContain('SharedPageState'); expect(overview()).toContain('isMissing'); expect(page('requests/new.vue')).toContain('<SubscriptionOverview />'); expect(page('branches/new.vue')).toContain('SharedCreatePanel')
     expect(page('requests/new.vue')).toContain('SharedCreatePanel'); expect(page('requests/new.vue')).toContain('SharedUnsavedChanges')
     // A tenant asks; it never prices: no quote, plan or catalog on the request panel.
     expect(page('requests/new.vue')).not.toMatch(/PriceBreakdown|api\.(quote|preview|catalog)|plan_revision/)
@@ -74,7 +74,7 @@ describe('permission gating', () => {
   })
   it('invoice page labels non-official invoices and has no physical RTL classes', () => {
     expect(readFileSync(resolve(root, '../../packages/commercial-ui/app/utils/invoiceDocument.ts'), 'utf8')).toContain('commercial.invoice.notOfficial')
-    for (const source of [overview(), ...['requests/new.vue', 'status.vue', 'branches.vue', 'invoices/index.vue', 'invoices/[id].vue'].map(page)]) expect(source).not.toMatch(/\b(ml|mr|pl|pr)-\d/)
+    for (const source of [overview(), ...['requests/new.vue', 'status.vue', 'branches.vue', 'branches/new.vue', 'invoices/index.vue', 'invoices/[id].vue'].map(page)]) expect(source).not.toMatch(/\b(ml|mr|pl|pr)-\d/)
   })
 })
 describe('idempotency and quote handling', () => {

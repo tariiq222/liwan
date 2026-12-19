@@ -14,7 +14,7 @@ import { assertNoCustomerIdentity, parseCustomerPrincipal, requireCapability } f
 import { parseBody } from './http.js'
 import { controlTenantForSigned } from './signed-tenant.js'
 import { getSubscription } from './subscriptions.js'
-import { createQuoteForCustomer } from './quotes.js'
+import { buildQuote, createQuoteForCustomer } from './quotes.js'
 import { convertTrial, startTrial } from './trial.js'
 import { acceptQuote, cancelOrder, cancelOrderBodySchema, customerOrderStatusView } from './orders.js'
 import { listInvoices, getCustomerInvoice } from './invoices.js'
@@ -22,7 +22,7 @@ import { planWire } from './plans.js'
 import { bundleWire } from './bundles.js'
 import { getRelease, latestPublishedRelease } from './catalog-releases.js'
 import { bankTransferInstructions, claimBankTransfer } from './bank-transfer.js'
-import { listBranches, requestedExtraBranches } from './branches.js'
+import { assertCoveredBranchChange, listBranches, requestedExtraBranches } from './branches.js'
 import { trialEndPreview } from './trial-preview.js'
 import { retryFreeBaseLock } from './free-base-lock.js'
 import { cancelAtPeriodEnd, resumeCancelled } from './cancellation.js'
@@ -53,7 +53,8 @@ export async function customerCatalog(pool: Pool, customerId: string) {
   return { plans: plans.map(r=>planWire(r)), bundles: bundles.map(r=>bundleWire(r)), release, ai_topup: await aiTopupCatalog(pool) }
 }
 const branchInput = z.strictObject({ add: z.array(z.strictObject({name:z.string().trim().min(1).max(200)})).default([]), archive: z.array(z.uuid()).default([]), restore: z.array(z.uuid()).default([]) })
-export async function createBranchQuote(pool: Pool, customerId: string, raw: string) {
+/** `coveredOnly` is the customer's: it may change only what its configuration already covers, never what it pays. */
+export async function createBranchQuote(pool: Pool, customerId: string, raw: string, options: { coveredOnly?: boolean } = {}) {
   const input = parseBody(raw,branchInput)
   if ([input.add, input.archive, input.restore].filter(list => list.length).length > 1) throw new CommercialHttpError('mixed_branch_change_unsupported',422)
   const view = await getSubscription(pool,customerId)
@@ -61,7 +62,13 @@ export async function createBranchQuote(pool: Pool, customerId: string, raw: str
   const current = view.applied
   const count = await requestedExtraBranches(pool,{subscription_id:view.id,add:input.add.length,archive:input.archive,restore:input.restore})
   const bought = { users: Number(current.entitlement.features['users.limit']), storage_mb: Number(current.entitlement.features['storage.limit_mb']) }
-  const quote = await createQuoteForCustomer(pool,{customer_id:customerId,branchArchiveIds:input.archive,request:{kind:'change',plan_revision_id:current.plan_revision_id,bundle_revision_ids:current.bundle_revision_ids,terms_revision_id:current.terms_revision_id,cadence:current.cadence,requested_extra_branches:count,requested_users:bought.users,requested_storage_mb:bought.storage_mb,expected_subscription_revision:view.revision}})
+  const quoteInput = {customer_id:customerId,branchArchiveIds:input.archive,request:{kind:'change' as const,plan_revision_id:current.plan_revision_id,bundle_revision_ids:current.bundle_revision_ids,terms_revision_id:current.terms_revision_id,cadence:current.cadence,requested_extra_branches:count,requested_users:bought.users,requested_storage_mb:bought.storage_mb,expected_subscription_revision:view.revision}}
+  if (options.coveredOnly) {
+    // Refused before anything is stored: the paid number must not move and the total must be zero.
+    assertCoveredBranchChange(current,{extra_branches:count})
+    assertCoveredBranchChange(current,{extra_branches:count,due_now_minor:(await buildQuote(pool,quoteInput)).due_now.minor})
+  }
+  const quote = await createQuoteForCustomer(pool,quoteInput)
   await pool.query('INSERT INTO branch_quote_requests(quote_id,subscription_id,adds,archive,restore,quoted_paid) VALUES($1,$2,$3,$4,$5,$6)',[quote.id,view.id,JSON.stringify(input.add),JSON.stringify(input.archive),JSON.stringify(input.restore),Math.max(0,count-current.included_extra_branches)])
   return quote
 }
@@ -226,6 +233,7 @@ export async function customerHttp(pool: Pool, config: Config, input: CustomerIn
     return {status:200,data:await claimBankTransfer(pool,{invoice_id:transferClaim[1]!,customer_id:customerId,body:parseBody(input.raw,z.unknown())})}
   }
   if(m==='GET'&&path==='/branches'){requireCapability(principal,'subscription.read');const view=await getSubscription(pool,customerId);return {status:200,data:await listBranches(pool,view.id)}}
+  if(m==='POST'&&path==='/branch-quotes'){requireCapability(principal,'branches.manage');return {status:201,data:await createBranchQuote(pool,customerId,input.raw,{coveredOnly:true})}}
   if(m==='GET'&&path==='/usage'){requireCapability(principal,'subscription.read');const view=await getSubscription(pool,customerId);const features=view.applied?.entitlement.features??{};const limits=Object.fromEntries(Object.entries(features).filter(([,v])=>v===null||typeof v==='number')) as Record<string,number|null>;return {status:200,data:await getUsage(pool,{tenant_id:principal.tenant_id!,limits})}}
   if(m==='GET'&&path==='/payment-methods'){requireCapability(principal,'billing.read');const items=await listPaymentMethods(pool,customerId);return {status:200,data:{items,total:items.length}}}
   const removal=/^\/payment-methods\/([^/]+)\/remove$/.exec(path)

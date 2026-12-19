@@ -6,6 +6,18 @@ import { unresolvedFreeBaseLock } from './free-base.js'
 
 type Db = Pool | PoolClient
 
+/** What a customer pays for beyond the extra branches its configuration includes. */
+export const paidExtraBranches = (count: number, included: number): number => Math.max(0, count - included)
+
+/**
+ * A customer manages alone only the branches its configuration already covers: the paid number stays exactly as applied.
+ * Anything that changes what it pays goes to sales (403 `self_change_disabled`).
+ */
+export function assertCoveredBranchChange(applied: { extra_branch_count: number; included_extra_branches: number }, requested: { extra_branches: number; due_now_minor?: number }): void {
+  const same = paidExtraBranches(requested.extra_branches, applied.included_extra_branches) === paidExtraBranches(applied.extra_branch_count, applied.included_extra_branches)
+  if (!same || (requested.due_now_minor ?? 0) !== 0) throw new CommercialHttpError('self_change_disabled', 403)
+}
+
 const toBranch = (r: any): Branch => ({
   id: r.id, subscription_id: r.subscription_id, tenant_id: r.tenant_id ?? '', name: r.name, kind: r.kind,
   billing: r.billing, state: r.state, odoo_company_id: r.odoo_company_id ?? null, order_id: r.order_id ?? null,

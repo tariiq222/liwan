@@ -61,7 +61,7 @@ test('a tenant request shows its topics, its numbers and its customer, and offer
   const request = page.getByTestId('lead-request')
   await expect(request).toContainText('المستخدمون')
   await expect(request).toContainText('40')
-  await expect(request).toContainText('finance')
+  await expect(request).toContainText('المالية'); await expect(request).not.toContainText('finance')
   await expect(page.getByTestId('lead-customer-link')).toContainText('شركة النخيل للمقاولات')
   await expect(page.getByTestId('lead-customer-requests')).toHaveAttribute('href', /\/leads\?customer_id=00000000-0000-4000-8000-0000000000c1/)
   await expect(page.getByTestId('lead-customer-form')).toHaveCount(0)

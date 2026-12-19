@@ -203,8 +203,9 @@ describe('customer commercial BFF', () => {
     expect(customerRoute('GET', 'invoices/inv-1/bank-transfers')).toBeNull()
     // 'invoices/bank-transfer' is indistinguishable from an invoice id named bank-transfer, and answers 404 upstream.
     expect(customerRoute('GET', 'invoices/inv-1/bank-transfer/x')).toBeNull()
-    // Nor does a customer quote a branch change: that is the sales team's to do.
-    expect(customerRoute('POST', 'branch-quotes')).toBeNull()
+    // A customer quotes a branch change its configuration covers; the control plane refuses any other (403 self_change_disabled).
+    expect(customerRoute('POST', 'branch-quotes')).toEqual({ upstream: '/v1/customer/branch-quotes', needs: 'branches.manage' })
+    expect(customerRoute('GET', 'branch-quotes')).toBeNull()
     // Only the request for a change is open to a read-only account.
     for (const [method, rest] of [['POST', 'orders'], ['POST', 'quotes'], ['POST', 'subscription/cancel'], ['POST', 'auto-renew'], ['POST', 'trial/convert'], ['POST', 'deletion/request']] as const) expect(customerRoute(method, rest)?.readOnlyOk, `${method} ${rest}`).toBeUndefined()
     expect(customerRoute('GET', '../vendor/plans')).toBeNull()
@@ -572,10 +573,21 @@ describe('root company only: workspace deletion and subscription writes', () => 
     expect(deletion).toHaveBeenCalledOnce()
   })
 
-  it('has no route for a branch session to quote its own branch changes: the sales team answers a request for one', async () => {
+  it('still lets a branch session quote its own branch changes, which buys nothing', async () => {
     const raw = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/branch-quotes', body: '{"add":[]}' })
-    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 404 })
-    expect(raw).not.toHaveBeenCalled()
+    vi.mocked($fetch).mockResolvedValueOnce(branch(ADMIN))
+    expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
+    expect(raw).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the refusal of a branch change that would alter what is paid, and refuses a read-only account the quote', async () => {
+    const refused = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/branch-quotes', body: '{"add":[{"name":"x"}]}' })
+    refused.mockRejectedValueOnce(Object.assign(new Error('refused'), { statusCode: 403, data: { code: 'self_change_disabled', message: 'x' } }))
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'self_change_disabled' } })
+    const readOnly = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/branch-quotes', body: '{"add":[]}' })
+    vi.mocked($fetch).mockResolvedValueOnce({ ...branch(ADMIN), read_only: true })
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'user_read_only' } })
+    expect(readOnly).not.toHaveBeenCalled()
   })
 
   it('forwards the same calls for a root company session', async () => {

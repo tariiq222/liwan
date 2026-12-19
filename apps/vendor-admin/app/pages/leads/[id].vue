@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { LEAD_STATUSES, type LeadStatus } from '@liwan/commercial-contracts'
+import { tierLabel } from '@/utils/catalogLabels'
 import { isLeadConflict, leadErrorKey, leadRequestedLines, leadsReturnTo, leadSourceBadge, leadStatusBadge } from '@/utils/vendorLeads'
 import { formatBusinessDateTime } from '@/utils/vendorTime'
 import { useVendorLeads } from '@/composables/useVendorLeads'
 definePageMeta({ capability: 'vendor.leads.manage' })
-const { t } = useI18n(); const route = useRoute(); const hydrated = useHydrated(); const api = useVendorLeads()
+const { t, te } = useI18n(); const route = useRoute(); const hydrated = useHydrated(); const api = useVendorLeads()
 const id = computed(() => String(route.params.id))
 const backTo = computed(() => leadsReturnTo(route.query.returnTo))
 const { data, error, pending, refresh } = await useAsyncData(() => `vendor:lead:${id.value}`, () => api.lead(id.value))
@@ -28,7 +29,7 @@ const dirty = computed(() => Boolean(data.value) && (statusDraft.value !== data.
 const badge = computed(() => (data.value ? leadStatusBadge(data.value.status) : null))
 const sourceBadge = computed(() => (data.value ? leadSourceBadge(data.value.source) : null))
 // What a tenant asked for: the topics, and the numbers it named. Never a price.
-const requestedLines = computed(() => leadRequestedLines(data.value?.request?.requested))
+const requestedLines = computed(() => leadRequestedLines(data.value?.request?.requested, id => tierLabel(id, undefined, t, te)))
 // The customer was linked: the lead comes back with its customer and a new revision, so the controls restart from it.
 function linked(lead: typeof data.value) { data.value = lead }
 
