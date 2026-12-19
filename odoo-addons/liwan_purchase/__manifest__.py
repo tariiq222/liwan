@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 {
     'name': 'liwan Purchasing',
-    'summary': 'liwan platform: the Purchasing application — /api/v1/purchase records',
+    'summary': 'liwan platform: the Purchasing application — /api/v1/purchase orders, receiving and settings',
     'version': '19.0.1.0.0',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
@@ -15,6 +15,7 @@
         'security/purchase_capability_groups.xml',
         'security/purchase_rules.xml',
         'security/ir.model.access.csv',
+        'data/purchase_settings.xml',
         'data/purchase_access_permissions.xml',
     ],
     'installable': True,

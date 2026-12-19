@@ -1,11 +1,21 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
 
-PERMISSIONS = frozenset({'purchase.records.read', 'purchase.records.manage'})
-EMPLOYEE_PERMISSIONS = frozenset({'purchase.records.read'})
+READ = 'purchase.orders.read'
+ORDERS_MANAGE = 'purchase.orders.manage'
+ORDERS_APPROVE = 'purchase.orders.approve'
+RECEIPTS_MANAGE = 'purchase.receipts.manage'
+SETTINGS_MANAGE = 'purchase.settings.manage'
+
+BUYER_PERMISSIONS = frozenset({READ, ORDERS_MANAGE})
+RECEIVER_PERMISSIONS = frozenset({READ, RECEIPTS_MANAGE})
+PERMISSIONS = BUYER_PERMISSIONS | RECEIVER_PERMISSIONS | {ORDERS_APPROVE, SETTINGS_MANAGE}
 PERMISSION_DEPENDENCIES = {
-    'purchase.records.manage': {'purchase.records.read'},
+    key: {READ} for key in (ORDERS_MANAGE, ORDERS_APPROVE, RECEIPTS_MANAGE, SETTINGS_MANAGE)
 }
+# The capabilities whose holder acts on an order in the ORM (a write), whatever the action: the buyer writes it, the
+# receiver records what arrived (and the chatter of that), the approver decides it.
+WRITE_PERMISSIONS = frozenset({ORDERS_MANAGE, ORDERS_APPROVE, RECEIPTS_MANAGE})
 
 
 class LiwanPurchaseAccessService(models.AbstractModel):
@@ -28,20 +38,12 @@ class LiwanPurchaseAccessService(models.AbstractModel):
     def _liwan_builtin_role_grants(self):
         grants = super()._liwan_builtin_role_grants()
         for role_xmlid, keys in (
+            ('liwan_purchase.role_purchase_buyer', BUYER_PERMISSIONS),
+            ('liwan_purchase.role_purchase_receiver', RECEIVER_PERMISSIONS),
             ('liwan_purchase.role_purchase_manager', PERMISSIONS),
-            ('liwan_core.role_employee', EMPLOYEE_PERMISSIONS),
         ):
             grants[role_xmlid] = grants.get(role_xmlid, set()) | keys
         return grants
-
-    @api.model
-    def _liwan_legacy_capability_keys(self, user):
-        keys = super()._liwan_legacy_capability_keys(user)
-        if user.has_group('liwan_purchase.group_purchase_manager'):
-            keys |= PERMISSIONS
-        if user.has_group('liwan_core.group_employee'):
-            keys |= EMPLOYEE_PERMISSIONS
-        return keys
 
     @api.model
     def _liwan_legacy_admin_roles(self):

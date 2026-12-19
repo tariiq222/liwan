@@ -5,6 +5,7 @@ result summary. The registries belong to liwan_api, so the application declares 
 liwan_ai, which offers and runs the tools when it is installed."""
 from odoo import api, models
 
+from .access_service import READ
 from odoo.addons.liwan_api.models.ai_tool_registry import PAGE_SCHEMA, read_tool
 
 OWNER = 'liwan_purchase'
@@ -16,22 +17,23 @@ PURCHASE_AGENT = {
     'feature_key': FEATURE,
     'name_ar': 'وكيل المشتريات',
     'name_en': 'Purchasing agent',
-    'description_ar': 'سجلات المشتريات',
-    'description_en': 'The Purchasing records',
-    'instructions_ar': 'أنت وكيل المشتريات. اقرأ السجلات بالأدوات واعرضها كما أعادها النظام.',
-    'instructions_en': 'You are the Purchasing agent. Read the records with your tools and show them as the system returned them.',
+    'description_ar': 'أوامر الشراء واستلامها',
+    'description_en': 'The purchase orders and their receipt',
+    'instructions_ar': 'أنت وكيل المشتريات. اقرأ أوامر الشراء بالأدوات واعرضها كما أعادها النظام.',
+    'instructions_en': 'You are the Purchasing agent. Read the purchase orders with your tools and show them as the system returned them.',
     'pages': ['purchase'],
     'sensitive_fields': [],
 }
 
+# The list route and its serializer belong to the order service (models/purchase_order.py, serializers/order.py).
 PURCHASE_AI_TOOLS = (
     read_tool(
-        OWNER, FEATURE, 'purchase.list_records', 'purchase.records.read',
-        ('يعرض سجلات المشتريات', 'List the Purchasing records'),
-        '/api/v1/purchase/records',
+        OWNER, FEATURE, 'purchase.list_orders', READ,
+        ('يعرض أوامر الشراء', 'List the purchase orders'),
+        '/api/v1/purchase/orders',
         {'limit': PAGE_SCHEMA},
         {'limit': '$limit'},
-        ['items[].id', 'items[].name', 'total'],
+        ['items[].number', 'items[].vendor.name', 'items[].state', 'items[].amount_total', 'items[].currency.name', 'total'],
     ),
 )
 
