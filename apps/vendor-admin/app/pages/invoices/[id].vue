@@ -86,7 +86,8 @@ const requestUnits = computed(() => parseUnitsUsed(requestUnitsUsed.value))
 const requestUnitsError = computed(() => (requestNeedsUnits.value && requestUnitsUsed.value.trim() && requestUnits.value === null ? t('vendor.invoices.refund.request.unitsUsedInvalid') : undefined))
 const requestValid = computed(() => validRefundReason(requestReason.value) && (!requestNeedsUnits.value || requestUnits.value !== null))
 function openRequest() { begin(() => { requestOpen.value = true; requestReason.value = ''; requestUnitsUsed.value = ''; requestFailure.value = undefined }) }
-function closeRequest() { requestOpen.value = false; requestReason.value = ''; requestUnitsUsed.value = ''; requestFailure.value = undefined }
+function resetRequest() { requestOpen.value = false; requestReason.value = ''; requestUnitsUsed.value = '' }
+function closeRequest() { resetRequest(); requestFailure.value = undefined }
 async function requestRefund() {
   if (!hydrated.value || requestBusy.value || !canRequestRefund.value || !requestValid.value || !data.value) return
   requestBusy.value = true; requestFailure.value = undefined
@@ -137,7 +138,8 @@ function openTransfer() {
     transferStart.value = { amount: start.amount, valueDate: start.valueDate }
   })
 }
-function closeTransfer() { transferOpen.value = false; transferFailure.value = undefined }
+function resetTransfer() { transferOpen.value = false }
+function closeTransfer() { resetTransfer(); transferFailure.value = undefined }
 async function recordTransfer() {
   const amount = transferParsed.value
   if (!hydrated.value || transferBusy.value || !canBilling.value || !transferValid.value || !data.value || !('minor' in amount)) return
@@ -155,6 +157,8 @@ const reviewPending = computed(() => review.value?.state === 'pending')
 const unpaid = computed(() => data.value?.status === 'issued' && !reviewPending.value)
 const showRecordTransfer = computed(() => canSales.value && unpaid.value)
 const showConfirmTransfer = computed(() => canBilling.value && unpaid.value)
+watch(showRecordTransfer, shown => { if (!shown) resetRecord() })
+watch(showConfirmTransfer, shown => { if (!shown) resetTransfer() })
 const reviewAccess = computed(() => transferReviewState(review.value, { canReview: canBilling.value && !unavailable.value, accountId: me.value?.id }))
 const receiptFile = useReceiptDownload()
 const recordedOutcome = ref<RecordedTransferResult | null>(null)
@@ -186,7 +190,8 @@ function openRecord() {
     recordStart.value = { amount: start.amount, valueDate: start.valueDate }
   })
 }
-function closeRecord() { recordOpen.value = false; recordFile.value = null; fileInput.value?.reset(); recordFailure.value = undefined }
+function resetRecord() { recordOpen.value = false; recordFile.value = null; fileInput.value?.reset() }
+function closeRecord() { resetRecord(); recordFailure.value = undefined }
 function chooseReceipt(event: Event) { recordFile.value = (event.target as HTMLInputElement).files?.[0] ?? null }
 async function recordWithReceipt() {
   const amount = recordParsed.value
@@ -212,8 +217,11 @@ const reviewValid = computed(() => reviewMode.value === 'approve' || (reviewMode
 const rejectConsequenceKey = computed(() => `vendor.invoices.transferReview.reject.consequence.${review.value?.activated ? 'activated' : 'held'}`)
 const approveHintKey = computed(() => `vendor.invoices.transferReview.approve.hint.${review.value?.activated ? 'activated' : 'held'}`)
 function openReview(mode: 'approve' | 'reject') { begin(() => { reviewMode.value = mode; reviewReason.value = undefined; reviewFailure.value = undefined; reviewResult.value = null }) }
-function closeReview() { reviewMode.value = null; reviewReason.value = undefined; reviewFailure.value = undefined }
-watch(() => reviewAccess.value.kind, kind => { if (kind !== 'available') closeReview() })
+function resetReview() { reviewMode.value = null; reviewReason.value = undefined }
+function closeReview() { resetReview(); reviewFailure.value = undefined }
+// When a block stops being offered (a review began, or another reviewer decided first), its open form and typed draft go with it, as the void form's do,
+// so no invisible draft stays dirty or comes back later. The refusal that caused it stays on screen: it is shown outside the block.
+watch(() => reviewAccess.value.kind, kind => { if (kind !== 'available') resetReview() })
 async function reviewTransfer() {
   if (!hydrated.value || reviewBusy.value || reviewAccess.value.kind !== 'available' || !reviewValid.value || !data.value || !reviewMode.value) return
   reviewBusy.value = true; reviewFailure.value = undefined
@@ -275,7 +283,7 @@ async function recordRefund() {
 // server still lets the operator record. When a refresh stops offering one, it closes and its text goes, as the void form's watcher does below.
 const requestFormShown = computed(() => requestOpen.value && canRequestRefund.value)
 const refundFormShown = computed(() => refundNoteId.value !== null && canRecordRefund.value && Boolean(data.value?.adjustments.some(note => note.id === refundNoteId.value && note.manual_record_allowed)))
-watch(requestFormShown, shown => { if (!shown) closeRequest() })
+watch(requestFormShown, shown => { if (!shown) resetRequest() })
 watch(refundFormShown, shown => { if (!shown) closeRefund() })
 // One draft at a time: opening a form closes the others, after asking when the open one holds typed input.
 const stuckForm = ref<{ note: string; action: 'release' | 'record' } | null>(null)
@@ -345,8 +353,15 @@ const badge = computed(() => (data.value ? invoiceStatusBadge(data.value.status,
         <UButton color="primary" variant="soft" size="sm" :disabled="!hydrated || requestBusy || !canRequestRefund" :aria-describedby="requestBlock ? 'refund-request-blocked' : undefined" data-testid="request-refund-action" :data-refund-kind="topupMode ? 'ai-topup' : 'invoice'" @click="openRequest">{{ t(`${requestKey}.action`) }}</UButton>
         <p v-if="requestBlock" id="refund-request-blocked" class="text-sm text-muted" data-testid="refund-request-blocked">{{ requestBlockText }}</p>
       </div>
-      <UAlert v-if="requestFailure" class="mt-3" color="error" variant="subtle" :title="requestFailure" data-testid="request-refund-failure" />
     </SharedRecordSection>
+
+    <!-- Refusals sit outside the blocks they came from: a block that disappears (a review began, another reviewer decided first) must not take its refusal along. -->
+    <div class="space-y-3" aria-live="polite">
+      <UAlert v-if="requestFailure" color="error" variant="subtle" role="alert" :title="requestFailure" data-testid="request-refund-failure" />
+      <UAlert v-if="recordFailure" color="error" variant="subtle" role="alert" :title="recordFailure" data-testid="record-transfer-failure" />
+      <UAlert v-if="transferFailure" color="error" variant="subtle" role="alert" :title="transferFailure" data-testid="transfer-failure" />
+      <UAlert v-if="reviewFailure" color="error" variant="subtle" role="alert" :title="reviewFailure" data-testid="transfer-review-failure" />
+    </div>
 
     <!-- One section for both ways a transfer is entered: sales records it with the customer's receipt (finance reviews it later), finance confirms that the money is already in the account. -->
     <SharedRecordSection v-if="showRecordTransfer || showConfirmTransfer" :title="t('vendor.invoices.bankTransfer.title')" data-testid="bank-transfer-section">
@@ -368,7 +383,6 @@ const badge = computed(() => (data.value ? invoiceStatusBadge(data.value.status,
             </div>
           </SharedInlineConfirm>
           <UButton v-else color="primary" size="sm" :disabled="!hydrated || recordBusy" data-testid="record-transfer-action" @click="openRecord">{{ t('vendor.invoices.recordedTransfer.action') }}</UButton>
-          <UAlert v-if="recordFailure" class="mt-3" color="error" variant="subtle" role="alert" :title="recordFailure" data-testid="record-transfer-failure" />
             </div>
         <div v-if="showConfirmTransfer" class="space-y-3 pt-6 first:pt-0" data-testid="confirm-transfer-block">
           <h3 class="font-medium">{{ t('vendor.invoices.bankTransfer.confirm.title') }}</h3>
@@ -386,7 +400,6 @@ const badge = computed(() => (data.value ? invoiceStatusBadge(data.value.status,
             </div>
           </SharedInlineConfirm>
           <UButton v-else :color="canSales ? 'neutral' : 'primary'" :variant="canSales ? 'outline' : 'soft'" size="sm" :disabled="!hydrated || transferBusy" data-testid="bank-transfer-action" @click="openTransfer">{{ t('vendor.invoices.transfer.action') }}</UButton>
-          <UAlert v-if="transferFailure" class="mt-3" color="error" variant="subtle" :title="transferFailure" data-testid="transfer-failure" />
             </div>
       </div>
     </SharedRecordSection>
@@ -429,7 +442,6 @@ const badge = computed(() => (data.value ? invoiceStatusBadge(data.value.status,
             <UButton color="error" variant="soft" size="sm" :disabled="!hydrated" data-testid="reject-transfer-action" @click="openReview('reject')">{{ t('vendor.invoices.transferReview.reject.action') }}</UButton>
           </div>
         </template>
-        <UAlert v-if="reviewFailure" class="mt-3" color="error" variant="subtle" role="alert" :title="reviewFailure" data-testid="transfer-review-failure" />
       </template>
     </SharedRecordSection>
 

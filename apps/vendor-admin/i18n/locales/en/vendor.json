@@ -2389,9 +2389,7 @@
         },
         "recordedBy": "Recorded by",
         "reviewedBy": "Reviewed by",
-        "reviewedAt": "Reviewed on",
         "reason": "Rejection reason",
-        "receipt": "Receipt",
         "download": "Download the receipt",
         "replacement": "Open the replacement invoice",
         "financeOnly": "Only finance can approve or reject this transfer.",
@@ -2499,8 +2497,7 @@
         "payment_state": "Payment",
         "invoice_status": "Invoice",
         "subscription_state": "Subscription",
-        "review_state": "Review",
-        "replacement_invoice_id": "Replacement invoice"
+        "review_state": "Review"
       },
       "change": "{from} to {to}",
       "values": {
@@ -2532,10 +2529,7 @@
           "suspended": "Suspended",
           "cancelled": "Cancelled"
         }
-      },
-      "loadError": "The process log could not be loaded.",
-      "noAccess": "You do not have permission to read the process log.",
-      "downloadFailed": "The receipt could not be downloaded."
+      }
     }
   }
 }

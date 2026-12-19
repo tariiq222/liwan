@@ -2389,9 +2389,7 @@
         },
         "recordedBy": "سجّلها",
         "reviewedBy": "راجعها",
-        "reviewedAt": "تاريخ المراجعة",
         "reason": "سبب الرفض",
-        "receipt": "الإيصال",
         "download": "تنزيل الإيصال",
         "replacement": "فتح الفاتورة البديلة",
         "financeOnly": "المالية وحدها توافق على هذه الحوالة أو ترفضها.",
@@ -2499,8 +2497,7 @@
         "payment_state": "الدفع",
         "invoice_status": "الفاتورة",
         "subscription_state": "الاشتراك",
-        "review_state": "المراجعة",
-        "replacement_invoice_id": "الفاتورة البديلة"
+        "review_state": "المراجعة"
       },
       "change": "من {from} إلى {to}",
       "values": {
@@ -2532,10 +2529,7 @@
           "suspended": "موقوف",
           "cancelled": "ملغى"
         }
-      },
-      "loadError": "تعذّر تحميل سجل العملية.",
-      "noAccess": "ليست لديك صلاحية قراءة سجل العملية.",
-      "downloadFailed": "تعذّر تنزيل الإيصال."
+      }
     }
   }
 }

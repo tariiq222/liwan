@@ -306,7 +306,7 @@ export async function claimOf(pool: Pick<Pool, 'query'>, invoiceId: string): Pro
   return claimView((await pool.query(`SELECT ${CLAIM_COLUMNS} FROM bank_transfer_claims WHERE invoice_id=$1 AND value_date IS NOT NULL`, [invoiceId])).rows[0])
 }
 
-/** What a customer sees to make a transfer: the amount, the invoice reference, the vendor's own account, its own claim, if any, and whether a receipt sales recorded for it is under review (never what sales typed). */
+/** What a customer sees to make a transfer: the amount, the invoice reference, the vendor's own account (null only while a receipt waits for review with no account configured), its own claim, if any, and whether a receipt sales recorded for it is under review (never what sales typed). */
 export async function bankTransferInstructions(pool: Pool, input: { invoice_id: string; customer_id?: string }): Promise<BankTransferInstructions> {
   const args: unknown[] = [input.invoice_id]
   let where = 'id=$1'
@@ -314,9 +314,11 @@ export async function bankTransferInstructions(pool: Pool, input: { invoice_id: 
   const invoice = (await pool.query(`SELECT * FROM invoices WHERE ${where}`, args)).rows[0]
   if (!invoice) throw new CommercialHttpError('not_found', 404)
   const account = bankAccountOf(await billingSettings(pool))
-  if (!account) throw new CommercialHttpError('bank_account_unavailable', 409)
+  const underReview: boolean = (await pool.query(`SELECT ${claimUnderReviewSql('$1')} AS waiting`, [invoice.id])).rows[0].waiting
+  // With no account the customer is still told that a receipt waits for finance (there is nothing else to show); otherwise it is not available.
+  if (!account && !underReview) throw new CommercialHttpError('bank_account_unavailable', 409)
   return { invoice_id: invoice.id as string, status: invoice.status as InvoiceStatus, reference: (invoice.number ?? invoice.id) as string,
     amount_minor: Number(invoice.total_minor), currency: invoice.currency as string, exponent: Number(invoice.exponent),
     bank: account, claim: await claimOf(pool, invoice.id),
-    transfer_under_review: (await pool.query(`SELECT ${claimUnderReviewSql('$1')} AS waiting`, [invoice.id])).rows[0].waiting }
+    transfer_under_review: underReview }
 }

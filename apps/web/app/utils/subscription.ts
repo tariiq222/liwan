@@ -413,7 +413,8 @@ export interface BankTransferInstructionsLike {
   amount_minor: number
   currency: string
   exponent: number
-  bank: { account_name: string; account_number: string; iban: string; instructions_ar: string; instructions_en: string }
+  /** Null only while a receipt waits for review and the vendor has no account configured. */
+  bank: { account_name: string; account_number: string; iban: string; instructions_ar: string; instructions_en: string } | null
 }
 export type BankTransferOutcome<T extends BankTransferInstructionsLike> =
   | { kind: 'not_requested' }

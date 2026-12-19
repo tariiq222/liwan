@@ -142,11 +142,13 @@ export const bankTransferClaimSchema = z.strictObject({
 })
 /**
  * GET /v1/customer/invoices/{id}/bank-transfer: how to pay one invoice by transfer. `claim` is only what the customer said itself;
- * `transfer_under_review` says a receipt the sales team recorded waits for finance, without what they typed.
+ * `transfer_under_review` says a receipt the sales team recorded waits for finance, without what they typed. `bank` is null only in
+ * that case with no bank account configured: the answer is then still 200, so the customer learns about the review (otherwise it is 409
+ * `bank_account_unavailable`).
  */
 export const bankTransferInstructionsSchema = z.strictObject({
   invoice_id: z.string(), status: invoiceStatusSchema, reference: z.string(), amount_minor: z.number().int(), currency: z.string(), exponent: z.number().int(),
-  bank: z.strictObject({ account_name: z.string(), account_number: z.string(), iban: z.string(), instructions_ar: z.string(), instructions_en: z.string() }),
+  bank: z.strictObject({ account_name: z.string(), account_number: z.string(), iban: z.string(), instructions_ar: z.string(), instructions_en: z.string() }).nullable(),
   claim: bankTransferClaimSchema.nullable(),
   transfer_under_review: z.boolean(),
 })

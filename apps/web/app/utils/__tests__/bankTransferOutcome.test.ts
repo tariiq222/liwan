@@ -187,6 +187,11 @@ describe('a transfer recorded with a receipt, and the due date a rejection moves
     expect(html).not.toContain('BANK-REF')
   })
 
+  it('says the receipt is under review even when the vendor has no bank account configured (the details come back with a null bank)', async () => {
+    const html = await render({ bank: null, transfer_under_review: true })
+    expect(html).toContain('data-testid="bank-transfer-review"'); expect(html).not.toContain('data-testid="bank-transfer"'); expect(html).not.toContain('data-testid="bank-transfer-claim"')
+  })
+
   it('keeps the claim form and says nothing of a review when no receipt is waiting', async () => {
     const html = await render({})
     expect(html).not.toContain('data-testid="bank-transfer-review"')

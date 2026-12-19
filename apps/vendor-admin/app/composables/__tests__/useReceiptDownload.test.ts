@@ -9,6 +9,7 @@ const ID = '00000000-0000-4000-8000-0000000000aa'
 
 describe('useReceiptDownload', () => {
   it('fetches the receipt as bytes and hands it to the browser as a named download', async () => {
+    vi.stubGlobal('useSessionEnded', () => vi.fn())
     const raw = vi.fn(async () => ({ _data: new Blob(['%PDF-1']), headers: new Headers({ 'content-disposition': `attachment; filename="receipt-${ID}.pdf"` }) }))
     vi.stubGlobal('$fetch', Object.assign(vi.fn(), { raw }))
     const click = vi.fn()
@@ -24,8 +25,12 @@ describe('useReceiptDownload', () => {
     expect(failureKey.value).toBeNull()
   })
 
-  it('reports a refusal with its own message and downloads nothing', async () => {
-    vi.stubGlobal('$fetch', Object.assign(vi.fn(), { raw: vi.fn(async () => { throw { statusCode: 410, data: { code: 'receipt_content_deleted' } } }) }))
+  // What a real fetch with responseType 'blob' throws: the error body is a Blob, not parsed JSON.
+  const blobError = (status: number, code: string) => ({ statusCode: status, response: { status, _data: new Blob([JSON.stringify({ code })], { type: 'application/json' }) } })
+
+  it('reads the code out of a Blob error body and shows the right message, downloading nothing', async () => {
+    vi.stubGlobal('useSessionEnded', () => vi.fn())
+    vi.stubGlobal('$fetch', Object.assign(vi.fn(), { raw: vi.fn(async () => { throw blobError(410, 'receipt_content_deleted') }) }))
     const click = vi.fn()
     vi.stubGlobal('document', { createElement: () => ({ click }) })
     const { download, busyId, failureKey } = useReceiptDownload()
@@ -33,5 +38,23 @@ describe('useReceiptDownload', () => {
     expect(failureKey.value).toBe('vendor.pricing.errors.receipt_content_deleted')
     expect(click).not.toHaveBeenCalled()
     expect(busyId.value).toBeNull()
+  })
+
+  it('ends the session on a 401, as every other call does, and says nothing of a deleted file', async () => {
+    const ended = vi.fn()
+    vi.stubGlobal('useSessionEnded', () => ended)
+    vi.stubGlobal('$fetch', Object.assign(vi.fn(), { raw: vi.fn(async () => { throw blobError(401, 'unauthorized') }) }))
+    const { download, failureKey } = useReceiptDownload()
+    await download(ID)
+    expect(ended).toHaveBeenCalledOnce()
+    expect(failureKey.value).toBe('vendor.pricing.errors.unauthorized')
+  })
+
+  it('falls back to the generic message when the error body is not JSON', async () => {
+    vi.stubGlobal('useSessionEnded', () => vi.fn())
+    vi.stubGlobal('$fetch', Object.assign(vi.fn(), { raw: vi.fn(async () => { throw { statusCode: 502, response: { status: 502, _data: new Blob(['<html>']) } } }) }))
+    const { download, failureKey } = useReceiptDownload()
+    await download(ID)
+    expect(failureKey.value).toBe('vendor.pricing.errors.generic')
   })
 })

@@ -390,6 +390,17 @@ suite('receipts, recorded transfers, their review and the process log', () => {
       expect((await bankTransferInstructions(pool, { invoice_id: other.invoice.id })).claim).toMatchObject({ sender_reference: 'Sara' })
       await pool.query("UPDATE billing_settings SET bank_account_name='',bank_account_number='',bank_iban='' WHERE singleton")
     })
+    it('with no bank account configured the customer is still told about a receipt under review, and otherwise gets bank_account_unavailable', async () => {
+      await pool.query("UPDATE billing_settings SET bank_account_name='',bank_account_number='',bank_iban='' WHERE singleton")
+      const deal = await unpaid()
+      await expect(bankTransferInstructions(pool, { invoice_id: deal.invoice.id, customer_id: deal.customer })).rejects.toMatchObject({ code: 'bank_account_unavailable', status: 409 })
+      await record(deal.invoice)
+      const answer = bankTransferInstructionsSchema.parse(await bankTransferInstructions(pool, { invoice_id: deal.invoice.id, customer_id: deal.customer }))
+      expect(answer).toMatchObject({ bank: null, claim: null, transfer_under_review: true })
+      // The review ends (rejected): nothing waits, so the usual refusal comes back.
+      await reject(deal.invoice.id)
+      await expect(bankTransferInstructions(pool, { invoice_id: deal.invoice.id, customer_id: deal.customer })).rejects.toMatchObject({ code: 'bank_account_unavailable' })
+    })
     it('approving and rejecting at the same moment decide once', async () => {
       for (let round = 0; round < 4; round++) {
         const deal = await unpaid(); await record(deal.invoice)
