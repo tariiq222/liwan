@@ -20,7 +20,7 @@ function trialOrderKey(customerId: string) {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-${((parseInt(h[16]!, 16) & 3) | 8).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`
 }
 
-type TrialInput = { customer_id: string; request: unknown; principal: Principal; now?: Date; waitForFirstLogin?: boolean }
+type TrialInput = { customer_id: string; request: unknown; principal: Principal; now?: Date }
 
 export async function startTrial(pool: Pool, input: TrialInput) {
   const result = await transaction(pool, client => startTrialOn(client, input))
