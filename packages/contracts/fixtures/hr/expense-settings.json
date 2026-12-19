@@ -1,0 +1,11 @@
+{
+  "claim_approval": "manager",
+  "claim_threshold": 100.0,
+  "currency": "SAR",
+  "custody": "off",
+  "custody_limit_per_employee": null,
+  "process": null,
+  "receipt_required": "always",
+  "receipt_threshold": null,
+  "revision": 1
+}

@@ -1,0 +1,16 @@
+{
+  "date": "2026-01-01T00:00:00Z",
+  "id": 1,
+  "location": {
+    "id": 3,
+    "name": "INVR/Stock"
+  },
+  "name": "SP/00005",
+  "product": {
+    "id": 2,
+    "name": "Scrap goods"
+  },
+  "quantity": 3.0,
+  "reason": "Dropped in the aisle",
+  "unit": "Units"
+}

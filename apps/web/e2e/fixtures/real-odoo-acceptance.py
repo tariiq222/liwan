@@ -153,6 +153,10 @@ def seed(environment, output):
         accounts[key] = {'login': EXTRA_ACCOUNTS[key][0], 'password': EXTRA_ACCOUNTS[key][2]}
         devices[key] = environment['liwan.login.device']._liwan_issue(user, 'acceptance')[1]
 
+    # The acceptance workspace is pre-populated; close the first-run setup wizard so `/` lands directly on Today.
+    access_actor = environment['res.users'].search([('login', '=', accounts['access_actor']['login'])], limit=1)
+    company.with_user(access_actor).with_company(company)._liwan_set_setup_closed(True)
+
     member = environment['res.users'].search([('login', '=', accounts['access_member']['login'])], limit=1)
     member_employee = environment['hr.employee'].search([('user_id', '=', member.id)], limit=1)
     if not member_employee:

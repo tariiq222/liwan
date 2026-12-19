@@ -4,6 +4,9 @@ import LeaveSettingsForm from '@/components/hr/LeaveSettingsForm.vue'
 import ShiftSettingsForm from '@/components/hr/shifts/ShiftSettingsForm.vue'
 import InsuranceProvidersCard from '@/components/hr/insurance/InsuranceProvidersCard.vue'
 import InsuranceSettingsForm from '@/components/hr/insurance/InsuranceSettingsForm.vue'
+import ExpenseCategoriesCard from '@/components/hr/expenses/ExpenseCategoriesCard.vue'
+import ExpenseFinanceSettingsForm from '@/components/hr/expenses/ExpenseFinanceSettingsForm.vue'
+import ExpenseSettingsForm from '@/components/hr/expenses/ExpenseSettingsForm.vue'
 import WarningSettingsForm from '@/components/hr/warnings/WarningSettingsForm.vue'
 import WarningTypesCard from '@/components/hr/warnings/WarningTypesCard.vue'
 import EosCaseMapTable from '@/components/hr/payroll/EosCaseMapTable.vue'
@@ -14,6 +17,7 @@ import BankProfileForm from '@/components/hr/payroll/BankProfileForm.vue'
 import GosiRateTable from '@/components/hr/payroll/GosiRateTable.vue'
 import PayrollGeneralSettingsForm from '@/components/hr/payroll/PayrollGeneralSettingsForm.vue'
 import { ApiError } from '@/composables/useApi'
+import { useOperationProcesses } from '@/composables/operations/useOperations'
 import { isTruncated } from '@/utils/payrollFinanceSettings'
 import type { HrEosCase } from '@liwan/contracts'
 import { saveErrorMessage } from '@/utils/formFeedback'
@@ -61,6 +65,37 @@ async function reloadWarningTypes() {
   if (result.isError) throw result.error
 }
 const canManageWarnings = computed(() => can('hr.warnings.manage'))
+const canConfigExpenses = computed(() => can('hr.expenses.config'))
+const expenseSettings = useHrExpenseSettings(() => shows('expenses'))
+const expenseCategories = useHrExpenseCategories('all', () => shows('expenses'))
+async function reloadExpenseSettings() {
+  const result = await expenseSettings.refetch()
+  if (result.isError) throw result.error
+  if (!result.data) throw new Error(t('errors.generic'))
+  return result.data
+}
+async function reloadExpenseCategories() {
+  const result = await expenseCategories.refetch()
+  if (result.isError) throw result.error
+}
+// The approval process of a claim is picked among the published operations processes of its kind; without the right to read processes the current one is shown as it is.
+const canReadProcesses = computed(() => can('operations.requests.read'))
+const operationProcesses = useOperationProcesses({ published: 1, limit: 100 }, () => shows('expenses') && canReadProcesses.value)
+const expenseProcesses = computed(() => canReadProcesses.value
+  ? (operationProcesses.data.value?.items ?? []).filter(process => process.execution_kind === 'hr_expense_claim').map(({ id, name }) => ({ id, name }))
+  : null)
+const expenseFinance = useHrExpenseFinanceSettings(() => shows('expenses'))
+const expenseFinanceSettings = computed(() => expenseFinance.data.value)
+async function reloadExpenseFinance() {
+  const response = await expenseFinance.refetch({ throwOnError: true })
+  if (!response.data) throw new Error(t('errors.generic'))
+  return response.data
+}
+// A refusal (403) or a missing bridge (404) hides the accounting part; any other failure is shown with a retry.
+const expenseFinanceError = computed(() => {
+  const failure = expenseFinance.error.value
+  return failure instanceof ApiError && (failure.status === 403 || failure.status === 404) ? null : failure
+})
 const insuranceSettings = useHrInsuranceSettings(() => shows('insurance'))
 const insuranceProviders = useHrInsuranceProviders('all', () => shows('insurance'))
 async function reloadInsuranceSettings() {
@@ -106,7 +141,11 @@ const financeError = computed(() => {
 })
 const canSetup = computed(() => can('finance.setup.manage'))
 const canAnalytic = computed(() => can('finance.analytic.manage'))
-const lookups = useHrPayrollFinanceLookups({ mapping: () => shows('payroll') && !!financeSettings.value && canSetup.value, analytic: () => shows('payroll') && !!financeSettings.value && (canSetup.value || canAnalytic.value) })
+// The expense categories pick their accounts from the same finance lookups, once the expense accounting part answers.
+const lookups = useHrPayrollFinanceLookups({
+  mapping: () => (shows('payroll') && !!financeSettings.value && canSetup.value) || (shows('expenses') && !!expenseFinanceSettings.value),
+  analytic: () => (shows('payroll') && !!financeSettings.value && (canSetup.value || canAnalytic.value)) || (shows('expenses') && !!expenseFinanceSettings.value),
+})
 const truncated = computed(() => [lookups.accounts, lookups.journals, lookups.analyticAccounts].some(lookup => isTruncated(lookup.data.value)))
 const centers = useHrPayrollCostCenters(() => shows('payroll') && !!financeSettings.value)
 const setCenter = useSetHrPayrollCostCenter()
@@ -208,6 +247,30 @@ function retry() {
         </div>
       </SharedRecordSection>
     </SharedPageState>
+    </section>
+    <section v-if="shows('expenses')" v-show="inTab('expenses')" id="expenses" class="liwan-settings-anchor grid gap-(--liwan-gap-card)">
+      <SharedPageState empty-icon="i-lucide-settings" :loading="expenseSettings.isLoading.value" :error="expenseSettings.data.value ? null : expenseSettings.error.value" :empty="!expenseSettings.data.value" @retry="expenseSettings.refetch">
+        <ExpenseSettingsForm v-if="expenseSettings.data.value" :settings="expenseSettings.data.value" :can-edit="canConfigExpenses" :processes="expenseProcesses" :reload-settings="reloadExpenseSettings" />
+      </SharedPageState>
+      <SharedPageState empty-icon="i-lucide-settings" :loading="expenseCategories.isLoading.value" :error="expenseCategories.data.value ? null : expenseCategories.error.value" :empty="!expenseCategories.data.value" @retry="expenseCategories.refetch">
+        <ExpenseCategoriesCard
+          v-if="expenseCategories.data.value"
+          :categories="expenseCategories.data.value.items"
+          :can-edit="canConfigExpenses"
+          :accounts="expenseFinanceSettings ? lookups.accounts.data.value?.items ?? null : null"
+          :analytic-accounts="expenseFinanceSettings ? lookups.analyticAccounts.data.value?.items ?? null : null"
+          :reload-categories="reloadExpenseCategories"
+        />
+      </SharedPageState>
+      <SharedPageState v-if="expenseFinanceError" :error="expenseFinanceError" @retry="expenseFinance.refetch" />
+      <ExpenseFinanceSettingsForm
+        v-if="expenseFinanceSettings"
+        :settings="expenseFinanceSettings"
+        :can-edit="canSetup"
+        :journals="lookups.journals.data.value?.items ?? null"
+        :accounts="lookups.accounts.data.value?.items ?? null"
+        :reload-settings="reloadExpenseFinance"
+      />
     </section>
     <section v-if="shows('branch-access')" v-show="inTab('branch-access')" id="branch-access" class="liwan-settings-anchor">
       <BranchStrictCard scope="hr" path="/api/v1/hr/branch-strictness" :can-read="can('hr.employees.manage')" :can-edit="can('hr.employees.manage')" />

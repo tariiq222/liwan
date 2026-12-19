@@ -1,0 +1,149 @@
+{
+  "items": [
+    {
+      "date": "2026-01-01T00:00:00Z",
+      "destination": {
+        "id": 5,
+        "name": "INVR/Stock/Ledger shelf"
+      },
+      "id": 1,
+      "kind": "internal",
+      "picking": {
+        "id": 2,
+        "name": "INVR/INT/00001"
+      },
+      "product": {
+        "id": 3,
+        "name": "Ledger goods"
+      },
+      "quantity": 3.0,
+      "reference": "INVR/INT/00001",
+      "source": {
+        "id": 4,
+        "name": "INVR/Stock"
+      },
+      "state": "done",
+      "unit": "Units"
+    },
+    {
+      "date": "2026-01-01T00:00:00Z",
+      "destination": {
+        "id": 7,
+        "name": "Inventory adjustment"
+      },
+      "id": 6,
+      "kind": "scrap",
+      "picking": null,
+      "product": {
+        "id": 3,
+        "name": "Ledger goods"
+      },
+      "quantity": 1.0,
+      "reference": "SP/00002",
+      "source": {
+        "id": 4,
+        "name": "INVR/Stock"
+      },
+      "state": "done",
+      "unit": "Units"
+    },
+    {
+      "date": "2026-01-01T00:00:00Z",
+      "destination": {
+        "id": 7,
+        "name": "Inventory adjustment"
+      },
+      "id": 8,
+      "kind": "adjustment",
+      "picking": null,
+      "product": {
+        "id": 3,
+        "name": "Ledger goods"
+      },
+      "quantity": 3.0,
+      "reference": "Stock count",
+      "source": {
+        "id": 4,
+        "name": "INVR/Stock"
+      },
+      "state": "done",
+      "unit": "Units"
+    },
+    {
+      "date": "2026-01-01T00:00:00Z",
+      "destination": {
+        "id": 11,
+        "name": "Customers"
+      },
+      "id": 9,
+      "kind": "delivery",
+      "picking": {
+        "id": 10,
+        "name": "INVR/OUT/00002"
+      },
+      "product": {
+        "id": 3,
+        "name": "Ledger goods"
+      },
+      "quantity": 2.0,
+      "reference": "INVR/OUT/00002",
+      "source": {
+        "id": 4,
+        "name": "INVR/Stock"
+      },
+      "state": "assigned",
+      "unit": "Units"
+    },
+    {
+      "date": "2026-01-01T00:00:00Z",
+      "destination": {
+        "id": 11,
+        "name": "Customers"
+      },
+      "id": 12,
+      "kind": "delivery",
+      "picking": {
+        "id": 13,
+        "name": "INVR/OUT/00001"
+      },
+      "product": {
+        "id": 3,
+        "name": "Ledger goods"
+      },
+      "quantity": 5.0,
+      "reference": "INVR/OUT/00001",
+      "source": {
+        "id": 4,
+        "name": "INVR/Stock"
+      },
+      "state": "done",
+      "unit": "Units"
+    },
+    {
+      "date": "2026-01-01T00:00:00Z",
+      "destination": {
+        "id": 4,
+        "name": "INVR/Stock"
+      },
+      "id": 14,
+      "kind": "receipt",
+      "picking": {
+        "id": 15,
+        "name": "INVR/IN/00001"
+      },
+      "product": {
+        "id": 3,
+        "name": "Ledger goods"
+      },
+      "quantity": 20.0,
+      "reference": "INVR/IN/00001",
+      "source": {
+        "id": 16,
+        "name": "Vendors"
+      },
+      "state": "done",
+      "unit": "Units"
+    }
+  ],
+  "total": 6
+}

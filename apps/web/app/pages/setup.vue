@@ -3,8 +3,9 @@ import type { SetupOutcome, SetupStepKey } from '@liwan/contracts'
 import SetupStepItem from '@/components/setup/SetupStepItem.vue'
 import { handledVisibleSteps, isBranchSession, isVisibleSetupComplete, SETUP_STEP_COUNT, setupTargetAccess, visibleSetupSteps } from '@/composables/setup/setupSteps'
 import { useChangeSetupProgress, useSetupProgress } from '@/composables/setup/useSetupProgress'
+import { isSetupSaas, useSetupWizard } from '@/composables/setup/useSetupWizard'
 
-// The first-run checklist: six steps, each linking to the page that owns its work, with done and skip, and a finish
+// The first-run checklist: seven steps, each linking to the page that owns its work, with done and skip, and a finish
 // action that closes the wizard. The route is open to whoever holds `settings.company.manage` (the route guard); the
 // wizard belongs to the root company, so a branch session gets the "not available here" state and sends no request.
 type PendingAction =
@@ -19,14 +20,16 @@ usePageHeader(() => t('setup.title'))
 useHead(() => ({ title: `${t('setup.title')} — ${t('app.productName')}` }))
 const hydrated = useHydrated()
 const inBranch = computed(() => isBranchSession(me.value))
+const commercialEnabled = computed(() => me.value !== null && isSetupSaas(me.value.commercial?.mode))
 const { data: progress, isLoading, error, refetch } = useSetupProgress(() => !inBranch.value)
 const change = useChangeSetupProgress()
+const { openWizard } = useSetupWizard()
 const pending = ref<PendingAction>(null)
 const closed = computed(() => progress.value?.closed_at != null)
-const steps = computed(() => (progress.value ? visibleSetupSteps(me.value, progress.value) : []))
+const steps = computed(() => (progress.value ? visibleSetupSteps(me.value, progress.value, { commercialEnabled: commercialEnabled.value }) : []))
 const total = computed(() => steps.value.length || SETUP_STEP_COUNT)
-const complete = computed(() => (progress.value ? (steps.value.length > 0 ? isVisibleSetupComplete(me.value, progress.value) : progress.value.complete === true) : false))
-const done = computed(() => (progress.value ? handledVisibleSteps(me.value, progress.value) : 0))
+const complete = computed(() => (progress.value ? (steps.value.length > 0 ? isVisibleSetupComplete(me.value, progress.value, { commercialEnabled: commercialEnabled.value }) : progress.value.complete === true) : false))
+const done = computed(() => (progress.value ? handledVisibleSteps(me.value, progress.value, { commercialEnabled: commercialEnabled.value }) : 0))
 
 function toggleClosed() {
   if (change.isPending.value) return
@@ -54,6 +57,17 @@ function stepChange(step: SetupStepKey, outcome: SetupOutcome | null) {
   <SharedPageContainer data-testid="setup-page">
     <SharedPageHeader :title="t('setup.title')" :description="t('setup.description')" icon="i-lucide-list-checks">
       <template #actions>
+        <UButton
+          v-if="progress && !closed"
+          color="neutral"
+          variant="outline"
+          icon="i-lucide-sparkles"
+          :label="t('setup.actions.openInteractive')"
+          :disabled="!hydrated"
+          class="pointer-coarse:min-h-11"
+          data-testid="setup-open-wizard"
+          @click="openWizard({ progress })"
+        />
         <UButton
           v-if="progress"
           :color="closed || complete ? 'neutral' : 'primary'"
@@ -134,7 +148,7 @@ function stepChange(step: SetupStepKey, outcome: SetupOutcome | null) {
             :step-key="step.key"
             :index="index + 1"
             :outcome="step.outcome"
-            :access="setupTargetAccess(me, step.key)"
+            :access="setupTargetAccess(me, step.key, { commercialEnabled })"
             :busy="change.isPending.value"
             :loading-action="pending?.kind === 'step' && pending.step === step.key ? pending.action : null"
             :disabled="closed"

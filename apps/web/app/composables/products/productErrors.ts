@@ -6,10 +6,10 @@ interface Refusal { status?: number; code?: string; field?: string; details?: un
 export type ProductFormField = 'name' | 'type' | 'list_price' | 'description' | 'image' | 'taxes'
 const FORM_FIELDS: readonly string[] = ['name', 'type', 'list_price', 'description', 'image', 'taxes'] satisfies readonly ProductFormField[]
 
-/** The form field a create or edit refusal belongs to; null for any other refusal. */
+/** The form field a create or edit refusal belongs to; null for any other refusal, and for `product_in_use`, whose reason is the top alert's. */
 export function productFormField(error: unknown): ProductFormField | null {
   const failure = error as Refusal | null
-  if (failure?.status !== 422 || !failure.field || !FORM_FIELDS.includes(failure.field)) return null
+  if (failure?.status !== 422 || failure.code === 'product_in_use' || !failure.field || !FORM_FIELDS.includes(failure.field)) return null
   return failure.field as ProductFormField
 }
 
@@ -35,4 +35,12 @@ export function productManagedReason(error: unknown): ProductManagedElsewhere | 
 export function isProductSharingTransferRequired(error: unknown): boolean {
   const failure = error as Refusal | null
   return failure?.status === 409 && failure.code === 'sharing_transfer_required'
+}
+
+/** The locale key of a refused inventory-tracking or type change: the product still holds stock or has open moves. */
+export function productInventoryRefusalKey(error: unknown): string | null {
+  const failure = error as Refusal | null
+  if (failure?.status !== 422) return null
+  if (failure.code === 'product_in_use') return 'products.form.errors.productInUse'
+  return null
 }

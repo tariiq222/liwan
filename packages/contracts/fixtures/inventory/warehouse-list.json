@@ -1,0 +1,31 @@
+{
+  "items": [
+    {
+      "code": "Inven",
+      "company": {
+        "id": 2,
+        "name": "Inventory branch"
+      },
+      "id": 1,
+      "name": "Inventory branch",
+      "stock_location": {
+        "id": 3,
+        "name": "Inven/Stock"
+      }
+    },
+    {
+      "code": "INVB",
+      "company": {
+        "id": 2,
+        "name": "Inventory branch"
+      },
+      "id": 4,
+      "name": "Warehouse INVB",
+      "stock_location": {
+        "id": 5,
+        "name": "INVB/Stock"
+      }
+    }
+  ],
+  "total": 2
+}

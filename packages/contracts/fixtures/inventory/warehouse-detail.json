@@ -1,0 +1,13 @@
+{
+  "code": "INVR",
+  "company": {
+    "id": 2,
+    "name": "My Company"
+  },
+  "id": 1,
+  "name": "Warehouse INVR",
+  "stock_location": {
+    "id": 3,
+    "name": "INVR/Stock"
+  }
+}

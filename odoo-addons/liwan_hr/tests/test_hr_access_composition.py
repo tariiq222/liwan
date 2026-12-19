@@ -5,6 +5,7 @@ from odoo.tests import TransactionCase, new_test_user, tagged
 
 from odoo.addons.liwan_hr.models.access_service import (
     EMPLOYEE_HR_PERMISSIONS,
+    EXPENSE_PERMISSIONS,
     HR_PERMISSION_DEPENDENCIES,
     HR_PERMISSIONS,
     PAYROLL_OFFBOARDING_PERMISSIONS,
@@ -90,7 +91,7 @@ class TestHrAccessComposition(TransactionCase):
         owned = HR_PERMISSIONS | PRIVATE_HR_PERMISSIONS
         self.assertEqual((len(HR_PERMISSIONS), len(PRIVATE_HR_PERMISSIONS), len(owned)), (21, 4, 25))
         self.assertLessEqual(HR_AREA_PERMISSIONS, owned)
-        self.assertEqual({key for key, item in catalog.items() if item['owner'] == 'liwan_hr'}, set(owned) | PAYROLL_PERMISSIONS)
+        self.assertEqual({key for key, item in catalog.items() if item['owner'] == 'liwan_hr'}, set(owned) | PAYROLL_PERMISSIONS | EXPENSE_PERMISSIONS)
         permissions = self.Permission.search([('key', 'in', sorted(owned))])
         self.assertEqual(len(permissions), 25)
         xmlids = permissions.get_external_id()

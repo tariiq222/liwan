@@ -53,6 +53,11 @@ application declares its AI agent and tools in its own addon (see `liwan_ai` bel
   `409 tax_mode_locked` once stock would refuse the change. A new establishment starts at "price includes tax",
   and every purchase tax without an override is set to "tax added" at install and after a chart is loaded. It has
   no `sudo()`.
+- `odoo-addons/liwan_api_stock` (bridge, rank 5, `auto_install` on `liwan_api` and stock `stock`) owns the
+  invariant that every company, branches and archived ones included, has one warehouse: stock creates one for
+  the first company only, so `res.company.create` creates the missing one through stock's own
+  `stock.warehouse.create` and `post_init_hook` backfills the existing companies. It defines no model and has no
+  `sudo()`.
 - `odoo-addons/liwan_notify` (shared service, rank 3) owns the notification bell:
   the generic `mail.message` columns `liwan_notification`, `liwan_notification_kind`
   and `liwan_notification_key` with its unique index, the `liwan.notify.registry`
@@ -147,6 +152,12 @@ application declares its AI agent and tools in its own addon (see `liwan_ai` bel
   resolver and finds no officer holding the leave approval capability answers 422 `no_reviewer` naming
   the permission HR must grant; any other stage that resolves no reviewer keeps the engine's generic
   stage message.
+  It also owns the expenses and custody section (`/api/v1/hr/expenses`, features `hr.expenses` and `hr.custody`,
+  capabilities `hr.expenses.submit|approve|post|config` and `hr.custody.manage`, role `expense_officer`):
+  expense categories, expense claims with receipts that follow the company receipt policy, approval of a
+  claim through the claim approval process of `liwan_approval_service`, and employee custody (draft, edit,
+  cancel). It is native: no stock `hr_expense` and no OCA `hr-expense` are used. Claim and custody settings
+  are tenant settings (approval mode and threshold, receipt policy, custody option and limit per employee).
 - `odoo-addons/liwan_crm` (application, rank 4) owns the CRM: opportunities, calls and follow-up over stock
   `crm` and OCA `crm_phonecall`, the `/api/v1/crm` routes, their serializers, `crm.enabled`, the `crm.*`
   capabilities and their groups, and the opportunity custom-field definition of the current company. It knows
@@ -286,6 +297,15 @@ application declares its AI agent and tools in its own addon (see `liwan_ai` bel
   Only the match between a run's salaries payable and its salary payment is protected from
   unreconciling; a wrong bank-statement match on that payment is undone through Odoo's own
   unreconcile.
+- `odoo-addons/liwan_hr_expense_finance` (bridge, rank 5, `auto_install`) is installed whenever `liwan_hr`
+  and `liwan_finance` both are. It adds the accounting side of the expenses section of `liwan_hr`: the journal and
+  the payable and custody accounts (`/api/v1/hr/expenses/finance-settings`), the expense account and cost center
+  of each category, the states `posted` and `paid` of a claim and `issued` and `closed` of a custody, and the routes
+  that preview and post a claim, pay an out-of-pocket claim, issue a custody, take money back and close it
+  (`/api/v1/hr/expenses/claims/<id>/posting-preview|post|payment`, `/api/v1/hr/expenses/custody/<id>/issue|returns|close`).
+  It posts through the finance posting gate with the kinds `expense_entry` and `expense_payment`, defines no model
+  of its own and uses no `sudo()`. The claimant never posts or pays their own claim, and the holder of a custody
+  never issues, takes back or closes it.
 - `odoo-addons/liwan_appointments` (Appointments, `/api/v1/appointments`, rank 4) depends on the shared service
   `liwan_payments` and brings OCA `sale_resource_booking` with it. It owns whether a booking type takes online
   payment (in full or a deposit) and the product that sells it; a booking of a paying type is held by an online

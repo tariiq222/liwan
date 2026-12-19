@@ -13,6 +13,12 @@ describe('productFormField', () => {
     expect(productFormField(new ApiError(422, 'invalid', 'bad'))).toBeNull()
     expect(productFormField(new ApiError(403, 'forbidden', 'no', 'name'))).toBeNull()
   })
+
+  it('leaves a product_in_use refusal on the type field to the top alert', () => {
+    const refusal = { status: 422, code: 'product_in_use', field: 'type' }
+    expect(productFormField(refusal)).toBeNull()
+    expect(productAlertVisible(refusal, new Set<ProductFormField>(['name', 'type']))).toBe(true)
+  })
 })
 
 describe('productAlertVisible', () => {

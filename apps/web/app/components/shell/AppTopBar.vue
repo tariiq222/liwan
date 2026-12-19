@@ -3,6 +3,7 @@ import AssistantButton from '@/components/shell/AssistantButton.vue'
 import GlobalSearch from '@/components/shell/GlobalSearch.vue'
 import AppUserMenu from '@/components/shell/AppUserMenu.vue'
 import NotificationCenter from '@/components/notifications/NotificationCenter.vue'
+import SetupHeaderBar from '@/components/setup/SetupHeaderBar.vue'
 import { goKeyTargets } from '@/composables/nav/paletteModel'
 import { useNav, type ShellContextLink } from '@/composables/nav/shellModules'
 import { pinnedCreateLinks } from '@/composables/nav/sidebarModel'
@@ -10,11 +11,10 @@ import { clickPageCreate, createShortcutTarget, focusListSearch } from '@/compos
 import { useShellModel } from '@/composables/useShellModel'
 import { useShellShortcuts } from '@/composables/useShellShortcuts'
 
-// The flat 68px top bar, start to end: the ⌘K command palette (which also opens any application), the assistant, the
-// notifications, and the user menu at the far end. It also hosts the shell's one keyboard listener
+// The flat 68px top bar, start to end: the ⌘K command palette, the setup completion pill (while setup is open),
+// the assistant, the notifications, and the user menu at the far end. It also hosts the shell's one keyboard listener
 // (useShellShortcuts). On a phone the bar shows the product mark beside the search icon.
-// The application tool panels left this bar (DESIGN.md §3, 2026-11-21): the sidebar's core-app row and the phone tab
-// bar already open those pages and carry their numbers, so a second button with the same icon and count read as two.
+// Application tool panels left this bar (DESIGN.md §3, 2026-11-21); the sidebar core row and phone tab bar carry them.
 const { t } = useI18n()
 const route = useRoute()
 const { can } = useAccess()
@@ -57,7 +57,7 @@ useShellShortcuts({
       <span v-if="locationLabel" class="liwan-shell-location truncate font-semibold">{{ locationLabel }}</span>
     </template>
     <template #search><GlobalSearch /></template>
-    <template #end>
+    <template #end><SetupHeaderBar />
       <AssistantButton />
       <ShellCallChip />
       <div v-if="can('liwan.notifications')" class="liwan-tools" role="group" :aria-label="t('nav.tools')">

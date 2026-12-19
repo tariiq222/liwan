@@ -29,6 +29,7 @@ class ResCompany(models.Model):
         # its warnings manager's first visit (`_liwan_ensure_for_caller`).
         if self.env.su:
             companies._liwan_ensure_warning_types()
+            companies._liwan_ensure_expenses()
         return companies
 
     def write(self, vals):
@@ -93,6 +94,12 @@ class ResCompany(models.Model):
         """Give each company the seeded warning types it does not have yet (install, migration, provisioning)."""
         for company in self:
             self.env['liwan.hr.warning.type']._liwan_seed(company)
+
+    def _liwan_ensure_expenses(self):
+        """Give each company the expense settings (a branch copies its parent's) and the seeded categories it lacks."""
+        self.env['liwan.hr.expense.settings']._liwan_provision(self)
+        for company in self:
+            self.env['liwan.hr.expense.category']._liwan_seed(company)
 
     def _liwan_ensure_payroll_structure(self):
         """Give every company its own copy of the shipped Saudi payroll structure, once.

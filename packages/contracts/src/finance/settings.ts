@@ -79,7 +79,7 @@ export const FinanceCreditLimitModeSchema = z.enum(['off', 'warn', 'block'])
  */
 export const FinanceCreditOpenChequesSchema = z.enum(['count', 'ignore'])
 
-export const FinancePostingKindSchema = z.enum(['customer_invoice', 'vendor_bill', 'payment', 'entry', 'payroll_entry', 'salary_payment'])
+export const FinancePostingKindSchema = z.enum(['customer_invoice', 'vendor_bill', 'payment', 'entry', 'payroll_entry', 'salary_payment', 'expense_entry', 'expense_payment'])
 export const FinanceSegregationModeSchema = z.enum(['off', 'creator_cannot_post', 'create_approve_post'])
 export const FinanceApprovalModeSchema = z.enum(['off', 'always', 'above_threshold'])
 export const FinanceInvoiceDateOnPostSchema = z.enum(['keep', 'set_at_post'])
@@ -113,6 +113,9 @@ const policyMap = z.object({
   // Contributed by liwan_hr_finance; absent when not installed or not visible in scope.
   payroll_entry: FinancePostingPolicySchema.optional(),
   salary_payment: FinancePostingPolicySchema.optional(),
+  // Contributed by liwan_hr_expense_finance; absent when not installed or not visible in scope.
+  expense_entry: FinancePostingPolicySchema.optional(),
+  expense_payment: FinancePostingPolicySchema.optional(),
 }).strict()
 
 const policyPatch = z.object({
@@ -122,6 +125,8 @@ const policyPatch = z.object({
   entry: FinancePostingPolicyPatchSchema.optional(),
   payroll_entry: FinancePostingPolicyPatchSchema.optional(),
   salary_payment: FinancePostingPolicyPatchSchema.optional(),
+  expense_entry: FinancePostingPolicyPatchSchema.optional(),
+  expense_payment: FinancePostingPolicyPatchSchema.optional(),
 }).strict().refine(hasChanges, PATCH_MESSAGE)
 
 const inheritableSettings = z.object({
@@ -220,7 +225,8 @@ export const FinanceSettingsPatchSchema = settingsChanges.extend({
     }
   }
   if (patch.modules?.approvals === true && patch.payment_posting_mode === 'immediate'
-    && (needsSeparateActor(patch.policy?.payment) || needsSeparateActor(patch.policy?.salary_payment))) {
+    && (needsSeparateActor(patch.policy?.payment) || needsSeparateActor(patch.policy?.salary_payment)
+      || needsSeparateActor(patch.policy?.expense_payment))) {
     issue(['payment_posting_mode'], 'Use draft_then_post with a payment policy that requires another actor')
   }
 })

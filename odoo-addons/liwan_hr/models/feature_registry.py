@@ -62,6 +62,18 @@ class LiwanHrFeatureRegistry(models.AbstractModel):
                 'owner': 'liwan_hr',
                 'module': 'liwan_hr',
             },
+            {
+                'key': 'hr.expenses',
+                'type': 'boolean',
+                'owner': 'liwan_hr',
+                'module': 'liwan_hr',
+            },
+            {
+                'key': 'hr.custody',
+                'type': 'boolean',
+                'owner': 'liwan_hr',
+                'module': 'liwan_hr',
+            },
         )
 
     @api.model

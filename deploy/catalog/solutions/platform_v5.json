@@ -115,7 +115,9 @@
         "boolean:hr.assets",
         "boolean:hr.warnings",
         "boolean:hr.insurance",
-        "boolean:hr.payroll"
+        "boolean:hr.payroll",
+        "boolean:hr.expenses",
+        "boolean:hr.custody"
       ]
     },
     {
@@ -184,6 +186,18 @@
         "boolean:telephony.queues",
         "boolean:telephony.ivr",
         "limit:telephony.extensions"
+      ]
+    },
+    {
+      "id": "inventory",
+      "name": "Inventory",
+      "description": "The Inventory application.",
+      "sellable": false,
+      "modules": [
+        "liwan_inventory"
+      ],
+      "features": [
+        "boolean:inventory.enabled"
       ]
     }
   ]

@@ -2,7 +2,8 @@
 import type { RouteLocationRaw } from 'vue-router'
 import { PRODUCT_LIMITS, type Product, type ProductType } from '@liwan/contracts'
 import { saveErrorMessage } from '@/utils/formFeedback'
-import { productManagedReason, productFormField, productAlertVisible, type ProductFormField } from '@/composables/products/productErrors'
+import { productInventoryRefusalKey, productManagedReason, productFormField, productAlertVisible, type ProductFormField } from '@/composables/products/productErrors'
+import { useProductInventoryOffered } from '@/composables/products/productInventory'
 import { useNewProductManagedElsewhere, useProductManagedElsewhere } from '@/composables/products/productManagement'
 import { productCreateBody, productPatchBody, type ProductAbilities, type ProductDraft, type ProductImageChange } from '@/composables/products/productPayload'
 import { useCreateProduct, useUpdateProduct } from '@/composables/products/useProducts'
@@ -33,6 +34,9 @@ const priceInput = ref('')
 const priceError = ref<string>()
 const taxId = ref<number | null>(null)
 const image = ref<ProductImageChange>({ kind: 'keep' })
+const trackInventory = ref(false)
+// The switch exists for goods while the tenant has inventory; a service is never tracked.
+const inventoryOffered = useProductInventoryOffered(() => props.product)
 const nameError = ref<string>()
 watch(name, () => { nameError.value = undefined })
 
@@ -67,7 +71,7 @@ const priceOffered = computed(() => !!props.product || abilities.value.prices)
 
 const savedState = ref('')
 const attempted = ref(false)
-const snapshot = () => JSON.stringify([name.value, type.value, description.value, price.value, priceInput.value, taxId.value, image.value.kind === 'set' ? image.value.image.data.length : image.value.kind])
+const snapshot = () => JSON.stringify([name.value, type.value, description.value, price.value, priceInput.value, taxId.value, image.value.kind === 'set' ? image.value.image.data.length : image.value.kind, trackInventory.value])
 const dirty = computed(() => savedState.value !== snapshot())
 // A refetch hands the form the same product again: it must not wipe what the user typed, so the draft is replaced only
 // for another product or while nothing was typed.
@@ -84,13 +88,16 @@ watch(() => props.product, (product, previous) => {
   priceError.value = undefined
   taxId.value = null
   image.value = { kind: 'keep' }
+  trackInventory.value = product?.track_inventory ?? false
   savedState.value = snapshot()
 }, { immediate: true })
 
 const formError = ref<unknown>(null)
 const managedReason = computed(() => productManagedReason(formError.value))
+const inventoryRefusal = computed(() => productInventoryRefusalKey(formError.value))
 const errorMessage = computed(() => managedReason.value
   ? t(`products.managed.${managedReason.value}`)
+  : inventoryRefusal.value ? t(inventoryRefusal.value)
   : formError.value ? saveErrorMessage(formError.value, t('errors.generic'), t('errors.saveUncertain')) : undefined)
 const refused = computed(() => productFormField(formError.value))
 const fieldErrors = computed<Record<ProductFormField, string>>(() => ({
@@ -118,7 +125,10 @@ const definitionOff = computed(() => locked.value || !abilities.value.manage)
 const priceOff = computed(() => locked.value || !abilities.value.prices)
 const submitOff = computed(() => definitionOff.value && priceOff.value)
 
-const draftOf = (): ProductDraft => ({ name: name.value, type: type.value, description: description.value, price: price.value, taxId: taxId.value, image: image.value })
+const draftOf = (): ProductDraft => ({
+  name: name.value, type: type.value, description: description.value, price: price.value, taxId: taxId.value, image: image.value,
+  trackInventory: inventoryOffered.value ? type.value === 'goods' && trackInventory.value : null,
+})
 // An edit that changes nothing saves nothing and returns the product as it is.
 async function edit(product: Product) {
   const patch = productPatchBody(product, draftOf(), abilities.value)
@@ -190,6 +200,9 @@ const typeItems = computed(() => [
       </div>
       <UFormField :label="t('products.form.description')" name="product-description" :error="errorAt('description')">
         <UTextarea id="product-description" v-model="description" class="w-full" :rows="3" autoresize :maxlength="PRODUCT_LIMITS.description" :disabled="definitionOff" data-testid="product-description" />
+      </UFormField>
+      <UFormField v-if="inventoryOffered && type === 'goods'" name="product-track-inventory" :label="t('products.form.trackInventory')" :help="t('products.form.trackInventoryHint')">
+        <USwitch v-model="trackInventory" :disabled="definitionOff" :aria-label="t('products.form.trackInventory')" data-testid="product-track-inventory" />
       </UFormField>
       <ProductImageField v-model="image" :stored="props.product?.has_image ?? false" :disabled="definitionOff" :error="errorAt('image')" />
     </SharedFormSection>

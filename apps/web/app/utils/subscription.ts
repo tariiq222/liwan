@@ -315,7 +315,7 @@ export type TrialReadyReads = {
 }
 /** Where a founder goes once their trial workspace is ready; the route guard and the activation page share this one
  *  rule. A deep link (`next`) the identity may open wins, so a founder who chose that page keeps it. Otherwise the
- *  founder lands directly on `/` when reachable (where `SetupHomeCard` already guides first-run setup), falling back
+ *  founder lands directly on `/` when reachable (where `SetupHeaderBar` and `SetupWizardModal` guide first-run setup), falling back
  *  to `/inbox` then `/crm` if `/` is not reachable. */
 export async function trialReadyDestination(identity: NonNullable<AccessIdentity>, next: unknown, reads: TrialReadyReads): Promise<string> {
   const deepLink = trialActivationDeepLink(next)

@@ -1,0 +1,307 @@
+{
+  "hrExpenses": {
+    "title": "Expenses",
+    "description": "Expense claims employees submit, and their review and approval.",
+    "nav": {
+      "section": "Expenses and custody"
+    },
+    "new": "New claim",
+    "anyEmployee": "All employees",
+    "allStates": "All",
+    "emptyTitle": "No claims",
+    "emptyHint": "Expense claims appear here once they are created.",
+    "emptyFiltered": "No claims match the filters",
+    "footer": "{shown} of 1 claim | {shown} of {total} claims",
+    "filter": {
+      "state": "Claim state",
+      "scope": "Claims shown"
+    },
+    "scope": {
+      "all": "All claims",
+      "mine": "My claims"
+    },
+    "columns": {
+      "claim": "Claim",
+      "date": "Date",
+      "funding": "Paid from",
+      "total": "Total",
+      "state": "State"
+    },
+    "state": {
+      "draft": "Draft",
+      "submitted": "Awaiting decision",
+      "approved": "Approved",
+      "refused": "Refused",
+      "cancelled": "Cancelled",
+      "posted": "Posted",
+      "paid": "Paid"
+    },
+    "funding": {
+      "out_of_pocket": "Employee's own money",
+      "custody": "Custody"
+    },
+    "form": {
+      "details": "Claim details",
+      "date": "Claim date",
+      "funding": "Paid from",
+      "fundingHint": "Choose custody if you paid from the money you hold.",
+      "custody": "Custody",
+      "chooseCustody": "Choose the custody",
+      "custodyRequired": "Choose the custody it was paid from.",
+      "lines": "Expense lines",
+      "linesHint": "Add one line per expense. Receipts are uploaded from the claim page after saving.",
+      "lineDate": "Line date",
+      "category": "Category",
+      "chooseCategory": "Choose the category",
+      "amount": "Amount",
+      "description": "Description",
+      "merchant": "Merchant",
+      "addLine": "Add line",
+      "removeLine": "Remove line",
+      "total": "Total",
+      "requiredHint": "Fields marked with a star are required.",
+      "create": "Create claim",
+      "save": "Save changes",
+      "errors": {
+        "date": "Choose the date.",
+        "category": "Choose the category.",
+        "description": "Write a description of up to 500 characters.",
+        "amount": "Enter an amount above zero."
+      }
+    },
+    "record": {
+      "title": "Claim {name}",
+      "lines": "Lines",
+      "noLines": "This claim has no lines yet.",
+      "total": "Total",
+      "refusalReason": "Reason for refusal",
+      "employee": "Employee",
+      "date": "Date",
+      "funding": "Paid from",
+      "custody": "Custody",
+      "submittedAt": "Submitted",
+      "decidedBy": "Decided by",
+      "decidedAt": "Decided on",
+      "refusedBy": "Refused by",
+      "refusedAt": "Refused on"
+    },
+    "receipts": {
+      "empty": "No receipts for this line",
+      "upload": "Upload a receipt",
+      "badType": "This file type is not supported."
+    },
+    "actions": {
+      "edit": "Edit",
+      "submit": "Submit",
+      "withdraw": "Withdraw",
+      "cancel": "Cancel",
+      "approve": "Approve",
+      "refuse": "Refuse",
+      "post": "Post",
+      "pay": "Record payment",
+      "submitTitle": "Submit the claim?",
+      "submitHint": "The claim goes to a decision and cannot be edited until it is withdrawn.",
+      "withdrawTitle": "Withdraw the claim?",
+      "withdrawHint": "The claim returns to a draft so you can edit and submit it again.",
+      "cancelTitle": "Cancel the claim?",
+      "cancelHint": "The draft is cancelled and cannot be reopened.",
+      "approveTitle": "Approve the claim?",
+      "approveHint": "The claim becomes approved and ready to be posted to accounting.",
+      "refuseTitle": "Refuse the claim?",
+      "refuseHint": "The claim is refused for good and the reason stays on it. The employee can copy it into a new claim.",
+      "refuseReason": "Reason for refusal (required)",
+      "postTitle": "Post the claim?",
+      "postHint": "Posting creates the accounting entry shown above and cannot be undone.",
+      "payTitle": "Record the payment of the claim",
+      "payHint": "Choose the bank or cash journal the employee is paid from, and the payment date."
+    },
+    "approval": {
+      "title": "Approval",
+      "reviewer": "Review goes through the approval process",
+      "reviewerHint": "This claim is approved through the company's approval process, and you are one of its reviewers.",
+      "mode": {
+        "auto": "Approved automatically because approval is off or the total is under the threshold.",
+        "manager": "The direct manager decides.",
+        "process": "Approved through the stages of the approval process."
+      },
+      "status": {
+        "waiting": "Waiting for its turn",
+        "pending": "Awaiting decision",
+        "approved": "Approved",
+        "rejected": "Rejected",
+        "cancel": "Cancelled",
+        "skipped": "Skipped"
+      }
+    },
+    "finance": {
+      "entry": "Accounting entry: {name}",
+      "draftEntry": "Draft entry {id} awaiting finance approval",
+      "payment": "Payment: {name}",
+      "draftPayment": "Draft payment {id} awaiting finance approval",
+      "openDraft": "Open the draft"
+    },
+    "preview": {
+      "title": "The entry that will be created",
+      "date": "Date",
+      "journal": "Journal",
+      "warningsTitle": "What blocks posting",
+      "empty": "The entry has no lines.",
+      "totals": "Totals",
+      "columns": {
+        "account": "Account",
+        "analytic": "Analytic account",
+        "employee": "Employee",
+        "debit": "Debit",
+        "credit": "Credit"
+      }
+    },
+    "journal": {
+      "journal": "Journal",
+      "journalPlaceholder": "Choose a bank or cash journal",
+      "date": "Date",
+      "amount": "Amount",
+      "note": "Note",
+      "noJournals": "No bank or cash journals are available to you."
+    },
+    "errors": {
+      "conflict": "The claim changed before your save. Refresh the page and try again.",
+      "custody_open": "Custody cannot be switched off while a custody is open.",
+      "custody_off": "Custody is switched off in the company settings.",
+      "governed_by_process": "This claim is approved through the approval process, not by direct approval.",
+      "receipt_required": "A receipt is required for this claim.",
+      "custody_insufficient": "The custody balance does not cover this claim.",
+      "custody_limit_exceeded": "The amount is above the custody limit.",
+      "no_approver": "This claim has no approver. Set the direct manager or grant the approval capability.",
+      "process_required": "Choose a published approval process first.",
+      "approval_process_missing": "The chosen approval process is no longer published.",
+      "settings_incomplete": "The accounting settings for expenses are incomplete.",
+      "finance_required": "This feature needs finance to be on.",
+      "period_locked": "The accounting period is locked for this date."
+    },
+    "settings": {
+      "title": "Expense policy",
+      "hint": "Who approves expense claims, when a receipt is required, and whether custody is used.",
+      "approval": "Claim approval",
+      "approvalHint": "How a claim is approved once it is submitted.",
+      "approvalOption": {
+        "off": "No approval",
+        "manager": "Direct manager",
+        "process": "Approval process"
+      },
+      "process": "Approval process",
+      "processHint": "The published processes for expense claims.",
+      "processReadOnly": "Changing the process needs the right to read processes.",
+      "noProcess": "No process",
+      "threshold": "Approval threshold",
+      "thresholdHint": "A claim whose total is under this amount is approved automatically. Leave it empty to approve every claim.",
+      "receipt": "Receipts",
+      "receiptOption": {
+        "off": "Not required",
+        "above_amount": "Required above an amount",
+        "always": "Always required"
+      },
+      "receiptThreshold": "Amount above which a receipt is required",
+      "custody": "Custody",
+      "custodyHint": "Switching custody on needs finance to be on, and switching it off is refused while a custody is open.",
+      "custodyOption": {
+        "off": "Off",
+        "on": "On"
+      },
+      "custodyLimit": "Custody limit per employee",
+      "custodyLimitHint": "Leave it empty for no limit. Lowering it does not touch custody already issued.",
+      "amountInvalid": "Enter an amount above zero or leave it empty."
+    },
+    "categories": {
+      "title": "Expense categories",
+      "hint": "Categories chosen when a line is added. Each category can require a receipt whatever the policy says.",
+      "name": "Category name",
+      "namePlaceholder": "New category",
+      "receipt": "Receipt",
+      "receiptOption": {
+        "policy": "Follow the policy",
+        "required": "Required",
+        "optional": "Not required"
+      },
+      "account": "Expense account",
+      "analytic": "Analytic account",
+      "noAccount": "No account",
+      "conflict": "The categories changed before your save. Reload them and try again.",
+      "reload": "Reload the categories"
+    },
+    "financeSettings": {
+      "title": "Expense accounting",
+      "hint": "The journal and the accounts claims and custody are posted to.",
+      "journal": "Entry journal",
+      "payable": "Employee payable account",
+      "payableHint": "The account that records what the company owes the employee.",
+      "custody": "Custody account",
+      "custodyHint": "The account that records money issued as custody.",
+      "none": "Not chosen",
+      "notSet": "Not set"
+    },
+    "custody": {
+      "title": "Custody",
+      "description": "Money issued to employees to cover work expenses, and the balance of each custody.",
+      "new": "New custody",
+      "emptyTitle": "No custody",
+      "emptyHint": "Custody appears here once it is created.",
+      "emptyFiltered": "No custody matches the filters",
+      "offTitle": "Custody is off",
+      "offHint": "Switch custody on in the expense settings to use it.",
+      "openSettings": "Open the settings",
+      "footer": "{shown} of 1 custody | {shown} of {total} custodies",
+      "filter": {
+        "state": "Custody state"
+      },
+      "state": {
+        "draft": "Draft",
+        "issued": "Issued",
+        "closed": "Closed",
+        "cancelled": "Cancelled"
+      },
+      "columns": {
+        "custody": "Custody",
+        "purpose": "Purpose",
+        "amount": "Amount",
+        "balance": "Balance",
+        "state": "State"
+      },
+      "form": {
+        "details": "Custody details",
+        "employee": "Employee",
+        "employeeRequired": "Choose the employee.",
+        "amount": "Amount",
+        "amountInvalid": "Enter an amount above zero.",
+        "purpose": "Purpose",
+        "purposeRequired": "Write the purpose of the custody.",
+        "create": "Create custody",
+        "save": "Save changes"
+      },
+      "record": {
+        "title": "Custody {name}",
+        "purpose": "Purpose",
+        "returns": "Returned amounts",
+        "noReturns": "Nothing has been returned yet.",
+        "employee": "Employee",
+        "amount": "Amount",
+        "balance": "Balance",
+        "issuedAt": "Issued on"
+      },
+      "actions": {
+        "edit": "Edit",
+        "issue": "Issue",
+        "return": "Record a return",
+        "close": "Close",
+        "cancel": "Cancel",
+        "issueTitle": "Issue the custody",
+        "issueHint": "Choose the bank or cash journal the amount is paid from, and the issue date.",
+        "returnTitle": "Record a returned amount",
+        "returnHint": "Choose the journal the money goes into, and enter the amount returned.",
+        "closeTitle": "Close the custody?",
+        "closeHint": "A custody closes only at a zero balance and cannot be reopened.",
+        "cancelTitle": "Cancel the custody?",
+        "cancelHint": "The draft is cancelled and cannot be reopened."
+      }
+    }
+  }
+}

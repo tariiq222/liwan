@@ -1,0 +1,62 @@
+{
+  "items": [
+    {
+      "available": 6.0,
+      "location": {
+        "id": 2,
+        "name": "INVR/Stock"
+      },
+      "negative": false,
+      "product": {
+        "id": 1,
+        "name": "[BOLT] Read bolts"
+      },
+      "quantity": 10.0,
+      "reserved": 4.0,
+      "unit": "Units",
+      "warehouse": {
+        "id": 3,
+        "name": "Warehouse INVR"
+      }
+    },
+    {
+      "available": 5.0,
+      "location": {
+        "id": 4,
+        "name": "INVR/Stock/Read shelf"
+      },
+      "negative": false,
+      "product": {
+        "id": 1,
+        "name": "[BOLT] Read bolts"
+      },
+      "quantity": 5.0,
+      "reserved": 0.0,
+      "unit": "Units",
+      "warehouse": {
+        "id": 3,
+        "name": "Warehouse INVR"
+      }
+    },
+    {
+      "available": -2.0,
+      "location": {
+        "id": 4,
+        "name": "INVR/Stock/Read shelf"
+      },
+      "negative": true,
+      "product": {
+        "id": 5,
+        "name": "Read nuts"
+      },
+      "quantity": -2.0,
+      "reserved": 0.0,
+      "unit": "Units",
+      "warehouse": {
+        "id": 3,
+        "name": "Warehouse INVR"
+      }
+    }
+  ],
+  "total": 3
+}
