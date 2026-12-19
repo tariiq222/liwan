@@ -2,12 +2,14 @@
 import type { InventoryPresetKey, InventorySettings, InventorySettingsPreset } from '@liwan/contracts'
 import { saveErrorMessage } from '@/utils/formFeedback'
 import { ApiError } from '@/composables/useApi'
-import { inventoryPresetChanges } from '@/composables/inventory/inventoryPresetPreview'
+import { inventoryErrorMessage } from '@/composables/inventory/inventoryErrors'
+import { inventoryPresetChanges, PRESET_KEY_NAMESPACE } from '@/composables/inventory/inventoryPresetPreview'
 import { useApplyInventoryPreset } from '@/composables/inventory/useInventorySettings'
 
 // Sector presets: a few named bundles that set several settings at once. Choosing one lists what it would change and
 // nothing is written until the manager confirms. Applying is an ordinary settings write, so a stale page is refused (409)
-// and the card asks the manager to reload the current values first; a refused one (negative stock exists) is shown.
+// and the card asks the manager to reload the current values first; a refused one (negative stock exists, or a valuation
+// switch while stock is held and the books are open) is shown in its own words.
 const props = defineProps<{ settings: InventorySettings; presets: InventorySettingsPreset[]; canEdit: boolean; reloadSettings: () => Promise<InventorySettings>; reloadPresets: () => Promise<unknown> }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
@@ -29,7 +31,7 @@ const options = computed(() => props.presets.map(item => ({
   label: item.matches ? `${t(`inventory.settings.presets.${item.key}`)} (${t('inventory.settings.presets.current')})` : t(`inventory.settings.presets.${item.key}`),
   description: t(`inventory.settings.presets.${item.key}Hint`),
 })))
-const message = computed(() => error.value ? saveErrorMessage(error.value, t('errors.generic'), t('errors.saveUncertain')) : '')
+const message = computed(() => error.value ? inventoryErrorMessage(error.value, t, failure => saveErrorMessage(failure, t('errors.generic'), t('errors.saveUncertain'))) : '')
 
 function revert() { selected.value = null; confirming.value = false; error.value = null }
 async function reload() {
@@ -64,11 +66,11 @@ async function applyPreset() {
       <p class="text-sm font-medium text-highlighted">{{ t('inventory.settings.presets.preview', { count: changes.length }, changes.length) }}</p>
       <ul class="grid gap-2">
         <li v-for="change in changes" :key="change.key" class="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-control border border-default px-3 py-2 text-sm" :data-testid="`inventory-preset-change-${change.key}`">
-          <span class="min-w-0 text-highlighted">{{ t('inventory.settings.negativeStock.title') }}</span>
+          <span class="min-w-0 text-highlighted">{{ t(`inventory.settings.${PRESET_KEY_NAMESPACE[change.key]}.title`) }}</span>
           <span class="flex min-w-0 items-center gap-2">
-            <span class="text-muted line-through">{{ t(`inventory.settings.negativeStock.${change.from}`) }}</span>
+            <span class="text-muted line-through">{{ t(`inventory.settings.${PRESET_KEY_NAMESPACE[change.key]}.${change.from}`) }}</span>
             <UIcon name="i-lucide-arrow-left" class="size-4 shrink-0 text-muted rtl:rotate-0 ltr:rotate-180" aria-hidden="true" />
-            <span class="font-medium text-highlighted">{{ t(`inventory.settings.negativeStock.${change.to}`) }}</span>
+            <span class="font-medium text-highlighted">{{ t(`inventory.settings.${PRESET_KEY_NAMESPACE[change.key]}.${change.to}`) }}</span>
           </span>
         </li>
       </ul>
