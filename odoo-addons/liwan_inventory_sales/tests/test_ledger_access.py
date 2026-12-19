@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Posting a sales document reads the delivery moves behind its sale lines, whatever the poster reads in Sales."""
+from unittest import SkipTest
 from unittest.mock import patch
 
 from odoo import Command
@@ -24,6 +25,10 @@ class TestLedgerAccess(InventorySalesCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
+        # The bridge depends on no accounting addon: alone with its two sides there is no finance poster and no Saudi chart.
+        if cls.env['ir.module.module']._get('liwan_finance').state != 'installed':
+            reason = 'liwan_finance is not installed: there is no finance poster'
+            raise SkipTest(reason)
         cls.company.write({'currency_id': cls.env.ref('base.SAR').id, 'vat': SAUDI_VAT, 'liwan_vat_registered': True})
         cls.env['account.chart.template'].try_loading('sa', cls.company)
         zatca = cls.env.ref('l10n_sa_edi.edi_sa_zatca')

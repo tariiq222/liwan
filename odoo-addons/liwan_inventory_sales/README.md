@@ -85,5 +85,6 @@ Both are in `tools/arch_documented_sudo.json`, kind `required`, and neither can 
 
 `tests/test_sales_modes.py` runs the existing `liwan_sales` and `liwan_sales_finance` suites again as subclasses under
 (`none`, `ordered`), (`picking`, `ordered`) and (`picking`, `delivered`), asserts that none of them collects zero tests, and adds
-the goods flows those suites lack. The other test files cover the settings, the switch, the hook per company, the ledger access,
+the goods flows those suites lack. The mode is written in each class's own transaction, so it never reaches another class.
+`TestInvoiceConcurrency` is the one class left to its own suite (`EXCLUDED` gives the reason). The other test files cover the settings, the switch, the hook per company, the ledger access,
 the order delivery and the product key.
