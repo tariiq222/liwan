@@ -2,11 +2,14 @@ import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
 import { transaction } from '../db.js'
-import { BUSINESS_TIME_ZONE, bankTransferClaimRequestSchema, riyadhDate, type BankTransferClaim, type BankTransferClaimRequest } from '@liwan/commercial-contracts'
+import { BUSINESS_TIME_ZONE, bankTransferClaimRequestSchema, riyadhDate, type BankTransferClaim, type BankTransferClaimRequest, type BankTransferInstructions, type InvoiceStatus } from '@liwan/commercial-contracts'
 import { CommercialHttpError } from './lifecycle.js'
 import { closeOtherAttempts, settleAttemptIn } from './payments.js'
 import { enqueueOutbox } from './outbox.js'
-import { cancelIntentQuietly, closeFormAttemptIn } from './form-payments.js'
+import { cancelIntentQuietly, closeFormAttemptIn, LIVE_ATTEMPT_STATUSES, lockSettlement } from './form-payments.js'
+import { recordStep } from './process-log.js'
+import { assertReceiptUsable } from './receipts.js'
+import { invoiceUnderReviewSql } from './invoice-due.js'
 import { claimView } from './invoices.js'
 import type { PaymentAdapter } from './payment-adapter.js'
 import { isPaidFirstOrder, requireReachableManager } from './orders.js'
@@ -21,6 +24,8 @@ const bankTransferInputSchema = z.strictObject({
   reason: z.string().trim().min(3).max(1000).optional(),
 })
 export type BankTransferInput = z.infer<typeof bankTransferInputSchema>
+/** A transfer sales recorded: its receipt and who recorded it. With `reviewed_by` finance confirmed the waiting claim; without it the review is still open. */
+export type SalesRecording = { receipt_id: string; recorded_by: string; reviewed_by?: string }
 
 /**
  * The one parse of a recorded transfer, for the route and for `confirmBankTransfer`. Each field has its own code, so the
@@ -62,10 +67,16 @@ function assertValueDate(value: string, today: string) {
  * that did not exist yet, and the refund window reads `succeeded_at`, which the value date sets, so an earlier date
  * would shorten the customer's window.
  */
-function assertValueDateForInvoice(value: string, today: string, invoice?: Record<string, any>) {
+export function assertValueDateForInvoice(value: string, today: string, issuedAt: Date | null) {
   assertValueDate(value, today)
-  const issued = invoice?.issued_at ? riyadhDate(new Date(invoice.issued_at)) : null
+  const issued = issuedAt ? riyadhDate(issuedAt) : null
   if (issued && value < issued) throw new CommercialHttpError('value_date_before_invoice', 422, 'value_date')
+}
+
+/** When the purchase was first invoiced. A replacement invoice asks for the same money again, so a transfer made for the original still counts. */
+export async function firstIssuedAt(client: Pick<PoolClient, 'query'>, invoice: Record<string, any>): Promise<Date | null> {
+  return (await client.query(`SELECT min(i.issued_at) AS at FROM invoices i WHERE i.id=$1 OR i.order_id IN (
+    SELECT o.id FROM orders o JOIN orders own ON own.quote_id=o.quote_id AND own.customer_id=o.customer_id WHERE own.id=$2 AND own.replaces_order_id IS NOT NULL)`, [invoice.id, invoice.order_id])).rows[0].at
 }
 
 /**
@@ -85,7 +96,8 @@ const RIYADH_SUCCEEDED_AT = (param: string) => `((${param}::timestamp + time '12
  * Replays: the same reference for the same invoice is a retry after a lost response. It settles the attempt if it is
  * not settled yet and answers `replay: true` only once the order really is paid.
  */
-export async function confirmBankTransfer(pool: Pool, input: BankTransferInput & { invoice_id: string; operator: string; adapter?: PaymentAdapter }): Promise<BankTransferResult> {
+export async function confirmBankTransfer(pool: Pool, input: BankTransferInput & { invoice_id: string; operator: string; adapter?: PaymentAdapter; recording?: SalesRecording }): Promise<BankTransferResult> {
+  const { recording } = input
   const parsed = parseBankTransferInput({ reference: input.reference, amount: input.amount, value_date: input.value_date, reason: input.reason })
   const today = riyadhDate(new Date())
 
@@ -97,22 +109,36 @@ export async function confirmBankTransfer(pool: Pool, input: BankTransferInput &
     await client.query("SELECT set_config('liwan.bank_transfer_recording','on',true)")
     const head = (await client.query('SELECT order_id FROM invoices WHERE id=$1', [input.invoice_id])).rows[0]
     if (!head) throw new CommercialHttpError('not_found', 404)
+    if (head.order_id) await lockSettlement(client, head.order_id)
     const order = (await client.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE', [head.order_id ?? '00000000-0000-4000-8000-000000000000'])).rows[0]
     if (!order) throw new CommercialHttpError('invoice_not_payable', 409)
     const invoice = (await client.query('SELECT * FROM invoices WHERE id=$1 FOR SHARE', [head.order_id ? input.invoice_id : '00000000-0000-4000-8000-000000000000'])).rows[0]
     if (!invoice) throw new CommercialHttpError('not_found', 404)
-    assertValueDateForInvoice(parsed.value_date, today, invoice)
+    assertValueDateForInvoice(parsed.value_date, today, await firstIssuedAt(client, invoice))
     if (Number(invoice.total_minor) !== parsed.amount) throw new CommercialHttpError('transfer_amount_mismatch', 422)
-    const existing = (await client.query(`SELECT ${ATTEMPT_COLUMNS} FROM payment_attempts WHERE provider='bank_transfer' AND provider_ref=$1`, [parsed.reference])).rows[0]
+    // Finance confirms exactly the claim it read: one decided or replaced meanwhile is no longer there to confirm.
+    if (recording?.reviewed_by) {
+      const claim = await client.query('SELECT 1 FROM bank_transfer_claims WHERE invoice_id=$1 AND receipt_id=$2 AND recorded_reference=$3 AND recorded_by=$4 FOR UPDATE',
+        [invoice.id, recording.receipt_id, parsed.reference, recording.recorded_by])
+      if (!claim.rowCount || invoice.status !== 'issued') throw new CommercialHttpError('transfer_not_pending_review', 409)
+    }
+    const existing = (await client.query(`SELECT ${ATTEMPT_COLUMNS},review_state FROM payment_attempts WHERE provider='bank_transfer' AND provider_ref=$1 AND review_state IS DISTINCT FROM 'rejected'`, [parsed.reference])).rows[0]
     if (existing) {
       // The same reference on another invoice is a recorded mistake; the same one on this invoice is a replay.
       if (existing.invoice_id !== invoice.id) throw new CommercialHttpError('transfer_reference_in_use', 409)
+      // One transfer has one recording: sales adds no receipt to a transfer finance already recorded, and finance confirms sales' own in its review.
+      if (recording && !existing.review_state) throw new CommercialHttpError('transfer_already_recorded', 409)
+      if (!recording && existing.review_state === 'pending') throw new CommercialHttpError('transfer_review_pending', 409)
       return replayOf(client, existing, order)
     }
     // A3: money that arrived for an invoice that is already paid. It is not a mistake to refuse: the money is real, so
     // it is recorded as its own succeeded attempt and goes through the existing duplicate-charge path, which queues one
     // credit note for the operator to refund. The first payment, the order state and the paid invoice do not change.
     if (order.payment_state !== 'awaiting_payment' || order.cancelled) {
+      // A transfer sales claims is not money the bank showed, so on a paid order it is refused, never queued as a duplicate to refund. Nor does
+      // finance's own record of the transfer under review make a second one: the review is where it is confirmed.
+      if (recording) throw new CommercialHttpError('order_not_payable', 409)
+      if ((await client.query("SELECT 1 FROM payment_attempts WHERE order_id=$1 AND review_state='pending'", [order.id])).rowCount) throw new CommercialHttpError('transfer_review_pending', 409)
       if (isPaid(order)) return { ...await recordDuplicateTransfer(client, { invoice, order, parsed, operator: input.operator }), replay: false }
       throw new CommercialHttpError('order_not_payable', 409)
     }
@@ -124,6 +150,10 @@ export async function confirmBankTransfer(pool: Pool, input: BankTransferInput &
       await requireReachableManager(client, customer, subscription)
     }
     if (invoice.status !== 'issued') throw new CommercialHttpError('invoice_not_payable', 409)
+    if (recording) {
+      await assertNoSavedCardCharge(client, order.id)
+      await assertReceiptUsable(client, { receipt_id: recording.receipt_id, invoice_id: invoice.id })
+    }
     // A2: `payment_attempts_one_live` allows one open attempt per order, and a customer who abandoned a card checkout
     // leaves a `created`/`redirected` row behind. The transfer is reserved `pending`, so those stale attempts are closed
     // first — in this transaction, so a failure below puts them back.
@@ -135,14 +165,22 @@ export async function confirmBankTransfer(pool: Pool, input: BankTransferInput &
     // The attempt is reserved NOT settled: apply (below) is what flips it to succeeded and pays the order.
     // succeeded_at is the value date: the day the money reached the account, not the day it was recorded. apply()
     // keeps the first value it finds, so this survives the settlement that follows.
-    const row = (await client.query(`INSERT INTO payment_attempts(id,order_id,invoice_id,provider,mode,provider_ref,amount_minor,currency,exponent,status,value_date,succeeded_at,kind)
-      VALUES($1,$2,$3,'bank_transfer','live',$4,$5,$6,$7,'pending',$8::date,${RIYADH_SUCCEEDED_AT('$8')},'bank_transfer') RETURNING ${ATTEMPT_COLUMNS}`,
-    [randomUUID(), order.id, invoice.id, parsed.reference, Number(invoice.total_minor), invoice.currency, Number(invoice.exponent), parsed.value_date])).rows[0]
+    const row = (await client.query(`INSERT INTO payment_attempts(id,order_id,invoice_id,provider,mode,provider_ref,amount_minor,currency,exponent,status,value_date,succeeded_at,kind,
+        receipt_id,recorded_by,review_state,reviewed_by,reviewed_at,trial_ends_at)
+      VALUES($1,$2,$3,'bank_transfer','live',$4,$5,$6,$7,'pending',$8::date,${RIYADH_SUCCEEDED_AT('$8')},'bank_transfer',
+        $9,$10,$11,$12,CASE WHEN $12::text IS NOT NULL THEN now() END,
+        CASE WHEN $11::text IS NOT NULL THEN (SELECT trial_ends_at FROM subscriptions WHERE id=$13) END) RETURNING ${ATTEMPT_COLUMNS}`,
+    [randomUUID(), order.id, invoice.id, parsed.reference, Number(invoice.total_minor), invoice.currency, Number(invoice.exponent), parsed.value_date,
+      recording?.receipt_id ?? null, recording?.recorded_by ?? null, recording ? recording.reviewed_by ? 'approved' : 'pending' : null, recording?.reviewed_by ?? null, order.subscription_id])).rows[0]
     const outcome = await settleAttemptIn(client, transferEvent(row, order))
     if (outcome !== 'accepted') throw new CommercialHttpError('order_not_payable', 409)
-    await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',
-      [randomUUID(), input.operator, 'payment.bank_transfer_received', order.id, parsed.reason ?? 'Bank transfer received',
-        JSON.stringify({ attempt_id: row.id, invoice_id: invoice.id, reference: parsed.reference, amount_minor: Number(invoice.total_minor), value_date: parsed.value_date })])
+    // The settlement can send the money back instead of activating (an expired checkout, a top-up past its limit). Unconfirmed money must never reach that queue.
+    if (recording && (await client.query('SELECT payment_state FROM orders WHERE id=$1', [order.id])).rows[0].payment_state !== 'paid') throw new CommercialHttpError('order_not_payable', 409)
+    const step = !recording ? 'payment.bank_transfer_received' : recording.reviewed_by ? 'transfer.approved' : 'transfer.recorded'
+    await recordStep(client, { step, actor: input.operator, customer_id: order.customer_id, subject: order.id, reason: step === 'transfer.recorded' ? 'recorded' : 'confirmed',
+      changes: { amount_minor: { from: null, to: Number(invoice.total_minor) }, value_date: { from: null, to: parsed.value_date }, attempt_id: { from: null, to: row.id },
+        ...(recording ? { review_state: recording.reviewed_by ? { from: 'pending', to: 'approved' } : { from: null, to: 'pending' } } : {}) },
+      invoice_id: invoice.id, receipt_id: recording?.receipt_id, metadata: recording ? {} : { reference: parsed.reference, ...(parsed.reason ? { operator_reason: parsed.reason } : {}) } })
     const after = (await client.query(`SELECT ${ATTEMPT_COLUMNS} FROM payment_attempts WHERE id=$1`, [row.id])).rows[0]
     return { attempt: after, order_id: order.id as string, replay: false }
   }).catch(error => {
@@ -157,6 +195,12 @@ export async function confirmBankTransfer(pool: Pool, input: BankTransferInput &
     try { await closeOtherAttempts(pool, input.adapter, transferEvent(settled.attempt, { id: settled.order_id })) } catch { /* the reconciler retries a closing it could not make */ }
   }
   return { attempt: attemptView(settled.attempt), invoice_id: input.invoice_id, order_id: settled.order_id, replay: settled.replay }
+}
+
+/** A saved-card charge whose outcome is not known yet may have taken the money: a transfer nobody confirmed does not settle the invoice over it. */
+export async function assertNoSavedCardCharge(client: PoolClient, orderId: string) {
+  if ((await client.query("SELECT 1 FROM payment_attempts WHERE order_id=$1 AND kind='saved_card' AND status = ANY($2::text[])", [orderId, LIVE_ATTEMPT_STATUSES])).rowCount)
+    throw new CommercialHttpError('payment_in_progress', 409)
 }
 
 /** A paid order: a second transfer for it is a duplicate, not a new payment. */
@@ -233,21 +277,22 @@ export async function claimBankTransfer(pool: Pool, input: { invoice_id: string;
     const invoice = (await client.query('SELECT * FROM invoices WHERE id=$1 AND customer_id=$2 FOR UPDATE', [input.invoice_id, input.customer_id])).rows[0]
     if (!invoice) throw new CommercialHttpError('not_found', 404)
     if (invoice.status !== 'issued') throw new CommercialHttpError('invoice_not_payable', 409)
-    assertValueDateForInvoice(body.value_date, riyadhDate(new Date()), invoice)
+    assertValueDateForInvoice(body.value_date, riyadhDate(new Date()), await firstIssuedAt(client, invoice))
+    // A transfer sales recorded for the invoice stays beside the customer's own word: neither replaces the other.
     const row = (await client.query(`INSERT INTO bank_transfer_claims(invoice_id,value_date,sender_reference) VALUES($1,$2::date,$3)
-      ON CONFLICT (invoice_id) DO UPDATE SET value_date=EXCLUDED.value_date,sender_reference=EXCLUDED.sender_reference,updated_at=now()
-      RETURNING ${CLAIM_COLUMNS}`, [invoice.id, body.value_date, body.sender_reference || null])).rows[0]
+      ON CONFLICT (invoice_id) DO UPDATE SET value_date=EXCLUDED.value_date,sender_reference=EXCLUDED.sender_reference,updated_at=now(),
+        claimed_at=CASE WHEN bank_transfer_claims.value_date IS NULL THEN now() ELSE bank_transfer_claims.claimed_at END RETURNING ${CLAIM_COLUMNS}`, [invoice.id, body.value_date, body.sender_reference || null])).rows[0]
     return claimView(row)!
   })
 }
 
-/** The claim on one invoice, or null. */
+/** What the customer itself said about one invoice, or null. What sales recorded for it is not the customer's claim. */
 export async function claimOf(pool: Pick<Pool, 'query'>, invoiceId: string): Promise<BankTransferClaim | null> {
-  return claimView((await pool.query(`SELECT ${CLAIM_COLUMNS} FROM bank_transfer_claims WHERE invoice_id=$1`, [invoiceId])).rows[0])
+  return claimView((await pool.query(`SELECT ${CLAIM_COLUMNS} FROM bank_transfer_claims WHERE invoice_id=$1 AND value_date IS NOT NULL`, [invoiceId])).rows[0])
 }
 
-/** What a customer sees to make a transfer: the amount, the invoice reference, the vendor's own account and its own claim, if any. */
-export async function bankTransferInstructions(pool: Pool, input: { invoice_id: string; customer_id?: string }) {
+/** What a customer sees to make a transfer: the amount, the invoice reference, the vendor's own account, its own claim, if any, and whether a receipt sales recorded for it is under review (never what sales typed). */
+export async function bankTransferInstructions(pool: Pool, input: { invoice_id: string; customer_id?: string }): Promise<BankTransferInstructions> {
   const args: unknown[] = [input.invoice_id]
   let where = 'id=$1'
   if (input.customer_id) { args.push(input.customer_id); where += ' AND customer_id=$2' }
@@ -255,7 +300,8 @@ export async function bankTransferInstructions(pool: Pool, input: { invoice_id: 
   if (!invoice) throw new CommercialHttpError('not_found', 404)
   const account = bankAccountOf(await billingSettings(pool))
   if (!account) throw new CommercialHttpError('bank_account_unavailable', 409)
-  return { invoice_id: invoice.id as string, status: invoice.status as string, reference: (invoice.number ?? invoice.id) as string,
+  return { invoice_id: invoice.id as string, status: invoice.status as InvoiceStatus, reference: (invoice.number ?? invoice.id) as string,
     amount_minor: Number(invoice.total_minor), currency: invoice.currency as string, exponent: Number(invoice.exponent),
-    bank: account, claim: await claimOf(pool, invoice.id) }
+    bank: account, claim: await claimOf(pool, invoice.id),
+    transfer_under_review: (await pool.query(`SELECT ${invoiceUnderReviewSql('$1')} AS waiting`, [invoice.id])).rows[0].waiting }
 }

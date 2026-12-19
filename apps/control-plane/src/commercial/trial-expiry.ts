@@ -3,13 +3,14 @@ import type { Pool, PoolClient } from 'pg'
 import { riyadhDate } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
 import { randomUUID } from 'node:crypto'
+import { transferUnderReview, transferUnderReviewSql } from './invoice-due.js'
 import { trialCheckoutOn, voidTrialCheckoutOn } from './trial-checkout.js'
 
 /** A failure for one tenant never rolls back another tenant's end. */
 export async function expireTrials(pool: Pool, input: { now: Date; subscription_id?: string }) {
   const lapsed: string[] = [], deferred: string[] = [], failures: unknown[] = []
   const due = (await pool.query(`SELECT s.id FROM subscriptions s
-    WHERE s.state='trialing' AND NOT s.manual_suspension AND s.applied_revision_id IS NOT NULL AND s.trial_ends_at <= $1 AND NOT ${tenantRetiringSql('s.customer_id')}
+    WHERE s.state='trialing' AND NOT s.manual_suspension AND s.applied_revision_id IS NOT NULL AND s.trial_ends_at <= $1 AND NOT ${tenantRetiringSql('s.customer_id')} AND NOT ${transferUnderReviewSql('s.id')}
       AND ($2::uuid IS NULL OR s.id=$2) ORDER BY s.id`, [input.now, input.subscription_id ?? null])).rows
   for (const { id } of due) {
     try {
@@ -29,6 +30,8 @@ export async function endTrialOn(client: PoolClient, id: string, input: { now: D
     AND s.applied_revision_id IS NOT NULL AND s.trial_ends_at IS NOT NULL AND ($3 OR s.trial_ends_at <= $2)
     FOR UPDATE OF s SKIP LOCKED`, [id, input.now, Boolean(input.early)])).rows[0]
   if (!row) return null
+  // Read after the lock: a transfer recorded while this run waited already holds the trial open.
+  if (await transferUnderReview(client, id)) return 'under_review' as const
   if (row.post_trial_supported !== true || row.excess_supported !== true) return 'deferred' as const
   const cutoff = new Date(Math.min(input.now.getTime(), new Date(row.trial_ends_at).getTime()))
   const start = riyadhDate(cutoff)

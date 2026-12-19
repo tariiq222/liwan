@@ -36,7 +36,7 @@ describe('nextOrderState', () => {
     }
   })
   it('a payment is never final for the order: there is no failed payment state, and a declined order stays payable', () => {
-    expect(paymentStateSchema.options).toEqual(['not_required', 'awaiting_payment', 'paid', 'refund_pending', 'refunded'])
+    expect(paymentStateSchema.options).toEqual(['not_required', 'awaiting_payment', 'paid', 'refund_pending', 'refunded', 'reversed'])
     const pending = nextOrderState(st('awaiting_payment', 'not_started'), { type: 'payment_pending' })
     expect(pending).toMatchObject({ payment_state: 'awaiting_payment', ignored: true })
     expect(nextOrderState(st('awaiting_payment', 'not_started'), { type: 'payment_succeeded' }).payment_state).toBe('paid')
@@ -61,7 +61,7 @@ describe('nextOrderState', () => {
     expect(() => nextOrderState(st('paid', 'queued'), { type: 'fulfillment_applied', receipt, target_revision_id: id(1) })).toThrow()
   })
   it('fulfillment cannot start unless paid|not_required', () => {
-    for (const p of ['awaiting_payment', 'refund_pending', 'refunded'] as const)
+    for (const p of ['awaiting_payment', 'refund_pending', 'refunded', 'reversed'] as const)
       expect(() => nextOrderState(st(p, 'queued'), { type: 'fulfillment_started' })).toThrow()
     expect(nextOrderState(st('not_required', 'queued'), { type: 'fulfillment_started' }).fulfillment_state).toBe('applying')
   })

@@ -16,6 +16,8 @@ import type { ReturnOrigin } from './return-origin.js'
 import { enqueueOutbox } from './outbox.js'
 import { enqueueBillingNotice } from './billing-notices.js'
 import { rearmUnpaidTrialLock } from './free-base-lock.js'
+import { recordStep } from './process-log.js'
+import { invoiceDueSql, transferUnderReview, transferUnderReviewSql } from './invoice-due.js'
 import { recompiledEntitlementOn } from './catalog-entitlements.js'
 import { holdsFreeBaseLockSql, owesAtRenewal, purchasedQuantities } from './free-base.js'
 
@@ -58,9 +60,18 @@ export async function onRenewalPaid(client: PoolClient, order_id: string) {
     WHERE r.order_id=$1 AND o.payment_state IN ('paid','not_required') AND NOT o.cancelled FOR UPDATE OF r`, [order_id])).rows[0]
   if (!renewal || renewal.status === 'paid') return
   await client.query("UPDATE renewals SET status='paid' WHERE id=$1", [renewal.id])
-  // Fulfillment receipt, not payment, advances the applied subscription period. A suspension the vendor ordered stays until the vendor resumes.
-  await client.query(`UPDATE subscriptions SET state='active',grace_ends_at=NULL,revision=revision+1
-    WHERE id=$1 AND state IN ('active','past_due','suspended') AND (state<>'active' OR grace_ends_at IS NOT NULL) AND NOT manual_suspension`, [renewal.subscription_id])
+  // Fulfillment receipt, not payment, advances the applied subscription period.
+  await resumePaidSubscription(client, renewal.subscription_id)
+}
+
+/** A payment ends what dunning did for it. A suspension the vendor ordered stays until the vendor resumes. */
+export async function resumePaidSubscription(client: PoolClient, subscriptionId: string) {
+  const before = (await client.query(`SELECT customer_id,state FROM subscriptions WHERE id=$1 AND state IN ('active','past_due','suspended')
+    AND (state<>'active' OR grace_ends_at IS NOT NULL) AND NOT manual_suspension FOR UPDATE`, [subscriptionId])).rows[0]
+  if (!before) return
+  await client.query("UPDATE subscriptions SET state='active',grace_ends_at=NULL,revision=revision+1 WHERE id=$1", [subscriptionId])
+  if (before.state === 'suspended') await recordStep(client, { step: 'subscription.resumed', actor: 'system:billing', customer_id: before.customer_id, subject: subscriptionId,
+    reason: 'payment_received', changes: { subscription_state: { from: 'suspended', to: 'active' } } })
 }
 
 
@@ -226,8 +237,8 @@ async function recordRenewalFailure(pool: Pool, subscriptionId: string, error: u
 
 export async function applyDunning(pool: Pool, { now = new Date() }: { now?: Date } = {}) {
   const due = (await pool.query(`SELECT s.id FROM subscriptions s WHERE s.state IN ('active','past_due')
-    AND NOT s.manual_suspension AND NOT ${holdsFreeBaseLockSql('s')}
-    AND EXISTS (SELECT 1 FROM invoices i WHERE i.subscription_id=s.id AND i.status='issued' AND i.due_at < $1)
+    AND NOT s.manual_suspension AND NOT ${holdsFreeBaseLockSql('s')} AND NOT ${transferUnderReviewSql('s.id')}
+    AND EXISTS (SELECT 1 FROM invoices i WHERE i.subscription_id=s.id AND i.status='issued' AND ${invoiceDueSql('i')} < $1)
     ORDER BY s.id`, [now])).rows
   const results: { subscription_id: string; state: string }[] = []
   for (const { id } of due) {
@@ -238,16 +249,23 @@ export async function applyDunning(pool: Pool, { now = new Date() }: { now?: Dat
           JOIN plan_revisions p ON p.id=(sr.snapshot->>'plan_revision_id')::uuid
           WHERE s.id=$1 AND s.state IN ('active','past_due') AND NOT s.manual_suspension
           AND NOT ${holdsFreeBaseLockSql('s')} FOR UPDATE OF s SKIP LOCKED`, [id])).rows[0]
-        if (!row) return
-        const oldest = (await client.query("SELECT id,due_at,total_minor FROM invoices WHERE subscription_id=$1 AND status='issued' AND due_at<$2 ORDER BY due_at,id LIMIT 1", [id, now])).rows[0]
+        if (!row || await transferUnderReview(client, id)) return
+        const oldest = (await client.query(`SELECT i.id,${invoiceDueSql('i')} AS due_at,i.total_minor,
+            o.replaces_order_id IS NOT NULL OR EXISTS (SELECT 1 FROM invoice_due_extensions x WHERE x.invoice_id=i.id) AS transfer_rejected
+          FROM invoices i LEFT JOIN orders o ON o.id=i.order_id
+          WHERE i.subscription_id=$1 AND i.status='issued' AND ${invoiceDueSql('i')}<$2 ORDER BY transfer_rejected DESC,due_at,i.id LIMIT 1`, [id, now])).rows[0]
         if (!oldest) return
         // The applied snapshot can still price a free plan after a catalog rise. An issued invoice is what is owed.
         if (!owesAtRenewal(row.snapshot.pricing) && Number(oldest.total_minor) === 0) return
         const due = oldest.due_at
-        const grace = row.grace_ends_at ?? new Date(new Date(due).getTime() + Number(row.grace_days) * 86_400_000)
-        const elapsed = new Date(grace).getTime() <= now.getTime()
+        // After a rejected transfer the due date (of the invoice, or of the one that replaced it) is already the one grace its customer gets.
+        const grace = oldest.transfer_rejected ? due : row.grace_ends_at ?? new Date(new Date(due).getTime() + Number(row.grace_days) * 86_400_000)
+        // Nor does another unpaid invoice make the account read-only before that date.
+        const held = (await client.query(`SELECT 1 FROM invoices i JOIN orders o ON o.id=i.order_id WHERE i.subscription_id=$1 AND i.status='issued' AND ${invoiceDueSql('i')}>=$2
+          AND (o.replaces_order_id IS NOT NULL OR EXISTS (SELECT 1 FROM invoice_due_extensions x WHERE x.invoice_id=i.id)) LIMIT 1`, [id, now])).rowCount
+        const elapsed = !held && new Date(grace).getTime() <= now.getTime()
         if (elapsed && row.snapshot.pricing?.base_minor === 0 && await rearmUnpaidTrialLock(client, id, now)) return row.state as string
-        const next = row.auto_suspend && elapsed ? 'suspended' : 'past_due'
+        const next = (row.auto_suspend || oldest.transfer_rejected) && elapsed ? 'suspended' : 'past_due'
         if (row.state !== next || !row.grace_ends_at)
           await client.query('UPDATE subscriptions SET state=$2,grace_ends_at=$3,revision=revision+1 WHERE id=$1', [id, next, grace])
         // The notice is queued in the transaction that changes the state, so it cannot be missed; it is sent after the commit.
@@ -255,7 +273,11 @@ export async function applyDunning(pool: Pool, { now = new Date() }: { now?: Dat
           const graceEnds = riyadhDate(new Date(grace))
           if (next === 'past_due') await enqueueBillingNotice(client, `overdue:${oldest.id}`,
             { type: 'overdue', subscription_id: id, invoice_id: oldest.id, grace_ends_on: graceEnds })
-          else await enqueueBillingNotice(client, `suspended:${id}:${graceEnds}`, { type: 'suspended', subscription_id: id, invoice_id: oldest.id, grace_ends_on: graceEnds })
+          else {
+            await enqueueBillingNotice(client, `suspended:${id}:${graceEnds}`, { type: 'suspended', subscription_id: id, invoice_id: oldest.id, grace_ends_on: graceEnds })
+            await recordStep(client, { step: 'subscription.suspended', actor: 'system:billing', customer_id: row.customer_id, subject: id, reason: 'payment_overdue',
+              changes: { subscription_state: { from: row.state, to: next } }, invoice_id: oldest.id })
+          }
         }
         await client.query("UPDATE renewals SET status=$2 WHERE subscription_id=$1 AND status IN ('invoiced','charging','past_due')", [id, next])
         return next

@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg'
 import type { VoidRenewalOutcome } from '@liwan/commercial-contracts'
 import { isConcurrencyAbort, transaction } from '../db.js'
 import { CommercialHttpError } from './lifecycle.js'
+import { invoiceDueSql } from './invoice-due.js'
 import { insertCancellationLock, voidUnpaidRenewals } from './free-base-lock.js'
 import { recordCancellationRequest } from './cancellation.js'
 import { pendingChangeRefusal } from './cancellation-rules.js'
@@ -18,7 +19,7 @@ export type VoidRenewalInput = { invoice_id: string; actor: string; reason: stri
  */
 async function endDunning(client: PoolClient, subscription: VoidSubject['subscription'], now: Date): Promise<string> {
   if (!['past_due', 'suspended'].includes(subscription.state) || subscription.manual_suspension) return subscription.state
-  const stillOverdue = await client.query("SELECT 1 FROM invoices WHERE subscription_id=$1 AND status='issued' AND due_at < $2 LIMIT 1", [subscription.id, now])
+  const stillOverdue = await client.query(`SELECT 1 FROM invoices i WHERE i.subscription_id=$1 AND i.status='issued' AND ${invoiceDueSql('i')} < $2 LIMIT 1`, [subscription.id, now])
   if (stillOverdue.rowCount) return subscription.state
   await client.query("UPDATE subscriptions SET state='active',grace_ends_at=NULL,revision=revision+1 WHERE id=$1", [subscription.id])
   return 'active'

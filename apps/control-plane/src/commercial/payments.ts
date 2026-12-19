@@ -11,11 +11,11 @@ import { recordWebhookVerification } from './payment-webhook-verification.js'
 import { enqueueOutbox } from './outbox.js'
 import { SAVED_CARD_MISSING_MINUTES } from './notice-timings.js'
 import { enqueueBillingNotice } from './billing-notices.js'
-import { markTopupRefunded, recordPaidTopup } from './ai-ledger.js'
+import { markTopupRefunded, pushAiEntitlement, recordPaidTopup } from './ai-ledger.js'
 import { recordFulfillmentFailure } from './settlements.js'
 import { AI_BALANCE_LIMIT_EXCEEDED, scheduleFulfillmentRecovery } from './paid-fulfillment-recovery.js'
 import type { ReturnOrigin } from './return-origin.js'
-import { onRenewalPaid } from './renewals.js'
+import { onRenewalPaid, resumePaidSubscription } from './renewals.js'
 import { failSavedCardAttempt } from './saved-card-failure.js'
 import { isPaidFirstOrder, requireReachableManager } from './orders.js'
 import { searchUnreportedFormPayment, FORM_SEARCH_MIN_AGE_MS } from './form-payment-search.js'
@@ -47,16 +47,18 @@ export function paymentReturnUrls(allowedOrigin: string, attemptId: string) {
   if (!z.uuid().safeParse(attemptId).success) throw new CommercialHttpError('return_url_forbidden', 422)
   return assertReturnUrl(`${origin}/api/commercial/payment-callback?attempt=${attemptId}`, [origin])
 }
+/** The attempt a provider reference names. A rejected bank transfer gave its reference up, so it is never the one an event means. */
+const BY_PROVIDER_REF = "provider=$1 AND provider_ref=$2 AND review_state IS DISTINCT FROM 'rejected'"
 const matches = (a: any, e: ProviderEvent) => a.provider === e.provider && a.provider_ref === e.provider_ref
   && (!e.attempt_id || e.attempt_id === a.id) && Number(a.amount_minor) === e.amount.minor
   && a.currency === e.amount.currency && a.exponent === e.amount.exponent && (a.mode === 'live') === e.live
 
 async function apply(client: PoolClient, event: ProviderEvent, now = new Date()): Promise<'accepted' | 'ignored' | 'rejected'> {
-  const found = (await client.query('SELECT order_id FROM payment_attempts WHERE provider=$1 AND provider_ref=$2', [event.provider, event.provider_ref])).rows[0]
+  const found = (await client.query(`SELECT order_id FROM payment_attempts WHERE ${BY_PROVIDER_REF}`, [event.provider, event.provider_ref])).rows[0]
   if (!found) return 'rejected'
   // Order-first lock order matches attempt creation and serializes separate attempts.
   const order = (await client.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE', [found.order_id])).rows[0]
-  const attempt = (await client.query('SELECT * FROM payment_attempts WHERE provider=$1 AND provider_ref=$2 FOR UPDATE', [event.provider, event.provider_ref])).rows[0]
+  const attempt = (await client.query(`SELECT * FROM payment_attempts WHERE ${BY_PROVIDER_REF} FOR UPDATE`, [event.provider, event.provider_ref])).rows[0]
   if (!matches(attempt, event)) return 'rejected'
   // A provider cancel, expiry or decline closes the attempt and nothing else: nobody was charged, so the order stays `awaiting_payment`
   // and the customer can pay another way. A late decline of an attempt that already paid is not live and changes nothing.
@@ -94,9 +96,9 @@ async function apply(client: PoolClient, event: ProviderEvent, now = new Date())
   const type = event.status === 'succeeded' ? 'payment_succeeded' : event.status === 'refunded' ? 'payment_refunded' : 'payment_pending'
   const next = nextOrderState(order as OrderStateInput, { type })
   if (next.ignored) {
-    // A confirmed charge for an attempt that did not pay an order that is already paid (or refund-bound) is a
+    // A confirmed charge for an attempt that did not pay an order that is already paid (or refund-bound, or reversed) is a
     // second charge: record it, and queue a credit note for the operator instead of silently ignoring money.
-    if (event.status === 'succeeded' && attempt.status !== 'succeeded' && ['paid', 'refund_pending', 'refunded'].includes(order.payment_state)) {
+    if (event.status === 'succeeded' && attempt.status !== 'succeeded' && ['paid', 'refund_pending', 'refunded', 'reversed'].includes(order.payment_state)) {
       // A5: the duplicate is money that arrived now, so it gets the same immutable success time a first payment gets;
       // left NULL it would read as 1970 to the refund window and every duplicate would look long out of it.
       await client.query("UPDATE payment_attempts SET status='succeeded',succeeded_at=COALESCE(succeeded_at,now()),updated_at=now() WHERE id=$1", [attempt.id])
@@ -109,7 +111,9 @@ async function apply(client: PoolClient, event: ProviderEvent, now = new Date())
     }
     return 'ignored'
   }
-  await client.query('UPDATE orders SET payment_state=$2,fulfillment_state=$3 WHERE id=$1', [order.id, next.payment_state, next.fulfillment_state])
+  // A replacement order collects the money of an order that was delivered before its transfer was rejected: there is nothing left to deliver.
+  const delivered = Boolean(order.replaces_order_id) && next.payment_state === 'paid'
+  await client.query('UPDATE orders SET payment_state=$2,fulfillment_state=$3 WHERE id=$1', [order.id, next.payment_state, delivered ? 'applied' : next.fulfillment_state])
   if (event.status === 'succeeded') {
     // succeeded_at is the immutable moment the money arrived: the first value wins, and later updates never move the
     // refund window. A bank transfer arrives with it already set to its value date.
@@ -131,7 +135,10 @@ async function apply(client: PoolClient, event: ProviderEvent, now = new Date())
         // The refusal is permanent: recovery must release the order and queue the provider refund, never retry it into a delivery without the top-up.
         await scheduleFulfillmentRecovery(client, order, AI_BALANCE_LIMIT_EXCEEDED)
       } else {
-        await enqueueOutbox(client, { kind: 'fulfillment.enqueue', aggregate_id: order.id, dedupe_key: order.target_revision_id,
+        if (delivered) {
+          await resumePaidSubscription(client, order.subscription_id)
+          if (topup === 'recorded') await pushAiEntitlement(client, order.customer_id)
+        } else await enqueueOutbox(client, { kind: 'fulfillment.enqueue', aggregate_id: order.id, dedupe_key: order.target_revision_id,
           payload: { order_id: order.id, subscription_id: order.subscription_id, target_revision_id: order.target_revision_id } })
         if (trialCheckout) await markTrialCheckoutPaidOn(client, order, now, { actor: 'system:payment', reason: 'First paid period confirmed' })
         if (order.kind === 'renewal') await onRenewalPaid(client, order.id)
@@ -187,7 +194,7 @@ export async function applyConfirmedEvent(pool: Pool, event: ProviderEvent) {
 
 /** The customer and the subscription of the event's order are locked before the order, as every other writer takes them (see `lockSettlement`). */
 async function lockSettlementOf(client: PoolClient, event: Pick<ProviderEvent, 'provider' | 'provider_ref'>) {
-  const found = (await client.query('SELECT order_id FROM payment_attempts WHERE provider=$1 AND provider_ref=$2', [event.provider, event.provider_ref])).rows[0]
+  const found = (await client.query(`SELECT order_id FROM payment_attempts WHERE ${BY_PROVIDER_REF}`, [event.provider, event.provider_ref])).rows[0]
   if (found) await lockSettlement(client, found.order_id)
 }
 

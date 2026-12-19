@@ -75,7 +75,7 @@ export async function convertTrial(pool: Pool, input: { customer_id: string; now
     if (sub.post_trial_supported !== true || sub.excess_supported !== true) throw new CommercialHttpError('tenant_upgrade_required', 409)
     const start = riyadhDate(input.now)
     const previous = await trialCheckoutOn(client, sub.id)
-    if (previous?.checkout_day === start) return { order: orderView(previous), pending: false }
+    if (previous && (previous.kept || previous.checkout_day === start)) return { order: orderView(previous), pending: false }
     if (previous) {
       await voidTrialCheckoutOn(client, previous)
       sub.revision += 1
@@ -114,6 +114,7 @@ export async function endTrial(pool: Pool, input: { subscription_id: string; rea
   if (!owner.applied_revision_id) throw new CommercialHttpError('trial_not_applied', 409)
   await transaction(pool, async client => {
     const ended = await endTrialOn(client, input.subscription_id, { now: input.now, early: true })
+    if (ended === 'under_review') throw new CommercialHttpError('transfer_review_pending', 409)
     if (ended === 'deferred') throw new CommercialHttpError('tenant_upgrade_required', 409)
     if (ended !== 'lapsed') throw new CommercialHttpError('trial_not_active', 409)
     await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',

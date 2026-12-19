@@ -3,14 +3,22 @@ import { riyadhDate } from '@liwan/commercial-contracts'
 import { randomUUID } from 'node:crypto'
 import { dateOnly } from './date-only.js'
 import { pushCommercialExpiry } from './expiry-push.js'
+import { invoiceUnderReviewSql, transferUnderReviewSql } from './invoice-due.js'
 import { CommercialHttpError } from './lifecycle.js'
 
 export const trialCheckoutPrefix = 'trial-checkout:'
 export const isTrialCheckout = (order: { idempotency_key: string }) => order.idempotency_key.startsWith(trialCheckoutPrefix)
 
+/** Whether the order collects the first paid period: a trial checkout, or the order that replaced one (it has the same quote). It is not a renewal the customer agreed to have charged. */
+export const collectsFirstPeriodSql = (orderId: string) => `EXISTS (SELECT 1 FROM orders o1 JOIN orders o2 ON o2.quote_id=o1.quote_id WHERE o1.id=${orderId} AND o2.idempotency_key LIKE '${trialCheckoutPrefix}%')`
+
+/** A checkout whose invoice keeps its own terms past its day: a transfer of it waits for finance, or was rejected and left the customer days to pay. */
+const keepsCheckoutSql = (orderId: string) => `EXISTS (SELECT 1 FROM invoices i WHERE i.order_id=${orderId} AND (
+  EXISTS (SELECT 1 FROM invoice_due_extensions x WHERE x.invoice_id=i.id) OR ${invoiceUnderReviewSql('i.id')}))`
+
 /** Reuse the existing payment lock order. The callers hold the subscription row. */
 export async function trialCheckoutOn(client: PoolClient, subscriptionId: string) {
-  return (await client.query(`SELECT o.*,r.period_start::text AS checkout_day FROM orders o
+  return (await client.query(`SELECT o.*,r.period_start::text AS checkout_day,${keepsCheckoutSql('o.id')} AS kept FROM orders o
     JOIN renewals r ON r.order_id=o.id JOIN subscriptions s ON s.id=o.subscription_id
     WHERE o.subscription_id=$1 AND o.target_revision_id=s.target_revision_id
       AND o.idempotency_key LIKE $2 AND NOT o.cancelled AND o.payment_state='awaiting_payment'
@@ -28,14 +36,15 @@ export async function voidTrialCheckoutOn(client: PoolClient, order: { id: strin
 /**
  * An issued invoice describes an immutable calendar period. An abandoned checkout can be reissued the next day.
  * `openedAt` is when the payment was opened: a capture of an attempt opened on the checkout day stays payable after midnight.
+ * A checkout with a rejected transfer stays payable until the trial ends, and one whose transfer waits for finance until finance decides.
  */
 export async function isTrialCheckoutPayable(client: PoolClient, order: { id: string; subscription_id: string; target_revision_id: string },
   now: Date, openedAt: Date = now) {
-  const row = (await client.query(`SELECT s.state,s.trial_ends_at,s.manual_suspension,s.target_revision_id,r.period_start::text AS checkout_day
+  const row = (await client.query(`SELECT s.state,s.trial_ends_at,s.manual_suspension,s.target_revision_id,r.period_start::text AS checkout_day,${keepsCheckoutSql('r.order_id')} AS kept,${transferUnderReviewSql('s.id')} AS waiting
     FROM subscriptions s JOIN renewals r ON r.subscription_id=s.id AND r.order_id=$2 WHERE s.id=$1`,
   [order.subscription_id, order.id])).rows[0]
   return Boolean(row?.state === 'trialing' && !row.manual_suspension && row.target_revision_id === order.target_revision_id &&
-    row.trial_ends_at && now < new Date(row.trial_ends_at) && dateOnly(row.checkout_day) === riyadhDate(openedAt))
+    row.trial_ends_at && (row.waiting || now < new Date(row.trial_ends_at)) && (row.kept || dateOnly(row.checkout_day) === riyadhDate(openedAt)))
 }
 
 /**
@@ -51,6 +60,20 @@ export async function markTrialCheckoutPaidOn(client: PoolClient, order: { id: s
     VALUES($1,$2,'trial.converted',$3,$4,$5)`,
   [randomUUID(), audit.actor, order.subscription_id, audit.reason, JSON.stringify({ order_id: order.id, converted_at: now.toISOString() })])
   await pushTrialExpiryOn(client, order, null)
+}
+
+/** A trial that would end before `until` runs until then (the caller pushes the new end to the workspace): a rejected transfer never turns a trial read-only before its invoice falls due. */
+export async function extendTrialUntilOn(client: PoolClient, order: { id: string; subscription_id: string }, until: Date, actor: string) {
+  const extended = await client.query(`UPDATE subscriptions SET trial_ends_at=$2,revision=revision+1 WHERE id=$1 AND state='trialing' AND trial_ends_at < $2`, [order.subscription_id, until])
+  if (!extended.rowCount) return
+  await client.query(`INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,'trial.extended',$3,$4,$5)`,
+    [randomUUID(), actor, order.subscription_id, 'Time to pay after a rejected bank transfer', JSON.stringify({ order_id: order.id, trial_ends_at: until.toISOString() })])
+}
+
+/** Sends the running trial's end to the workspace, which enforces it by itself: lifted while a transfer waits for finance, back once it is rejected. */
+export async function pushTrialEndOn(client: PoolClient, order: { id: string; subscription_id: string }) {
+  const trial = (await client.query("SELECT trial_ends_at FROM subscriptions WHERE id=$1 AND state='trialing' AND trial_ends_at IS NOT NULL", [order.subscription_id])).rows[0]
+  if (trial) await pushTrialExpiryOn(client, order, trial.trial_ends_at)
 }
 
 /**

@@ -3,9 +3,11 @@ import { CommercialHttpError } from './lifecycle.js'
 import { trialAuthority } from './fulfillment.js'
 import { appliedDeliveryTarget, enqueueAppliedDelivery } from './delivery-target.js'
 import { deliveredEntitlement } from './ai-ledger.js'
+import { transferUnderReview } from './invoice-due.js'
 
-/** Update the tenant's trial deadline, or its older commercial expiry during rollout. */
-export async function pushCommercialExpiry(client: PoolClient, subscriptionId: string, value: string | Date | null) {
+/** Update the tenant's trial deadline, or its older commercial expiry during rollout. No deadline holds while a transfer waits for finance. */
+export async function pushCommercialExpiry(client: PoolClient, subscriptionId: string, deadline: string | Date | null) {
+  const value = await transferUnderReview(client, subscriptionId) ? null : deadline
   const target = await appliedDeliveryTarget(client, subscriptionId)
   if (!target) return
   const { row, binding, order } = target

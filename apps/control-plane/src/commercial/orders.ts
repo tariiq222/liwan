@@ -67,7 +67,8 @@ export function isPaidFirstOrder(order: { payment_state?: string; kind?: string 
 export const cancelOrderBodySchema = z.strictObject({ reason: z.string().max(1000).default('') })
 
 const LIVE_ATTEMPT = ['created','redirected','pending','unknown']
-const cancellable = (order: Record<string, any>) => order.kind !== 'renewal' && !order.cancelled
+/** A replacement order is what a customer owes for something already delivered, like a renewal: cancelling it would erase the debt. */
+const cancellable = (order: Record<string, any>) => order.kind !== 'renewal' && !order.replaces_order_id && !order.cancelled
   && order.payment_state === 'awaiting_payment' && order.fulfillment_state === 'not_started'
 
 /** Locks the customer, subscription and order in the one order every payment path uses, and re-checks scope. */

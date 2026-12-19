@@ -18,6 +18,9 @@ import { removePaymentMethod } from '../commercial/payment-method-removal.js'
 import { attention } from '../commercial/attention.js'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
+import { claimBankTransfer } from '../commercial/bank-transfer.js'
+import { uploadReceipt } from '../commercial/receipts.js'
+import { recordSalesTransfer, reviewTransfer } from '../commercial/transfer-review.js'
 
 const suite=url?describe:describe.skip
 suite('live PostgreSQL pinned subscription renewals',()=>{
@@ -363,6 +366,39 @@ suite('live PostgreSQL pinned subscription renewals',()=>{
     await applyDunning(pool,{now:new Date(new Date(issued).getTime()+3*86400000)})
     expect((await pool.query('SELECT state FROM subscriptions WHERE id=$1',[yes.id])).rows[0].state).toBe('suspended')
     expect((await pool.query('SELECT state FROM subscriptions WHERE id=$1',[no.id])).rows[0].state).toBe('past_due')
+  })
+  it.each(['approve','reject','own claim'] as const)('the renewal grace passes while a transfer waits for finance: %s',async outcome=>{
+    await pool.query("UPDATE billing_settings SET transfer_activation='on_finance_confirm' WHERE singleton")
+    try{
+      const s=await subscription(suspend)
+      await generateRenewals(pool,args())
+      const invoice=(await pool.query("SELECT i.* FROM invoices i JOIN renewals r ON r.invoice_id=i.id WHERE r.subscription_id=$1",[s.id])).rows[0]
+      const value_date=riyadhDate(new Date()),state=async()=>(await pool.query('SELECT state FROM subscriptions WHERE id=$1',[s.id])).rows[0].state
+      const late=new Date(new Date(invoice.due_at).getTime()+30*86400000)
+      if(outcome==='own claim'){
+        await claimBankTransfer(pool,{invoice_id:invoice.id,customer_id:s.customer,body:{value_date,sender_reference:'Ahmed'}})
+        await applyDunning(pool,{now:late})
+        expect(await state()).toBe('suspended')
+        return
+      }
+      const {receipt}=await uploadReceipt(pool,{invoice_id:invoice.id,content:Buffer.from(`%PDF-1.7 ${randomUUID()}`),media_type:'application/pdf',actor:'account:901'})
+      await recordSalesTransfer(pool,{invoice_id:invoice.id,actor:'account:901',body:{receipt_id:receipt.id,reference:`TRF-${randomUUID()}`,amount:Number(invoice.total_minor),value_date}})
+      expect(await applyDunning(pool,{now:late})).toEqual([])
+      expect(await state()).toBe('active')
+      if(outcome==='approve'){
+        await reviewTransfer(pool,{invoice_id:invoice.id,reviewer:'account:902',review:{decision:'approve'}})
+        await applyDunning(pool,{now:late})
+        expect(await state()).toBe('active')
+        expect((await pool.query('SELECT status FROM invoices WHERE id=$1',[invoice.id])).rows[0].status).toBe('paid')
+      }else{
+        const {due_at}=await reviewTransfer(pool,{invoice_id:invoice.id,reviewer:'account:902',review:{decision:'reject',reason_code:'not_received'},now:late})
+        expect(due_at).toBe(new Date(late.getTime()+3*86400000).toISOString())
+        await applyDunning(pool,{now:new Date(late.getTime()+3*86400000-60000)})
+        expect(await state()).toBe('active')
+        await applyDunning(pool,{now:new Date(late.getTime()+3*86400000+60000)})
+        expect(await state()).toBe('suspended')
+      }
+    }finally{await pool.query("UPDATE billing_settings SET transfer_activation='on_record' WHERE singleton")}
   })
   it('trial duration is computed from the supplied instant',()=>{
     expect(trialEndsAt(2,'2026-10-01T21:00:00Z')).toBe('2026-10-03T21:00:00.000Z')

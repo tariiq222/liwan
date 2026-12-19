@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { transferRejectionReasonSchema } from './receipts.js'
 
 const searchText = z.string().trim().min(1).max(200)
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value), 'Invalid date')
@@ -18,14 +19,14 @@ export const AUDIT_ACTIONS = [
   'bundle.created', 'bundle.deleted', 'bundle.edit', 'bundle.publish', 'bundle.restore', 'bundle.revision_created', 'bundle.validate', 'bundle.withdraw',
   'catalog.imported', 'catalog.publish', 'catalog.sync_failed', 'catalog.validate', 'catalog_release.created', 'catalog_release.entitlement_incompatible',
   'customer.admin_login_changed', 'customer_terms.created', 'free_base_lock.failed', 'invitation.reissued',
-  'invoice.credit_pending', 'invoice.credit_refunded', 'invoice.refund_requested', 'invoice.voided', 'invoices.exported', 'lead.updated', 'order.accepted', 'order.cancelled',
+  'invoice.credit_pending', 'invoice.credit_refunded', 'invoice.refund_requested', 'invoice.replaced', 'invoice.voided', 'invoices.exported', 'lead.updated', 'order.accepted', 'order.cancelled',
   'payment.bank_transfer_duplicate', 'payment.bank_transfer_received', 'payment.card_not_saved', 'payment.direct_payment_missing', 'payment.duplicate_charge', 'payment.duplicate_refunded',
   'payment.form_attempt_closed', 'payment.form_attempt_needs_review', 'payment.form_declined', 'payment.form_hint_rejected', 'payment.form_payment_refunded', 'payment.form_payment_rejected',
   'payment.form_payment_searched', 'payment.form_rejection_suppressed', 'payment.form_search_rejected', 'payment.form_settled', 'payment.intervention', 'payment.refund_duplicate_closed', 'payment.refund_hold_released', 'payment.refund_rechecked', 'payment.refund_rejected',
   'payment.saved_card_charge_refused', 'payment.saved_card_declined', 'payment.saved_card_needs_customer_action', 'payment.saved_card_unusable', 'payment.token_orphan_deleted', 'payment.webhook_verification',
   'payment_method.removed', 'payment_method.saved', 'payment_token.delete_adapter_unavailable',
   'plan.created', 'plan.deleted', 'plan.edit', 'plan.publish', 'plan.restore', 'plan.revision_created', 'plan.validate', 'plan.withdraw', 'plan.withdrawn_by_publish',
-  'registry.recovery_requested', 'restore.approved',
+  'receipt.uploaded', 'registry.recovery_requested', 'restore.approved',
   'shared_backup.verified', 'shared_job.abandon_refused', 'shared_job.abandon_requested', 'shared_job.abandoned', 'shared_job.enrollment_authority_invalid', 'shared_job.lease_expired',
   'shared_job.queued', 'shared_job.recovery_completed', 'shared_job.recovery_observed', 'shared_job.recovery_requested', 'shared_job.replayed',
   'shared_odoo_backup.verified', 'shared_odoo_restore.approved', 'shared_odoo_restore.publication_requested', 'shared_odoo_restore.route_published',
@@ -36,6 +37,7 @@ export const AUDIT_ACTIONS = [
   'tenant_deletion.deleting', 'tenant_deletion.disarmed', 'tenant_deletion.due', 'tenant_deletion.hold_extended', 'tenant_deletion.hold_rearmed', 'tenant_deletion.hold_rearmed_after_restore', 'tenant_deletion.marker_stamped',
   'tenant_deletion.plan_refrozen', 'tenant_deletion.requested', 'tenant_deletion.returned_to_hold_after_restore', 'tenant_deletion.stuck', 'tenant_deletion.withdrawn',
   'tenant_storage.requested',
+  'transfer.approved', 'transfer.recorded', 'transfer.rejected',
   'trial.conversion_reverted', 'trial.converted', 'trial.ended', 'trial.enrolled', 'trial.expiry_push_failed', 'trial.extended', 'trial.lapsed', 'trial.policy_bootstrap_queued', 'trial.reopened', 'trial.started',
   'workspace.lookup.mailed',
 ] as const
@@ -80,3 +82,35 @@ export const auditEventSchema = z.strictObject({
 export type AuditEvent = z.infer<typeof auditEventSchema>
 export const auditListSchema = z.strictObject({ items: z.array(auditEventSchema), total: z.number().int().nonnegative() })
 export type AuditList = z.infer<typeof auditListSchema>
+
+/**
+ * The steps of a customer's deal that the process log shows. A step is an audit action written with its customer, its reason code and
+ * its whitelisted changes; every other audit row stays out of the log.
+ */
+export const PROCESS_STEPS = [
+  'receipt.uploaded', 'transfer.recorded', 'transfer.approved', 'transfer.rejected', 'payment.bank_transfer_received', 'invoice.replaced',
+  'subscription.suspended', 'subscription.resumed',
+] as const satisfies readonly AuditAction[]
+export const processStepSchema = z.enum(PROCESS_STEPS)
+export type ProcessStep = z.infer<typeof processStepSchema>
+/** Why a step happened: a code, never text a person typed. */
+export const processReasonSchema = z.enum(['recorded', 'confirmed', 'payment_overdue', 'payment_received', ...transferRejectionReasonSchema.options])
+export type ProcessReason = z.infer<typeof processReasonSchema>
+/** The only facts a step may carry: amounts, dates, states, counts and record ids. */
+export const processChangeFieldSchema = z.enum([
+  'amount_minor', 'size_bytes', 'value_date', 'due_at', 'payment_state', 'invoice_status', 'subscription_state', 'review_state',
+  'order_id', 'attempt_id', 'credit_note_id', 'replacement_order_id', 'replacement_invoice_id',
+])
+export type ProcessChangeField = z.infer<typeof processChangeFieldSchema>
+const changeValue = z.union([z.number().int(), z.string().max(64)]).nullable()
+export const processChangesSchema = z.partialRecord(processChangeFieldSchema, z.strictObject({ from: changeValue, to: changeValue }))
+export type ProcessChanges = z.infer<typeof processChangesSchema>
+/** One step, newest first in the list. `actor` is `account:<id>` or a system name; `actor_name` is resolved when the log is read. */
+export const processLogItemSchema = z.strictObject({
+  id: z.uuid(), step: processStepSchema, reason_code: processReasonSchema, changes: processChangesSchema,
+  actor: z.string(), actor_name: z.string().nullable(), invoice_id: z.uuid().nullable(), receipt_id: z.uuid().nullable(), created_at: z.iso.datetime(),
+})
+export type ProcessLogItem = z.infer<typeof processLogItemSchema>
+/** GET /v1/commercial/customers/{id}/process-log?page=: AUDIT_PAGE_SIZE steps a page. */
+export const processLogListSchema = z.strictObject({ items: z.array(processLogItemSchema), total: z.number().int().nonnegative() })
+export type ProcessLogList = z.infer<typeof processLogListSchema>

@@ -559,6 +559,8 @@ export async function requestInvoiceRefund(pool: Pool, { invoice_id, actor, reas
         AND fulfillment_state IN ('not_started','queued','applying','needs_intervention')`, [invoice.order_id])
       if (delivering.rowCount) throw new CommercialHttpError('fulfillment_pending', 409)
     }
+    // Money nobody confirmed is not refunded: finance decides the recorded transfer first, and a rejected one never reaches a refund.
+    if ((await client.query("SELECT 1 FROM payment_attempts WHERE invoice_id=$1 AND review_state='pending'", [invoice.id])).rowCount) throw new CommercialHttpError('transfer_review_pending', 409)
     // An AI top-up on this invoice must be unspent: the same rule the top-up refund route applies.
     if (invoice.order_id) await assertTopupUnused(client, invoice.order_id, units_used)
     // The note's `created_at` is the request time the window was judged at; recording the refund later never re-judges it.

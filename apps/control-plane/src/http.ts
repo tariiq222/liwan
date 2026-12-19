@@ -4,7 +4,8 @@ import { accountCapabilities, vendorActorIssuer } from './admin-auth/grants.js'
 import { commercialHttp } from './commercial/http.js'
 import { customerHttp, type PaymentRuntime } from './commercial/customer-http.js'
 import { returnOriginFromEnv } from './commercial/return-origin.js'
-import { routesB, paymentEventsHttp } from './commercial/routes-b.js'
+import { routesB, paymentEventsHttp, RECEIPT_UPLOAD_PATH } from './commercial/routes-b.js'
+import type { ReceiptFile } from './commercial/receipts.js'
 import { paymentAdapterFromEnv } from './commercial/payment-adapter.js'
 import { expectBeats, readHealth, recordAvailability } from './service-health.js'
 import { CommercialHttpError } from './commercial/lifecycle.js'
@@ -19,7 +20,7 @@ import { listAudit } from './audit-feed.js'
 import { allOperationCounts, allOperations, sharedOperationDetail, withTenantLabels } from './operation-feed.js'
 import {approveOdooRestore,odooJobProgress} from './shared/odoo-backup.js'
 import {loadSharedRuntimeConfig} from './shared/runtime-config.js'
-import { canonicalJson, sharedOnboardingRequestSchema } from '@liwan/commercial-contracts'
+import { canonicalJson, RECEIPT_MAX_BYTES, sharedOnboardingRequestSchema } from '@liwan/commercial-contracts'
 import { onboardSharedTenant, sharedProvisioningProgress, sharedOnboardingEnabled } from './shared/onboarding.js'
 import { z } from 'zod'
 import { actorName, AdminAuthError } from './admin-auth/accounts.js'
@@ -96,7 +97,7 @@ function respond(res: ServerResponse, status: number, data: unknown): void {
   res.end(JSON.stringify(data))
 }
 
-async function bodyBytes(req: IncomingMessage, maxBytes = 65536): Promise<string> {
+async function bodyBuffer(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of req) {
@@ -105,7 +106,15 @@ async function bodyBytes(req: IncomingMessage, maxBytes = 65536): Promise<string
     if (size > maxBytes) throw new ApiError(413, 'too_large', 'Request body is too large')
     chunks.push(bytes)
   }
-  return Buffer.concat(chunks).toString('utf8')
+  return Buffer.concat(chunks)
+}
+const bodyBytes = async (req: IncomingMessage, maxBytes = 65536): Promise<string> => (await bodyBuffer(req, maxBytes)).toString('utf8')
+
+/** A stored file leaves only as a download: never sniffed, rendered or cached. */
+function respondFile(res: ServerResponse, file: ReceiptFile): void {
+  res.writeHead(200, { 'content-type': file.media_type, 'content-length': file.content.length, 'content-disposition': `attachment; filename="${file.filename}"`,
+    'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" })
+  res.end(file.content)
 }
 
 function parseJson<T>(raw: string, schema: { safeParse(value: unknown): { success: boolean; data?: T; error?: { issues: Array<{ path: PropertyKey[] }> } } }): T {
@@ -198,7 +207,7 @@ export async function resolveTargetLane(config: Config, targetId: string, commer
   return { kind: 'compose-local', target: { kind: 'customer', commercial_mode: 'saas' }, inventoryPath: config.managedInventoryPath, stateDir: config.stateDir, descriptorDigest: digest, descriptorBytes, catalogVersion: release.catalog_version as string, catalogSha256: release.catalog_sha256 as string, allowedOperations: entry.allowed_operations as string[] }
 }
 
-async function authorize(pool: Pool, req: IncomingMessage, raw: string, config: Config): Promise<{ actor: number; capabilities: VendorCapability[]; stepUpFresh: boolean; method: string }> {
+async function authorize(pool: Pool, req: IncomingMessage, raw: string | Uint8Array, config: Config): Promise<{ actor: number; capabilities: VendorCapability[]; stepUpFresh: boolean; method: string }> {
   const signed = verifyServiceRequest({ method: req.method ?? '', path: req.url ?? '', body: raw, key: config.key, headers: req.headers })
   if (!signed || typeof signed.actor !== 'number' || signed.issuer !== config.installationId) throw new ApiError(401, 'unauthorized', 'Invalid service assertion')
   const actor = signed.actor
@@ -438,7 +447,9 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
         }, signup)
         return respond(res, result.status, result.data)
       }
-      const raw = await bodyBytes(req)
+      const upload = method === 'POST' && RECEIPT_UPLOAD_PATH.test(pathname)
+        ? { content: await bodyBuffer(req, RECEIPT_MAX_BYTES), media_type: req.headers['content-type'] } : undefined
+      const raw = upload ? '' : await bodyBytes(req)
       const adminResponse = await adminAuthHttp(pool, config, { webauthn: deps?.webauthn ?? defaultWebAuthn }, { method, pathname, path, raw, headers: req.headers, remoteAddress: req.socket.remoteAddress })
       if (adminResponse) {
         if (adminResponse.data !== undefined) return respond(res, adminResponse.status, adminResponse.data)
@@ -449,7 +460,7 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
       if(customerResponse)return respond(res,customerResponse.status,customerResponse.data)
       const eventResponse=await paymentEventsHttp(pool,{method,pathname,raw,headers:req.headers},paymentRuntime)
       if(eventResponse)return respond(res,eventResponse.status,eventResponse.data)
-      const auth = await authorize(pool, req, raw, config)
+      const auth = await authorize(pool, req, upload?.content ?? raw, config)
       const accountsResponse = await accountsHttp(pool, { method, pathname, raw, auth, requireCapability, fail: (status, code) => new ApiError(status, code, code) })
       if (accountsResponse) {
         if (accountsResponse.data !== undefined) return respond(res, accountsResponse.status, accountsResponse.data)
@@ -460,12 +471,13 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
       if (leadsResponse) return respond(res, leadsResponse.status, leadsResponse.data)
       const aiProviderResponse = await aiProviderHttp(pool, config, { method, pathname, raw, auth, requireCapability, fail: (status, code) => new ApiError(status, code, code) })
       if (aiProviderResponse) return respond(res, aiProviderResponse.status, aiProviderResponse.data)
-      const commercialInput={method,pathname,search:url.search,raw,issuer:vendorActorIssuer(config.installationId),actor:auth.actor,capabilities:auth.capabilities,stepUpFresh:auth.stepUpFresh,clientAddress:vendorClientAddress(req.headers)}
+      const commercialInput={method,pathname,search:url.search,raw,issuer:vendorActorIssuer(config.installationId),actor:auth.actor,capabilities:auth.capabilities,stepUpFresh:auth.stepUpFresh,clientAddress:vendorClientAddress(req.headers),upload}
       const invitationResponse = await invitationVendorHttp(pool, commercialInput)
       if (invitationResponse) return respond(res, invitationResponse.status, invitationResponse.data)
-      let commercialResponse
+      let commercialResponse: { status: number; data: unknown; file?: ReceiptFile } | null
       try { commercialResponse=await commercialHttp(pool,commercialInput) }
       catch(e){if(!(e instanceof CommercialHttpError)||e.code!=='not_found')throw e;commercialResponse=await routesB(pool,commercialInput,url,paymentRuntime);if(!commercialResponse)throw e}
+      if (commercialResponse?.file) return respondFile(res, commercialResponse.file)
       if (commercialResponse) return respond(res,commercialResponse.status,commercialResponse.data)
       if (method === 'POST' && pathname === '/v1/shared/tenants') {
         requireCapability(auth, 'vendor.tenants.manage')
