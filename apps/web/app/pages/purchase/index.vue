@@ -1,31 +1,19 @@
 <script setup lang="ts">
-import { useQuery } from '@tanstack/vue-query'
-import { PurchaseRecordListSchema } from '@liwan/contracts'
+import PurchaseOrderDirectory from '@/components/purchase/PurchaseOrderDirectory.vue'
+import { PURCHASE_LIST_KEYS, PURCHASE_LIST_PATH } from '@/composables/purchase/purchaseListParams'
+import { listLocation } from '@/composables/useRouteListFilters'
 
 const { t } = useI18n()
-const { $api } = useApi()
-const records = useQuery({
-  queryKey: ['purchase', 'records'],
-  queryFn: () => $api('/api/v1/purchase/records', { schema: PurchaseRecordListSchema }),
-})
-const items = computed(() => records.data.value?.items ?? [])
+const route = useRoute()
+const { can } = useAccess()
+// The create link carries the list's state as its returnTo, so closing the panel returns to the same list.
+const createTo = computed(() => can('purchase.orders.manage')
+  ? { path: '/purchase/new', query: { returnTo: listLocation(PURCHASE_LIST_PATH, PURCHASE_LIST_KEYS, route.query, route.hash) } }
+  : undefined)
 </script>
 
 <template>
-  <SharedPageContainer width="list">
-    <SharedPageHeader :title="t('purchase.title')" />
-    <SharedPageState
-      :loading="records.isPending.value"
-      :error="records.error.value"
-      :empty="items.length === 0"
-      :empty-text="t('purchase.empty')"
-      @retry="records.refetch()"
-    >
-      <ul class="divide-y divide-default rounded-card ring ring-default">
-        <li v-for="item in items" :key="item.id" class="px-4 py-3 text-start">
-          {{ item.name }}
-        </li>
-      </ul>
-    </SharedPageState>
-  </SharedPageContainer>
+  <SharedListPage :title="t('purchase.title')" :create-to="createTo" :create-label="t('purchase.new')" create-test-id="purchase-new">
+    <PurchaseOrderDirectory />
+  </SharedListPage>
 </template>
