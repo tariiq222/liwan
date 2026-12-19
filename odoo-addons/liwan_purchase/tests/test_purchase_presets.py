@@ -1,8 +1,12 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Sector presets: structured values, readable through the API, applied through the ordinary settings write."""
+import os
+from unittest.mock import patch
+
 from odoo.tests import tagged
 
 from .common import LiwanPurchaseCase
+from odoo.addons.liwan_api.tests.common import FIXTURE_DIR_ENV
 from odoo.addons.liwan_purchase.models.purchase_presets import SECTOR_PRESETS
 from odoo.addons.liwan_purchase.serializers import settings as serializers
 
@@ -45,7 +49,10 @@ class TestPurchasePresets(LiwanPurchaseCase):
         settings_model = type(self.env['liwan.purchase.settings'])
         self.patch(settings_model, '_liwan_wire_extras', lambda settings: {'match_policy': 'off'})
         self.patch(settings_model, '_liwan_preset_extras', lambda settings: {'trading': {'match_policy': 'three_way'}})
-        body = self.presets()
+        # A bridge's keys are a test double here and not part of the P1 wire: keep this staged response out of the
+        # recorded contract fixtures, whose shape must stay the real one.
+        with patch.dict(os.environ, {FIXTURE_DIR_ENV: ''}):
+            body = self.presets()
         item, = body['items']
         self.assertEqual((body['total'], item['key'], item['values'], item['matches']), (1, 'trading', {'match_policy': 'three_way'}, False))
 
