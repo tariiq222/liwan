@@ -12,7 +12,7 @@ const manifest: AppManifest = {
   routePrefixes: ['/purchase'],
   rail: [{ id: 'purchase', labelKey: 'purchase.title', icon: 'i-lucide-shopping-cart', to: '/purchase', order: 130 }],
   nav: [
-    { to: '/purchase', labelKey: 'purchase.title', icon: 'i-lucide-shopping-cart', shortcut: '0', capability: READ },
+    { to: '/purchase', labelKey: 'purchase.title', icon: 'i-lucide-shopping-cart', shortcut: '', capability: READ },
   ],
   appCard: { category: 'team', plan: 'addon' },
   // Every reader of the application reads its settings; changing them is `purchase.settings.manage` (the page says so).
