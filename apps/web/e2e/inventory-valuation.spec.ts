@@ -34,13 +34,17 @@ test('switching the valuation is refused with stock held, and allowed once the c
   await shot(page, 'valuation-refused')
 
   await page.getByTestId('inventory-valuation-closing-link').click()
+  // The refused save leaves an unsaved draft, so leaving the page asks first.
+  const dialog = page.getByTestId('unsaved-changes-dialog')
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'المغادرة بدون حفظ' }).click()
   await expect(page).toHaveURL(/\/inventory\/valuation$/)
   await expect(page.locator('main h1')).toHaveText('تقييم المخزون')
   await expect(page.getByTestId('inventory-closing-debit')).toContainText('890.00')
   await expect(page.getByTestId('inventory-closing-credit')).toContainText('890.00')
   await shot(page, 'closing-preview')
   await page.getByTestId('inventory-closing-post').click()
-  await page.getByRole('button', { name: 'ترحيل الإقفال', exact: true }).last().click()
+  await page.getByRole('alert').getByRole('button', { name: 'ترحيل الإقفال', exact: true }).click()
   await expect(page.getByTestId('inventory-closing-result')).toContainText('STJ/2026/00001')
   await expect(page.getByTestId('inventory-closing-entry-link')).toHaveAttribute('href', /\/finance\/accounting\/entries\/\d+$/)
   await expect(page.getByTestId('inventory-closing-blocker-nothing_to_close')).toBeVisible()
