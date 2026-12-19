@@ -87,6 +87,7 @@ export * from './shared/provisioning.js'
 export * from './admin.js'
 export * from './audit.js'
 export * from './leads.js'
+export * from './change-request.js'
 export * from './ai-provider.js'
 
 export const e164MobileSchema = z.string().regex(/^\+[1-9][0-9]{7,14}$/)

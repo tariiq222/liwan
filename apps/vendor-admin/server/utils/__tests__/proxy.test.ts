@@ -201,6 +201,15 @@ describe('vendor API proxy', () => {
     expect(calls.map(c => `${c.method} ${c.url.pathname}`)).toEqual(['GET /v1/leads', `GET /v1${lead}`, `PATCH /v1${lead}`])
   })
 
+  it('forwards tying a lead to a customer with POST only', async () => {
+    const calls = stubUpstream(() => json(201, {}))
+    const link = '/leads/00000000-0000-4000-8000-000000000001/customer'
+    expect((await post(link, { body: { revision: 1, customer_id: '00000000-0000-4000-8000-000000000002' } })).status).toBe(201)
+    expect((await get(link)).status).toBe(405)
+    expect((await patch(link)).status).toBe(405)
+    expect(calls.map(c => `${c.method} ${c.url.pathname}`)).toEqual([`POST /v1${link}`])
+  })
+
   it('forwards the AI top-up refund with POST only, and refuses near misses', async () => {
     const calls = stubUpstream(() => json(200, {}))
     const topup = '00000000-0000-4000-8000-000000000001'

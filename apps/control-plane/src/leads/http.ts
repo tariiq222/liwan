@@ -1,8 +1,8 @@
 import type { Pool } from 'pg'
 import { z } from 'zod'
-import { leadAssigneeQuerySchema, leadListQuerySchema, leadUpdateBodySchema, type VendorCapability } from '@liwan/commercial-contracts'
+import { leadAssigneeQuerySchema, leadLinkCustomerBodySchema, leadListQuerySchema, leadUpdateBodySchema, type VendorCapability } from '@liwan/commercial-contracts'
 import { AdminAuthError } from '../admin-auth/accounts.js'
-import { getLead, listAssignees, listLeads, updateLead } from './leads.js'
+import { getLead, linkLeadCustomer, listAssignees, listLeads, updateLead } from './leads.js'
 
 type Auth = { actor: number; capabilities: VendorCapability[]; stepUpFresh: boolean; method: string }
 type Input = { method: string; pathname: string; search: string; raw: string; auth: Auth; requireCapability: (auth: Auth, capability: VendorCapability) => void; fail: (status: number, code: string) => Error }
@@ -10,15 +10,28 @@ type Result = { status: number; data: unknown }
 
 const LEAD_ID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 
-/** Returns null when the route is outside the leads inbox. Every route needs the leads grant; none needs a step-up (the audit row is the record). */
+function parseJson(input: Input): unknown {
+  try { return JSON.parse(input.raw) } catch { throw input.fail(422, 'invalid') }
+}
+
+/** Returns null when the route is outside the leads inbox. Every route needs the leads grant (linking a customer also the tenants grant); none needs a step-up (the audit row is the record). */
 export async function leadsHttp(pool: Pool, input: Input): Promise<Result | null> {
   const { method, pathname, auth } = input
   const one = new RegExp(`^/v1/leads/(${LEAD_ID})$`).exec(pathname)
+  const link = new RegExp(`^/v1/leads/(${LEAD_ID})/customer$`).exec(pathname)
   const isList = pathname === '/v1/leads'
   const isAssignees = pathname === '/v1/leads/assignees'
-  if (!isList && !isAssignees && !one) return null
+  if (!isList && !isAssignees && !one && !link) return null
   input.requireCapability(auth, 'vendor.leads.manage')
   try {
+    if (link) {
+      if (method !== 'POST') throw input.fail(404, 'not_found')
+      // Naming or making a customer is a tenants matter: the leads grant alone does not reach it.
+      input.requireCapability(auth, 'vendor.tenants.manage')
+      const body = leadLinkCustomerBodySchema.safeParse(parseJson(input))
+      if (!body.success) throw input.fail(422, 'invalid')
+      return { status: 201, data: await linkLeadCustomer(pool, auth.actor, link[1]!, body.data) }
+    }
     if (isList || isAssignees) {
       if (method !== 'GET') throw input.fail(404, 'not_found')
       const params = Object.fromEntries(new URLSearchParams(input.search))
@@ -33,9 +46,7 @@ export async function leadsHttp(pool: Pool, input: Input): Promise<Result | null
     }
     if (method === 'GET') return { status: 200, data: await getLead(pool, one![1]!) }
     if (method !== 'PATCH') throw input.fail(404, 'not_found')
-    let json: unknown
-    try { json = JSON.parse(input.raw) } catch { throw input.fail(422, 'invalid') }
-    const body = leadUpdateBodySchema.safeParse(json)
+    const body = leadUpdateBodySchema.safeParse(parseJson(input))
     if (!body.success) throw input.fail(422, 'invalid')
     return { status: 200, data: await updateLead(pool, auth.actor, one![1]!, body.data) }
   } catch (error) {

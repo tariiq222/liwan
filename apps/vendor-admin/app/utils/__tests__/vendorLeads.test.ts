@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { LEAD_STATUSES } from '@liwan/commercial-contracts'
-import { isLeadStatusFilter, leadAssigneeFilter, leadErrorKey, leadListQuery, leadsReturnTo, leadStatusBadge, LEAD_STATUS_FILTERS } from '../vendorLeads'
+import { LEAD_SOURCES, LEAD_STATUSES } from '@liwan/commercial-contracts'
+import { isLeadSourceFilter, isLeadStatusFilter, leadAssigneeFilter, leadCustomerFilter, leadErrorKey, leadListQuery, leadRequestedLines, leadsReturnTo, leadSourceBadge, leadStatusBadge, LEAD_SOURCE_FILTERS, LEAD_STATUS_FILTERS } from '../vendorLeads'
 
 describe('leads inbox helpers', () => {
   it('offers every status plus all, and refuses anything else as a filter', () => {
@@ -15,8 +15,9 @@ describe('leads inbox helpers', () => {
     for (const bad of ['0', '-1', '4x', '', undefined, ['1']]) expect(leadAssigneeFilter(bad)).toBe('')
   })
   it('sends only the filters that are set, and no page for the first page', () => {
-    expect(leadListQuery({ q: '  acme ', status: 'new', assignee: 'unassigned', page: 1 })).toEqual({ q: 'acme', status: 'new', assignee: 'unassigned', page: undefined })
-    expect(leadListQuery({ q: '', status: 'all', assignee: '', page: 3 })).toEqual({ q: undefined, status: undefined, assignee: undefined, page: 3 })
+    expect(leadListQuery({ q: '  acme ', status: 'new', assignee: 'unassigned', page: 1 })).toEqual({ q: 'acme', status: 'new', assignee: 'unassigned', source: undefined, customer_id: undefined, page: undefined })
+    expect(leadListQuery({ q: '', status: 'all', assignee: '', source: 'all', customer: '', page: 3 })).toEqual({ q: undefined, status: undefined, assignee: undefined, source: undefined, customer_id: undefined, page: 3 })
+    expect(leadListQuery({ source: 'tenant_change', customer: '00000000-0000-4000-8000-000000000002', page: 1 })).toMatchObject({ source: 'tenant_change', customer_id: '00000000-0000-4000-8000-000000000002' })
   })
   it('has a badge text key for every status and a neutral one for an unknown status', () => {
     for (const status of LEAD_STATUSES) expect(leadStatusBadge(status).labelKey).toBe(`vendor.leads.status.${status}`)
@@ -34,5 +35,25 @@ describe('leads inbox helpers', () => {
     expect(leadsReturnTo('https://evil.example/leads')).toBe('/leads')
     expect(leadsReturnTo('/customers')).toBe('/leads')
     expect(leadsReturnTo(undefined)).toBe('/leads')
+  })
+  it('offers every source plus all, and reads the customer filter only as an id', () => {
+    expect(LEAD_SOURCE_FILTERS).toEqual(['all', ...LEAD_SOURCES])
+    expect(isLeadSourceFilter('tenant_change')).toBe(true)
+    expect(isLeadSourceFilter('phone')).toBe(false)
+    expect(leadCustomerFilter('00000000-0000-4000-8000-000000000002')).toBe('00000000-0000-4000-8000-000000000002')
+    for (const bad of ['', 'x', '1', undefined, ['00000000-0000-4000-8000-000000000002']]) expect(leadCustomerFilter(bad)).toBe('')
+  })
+  it('has a badge text key for every source and a neutral one for an unknown source', () => {
+    for (const source of LEAD_SOURCES) expect(leadSourceBadge(source).labelKey).toBe(`vendor.leads.source.${source}`)
+    expect(leadSourceBadge('phone')).toEqual({ tone: 'neutral', labelKey: '' })
+  })
+  it('lists only what a tenant named, in order, and nothing when it named nothing', () => {
+    expect(leadRequestedLines(undefined)).toEqual([])
+    expect(leadRequestedLines({})).toEqual([])
+    expect(leadRequestedLines({ app_ids: ['hr', 'finance'], users: 40, storage_gb: 50, extra_branches: 0 })).toEqual([
+      { key: 'apps', value: 'hr · finance' }, { key: 'users', value: 40 }, { key: 'storage', value: 50 }, { key: 'branches', value: 0 }])
+  })
+  it('names a lead that already has a customer apart from a stale edit', () => {
+    expect(leadErrorKey({ status: 409, data: { code: 'lead_already_linked' } })).toBe('vendor.leads.errors.alreadyLinked')
   })
 })

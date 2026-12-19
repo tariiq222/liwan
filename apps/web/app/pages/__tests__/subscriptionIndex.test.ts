@@ -11,7 +11,7 @@ import { humanizeId } from '@liwan/ui/app/utils/humanizeId'
 import * as subscriptionUtils from '../../utils/subscription'
 
 // The overview page's own script runs with a mocked API and the Nuxt auto-imports stood in for; its template renders with plain stand-ins.
-const filename = resolve(import.meta.dirname, '../subscription/index.vue')
+const filename = resolve(import.meta.dirname, '../../components/subscription/Overview.vue')
 const descriptor = parse(readFileSync(filename, 'utf8'), { filename }).descriptor
 const transpile = (source: string) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText
 const stripImports = (source: string) => source.replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '')
@@ -27,7 +27,7 @@ const sub = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 })
 
-async function mountPage(view: Record<string, unknown> | null, capabilities = ['subscription.read', 'subscription.manage']) {
+async function mountPage(view: Record<string, unknown> | null, capabilities = ['subscription.read', 'subscription.manage'], query: Record<string, string> = {}) {
   const api = {
     subscription: vi.fn(async () => view), usage: vi.fn(async () => null), branches: vi.fn(async () => null), invoices: vi.fn(async () => ({ items: [], total: 0 })),
     trialEndPreview: vi.fn(async () => null), catalog: vi.fn(async () => ({ bundles: [] })),
@@ -37,11 +37,11 @@ async function mountPage(view: Record<string, unknown> | null, capabilities = ['
     ...subscriptionUtils, subscriptionDisplayState, entitledFeaturePrefixes, humanizeId, formatDate: (value: string) => `date:${value}`,
     payPath: (id: string) => `/subscription/pay/${id}`,
     _defineComponent: Vue.defineComponent, _withAsyncContext: (fn: () => unknown) => [fn(), () => {}],
-    ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, definePageMeta: () => {}, navigateTo: vi.fn(),
+    ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, definePageMeta: () => {}, navigateTo: vi.fn(), useRoute: () => ({ query }),
     useI18n: () => ({ t: (key: string) => messages[key] ?? key, te: (key: string) => key in messages, locale: Vue.ref('ar') }),
     useHydrated: () => Vue.ref(true), useAccess: () => ({ can: () => true }), useRefreshShellNotice: () => async () => {},
     useSubscriptionApi: () => api,
-    useCustomerCapabilities: () => ({ can: (capability: string) => capabilities.includes(capability), readOnly: Vue.ref(false), rootCompany: Vue.computed(() => true) }),
+    useCustomerCapabilities: () => ({ can: (capability: string) => capabilities.includes(capability), readOnly: Vue.ref(false), rootCompany: Vue.computed(() => true), canRequest: Vue.computed(() => capabilities.includes('subscription.manage')) }),
     useAsyncData: async (_key: unknown, fn: () => Promise<unknown>) => {
       const data = Vue.ref<unknown>(null); const error = Vue.ref<unknown>(null); const pending = Vue.ref(false)
       const refresh = vi.fn(async () => { data.value = await fn() })
@@ -68,23 +68,39 @@ async function mountPage(view: Record<string, unknown> | null, capabilities = ['
 }
 
 describe('the subscription page of a workspace on the free base', () => {
-  it('shows the free-base badge, no renewal row, and one primary «subscribe now» action to the change page', async () => {
+  it('shows the free-base badge, no renewal row, and one primary «subscribe now» action that opens the request panel', async () => {
     const { html } = await mountPage(sub({ on_free_base: true, renewal_at: '2026-12-01' }))
     expect(html).toContain('data-state="free_base"'); expect(html).toContain('subscription.state.freeBase'); expect(html).not.toContain('subscription.state.active')
     expect(html).not.toContain('subscription.summary.renewal'); expect(html).not.toContain('date:2026-12-01')
-    expect(html).toContain('data-testid="subscribe-now"'); expect(html).toContain('subscription.summary.subscribeNow'); expect(html).toContain('data-to="/subscription/change"')
+    expect(html).toContain('data-testid="subscribe-now"'); expect(html).toContain('subscription.summary.subscribeNow'); expect(html).toContain('data-to="/subscription/requests/new"')
     expect(html).not.toContain('subscription.summary.change')
-    expect(html.match(/data-to="\/subscription\/change"/g)).toHaveLength(1)
+    expect(html.match(/data-to="\/subscription\/requests\/new"/g)).toHaveLength(1)
+    expect(html).not.toContain('/subscription/change')
   })
   it('offers the subscribe action only to someone who may manage the subscription', async () => {
     const { html } = await mountPage(sub({ on_free_base: true }), ['subscription.read'])
-    expect(html).not.toContain('subscribe-now'); expect(html).not.toContain('data-to="/subscription/change"')
+    expect(html).not.toContain('subscribe-now'); expect(html).not.toContain('data-to="/subscription/requests/new"')
+  })
+  it('tells a reader who may not manage the subscription who to ask, instead of a dead button', async () => {
+    const { html } = await mountPage(sub(), ['subscription.read'])
+    expect(html).toContain('data-testid="ask-subscription-manager"'); expect(html).toContain('subscription.request.askManager')
+    expect(html).not.toContain('data-testid="change-subscription"')
+    expect((await mountPage(sub())).html).not.toContain('ask-subscription-manager')
+  })
+  it('confirms a request that was just sent, and only then', async () => {
+    const sent = await mountPage(sub(), undefined, { request: 'sent' })
+    expect(sent.html).toContain('data-testid="request-sent"'); expect(sent.html).toContain('subscription.request.sentTitle')
+    expect((await mountPage(sub())).html).not.toContain('request-sent')
   })
   it('a paying workspace keeps its active badge, its renewal row and the change button', async () => {
     const { html } = await mountPage(sub())
     expect(html).toContain('data-state="active"'); expect(html).toContain('subscription.state.active'); expect(html).not.toContain('freeBase')
     expect(html).toContain('subscription.summary.renewal'); expect(html).toContain('date:2026-12-01')
     expect(html).toContain('data-testid="change-subscription"'); expect(html).toContain('subscription.summary.change')
+  })
+  it('keeps the request button for a workspace that is ending: the request is its way back to sales', async () => {
+    const { html } = await mountPage(sub({ cancellation: { effective_on: '2026-12-31', requested_by: 'customer', requested_at: '2026-12-01T00:00:00.000Z' } }))
+    expect(html).toContain('data-testid="cancelled-banner"'); expect(html).toContain('data-testid="change-subscription"')
   })
   it('a pending order still shows its own state, not the free base', async () => {
     const pending = { id: 'o1', payment_state: 'awaiting_payment', fulfillment_state: 'not_started', cancelled: false }

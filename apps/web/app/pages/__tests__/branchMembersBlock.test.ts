@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import * as Vue from 'vue'
+import * as customerCapabilities from '../../utils/customerCapabilities'
+import * as subscription from '../../utils/subscription'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_STUBS, loadShared } from '@liwan/ui/test/helpers/renderShared'
 import { createHostNode, hostRenderer, type HostNode } from '@liwan/ui/test/helpers/hostRenderer'
@@ -36,6 +38,8 @@ function mountPage(options: { caps?: string[]; policyData?: unknown; policyError
       '@/components/access/branches/BranchPresetCard.vue': { __esModule: true, default: stub },
       '@/components/access/branches/BranchMembersCard.vue': { __esModule: true, default: card },
       '@/composables/useApi': { ApiError: class extends Error {} },
+      '@/utils/customerCapabilities': customerCapabilities,
+      '@/utils/subscription': subscription,
       '@/composables/useAdminRoles': { useAdminRoles: (_params: unknown, enabled: Vue.Ref<boolean>) => { rolesEnabled(enabled); return { data: Vue.ref({ items: roles, total: 1 }) } } },
       '@/composables/useMemberships': { useMembershipBranches: (enabled: Vue.Ref<boolean>) => { branchesEnabled(enabled); return branchQuery } },
       '@/composables/useBranchAccess': {

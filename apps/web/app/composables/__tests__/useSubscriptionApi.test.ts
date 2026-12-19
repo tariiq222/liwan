@@ -40,6 +40,18 @@ const refusal = (status: number, code: string) => ({ statusCode: status, data: {
 const csrfHeaders = (transport: { mock: { calls: Array<[string, Headers]> } }) => transport.mock.calls.map(([, init]) => init.headers?.['x-liwan-csrf'])
 
 describe('useSubscriptionApi', () => {
+  it('sends a change request with the write token and accepts only the contract receipt', async () => {
+    const receipt = { id: '6f1c1f4e-6f0e-4a55-9a52-2d1d3b8f5a10', status: 'contacted', created_at: '2026-12-19T00:00:00.000Z' }
+    const transport = vi.fn(async (_path: string, _init: Headers & { method?: string }) => receipt as unknown)
+    browserCookies('__Host-liwan_csrf=csrf-token')
+    vi.stubGlobal('useRequestFetch', () => transport)
+    const body = { idempotency_key: '0d4f3137-2e8a-4e0e-9b6e-6c1b2a9c3d11', topics: ['apps' as const], message: 'x', lang: 'ar' as const }
+    // A replay answers the lead as it is now, so its status is any lead status, not only `new`.
+    expect(await useSubscriptionApi().requestChange(body)).toEqual(receipt)
+    expect(transport).toHaveBeenCalledWith('/api/commercial/v1/change-request', expect.objectContaining({ method: 'POST', body, headers: { 'x-liwan-csrf': 'csrf-token' } }))
+    transport.mockResolvedValueOnce({ id: receipt.id, status: 'new', created_at: receipt.created_at, price: 100 })
+    await expect(useSubscriptionApi().requestChange(body)).rejects.toThrow()
+  })
   it('reads the trial activation through the page request on the server, so the release pin reaches the BFF', async () => {
     const transport = vi.fn(async (_path: string, _init: { headers: Record<string, string> }) => ({ state: 'ready' }))
     const useCookie = vi.fn()

@@ -287,6 +287,11 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     const aggregate = randomUUID()
     await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload,status,processed_at) VALUES($1,'billing.notice',$2,'x',(jsonb_build_object('to','a@b.test','customer_id',$3::text,'code','123456','kept',1)),'done',now())", [randomUUID(), aggregate, f.customer])
     await pool.query("INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES(gen_random_uuid(),'x','admin_login.changed',$1,'',$2::jsonb)", [f.customer, JSON.stringify({ admin_login: f.login, note: 'kept' })])
+    // Leads of this customer go with it: the one tied to it and the website lead from its administrator's address; another customer's lead stays.
+    const leadIds = [randomUUID(), randomUUID(), randomUUID()]
+    await pool.query("INSERT INTO public_contact_requests(id,name,email,message,lang,customer_id) VALUES($1,'Tied','tied@example.test','Hi','en',$2)", [leadIds[0], f.customer])
+    await pool.query("INSERT INTO public_contact_requests(id,name,email,message,lang) VALUES($1,'Same login',$2,'Hi','en')", [leadIds[1], f.login.toUpperCase()])
+    await pool.query("INSERT INTO public_contact_requests(id,name,email,message,lang) VALUES($1,'Other',$2,'Hi','en')", [leadIds[2], other.login])
     await run()
     expect((await req(f)).state).toBe('deleted')
     // The final mail is still queued: nothing is anonymised and the step defers.
@@ -298,7 +303,8 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     expect(finalMail.to).toBe(f.login)
     for (const kept of ['الفواتير وسجلات الدفع', 'invoices and payment records', 'Meta', 'TikTok', 'free-trial record']) expect(finalMail.text).toContain(kept)
     await settle(); await run()
-    expect((await steps(f)).anonymise_contacts).toMatchObject({ state: 'done' })
+    expect((await steps(f)).anonymise_contacts).toMatchObject({ state: 'done', evidence: { leads: 2 } })
+    expect((await pool.query('SELECT id FROM public_contact_requests WHERE id=ANY($1::uuid[])', [leadIds])).rows).toEqual([{ id: leadIds[2] }])
     expect((await pool.query('SELECT admin_name,admin_login FROM customers WHERE id=$1', [f.customer])).rows[0]).toEqual({ admin_name: null, admin_login: null })
     // After `deleted` and the scrub no recipient or code is left in any outbox payload or audit metadata of this customer.
     const leftovers = await pool.query(`SELECT 1 FROM commercial_outbox WHERE payload::text LIKE '%' || $1 || '%' OR payload::text LIKE '%a@b.test%' OR payload::text LIKE '%123456%'

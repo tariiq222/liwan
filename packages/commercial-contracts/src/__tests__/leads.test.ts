@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { LEAD_STATUSES, leadAssigneeListSchema, leadAssigneeQuerySchema, leadDetailSchema, leadListQuerySchema, leadUpdateBodySchema, VENDOR_ROLES, vendorCapabilitySchema } from '../index'
+import { LEAD_SOURCES, LEAD_STATUSES, changeRequestBodySchema, changeRequestReceiptSchema, leadAssigneeListSchema, leadAssigneeQuerySchema, leadDetailSchema, leadLinkCustomerBodySchema, leadListQuerySchema, leadRequestSchema, leadUpdateBodySchema, VENDOR_ROLES, vendorCapabilitySchema } from '../index'
 
 const at = '2026-12-01T10:00:00.000Z'
-const lead = { id: '00000000-0000-4000-8000-000000000001', created_at: at, updated_at: at, name: 'A', company: null, users: 5, status: 'new', assignee: null }
+const lead = { id: '00000000-0000-4000-8000-000000000001', created_at: at, updated_at: at, name: 'A', company: null, users: 5, status: 'new', assignee: null, source: 'website', customer: null, request: null }
 const detail = { ...lead, email: 'a@acme.sa', mobile: null, message: 'hi', lang: 'ar', utm: {}, revision: 1 }
 
 describe('leads contracts', () => {
@@ -41,5 +41,46 @@ describe('leads contracts', () => {
     expect([...VENDOR_ROLES]).not.toContain('customer_success')
     expect(vendorCapabilitySchema.safeParse('vendor.invoices.read').success).toBe(true)
     expect(vendorCapabilitySchema.safeParse('vendor.leads.manage').success).toBe(true)
+  })
+  it('reads the source and customer filters of the list', () => {
+    expect([...LEAD_SOURCES]).toEqual(['website', 'tenant_change'])
+    expect(leadListQuerySchema.safeParse({ source: 'tenant_change', customer_id: '00000000-0000-4000-8000-000000000002' }).success).toBe(true)
+    expect(leadListQuerySchema.safeParse({ source: 'phone' }).success).toBe(false)
+    expect(leadListQuerySchema.safeParse({ customer_id: 'x' }).success).toBe(false)
+  })
+  it('shows a tenant lead with its customer and the request, and keeps prices out of it', () => {
+    const tenantLead = { ...detail, source: 'tenant_change', customer: { id: '00000000-0000-4000-8000-000000000002', name: 'Acme' }, request: { topics: ['users'], requested: { users: 40 } } }
+    expect(leadDetailSchema.safeParse(tenantLead).success).toBe(true)
+    expect(leadRequestSchema.safeParse({ topics: ['users'], requested: { users: 40, price: 1 } }).success).toBe(false)
+    expect(leadDetailSchema.safeParse({ ...tenantLead, customer: { id: 'x', name: 'Acme' } }).success).toBe(false)
+  })
+  it('links a lead to an existing customer or to a new one, never both', () => {
+    const customer_id = '00000000-0000-4000-8000-000000000002'
+    expect(leadLinkCustomerBodySchema.safeParse({ revision: 1, customer_id }).success).toBe(true)
+    expect(leadLinkCustomerBodySchema.safeParse({ revision: 1, customer: { name: 'Acme', admin_login: 'a@acme.sa' } }).success).toBe(true)
+    expect(leadLinkCustomerBodySchema.safeParse({ revision: 1, customer_id, customer: { name: 'Acme' } }).success).toBe(false)
+    expect(leadLinkCustomerBodySchema.safeParse({ revision: 1 }).success).toBe(false)
+    expect(leadLinkCustomerBodySchema.safeParse({ revision: 1, customer: { name: 'Acme', tenant_id: customer_id } }).success).toBe(false)
+  })
+})
+
+describe('tenant change request contract', () => {
+  const ok = { idempotency_key: '00000000-0000-4000-8000-000000000003', topics: ['users', 'apps'], message: ' More users please ', lang: 'ar', requested: { app_ids: ['finance'], users: 40, storage_gb: 50, extra_branches: 2 } }
+  it('accepts the documented body and trims the message', () => {
+    expect(changeRequestBodySchema.parse(ok).message).toBe('More users please')
+    expect(changeRequestBodySchema.safeParse({ ...ok, requested: undefined }).success).toBe(true)
+  })
+  it.each([
+    ['no topics', { topics: [] }], ['a repeated topic', { topics: ['apps', 'apps'] }], ['an unknown topic', { topics: ['price'] }], ['an empty message', { message: '  ' }],
+    ['a long message', { message: 'x'.repeat(1001) }], ['a bad language', { lang: 'en-US' }], ['a bad key', { idempotency_key: '1' }], ['an unknown field', { total: 1 }],
+    ['zero users', { requested: { users: 0 } }], ['too many users', { requested: { users: 100001 } }], ['zero storage', { requested: { storage_gb: 0 } }],
+    ['negative branches', { requested: { extra_branches: -1 } }], ['too many branches', { requested: { extra_branches: 1001 } }], ['a price', { requested: { amount: 5 } }],
+    ['a repeated app', { requested: { app_ids: ['hr', 'hr'] } }], ['a bad app id', { requested: { app_ids: ['HR!'] } }], ['65 apps', { requested: { app_ids: Array.from({ length: 65 }, (_, i) => `a${i}`) } }],
+  ])('refuses %s', (_name, over) => {
+    expect(changeRequestBodySchema.safeParse({ ...ok, ...over }).success).toBe(false)
+  })
+  it('answers with the lead id, its status and its time only', () => {
+    expect(changeRequestReceiptSchema.safeParse({ id: '00000000-0000-4000-8000-000000000001', status: 'new', created_at: at }).success).toBe(true)
+    expect(changeRequestReceiptSchema.safeParse({ id: '00000000-0000-4000-8000-000000000001', status: 'new', created_at: at, email: 'a@b.c' }).success).toBe(false)
   })
 })

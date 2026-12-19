@@ -1,5 +1,7 @@
 import { canReach, canReachPath, type AccessIdentity } from './accessPolicy'
-import { manifestForPath } from '../modules/manifests'
+import { activeManifests, manifestForPath } from '../modules/manifests'
+import { hasFeature } from '../modules/registry'
+import type { AppIcon, AppManifest } from '../modules/types'
 
 /**
  * Why an application page is closed, as far as `/me` can tell. It cannot tell a trial that ended from an application the
@@ -15,6 +17,8 @@ export interface LockedApplicationView {
   audience: LockedAudience
   /** The rail label key of the application the path belongs to, or null for a foundation path. */
   labelKey: string | null
+  /** The application's id for a change request (`crm` for `crm.enabled`), or null for a foundation path. */
+  appId: string | null
   /** A page of the application the user can still read, or null when the application is not readable. */
   dataPath: string | null
 }
@@ -42,6 +46,25 @@ export function lockedApplicationView(
     cause,
     audience: nonSaas ? 'non_saas' : canManage ? 'manager' : 'member',
     labelKey: manifest?.rail[0]?.labelKey ?? null,
+    appId: manifest ? applicationId(manifest) : null,
     dataPath: landing ?? null,
   }
+}
+
+const ENABLED_FEATURE = /^([a-z][a-z0-9_]*)\.enabled$/
+/** The id a change request names for an application: the prefix of its `<app>.enabled` feature, or null when it has none. */
+export const applicationId = (manifest: AppManifest): string | null => ENABLED_FEATURE.exec(manifest.feature ?? '')?.[1] ?? null
+
+export interface LockedApplicationEntry { appId: string; labelKey: string; icon: AppIcon }
+
+/**
+ * The applications the identity's subscription does not include, each with the id a change request names. Empty when no
+ * feature gate is active (`non_saas`), so a company without commercial billing is never offered a request.
+ */
+export function lockedApplications(identity: AccessIdentity, manifests: readonly AppManifest[] = activeManifests()): LockedApplicationEntry[] {
+  return manifests.flatMap((manifest) => {
+    const appId = applicationId(manifest)
+    const rail = manifest.rail[0]
+    return appId && rail && !hasFeature(identity, manifest.feature) ? [{ appId, labelKey: rail.labelKey, icon: rail.icon }] : []
+  })
 }

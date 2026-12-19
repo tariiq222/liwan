@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { formatDate } from '@liwan/ui/app/utils/formatDate'
-import { csrfTokenFor, FREE_BASE_BADGE, rememberTrialActivationCheck, trialActivationCheck, trialActivationReturnPath, trialReadyDestination, initialBundleSelection, isStaleTrialCheckout, orderOutcome, payKindKey, refusalCode, refusalKey, sameQuoteEconomics, trialDaysRemaining } from '../subscription'
+import { changeRequestAction, changeRequestContent, changeRequestIssues, changeRequestPreset, changeRequestRefusalKey, changeRequestTo, emptyChangeRequestForm, csrfTokenFor, FREE_BASE_BADGE, rememberTrialActivationCheck, trialActivationCheck, trialActivationReturnPath, trialReadyDestination, isStaleTrialCheckout, orderOutcome, payKindKey, refusalCode, refusalKey, trialDaysRemaining } from '../subscription'
 
 const money = (minor: number) => ({ currency: 'SAR', exponent: 2, minor })
 const t = (key: string) => `t:${key}`
@@ -18,22 +18,6 @@ describe('refusalKey', () => {
     expect(refusalKey('tenant_upgrade_required')).toBe('subscription.trial.upgradeRequired')
     expect(refusalKey('tenant_binding_unavailable')).toBe('subscription.trial.notConfigured')
     expect(refusalKey('revision_conflict')).toBeNull()
-  })
-})
-
-describe('sameQuoteEconomics', () => {
-  const base: Record<string, unknown> = {
-    id: 'q1', plan_revision_id: 'p', bundle_revision_ids: ['b'], terms_revision_id: null,
-    cadence: { unit: 'month', count: 1 }, requested_users: 3, requested_storage_mb: 1024,
-    requested_extra_branches: 0, due_now: money(100), next_renewal: money(200),
-    lines: [{ kind: 'base', key: 'base', amount: money(100), quantity: 1 }],
-  }
-  it('ignores a new expiry and quote id', () => {
-    expect(sameQuoteEconomics(base as never, { ...base, id: 'q2', expires_at: '2030-01-01' } as never)).toBe(true)
-  })
-  it('detects a real price or quantity change', () => {
-    expect(sameQuoteEconomics(base as never, { ...base, due_now: money(101) } as never)).toBe(false)
-    expect(sameQuoteEconomics(base as never, { ...base, requested_users: 4 } as never)).toBe(false)
   })
 })
 
@@ -126,56 +110,6 @@ describe('change-page refusals', () => {
   })
 })
 
-describe('initialBundleSelection', () => {
-  const allowed = new Set(['b-inc', 'b-crm', 'b-hr', 'b-pmo'])
-  const included = new Set(['b-inc'])
-
-  it('preserves selectable applied bundles and pre-selects a valid ?add target', () => {
-    expect(initialBundleSelection({
-      appliedBundleIds: ['b-crm', 'b-inc', 'b-removed'],
-      allowedBundleIds: allowed,
-      includedBundleIds: included,
-      requestedAddId: 'b-hr',
-    })).toEqual(['b-crm', 'b-hr'])
-  })
-
-  it('pre-selects a valid ?add target for a first-time buyer with no applied bundles', () => {
-    expect(initialBundleSelection({
-      appliedBundleIds: [],
-      allowedBundleIds: allowed,
-      includedBundleIds: included,
-      requestedAddId: ' b-pmo ',
-    })).toEqual(['b-pmo'])
-  })
-
-  it('ignores unknown, included, blank, or already-selected ?add targets without duplicating', () => {
-    expect(initialBundleSelection({
-      appliedBundleIds: ['b-crm'],
-      allowedBundleIds: allowed,
-      includedBundleIds: included,
-      requestedAddId: 'b-crm',
-    })).toEqual(['b-crm'])
-    expect(initialBundleSelection({
-      appliedBundleIds: ['b-crm'],
-      allowedBundleIds: allowed,
-      includedBundleIds: included,
-      requestedAddId: 'b-inc',
-    })).toEqual(['b-crm'])
-    expect(initialBundleSelection({
-      appliedBundleIds: ['b-crm'],
-      allowedBundleIds: allowed,
-      includedBundleIds: included,
-      requestedAddId: 'b-unknown',
-    })).toEqual(['b-crm'])
-    expect(initialBundleSelection({
-      appliedBundleIds: ['b-crm'],
-      allowedBundleIds: allowed,
-      includedBundleIds: included,
-      requestedAddId: null,
-    })).toEqual(['b-crm'])
-  })
-})
-
 describe('trialActivationCheck', () => {
   const cookie = () => ({ value: null as string | null })
   it('survives a reload: what one visit remembers is what the next one reads', () => {
@@ -239,5 +173,51 @@ describe('trialReadyDestination', () => {
     expect(await trialReadyDestination(founder, '/?welcome=1', reads)).toBe('/?welcome=1')
     for (const next of [undefined, null, '', '//evil.example', '/subscription/activate']) expect(await trialReadyDestination(founder, next, reads), String(next)).toBe('/')
     expect(await trialReadyDestination({ capabilities: [] }, '/crm', reads)).toBe('/')
+  })
+})
+
+describe('the change request helpers', () => {
+  const form = (over: Partial<ReturnType<typeof emptyChangeRequestForm>> = {}) => ({ ...emptyChangeRequestForm(), topics: ['other' as const], message: 'hello', ...over })
+
+  it('builds the link that opens the panel with an application or a topic chosen, ignoring anything malformed', () => {
+    expect(changeRequestTo()).toBe('/subscription/requests/new')
+    expect(changeRequestTo({ app: 'crm' })).toBe('/subscription/requests/new?app=crm')
+    expect(changeRequestTo({ topic: 'storage' })).toBe('/subscription/requests/new?topic=storage')
+    expect(changeRequestTo({ app: 'CRM; drop' })).toBe('/subscription/requests/new')
+    expect(changeRequestPreset({ app: 'crm' })).toEqual({ topics: ['apps'], appIds: ['crm'] })
+    expect(changeRequestPreset({ topic: 'branches' })).toEqual({ topics: ['branches'], appIds: [] })
+    expect(changeRequestPreset({ topic: 'prices', app: ['crm'] })).toEqual({ topics: [], appIds: [] })
+  })
+
+  it('sends a number only for a topic that is ticked, and trims the message', () => {
+    const body = changeRequestContent(form({ topics: ['users', 'branches'], users: 8, storageGb: 50, extraBranches: 0, appIds: ['crm'], message: '  hi  ' }), 'ar')
+    expect(body).toEqual({ topics: ['users', 'branches'], message: 'hi', lang: 'ar', requested: { users: 8, extra_branches: 0 } })
+    expect(changeRequestContent(form(), 'en')).toEqual({ topics: ['other'], message: 'hello', lang: 'en' })
+  })
+
+  it('names the fields the contract refuses, in form order', () => {
+    expect(changeRequestIssues(changeRequestContent(form({ topics: [], message: ' ' }), 'ar'))).toEqual(['topics', 'message'])
+    expect(changeRequestIssues(changeRequestContent(form({ topics: ['users', 'storage', 'branches'], users: 0, storageGb: 100001, extraBranches: 1001 }), 'ar'))).toEqual(['users', 'storage_gb', 'extra_branches'])
+    expect(changeRequestIssues(changeRequestContent(form({ message: 'x'.repeat(1001) }), 'ar'))).toEqual(['message'])
+    expect(changeRequestIssues(changeRequestContent(form(), 'ar'))).toEqual([])
+  })
+
+  it('gives the same action to the same content and another to changed content', () => {
+    const a = changeRequestContent(form(), 'ar')
+    expect(changeRequestAction(a)).toBe(changeRequestAction(changeRequestContent(form(), 'ar')))
+    expect(changeRequestAction(a)).not.toBe(changeRequestAction(changeRequestContent(form({ message: 'other' }), 'ar')))
+    expect(changeRequestAction(a)).not.toBe(changeRequestAction(changeRequestContent(form(), 'en')))
+  })
+
+  it('words each refusal the control plane can answer', () => {
+    const err = (statusCode: number, code?: string) => ({ statusCode, data: code ? { code } : undefined })
+    expect(changeRequestRefusalKey(err(429, 'too_many_requests'))).toBe('subscription.request.errors.tooMany')
+    expect(changeRequestRefusalKey(err(429))).toBe('subscription.request.errors.tooMany')
+    expect(changeRequestRefusalKey(err(409, 'admin_login_required'))).toBe('subscription.request.errors.adminLoginRequired')
+    expect(changeRequestRefusalKey(err(409, 'tenant_retiring'))).toBe('subscription.request.errors.retiring')
+    expect(changeRequestRefusalKey(err(403, 'root_company_required'))).toBe('subscription.change.rootCompanyRequired')
+    expect(changeRequestRefusalKey(err(403, 'user_read_only'))).toBe('subscription.request.errors.forbidden')
+    expect(changeRequestRefusalKey(err(422, 'invalid'))).toBe('subscription.request.errors.invalid')
+    expect(changeRequestRefusalKey(new Error('offline'))).toBe('subscription.request.errors.failed')
   })
 })

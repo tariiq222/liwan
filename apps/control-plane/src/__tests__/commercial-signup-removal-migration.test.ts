@@ -49,7 +49,8 @@ suite('schema 095: public sign-up removal', () => {
 
     await migrate(pool)
 
-    expect((await pool.query('SELECT max(version)::int AS version FROM schema_migrations')).rows[0].version).toBe(95)
+    // 095 ran again on top of the later migrations; none of them is this test's business.
+    expect((await pool.query('SELECT 1 FROM schema_migrations WHERE version=95')).rowCount).toBe(1)
     expect(await tableExists('public_signups')).toBe(false)
     expect(await tableExists('public_signup_deliveries')).toBe(false)
     expect((await pool.query('SELECT customer_id,email,mobile,requires_first_login FROM public_signup_trials')).rows).toEqual([

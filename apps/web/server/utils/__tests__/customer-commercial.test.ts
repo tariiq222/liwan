@@ -124,17 +124,14 @@ describe('customer commercial BFF', () => {
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'user_read_only' } })
     expect(raw).not.toHaveBeenCalled()
   })
-  it.each([
-    { method: 'GET', path: 'subscription' },
-    { method: 'POST', path: 'preview', body: '{}' },
-  ])('keeps $method $path available to a read-only account', async ({ method, path, body }) => {
-    const raw = setup({ method, url: `https://acme.example/api/commercial/v1/${path}`, body })
+  it('keeps GET subscription available to a read-only account', async () => {
+    const raw = setup({ method: 'GET', url: 'https://acme.example/api/commercial/v1/subscription' })
     vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), read_only: true })
     expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
     expect(raw).toHaveBeenCalledOnce()
   })
   it('keeps the control-plane refusal code on a 409', async () => {
-    const raw = setup({ url: 'https://acme.example/api/commercial/v1/trial', method: 'POST', body: '{"plan_id":"p"}' })
+    const raw = setup({ url: 'https://acme.example/api/commercial/v1/trial/convert', method: 'POST', body: '{}' })
     raw.mockRejectedValueOnce(Object.assign(new Error('refused'), { statusCode: 409, data: { code: 'tenant_upgrade_required', message: 'tenant needs an upgrade' } }))
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 409, data: { code: 'tenant_upgrade_required' } })
   })
@@ -175,8 +172,13 @@ describe('customer commercial BFF', () => {
   })
   it('only forwards the documented customer routes', () => {
     expect(customerRoute('GET', 'subscription')?.upstream).toBe('/v1/customer/subscription')
-    expect(customerRoute('POST', 'preview')).toEqual({ upstream: '/v1/customer/preview', needs: 'subscription.read' })
-    expect(customerRoute('POST', 'trial')).toEqual({ upstream: '/v1/customer/trial', needs: 'subscription.manage' })
+    // The change page and its live preview are gone: a tenant asks for a change, it never prices one.
+    expect(customerRoute('POST', 'preview')).toBeNull()
+    expect(customerRoute('POST', 'change-request')).toEqual({ upstream: '/v1/customer/change-request', needs: 'subscription.manage', readOnlyOk: true })
+    expect(customerRoute('GET', 'change-request')).toBeNull()
+    expect(customerRoute('POST', 'change-request/1')).toBeNull()
+    // Only the activation and the end of a trial are the customer's; starting a trial is not (nothing calls it).
+    expect(customerRoute('POST', 'trial')).toBeNull()
     expect(customerRoute('POST', 'trial/convert')).toEqual({ upstream: '/v1/customer/trial/convert', needs: 'subscription.manage' })
     for (const method of ['GET', 'POST']) {
       expect(customerRoute(method, 'trial/activation')).toEqual({ upstream: '/v1/customer/trial/activation', needs: 'subscription.manage' })
@@ -201,7 +203,10 @@ describe('customer commercial BFF', () => {
     expect(customerRoute('GET', 'invoices/inv-1/bank-transfers')).toBeNull()
     // 'invoices/bank-transfer' is indistinguishable from an invoice id named bank-transfer, and answers 404 upstream.
     expect(customerRoute('GET', 'invoices/inv-1/bank-transfer/x')).toBeNull()
-    expect(customerRoute('POST', 'branch-quotes')?.needs).toBe('branches.manage')
+    // Nor does a customer quote a branch change: that is the sales team's to do.
+    expect(customerRoute('POST', 'branch-quotes')).toBeNull()
+    // Only the request for a change is open to a read-only account.
+    for (const [method, rest] of [['POST', 'orders'], ['POST', 'quotes'], ['POST', 'subscription/cancel'], ['POST', 'auto-renew'], ['POST', 'trial/convert'], ['POST', 'deletion/request']] as const) expect(customerRoute(method, rest)?.readOnlyOk, `${method} ${rest}`).toBeUndefined()
     expect(customerRoute('GET', '../vendor/plans')).toBeNull()
     expect(customerRoute('GET', 'invoices/a/../b')).toBeNull()
     expect(customerRoute('DELETE', 'subscription')).toBeNull()
@@ -548,6 +553,7 @@ describe('root company only: workspace deletion and subscription writes', () => 
     ['POST', 'orders/o1/payment-attempts', '{}'],
     ['POST', 'subscription/cancel', '{}'],
     ['POST', 'auto-renew', '{"enabled":false}'],
+    ['POST', 'change-request', '{"topics":["apps"]}'],
   ] as const)('refuses a branch session on %s %s before anything reaches the control plane', async (method, rest, body) => {
     const raw = setup({ method, url: `https://acme.example/api/commercial/v1/${rest}`, body })
     vi.mocked($fetch).mockResolvedValueOnce(branch(ADMIN))
@@ -566,11 +572,10 @@ describe('root company only: workspace deletion and subscription writes', () => 
     expect(deletion).toHaveBeenCalledOnce()
   })
 
-  it('still lets a branch session quote its own branch changes, which buys nothing', async () => {
+  it('has no route for a branch session to quote its own branch changes: the sales team answers a request for one', async () => {
     const raw = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/branch-quotes', body: '{"add":[]}' })
-    vi.mocked($fetch).mockResolvedValueOnce(branch(ADMIN))
-    expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
-    expect(raw).toHaveBeenCalledOnce()
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 404 })
+    expect(raw).not.toHaveBeenCalled()
   })
 
   it('forwards the same calls for a root company session', async () => {
@@ -594,5 +599,67 @@ describe('root company only: workspace deletion and subscription writes', () => 
     setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/subscription/cancel', body: '{}' })
     vi.mocked($fetch).mockResolvedValueOnce({ ...me(ADMIN), read_only: true })
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'user_read_only' } })
+  })
+})
+
+describe('the tenant change request', () => {
+  const url = 'https://acme.example/api/commercial/v1/change-request'
+  const body = JSON.stringify({ idempotency_key: '6f1c1f4e-6f0e-4a55-9a52-2d1d3b8f5a10', topics: ['apps'], message: 'x', lang: 'ar' })
+
+  it('forwards the body untouched, signed as the bound tenant and the signed-in manager', async () => {
+    const raw = setup({ method: 'POST', url, body })
+    expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
+    const [target, init] = raw.mock.calls[0]!
+    expect(target).toBe('https://control.example/v1/customer/change-request')
+    expect(init.body).toBe(body)
+    const principal = JSON.parse(Buffer.from((init.headers as Record<string, string>)['x-liwan-principal']!, 'base64').toString())
+    expect(principal).toMatchObject({ actor_id: '7', tenant_id: 'tenant-acme' })
+  })
+
+  it('refuses a user without subscription management before anything reaches the control plane', async () => {
+    const raw = setup({ method: 'POST', url, body, caps: ['access.users.read'] })
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'forbidden' } })
+    expect(raw).not.toHaveBeenCalled()
+  })
+
+  it('never takes the tenant from the client: another tenant in the body is refused', async () => {
+    const raw = setup({ method: 'POST', url, body: JSON.stringify({ topics: ['apps'], tenant_id: 'tenant-other' }) })
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 400, data: { code: 'forbidden_field' } })
+    expect(raw).not.toHaveBeenCalled()
+  })
+
+  it('keeps the control plane refusal codes the form words itself', async () => {
+    for (const [statusCode, code] of [[429, 'too_many_requests'], [409, 'admin_login_required']] as const) {
+      const raw = setup({ method: 'POST', url, body })
+      raw.mockRejectedValueOnce(Object.assign(new Error('refused'), { statusCode, data: { code, message: 'x' } }))
+      await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode, data: { code } })
+    }
+  })
+
+  it('is forwarded for a read-only account (trial ended, unpaid, cancelled): the request is its way back to sales', async () => {
+    const raw = setup({ method: 'POST', url, body })
+    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), read_only: true })
+    expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
+    expect(raw).toHaveBeenCalledOnce()
+    expect(raw.mock.calls[0]![0]).toBe('https://control.example/v1/customer/change-request')
+  })
+
+  it('still refuses a read-only account without subscription management, and a read-only branch session', async () => {
+    const reader = setup({ method: 'POST', url, body, caps: ['access.users.read'] })
+    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['access.users.read']), read_only: true })
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'forbidden' } })
+    const branchSession = setup({ method: 'POST', url, body })
+    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), read_only: true, is_root_company: false })
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'root_company_required' } })
+    expect(reader).not.toHaveBeenCalled(); expect(branchSession).not.toHaveBeenCalled()
+  })
+
+  it('keeps every other write refused to a read-only account', async () => {
+    for (const rest of ['orders', 'quotes', 'subscription/cancel', 'auto-renew', 'trial/convert']) {
+      const raw = setup({ method: 'POST', url: `https://acme.example/api/commercial/v1/${rest}`, body: '{}' })
+      vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), read_only: true })
+      await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'user_read_only' } })
+      expect(raw, rest).not.toHaveBeenCalled()
+    }
   })
 })

@@ -44,7 +44,7 @@ describe('selectNotice rules', () => {
   it('4: the trial notice starts 7 days out, is dismissible until the last day, managers only', () => {
     expect(key({ subscription: sub({ state: 'trialing', trial_ends_at: day(8) }) })).toBeNull()
     const week = selectNotice(inputs({ subscription: sub({ state: 'trialing', trial_ends_at: day(7) }) }))!
-    expect(week).toMatchObject({ key: 'trial_ending', level: 'early', dismissible: { hours: 24 }, action: { to: '/subscription/change' } })
+    expect(week).toMatchObject({ key: 'trial_ending', level: 'early', dismissible: { hours: 24 }, action: { to: '/subscription/requests/new' } })
     expect(selectNotice(inputs({ subscription: sub({ state: 'trialing', trial_ends_at: day(3) }) }))!.level).toBe('soon')
     expect(selectNotice(inputs({ subscription: sub({ state: 'trialing', trial_ends_at: day(1) }) }))).toMatchObject({ level: 'final', dismissible: false })
     expect(selectNotice(inputs({ subscription: sub({ state: 'trialing', trial_ends_at: day(0) }) }))!.dismissible).toBe(false)

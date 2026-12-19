@@ -31,13 +31,13 @@
       },
       "apps": {
         "title": "Apps",
-        "purpose": "Pin your workspace apps to the sidebar and browse optional add-on apps for your plan.",
+        "purpose": "Pin your applications to the sidebar. For what your subscription does not include, contact the sales team to activate it.",
         "action": "Open apps"
       },
       "capacity": {
         "title": "Capacity",
-        "purpose": "Choose the user seats, storage, and extra branches that fit your team.",
-        "action": "Open subscription settings",
+        "purpose": "Users, storage and extra branches are agreed with the sales team. Send them what you need.",
+        "action": "Request a subscription change",
         "holder": "The subscription manager"
       },
       "access": {
@@ -62,13 +62,6 @@
         "action": "Open customers"
       }
     },
-    "pricing": {
-      "trialBadge": "{days}-day free trial",
-      "monthly": "Monthly",
-      "yearly": "Yearly",
-      "perMonth": "/ mo",
-      "perYear": "/ yr"
-    },
     "company": {
       "openFullSettings": "Full company settings"
     },
@@ -79,33 +72,16 @@
       "pinned": "Pinned",
       "includedBadge": "Included",
       "noActiveApps": "No active apps right now.",
-      "addonsTitle": "Available add-on apps",
-      "addonsSubtitle": "Select apps to include in your workspace trial",
-      "allAddonsActive": "All available add-on apps are already active in your workspace.",
-      "selectedCount": "{count} add-on selected | {count} add-ons selected",
-      "capacityNextHint": "In the next step you configure users, storage, and branches and review your total."
+      "lockedTitle": "Applications outside your subscription",
+      "lockedBody": "Contact the sales team to activate these applications.",
+      "request": "Request an application",
+      "ask": "Ask your company’s subscription manager."
     },
     "capacity": {
       "nonSaasTitle": "Capacity is managed locally",
       "nonSaasDescription": "In this deployment, user seats, storage, and branches are managed by your workspace administrator without cloud subscription limits.",
-      "existingSubTitle": "Your subscription is already active",
-      "existingSubDescription": "You can adjust apps or capacity anytime from the subscription management page.",
-      "trialStartedTitle": "Free trial started",
-      "trialStartedDescription": "Your selected apps and capacity are now active in your free trial.",
-      "openBilling": "Manage subscription",
-      "perExtraUserMonth": "/ extra user monthly",
-      "perExtraUserYear": "/ extra user yearly",
-      "storageIncludedHint": "Included: {gb} {unit}",
-      "perExtraBranchMonth": "/ extra branch monthly",
-      "perExtraBranchYear": "/ extra branch yearly",
-      "summaryTitle": "Apps & capacity summary",
-      "editApps": "Edit apps",
-      "noSelectedApps": "No paid add-on apps selected — you can add them now or later.",
-      "dueToday": "Due today",
-      "freeDuringTrial": "Free during your {days}-day trial",
-      "afterTrial": "Estimated total after trial",
-      "estimatedTotal": "Estimated total",
-      "startTrial": "Start {days}-day free trial"
+      "salesBody": "Users, storage and extra branches are agreed with the sales team in a written agreement.",
+      "request": "Request a capacity change"
     },
     "access": {
       "builtIn": "Built-in",

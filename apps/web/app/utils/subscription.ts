@@ -1,4 +1,4 @@
-import { daysBetween, MAX_USERS, riyadhDate, type Money, type Order, type Quote, type SubscriptionDisplayState, type SubscriptionState, type SubscriptionView, type TrialEndPreview, type UsageMetric, type UsageSnapshot } from '@liwan/commercial-contracts'
+import { changeRequestBodySchema, daysBetween, riyadhDate, type ChangeRequestBody, type ChangeRequestTopic, type Money, type Order, type SubscriptionDisplayState, type SubscriptionState, type SubscriptionView, type TrialEndPreview, type UsageMetric, type UsageSnapshot } from '@liwan/commercial-contracts'
 import { humanizeId } from '@liwan/ui/app/utils/humanizeId'
 import { safeSameAppPath } from '@liwan/ui/app/utils/safeReturnTo'
 import { canReachPath, type AccessIdentity } from './accessPolicy'
@@ -58,9 +58,6 @@ export function refusalCode(cause: unknown): string | null {
 
 /** Refusal codes that need a specific explanation; everything else falls back to the generic message. */
 export function refusalKey(code: unknown): string | null {
-  // Release 1: the server refuses a quote above MAX_USERS; the customer is told the cap and who to contact.
-  if (code === 'users_limit_exceeded') return 'subscription.change.usersCapNote'
-  if (code === 'storage_step_invalid') return 'subscription.change.storageStepInvalid'
   if (code === 'usage_unavailable') return 'subscription.change.usageUnavailable'
   if (code === 'root_company_required') return 'subscription.change.rootCompanyRequired'
   if (code === 'downgrade_below_usage') return 'subscription.change.downgradeBelowUsage'
@@ -98,108 +95,6 @@ export function trialBundleNames(bundles: ReadonlyArray<Record<string, unknown>>
   ))
 }
 
-/** The commercial facts of a quote, ignoring its identity and expiry, so a re-quote of the
- * same selection compares equal even though `expires_at` moves the digest. */
-export function quoteEconomics(q: Quote) {
-  return {
-    plan: q.plan_revision_id, bundles: [...q.bundle_revision_ids].sort(), terms: q.terms_revision_id,
-    cadence: q.cadence, users: q.requested_users, storage: q.requested_storage_mb,
-    branches: q.requested_extra_branches, due: q.due_now.minor, renewal: q.next_renewal.minor,
-    lines: q.lines.map(l => [l.kind, l.key, l.amount.minor, l.quantity]),
-  }
-}
-
-export function sameQuoteEconomics(a: Quote, b: Quote): boolean {
-  return JSON.stringify(quoteEconomics(a)) === JSON.stringify(quoteEconomics(b))
-}
-
-/**
- * A11 (owner decision 2026-11-07): extra storage is bought in steps, and these are the only quantities the server quotes
- * (`fitsStorageSteps` in `@liwan/commercial-contracts`, which throws `CommercialError('storage_step_invalid')`).
- * Above `included_storage_mb`, an extra BELOW `storage_step_threshold_mb` must be a whole multiple of `storage_step_mb`;
- * at or above the threshold it must be a whole multiple of `storage_large_step_mb`. Zero extra is always legal.
- * With the seeded plan (20 GiB included, 10 GiB / 100 GiB threshold / 100 GiB large step) that is 20 GiB, 30 GiB …
- * 120 GiB of total storage, then 220 GiB, 320 GiB … — 130 GiB is refused. All three steps are vendor-editable plan
- * values, so the options are computed from the plan and never from constants.
- */
-export const STORAGE_MB_PER_GB = 1024
-/** The list caps at 20 options (with the seeds: 20 GiB, then 30 … 120 GiB, then 220 … 1,020 GiB) so a small step cannot build an unusable menu. */
-export const STORAGE_OPTIONS_MAX = 20
-export type StoragePlanValues = {
-  included_storage_mb: number
-  storage_step_mb: number
-  storage_step_threshold_mb: number
-  storage_large_step_mb: number
-}
-export type StorageOption = {
-  /** The `requested_storage_mb` the page sends: the included amount plus the chosen extra. */
-  storageMb: number
-  extraMb: number
-  totalGb: number
-  extraGb: number
-  /** The `storage_prices` amount for this cadence that `extraMb` costs, or null when the option carries no extra. */
-  amount: Quote['due_now'] | null
-}
-
-/** Whole-GiB options only: the plan minimum itself must be whole GB, so a fractional total can never be sent. */
-function wholeGb(mb: number): number | null {
-  const gb = mb / STORAGE_MB_PER_GB
-  return Number.isSafeInteger(gb) && gb >= 0 ? gb : null
-}
-
-/**
- * Every storage quantity the plan accepts, ascending, with the price of its extra storage.
- *
- * The list starts at `included_storage_mb` with no extra (zero is always legal), adds `storage_step_mb` while the extra is
- * below `storage_step_threshold_mb`, then adds `storage_large_step_mb`, and stops after `STORAGE_OPTIONS_MAX` options.
- * That cap follows the server rule (it never trims a legal step); quantities beyond the last row stay unbuyable from the
- * change page. `storage_prices` supplies the per-step amount for the cadence being quoted; a cadence without a storage
- * price yields `amount: null` (the unit price row is missing, so the option shows no price rather than zero).
- */
-export function storageOptions(
-  plan: Partial<StoragePlanValues>,
-  prices: Array<{ cadence: { unit: string; count: number }; amount: Quote['due_now'] }> | undefined,
-  cadence: { unit: string; count: number },
-  max = STORAGE_OPTIONS_MAX,
-): StorageOption[] {
-  const included = wholeGb(plan.included_storage_mb ?? 0); const small = wholeGb(plan.storage_step_mb ?? 0)
-  const threshold = wholeGb(plan.storage_step_threshold_mb ?? 0); const large = wholeGb(plan.storage_large_step_mb ?? 0)
-  if (included === null || !small || threshold === null || !large) return []
-  const unit = prices?.find(p => p.cadence.unit === cadence.unit && p.cadence.count === cadence.count)?.amount ?? null
-  const options: StorageOption[] = [{ storageMb: included * STORAGE_MB_PER_GB, extraMb: 0, totalGb: included, extraGb: 0, amount: null }]
-  let extraGb = 0
-  while (options.length < Math.max(1, max)) {
-    const step = extraGb < threshold ? small : large
-    extraGb += step
-    const totalGb = included + extraGb
-    if (!Number.isSafeInteger(totalGb)) break
-    // The option's own price: the unit price times the extra gigabytes it adds. `unit` is the price per GiB.
-    options.push({ storageMb: totalGb * STORAGE_MB_PER_GB, extraMb: extraGb * STORAGE_MB_PER_GB, totalGb, extraGb,
-      amount: unit ? { ...unit, minor: unit.minor * extraGb } : null })
-  }
-  return options
-}
-
-/** Brings a stored or server-provided quantity onto the option list: an accepted figure stays, anything else steps up
- * to the nearest option (so the page never submits a quantity the server would refuse). */
-export function nearestStorageOption(options: StorageOption[], storageMb: number): StorageOption | null {
-  if (!options.length) return null
-  // An accepted figure stays; anything else steps UP to the nearest option. Never down: the fallback used to be the
-  // largest option, which quietly reduced a customer who already had more than the list reaches.
-  return options.find(o => o.storageMb >= storageMb) ?? null
-}
-
-/** The quantity the page keeps after the options change: the nearest option at or above it, and the quantity itself when it
- * is above the last option (a subscription that already holds more than the list reaches is never shrunk by the form). */
-export function fitStorageMb(options: StorageOption[], storageMb: number): number {
-  return nearestStorageOption(options, storageMb)?.storageMb ?? storageMb
-}
-
-/** True when the quantity is not one of the options, so the select cannot show it and the customer must contact us to change it. */
-export function storageUnlisted(options: StorageOption[], storageMb: number): boolean {
-  return options.length > 0 && !options.some(o => o.storageMb === storageMb)
-}
-
 /**
  * What the invoice page shows for the transfer section. One decision, taken from the outcome, so the page cannot render
  * an error where there is only an unconfigured account (or the reverse).
@@ -210,12 +105,7 @@ export function transferNotice(outcome: BankTransferOutcome<BankTransferInstruct
   return 'none'
 }
 
-/** The release sells up to MAX_USERS; above it the customer is asked to contact us rather than being told "failed". */
-export const usersOverCap = (users: number, max = MAX_USERS) => users > max
-
-export const QUOTE_IS_EXPIRED = (quote: Pick<Quote, 'expires_at'>, now = Date.now()): boolean => Date.parse(quote.expires_at) <= now
-
-/** Body for POST /quotes and /branch-quotes never carries tenant/customer identity (the BFF rejects those keys). */
+/** A request body never carries tenant/customer identity (the BFF rejects those keys). */
 export function sanitizeBody<T extends Record<string, unknown>>(body: T): T {
   const forbidden = new Set(['tenant_id', 'customer_id', 'capabilities', 'principal', 'actor_id'])
   return Object.fromEntries(Object.entries(body).filter(([k]) => !forbidden.has(k))) as T
@@ -381,34 +271,83 @@ export function bankTransferOutcome<T extends BankTransferInstructionsLike>(want
   return result.instructions ? { kind: 'instructions', instructions: result.instructions } : { kind: 'unavailable' }
 }
 
-/**
- * Keeps only the answer to the newest request: every `next()` supersedes the earlier tickets, so a slow response for an
- * earlier selection is dropped instead of replacing the one the customer is looking at.
- */
-export function latestOnly() {
-  let latest = 0
-  return { next: () => ++latest, isCurrent: (ticket: number) => ticket === latest, cancel: () => { latest++ } }
-}
-
 /** The sentence for a workspace-deletion refusal the control plane answers; an unknown code gets the generic one. */
 export function deletionErrorKey(code: unknown): string {
   return ['invalid_code', 'company_name_mismatch', 'rate_limited', 'deletion_pending', 'deletion_in_progress', 'tenant_retired', 'tenant_retiring', 'no_workspace', 'no_manager_address'].includes(String(code))
     ? `subscription.deletion.errors.${code}` : 'subscription.deletion.failed'
 }
 
+/** The request panel opens over the subscription page; a tenant asks for a change here, it never changes or prices its own subscription. */
+export const CHANGE_REQUEST_PATH = '/subscription/requests/new'
+/** Where a successful request returns: the overview, with a confirmation the page shows once. */
+export const CHANGE_REQUEST_SENT = { path: '/subscription', query: { request: 'sent' } } as const
+const APP_ID = /^[a-z][a-z0-9_]*$/
+
+/** The link that opens the request panel with a topic, or one application, chosen. */
+export function changeRequestTo(preset: { topic?: ChangeRequestTopic; app?: string } = {}): string {
+  const query = new URLSearchParams()
+  if (preset.app && APP_ID.test(preset.app)) query.set('app', preset.app)
+  else if (preset.topic) query.set('topic', preset.topic)
+  const text = query.toString()
+  return text ? `${CHANGE_REQUEST_PATH}?${text}` : CHANGE_REQUEST_PATH
+}
+
+export interface ChangeRequestForm {
+  topics: ChangeRequestTopic[]
+  appIds: string[]
+  users: number | null
+  storageGb: number | null
+  extraBranches: number | null
+  message: string
+}
+export const emptyChangeRequestForm = (): ChangeRequestForm => ({ topics: [], appIds: [], users: null, storageGb: null, extraBranches: null, message: '' })
+
+/** What the link chose: `?app=<id>` is a request for that application, `?topic=<topic>` for that kind of change; anything else is ignored. */
+export function changeRequestPreset(query: { app?: unknown; topic?: unknown }): Pick<ChangeRequestForm, 'topics' | 'appIds'> {
+  const app = typeof query.app === 'string' && APP_ID.test(query.app) ? query.app : null
+  if (app) return { topics: ['apps'], appIds: [app] }
+  const topic = changeRequestBodySchema.shape.topics.element.safeParse(query.topic)
+  return { topics: topic.success ? [topic.data] : [], appIds: [] }
+}
+
+/** The body without its key: only what a topic the customer ticked can carry, so a number typed and then unticked is not sent. */
+export function changeRequestContent(form: ChangeRequestForm, lang: 'ar' | 'en'): Omit<ChangeRequestBody, 'idempotency_key'> {
+  const has = (topic: ChangeRequestTopic) => form.topics.includes(topic)
+  const requested = {
+    ...(has('apps') && form.appIds.length ? { app_ids: [...form.appIds] } : {}),
+    ...(has('users') && form.users !== null ? { users: form.users } : {}),
+    ...(has('storage') && form.storageGb !== null ? { storage_gb: form.storageGb } : {}),
+    ...(has('branches') && form.extraBranches !== null ? { extra_branches: form.extraBranches } : {}),
+  }
+  return { topics: [...form.topics], message: form.message.trim(), lang, ...(Object.keys(requested).length ? { requested } : {}) }
+}
+
+export type ChangeRequestField = 'topics' | 'message' | 'users' | 'storage_gb' | 'extra_branches'
+/** The fields the contract refuses, in form order, so the panel names them before anything is sent. */
+export function changeRequestIssues(content: Omit<ChangeRequestBody, 'idempotency_key'>): ChangeRequestField[] {
+  const parsed = changeRequestBodySchema.safeParse({ ...content, idempotency_key: '00000000-0000-4000-8000-000000000000' })
+  if (parsed.success) return []
+  const named = new Set(parsed.error.issues.map(issue => (issue.path[0] === 'requested' ? issue.path[1] : issue.path[0])))
+  return (['topics', 'users', 'storage_gb', 'extra_branches', 'message'] as const).filter(field => named.has(field))
+}
+
 /**
- * Initial selected add-on bundle revisions for `/subscription/change`: keeps the applied subscription's selectable
- * add-ons and pre-selects an optional `?add=<bundleId>` query target when selectable and not already included.
+ * One key per distinct request, kept for the session: sending the same content again after a lost answer replays the
+ * first request instead of creating a second, and changed content gets a new key (the same key with another body is refused).
  */
-export function initialBundleSelection(input: {
-  appliedBundleIds: readonly string[]
-  allowedBundleIds: ReadonlySet<string>
-  includedBundleIds: ReadonlySet<string>
-  requestedAddId?: string | null
-}): string[] {
-  const isSelectable = (id: string) => input.allowedBundleIds.has(id) && !input.includedBundleIds.has(id)
-  const selected = [...new Set(input.appliedBundleIds.filter(isSelectable))]
-  const addId = input.requestedAddId?.trim() || null
-  if (addId && isSelectable(addId) && !selected.includes(addId)) selected.push(addId)
-  return selected
+export function changeRequestAction(content: Omit<ChangeRequestBody, 'idempotency_key'>): string {
+  return safeIdemAction('change-request', '', 0, JSON.stringify(content))
+}
+
+/** The sentence for a refused request: the quota, a company without an administrator login, a workspace being deleted, a missing right. */
+export function changeRequestRefusalKey(cause: unknown): string {
+  const status = Number((cause as { statusCode?: number; status?: number } | null)?.statusCode ?? (cause as { status?: number } | null)?.status)
+  const code = refusalCode(cause)
+  if (status === 429 || code === 'too_many_requests' || code === 'rate_limited') return 'subscription.request.errors.tooMany'
+  if (code === 'admin_login_required') return 'subscription.request.errors.adminLoginRequired'
+  if (code === 'tenant_retiring' || code === 'tenant_retired') return 'subscription.request.errors.retiring'
+  if (code === 'root_company_required') return 'subscription.change.rootCompanyRequired'
+  if (status === 403) return 'subscription.request.errors.forbidden'
+  if (status === 422 || code === 'invalid' || code === 'validation_failed') return 'subscription.request.errors.invalid'
+  return 'subscription.request.errors.failed'
 }

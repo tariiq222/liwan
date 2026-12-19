@@ -64,13 +64,13 @@ const ROUTES: Route[] = [
   { method: 'GET', pattern: /^subscription$/ },
   { method: 'GET', pattern: /^catalog$/ },
   { method: 'POST', pattern: /^quotes$/ },
-  { method: 'POST', pattern: /^trial$/ },
   { method: 'POST', pattern: /^trial\/convert$/ },
   { method: 'POST', pattern: /^trial\/activation$/ },
   { method: 'GET', pattern: /^trial\/activation$/ },
   { method: 'GET', pattern: /^trial\/end-preview$/ },
   { method: 'POST', pattern: /^trial\/retry$/ },
-  { method: 'POST', pattern: /^preview$/ },
+  // The tenant asks the sales team for a change; it never changes or prices its own subscription.
+  { method: 'POST', pattern: /^change-request$/ },
   { method: 'POST', pattern: /^orders$/ },
   { method: 'GET', pattern: /^orders\/[A-Za-z0-9_-]{1,128}$/ },
   { method: 'POST', pattern: /^orders\/[A-Za-z0-9_-]{1,128}\/payment-attempts$/ },
@@ -82,7 +82,6 @@ const ROUTES: Route[] = [
   // "I made the transfer": records a claim only; the vendor confirms the transfer by hand.
   { method: 'POST', pattern: /^invoices\/[A-Za-z0-9_-]{1,128}\/bank-transfer-claim$/ },
   { method: 'GET', pattern: /^branches$/ },
-  { method: 'POST', pattern: /^branch-quotes$/ },
   { method: 'GET', pattern: /^usage$/ },
   { method: 'POST', pattern: /^auto-renew$/ },
   // The customer's saved cards: a masked list, and removal (the control plane deletes the token at the provider first).
@@ -98,23 +97,24 @@ const NEEDS: Array<[RegExp, string, CustomerCommercialCapability]> = [
   [/^trial\/activation$/, 'GET', 'subscription.manage'],
   [/^trial\/activation$/, 'POST', 'subscription.manage'],
   [/^deletion\/(request|confirm|withdraw)$/, 'POST', 'tenant.delete'],
-  [/^quotes$|^orders|^auto-renew$|^subscription\/(cancel|resume)$|^trial(\/(convert|retry))?$|^payment-methods\/[^/]+\/remove$/, 'POST', 'subscription.manage'],
+  [/^quotes$|^orders|^auto-renew$|^subscription\/(cancel|resume)$|^change-request$|^trial\/(convert|retry)$|^payment-methods\/[^/]+\/remove$/, 'POST', 'subscription.manage'],
   [/^invoices\/[^/]+\/bank-transfer-claim$/, 'POST', 'subscription.manage'],
-  [/^preview$/, 'POST', 'subscription.read'],
-  [/^branch-quotes$/, 'POST', 'branches.manage'],
   [/^invoices|^payment-methods$/, 'GET', 'billing.read'],
   [/./, 'GET', 'subscription.read'],
 ]
 
+/** The one write a read-only account (trial ended, unpaid, cancelled) may still send: the request for a change is its way back to sales. */
+const READ_ONLY_WRITES = /^change-request$/
+
 /** Returns the control-plane path (without query) for an allowed route, or null. Path traversal and unknown routes are null. */
-export function customerRoute(method: string, rest: string): { upstream: string; needs: CustomerCommercialCapability } | null {
+export function customerRoute(method: string, rest: string): { upstream: string; needs: CustomerCommercialCapability; readOnlyOk?: true } | null {
   const m = method.toUpperCase()
   const clean = rest.replace(/^\/+|\/+$/g, '')
   if (clean.includes('..') || clean.includes('//') || clean.includes('%')) return null
   const hit = ROUTES.find(r => r.method === m && r.pattern.test(clean))
   if (!hit) return null
   const needs = NEEDS.find(([re, mm]) => mm === m && re.test(clean))![2]
-  return { upstream: `/v1/customer/${clean}`, needs }
+  return { upstream: `/v1/customer/${clean}`, needs, ...(READ_ONLY_WRITES.test(clean) ? { readOnlyOk: true as const } : {}) }
 }
 
 /** Double-submit CSRF: header must equal cookie (constant time). */
@@ -224,8 +224,8 @@ function boundTenantId(tenant: ReturnType<typeof tenantRequest>, config: Custome
 /** Workspace deletion and every subscription write are the root company's: a branch session is refused here, not only hidden in the UI. */
 const ROOT_COMPANY_CAPABILITIES: ReadonlySet<CustomerCommercialCapability> = new Set(['tenant.delete', 'subscription.manage'])
 
-export async function customerPrincipal(event: H3Event, config: CustomerConfig, options: { write?: boolean; needs?: CustomerCommercialCapability } = {}): Promise<CustomerPrincipal> {
-  const { write = false, needs } = options
+export async function customerPrincipal(event: H3Event, config: CustomerConfig, options: { write?: boolean; needs?: CustomerCommercialCapability; readOnlyOk?: boolean } = {}): Promise<CustomerPrincipal> {
+  const { write = false, needs, readOnlyOk = false } = options
   const cookie = getHeader(event, 'cookie')
   if (!cookie) fail(401, 'unauthorized', 'A signed-in company session is required')
   const tenant = tenantRequest(event)
@@ -246,7 +246,7 @@ export async function customerPrincipal(event: H3Event, config: CustomerConfig, 
   }
   const parsed = MeSchema.safeParse(me)
   if (!parsed.success) fail(401, 'unauthorized', 'The company session is not valid')
-  if (write && parsed.data.read_only) fail(403, 'user_read_only', 'This account has read-only access')
+  if (write && parsed.data.read_only && !readOnlyOk) fail(403, 'user_read_only', 'This account has read-only access')
   if (write && needs && ROOT_COMPANY_CAPABILITIES.has(needs) && !parsed.data.is_root_company) fail(403, 'root_company_required', 'Only the root company can change or delete the workspace subscription')
   return { actor_id: String(parsed.data.id), kind: 'customer', tenant_id: String(tenantId), capabilities: deriveCustomerCapabilities(parsed.data.capabilities) }
 }
@@ -265,8 +265,7 @@ export async function forwardCustomerRequest(event: H3Event): Promise<unknown> {
   if (isMutation) assertCustomerMutationOrigin(event, config)
   else ensureCsrfCookie(event)
 
-  const write = isMutation && route.upstream !== '/v1/customer/preview'
-  const principal = await customerPrincipal(event, config, { write, needs: route.needs })
+  const principal = await customerPrincipal(event, config, { write: isMutation, needs: route.needs, readOnlyOk: route.readOnlyOk })
   if (!principal.capabilities.includes(route.needs)) fail(403, 'forbidden', 'You do not have access to this subscription action')
 
   let rawBody: string | undefined

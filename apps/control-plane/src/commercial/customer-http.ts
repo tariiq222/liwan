@@ -5,7 +5,7 @@ import { claimServiceNonce, type SignedNonce } from '../service-nonces.js'
 import { isIP } from 'node:net'
 import { randomUUID } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
-import { quoteRequestSchema, acceptQuoteRequestSchema, tenantDeletionCodeSchema, paymentAttemptRequestSchema, autoRenewRequestSchema, cardExpired, isAcceptedConsentTextVersion } from '@liwan/commercial-contracts'
+import { changeRequestBodySchema, quoteRequestSchema, acceptQuoteRequestSchema, tenantDeletionCodeSchema, paymentAttemptRequestSchema, autoRenewRequestSchema, cardExpired, isAcceptedConsentTextVersion } from '@liwan/commercial-contracts'
 import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
 import type { Config } from '../config.js'
 import { transaction } from '../db.js'
@@ -14,7 +14,7 @@ import { assertNoCustomerIdentity, parseCustomerPrincipal, requireCapability } f
 import { parseBody } from './http.js'
 import { controlTenantForSigned } from './signed-tenant.js'
 import { getSubscription } from './subscriptions.js'
-import { buildQuote, createQuoteForCustomer } from './quotes.js'
+import { createQuoteForCustomer } from './quotes.js'
 import { convertTrial, startTrial } from './trial.js'
 import { acceptQuote, cancelOrder, cancelOrderBodySchema, customerOrderStatusView } from './orders.js'
 import { listInvoices, getCustomerInvoice } from './invoices.js'
@@ -35,6 +35,7 @@ import { disableAutoRenew } from './auto-renew.js'
 import { assertAutoRenewAllowed, isPaymentHint } from './form-payments.js'
 import { createPaymentAttempt, verifyReturnedAttempt } from './payments.js'
 import { aiTopupCatalog } from './ai-billing-settings.js'
+import { storeChangeRequest } from '../leads/change-requests.js'
 import type { PaymentAdapter } from './payment-adapter.js'
 import type { ReturnOrigin } from './return-origin.js'
 export type PaymentRuntime = {adapter: PaymentAdapter | null; returnOrigin: ReturnOrigin | null}
@@ -173,14 +174,11 @@ export async function customerHttp(pool: Pool, config: Config, input: CustomerIn
   }
   if (m==='POST' && path==='/trial/convert') {requireCapability(principal,'subscription.manage');const payment=needPayment(runtime);return {status:201,data:await convertTrial(pool,{customer_id:customerId,now:new Date(),returnOrigin:payment.returnOrigin})}}
   if (m==='POST' && path==='/trial') {requireCapability(principal,'subscription.manage');return {status:201,data:await startTrial(pool,{customer_id:customerId,request:parseBody(input.raw,quoteRequestSchema.omit({subscription_id:true,ai_topup_minor:true})),principal})}}
-  if (m==='POST' && path==='/quotes') {requireCapability(principal,'subscription.manage');return {status:201,data:await createQuoteForCustomer(pool,{customer_id:customerId,request:{...parseBody(input.raw,quoteRequestSchema),effective_date:undefined}})}}
-  if (m==='POST' && path==='/preview') {
-    requireCapability(principal,'subscription.read')
-    // The caller never names a subscription: a change preview prices the caller's own subscription.
-    const request = parseBody(input.raw, quoteRequestSchema.omit({ subscription_id: true }))
-    const own = (await pool.query('SELECT id FROM subscriptions WHERE customer_id=$1', [customerId])).rows[0]
-    if (request.kind === 'change' && !own) throw new CommercialHttpError('subscription_required', 409)
-    return {status:200,data:await buildQuote(pool,{customer_id:customerId,request:{...request,subscription_id:own?.id ?? null}})}
+  // The tenant only buys an AI balance top-up here, on its applied configuration; any other change is asked of sales through `/change-request`.
+  if (m==='POST' && path==='/quotes') {requireCapability(principal,'subscription.manage');return {status:201,data:await createQuoteForCustomer(pool,{customer_id:customerId,request:{...parseBody(input.raw,quoteRequestSchema),effective_date:undefined},topupOnly:true})}}
+  if (m==='POST' && path==='/change-request') {
+    requireCapability(principal,'subscription.manage')
+    return storeChangeRequest(pool,{customerId,actor:principal.actor_id,body:parseBody(input.raw,changeRequestBodySchema)})
   }
   if (m==='POST' && path==='/orders') {requireCapability(principal,'subscription.manage');const result=await acceptQuote(pool,parseBody(input.raw,acceptQuoteRequestSchema),principal);return {status:result.replay?200:201,data:result}}
   const orderRead=/^\/orders\/([^/]+)$/.exec(path)
@@ -228,7 +226,6 @@ export async function customerHttp(pool: Pool, config: Config, input: CustomerIn
     return {status:200,data:await claimBankTransfer(pool,{invoice_id:transferClaim[1]!,customer_id:customerId,body:parseBody(input.raw,z.unknown())})}
   }
   if(m==='GET'&&path==='/branches'){requireCapability(principal,'subscription.read');const view=await getSubscription(pool,customerId);return {status:200,data:await listBranches(pool,view.id)}}
-  if(m==='POST'&&path==='/branch-quotes'){requireCapability(principal,'branches.manage');return {status:201,data:await createBranchQuote(pool,customerId,input.raw)}}
   if(m==='GET'&&path==='/usage'){requireCapability(principal,'subscription.read');const view=await getSubscription(pool,customerId);const features=view.applied?.entitlement.features??{};const limits=Object.fromEntries(Object.entries(features).filter(([,v])=>v===null||typeof v==='number')) as Record<string,number|null>;return {status:200,data:await getUsage(pool,{tenant_id:principal.tenant_id!,limits})}}
   if(m==='GET'&&path==='/payment-methods'){requireCapability(principal,'billing.read');const items=await listPaymentMethods(pool,customerId);return {status:200,data:{items,total:items.length}}}
   const removal=/^\/payment-methods\/([^/]+)\/remove$/.exec(path)

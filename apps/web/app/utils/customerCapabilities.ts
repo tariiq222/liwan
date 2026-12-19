@@ -43,10 +43,17 @@ export function isRootCompanySession(session: { is_root_company?: boolean } | nu
 }
 
 /**
+ * Whether the session may send a change request to the sales team. A read-only account (trial ended, unpaid, cancelled) keeps it:
+ * the request is its way back to sales. Only the root company's subscription managers; the relay and the control plane repeat the check.
+ */
+export function canRequestChange(session: CustomerSession | null | undefined): boolean {
+  return isRootCompanySession(session) && deriveCustomerCapabilities(session?.capabilities).includes('subscription.manage')
+}
+
+/**
  * The session's commercial capabilities: the one derivation every customer UI consumer uses (the BFF repeats it
  * authoritatively). Read-only takes no write capability. A branch session takes none of the writes the root company
- * owns (owner decision 2026-11-29: buying and accepting, automatic renewal, the saved card, restoring and archiving a
- * branch, and deleting the workspace); `branches.manage` stays so a branch can still quote its own branch changes,
+ * owns (owner decision 2026-11-29: accepting an order, automatic renewal, the saved card and deleting the workspace),
  * and every read stays. Only an explicit `is_root_company: true` is the root company: the `/me` contract defaults the
  * flag to false, so a session that never states it is treated as a branch and shows no purchase step.
  */

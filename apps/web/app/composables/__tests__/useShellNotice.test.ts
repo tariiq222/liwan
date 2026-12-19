@@ -41,7 +41,7 @@ it('returns nothing and requests nothing in non_saas', async () => {
 it('reads the subscription once for a manager and shows the trial notice', async () => {
   const run = await mount({ capabilities: ['settings.branding.manage'] })
   expect(run.subscription).toHaveBeenCalledTimes(1)
-  expect(run.notice.value).toMatchObject({ key: 'trial_ending', action: { to: '/subscription/change' } })
+  expect(run.notice.value).toMatchObject({ key: 'trial_ending', action: { to: '/subscription/requests/new' } })
 })
 
 it('treats a missing subscription (404) as no notice', async () => {

@@ -242,7 +242,7 @@ describe('why a closed page is closed', () => {
   })
   it('keeps the subscription pages open to the manager of a tenant suspended for an unpaid invoice', () => {
     const unpaid = { capabilities: ['settings.branding.manage'], platform: { state: 'payment_suspended', readable_features: ['hr.enabled'], writable_features: [], read_only: true } }
-    for (const path of ['/subscription', '/subscription/invoices', '/subscription/status', '/subscription/change']) {
+    for (const path of ['/subscription', '/subscription/invoices', '/subscription/status', '/subscription/requests/new']) {
       expect(canReachPath(unpaid, path), path).toBe(true)
     }
     expect(canReachPath(unpaid, '/account/leave/new')).toBe(false)

@@ -80,7 +80,7 @@ const stateLabel = (overLimit: boolean) => t(overLimit ? 'settings.storage.overL
 <template>
   <SharedListPage :title="t('settings.storage.title')" :description="t('settings.storage.description')" back-to="/settings/system">
     <template v-if="canBuy" #actions>
-      <UButton to="/subscription/change" icon="i-lucide-plus" :disabled="!hydrated">{{ t('settings.storage.buy') }}</UButton>
+      <UButton to="/subscription/requests/new?topic=storage" icon="i-lucide-message-square-plus" :disabled="!hydrated">{{ t('settings.storage.buy') }}</UButton>
     </template>
     <SharedForbiddenState v-if="!allowed" :description="t('settings.forbidden')" />
     <div v-else class="grid gap-(--liwan-gap-card)" data-testid="storage-inventory">

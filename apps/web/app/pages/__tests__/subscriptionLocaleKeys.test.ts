@@ -21,8 +21,8 @@ const locales = {
 }
 const FILES = [
   'app/pages/subscription/invoices/[id].vue',
-  'app/pages/subscription/index.vue',
-  'app/pages/subscription/change.vue',
+  'app/components/subscription/Overview.vue',
+  'app/pages/subscription/requests/new.vue',
   'app/pages/subscription/status.vue',
   'app/pages/subscription/activate.vue',
   'app/pages/subscription/pay/[order].vue',
@@ -30,7 +30,6 @@ const FILES = [
   'app/components/subscription/PaymentMethodPanel.vue',
   'app/components/subscription/AutoRenewControl.vue',
   'app/pages/subscription/branches.vue',
-  'app/pages/subscription/branches/new.vue',
   'app/components/subscription/UsagePanel.vue',
   'app/components/subscription/TrialEndPanel.vue',
   'app/components/subscription/BranchSummary.vue',
@@ -46,6 +45,21 @@ describe('subscription translations resolve', () => {
       expect(missing, `missing in ${file}`).toEqual([])
     })
   }
+
+  it('says what happens next in the pages that ask the sales team, never what is not shown', () => {
+    const strings = (name: 'ar' | 'en') => {
+      const subscription = JSON.parse(read(`i18n/locales/${name}/subscription.json`)).subscription
+      const setup = JSON.parse(read(`i18n/locales/${name}/setup.json`)).setup
+      const launcher = JSON.parse(read(`i18n/locales/${name}/common.json`)).launcher
+      return [subscription.request, subscription.locked, setup.apps, setup.steps.apps, setup.steps.capacity, setup.capacity, launcher.locked].flatMap(group => Object.values(flatMapValues(group)))
+    }
+    const flatMapValues = (value: unknown, prefix = ''): Record<string, string> => Object.fromEntries(Object.entries(value as Record<string, unknown>)
+      .flatMap(([key, child]) => (typeof child === 'string' ? [[`${prefix}${key}`, child]] : Object.entries(flatMapValues(child, `${prefix}${key}.`)))))
+    for (const text of strings('ar')) expect(text, text).not.toMatch(/لا يظهر|لا تظهر|لا يُحتسب|ولا يُحتسب|يُرتَّب|تُرتَّب/)
+    for (const text of strings('en')) expect(text, text).not.toMatch(/no price|not priced|is not shown|are not shown|no amount|arranged with the sales/i)
+    expect(JSON.parse(read('i18n/locales/ar/subscription.json')).subscription.request.next).toBe('يتواصل معك فريق المبيعات للاتفاق على التفاصيل والسعر.')
+    expect(JSON.parse(read('i18n/locales/ar/setup.json')).setup.steps.apps.purpose).toContain('تواصل مع فريق المبيعات لتفعيله')
+  })
 
   it('the bank-transfer copy control uses its own keys, not a namespace that does not exist', () => {
     const page = read('app/pages/subscription/invoices/[id].vue')

@@ -54,7 +54,7 @@ export const OVERDUE_FINAL_DAYS = 3
 export const TRIAL_FINAL_DAYS = 1
 
 const PAY = { labelKey: 'subscription.notice.actions.pay', to: '/subscription' }
-const CHOOSE_PLAN = { labelKey: 'subscription.notice.actions.choosePlan', to: '/subscription/change' }
+const REQUEST_ACCESS = { labelKey: 'subscription.notice.actions.requestAccess', to: '/subscription/requests/new' }
 const REVIEW_DELETION = { labelKey: 'subscription.notice.actions.reviewDeletion', to: '/subscription#delete-workspace' }
 const RESUME = { labelKey: 'subscription.notice.actions.resume', to: '/subscription' }
 const DAILY = { hours: NOTICE_DISMISS_HOURS }
@@ -118,7 +118,7 @@ function candidates(input: ShellNoticeInputs): ShellNotice[] {
     if (trial !== null && trial <= TRIAL_NOTICE_DAYS) {
       const final = trial <= TRIAL_FINAL_DAYS
       list.push({
-        key: 'trial_ending', level: final ? 'final' : trial <= OVERDUE_FINAL_DAYS ? 'soon' : 'early', severity: final ? 'warning' : 'info', action: CHOOSE_PLAN,
+        key: 'trial_ending', level: final ? 'final' : trial <= OVERDUE_FINAL_DAYS ? 'soon' : 'early', severity: final ? 'warning' : 'info', action: REQUEST_ACCESS,
         params: { days: trial }, messageKey: 'subscription.notice.trialEnding', dismissible: final ? false : DAILY,
       })
     }
@@ -131,7 +131,7 @@ function candidates(input: ShellNoticeInputs): ShellNotice[] {
     }
     if (sub.pending_free_base_lock) {
       list.push({
-        key: 'free_base_lock_pending', severity: 'info', dismissible: DAILY, params: {}, action: CHOOSE_PLAN,
+        key: 'free_base_lock_pending', severity: 'info', dismissible: DAILY, params: {}, action: REQUEST_ACCESS,
         messageKey: 'subscription.notice.freeBaseLockPending',
       })
     }

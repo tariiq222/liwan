@@ -49,7 +49,8 @@
         "company": "Company",
         "users": "Users",
         "assignee": "Assigned to",
-        "received": "Received"
+        "received": "Received",
+        "source": "Source"
       },
       "status": {
         "new": "New",
@@ -65,7 +66,13 @@
         "qualified": "Qualified",
         "won": "Won",
         "lost": "Lost",
-        "allAssignees": "Everyone"
+        "allAssignees": "Everyone",
+        "source": {
+          "all": "All sources",
+          "website": "Website",
+          "tenant_change": "Customer requests"
+        },
+        "customer": "One customer"
       },
       "detail": {
         "title": "Lead",
@@ -83,14 +90,53 @@
           "en": "English"
         },
         "messageTitle": "Message",
-        "sourceTitle": "Source"
+        "sourceTitle": "Source",
+        "requestTitle": "Customer request",
+        "topics": "Topics",
+        "topic": {
+          "apps": "Applications",
+          "users": "Users",
+          "storage": "Storage",
+          "branches": "Branches",
+          "other": "Something else"
+        },
+        "requested": {
+          "apps": "Applications asked for",
+          "users": "Number of users",
+          "storage": "Storage (GB)",
+          "branches": "Extra branches"
+        }
       },
       "errors": {
         "conflict": "Someone else changed this lead first. The latest version is loaded: review it and save again.",
         "forbidden": "You may not edit leads.",
         "notFound": "The lead was not found. It may have been deleted at the end of its retention period.",
         "invalid": "The lead cannot be assigned to that person or set to that status.",
-        "generic": "The change could not be saved. Try again."
+        "generic": "The change could not be saved. Try again.",
+        "alreadyLinked": "This lead is already tied to a customer."
+      },
+      "source": {
+        "website": "Website",
+        "tenant_change": "Customer request"
+      },
+      "customer": {
+        "title": "Customer",
+        "none": "No customer is tied to this lead yet.",
+        "hint": "Tie the lead to an existing customer, or create a new customer from it. No customer's subscription changes from here.",
+        "mode": {
+          "new": "New customer",
+          "existing": "Existing customer"
+        },
+        "name": "Company name",
+        "adminName": "Administrator name",
+        "adminLogin": "Administrator login e-mail",
+        "existing": "Customer",
+        "search": "Search by customer name",
+        "submit": {
+          "new": "Create customer and tie it",
+          "existing": "Tie to customer"
+        },
+        "allRequests": "All leads of this customer"
       }
     },
     "status": {
@@ -865,7 +911,9 @@
           }
         },
         "lead": {
-          "updated": "Lead status or assignee changed"
+          "updated": "Lead status or assignee changed",
+          "change_requested": "A customer asked to change its subscription",
+          "customer_linked": "A lead was tied to a customer"
         }
       },
       "when": "When",

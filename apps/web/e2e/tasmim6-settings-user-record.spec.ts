@@ -100,7 +100,7 @@ test.describe('Plan 6d: the user record', () => {
       await expect(inventory.getByTestId('storage-summary')).toContainText('تشمل هذه الإجماليات المؤسسة كاملة.')
       await expect(inventory.getByRole('link', { name: 'افتح السجل المرتبط' })).toHaveAttribute('href', '/documents/91')
       await expect(inventory).toContainText('رابط السجل غير متاح')
-      await expect(page.getByRole('link', { name: 'اشترِ مساحة تخزين' })).toHaveAttribute('href', '/subscription/change')
+      await expect(page.getByRole('link', { name: 'اطلب مساحة تخزين' })).toHaveAttribute('href', '/subscription/requests/new?topic=storage')
       await inventory.getByRole('button', { name: 'فوق الحد', exact: true }).click()
       await expect(page).toHaveURL(/over_limit=true/)
       await expect(inventory).toContainText('ملف المشروع.pdf')

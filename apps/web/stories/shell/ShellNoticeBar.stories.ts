@@ -34,7 +34,7 @@ export const TrialEnding: Story = {
   args: {
     notice: {
       key: 'trial_ending', level: 'early', severity: 'info', params: { days: 6 }, messageKey: 'subscription.notice.trialEnding',
-      action: { labelKey: 'subscription.notice.actions.choosePlan', to: '/subscription/change' }, dismissible: { hours: 24 },
+      action: { labelKey: 'subscription.notice.actions.requestAccess', to: '/subscription/requests/new' }, dismissible: { hours: 24 },
     },
   },
 }

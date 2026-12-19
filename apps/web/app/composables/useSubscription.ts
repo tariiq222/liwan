@@ -1,14 +1,13 @@
-import { formPaymentSessionSchema, paymentAttemptRequestSchema, trialEndPreviewSchema, type TenantDeletion, type Branch, type Order, type BankTransferClaim, type BranchSummary, type CustomerInvoice, type FormPaymentSession, type Invoice, type Quote, type SubscriptionView, type UsageSnapshot } from '@liwan/commercial-contracts'
-import { isRootCompanySession, sessionCustomerCapabilities } from '@/utils/customerCapabilities'
+import { changeRequestReceiptSchema, formPaymentSessionSchema, paymentAttemptRequestSchema, trialEndPreviewSchema, type ChangeRequestBody, type TenantDeletion, type Order, type BankTransferClaim, type BranchSummary, type CustomerInvoice, type FormPaymentSession, type Invoice, type SubscriptionView, type UsageSnapshot } from '@liwan/commercial-contracts'
+import { canRequestChange, isRootCompanySession, sessionCustomerCapabilities } from '@/utils/customerCapabilities'
 import { autoRenewBody, paymentAttemptBody } from '@/utils/cardPayment'
-import { csrfTokenFor, forgetIdempotencyKey, idempotencyKey, refusalCode, rememberTrialActivationCheck, sanitizeBody, trialActivationCheck, trialReadyDestination, type TrialReadyReads } from '@/utils/subscription'
+import { csrfTokenFor, forgetIdempotencyKey, refusalCode, rememberTrialActivationCheck, sanitizeBody, trialActivationCheck, trialReadyDestination, type TrialReadyReads } from '@/utils/subscription'
 import type { AccessIdentity } from '@/utils/accessPolicy'
 
 export type SubscriptionList<T> = { items: T[]; total: number }
 export type CustomerCatalog = { plans: Array<Record<string, any>>; bundles: Array<Record<string, any>>; release?: Record<string, any> | null }
 /** Read-only order status; the control plane answers 404 for an order that is not this customer's. */
 export type CustomerOrderStatus = Pick<Order, 'id' | 'kind' | 'payment_state' | 'fulfillment_state' | 'due_now' | 'created_at'> & { cancelled: boolean }
-export type CustomerOrderResult = { order: NonNullable<SubscriptionView['pending_order']> }
 /** What the customer needs to make a bank transfer for one unpaid invoice (the vendor sets the account). */
 export type BankTransferInstructions = {
   invoice_id: string; status: string; reference: string; amount_minor: number; currency: string; exponent: number
@@ -73,19 +72,13 @@ export function useSubscriptionApi() {
     claimBankTransfer: (id: string, body: { value_date: string; sender_reference?: string }) => request<BankTransferClaim>(`invoices/${encodeURIComponent(id)}/bank-transfer-claim`, { method: 'POST', body }),
     order: (id: string) => request<CustomerOrderStatus>(`orders/${encodeURIComponent(id)}`),
     branches: () => request<BranchSummary>('branches'),
-    quote: (body: unknown) => request<Quote>('quotes', { method: 'POST', body }),
-    /** Prices the same request in memory; the control plane never writes a quote row for it. */
-    preview: (body: unknown) => request<Quote>('preview', { method: 'POST', body }),
     trialActivation: () => request<TrialActivation>('trial/activation'),
     activateTrial: () => request<TrialActivation>('trial/activation', { method: 'POST', body: {} }),
     trialEndPreview: async () => trialEndPreviewSchema.parse(await request<unknown>('trial/end-preview')),
     retryTrialEnd: async () => trialEndPreviewSchema.parse(await request<unknown>('trial/retry', { method: 'POST', body: {} })),
-    startTrial: (body: unknown) => request<{ order: NonNullable<SubscriptionView['pending_order']>; subscription: SubscriptionView }>('trial', { method: 'POST', body }),
     convertTrial: () => request<{ order: NonNullable<SubscriptionView['pending_order']> | null; pending: boolean }>('trial/convert', { method: 'POST', body: {} }),
-    branchQuote: (body: unknown) => request<Quote & { branches?: Branch[] }>('branch-quotes', { method: 'POST', body }),
-    /** Accepting reuses the stored key for `action` until `done()` so refresh/retry cannot create a second order. */
-    accept: (action: string, body: { quote_id: string; expected_subscription_revision: number }) =>
-      request<CustomerOrderResult>('orders', { method: 'POST', body: { ...body, idempotency_key: idempotencyKey(store(), action) } }),
+    /** Asks the sales team for a change; the request lands in the vendor's leads and never changes or prices the subscription. */
+    requestChange: async (body: ChangeRequestBody) => changeRequestReceiptSchema.parse(await request<unknown>('change-request', { method: 'POST', body })),
     cancelOrder: (orderId: string, reason: string) =>
       request<unknown>(`orders/${encodeURIComponent(orderId)}/cancel`, { method: 'POST', body: { reason: reason.trim() } }),
     /** Opens one card form session for an unpaid order. The body is only the documented request; no card data ever passes through here. */
@@ -152,5 +145,6 @@ export function useCustomerCapabilities() {
   const readOnly = computed(() => me.value?.read_only === true)
   const rootCompany = computed(() => isRootCompanySession(me.value))
   const caps = computed(() => sessionCustomerCapabilities(me.value))
-  return { caps, readOnly, rootCompany, can: (c: string) => (caps.value as string[]).includes(c) }
+  const canRequest = computed(() => canRequestChange(me.value))
+  return { caps, readOnly, rootCompany, canRequest, can: (c: string) => (caps.value as string[]).includes(c) }
 }

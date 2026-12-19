@@ -10,6 +10,7 @@ const SHOTS = process.env.SHOTS_DIR
 const LEAD_1 = '00000000-0000-4000-8000-000000000001'
 const LEAD_2 = '00000000-0000-4000-8000-000000000002'
 const LEAD_3 = '00000000-0000-4000-8000-000000000003'
+const LEAD_TENANT = '00000000-0000-4000-8000-000000000004'
 const choose = async (page: Page, testId: string, option: string) => {
   await page.getByTestId(testId).click()
   await page.getByRole('option', { name: option }).click()
@@ -38,6 +39,50 @@ test('filters by status, assignee and text live in the URL and survive a refresh
   await page.goto('/leads?assignee=9')
   await expect(rows(page)).toHaveCount(1)
   await expect(rows(page).first()).toContainText('Former seller')
+})
+
+test('filters by source and by customer, and a tenant request says where it came from', async ({ page }) => {
+  await open(page, '/leads?source=tenant_change')
+  await expect(rows(page)).toHaveCount(1)
+  await expect(rows(page).first()).toContainText('هدى العتيبي')
+  await expect(page.getByText('طلب من عميل').filter({ visible: true }).first()).toBeVisible()
+  await page.goto('/leads?customer_id=00000000-0000-4000-8000-0000000000c1')
+  await expect(rows(page)).toHaveCount(1)
+  await page.goto('/leads?source=website')
+  await expect(page.getByTestId('leads-result-count')).toContainText('29')
+  expect((await page.request.get('/api/vendor/v1/leads?source=phone')).status()).toBe(422)
+  await shoot(page, 'leads-list-ar-1440')
+})
+
+test('a tenant request shows its topics, its numbers and its customer, and offers no link form', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await open(page, `/leads/${LEAD_TENANT}`)
+  await expect(page.getByTestId('lead-source')).toContainText('طلب من عميل')
+  const request = page.getByTestId('lead-request')
+  await expect(request).toContainText('المستخدمون')
+  await expect(request).toContainText('40')
+  await expect(request).toContainText('finance')
+  await expect(page.getByTestId('lead-customer-link')).toContainText('شركة النخيل للمقاولات')
+  await expect(page.getByTestId('lead-customer-requests')).toHaveAttribute('href', /\/leads\?customer_id=00000000-0000-4000-8000-0000000000c1/)
+  await expect(page.getByTestId('lead-customer-form')).toHaveCount(0)
+  await shoot(page, 'lead-tenant-request-ar-1440')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.reload()
+  await expect(page.getByTestId('lead-request')).toBeVisible()
+  expect(await fitsWidth(page)).toBe(true)
+  await shoot(page, 'lead-tenant-request-ar-390')
+})
+
+test('ties a website lead to a new customer, then shows that customer and no form', async ({ page }) => {
+  await open(page, `/leads/${LEAD_2}`)
+  await expect(page.getByTestId('lead-customer-form')).toBeVisible()
+  await expect(page.getByTestId('lead-customer-name')).toHaveValue('Company 2')
+  await expect(page.getByTestId('lead-request')).toHaveCount(0)
+  await shoot(page, 'lead-link-customer-ar-1440')
+  await page.getByTestId('lead-customer-name').fill('Company Two')
+  await page.getByTestId('lead-customer-submit').click()
+  await expect(page.getByTestId('lead-customer-link')).toContainText('Company Two')
+  await expect(page.getByTestId('lead-customer-form')).toHaveCount(0)
 })
 
 test('saves a status and shows it again after a reload', async ({ page }) => {
