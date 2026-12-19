@@ -18,7 +18,7 @@ else describe('vendor grants', () => {
   beforeEach(async () => {
     await migrate(pool)
     await pool.query('TRUNCATE vendor_accounts CASCADE')
-    id = await vendorAccount(pool, ['customer_success', 'operations'])
+    id = await vendorAccount(pool, ['sales_manager', 'operations'])
   })
   afterAll(async () => { await pool.end() })
 

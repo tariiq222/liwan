@@ -8,7 +8,7 @@ import { collectInvoices, INVOICE_EXPORT_COLUMNS, invoiceExportAudit, invoiceExp
 import { formatBusinessDate } from '@/utils/vendorTime'
 import { INVOICE_STATUS_FILTERS, invoiceListQuery, isInvoiceStatusFilter, isNotAvailable } from '@/utils/vendorSubscriptions'
 import { useVendorSubscriptions } from '@/composables/useVendorSubscriptions'
-definePageMeta({ capability: 'vendor.billing.manage' })
+definePageMeta({ capability: 'vendor.invoices.read' })
 const { t, locale } = useI18n(); const route = useRoute(); const router = useRouter(); const hydrated = useHydrated(); const api = useVendorSubscriptions()
 const PAGE = 25
 const customerId = computed(() => (typeof route.query.customer_id === 'string' ? route.query.customer_id : ''))

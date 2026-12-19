@@ -5,6 +5,7 @@ import en from '../../../i18n/locales/en/vendor.json'
 import { auditActionParts, auditActor, auditFilterCount, auditFilters, auditListQuery, auditSubjectTo } from '../vendorAudit'
 
 const ID = '10000000-0000-4000-8000-000000000001'
+const all = () => true
 const ref = (kind: string, over: Record<string, unknown> = {}) => ({ subject: 's/1', subject_ref: { kind, name: 'N', customer_id: null, tenant_id: null, invoice_id: null, ...over } }) as never
 
 describe('vendorAudit', () => {
@@ -31,19 +32,29 @@ describe('vendorAudit', () => {
     expect(auditActor({ actor: 'someone', actor_name: null })).toEqual({ kind: 'raw', id: 'someone' })
   })
   it('opens only the subjects the console has a page for', () => {
-    expect(auditSubjectTo(ref('customer', { customer_id: ID }))).toEqual({ path: `/customers/${ID}` })
-    expect(auditSubjectTo(ref('order', { customer_id: ID }))).toEqual({ path: `/customers/${ID}` })
-    expect(auditSubjectTo(ref('tenant', { customer_id: ID, tenant_id: 't' }))).toEqual({ path: `/customers/${ID}`, query: { tab: 'workspace' } })
-    expect(auditSubjectTo(ref('tenant', { tenant_id: 't 1' }))).toEqual({ path: '/tenants/t%201' })
-    expect(auditSubjectTo(ref('plan'))).toEqual({ path: '/plans/s%2F1' })
-    expect(auditSubjectTo(ref('bundle'))).toEqual({ path: '/addons/s%2F1' })
-    expect(auditSubjectTo(ref('catalog'))).toEqual({ path: '/catalog/releases/s%2F1' })
-    expect(auditSubjectTo(ref('subscription', { customer_id: ID }))).toEqual({ path: `/customers/${ID}`, query: { tab: 'subscription' } })
-    expect(auditSubjectTo(ref('invoice', { invoice_id: ID }))).toEqual({ path: `/invoices/${ID}` })
-    expect(auditSubjectTo(ref('adjustment', { invoice_id: ID }))).toEqual({ path: `/invoices/${ID}` })
-    expect(auditSubjectTo(ref('shared_job'))).toEqual({ path: '/operations/s%2F1', query: { source: 'shared' } })
-    expect(auditSubjectTo(ref('account'))).toBeNull()
-    expect(auditSubjectTo(ref('other'))).toBeNull()
+    expect(auditSubjectTo(ref('customer', { customer_id: ID }), all)).toEqual({ path: `/customers/${ID}` })
+    expect(auditSubjectTo(ref('order', { customer_id: ID }), all)).toEqual({ path: `/customers/${ID}` })
+    expect(auditSubjectTo(ref('tenant', { customer_id: ID, tenant_id: 't' }), all)).toEqual({ path: `/customers/${ID}`, query: { tab: 'workspace' } })
+    expect(auditSubjectTo(ref('tenant', { tenant_id: 't 1' }), all)).toEqual({ path: '/tenants/t%201' })
+    expect(auditSubjectTo(ref('plan'), all)).toEqual({ path: '/plans/s%2F1' })
+    expect(auditSubjectTo(ref('bundle'), all)).toEqual({ path: '/addons/s%2F1' })
+    expect(auditSubjectTo(ref('catalog'), all)).toEqual({ path: '/catalog/releases/s%2F1' })
+    expect(auditSubjectTo(ref('subscription', { customer_id: ID }), all)).toEqual({ path: `/customers/${ID}`, query: { tab: 'subscription' } })
+    expect(auditSubjectTo(ref('invoice', { invoice_id: ID }), all)).toEqual({ path: `/invoices/${ID}` })
+    expect(auditSubjectTo(ref('adjustment', { invoice_id: ID }), all)).toEqual({ path: `/invoices/${ID}` })
+    expect(auditSubjectTo(ref('shared_job'), all)).toEqual({ path: '/operations/s%2F1', query: { source: 'shared' } })
+    expect(auditSubjectTo(ref('lead'), all)).toEqual({ path: '/leads/s%2F1' })
+    expect(auditSubjectTo(ref('account'), all)).toBeNull()
+    expect(auditSubjectTo(ref('other'), all)).toBeNull()
+  })
+  it('shows invoices and leads as plain text to a viewer without their grants, and opens them with the grants', () => {
+    const only = (grant: string) => (capability: string) => capability === grant
+    expect(auditSubjectTo(ref('invoice', { invoice_id: ID }), only('vendor.leads.manage'))).toBeNull()
+    expect(auditSubjectTo(ref('adjustment', { invoice_id: ID }), only('vendor.leads.manage'))).toBeNull()
+    expect(auditSubjectTo(ref('invoice', { invoice_id: ID }), only('vendor.invoices.read'))).toEqual({ path: `/invoices/${ID}` })
+    expect(auditSubjectTo(ref('lead'), only('vendor.invoices.read'))).toBeNull()
+    expect(auditSubjectTo(ref('lead'), only('vendor.leads.manage'))).toEqual({ path: '/leads/s%2F1' })
+    expect(auditSubjectTo(ref('customer', { customer_id: ID }), () => false)).toEqual({ path: `/customers/${ID}` })
   })
   it('labels every subject kind the contract knows, in both locales', () => {
     for (const kind of auditSubjectKindSchema.options) {

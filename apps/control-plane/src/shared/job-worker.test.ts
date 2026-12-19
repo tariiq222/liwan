@@ -34,7 +34,7 @@ function fixture() {
     if (sql.includes("blocker.state='running'")) return result(flags.unresolved ? [{id:'another-job'}] : [])
     if (sql.startsWith('SELECT * FROM shared_jobs')) return result((sql.includes("state='queued'") ? row.state === 'queued' && !(sql.includes('lease_until IS NULL') && row.lease_until && row.lease_until > Date.now()) : sql.includes("state='needs_intervention'") ? row.state === 'needs_intervention' : flags.owned && row.state === 'running') ? [{ ...row }] : [])
     if (sql.includes('FROM vendor_accounts WHERE id')) return result(flags.authorized ? [{}] : [])
-    if (sql.includes('FROM vendor_account_roles')) return result([{role:'customer_success'},{role:'operations'}])
+    if (sql.includes('FROM vendor_account_roles')) return result([{role:'sales_manager'},{role:'operations'}])
     if (sql.includes('FROM tenants')) return result([{}])
     if (sql.includes('FROM shared_registry_bindings')) return result([{ ...binding, registryRevision:flags.registryRevision, host:'a.invalid', enabled:flags.enabled }])
     if (sql.startsWith('UPDATE shared_restore_approvals SET consumed_at=')) {

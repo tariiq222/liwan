@@ -74,7 +74,7 @@ it('refuses an unsigned request', async () => {
   const response = await fetch(origin + path, { method: 'POST', body: JSON.stringify({ reason: 'Operator checked the worker host', confirm_job_id: job }) })
   expect(response.status).toBe(401); expect(requestSharedJobAbandon).not.toHaveBeenCalled()
 })
-it.each([['customer_success'], ['support']])('needs the operations grant (%s)', async role => {
+it.each([['sales_manager'], ['support']])('needs the operations grant (%s)', async role => {
   roles = [role]
   expect((await post({ reason: 'Operator checked the worker host', confirm_job_id: job })).status).toBe(403)
   expect(requestSharedJobAbandon).not.toHaveBeenCalled()

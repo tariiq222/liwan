@@ -61,7 +61,7 @@ else describe('shared job recovery', () => {
     await pool.query('TRUNCATE vendor_accounts CASCADE')
     await pool.query('TRUNCATE service_nonces, audit_events, operation_events, operations, restore_approvals')
     await pool.query('INSERT INTO shared_registry_state(singleton,revision) VALUES(true,0)')
-    await vendorAccount(pool, ['customer_success', 'operations'], 7)
+    await vendorAccount(pool, ['sales_manager', 'operations'], 7)
     await vendorAccount(pool, ['support'], 9)
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,catalog_version,catalog_tier,operations_enabled) VALUES ($1,'Recovery tenant','saas','shared_managed','recovery-gate','live-v1','core',true)", [tenant])
     await publishRegistryMutation(pool, join(registryDir, 'registry.json'), operator, { controlTenantId: tenant, expectedSnapshotRevision: 0, target: { host: 'recovery.live-gate.invalid', tenantId: 'recovery_a', database: 'recovery_gate_a', filestore: 'recovery_gate_a', enabled: true, registryRevision: 1 }, reason: 'Publish recovery tenant' })

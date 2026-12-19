@@ -154,7 +154,7 @@ else describe('shared restore queue', () => {
     await pool.query('TRUNCATE vendor_accounts CASCADE')
     await pool.query('TRUNCATE service_nonces, audit_events, operation_events, operations, restore_approvals')
     await pool.query('INSERT INTO shared_registry_state(singleton,revision) VALUES(true,0)')
-    await vendorAccount(pool, ['customer_success', 'operations'], 7)
+    await vendorAccount(pool, ['sales_manager', 'operations'], 7)
     await pool.query(`INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,catalog_version,catalog_tier,operations_enabled)
       VALUES ($1,$2,'saas','shared_managed',$3,'live-v1','core',true),($4,$5,'saas','shared_managed',$6,'live-v1','core',true),
              ($7,$8,'saas','shared_managed',$9,'live-v1','core',true),($10,$11,'saas','shared_managed',$12,'live-v1','core',true),
@@ -222,7 +222,7 @@ else describe('shared restore queue', () => {
     try {
       await expect(enqueueSharedJob(pool, tenantId, actor, { schemaVersion: 1, requestId: randomUUID(), operation: 'restore', approvalId: approvals.main }, 'Revoked grant')).rejects.toThrow('shared_job_forbidden')
     } finally {
-      await replaceRoles(pool, 7, ['customer_success', 'operations'])
+      await replaceRoles(pool, 7, ['sales_manager', 'operations'])
     }
   })
   it('rejects an approval that belongs to another fully registered tenant', async () => {
@@ -242,7 +242,7 @@ else describe('shared restore queue', () => {
     try {
       await expect(runSharedJob(pool, queued.id, adapter)).rejects.toThrow('shared_job_forbidden')
     } finally {
-      await replaceRoles(pool, 7, ['customer_success', 'operations'])
+      await replaceRoles(pool, 7, ['sales_manager', 'operations'])
     }
     // The worker refused before the effect: no consumption, nothing applied.
     expect(await jobState(queued.id)).toBe('queued')

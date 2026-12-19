@@ -44,14 +44,15 @@ export function auditActor(event: Pick<AuditEvent, 'actor' | 'actor_name'>): { k
   return { kind: 'raw', id: event.actor }
 }
 
-/** Where a subject opens, when the console has a page for it. */
-export function auditSubjectTo(event: Pick<AuditEvent, 'subject' | 'subject_ref'>): RouteLocationRaw | null {
+/** Where a subject opens, when the console has a page for it and the viewer may open it: invoices and leads need their own grants, so without one the subject is plain text. */
+export function auditSubjectTo(event: Pick<AuditEvent, 'subject' | 'subject_ref'>, can: (capability: 'vendor.invoices.read' | 'vendor.leads.manage') => boolean): RouteLocationRaw | null {
   const { kind, customer_id: customer, tenant_id: tenant, invoice_id: invoice } = event.subject_ref
   const id = encodeURIComponent(event.subject)
   if (kind === 'customer' || kind === 'order') return customer ? { path: `/customers/${encodeURIComponent(customer)}` } : null
   if (kind === 'tenant') return customer ? { path: `/customers/${encodeURIComponent(customer)}`, query: { tab: 'workspace' } } : tenant ? { path: `/tenants/${encodeURIComponent(tenant)}` } : null
   if (kind === 'subscription') return customer ? { path: `/customers/${encodeURIComponent(customer)}`, query: { tab: 'subscription' } } : null
-  if (kind === 'invoice' || kind === 'adjustment') return invoice ? { path: `/invoices/${encodeURIComponent(invoice)}` } : null
+  if (kind === 'invoice' || kind === 'adjustment') return invoice && can('vendor.invoices.read') ? { path: `/invoices/${encodeURIComponent(invoice)}` } : null
+  if (kind === 'lead') return can('vendor.leads.manage') ? { path: `/leads/${id}` } : null
   if (kind === 'shared_job') return { path: `/operations/${id}`, query: { source: 'shared' } }
   if (kind === 'plan') return { path: `/plans/${id}` }
   if (kind === 'bundle') return { path: `/addons/${id}` }

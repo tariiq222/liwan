@@ -96,7 +96,7 @@ describe('shared onboarding replay',()=>{
     const reply=async(text:string)=>{
       sql.push(text)
       if(text.includes('FROM vendor_accounts WHERE id'))return {rowCount:1,rows:[{}]}
-      if(text.includes('FROM vendor_account_roles'))return {rowCount:2,rows:[{role:'customer_success'},{role:'operations'}]}
+      if(text.includes('FROM vendor_account_roles'))return {rowCount:2,rows:[{role:'sales_manager'},{role:'operations'}]}
       if(text.includes('SELECT * FROM shared_onboardings'))return {rowCount:existing.length,rows:existing}
       return {rowCount:1,rows:[{tenant_id:input.request_id,job_id:'job-1',status:'provisioning',host:'h.local.test'}]}
     }
