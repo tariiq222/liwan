@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { subscriptionDisplayState } from '@liwan/commercial-contracts'
 import { clearPaymentStarted, payPath, paymentWasStarted } from '@/utils/cardPayment'
-import { orderOutcome, subscriptionStateBadge } from '@/utils/subscription'
+import { orderOutcome, refusalCode, refusalKey, subscriptionStateBadge } from '@/utils/subscription'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
 const { t } = useI18n(); const route = useRoute(); const api = useSubscriptionApi(); const { can } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('subscription.read'))
@@ -69,7 +69,7 @@ async function cancelFirstOrder() {
   if (!validReason.value) return
   cancelBusy.value = true; cancelError.value = undefined
   try { await api.cancelOrder(order.value.id, cancelReason.value); cancelOpen.value = false; cancelReason.value = ''; cancelAttempted.value = false; await refresh() }
-  catch { cancelError.value = t('subscription.status.cancelFailed') } finally { cancelBusy.value = false }
+  catch (cause) { cancelError.value = t(refusalKey(refusalCode(cause)) ?? 'subscription.status.cancelFailed') } finally { cancelBusy.value = false }
 }
 definePageMeta({ middleware: 'customer-commercial' })
 </script>

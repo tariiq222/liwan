@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { changeRows, replacementInvoiceOf } from '../vendorProcessLog'
+import { changeRows, processReasonShown, replacementInvoiceOf } from '../vendorProcessLog'
 
 const messages: Record<string, string> = {
   'vendor.processLog.change': '{from} to {to}',
@@ -36,5 +36,9 @@ describe('process log change rows', () => {
   it('hands out the replacement invoice as the one linked record', () => {
     expect(replacementInvoiceOf({ changes: { replacement_invoice_id: { from: null, to: 'inv-2' } } })).toBe('inv-2')
     expect(replacementInvoiceOf({ changes: {} })).toBeNull()
+  })
+  it('shows a reason only when it says more than the step does', () => {
+    for (const reason_code of ['recorded', 'confirmed'] as const) expect(processReasonShown({ reason_code }), reason_code).toBe(false)
+    for (const reason_code of ['payment_overdue', 'payment_received', 'not_received', 'amount_mismatch', 'receipt_invalid', 'wrong_account', 'duplicate'] as const) expect(processReasonShown({ reason_code }), reason_code).toBe(true)
   })
 })

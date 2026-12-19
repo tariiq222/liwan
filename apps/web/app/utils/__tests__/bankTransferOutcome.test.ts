@@ -135,6 +135,7 @@ describe('the customer claim on the invoice page', () => {
   })
 
   it('explains the refusals of a claim with its own messages', () => {
+    expect(refusalKey('transfer_review_pending')).toBe('subscription.bankTransfer.review.pending')
     for (const code of ['value_date_in_future', 'value_date_before_invoice', 'invalid_value_date', 'invoice_not_payable'])
       expect(refusalKey(code)).toBe(`subscription.bankTransfer.claim.${code}`)
   })
@@ -181,6 +182,8 @@ describe('a transfer recorded with a receipt, and the due date a rejection moves
     expect(html).toContain('review title')
     expect(html).not.toContain('data-testid="bank-transfer-claim"')
     expect(html).not.toContain('data-testid="bank-transfer-awaiting"')
+    // The money has been handed over: the account details are no longer offered.
+    expect(html).not.toContain('data-testid="bank-transfer"')
     expect(html).not.toContain('BANK-REF')
   })
 

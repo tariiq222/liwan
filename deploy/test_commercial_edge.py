@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -716,6 +717,25 @@ class CaddyAdminBehavior(unittest.TestCase):
         limits = next(h for h in inner if h['handler'] == 'rate_limit')
         self.assertLess(inner.index(limits), next(i for i, h in enumerate(inner) if h['handler'] == 'reverse_proxy'))
         self.assertEqual({zone['key'] for zone in limits['rate_limits'].values()}, {'{http.vars.client_ip}'})
+
+    def test_only_the_receipt_upload_may_carry_a_large_body(self) -> None:
+        """Static: the 5 MB limit belongs to one POST path, and its matcher is the exact negation of the 64 KiB one.
+
+        Both `request_body` lines name a matcher, so neither wraps the other's requests. The limit equals the contract's
+        RECEIPT_MAX_BYTES. (The behavioral check needs the pinned Caddy image and cannot run without Docker.)
+        """
+        text = ADMIN_SNIPPET.read_text(encoding='utf-8')
+        contract = (ROOT / 'packages' / 'commercial-contracts' / 'src' / 'receipts.ts').read_text(encoding='utf-8')
+        self.assertIn('export const RECEIPT_MAX_BYTES = 5 * 1024 * 1024', contract)
+        upload = re.search(r"@receiptUpload expression `(.+)`", text)
+        other = re.search(r"@otherBodies expression `(.+)`", text)
+        self.assertTrue(upload and other)
+        self.assertEqual(other.group(1), f'!({upload.group(1)})')
+        self.assertIn("method('POST')", upload.group(1))
+        self.assertIn('/api/vendor/v1/commercial/invoices/[A-Za-z0-9_-]+/receipts$', upload.group(1))
+        self.assertRegex(text, r'request_body @receiptUpload \{\s*max_size 5MB\s*\}')
+        self.assertRegex(text, r'request_body @otherBodies \{\s*max_size 64KB\s*\}')
+        self.assertEqual(len(re.findall(r'request_body', re.sub(r'#.*', '', text))), 2, 'no unmatched request_body may wrap every request')
 
     def test_only_the_hashed_build_assets_are_stored(self) -> None:
         """Behavioral: the real edge decides every case, with an upstream that sends its own Cache-Control.

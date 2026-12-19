@@ -29,7 +29,7 @@ const scopes: Vue.EffectScope[] = []
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => { scopes.splice(0).forEach(scope => scope.stop()); vi.useRealTimers() })
 
-type Options = { capabilities?: string[]; rootCompany?: boolean; order?: Record<string, unknown> | null; hydrated?: boolean; subscriptionState?: string; invoicesFail?: boolean; subscriptionFail?: boolean; failStatus?: number }
+type Options = { underReview?: boolean; capabilities?: string[]; rootCompany?: boolean; order?: Record<string, unknown> | null; hydrated?: boolean; subscriptionState?: string; invoicesFail?: boolean; subscriptionFail?: boolean; failStatus?: number }
 async function mountPage(options: Options = {}) {
   const current = { order: options.order === undefined ? { ...unpaid } : options.order }
   const api = {
@@ -37,6 +37,7 @@ async function mountPage(options: Options = {}) {
     invoices: vi.fn(async () => { if (options.invoicesFail) throw Object.assign(new Error('offline'), { statusCode: options.failStatus ?? 503 }); return { items: [invoice], total: 1 } }),
     subscription: vi.fn(async () => { if (options.subscriptionFail) throw Object.assign(new Error('offline'), { statusCode: options.failStatus ?? 503 }); return { state: options.subscriptionState ?? 'active' } }),
     startCardPayment: vi.fn(async (_order: string, _saveCard: boolean) => session),
+    bankTransfer: vi.fn(async () => ({ invoice_id: 'inv-1', transfer_under_review: options.underReview ?? false })),
   }
   const capabilities = options.capabilities ?? ['subscription.read', 'subscription.manage', 'billing.read']
   const store = new Map<string, string>()
@@ -139,6 +140,25 @@ describe('the pay page opened', () => {
     await page.state.refresh()
     expect(page.state.error.value).toBeNull()
     expect(await page.html()).toContain('pay-continue')
+  })
+  it('offers no card while a transfer recorded for the invoice waits for finance, and says so', async () => {
+    const page = await mountPage({ underReview: true })
+    const html = await page.html()
+    expect(html).toContain('data-testid="pay-under-review"'); expect(html).toContain('subscription.bankTransfer.review.pending')
+    expect(html).not.toContain('pay-continue'); expect(html).not.toContain('pay-save-card')
+  })
+  it('a read of the transfer details that fails only means the review is not known: the card stays offered', async () => {
+    const page = await mountPage()
+    page.api.bankTransfer.mockRejectedValue(refused('bank_account_unavailable'))
+    await page.state.refresh()
+    expect(await page.html()).toContain('pay-continue')
+  })
+  it('the server refusing the card with transfer_review_pending takes the card away and shows the review message', async () => {
+    const page = await mountPage()
+    page.api.startCardPayment.mockRejectedValueOnce(refused('transfer_review_pending'))
+    await page.state.start()
+    const html = await page.html()
+    expect(html).toContain('data-testid="pay-under-review"'); expect(html).not.toContain('pay-continue'); expect(html).not.toContain('pay-failed')
   })
   it('a forbidden order itself stays the forbidden state', async () => {
     const page = await mountPage()

@@ -89,6 +89,39 @@ test('finance rejects with a reason, after being told what a rejection does', as
   expect(reviews[0]!.body).toEqual({ decision: 'reject', reason_code: 'amount_mismatch' })
 })
 
+test('a rejection that states no due date shows none, and one refused while activation runs says to retry', async ({ page }) => {
+  await open(page, `/invoices/${TRANSFER_INVOICES.activated}`)
+  const confirm = () => page.getByRole('button', { name: 'ارفض', exact: true }).click()
+  await page.route('**/api/vendor/v1/commercial/invoices/*/transfer-review', route => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ code: 'fulfillment_pending' }) }))
+  await page.getByTestId('reject-transfer-action').click()
+  await page.getByTestId('reject-reason').click(); await page.getByRole('option', { name: 'لم يصل المال' }).click()
+  await confirm()
+  await expect(page.getByTestId('transfer-review-failure')).toContainText('حاول مرة أخرى بعد دقائق')
+  await page.unroute('**/api/vendor/v1/commercial/invoices/*/transfer-review')
+  await page.route('**/api/vendor/v1/commercial/invoices/*/transfer-review', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ invoice_id: TRANSFER_INVOICES.activated, decision: 'reject', replacement_invoice_id: null, due_at: null }) }))
+  // The refusal leaves the confirmation open with the reason kept: the retry is one click.
+  await confirm()
+  await expect(page.getByTestId('transfer-review-done')).toHaveText('رُفضت الحوالة.')
+})
+
+test('while a transfer waits for finance the invoice offers no refund, no direct confirmation and no second recording', async ({ page }) => {
+  for (const id of [TRANSFER_INVOICES.activated, TRANSFER_INVOICES.held]) {
+    await open(page, `/invoices/${id}`)
+    await expect(page.getByTestId('transfer-review')).toBeVisible()
+    for (const testid of ['request-refund-action', 'refund-window', 'bank-transfer-action', 'record-transfer-action', 'bank-transfer-section']) await expect(page.getByTestId(testid), `${id} ${testid}`).toHaveCount(0)
+  }
+})
+
+test('an owner sees one section with both ways to enter a transfer, each with its own line', async ({ page }) => {
+  await open(page, '/invoices/inv-1')
+  const section = page.getByTestId('bank-transfer-section')
+  await expect(section).toHaveCount(1)
+  await expect(section.getByRole('heading', { name: 'الدفع بحوالة بنكية' })).toBeVisible()
+  await expect(page.getByTestId('record-transfer-block')).toContainText('تسجيل بإيصال')
+  await expect(page.getByTestId('confirm-transfer-block')).toContainText('تأكيد وصول المال')
+  await expect(page.getByTestId('record-transfer-action')).toBeVisible(); await expect(page.getByTestId('bank-transfer-action')).toBeVisible()
+})
+
 test('nobody reviews a transfer they recorded: the actions are hidden and the page says why', async ({ page }) => {
   await open(page, `/invoices/${TRANSFER_INVOICES.self}`)
   await expect(page.getByTestId('transfer-self-review')).toBeVisible()
@@ -110,7 +143,12 @@ test('the process log pages at 25, newest first, with plain steps, Riyadh time a
   await expect(steps.first().locator('time')).toContainText('19/12/2026 15:00')
   await expect(steps.first().getByTestId('process-invoice-link')).toBeVisible()
   await expect(steps.nth(3)).toContainText('رفضت المالية الحوالة')
-  await expect(steps.nth(3)).toContainText('المبلغ لا يطابق الفاتورة')
+  await expect(steps.nth(3)).toContainText('السبب: المبلغ لا يطابق الفاتورة')
+  await expect(steps.nth(3)).toContainText('منى من المالية')
+  // A reason that only repeats the step ("recorded with a receipt") is not shown.
+  await expect(steps.first()).not.toContainText('السبب')
+  await expect(steps.nth(1)).toContainText('سارة من المبيعات'); await expect(steps.nth(1)).not.toContainText('السبب')
+  await expect(steps.nth(2)).toContainText('منى من المالية'); await expect(steps.nth(2)).not.toContainText('السبب')
   await page.getByRole('button', { name: 'التالي' }).click()
   await expect(page).toHaveURL(/page=2/); await expect(steps).toHaveCount(25)
   await page.getByRole('button', { name: 'التالي' }).click()

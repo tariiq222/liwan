@@ -60,7 +60,7 @@ const canRecordRefund = computed(() => canBilling.value && !unavailable.value)
 // claim "this is not the customer's first payment" about a payment that does not exist yet.
 const refundEligibility = computed(() => {
   const refund = data.value?.refund
-  if (!refund || data.value?.status !== 'paid') return null
+  if (!refund || data.value?.status !== 'paid' || reviewPending.value) return null
   const label = refund.refundable ? t('vendor.invoices.refund.eligibilityRefundable', { date: refundUntil.value })
     : refund.first_payment ? t('vendor.invoices.refund.windowClosed', { days: refund.window_days })
       : t('vendor.invoices.refund.notFirstPayment')
@@ -151,6 +151,10 @@ async function recordTransfer() {
 // The transfer sales recorded with its receipt, and finance's decision on it.
 const review = computed(() => data.value?.transfer_review ?? null)
 const reviewPending = computed(() => review.value?.state === 'pending')
+// While a recorded transfer waits for finance, its review is the only path: no second recording, no direct confirmation, no refund.
+const unpaid = computed(() => data.value?.status === 'issued' && !reviewPending.value)
+const showRecordTransfer = computed(() => canSales.value && unpaid.value)
+const showConfirmTransfer = computed(() => canBilling.value && unpaid.value)
 const reviewAccess = computed(() => transferReviewState(review.value, { canReview: canBilling.value && !unavailable.value, accountId: me.value?.id }))
 const receiptFile = useReceiptDownload()
 const recordedOutcome = ref<RecordedTransferResult | null>(null)
@@ -328,7 +332,7 @@ const badge = computed(() => (data.value ? invoiceStatusBadge(data.value.status,
       :description="refundEligibility.label" />
 
     <!-- Only a paid invoice can be refunded; the server judges the window, the first payment and a note already made. -->
-    <SharedRecordSection v-if="canBilling && data.status === 'paid'" :title="t(`${requestKey}.title`)">
+    <SharedRecordSection v-if="canBilling && data.status === 'paid' && !reviewPending" :title="t(`${requestKey}.title`)">
       <p class="text-sm text-muted">{{ t(`${requestKey}.hint`) }}</p>
       <SharedInlineConfirm v-if="requestOpen && canRequestRefund" :title="t(`${requestKey}.confirmTitle`)" :description="t(`${requestKey}.confirmHint`)"
         :confirm-label="t(`${requestKey}.confirm`)" :pending="requestBusy" :disabled="!hydrated || requestBusy || !requestValid" @confirm="requestRefund" @cancel="closeRequest">
@@ -344,45 +348,48 @@ const badge = computed(() => (data.value ? invoiceStatusBadge(data.value.status,
       <UAlert v-if="requestFailure" class="mt-3" color="error" variant="subtle" :title="requestFailure" data-testid="request-refund-failure" />
     </SharedRecordSection>
 
-    <!-- Sales records a transfer with its receipt. Whether the account activates now or waits for finance is the billing setting; the answer says which. -->
-    <SharedRecordSection v-if="canSales && data.status === 'issued' && !reviewPending" :title="t('vendor.invoices.recordedTransfer.title')">
-      <p class="text-sm text-muted">{{ t('vendor.invoices.recordedTransfer.hint') }}</p>
-      <SharedInlineConfirm v-if="recordOpen" :title="t('vendor.invoices.recordedTransfer.confirmTitle')" :description="t('vendor.invoices.recordedTransfer.confirmHint')"
-        :confirm-label="t('vendor.invoices.recordedTransfer.confirm')" :pending="recordBusy" :disabled="!hydrated || recordBusy || !recordValid" color="primary"
-        @confirm="recordWithReceipt" @cancel="closeRecord">
-        <div class="mt-3 grid gap-4 sm:grid-cols-2">
-          <UFormField class="sm:col-span-2" :label="t('vendor.invoices.recordedTransfer.receipt')" :help="t('vendor.invoices.recordedTransfer.receiptHint')" :error="recordFileError" required>
-            <SharedFileField ref="recordFileInput" :accept="RECEIPT_ACCEPT" :label="t('vendor.invoices.recordedTransfer.receiptChoose')" :disabled="!hydrated || recordBusy" data-testid="record-receipt" @change="chooseReceipt" />
-            <p v-if="recordFile && !recordFileProblem" class="mt-1 text-xs text-muted tabular-nums"><bdi dir="ltr">{{ formatFileSize(recordFile.size, locale) }}</bdi></p>
-          </UFormField>
-          <UFormField :label="t('vendor.invoices.transfer.reference')" :help="t('vendor.invoices.recordedTransfer.referenceHint')" required><UInput v-model="recordReference" :maxlength="200" dir="ltr" :disabled="!hydrated || recordBusy" class="w-full" data-testid="record-reference" /></UFormField>
-          <UFormField :label="t('vendor.invoices.transfer.amount')" :help="t('vendor.invoices.transfer.amountHint')" :error="recordAmountError" required><UInput v-model="recordAmount" inputmode="decimal" dir="ltr" :disabled="!hydrated || recordBusy" class="w-full" data-testid="record-amount" /></UFormField>
-          <UFormField :label="t('vendor.invoices.transfer.valueDate')" required><UInput v-model="recordDate" type="date" dir="ltr" :disabled="!hydrated || recordBusy" class="w-full" data-testid="record-date" /></UFormField>
-        </div>
-      </SharedInlineConfirm>
-      <UButton v-else color="primary" size="sm" :disabled="!hydrated || recordBusy" data-testid="record-transfer-action" @click="openRecord">{{ t('vendor.invoices.recordedTransfer.action') }}</UButton>
-      <UAlert v-if="recordFailure" class="mt-3" color="error" variant="subtle" role="alert" :title="recordFailure" data-testid="record-transfer-failure" />
+    <!-- One section for both ways a transfer is entered: sales records it with the customer's receipt (finance reviews it later), finance confirms that the money is already in the account. -->
+    <SharedRecordSection v-if="showRecordTransfer || showConfirmTransfer" :title="t('vendor.invoices.bankTransfer.title')" data-testid="bank-transfer-section">
+      <div class="divide-y divide-default">
+        <div v-if="showRecordTransfer" class="space-y-3 pb-6 last:pb-0" data-testid="record-transfer-block">
+          <h3 class="font-medium">{{ t('vendor.invoices.bankTransfer.record.title') }}</h3>
+          <p class="text-sm text-muted">{{ t('vendor.invoices.bankTransfer.record.hint') }}</p>
+          <SharedInlineConfirm v-if="recordOpen" :title="t('vendor.invoices.recordedTransfer.confirmTitle')" :description="t('vendor.invoices.recordedTransfer.confirmHint')"
+            :confirm-label="t('vendor.invoices.recordedTransfer.confirm')" :pending="recordBusy" :disabled="!hydrated || recordBusy || !recordValid" color="primary"
+            @confirm="recordWithReceipt" @cancel="closeRecord">
+            <div class="mt-3 grid gap-4 sm:grid-cols-2">
+              <UFormField class="sm:col-span-2" :label="t('vendor.invoices.recordedTransfer.receipt')" :help="t('vendor.invoices.recordedTransfer.receiptHint')" :error="recordFileError" required>
+                <SharedFileField ref="recordFileInput" :accept="RECEIPT_ACCEPT" :label="t('vendor.invoices.recordedTransfer.receiptChoose')" :disabled="!hydrated || recordBusy" data-testid="record-receipt" @change="chooseReceipt" />
+                <p v-if="recordFile && !recordFileProblem" class="mt-1 text-xs text-muted tabular-nums"><bdi dir="ltr">{{ formatFileSize(recordFile.size, locale) }}</bdi></p>
+              </UFormField>
+              <UFormField :label="t('vendor.invoices.transfer.reference')" :help="t('vendor.invoices.recordedTransfer.referenceHint')" required><UInput v-model="recordReference" :maxlength="200" dir="ltr" :disabled="!hydrated || recordBusy" class="w-full" data-testid="record-reference" /></UFormField>
+              <UFormField :label="t('vendor.invoices.transfer.amount')" :help="t('vendor.invoices.transfer.amountHint')" :error="recordAmountError" required><UInput v-model="recordAmount" inputmode="decimal" dir="ltr" :disabled="!hydrated || recordBusy" class="w-full" data-testid="record-amount" /></UFormField>
+              <UFormField :label="t('vendor.invoices.transfer.valueDate')" required><UInput v-model="recordDate" type="date" dir="ltr" :disabled="!hydrated || recordBusy" class="w-full" data-testid="record-date" /></UFormField>
+            </div>
+          </SharedInlineConfirm>
+          <UButton v-else color="primary" size="sm" :disabled="!hydrated || recordBusy" data-testid="record-transfer-action" @click="openRecord">{{ t('vendor.invoices.recordedTransfer.action') }}</UButton>
+          <UAlert v-if="recordFailure" class="mt-3" color="error" variant="subtle" role="alert" :title="recordFailure" data-testid="record-transfer-failure" />
+            </div>
+        <div v-if="showConfirmTransfer" class="space-y-3 pt-6 first:pt-0" data-testid="confirm-transfer-block">
+          <h3 class="font-medium">{{ t('vendor.invoices.bankTransfer.confirm.title') }}</h3>
+          <p class="text-sm text-muted">{{ t('vendor.invoices.bankTransfer.confirm.hint') }}</p>
+          <UAlert v-if="data.bank_transfer_claim" color="info" variant="subtle" icon="i-lucide-landmark" data-testid="bank-transfer-claimed"
+            :title="t('vendor.invoices.transfer.claimed', { date: data.bank_transfer_claim.value_date })"
+            :description="data.bank_transfer_claim.sender_reference ? t('vendor.invoices.transfer.claimedReference', { reference: data.bank_transfer_claim.sender_reference }) : undefined" />
+          <SharedInlineConfirm v-if="transferOpen" :title="t('vendor.invoices.transfer.title')" :description="t('vendor.invoices.transfer.confirmHint')"
+            :confirm-label="t('vendor.invoices.transfer.confirm')" :pending="transferBusy" :disabled="!hydrated || transferBusy || !transferValid"
+            @confirm="recordTransfer" @cancel="closeTransfer">
+            <div class="mt-3 grid gap-4 sm:grid-cols-3">
+              <UFormField :label="t('vendor.invoices.transfer.reference')" required><UInput v-model="transferReference" :maxlength="200" dir="ltr" :disabled="!hydrated || transferBusy" class="w-full" /></UFormField>
+              <UFormField :label="t('vendor.invoices.transfer.amount')" :help="t('vendor.invoices.transfer.amountHint')" :error="transferAmountError" required><UInput v-model="transferAmount" inputmode="decimal" dir="ltr" :disabled="!hydrated || transferBusy" class="w-full" /></UFormField>
+              <UFormField :label="t('vendor.invoices.transfer.valueDate')" required><UInput v-model="transferDate" type="date" dir="ltr" :disabled="!hydrated || transferBusy" class="w-full" /></UFormField>
+            </div>
+          </SharedInlineConfirm>
+          <UButton v-else :color="canSales ? 'neutral' : 'primary'" :variant="canSales ? 'outline' : 'soft'" size="sm" :disabled="!hydrated || transferBusy" data-testid="bank-transfer-action" @click="openTransfer">{{ t('vendor.invoices.transfer.action') }}</UButton>
+          <UAlert v-if="transferFailure" class="mt-3" color="error" variant="subtle" :title="transferFailure" data-testid="transfer-failure" />
+            </div>
+      </div>
     </SharedRecordSection>
-
-    <!-- Only an issued (unpaid) invoice can still receive a transfer. -->
-    <SharedRecordSection v-if="canBilling && data.status === 'issued' && !reviewPending" :title="t('vendor.invoices.transfer.title')">
-      <p class="text-sm text-muted">{{ t('vendor.invoices.transfer.hint') }}</p>
-      <UAlert v-if="data.bank_transfer_claim" color="info" variant="subtle" icon="i-lucide-landmark" data-testid="bank-transfer-claimed"
-        :title="t('vendor.invoices.transfer.claimed', { date: data.bank_transfer_claim.value_date })"
-        :description="data.bank_transfer_claim.sender_reference ? t('vendor.invoices.transfer.claimedReference', { reference: data.bank_transfer_claim.sender_reference }) : undefined" />
-      <SharedInlineConfirm v-if="transferOpen" :title="t('vendor.invoices.transfer.title')" :description="t('vendor.invoices.transfer.confirmHint')"
-        :confirm-label="t('vendor.invoices.transfer.confirm')" :pending="transferBusy" :disabled="!hydrated || transferBusy || !transferValid"
-        @confirm="recordTransfer" @cancel="closeTransfer">
-        <div class="mt-3 grid gap-4 sm:grid-cols-3">
-          <UFormField :label="t('vendor.invoices.transfer.reference')" required><UInput v-model="transferReference" :maxlength="200" dir="ltr" :disabled="!hydrated || transferBusy" class="w-full" /></UFormField>
-          <UFormField :label="t('vendor.invoices.transfer.amount')" :help="t('vendor.invoices.transfer.amountHint')" :error="transferAmountError" required><UInput v-model="transferAmount" inputmode="decimal" dir="ltr" :disabled="!hydrated || transferBusy" class="w-full" /></UFormField>
-          <UFormField :label="t('vendor.invoices.transfer.valueDate')" required><UInput v-model="transferDate" type="date" dir="ltr" :disabled="!hydrated || transferBusy" class="w-full" /></UFormField>
-        </div>
-      </SharedInlineConfirm>
-      <UButton v-else :color="canSales ? 'neutral' : 'primary'" :variant="canSales ? 'outline' : 'soft'" size="sm" :disabled="!hydrated || transferBusy" data-testid="bank-transfer-action" @click="openTransfer">{{ t('vendor.invoices.transfer.action') }}</UButton>
-      <UAlert v-if="transferFailure" class="mt-3" color="error" variant="subtle" :title="transferFailure" data-testid="transfer-failure" />
-    </SharedRecordSection>
-
 
     <UAlert v-if="recordedOutcome" color="success" variant="subtle" icon="i-lucide-circle-check" role="status" data-testid="recorded-transfer-outcome"
       :title="t(recordedOutcome.replay ? 'vendor.invoices.recordedTransfer.replay' : recordedTransferOutcomeKey(recordedOutcome.state))" />

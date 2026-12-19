@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { AUDIT_PAGE_SIZE } from '@liwan/commercial-contracts'
 import { auditActorLabel } from '@/utils/vendorAudit'
-import { changeRows, processReasonKey, processStepKey, replacementInvoiceOf } from '@/utils/vendorProcessLog'
+import { changeRows, processReasonKey, processReasonShown, processStepKey, replacementInvoiceOf } from '@/utils/vendorProcessLog'
 import { formatBusinessDateTime } from '@/utils/vendorTime'
 import { useReceiptDownload } from '@/composables/useReceiptDownload'
 import { useVendorSubscriptions } from '@/composables/useVendorSubscriptions'
@@ -26,7 +26,7 @@ const rowsOf = (changes: Parameters<typeof changeRows>[0]) => changeRows(changes
             <h3 class="font-medium">{{ t(processStepKey(item.step)) }}</h3>
             <time :datetime="item.created_at" class="text-sm text-muted tabular-nums">{{ formatBusinessDateTime(item.created_at) }}</time>
           </div>
-          <p class="text-sm text-muted">{{ t('vendor.processLog.by', { name: auditActorLabel(item, t) }) }} · {{ t('vendor.processLog.reason', { reason: t(processReasonKey(item.reason_code)) }) }}</p>
+          <p class="text-sm text-muted">{{ t('vendor.processLog.by', { name: auditActorLabel(item, t) }) }}<template v-if="processReasonShown(item)"> · {{ t('vendor.processLog.reason', { reason: t(processReasonKey(item.reason_code)) }) }}</template></p>
           <dl v-if="rowsOf(item.changes).length" class="flex flex-wrap gap-x-6 gap-y-1 text-sm">
             <div v-for="row in rowsOf(item.changes)" :key="row.field" class="flex flex-wrap gap-x-2"><dt class="text-muted">{{ t(row.labelKey) }}</dt><dd class="tabular-nums"><bdi>{{ row.text }}</bdi></dd></div>
           </dl>

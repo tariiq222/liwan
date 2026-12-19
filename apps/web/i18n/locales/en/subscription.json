@@ -38,7 +38,8 @@
       "error": "The transfer details could not be loaded. Try again.",
       "review": {
         "title": "Receipt attached, under review",
-        "detail": "We have your transfer receipt and our finance team is checking it. You do not need to do anything."
+        "detail": "We have your transfer receipt and our finance team is checking it. You do not need to do anything.",
+        "pending": "Your transfer is under review. We update the invoice once we confirm it arrived."
       },
       "claim": {
         "title": "I made the transfer",

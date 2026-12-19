@@ -1303,12 +1303,14 @@
         "receipt_not_found": "The receipt was not found for this invoice. Attach it again.",
         "receipt_content_deleted": "The receipt file was deleted with the customer's data and cannot be downloaded.",
         "transfer_already_recorded": "This invoice already has a recorded transfer. Reload the page to see it.",
-        "transfer_review_pending": "A recorded transfer on this invoice is waiting for finance. Reload the page to see it.",
+        "transfer_review_pending": "A transfer recorded for this invoice is waiting for finance, so this cannot be done now. Finance approves or rejects it first.",
         "transfer_not_pending_review": "This transfer has already been reviewed. Reload the page to see the result.",
         "transfer_self_review": "You recorded this transfer, so someone else must review it.",
         "order_not_reversible": "The payment cannot be reversed now: the order is cancelled, or a credit or refund already exists on this invoice.",
-        "fulfillment_pending": "The subscription is still being activated. Review the transfer again once activation finishes.",
-        "payment_in_progress": "A card charge for this order is in progress. Wait for it to finish, then try again."
+        "fulfillment_pending": "The subscription is still being activated. Try again in a few minutes.",
+        "payment_in_progress": "A card charge for this order is in progress. Wait for it to finish, then try again.",
+        "length_required": "The receipt could not be uploaded because the file size was not sent. Choose the file again.",
+        "unavailable": "The service is busy right now. Try again shortly."
       },
       "keys": {
         "ai_allowance_monthly": "Included monthly AI allowance",
@@ -2121,7 +2123,6 @@
       },
       "transfer": {
         "title": "Bank transfer received",
-        "hint": "Record a transfer you received for this invoice. The order is then paid and activated as any other payment.",
         "action": "Confirm transfer received",
         "confirm": "Record the transfer",
         "confirmHint": "The amount must match the invoice total, and the reference cannot be used twice.",
@@ -2354,8 +2355,6 @@
         "unknown": "Unknown"
       },
       "recordedTransfer": {
-        "title": "Record a transfer",
-        "hint": "Attach the receipt the customer sent, then enter the transfer details. The billing settings decide whether the account activates now or waits for finance.",
         "action": "Record the transfer",
         "confirmTitle": "Record this transfer",
         "confirmHint": "The receipt is kept with the invoice and cannot be removed. The amount must equal the invoice total and the reference cannot be used twice.",
@@ -2426,6 +2425,17 @@
           "wrong_account": "Sent to another account",
           "duplicate": "Duplicate of another transfer"
         }
+      },
+      "bankTransfer": {
+        "title": "Pay by bank transfer",
+        "record": {
+          "title": "Record with a receipt",
+          "hint": "The customer sent a transfer receipt. Attach it and finance reviews it later; the billing settings decide whether the account activates now or after approval."
+        },
+        "confirm": {
+          "title": "Confirm the money arrived",
+          "hint": "The money is already in the bank account. The invoice is paid and the account activates now."
+        }
       }
     },
     "clientTabs": {
@@ -2467,15 +2477,16 @@
         }
       },
       "reasons": {
-        "recorded": "Recorded with a receipt",
-        "confirmed": "Checked against the bank statement",
         "payment_overdue": "The payment was overdue",
         "payment_received": "The payment arrived",
         "not_received": "The money did not arrive",
         "amount_mismatch": "The amount does not match the invoice",
         "receipt_invalid": "The receipt is unclear or not valid",
         "wrong_account": "Sent to another account",
-        "duplicate": "Duplicate of another transfer"
+        "duplicate": "Duplicate of another transfer",
+        "vendor_decision": "A decision by the Liwan team",
+        "invoice_voided": "The unpaid invoice was voided",
+        "free_base": "The workspace went back to the free base"
       },
       "fields": {
         "amount_minor": "Amount",

@@ -64,7 +64,7 @@ definePageMeta({ middleware: 'customer-commercial' })
       <p v-if="dueOn" class="text-sm font-medium" data-testid="invoice-due">{{ t('subscription.invoices.dueBy', { date: dueOn }) }}</p>
       <UAlert v-if="transferState === 'failed'" color="error" variant="subtle" :title="t('subscription.bankTransfer.error')" data-testid="bank-transfer-error" />
       <p v-else-if="transferState === 'unavailable'" class="text-sm text-muted" data-testid="bank-transfer-unavailable">{{ t('subscription.bankTransfer.unavailable') }}</p>
-      <SharedRecordSection v-if="transfer" variant="panel" :title="t('subscription.bankTransfer.title')" data-testid="bank-transfer">
+      <SharedRecordSection v-if="transfer && !underReview" variant="panel" :title="t('subscription.bankTransfer.title')" data-testid="bank-transfer">
         <div class="space-y-3">
           <p class="text-sm text-muted">{{ t('subscription.bankTransfer.hint') }}</p>
           <p v-if="instructions" class="text-sm">{{ instructions }}</p>

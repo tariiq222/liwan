@@ -118,3 +118,25 @@ describe('the transfer and log routes', () => {
     expect(calls).toHaveLength(3)
   })
 })
+
+describe('what the control plane receives of an upload', () => {
+  beforeEach(() => stubConfig())
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('arrives with its own Content-Length, which the control plane requires (411 length_required without it)', async () => {
+    const { createServer } = await import('node:http')
+    const seen: { length?: string; chunked?: string; size: number }[] = []
+    const upstream = createServer((req, res) => {
+      let size = 0
+      req.on('data', chunk => { size += chunk.length })
+      req.on('end', () => { seen.push({ length: req.headers['content-length'], chunked: req.headers['transfer-encoding'], size }); res.writeHead(201, { 'content-type': 'application/json' }); res.end('{"id":"r"}') })
+    })
+    await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve))
+    try {
+      const { port } = upstream.address() as import('node:net').AddressInfo
+      stubConfig({ controlUrl: `http://127.0.0.1:${port}` })
+      expect(await upload(PDF, 'application/pdf')).toMatchObject({ status: 201 })
+      expect(seen).toEqual([{ length: String(PDF.length), chunked: undefined, size: PDF.length }])
+    } finally { upstream.closeAllConnections(); await new Promise(resolve => upstream.close(resolve)) }
+  })
+})

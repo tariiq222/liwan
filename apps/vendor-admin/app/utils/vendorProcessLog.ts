@@ -45,3 +45,6 @@ export const replacementInvoiceOf = (item: Pick<ProcessLogItem, 'changes'>): str
 
 export const processStepKey = (step: ProcessLogItem['step']) => `vendor.processLog.steps.${step}`
 export const processReasonKey = (reason: ProcessLogItem['reason_code']) => `vendor.processLog.reasons.${reason}`
+/** `recorded` and `confirmed` only restate the step ("recorded with a receipt" under "a transfer was recorded"); every other reason says why. */
+const RESTATING_REASONS: readonly ProcessLogItem['reason_code'][] = ['recorded', 'confirmed']
+export const processReasonShown = (item: Pick<ProcessLogItem, 'reason_code'>): boolean => !RESTATING_REASONS.includes(item.reason_code)

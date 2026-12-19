@@ -95,6 +95,8 @@ export function refusalKey(code: unknown): string | null {
   if (code === 'downgrade_below_usage') return 'subscription.change.downgradeBelowUsage'
   if (code === 'value_date_in_future' || code === 'value_date_before_invoice' || code === 'invalid_value_date' || code === 'invalid_sender_reference' || code === 'invoice_not_payable')
     return `subscription.bankTransfer.claim.${code}`
+  // A receipt the sales team recorded waits for finance: nothing else can be done with the invoice meanwhile.
+  if (code === 'transfer_review_pending') return 'subscription.bankTransfer.review.pending'
   if (code === 'trial_ending' || code === 'lock_pending') return `subscription.trialEnd.details.${code}`
   if (code === 'subscription_cancelling' || code === 'nothing_to_cancel' || code === 'subscription_past_due' || code === 'subscription_suspended' || code === 'subscription_change_pending'
     || code === 'cancel_trial_unsupported' || code === 'cancel_already_effective') return `subscription.cancel.refusals.${code}`

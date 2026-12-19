@@ -74,7 +74,10 @@ function processLog(customerId, page) {
   const all = customerId === 'cust-alpha' ? Array.from({ length: 60 }, (_, index) => {
     const step = LOG_STEPS[index % LOG_STEPS.length]
     const rejected = step === 'transfer.rejected'
-    return { id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`, step, actor: index % 4 === 0 ? 'system' : 'account:9', actor_name: index % 4 === 0 ? null : 'سارة من المبيعات',
+    const finance = step === 'transfer.approved' || step === 'transfer.rejected'
+    // The system confirms an arrived transfer and issues the replacement invoice; sales attach and record; finance decides.
+    const system = step === 'payment.bank_transfer_received' || step === 'invoice.replaced'
+    return { id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`, step, actor: system ? 'system' : finance ? 'account:7' : 'account:9', actor_name: system ? null : finance ? 'منى من المالية' : 'سارة من المبيعات',
       reason_code: rejected ? 'amount_mismatch' : step === 'transfer.approved' ? 'confirmed' : 'recorded',
       changes: step === 'receipt.uploaded' ? { size_bytes: { from: null, to: 183_500 } }
         : step === 'invoice.replaced' ? { replacement_invoice_id: { from: null, to: 'inv-2' }, due_at: { from: null, to: '2026-12-22T09:00:00.000Z' } }

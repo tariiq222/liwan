@@ -15,7 +15,7 @@ const { data: loaded, error, pending, refresh } = await useAsyncData(() => `subs
   const order = await api.order(orderId.value).catch((cause: any) => { if ((cause?.statusCode ?? cause?.status) === 404) return null; throw cause })
   // Only an order that can still be paid needs the amount and the trial note. Any other order leaves for its status
   // page, which reads what it needs itself: a failed read here must not hold that redirect on an error never shown.
-  if (!order || orderOutcome(order) !== 'awaiting_payment') return { order, invoice: null, subscriptionState: null }
+  if (!order || orderOutcome(order) !== 'awaiting_payment') return { order, invoice: null, subscriptionState: null, underReview: false }
   // The amount, the period and the trial note come from these two reads: a failed one shows the page's error with
   // a retry instead of a payment for a guess. The order itself was readable, so a refusal here (403, 404) is not
   // "this page is forbidden" or "not found": it is raised without its status and the page offers the reload.
@@ -23,7 +23,10 @@ const { data: loaded, error, pending, refresh } = await useAsyncData(() => `subs
   const invoices = can('billing.read') ? (await detail(api.invoices())).items : []
   // Only the state is read: it says whether this is the trial checkout.
   const subscription = await detail(api.subscription())
-  return { order, invoice: invoices.find(item => item.order_id === orderId.value && item.status === 'issued') ?? null, subscriptionState: subscription.state ?? null }
+  const invoice = invoices.find(item => item.order_id === orderId.value && item.status === 'issued') ?? null
+  // A receipt the sales team recorded waits for finance: the card is not offered meanwhile. The transfer details are optional here (no bank account is a normal answer), so a failed read only means "not known".
+  const underReview = invoice ? await Promise.resolve().then(() => api.bankTransfer(invoice.id)).then(result => result.transfer_under_review === true, () => false) : false
+  return { order, invoice, subscriptionState: subscription.state ?? null, underReview }
 }, { immediate: allowed.value, watch: [orderId] })
 const order = computed(() => loaded.value?.order ?? null)
 const invoice = computed(() => loaded.value?.invoice ?? null)
@@ -44,7 +47,8 @@ const saveCard = ref(false)
 const autoRenewDenied = ref(false)
 const session = ref<CardFormSession | null>(null)
 const sessionSavesCard = ref(false)
-const failed = ref(false); const forbidden = ref(false); const refusedRootOnly = ref(false)
+const failed = ref(false); const forbidden = ref(false); const refusedRootOnly = ref(false); const reviewRefused = ref(false)
+const underReview = computed(() => loaded.value?.underReview === true || reviewRefused.value)
 const lastAttemptOpened = ref(false)
 function startedBefore() { return import.meta.client && paymentWasStarted(window.sessionStorage, orderId.value) }
 onMounted(() => { lastAttemptOpened.value = startedBefore() })
@@ -69,6 +73,7 @@ async function openForm(saving: boolean): Promise<void> {
     if (refusal === 'in_progress') { phase.value = 'checking'; beginChecking(); return }
     if (refusal === 'not_awaiting') { await refresh(); phase.value = 'choose'; return }
     if (refusal === 'form_unavailable') { phase.value = 'unavailable'; return }
+    if (refusal === 'under_review') { reviewRefused.value = true; phase.value = 'choose'; return }
     if (refusal === 'root_company_required') { refusedRootOnly.value = true; phase.value = 'choose'; return }
     forbidden.value = refusal === 'forbidden'; failed.value = refusal !== 'forbidden'; phase.value = 'choose'
   }
@@ -159,6 +164,7 @@ definePageMeta({ middleware: ['customer-commercial', (to) => { const canonical =
               <SubscriptionPaymentForm :key="session.attempt_id" :session="session" :save-card="sessionSavesCard" @expired="phase = 'expired'" />
               <UButton color="neutral" variant="outline" size="sm" :disabled="!hydrated" data-testid="pay-change-choice" @click="chooseAgain">{{ t('subscription.pay.card.change') }}</UButton>
             </div>
+            <UAlert v-else-if="underReview" color="info" variant="subtle" icon="i-lucide-file-check" role="status" data-testid="pay-under-review" :title="t('subscription.bankTransfer.review.title')" :description="t('subscription.bankTransfer.review.pending')" />
             <div v-else class="space-y-4" data-testid="pay-choose">
               <UAlert v-if="autoRenewDenied" color="info" variant="subtle" role="status" :title="t('subscription.pay.autoRenewNotAllowed')" />
               <p class="text-sm text-muted">{{ t('subscription.pay.card.hint') }}</p>
