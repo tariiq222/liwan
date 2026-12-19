@@ -535,6 +535,16 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
       return { f, order, invoice, record, review }
     }
     const back = () => pool.query("UPDATE billing_settings SET transfer_activation='on_record' WHERE singleton")
+    /** The last deadline job of the tenant, run as the worker would. */
+    async function deadline(f: Fixture) {
+      const job = (await pool.query("SELECT id,payload->'authority'->>'trial_ends_at' AS ends FROM shared_jobs WHERE control_tenant_id=$1 AND payload->>'origin'='trial-end' AND state='queued'", [f.tenant])).rows
+      expect(job).toHaveLength(1)
+      expect(await runSubscriptionReconfigure(pool, job[0].id, okRunner)).toMatchObject({ state: 'verified' })
+      return new Date(job[0].ends)
+    }
+    const invoiceStatus = async (id: string) => (await pool.query('SELECT status FROM invoices WHERE id=$1', [id])).rows[0].status
+    const notes = async (invoiceId: string) => (await pool.query('SELECT cause,status FROM invoice_adjustments WHERE invoice_id=$1', [invoiceId])).rows
+    const log = async (f: Fixture) => (await pool.query('SELECT step,reason,actor,invoice_id FROM audit_events WHERE customer_id=$1 AND step IS NOT NULL ORDER BY created_at,id', [f.customer])).rows
     afterEach(async () => { await back() })
 
     it('a rejection near the trial end gives 3 days: the trial runs until then in the workspace too, the same checkout stays payable, then it lapses', async () => {
@@ -624,13 +634,6 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
         const pay = () => confirmBankTransfer(pool, { invoice_id: next.id, operator: FINANCE, reference: `TRF-${randomUUID().slice(0, 12)}`, amount: Number(next.total_minor), value_date: riyadhDate(new Date()) })
         return { f, order, next, due: new Date(result.due_at!), pay }
       }
-      /** The last deadline job of the tenant, run as the worker would. */
-      async function deadline(f: Fixture) {
-        const job = (await pool.query("SELECT id,payload->'authority'->>'trial_ends_at' AS ends FROM shared_jobs WHERE control_tenant_id=$1 AND payload->>'origin'='trial-end' AND state='queued'", [f.tenant])).rows
-        expect(job).toHaveLength(1)
-        expect(await runSubscriptionReconfigure(pool, job[0].id, okRunner)).toMatchObject({ state: 'verified' })
-        return new Date(job[0].ends)
-      }
       it('keeps the trial, here and in the workspace, until the replacement is due, and later extensions arrive too', async () => {
         const { f, due } = await bought()
         expect(await row(f.subscription)).toMatchObject({ state: 'trialing', trial_ends_at: due })
@@ -644,17 +647,86 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
         await lapse(f, new Date(due.getTime() + 60_000)); await lower(f, new Date(due.getTime() + 60_000))
         expect((await lapseRow(f.subscription)).kept.kept.paid_users).toBe(2)
       })
-      it('paid after the trial end dropped it, the money is credited back and never taken for nothing', async () => {
+      it('paid while the trial end is dropping it, the money is credited back and never taken for nothing', async () => {
         const { f, next, due, pay } = await bought(), after = new Date(due.getTime() + 60_000)
         await deadline(f)
-        await lapse(f, after); await lock(f, after)
+        await lapse(f, after); await lower(f, after)
         expect((await lapseRow(f.subscription)).kept.kept.paid_users).toBe(0)
         await pay()
         expect((await orderRow(next.order_id)).fulfillment_state).not.toBe('applied')
+        expect(await runJob((await lapseOrder(f.subscription)).id, okRunner)).toMatchObject({ state: 'verified' })
+        await processFreeBaseLocks(pool, { now: after, adapter, subscription_id: f.subscription })
         for (let pass = 0; pass < 20 && (await orderRow(next.order_id)).fulfillment_state === 'queued'; pass++) await processFulfillmentOutbox(pool, { limit: 100 })
         await recoverPaidFulfillment(pool, new Date(Date.now() + HOUR_MS))
         expect(await orderRow(next.order_id)).toMatchObject({ payment_state: 'refund_pending', cancelled: true })
-        expect((await pool.query('SELECT cause,status FROM invoice_adjustments WHERE invoice_id=$1', [next.id])).rows).toEqual([{ cause: 'fulfillment_failure', status: 'pending' }])
+        expect(await notes(next.id)).toEqual([{ cause: 'fulfillment_failure', status: 'pending' }])
+      })
+      it('is owed while the customer has it; once the trial end drops it the replacement is void and nothing becomes read-only', async () => {
+        const { f, order, next, due, pay } = await bought(), after = new Date(due.getTime() + 60_000)
+        await expect(cancelOrder(pool, { order_id: next.order_id, principal: vendor, reason: 'Not wanted' })).rejects.toMatchObject({ code: 'order_not_cancellable' })
+        await deadline(f); await lapse(f, after); await lock(f, after)
+        await applyDunning(pool, { now: new Date(after.getTime() + 30 * DAY_MS) })
+        expect(await row(f.subscription)).toMatchObject({ state: 'active', trial_outcome: 'free_base', grace_ends_at: null })
+        expect(await orderRow(next.order_id)).toMatchObject({ cancelled: true, payment_state: 'awaiting_payment' })
+        expect(await invoiceStatus(next.id)).toBe('void')
+        // Nothing was received for the replacement; the rejected invoice already has its note.
+        expect(await notes(next.id)).toEqual([])
+        expect(await notes((await pool.query('SELECT id FROM invoices WHERE order_id=$1', [order.id])).rows[0].id)).toEqual([{ cause: 'transfer_rejected', status: 'applied' }])
+        expect((await log(f)).at(-1)).toEqual({ step: 'invoice.voided', reason: 'free_base', actor: 'system:free-base-lock', invoice_id: next.id })
+        await expect(pay()).rejects.toMatchObject({ status: 409 })
+      })
+      it('can be cancelled as soon as the drop is ordered', async () => {
+        const { f, next, due } = await bought(), after = new Date(due.getTime() + 60_000)
+        await deadline(f); await lapse(f, after); await lower(f, after)
+        await cancelOrder(pool, { order_id: next.order_id, principal: f.principal, reason: 'Not wanted' })
+        expect(await invoiceStatus(next.id)).toBe('void')
+        expect((await log(f)).at(-1)).toMatchObject({ step: 'invoice.voided', reason: 'customer_decision' })
+      })
+      it('with a second transfer under review nothing becomes read-only, and its rejection voids the replacement', async () => {
+        const { f, next, due } = await bought(), after = new Date(due.getTime() + 60_000)
+        await pool.query("UPDATE billing_settings SET transfer_activation='on_finance_confirm' WHERE singleton")
+        const { receipt } = await uploadReceipt(pool, { invoice_id: next.id, content: Buffer.from(`%PDF-1.7 ${randomUUID()}`), media_type: 'application/pdf', actor: SALES })
+        await recordSalesTransfer(pool, { invoice_id: next.id, actor: SALES, body: { receipt_id: receipt.id, reference: `TRF-${randomUUID().slice(0, 12)}`, amount: Number(next.total_minor), value_date: riyadhDate(new Date()) } })
+        await deadline(f); await lapse(f, after); await lock(f, after)
+        await applyDunning(pool, { now: new Date(after.getTime() + 30 * DAY_MS) })
+        expect((await row(f.subscription)).state).toBe('active')
+        expect(await invoiceStatus(next.id)).toBe('issued')
+        expect(await reviewTransfer(pool, { invoice_id: next.id, reviewer: FINANCE, review: { decision: 'reject', reason_code: 'not_received' } })).toMatchObject({ decision: 'reject', due_at: null })
+        expect(await invoiceStatus(next.id)).toBe('void')
+        expect((await log(f)).slice(-2).map(entry => entry.step)).toEqual(['transfer.rejected', 'invoice.voided'])
+      })
+    })
+    describe('a checkout activated on record, then rejected before its delivery', () => {
+      /** The customer is converted, its paid configuration never arrived, and the replacement is unpaid. */
+      async function undelivered() {
+        const f = await endedTrial(), order = (await convertTrial(pool, { customer_id: f.customer, now: new Date(), returnOrigin: origin })).order!
+        const invoice = (await pool.query('SELECT * FROM invoices WHERE order_id=$1', [order.id])).rows[0]
+        const { receipt } = await uploadReceipt(pool, { invoice_id: invoice.id, content: Buffer.from(`%PDF-1.7 ${randomUUID()}`), media_type: 'application/pdf', actor: SALES })
+        await recordSalesTransfer(pool, { invoice_id: invoice.id, actor: SALES, body: { receipt_id: receipt.id, reference: `TRF-${randomUUID().slice(0, 12)}`, amount: Number(invoice.total_minor), value_date: riyadhDate(new Date()) } })
+        const result = await reviewTransfer(pool, { invoice_id: invoice.id, reviewer: FINANCE, review: { decision: 'reject', reason_code: 'not_received' } })
+        const next = (await pool.query('SELECT * FROM invoices WHERE id=$1', [result.replacement_invoice_id])).rows[0]
+        return { f, invoice, next, late: new Date(new Date(result.due_at!).getTime() + 60_000) }
+      }
+      it('the customer cancels the replacement: it works again, the trial ends as any trial does, and nothing is owed', async () => {
+        const { f, invoice, next, late } = await undelivered()
+        expect(await row(f.subscription)).toMatchObject({ state: 'active', trial_outcome: 'converted' })
+        await applyDunning(pool, { now: late })
+        expect((await row(f.subscription)).state).toBe('suspended')
+        await cancelOrder(pool, { order_id: next.order_id, principal: f.principal, reason: 'Not wanted' })
+        expect(await row(f.subscription)).toMatchObject({ state: 'trialing', trial_outcome: null, target_revision_id: null, grace_ends_at: null })
+        expect(await invoiceStatus(next.id)).toBe('void')
+        expect((await pool.query("SELECT 1 FROM renewals WHERE order_id=$1 AND status<>'superseded'", [next.order_id])).rowCount).toBe(0)
+        expect(await notes(next.id)).toEqual([]); expect(await notes(invoice.id)).toEqual([{ cause: 'transfer_rejected', status: 'applied' }])
+        expect((await log(f)).slice(-3).map(entry => [entry.step, entry.reason])).toEqual([['subscription.suspended', 'payment_overdue'], ['invoice.voided', 'customer_decision'], ['subscription.resumed', 'invoice_voided']])
+        await deadline(f); await lapse(f, late); await lock(f, late)
+        await applyDunning(pool, { now: new Date(late.getTime() + 30 * DAY_MS) })
+        expect(await row(f.subscription)).toMatchObject({ state: 'active', trial_outcome: 'free_base' })
+      })
+      it('waits for the vendor to resume an account it suspended', async () => {
+        const { f, next } = await undelivered()
+        await suspendSubscription(pool, { subscription_id: f.subscription, reason: 'Vendor review', actor: 'account:7' })
+        await expect(cancelOrder(pool, { order_id: next.order_id, principal: vendor, reason: 'Not wanted' })).rejects.toMatchObject({ code: 'subscription_suspended' })
+        expect(await invoiceStatus(next.id)).toBe('issued')
       })
     })
     it('a deadline that changed while a delivery ran is sent again after it', async () => {

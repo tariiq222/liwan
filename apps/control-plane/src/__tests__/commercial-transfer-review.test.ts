@@ -574,6 +574,29 @@ suite('receipts, recorded transfers, their review and the process log', () => {
         expect((await cancelOrder(pool, { order_id: open.order_id, principal: vendor, reason: 'Not wanted' })).id).toBe(open.order_id)
         await expect(cancelOrder(pool, { order_id: owed.order_id, principal: vendor, reason: 'Not wanted' })).rejects.toMatchObject({ code: 'order_not_cancellable' })
       })
+      it('cancelling an undelivered change replacement reopens the account its due date made read-only', async () => {
+        const deal = await unpaid(); await record(deal.invoice); await failed(deal)
+        const next = await replacementOf(await reject(deal.invoice.id))
+        await pool.query("UPDATE subscriptions SET applied_revision_id=target_revision_id,state='suspended',revision=revision+1 WHERE id=$1", [deal.order.subscription_id])
+        await cancelOrder(pool, { order_id: next.order_id, principal: vendor, reason: 'Not wanted' })
+        expect((await subRow(deal)).state).toBe('active')
+        expect((await steps(deal)).slice(-2)).toEqual(['invoice.voided', 'subscription.resumed'])
+      })
+      it('an undelivered renewal replacement is cancelled by the vendor alone, and its period is invoiced again', async () => {
+        const deal = await renewed(), renewal = await invoiceRow(deal.renewal.invoice_id)
+        await record(renewal)
+        const next = await replacementOf(await reject(renewal.id)), { tenant_id } = await subRow(deal)
+        const customer = { ...vendor, kind: 'customer', customer_id: deal.customer, tenant_id, capabilities: ['subscription.manage'] }
+        await expect(cancelOrder(pool, { order_id: next.order_id, principal: customer, reason: 'Not wanted' })).rejects.toMatchObject({ code: 'order_not_cancellable' })
+        await applyDunning(pool, { now: new Date(new Date(next.due_at).getTime() + DAY_MS) })
+        expect((await subRow(deal)).state).toBe('suspended')
+        await cancelOrder(pool, { order_id: next.order_id, principal: vendor, reason: 'Wrong period' })
+        expect((await subRow(deal)).state).toBe('active')
+        expect((await invoiceRow(next.id)).status).toBe('void')
+        await generateRenewals(pool, { now: new Date(), returnOrigin: fixedReturnOrigin('https://liwan.test') } as never)
+        const open = (await pool.query("SELECT r.period_start,i.status FROM renewals r JOIN invoices i ON i.id=r.invoice_id WHERE r.subscription_id=$1 AND r.status='invoiced'", [deal.order.subscription_id])).rows
+        expect(open).toEqual([{ period_start: deal.renewal.period_start, status: 'issued' }])
+      })
       it('a delivery that is running is decided after it ends', async () => {
         const deal = await unpaid(); await record(deal.invoice)
         const job = await queued(deal)
@@ -786,6 +809,30 @@ suite('receipts, recorded transfers, their review and the process log', () => {
       await expect.poll(() => unread(path, headers()).catch(() => 0), { timeout: 10_000 }).toBe(503)
       for (const req of slow) req.destroy()
       await expect.poll(async () => (await call('sales_manager', 'POST', path, pdf(), 'application/pdf')).status).toBe(201)
+    })
+    it('gives up on a body that stalls: 408, the connection closed and the slot free', async () => {
+      const deal = await unpaid(), path = `/v1/commercial/invoices/${deal.invoice.id}/receipts`
+      const impatient = createApp(pool, config, { uploadDeadlineMs: 300 }).listen(0, '127.0.0.1')
+      await new Promise<void>(resolve => impatient.once('listening', resolve))
+      const at = `http://127.0.0.1:${(impatient.address() as { port: number }).port}`
+      try {
+        const stalled = () => new Promise<{ status: number; code: string; connection?: string }>((resolve, fail) => {
+          let answered = false
+          const req = request(at + path, { method: 'POST', headers: { ...sessions.sales_manager.headers('POST', path, pdf()), 'content-type': 'application/pdf', 'content-length': '1000' } }, res => {
+            let body = ''
+            answered = true
+            res.on('data', chunk => { body += chunk })
+            // Only the server can close this socket: the request never ends its body.
+            req.once('close', () => resolve({ status: res.statusCode!, code: JSON.parse(body).code, connection: res.headers.connection }))
+          })
+          req.on('error', error => { if (!answered) fail(error) })
+          req.write('%PDF-')
+        })
+        // More rounds than there are slots: a slot that was not freed would answer 503.
+        for (let round = 0; round < 2; round++) expect(await Promise.all(Array.from({ length: 4 }, stalled))).toEqual(Array(4).fill({ status: 408, code: 'request_timeout', connection: 'close' }))
+        const sent = pdf()
+        expect((await fetch(at + path, { method: 'POST', body: sent, headers: { ...sessions.sales_manager.headers('POST', path, sent), 'content-type': 'application/pdf' } })).status).toBe(201)
+      } finally { impatient.closeAllConnections(); await new Promise<void>(resolve => impatient.close(() => resolve())) }
     })
     it('refuses a recording without a receipt, then records, shows the review and logs every step with its actor', async () => {
       const deal = await unpaid(), base = `/v1/commercial/invoices/${deal.invoice.id}`, body = { reference: reference(), amount: Number(deal.invoice.total_minor), value_date: today }

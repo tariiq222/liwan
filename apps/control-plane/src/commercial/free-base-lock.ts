@@ -5,8 +5,8 @@ import { riyadhDate } from '@liwan/commercial-contracts'
 import type { Principal } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
 import { CommercialHttpError } from './lifecycle.js'
-import { assertNotUnderReview, invoiceUnderReviewSql } from './invoice-due.js'
-import { recordSubscriptionState } from './process-log.js'
+import { assertNotUnderReview, droppedAtTrialEndSql, invoiceUnderReviewSql } from './invoice-due.js'
+import { recordInvoiceVoided, recordSubscriptionState } from './process-log.js'
 import { cancelOrder } from './orders.js'
 import { paidRenewalInFlight } from './cancellation-rules.js'
 import { holdsFreeBaseLockSql, keptAtTrialEnd, orderFreeBaseLock, trialOutcome } from './free-base.js'
@@ -41,6 +41,21 @@ export async function voidUnpaidRenewals(client: PoolClient, subscriptionId: str
   await client.query("UPDATE invoices SET status='void' WHERE id=ANY($1::uuid[])", [unpaid.map(row => row.invoice_id)])
   await client.query("UPDATE renewals SET status='superseded' WHERE order_id=ANY($1::uuid[])", [orderIds])
   return orderIds
+}
+
+/**
+ * The unpaid replacements of purchases the trial's end dropped: nothing is owed for what the customer no longer has. A later capture goes back by
+ * itself. One whose transfer waits for finance is left to that review, which calls this again. The caller holds the subscription lock.
+ */
+export async function voidDroppedReplacements(client: PoolClient, subscriptionId: string) {
+  const dropped = (await client.query(`SELECT o.id,o.customer_id,i.id AS invoice_id FROM orders o JOIN invoices i ON i.order_id=o.id
+    WHERE o.subscription_id=$1 AND ${droppedAtTrialEndSql('o')} AND NOT o.cancelled AND o.payment_state='awaiting_payment' AND i.status='issued'
+      AND NOT ${invoiceUnderReviewSql('i.id')} ORDER BY o.id FOR UPDATE OF o,i`, [subscriptionId])).rows
+  for (const order of dropped) {
+    await client.query('UPDATE orders SET cancelled=true,automatic_refund=true WHERE id=$1', [order.id])
+    await client.query("UPDATE invoices SET status='void' WHERE id=$1", [order.invoice_id])
+    await recordInvoiceVoided(client, { actor: SYSTEM_PRINCIPAL.actor_id, order, invoice_id: order.invoice_id, reason: 'free_base' })
+  }
 }
 
 /**
@@ -247,6 +262,7 @@ async function settleOrdered(client: PoolClient, sub: Record<string, any>, lock:
     [sub.id, renewalAt, outcome, JSON.stringify(lock.kept.paid_through), hadTrial])
     if (sub.state === 'suspended' && !sub.manual_suspension) await recordSubscriptionState(client, { actor: 'system:free-base-lock', subscription: sub, to: 'active', reason: 'free_base' })
     await client.query("UPDATE free_base_locks SET state='done',reason=NULL WHERE subscription_id=$1", [sub.id])
+    await voidDroppedReplacements(client, sub.id)
     // Only the cancelled drop ends the request (a partial drop keeps it until what is still paid runs out); any other lock leaves a cancellation standing.
     if (lock.cause === 'cancelled' && !stillPaid && await clearCancellation(client, sub.id)) await client.query(
       'INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',

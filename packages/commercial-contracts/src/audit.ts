@@ -89,12 +89,12 @@ export type AuditList = z.infer<typeof auditListSchema>
  */
 export const PROCESS_STEPS = [
   'receipt.uploaded', 'transfer.recorded', 'transfer.approved', 'transfer.rejected', 'payment.bank_transfer_received', 'invoice.replaced',
-  'subscription.suspended', 'subscription.resumed',
+  'invoice.voided', 'subscription.suspended', 'subscription.resumed',
 ] as const satisfies readonly AuditAction[]
 export const processStepSchema = z.enum(PROCESS_STEPS)
 export type ProcessStep = z.infer<typeof processStepSchema>
-/** Why a step happened: a code, never text a person typed. `vendor_decision` is an operator's own suspension or resume, `free_base` the drop to the free base. */
-export const processReasonSchema = z.enum(['recorded', 'confirmed', 'payment_overdue', 'payment_received', 'vendor_decision', 'invoice_voided', 'free_base', ...transferRejectionReasonSchema.options])
+/** Why a step happened: a code, never text a person typed. `vendor_decision` is an operator's own suspension, resume or cancellation, `customer_decision` the customer's cancellation, `free_base` the drop to the free base. */
+export const processReasonSchema = z.enum(['recorded', 'confirmed', 'payment_overdue', 'payment_received', 'vendor_decision', 'customer_decision', 'invoice_voided', 'free_base', ...transferRejectionReasonSchema.options])
 export type ProcessReason = z.infer<typeof processReasonSchema>
 /** The only facts a step may carry: amounts, dates, states, counts and record ids. */
 export const processChangeFieldSchema = z.enum([

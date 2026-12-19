@@ -39,10 +39,23 @@ export const transferRejectedSql = (invoiceId: string) => `(EXISTS (SELECT 1 FRO
   OR EXISTS (SELECT 1 FROM invoices hi JOIN orders ho ON ho.id=hi.order_id WHERE hi.id=${invoiceId} AND ho.replaces_order_id IS NOT NULL))`
 
 /**
- * Whether the review stops this unpaid invoice's own calendar. The customer counts as having paid on time, so nothing that follows its dates acts
- * until finance decides, but only for the first recording: after a rejection a new one is reviewed while the date the rejection set stands.
+ * Whether what the replaced order bought during a trial is gone: the trial's end dropped it while its replacement was unpaid. `order` is the
+ * alias or name of the replacement's row.
  */
-export const invoiceHeldSql = (invoiceId: string) => `(${claimUnderReviewSql(invoiceId)} AND EXISTS (SELECT 1 FROM invoices hs WHERE hs.id=${invoiceId} AND hs.status='issued') AND NOT ${transferRejectedSql(invoiceId)})`
+export const droppedAtTrialEndSql = (order: string) => `EXISTS (SELECT 1 FROM orders dr JOIN free_base_locks dl ON dl.subscription_id=dr.subscription_id JOIN orders dlo ON dlo.id=dl.order_id
+  WHERE dr.id=${order}.replaces_order_id AND dr.fulfillment_state='applied' AND dr.kind<>'renewal' AND dl.state IN ('ordered','done')
+    AND dl.cause IN ('trial_end','first_invoice_unpaid') AND dlo.created_at>${order}.created_at)`
+
+/** Whether the customer still has what the replaced order delivered. The replacement is then a debt: it is not cancelled, and paying it delivers nothing again. */
+export const replacesHeldSql = (order: string) => `(EXISTS (SELECT 1 FROM orders r WHERE r.id=${order}.replaces_order_id AND r.fulfillment_state='applied') AND NOT ${droppedAtTrialEndSql(order)})`
+
+/**
+ * Whether the review stops this unpaid invoice's own calendar. The customer counts as having paid on time, so nothing that follows its dates acts
+ * until finance decides, but only for the first recording: after a rejection a new one is reviewed while the date the rejection set stands,
+ * unless the trial's end already dropped what it pays for.
+ */
+export const invoiceHeldSql = (invoiceId: string) => `(${claimUnderReviewSql(invoiceId)} AND EXISTS (SELECT 1 FROM invoices hs LEFT JOIN orders hd ON hd.id=hs.order_id
+  WHERE hs.id=${invoiceId} AND hs.status='issued' AND (NOT ${transferRejectedSql(invoiceId)} OR ${droppedAtTrialEndSql('hd')})))`
 
 /** Whether a held invoice keeps the subscription's trial from ending. */
 export const trialHeldSql = (subscriptionId: string) => `EXISTS (SELECT 1 FROM invoices ri WHERE ri.subscription_id=${subscriptionId} AND ${invoiceHeldSql('ri.id')})`

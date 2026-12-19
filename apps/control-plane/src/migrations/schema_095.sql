@@ -5,7 +5,7 @@
 ALTER TABLE audit_events
   ADD COLUMN customer_id uuid,
   ADD COLUMN step text CONSTRAINT audit_events_step_check CHECK (step IN ('receipt.uploaded','transfer.recorded','transfer.approved','transfer.rejected',
-    'payment.bank_transfer_received','invoice.replaced','subscription.suspended','subscription.resumed')),
+    'payment.bank_transfer_received','invoice.replaced','invoice.voided','subscription.suspended','subscription.resumed')),
   ADD COLUMN changes jsonb,
   ADD COLUMN invoice_id uuid,
   ADD COLUMN receipt_id uuid,

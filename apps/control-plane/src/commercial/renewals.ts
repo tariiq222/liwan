@@ -73,6 +73,19 @@ export async function resumePaidSubscription(client: PoolClient, subscriptionId:
   if (before.state === 'suspended') await recordSubscriptionState(client, { actor: 'system:billing', subscription: before, to: 'active', reason: 'payment_received' })
 }
 
+/**
+ * Brings a subscription that dunning moved to `past_due` or `suspended` back to `active` once the voided invoice was the last overdue one.
+ * A suspension the vendor ordered stays. The state change is a plain revisioned update: the triggers clear the time it left service and
+ * queue the workspace resume, which the status sync delivers exactly as it does for `resumeSubscription`. Returns the state afterwards.
+ */
+export async function endDunning(client: PoolClient, subscription: Record<string, any>, { now = new Date(), actor, invoice_id }: { now?: Date; actor: string; invoice_id?: string }): Promise<string> {
+  if (!['past_due', 'suspended'].includes(subscription.state) || subscription.manual_suspension) return subscription.state
+  const stillOverdue = await client.query(`SELECT 1 FROM invoices i WHERE i.subscription_id=$1 AND i.status='issued' AND ${invoiceDueSql('i')} < $2 LIMIT 1`, [subscription.id, now])
+  if (stillOverdue.rowCount) return subscription.state
+  await client.query("UPDATE subscriptions SET state='active',grace_ends_at=NULL,revision=revision+1 WHERE id=$1", [subscription.id])
+  if (subscription.state === 'suspended') await recordSubscriptionState(client, { actor, subscription, to: 'active', reason: 'invoice_voided', invoice_id })
+  return 'active'
+}
 
 export async function buildRenewalOn(client: PoolClient, sub: Record<string, any>,
   { now, start, trialCheckout = false }: { now: Date; start: string; trialCheckout?: boolean }) {

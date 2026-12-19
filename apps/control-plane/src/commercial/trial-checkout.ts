@@ -90,12 +90,12 @@ export async function pushTrialEndIfStale(client: PoolClient, delivered: SharedR
 }
 
 /**
- * A refund of a paid checkout whose revision was never delivered returns the subscription to the running trial: the
+ * A refund of a paid checkout whose revision was never delivered, or the cancellation of the order that replaced it, returns the subscription to the running trial: the
  * checkout is cancelled, its fulfilment is closed and the host gets the original deadline back. The paid invoice is left
  * to the caller, which queues the provider-refund credit note for it. Once a fulfilment job exists nothing is reverted.
  * Returns whether the checkout was reverted.
  */
-export async function revertTrialCheckoutOn(client: PoolClient, order: { id: string; subscription_id: string; target_revision_id: string; fulfillment_state: string }) {
+export async function revertTrialCheckoutOn(client: PoolClient, order: { id: string; subscription_id: string; target_revision_id: string; fulfillment_state: string }, reason: string) {
   if (order.fulfillment_state === 'applied') return false
   if ((await client.query('SELECT 1 FROM fulfillment_effects WHERE order_id=$1 AND job_id IS NOT NULL', [order.id])).rowCount) return false
   const reverted = (await client.query(`UPDATE subscriptions SET state='trialing',trial_outcome=NULL,trial_ended_at=NULL,revision=revision+1
@@ -106,8 +106,8 @@ export async function revertTrialCheckoutOn(client: PoolClient, order: { id: str
   await client.query(`UPDATE commercial_outbox SET status='failed',processed_at=now(),payload=payload||jsonb_build_object('error','trial_checkout_refunded')
     WHERE kind='fulfillment.enqueue' AND aggregate_id=$1 AND status='pending'`, [order.id])
   await client.query(`INSERT INTO audit_events(id,actor,action,subject,reason,metadata)
-    VALUES($1,'system:payment','trial.conversion_reverted',$2,'First period refunded before delivery; the trial runs to its deadline',$3)`,
-  [randomUUID(), order.subscription_id, JSON.stringify({ order_id: order.id, trial_ends_at: new Date(reverted.trial_ends_at).toISOString() })])
+    VALUES($1,'system:payment','trial.conversion_reverted',$2,$4,$3)`,
+  [randomUUID(), order.subscription_id, JSON.stringify({ order_id: order.id, trial_ends_at: new Date(reverted.trial_ends_at).toISOString() }), reason])
   await pushTrialExpiryOn(client, order, new Date(reverted.trial_ends_at))
   return true
 }

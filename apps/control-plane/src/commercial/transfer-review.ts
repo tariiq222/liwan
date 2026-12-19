@@ -8,7 +8,8 @@ import { assertNoSavedCardCharge, assertValueDateForInvoice, confirmBankTransfer
 import { billingSettings } from './billing-settings.js'
 import { lockSettlement } from './form-payments.js'
 import { issueInvoiceFromQuote } from './invoices.js'
-import { clearRecordedClaim } from './invoice-due.js'
+import { voidDroppedReplacements } from './free-base-lock.js'
+import { clearRecordedClaim, droppedAtTrialEndSql } from './invoice-due.js'
 import { CommercialHttpError } from './lifecycle.js'
 import { closeUndelivered } from './paid-fulfillment-recovery.js'
 import type { PaymentAdapter } from './payment-adapter.js'
@@ -95,12 +96,14 @@ export async function reviewTransfer(pool: Pool, input: ReviewInput): Promise<Tr
       [invoice.id, claim.receipt_id, claim.recorded_reference, claim.recorded_by])).rowCount
     if (!waiting) throw new CommercialHttpError('transfer_not_pending_review', 409)
     await clearRecordedClaim(client, invoice.id)
-    // A card paid the invoice, or the trial ended and closed it, while the transfer waited: there is nothing left to pay or to tell.
-    const due = invoice.status === 'issued' ? await extendDue(client, { order, invoice, reviewer, now }) : null
+    // A card paid the invoice, or the trial ended and closed it or dropped what it pays for, while the transfer waited: there is nothing left to pay or to tell.
+    const dropped = (await client.query(`SELECT ${droppedAtTrialEndSql('o')} AS dropped FROM orders o WHERE o.id=$1`, [order.id])).rows[0].dropped as boolean
+    const due = invoice.status === 'issued' && !dropped ? await extendDue(client, { order, invoice, reviewer, now }) : null
     await pushTrialEndOn(client, order)
     const step = await recordStep(client, { step: 'transfer.rejected', actor: reviewer, customer_id: order.customer_id, subject: order.id, reason: review.reason_code,
       changes: { amount_minor: { from: null, to: Number(invoice.total_minor) }, review_state: { from: 'pending', to: 'rejected' },
         ...(!due || due.from.getTime() === due.to.getTime() ? {} : { due_at: { from: due.from.toISOString(), to: due.to.toISOString() } }) }, invoice_id: invoice.id, receipt_id: claim.receipt_id })
+    if (dropped) await voidDroppedReplacements(client, order.subscription_id)
     if (due) await notifyRejected(client, { step, order, invoice_id: invoice.id, reason: review.reason_code })
     return { invoice_id, decision: 'reject', replacement_invoice_id: null, due_at: due?.to.toISOString() ?? null }
   })

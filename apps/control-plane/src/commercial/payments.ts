@@ -17,7 +17,7 @@ import { AI_BALANCE_LIMIT_EXCEEDED, scheduleFulfillmentRecovery } from './paid-f
 import type { ReturnOrigin } from './return-origin.js'
 import { onRenewalPaid, resumePaidSubscription } from './renewals.js'
 import { failSavedCardAttempt } from './saved-card-failure.js'
-import { assertNotUnderReview } from './invoice-due.js'
+import { assertNotUnderReview, replacesHeldSql } from './invoice-due.js'
 import { isPaidFirstOrder, requireReachableManager } from './orders.js'
 import { searchUnreportedFormPayment, FORM_SEARCH_MIN_AGE_MS } from './form-payment-search.js'
 import { FORM_ATTEMPT_LIFETIME_MS, LIVE_ATTEMPT_STATUSES, lockSettlement, assertAutoRenewAllowed, callbackWithSecret, cancelIntentQuietly, closeUnpaidFormAttempt, formSession, intentMayHoldPayment,
@@ -152,23 +152,16 @@ async function apply(client: PoolClient, event: ProviderEvent, now = new Date())
   } else if (event.status === 'refunded') {
     // A refund or chargeback of a top-up order takes the balance back, whole: a provider refund is not reported per purchase.
     await markTopupRefunded(client, order.id, 'system', 'payment refunded at the provider')
-    if (trialCheckout && await revertTrialCheckoutOn(client, order)) order.cancelled = true
+    if (trialCheckout && await revertTrialCheckoutOn(client, order, 'First period refunded before delivery; the trial runs to its deadline')) order.cancelled = true
     await flagProviderRefundForCredit(client, order, attempt, event)
     await noticeRefund(client, order, attempt, event)
   }
   return 'accepted'
 }
 
-/**
- * Whether the order collects the money of one that was delivered before its transfer was rejected, so there is nothing left to deliver. What a
- * trial bought while that money was owed is gone once the trial's end dropped it: paying then buys it again, or is credited back.
- */
-async function alreadyDelivered(client: PoolClient, order: any): Promise<boolean> {
-  if (!order.replaces_order_id) return false
-  return (await client.query(`SELECT 1 FROM orders r WHERE r.id=$1 AND r.fulfillment_state='applied' AND (r.kind='renewal' OR NOT EXISTS (
-    SELECT 1 FROM free_base_locks l JOIN orders lo ON lo.id=l.order_id WHERE l.subscription_id=r.subscription_id AND l.state IN ('ordered','done')
-      AND l.cause IN ('trial_end','first_invoice_unpaid') AND lo.created_at>$2))`, [order.replaces_order_id, order.created_at])).rowCount === 1
-}
+/** Whether the order collects the money of one the customer still has, so there is nothing left to deliver. Paying for a purchase the trial's end dropped buys it again, or is credited back. */
+const alreadyDelivered = async (client: PoolClient, order: any): Promise<boolean> =>
+  Boolean(order.replaces_order_id) && (await client.query(`SELECT 1 FROM orders o WHERE o.id=$1 AND ${replacesHeldSql('o')}`, [order.id])).rowCount === 1
 
 /**
  * Tells the customer a refund of the payment that paid their order was recorded: one notice per cumulative refunded figure, like the operator's

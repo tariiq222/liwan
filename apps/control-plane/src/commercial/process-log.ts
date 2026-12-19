@@ -11,6 +11,7 @@ const STEP_FIELDS: Record<ProcessStep, readonly ProcessChangeField[]> = {
   'transfer.rejected': ['amount_minor', 'attempt_id', 'review_state', 'order_id', 'payment_state', 'invoice_status', 'credit_note_id', 'due_at'],
   'payment.bank_transfer_received': ['amount_minor', 'value_date', 'attempt_id'],
   'invoice.replaced': ['replacement_order_id', 'replacement_invoice_id', 'due_at'],
+  'invoice.voided': ['invoice_status', 'order_id'],
   'subscription.suspended': ['subscription_state'],
   'subscription.resumed': ['subscription_state'],
 }
@@ -37,6 +38,11 @@ export async function recordStep(client: Pick<PoolClient, 'query'>, input: StepI
     JSON.stringify(changes), input.invoice_id ?? null, input.receipt_id ?? null])
   return id
 }
+
+/** The step of an unpaid replacement invoice that is no longer asked for. */
+export const recordInvoiceVoided = (client: Pick<PoolClient, 'query'>, { actor, order, invoice_id, reason }: Pick<StepInput, 'actor' | 'reason'> & { order: Record<string, any>; invoice_id: string }) =>
+  recordStep(client, { step: 'invoice.voided', actor, customer_id: order.customer_id, subject: invoice_id, reason,
+    changes: { invoice_status: { from: 'issued', to: 'void' }, order_id: { from: null, to: order.id } }, invoice_id })
 
 /** The step of a subscription that went read-only, or works again. */
 export const recordSubscriptionState = (client: Pick<PoolClient, 'query'>, { actor, subscription, to, reason, invoice_id, metadata }: Pick<StepInput, 'actor' | 'reason' | 'invoice_id' | 'metadata'> & {

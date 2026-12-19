@@ -99,6 +99,8 @@ function respond(res: ServerResponse, status: number, data: unknown): void {
 
 /** Receipt bodies held in memory at once, before their signatures can be checked. */
 const MAX_UPLOADS_IN_FLIGHT = 4
+/** How long one receipt body may take to arrive: a stalled sender gives its slot back. */
+const UPLOAD_BODY_DEADLINE_MS = 30_000
 async function bodyBuffer(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
   const chunks: Buffer[] = []
   let size = 0
@@ -109,6 +111,14 @@ async function bodyBuffer(req: IncomingMessage, maxBytes: number): Promise<Buffe
     chunks.push(bytes)
   }
   return Buffer.concat(chunks)
+}
+/** An upload's body within its deadline. Past it the answer is 408 and closes the connection, which ends the unread body too. */
+async function uploadBody(req: IncomingMessage, res: ServerResponse, deadlineMs: number): Promise<Buffer> {
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => { res.setHeader('connection', 'close'); reject(new ApiError(408, 'request_timeout', 'The request body took too long to arrive')) }, deadlineMs)
+  })
+  try { return await Promise.race([bodyBuffer(req, RECEIPT_MAX_BYTES), late]) } finally { clearTimeout(timer) }
 }
 const bodyBytes = async (req: IncomingMessage, maxBytes = 65536): Promise<string> => (await bodyBuffer(req, maxBytes)).toString('utf8')
 
@@ -367,7 +377,7 @@ async function overviewHealth(pool: Pool, auth: { capabilities: VendorCapability
   catch (e) { console.error('service health unreadable: %s', logText(e)); return null }
 }
 
-export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; cert: Buffer } }, deps?: { webauthn?: WebAuthnLib; humanCheck?: HumanCheck }) {
+export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; cert: Buffer } }, deps?: { webauthn?: WebAuthnLib; humanCheck?: HumanCheck; uploadDeadlineMs?: number }) {
   // Dedicated: the first LIWAN_PAYMENT_RETURN_ORIGINS entry. Shared: each customer's own tenant host, checked against that allowlist.
   const paymentRuntime: PaymentRuntime = {adapter:null,returnOrigin:returnOriginFromEnv(pool,process.env)}
   // Payment routes fail closed without an adapter; the other routes stay available. The reason is logged, never the secret.
@@ -467,7 +477,7 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
         assertReceivable(req, config)
         if (uploadsInFlight >= MAX_UPLOADS_IN_FLIGHT) throw new ApiError(503, 'unavailable', 'Too many uploads in progress')
         uploadsInFlight++
-        try { upload = { content: await bodyBuffer(req, RECEIPT_MAX_BYTES), media_type: req.headers['content-type'] } } finally { uploadsInFlight-- }
+        try { upload = { content: await uploadBody(req, res, deps?.uploadDeadlineMs ?? UPLOAD_BODY_DEADLINE_MS), media_type: req.headers['content-type'] } } finally { uploadsInFlight-- }
       }
       const raw = upload ? '' : await bodyBytes(req)
       const adminResponse = await adminAuthHttp(pool, config, { webauthn: deps?.webauthn ?? defaultWebAuthn }, { method, pathname, path, raw, headers: req.headers, remoteAddress: req.socket.remoteAddress })
