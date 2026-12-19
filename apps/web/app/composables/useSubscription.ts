@@ -3,8 +3,6 @@ import { isRootCompanySession, sessionCustomerCapabilities } from '@/utils/custo
 import { autoRenewBody, paymentAttemptBody } from '@/utils/cardPayment'
 import { csrfTokenFor, forgetIdempotencyKey, idempotencyKey, refusalCode, rememberTrialActivationCheck, sanitizeBody, trialActivationCheck, trialReadyDestination, type TrialReadyReads } from '@/utils/subscription'
 import type { AccessIdentity } from '@/utils/accessPolicy'
-import { SetupProgressSchema } from '@liwan/contracts'
-import { SETUP_PROGRESS_ROUTE } from '@/composables/setup/useSetupProgress'
 
 export type SubscriptionList<T> = { items: T[]; total: number }
 export type CustomerCatalog = { plans: Array<Record<string, any>>; bundles: Array<Record<string, any>>; release?: Record<string, any> | null }
@@ -138,14 +136,10 @@ export function useTrialActivationChecked() {
   })
 }
 
-/** Where a founder whose trial is ready goes (`trialReadyDestination`), read against this app. The route guard runs it
- *  outside a component and on the server, so the setup progress is a plain request that carries the visitor's
- *  session (`useRequestFetch`), not the setup page's query. */
+/** Where a founder whose trial is ready goes (`trialReadyDestination`), checked against this app's routes. */
 export function useTrialReadyDestination() {
   const router = useRouter()
-  const requestFetch = useRequestFetch()
   const reads: TrialReadyReads = {
-    setupProgress: async () => SetupProgressSchema.parse(await requestFetch(SETUP_PROGRESS_ROUTE)),
     // No catch-all page exists: an unknown path matches no route record.
     routeExists: path => router.resolve(path).matched.length > 0,
   }

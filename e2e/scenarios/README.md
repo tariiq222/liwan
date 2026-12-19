@@ -28,6 +28,7 @@ jobs sign in and work, and requests move between people and applications.
 | [appointments.md](appointments.md) | Appointments: bookings, types, settings |
 | [crm.md](crm.md) | CRM: pipeline board, opportunities, contacts and follow-ups, won/lost, assignment, import/export, settings |
 | [sales.md](sales.md) | Sales: quotations and orders, lines, confirm/cancel/reopen/lock, duplicate, salesperson assignment, settings |
+| [purchase.md](purchase.md) | Purchasing: purchase orders, two-stage approval, receiving, settings and presets |
 | [payments.md](payments.md) | Payment providers, payment links, the public invoice payer pages and gateway callbacks |
 | [journeys.md](journeys.md) | Journeys that cross applications (requests, approvals, money, people) |
 

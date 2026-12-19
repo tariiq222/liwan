@@ -335,6 +335,16 @@ application declares its AI agent and tools in its own addon (see `liwan_ai` bel
   posting, through stock's `account.move.action_post`) and its two settings `invoice_down_payment` and `invoice_actor` on
   `liwan.sales.settings`. It defines no model and elevates nothing: the invoice and the order's invoicing facts belong to the
   Sales plan, which holds the one documented `sudo()`.
+- `odoo-addons/liwan_inventory_finance` (bridge, rank 5, `auto_install` on `liwan_inventory` and `liwan_finance`, depends on stock
+  `stock_account`) owns the two inventory settings `valuation` (`periodic | real_time`) and `cost_method`
+  (`standard | average | fifo`), stored on the root company's stock fields (`inventory_valuation`, `cost_method`), declared
+  root-delegated so every branch keeps the root's value, and copied to every product category by one elevated write
+  (`res.company._liwan_write_valuation`); the refusal of a switch while stock is held and a company's books are not closed
+  (422 `valuation_in_use`) and of `real_time` without the stock accounts (422 `stock_accounts_missing`); the posting kinds
+  `stock_valuation` (an entry of a stock move, no policy) and `stock_closing`; the refusal to reset a stock entry to draft
+  (`stock_managed`); the pin of `inventory_period` to `manual` (the stock closing is never scheduled); and the
+  `stock_closing_pending` blocker the year-end and the fiscal lock already ask `liwan.finance.fx.revaluation._liwan_lock_blockers`
+  for. It defines no model and holds two documented `sudo()` cases in `models/res_company.py`.
 - `odoo-addons/liwan_inventory_sales` (bridge, rank 5, `auto_install` on `liwan_inventory` and `liwan_sales`) owns whether a
   confirmed order makes its delivery out of stock (the `delivery_mode` and `goods_invoice_policy_default` settings of
   `liwan.sales.settings`, with the switch rules and the sector presets), the explicit delivery route

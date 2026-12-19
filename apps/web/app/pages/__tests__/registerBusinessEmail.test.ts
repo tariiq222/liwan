@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { CODE_INPUT_UI, errorCode, errorSeconds, normalizeCode } from '../../components/auth/loginFlow'
 import { workspaceSuffixFromHost } from '../../components/auth/workspaceHost'
 import { normalizeMobileInput } from '../../composables/useMe'
-import { signupOfferTotals, type SignupOffer } from '../../utils/subscription'
+import { hasAnnualSignupPricing, signupOfferTotals, type SignupOffer } from '../../utils/subscription'
 import { suggestWorkspaceSlug, workspaceSlugShapeOk } from '../../utils/workspaceSlug'
 import ar from '../../../i18n/locales/ar/signup.json'
 import en from '../../../i18n/locales/en/signup.json'
@@ -36,7 +36,7 @@ function mount(failure: unknown, answer?: unknown) {
   const script = stripImports(compileScript(descriptor, { id: 'register-business-email' }).content).replace('export default', 'return')
   const fetch = answer === undefined ? vi.fn().mockRejectedValue(failure) : vi.fn().mockResolvedValue(answer)
   const bindings = {
-    CODE_INPUT_UI, errorCode, errorSeconds, normalizeCode, normalizeMobileInput, signupOfferTotals, suggestWorkspaceSlug, workspaceSlugShapeOk, workspaceSuffixFromHost, onBeforeUnmount: () => {},
+    CODE_INPUT_UI, errorCode, errorSeconds, hasAnnualSignupPricing, normalizeCode, normalizeMobileInput, signupOfferTotals, suggestWorkspaceSlug, workspaceSlugShapeOk, workspaceSuffixFromHost, onBeforeUnmount: () => {},
     ForgotPasswordInputSchema: { safeParse: () => ({ success: true }) },
     _defineComponent: Vue.defineComponent, computed: Vue.computed, onMounted: () => {}, reactive: Vue.reactive, ref: Vue.ref, watch: Vue.watch, $fetch: fetch,
     definePageMeta: () => {}, useHead: () => {}, useHydrated: () => Vue.ref(true),
@@ -87,7 +87,7 @@ describe('register page, free-mail refusal', () => {
     expect(state.emailErrorKey.value).toBe('signup.errors.businessEmailRequired')
 
     // Trying to continue without editing the email stays on details and preserves the refusal.
-    state.continueToApps()
+    await state.continueToApps()
     expect(state.step.value).toBe('details')
     expect(state.emailErrorKey.value).toBe('signup.errors.businessEmailRequired')
 
@@ -95,8 +95,46 @@ describe('register page, free-mail refusal', () => {
     state.details.email = 'owner@company.sa'
     await Vue.nextTick()
     expect(state.emailErrorKey.value).toBeUndefined()
-    state.continueToApps()
+    await state.continueToApps()
     expect(state.step.value).toBe('apps')
+  })
+  it('checks the business email on Step 1 before advancing, blocking free mail and proceeding on transient errors', async () => {
+    const stateRefused = mount(null, { result: 'business_email_required' })
+    stateRefused.details.company_name = 'شركة'
+    stateRefused.details.admin_name = 'مدير'
+    stateRefused.details.mobile = '0555555555'
+    stateRefused.editSlug('acme')
+    stateRefused.details.email = 'owner@gmail.com'
+    await Vue.nextTick()
+    stateRefused.slugState.value = 'available'
+
+    await stateRefused.continueToApps()
+    expect(stateRefused.step.value).toBe('details')
+    expect(stateRefused.emailErrorKey.value).toBe('signup.errors.businessEmailRequired')
+
+    const stateOk = mount(null, { result: 'ok' })
+    stateOk.details.company_name = 'شركة'
+    stateOk.details.admin_name = 'مدير'
+    stateOk.details.mobile = '0555555555'
+    stateOk.editSlug('acme')
+    stateOk.details.email = 'owner@company.sa'
+    await Vue.nextTick()
+    stateOk.slugState.value = 'available'
+
+    await stateOk.continueToApps()
+    expect(stateOk.step.value).toBe('apps')
+
+    const stateTransient = mount({ statusCode: 503 })
+    stateTransient.details.company_name = 'شركة'
+    stateTransient.details.admin_name = 'مدير'
+    stateTransient.details.mobile = '0555555555'
+    stateTransient.editSlug('acme')
+    stateTransient.details.email = 'owner@company.sa'
+    await Vue.nextTick()
+    stateTransient.slugState.value = 'available'
+
+    await stateTransient.continueToApps()
+    expect(stateTransient.step.value).toBe('apps')
   })
   it('keeps the general alert for other refusals', async () => {
     const state = mount({ data: { code: 'rate_limited' } })

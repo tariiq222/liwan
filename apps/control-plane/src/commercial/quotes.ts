@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool } from 'pg'
-import { CommercialError, compileEntitlements, computeQuote } from '@liwan/commercial-contracts/server'
+import { CommercialError, compilePlanEntitlements, computeQuote } from '@liwan/commercial-contracts/server'
 import { addCadence, daysBetween, riyadhDate, quotePreviewRequestSchema, quoteRequestSchema, quoteSchema, type CustomerTermsRevision, type Quote } from '@liwan/commercial-contracts'
 import type { PoolClient } from 'pg'
 import { transaction } from '../db.js'
@@ -62,7 +62,7 @@ export async function previewQuote(pool: Pool, value: unknown, now: Date = new D
     assertPolicyIssuable(policy)
     const plan = planRevision(planRow), bundles = bundleRows.map(r => bundleRevision(r))
     try {
-      const snapshot = compileEntitlements({ release, plan, bundles, terms: null, quantities: { users: input.requested_users, storage_mb: input.requested_storage_mb } })
+      const snapshot = compilePlanEntitlements({ release, plan, bundles, terms: null, quantities: { users: input.requested_users, storage_mb: input.requested_storage_mb } })
       const effective = input.effective_date ?? riyadhDate(now)
       const id = randomUUID()
       const quote = computeQuote({

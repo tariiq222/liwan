@@ -71,12 +71,19 @@ export function createAdminPasswordRunner(pool: Pool, config: Config, opts: Effe
       WHERE b.control_tenant_id=$1 AND b.enabled=true AND o.stage='active' AND o.admin_login=$2
         AND t.commercial_mode='saas' AND t.status='active'`, [input.tenant_id, input.admin_login])
     if (rows.rowCount !== 1) throw Error('user_missing')
+    const rememberDevice = input.remember_device === true
     const invitation = await pool.query(`SELECT 1 FROM admin_invitations WHERE token_hash=$1 AND tenant_id=$2 AND admin_login=$3
-      AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at>now()`, [hashToken(input.token), input.tenant_id, input.admin_login])
+      AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at>now()
+      AND ($4::boolean IS FALSE OR delivery_status='handoff')`, [hashToken(input.token), input.tenant_id, input.admin_login, rememberDevice])
     if (invitation.rowCount !== 1) throw Error('user_missing')
     if (signal.aborted) throw Error('script_failed')
     return runEffectChild({ config, effect: 'admin_password_effect', signal, allowedCodes: allowed, ...opts,
-      request: { action: 'set_admin_password', tenant: { database: rows.rows[0].database_name, host: rows.rows[0].host },
-        login: input.admin_login, password: input.password } })
+      request: {
+        action: 'set_admin_password',
+        tenant: { database: rows.rows[0].database_name, host: rows.rows[0].host },
+        login: input.admin_login,
+        password: input.password,
+        ...(rememberDevice ? { remember_device: true } : {}),
+      } })
   }
 }

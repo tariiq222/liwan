@@ -3,7 +3,7 @@ import { ERROR_REPORT_PATH } from '../../shared/utils/errorReportScrub'
 
 type ProspectConfig = { customerCommercialEnabled?: boolean | string; customerCommercialPublicOrigin?: string; publicSignupEnabled?: boolean | string }
 
-export const SIGNUP_API = /^\/api\/commercial\/signup\/(terms|offer|check-slug|start|resend|verify|complete|status)$/
+export const SIGNUP_API = /^\/api\/commercial\/signup\/(terms|offer|check-slug|check-email|start|resend|verify|complete|status|setup-draft)$/
 /** The waiting page's "start a new signup": drops this browser's handoff cookie only, so it needs no control-plane route
  *  and no visitor address. Served on the common host beside the sign-up it belongs to. */
 export const SIGNUP_RESET_PATH = '/api/commercial/signup-reset'

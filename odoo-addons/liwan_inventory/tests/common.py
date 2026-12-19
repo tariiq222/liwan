@@ -9,6 +9,10 @@ from odoo.addons.liwan_api.tests.common import LiwanApiCase
 
 MODES = {'saas': 'control_plane', 'non_saas': 'local_policy'}
 
+# What a bridge installed in the same database adds to the settings wire shape (`liwan_inventory_finance`: how stock is valued);
+# the Inventory tests compare the keys Inventory itself owns, so they pass with or without it.
+BRIDGE_KEYS = frozenset({'valuation', 'cost_method', 'can_manage_valuation'})
+
 
 class Scope(NamedTuple):
     """A company a test works in, its warehouse and the three users homed there: a keeper, a reader and a manager."""

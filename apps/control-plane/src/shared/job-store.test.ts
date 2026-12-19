@@ -16,7 +16,7 @@ it('persists one provisioning business key across distinct request IDs', async (
     const result=(rows:unknown[]=[])=>({rows,rowCount:rows.length})
     if (['BEGIN','COMMIT','ROLLBACK'].includes(sql)||sql.startsWith('SELECT pg_advisory')) return result()
     if (sql.includes('FROM vendor_accounts WHERE id')) return result([{}])
-    if (sql.includes('FROM vendor_account_roles')) return result([{role:'customer_success'},{role:'operations'}])
+    if (sql.includes('FROM vendor_account_roles')) return result([{role:'sales_manager'},{role:'operations'}])
     if (sql.includes('FROM shared_registry_bindings')) return result([{...binding,host:'a.invalid'}])
     if (sql.includes('FROM tenants')) return result([{id:request.requestId,catalog_version:'v1',catalog_tier:'core'}])
     if (sql.includes('FROM catalog_entries')) return result([{source_sha256:'a'.repeat(64),solution}])
@@ -85,7 +85,7 @@ it('rolls back queued insertion when durable audit cannot be written', async () 
     if(sql==='COMMIT'){committed++;return result()}
     if(sql==='ROLLBACK'){rolledBack++;rows.length=0;return result()}
     if(sql.includes('FROM vendor_accounts WHERE id')||sql.includes('FROM tenants'))return result([{}])
-    if(sql.includes('FROM vendor_account_roles'))return result([{role:'customer_success'},{role:'operations'}])
+    if(sql.includes('FROM vendor_account_roles'))return result([{role:'sales_manager'},{role:'operations'}])
     if(sql.includes('FROM shared_registry_bindings'))return result([{...binding,host:'a.invalid'}])
     if(sql.includes('FROM shared_jobs'))return result()
     if(sql.startsWith('INSERT INTO shared_jobs')){rows.push(params);return result()}
@@ -127,7 +127,7 @@ function restoreFixture(approval: Record<string, unknown> | null, flags: { dupli
     const result=(rows:unknown[]=[])=>({rows,rowCount:rows.length})
     if (['BEGIN','COMMIT','ROLLBACK'].includes(sql)||sql.startsWith('SELECT pg_advisory')) return result()
     if (sql.includes('FROM vendor_accounts WHERE id')) return result([{}])
-    if (sql.includes('FROM vendor_account_roles')) return result([{role:'customer_success'},{role:'operations'}])
+    if (sql.includes('FROM vendor_account_roles')) return result([{role:'sales_manager'},{role:'operations'}])
     if (sql.includes('FROM tenants')) return result([{}])
     if (sql.startsWith('SELECT 1 FROM shared_registry_hosts')) return flags.reserved ? result([{ok:1}]) : result()
     if (sql.includes('FROM shared_registry_bindings')) return result([{...binding,host:'a.invalid'}])

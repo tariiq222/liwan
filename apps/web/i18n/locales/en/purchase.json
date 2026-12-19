@@ -1,0 +1,164 @@
+{
+  "purchase": {
+    "title": "Purchasing",
+    "new": "New purchase order",
+    "edit": "Edit purchase order",
+    "recordTitle": "Purchase order",
+    "empty": "No purchase orders yet",
+    "search": "Search by number, vendor or vendor reference",
+    "clear": "Clear filters",
+    "footer": "{shown} of 1 result | {shown} of {total} results",
+    "columns": {
+      "number": "Number",
+      "vendor": "Vendor",
+      "date": "Date",
+      "state": "Status",
+      "receipt": "Receipt",
+      "billing": "Billing",
+      "total": "Total"
+    },
+    "state": {
+      "draft": "Draft",
+      "pending_approval": "Pending approval",
+      "approved": "Approved",
+      "confirmed": "Confirmed",
+      "cancelled": "Cancelled"
+    },
+    "receiptStatus": {
+      "none": "No receipt",
+      "pending": "Awaiting receipt",
+      "partial": "Partly received",
+      "full": "Received"
+    },
+    "billingStatus": {
+      "none": "Not billed",
+      "to_bill": "To bill",
+      "billed": "Billed"
+    },
+    "receiptState": {
+      "expected": "Expected",
+      "received": "Received",
+      "cancelled": "Cancelled"
+    },
+    "filters": {
+      "anyState": "All statuses",
+      "anyReceipt": "All receipt statuses",
+      "anyBilling": "All billing statuses"
+    },
+    "form": {
+      "header": "Order details",
+      "headerHint": "The vendor, the expected delivery date and the vendor's reference.",
+      "vendor": "Vendor",
+      "vendorRequired": "Choose the vendor",
+      "expectedDate": "Expected delivery date",
+      "vendorReference": "Vendor reference",
+      "vendorReferenceHint": "The vendor's quotation or proforma number, if any.",
+      "note": "Note",
+      "lines": "Lines",
+      "linesHint": "The products and their quantities. A line with no price takes the product's purchase price.",
+      "errorSummary": "Fix these before saving",
+      "saveError": "The purchase order was not saved",
+      "create": "Create purchase order"
+    },
+    "lines": {
+      "line": "Line",
+      "add": "Add line",
+      "subtotal": "Subtotal before tax",
+      "taxNote": "Totals exclude tax. VAT is decided on the vendor bill.",
+      "unitPrice": "Unit price",
+      "unitPriceHint": "Leave empty to use the product's purchase price.",
+      "priceFromProduct": "Product price",
+      "amount": "Line amount",
+      "empty": "No lines.",
+      "errors": {
+        "product": "Choose the product",
+        "quantity": "Enter a quantity above zero and up to 1,000,000",
+        "priceUnit": "Enter a valid price of zero or more",
+        "none": "Add at least one line"
+      }
+    },
+    "record": {
+      "lines": "Lines",
+      "details": "Details",
+      "approval": "Approval",
+      "receipts": "Receipts",
+      "none": "Not set",
+      "currency": "Currency",
+      "untaxed": "Before tax",
+      "received": "Received",
+      "billed": "Billed",
+      "actionError": "The action failed",
+      "notEditable": "This order cannot be edited now.",
+      "backToRecord": "Back to the order",
+      "cancelConfirm": "Cancel {number}?",
+      "cancelHint": "The order stops and nothing can be received against it.",
+      "cancelConfirmAction": "Cancel the order",
+      "confirmKeep": "Keep it"
+    },
+    "actions": {
+      "confirm": "Confirm order",
+      "approve": "Approve",
+      "submitApproval": "Send for approval",
+      "receive": "Receive",
+      "edit": "Edit",
+      "reject": "Reject",
+      "withdrawApproval": "Withdraw request",
+      "cancel": "Cancel",
+      "pdf": "Download PDF"
+    },
+    "approval": {
+      "status": "Request status",
+      "notSent": "Not sent yet",
+      "lastDecision": "Last decision",
+      "decidedAt": "Decided on",
+      "state": {
+        "draft": "Draft",
+        "pending": "Awaiting a decision",
+        "returned": "Returned for changes",
+        "rejected": "Rejected",
+        "withdrawn": "Withdrawn",
+        "done": "Approved"
+      },
+      "decision": {
+        "approved": "Approved by {name}",
+        "rejected": "Rejected by {name}"
+      }
+    },
+    "receive": {
+      "title": "Receive goods",
+      "hint": "Enter the quantity received for each line. A quantity of zero leaves the line as it is.",
+      "error": "The receipt was not recorded",
+      "errors": {
+        "nothing": "Enter a received quantity for at least one line",
+        "quantity": "Enter a quantity from 0 to {max}"
+      },
+      "nothingLeft": "Nothing is left to receive.",
+      "remaining": "Remaining",
+      "ofOrdered": "of {ordered} ordered",
+      "quantity": "Received now",
+      "submit": "Record receipt"
+    },
+    "reject": {
+      "title": "Reject {number}",
+      "hint": "The creator sees the reason and the order goes back to a draft.",
+      "comment": "Reason for rejection",
+      "confirm": "Reject the order"
+    },
+    "errors": {
+      "forbidden": "You do not have permission for this action.",
+      "not_found": "The purchase order does not exist or was deleted.",
+      "conflict": "The order changed since you opened it. The page was refreshed; review it and try again.",
+      "approval_required": "This order needs approval before it can be confirmed. Send it for approval first.",
+      "approval_stale": "The order changed after it was approved, so the approval no longer holds. Send it for approval again.",
+      "approval_frozen": "The order is frozen while it awaits approval and cannot be edited. Withdraw the request first.",
+      "approval_process_missing": "No purchase approval process is published. Ask a settings manager to create one.",
+      "invalid_state": "This action is not possible in the order's current state.",
+      "over_receipt": "A received quantity is above what is left on a line.",
+      "already_received": "An order that has received goods cannot be cancelled.",
+      "has_bills": "An order with a posted bill cannot be cancelled.",
+      "product_not_purchasable": "A product cannot be purchased. Choose another.",
+      "vendor_unavailable": "The vendor is unavailable. Choose another vendor.",
+      "pdf_unavailable": "The PDF could not be made right now. Try again shortly."
+    }
+  }
+}

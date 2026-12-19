@@ -1,11 +1,27 @@
-import { daysBetween, MAX_USERS, riyadhDate, vat, type Money, type Order, type Quote, type SignupApp, type SignupIncludedApp, type SignupOffer, type SignupOptionalApp, type SignupStatus, type SubscriptionDisplayState, type SubscriptionState, type SubscriptionView, type TrialEndPreview, type UsageMetric, type UsageSnapshot } from '@liwan/commercial-contracts'
-export type { SignupApp, SignupIncludedApp, SignupOffer, SignupOptionalApp, SignupStatus }
+import { daysBetween, MAX_USERS, riyadhDate, vat, type EmailCheckResult, type Money, type Order, type Quote, type SignupApp, type SignupIncludedApp, type SignupOffer, type SignupOptionalApp, type SignupSetupDraft, type SignupStatus, type SubscriptionDisplayState, type SubscriptionState, type SubscriptionView, type TrialEndPreview, type UsageMetric, type UsageSnapshot } from '@liwan/commercial-contracts'
+export type { EmailCheckResult, SignupApp, SignupIncludedApp, SignupOffer, SignupOptionalApp, SignupSetupDraft, SignupStatus }
 
-/** Post-trial monthly totals and app-selection requirement for a dynamic signup offer. */
-export function signupOfferTotals(offer: SignupOffer, selectedApps: readonly SignupApp[]) {
+export type SignupBillingCadence = 'month' | 'year'
+
+/** True when the signup offer quotes annual prices for both the base plan and every optional application. */
+export function hasAnnualSignupPricing(offer: SignupOffer): boolean {
+  return offer.base_annual_minor !== undefined && offer.apps.every(app => app.annual_minor !== undefined)
+}
+
+/** Post-trial totals (monthly or annual when available) and app-selection requirement for a dynamic signup offer. */
+export function signupOfferTotals(
+  offer: SignupOffer,
+  selectedApps: readonly SignupApp[],
+  cadence: SignupBillingCadence = 'month',
+) {
+  const useAnnual = cadence === 'year' && hasAnnualSignupPricing(offer)
   const selected = new Set(selectedApps)
-  const appsMinor = offer.apps.reduce((sum, app) => sum + (selected.has(app.id) ? app.monthly_minor : 0), 0)
-  const subtotalMinor = offer.base_monthly_minor + appsMinor
+  const baseMinor = useAnnual ? (offer.base_annual_minor ?? offer.base_monthly_minor) : offer.base_monthly_minor
+  const appsMinor = offer.apps.reduce((sum, app) => {
+    if (!selected.has(app.id)) return sum
+    return sum + (useAnnual ? (app.annual_minor ?? app.monthly_minor) : app.monthly_minor)
+  }, 0)
+  const subtotalMinor = baseMinor + appsMinor
   const taxMinor = offer.tax.kind === 'vat_exclusive' ? vat(subtotalMinor, offer.tax.rate_bps) : 0
   const totalMinor = subtotalMinor + taxMinor
   const requiresAppSelection = offer.apps.length > 0 && offer.included_apps.length === 0 && offer.base_monthly_minor === 0
@@ -14,9 +30,7 @@ export function signupOfferTotals(offer: SignupOffer, selectedApps: readonly Sig
 
 import { humanizeId } from '@liwan/ui/app/utils/humanizeId'
 import { safeSameAppPath } from '@liwan/ui/app/utils/safeReturnTo'
-import type { SetupProgress } from '@liwan/contracts'
 import { canReachPath, type AccessIdentity } from './accessPolicy'
-import { SETUP_PATH, canUseSetup, setupIsOpen } from '../composables/setup/setupSteps'
 import { statusBadgeEntry, type StatusBadgeEntry } from '@liwan/ui/app/utils/statusBadge'
 
 export type { SubscriptionDisplayState }
@@ -295,24 +309,19 @@ export function trialActivationReturnPath(next: unknown): string {
 /** The applications a founder whose trial is ready opens first, in this order, when no deep link applies: `/inbox`, then
  *  `/crm`, else the home page `/` when the identity may open neither. */
 const TRIAL_FIRST_APPS = ['/inbox', '/crm']
-/** What the readiness rule reads from the running app: the setup wizard's progress, and whether a path is a page. */
+/** What the readiness rule reads from the running app: whether a path matches an app route. */
 export type TrialReadyReads = {
-  setupProgress: () => Promise<SetupProgress | undefined>
   routeExists: (path: string) => boolean
 }
-/** A `next` that names the home page: no page of its own was chosen, so the entry is the home one. */
-const isHomeEntry = (path: string) => (path.split(/[?#]/, 1)[0] ?? '') === '/'
 /** Where a founder goes once their trial workspace is ready; the route guard and the activation page share this one
- *  rule. A deep link (`next`) the identity may open wins, a founder who chose that page keeps it; the setup wizard
- *  takes only the home entry, `next` naming no page or naming `/`. Only a missing or refused deep link checks the
- *  fallback apps `/inbox` then `/crm`, and the home page `/` when the identity may open neither. A failed setup
- *  progress read counts as no open wizard, so it never holds the founder. */
+ *  rule. A deep link (`next`) the identity may open wins, so a founder who chose that page keeps it. Otherwise the
+ *  founder lands directly on `/` when reachable (where `SetupHeaderBar` and `SetupWizardModal` guide first-run setup), falling back
+ *  to `/inbox` then `/crm` if `/` is not reachable. */
 export async function trialReadyDestination(identity: NonNullable<AccessIdentity>, next: unknown, reads: TrialReadyReads): Promise<string> {
   const deepLink = trialActivationDeepLink(next)
   const reachable = deepLink && reads.routeExists(deepLink) && canReachPath(identity, deepLink) ? deepLink : null
-  if (reachable && !isHomeEntry(reachable)) return reachable
-  if (canUseSetup(identity) && setupIsOpen(await reads.setupProgress().catch(() => undefined))) return SETUP_PATH
   if (reachable) return reachable
+  if (canReachPath(identity, '/')) return '/'
   return TRIAL_FIRST_APPS.find(path => canReachPath(identity, path)) ?? '/'
 }
 export function forgetIdempotencyKey(store: KeyStore | null, action: string) { store?.removeItem(`liwan:idem:${action}`) }

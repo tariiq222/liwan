@@ -92,6 +92,17 @@ describe('internal effect server', () => {
     expect(res.status).toBe(400)
     expect(JSON.parse(res.body)).toEqual({ code: 'invalid' })
     expect(run).not.toHaveBeenCalled()
+    const badRemember = JSON.stringify({ ...valid(), remember_device: 'true' })
+    const res2 = await send({ body: badRemember, headers: signed(badRemember) })
+    expect(res2.status).toBe(400)
+    expect(run).not.toHaveBeenCalled()
+  })
+  it('accepts optional remember_device boolean and passes it through to the runner', async () => {
+    const payload = { ...valid(), remember_device: true }
+    const body = JSON.stringify(payload)
+    const res = await send({ body, headers: signed(body) })
+    expect(res.status).toBe(200)
+    expect(run).toHaveBeenCalledWith(payload, expect.anything())
   })
   it('refuses a concurrent request for the same tenant with 409 busy', async () => {
     let release!: () => void

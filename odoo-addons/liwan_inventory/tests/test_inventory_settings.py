@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo.tests import tagged
 
-from .common import LiwanInventoryCase
+from .common import BRIDGE_KEYS, LiwanInventoryCase
 from .stock_support import put_stock, storable_product
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_inventory.models.inventory_settings import LISTED_NEGATIVES
@@ -31,8 +31,9 @@ class TestInventorySettings(LiwanInventoryCase):
     def test_a_reader_and_a_manager_read_the_defaults(self):
         reader = self.api_as(self.reader, 'GET', SETTINGS)
         self.assertEqual(reader.status_code, 200, reader.text)
-        self.assertEqual(reader.json(), {'negative_stock': 'block', 'can_manage': False, 'revision': 1})
-        self.assertEqual(set(reader.json()), KEYS)
+        own = {key: value for key, value in reader.json().items() if key not in BRIDGE_KEYS}
+        self.assertEqual(own, {'negative_stock': 'block', 'can_manage': False, 'revision': 1})
+        self.assertEqual(set(reader.json()) - BRIDGE_KEYS, KEYS)
         self.assertTrue(self.api_as(self.manager, 'GET', SETTINGS).json()['can_manage'])
 
     def test_the_value_is_written_and_the_revision_advances(self):
@@ -42,7 +43,8 @@ class TestInventorySettings(LiwanInventoryCase):
                 response = self.patch(self.manager, revision=revision, negative_stock=value)
                 self.assertEqual(response.status_code, 200, response.text)
                 revision += 1
-                self.assertEqual(response.json(), {'negative_stock': value, 'can_manage': True, 'revision': revision})
+                own = {key: item for key, item in response.json().items() if key not in BRIDGE_KEYS}
+                self.assertEqual(own, {'negative_stock': value, 'can_manage': True, 'revision': revision})
                 self.assertEqual(self.settings().negative_stock, value)
 
     def test_invalid_values_are_a_422_on_their_field(self):
@@ -146,11 +148,12 @@ class TestInventorySettings(LiwanInventoryCase):
         self.settings().negative_stock = 'block'
         self.assertEqual(self.patch(self.manager, revision=2, negative_stock='block').status_code, 200)
 
-    def test_the_hooks_add_nothing_and_deliveries_are_off(self):
+    def test_the_hooks_add_only_what_a_bridge_installed_here_adds_and_deliveries_are_off(self):
         settings = self.env['liwan.inventory.settings']
-        self.assertEqual(settings._liwan_patch_parsers(), {})
-        self.assertEqual(self.settings()._liwan_wire_extras(), {})
-        self.assertEqual(self.settings()._liwan_preset_extras(), {})
+        self.assertLessEqual(set(settings._liwan_patch_parsers()), BRIDGE_KEYS)
+        self.assertLessEqual(set(self.settings()._liwan_wire_extras()), BRIDGE_KEYS)
+        for values in self.settings()._liwan_preset_extras().values():
+            self.assertLessEqual(set(values), BRIDGE_KEYS)
         self.assertFalse(settings._liwan_delivery_pickings_enabled(self.company))
 
     def test_one_record_serves_the_tenant(self):

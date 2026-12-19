@@ -21,7 +21,9 @@ import { normalizeMobileInput } from '../../composables/useMe'
 import * as accessPolicy from '../../utils/accessPolicy'
 import { postLoginPath } from '../../utils/accessPolicy'
 import * as subscriptionUtils from '../../utils/subscription'
-import { signupOfferTotals } from '../../utils/subscription'
+import { hasAnnualSignupPricing, signupOfferTotals } from '../../utils/subscription'
+import * as quickSetupModule from '../../components/auth/quickSetup'
+import { displayNameFromEmail, mergeQuickSetupDraft } from '../../components/auth/quickSetup'
 import * as workspaceSlug from '../../utils/workspaceSlug'
 import { suggestWorkspaceSlug, workspaceSlugShapeOk } from '../../utils/workspaceSlug'
 
@@ -53,6 +55,12 @@ const pageStubs: Record<string, Vue.Component> = {
   SharedInlineConfirm: passthrough('div'),
   AuthLocaleToggle: passthrough('button'),
   AuthTurnstileWidget: passthrough('div'),
+  AuthSignupMoney: passthrough('span'),
+  AuthSignupProgress: passthrough('div'),
+  AuthSignupQuickSetupCard: passthrough('div'),
+  AuthSignupTrialSummary: passthrough('section'),
+  SharedSegmentedControl: passthrough('div'),
+  SharedProgress: passthrough('div'),
   UForm: passthrough('form'),
   UFormField: passthrough('div'),
   UCheckbox: Vue.defineComponent({
@@ -81,7 +89,9 @@ const pageStubs: Record<string, Vue.Component> = {
 const sharedModules: Record<string, unknown> = {
   '@liwan/contracts': contracts,
   '@/components/auth/loginFlow': loginFlow,
+  '@/components/auth/quickSetup': quickSetupModule,
   '@/components/auth/workspaceHost': workspaceHost,
+  '@liwan/ui/app/utils/formatDate': { formatDateTime: (iso: string) => iso },
   '@/components/auth/useResendWait': { useResendWait: () => ({ seconds: Vue.ref(0), waiting: Vue.ref(false), start: () => {}, stop: () => {} }) },
   '@/composables/useAccountPublic': { ...accountPublic, useAccountPublic: () => ({ checkToken: () => Promise.resolve(true), acceptInvitation: vi.fn(), requestPasswordReset: vi.fn(), resetPassword: vi.fn() }) },
   '@/composables/useApi': apiModule,
@@ -106,7 +116,7 @@ afterEach(() => { vi.unstubAllGlobals() })
 describe('register UX enhancements', () => {
   function mountRegister(fetch: ReturnType<typeof vi.fn>) {
     return compilePage('../register.vue', 'register-ux', {
-      errorCode, errorSeconds, normalizeCode, normalizeMobileInput, signupOfferTotals, suggestWorkspaceSlug, workspaceSlugShapeOk, workspaceSuffixFromHost,
+      errorCode, errorSeconds, hasAnnualSignupPricing, normalizeCode, normalizeMobileInput, signupOfferTotals, suggestWorkspaceSlug, workspaceSlugShapeOk, workspaceSuffixFromHost,
       ForgotPasswordInputSchema: { safeParse: () => ({ success: true }) },
       _defineComponent: Vue.defineComponent, computed: Vue.computed, onMounted: () => {}, onBeforeUnmount: () => {},
       reactive: Vue.reactive, ref: Vue.ref, watch: Vue.watch, $fetch: fetch,
@@ -133,7 +143,6 @@ describe('register UX enhancements', () => {
 
     // Western 0-9 digits even when locale is Arabic.
     expect(state.quantity.value.format(14)).toBe('14')
-    expect(state.formatMoney(9900)).toMatch(/99\.00/)
   })
 
   it('does not pre-disable submit on invalid slug and reveals the inline slug error on submit', async () => {
@@ -259,11 +268,22 @@ describe('invite/accept SSR and reload-safe token handling', () => {
     const fetch = vi.fn((url: string) => url.endsWith('/check') ? Promise.resolve({ usable: true }) : Promise.resolve({ login: 'owner@acme.sa' }))
     const state = compilePage('../invite/accept.vue', 'invite-accept-ux', {
       MIN_PASSWORD_LENGTH,
+      formatDateTime: (iso: string) => iso,
+      displayNameFromEmail,
+      mergeQuickSetupDraft,
       _defineComponent: Vue.defineComponent, computed: Vue.computed, ref: Vue.ref,
       onMounted: (fn: () => Promise<void>) => mounted.push(fn),
+      onBeforeUnmount: () => {},
       definePageMeta: () => {}, useHead: () => {}, useHydrated: () => Vue.ref(true),
       useI18n: () => ({ t: (key: string) => key }),
       useBranding: () => ({ branding: Vue.ref(null) }),
+      useRequestURL: () => new URL('https://acme.liwan.example/invite/accept'),
+      useRouter: () => ({ replace: vi.fn() }),
+      useMe: () => ({ me: Vue.ref(null), refresh: vi.fn(async () => {}) }),
+      useCustomerCapabilities: () => ({ can: () => true }),
+      useSubscriptionApi: () => ({ activateTrial: vi.fn(), trialActivation: vi.fn() }),
+      useTrialActivationChecked: () => Vue.ref(null),
+      useApi: () => ({ $api: vi.fn() }),
       $fetch: fetch,
     })
 
@@ -292,11 +312,22 @@ describe('invite/accept SSR and reload-safe token handling', () => {
     const mountedReload: Array<() => Promise<void>> = []
     const reloaded = compilePage('../invite/accept.vue', 'invite-accept-reload', {
       MIN_PASSWORD_LENGTH,
+      formatDateTime: (iso: string) => iso,
+      displayNameFromEmail,
+      mergeQuickSetupDraft,
       _defineComponent: Vue.defineComponent, computed: Vue.computed, ref: Vue.ref,
       onMounted: (fn: () => Promise<void>) => mountedReload.push(fn),
+      onBeforeUnmount: () => {},
       definePageMeta: () => {}, useHead: () => {}, useHydrated: () => Vue.ref(true),
       useI18n: () => ({ t: (key: string) => key }),
       useBranding: () => ({ branding: Vue.ref(null) }),
+      useRequestURL: () => new URL('https://acme.liwan.example/invite/accept'),
+      useRouter: () => ({ replace: vi.fn() }),
+      useMe: () => ({ me: Vue.ref(null), refresh: vi.fn(async () => {}) }),
+      useCustomerCapabilities: () => ({ can: () => true }),
+      useSubscriptionApi: () => ({ activateTrial: vi.fn(), trialActivation: vi.fn() }),
+      useTrialActivationChecked: () => Vue.ref(null),
+      useApi: () => ({ $api: vi.fn() }),
       $fetch: fetch,
     })
     await mountedReload[0]!()
@@ -436,9 +467,14 @@ describe('join, reset-password and account/mobile UX behaviors', () => {
       useHead: () => {},
       useBranding: () => ({ branding: Vue.ref(null) }),
       useRequestURL: () => new URL('https://app.liwan.example/find-workspace'),
+      useRouter: () => ({ replace: vi.fn() }),
       useRoute: () => ({ query: { token: 'tok-1' } }),
       useToast: () => ({ add: vi.fn() }),
-      useMe: () => ({ me: Vue.ref({ mobile: null, mobile_required: true }) }),
+      useMe: () => ({ me: Vue.ref({ mobile: null, mobile_required: true }), refresh: vi.fn(async () => {}) }),
+      useCustomerCapabilities: () => ({ can: () => true }),
+      useSubscriptionApi: () => ({ activateTrial: vi.fn(), trialActivation: vi.fn() }),
+      useTrialActivationChecked: () => Vue.ref(null),
+      useApi: () => ({ $api: vi.fn() }),
       $fetch: () => Promise.resolve({ usable: true }),
     }
 

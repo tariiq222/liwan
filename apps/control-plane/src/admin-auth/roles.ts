@@ -1,9 +1,9 @@
 import { VENDOR_ROLES, type VendorCapability, type VendorRole } from '@liwan/commercial-contracts'
 
 const ROLE_CAPABILITIES: Record<VendorRole, VendorCapability[]> = {
-  owner: ['vendor.read','vendor.audit.read','vendor.tenants.manage','vendor.subscriptions.manage','vendor.catalog.manage','vendor.pricing.manage','vendor.billing.manage','vendor.operations.run','vendor.accounts.manage','vendor.ai.manage'],
-  customer_success: ['vendor.read','vendor.tenants.manage','vendor.subscriptions.manage'],
-  finance: ['vendor.read','vendor.billing.manage'],
+  owner: ['vendor.read','vendor.audit.read','vendor.tenants.manage','vendor.subscriptions.manage','vendor.catalog.manage','vendor.pricing.manage','vendor.billing.manage','vendor.invoices.read','vendor.leads.manage','vendor.operations.run','vendor.accounts.manage','vendor.ai.manage'],
+  sales_manager: ['vendor.read','vendor.tenants.manage','vendor.subscriptions.manage','vendor.invoices.read','vendor.leads.manage'],
+  finance: ['vendor.read','vendor.invoices.read','vendor.billing.manage'],
   product: ['vendor.read','vendor.catalog.manage','vendor.pricing.manage'],
   operations: ['vendor.read','vendor.operations.run'],
   support: ['vendor.read','vendor.audit.read'],

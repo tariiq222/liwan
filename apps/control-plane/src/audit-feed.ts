@@ -46,6 +46,7 @@ function filters(query: AuditListQuery): { where: string; params: unknown[] } {
 
 type Resolved = { kind: AuditSubjectKind; name: string | null; customer_id: string | null; tenant_id: string | null; invoice_id: string | null }
 
+// A lead is shown by its id only: its name and company are personal data that vendor.audit.read does not grant reading.
 async function resolveSubjects(pool: Pool, subjects: string[], actors: string[]) {
   const ids = [...new Set(subjects.filter(subject => UUID.test(subject)))]
   const accountIds = [...new Set([...subjects, ...actors].map(value => ACCOUNT.exec(value)?.[1]).filter((id): id is string => Boolean(id)))]
@@ -58,6 +59,7 @@ async function resolveSubjects(pool: Pool, subjects: string[], actors: string[])
       UNION ALL SELECT 'adjustment', a.id::text, i.number, c.id, c.tenant_id, i.id FROM invoice_adjustments a JOIN invoices i ON i.id = a.invoice_id JOIN customers c ON c.id = a.customer_id WHERE a.id = ANY($1::uuid[])
       UNION ALL SELECT 'shared_job', j.id::text, (j.payload->>'operation') || ' · ' || t.name, c.id, j.control_tenant_id, NULL::uuid
         FROM shared_jobs j JOIN tenants t ON t.id = j.control_tenant_id LEFT JOIN customers c ON c.tenant_id = j.control_tenant_id WHERE j.id = ANY($1::uuid[])
+      UNION ALL SELECT 'lead', l.id::text, NULL::text, NULL::uuid, NULL::uuid, NULL::uuid FROM public_contact_requests l WHERE l.id = ANY($1::uuid[])
       UNION ALL SELECT 'plan', id::text, name, NULL::uuid, NULL::uuid, NULL::uuid FROM plan_revisions WHERE id = ANY($1::uuid[])
       UNION ALL SELECT 'bundle', id::text, name, NULL::uuid, NULL::uuid, NULL::uuid FROM bundle_revisions WHERE id = ANY($1::uuid[])
       UNION ALL SELECT 'catalog', id::text, version, NULL::uuid, NULL::uuid, NULL::uuid FROM catalog_entries WHERE id = ANY($1::uuid[])`, [ids]) : { rows: [] },

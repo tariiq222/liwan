@@ -14,7 +14,7 @@ const SELLER = { seller_legal_name_ar: 'شركة ليوان المحدودة', s
 
 suite('GET /invoices/:id/document: the vendor reads what the customer prints', () => {
   const pool = new Pool({ connectionString: url, max: 4 })
-  const call = async (path: string, capabilities: any[] = ['vendor.read', 'vendor.billing.manage']) => {
+  const call = async (path: string, capabilities: any[] = ['vendor.read', 'vendor.invoices.read', 'vendor.billing.manage']) => {
     const target = new URL(`/v1/commercial${path}`, 'http://liwan.test')
     return routesB(pool, { method: 'GET', pathname: target.pathname, raw: '', actor: 7, issuer: 'document-test', capabilities, stepUpFresh: true }, target)
   }

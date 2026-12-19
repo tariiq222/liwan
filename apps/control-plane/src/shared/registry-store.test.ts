@@ -36,7 +36,7 @@ function fixture() {
       if (sql.startsWith('DELETE FROM service_nonces')) return result()
       if (sql.includes('FROM shared_onboardings')) return result(flags.onboarding ? [{control_tenant_id: input.controlTenantId, issuer: actor.issuer, actor_uid: actor.actorUid, stage: flags.onboardingStage}] : [])
       if (sql.includes('FROM vendor_accounts WHERE id')) return result(flags.authorized ? [{}] : [])
-      if (sql.includes('FROM vendor_account_roles')) return result(flags.operationsCapability ? [{ role: 'customer_success' }, { role: 'operations' }] : [{ role: 'customer_success' }])
+      if (sql.includes('FROM vendor_account_roles')) return result(flags.operationsCapability ? [{ role: 'sales_manager' }, { role: 'operations' }] : [{ role: 'sales_manager' }])
       if (sql.includes('FROM shared_registry_state')) return result([{ revision: state.revision }])
       if (sql.startsWith('SELECT id FROM shared_restore_approvals WHERE control_tenant_id=$1')) return result()
       if (sql.includes('FROM tenant_deletion_requests')) return result()

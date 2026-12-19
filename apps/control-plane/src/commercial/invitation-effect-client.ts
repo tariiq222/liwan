@@ -11,7 +11,13 @@ export function internalEffectPasswordAdapter(cfg: { url: string; key: string; c
   const target = new URL(cfg.url)
   return {
     setAdminPassword: input => new Promise<unknown>((resolve, reject) => {
-      const body = JSON.stringify({ tenant_id: input.tenant_id, admin_login: input.admin_login, password: input.password, token: input.token })
+      const body = JSON.stringify({
+        tenant_id: input.tenant_id,
+        admin_login: input.admin_login,
+        password: input.password,
+        token: input.token,
+        ...(input.remember_device === true ? { remember_device: true } : {}),
+      })
       let headers: Record<string, string>
       try { headers = signServiceRequest({ method: 'POST', path: EFFECT_PATH, body, actor: EFFECT_ACTOR, issuer: EFFECT_ISSUER, key: cfg.key }) }
       catch { return reject(Error('unavailable')) }

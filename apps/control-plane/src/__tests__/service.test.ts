@@ -44,7 +44,7 @@ else describe('control-plane PostgreSQL integration', () => {
     await writeFile(config.inventoryPath, JSON.stringify({ version:2,targets:{'scratch-one':{database:'scratch_control_a',kind:'scratch',classification_file:classification},'scratch-two':{database:'scratch_control_b',kind:'scratch',classification_file:classification2}} }))
     const source = await readFile(join(repositoryRoot, 'deploy/catalog/solutions/platform_v5.json'))
     await pool.query('INSERT INTO catalog_entries(id,version,status,solution,source_sha256,published_at) VALUES($1,$2,$3,$4,$5,now())', [crypto.randomUUID(),'test-v1','published',JSON.parse(source.toString('utf8')),createHash('sha256').update(source).digest('hex')])
-    s7 = await vendorSession(pool, config.installationId, ['customer_success','operations'])
+    s7 = await vendorSession(pool, config.installationId, ['sales_manager','operations'])
     server = createApp(pool, config).listen(0, '127.0.0.1')
     await new Promise<void>((resolve) => server.once('listening', resolve))
     const address = server.address()
@@ -73,7 +73,7 @@ else describe('control-plane PostgreSQL integration', () => {
   it('removing every role denies the next signed request without any sync step', async () => {
     await replaceRoles(pool, s7.accountId, [])
     expect((await call('GET','/v1/context')).status).toBe(403)
-    await replaceRoles(pool, s7.accountId, ['customer_success', 'operations'])
+    await replaceRoles(pool, s7.accountId, ['sales_manager', 'operations'])
   })
 
   it('registers tenant and durably deduplicates queued operation by actor, tenant and payload', async () => {
@@ -117,7 +117,7 @@ else describe('control-plane PostgreSQL integration', () => {
     await executeClaimed(pool, claim!, config)
     const row = await pool.query('SELECT status,stage FROM operations WHERE id=$1', [claim!.operation.id])
     expect(row.rows[0]).toEqual({ status:'failed', stage:'grant_revoked' })
-    await replaceRoles(pool, s7.accountId, ['customer_success', 'operations'])
+    await replaceRoles(pool, s7.accountId, ['sales_manager', 'operations'])
   })
 
   it('never records a late worker success after its mutation lease expires', async () => {

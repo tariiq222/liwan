@@ -1,0 +1,20 @@
+{
+  "approval": {
+    "process": {
+      "id": 2,
+      "name": "Purchase approval"
+    },
+    "ready": false
+  },
+  "can_manage": false,
+  "currency": {
+    "id": 1,
+    "name": "SAR",
+    "symbol": "SR"
+  },
+  "order_approval": "always",
+  "order_threshold": 0.0,
+  "receipt_mode": "manual",
+  "receipt_mode_effective": "manual",
+  "revision": 1
+}

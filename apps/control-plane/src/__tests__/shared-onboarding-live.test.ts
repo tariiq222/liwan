@@ -30,7 +30,7 @@ suite('real shared onboarding SQL identity and fail-closed publication',()=>{
     const source=await readFile(join(config.repositoryRoot,'deploy/catalog/solutions/platform_v5.json'))
     catalog=JSON.parse(source.toString())
     await pool.query("INSERT INTO catalog_entries(id,version,status,solution,source_sha256) VALUES($1,$2,'published',$3,$4)",[randomUUID(),input.catalog_version,catalog,createHash('sha256').update(source).digest('hex')])
-    await vendorAccount(pool,['customer_success','operations'],7);await vendorAccount(pool,['customer_success','operations'],8)
+    await vendorAccount(pool,['sales_manager','operations'],7);await vendorAccount(pool,['sales_manager','operations'],8)
   })
   afterAll(async()=>{vi.unstubAllEnvs();await pool.end()})
   it('identical replay has one tenant, one job and server-derived catalog policy',async()=>{

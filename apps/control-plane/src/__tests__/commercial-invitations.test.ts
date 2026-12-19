@@ -13,11 +13,16 @@ import { fixedReturnOrigin, tenantReturnOrigin } from '../commercial/return-orig
 
 /** The accept route builds its setter from the internal effect client in shared mode; a stub records the calls the
  *  HTTP path makes while the real odooSetPassword still validates and maps its answer. */
-const effectSet = vi.hoisted(() => [] as Array<{ login: string; password: string }>)
+const effectSet = vi.hoisted(() => [] as Array<{ login: string; password: string; remember_device?: boolean }>)
 vi.mock('../commercial/invitation-effect-client.js', () => ({
-  internalEffectPasswordAdapter: () => ({ setAdminPassword: async (x: { admin_login: string; password: string }) => {
-    effectSet.push({ login: x.admin_login, password: x.password })
-    return { login: x.admin_login, user_id: 2, changed_at: '2026-10-02T12:00:00Z' }
+  internalEffectPasswordAdapter: () => ({ setAdminPassword: async (x: { admin_login: string; password: string; remember_device?: boolean }) => {
+    effectSet.push({ login: x.admin_login, password: x.password, remember_device: x.remember_device })
+    return {
+      login: x.admin_login,
+      user_id: 2,
+      changed_at: '2026-10-02T12:00:00Z',
+      ...(x.remember_device === true ? { device_token: 'handoff-device-token' } : {}),
+    }
   } }),
 }))
 
@@ -248,8 +253,8 @@ d('admin invitations', () => {
   it('check answers usable only for a live invitation and one identical shape otherwise, with no side effects', async () => {
     await issue(); await sendInvitationOutbox(pool, { mail, returnOrigin: fixedReturnOrigin('https://app.liwan.test') }); const token = tokenOf()
     const before = JSON.stringify((await pool.query('SELECT * FROM admin_invitations')).rows)
-    expect(await check(token)).toEqual({ status: 200, data: { usable: true } })
-    expect(await check(token)).toEqual({ status: 200, data: { usable: true } })
+    expect(await check(token)).toEqual({ status: 200, data: { usable: true, mode: 'invite' } })
+    expect(await check(token)).toEqual({ status: 200, data: { usable: true, mode: 'invite' } })
     expect(JSON.stringify((await pool.query('SELECT * FROM admin_invitations')).rows)).toBe(before)
     const unusable = { status: 200, data: { usable: false } }
     expect(await check('z'.repeat(43))).toEqual(unusable)
@@ -332,8 +337,33 @@ d('admin invitations', () => {
       expect(set).toHaveLength(0)
       expect((await pool.query('SELECT consumed_at FROM admin_invitations')).rows[0].consumed_at).toBeNull()
       const ok = await accept(h.token, setPassword)
-      expect(ok.status).toBe(200); expect(ok.data).toEqual({ ok: true, login: 'admin@x.test' })
+      expect(ok.status).toBe(200); expect(ok.data).toEqual({ ok: true, login: 'admin@x.test', mode: 'founder' })
       expect(set).toHaveLength(1)
+    })
+    it('detects founder handoff mode and consumes and scrubs setup_draft on accept', async () => {
+      const slug = `s${customer.replaceAll('-', '').slice(0, 12)}`
+      const signupId = randomUUID()
+      const now = new Date()
+      const later = new Date(now.getTime() + 3600_000)
+      await pool.query("INSERT INTO workspace_slugs(slug,customer_id,state) VALUES($1,$2,'active')", [slug, customer])
+      await pool.query(
+        `INSERT INTO public_signups(id,company_name,admin_name,email,mobile,slug,expires_at,sms_digest,sms_expires_at,
+            mobile_verified,email_verified,completed,handoff_digest,handoff_expires_at,terms_version,terms_accepted_at,terms_accepted_ip,setup_draft)
+         VALUES($1,'شركة','المدير','admin@x.test','+966555000111',$2,$3,$4,$3,true,true,true,$4,$3,'2026-11',$5,'192.0.2.1'::inet,$6::jsonb)`,
+        [signupId, slug, later, Buffer.alloc(32, 1), now, JSON.stringify({ city: 'Riyadh', company_registry: '1010123456', team_emails: ['ops@x.test'] })],
+      )
+      const h = await handoff()
+      expect(await check(h.token)).toEqual({ status: 200, data: { usable: true, mode: 'founder', has_setup_draft: true } })
+      const ok = await accept(h.token, async () => ({ user_id: 2, device_token: 'tok-live-1' }) as unknown as void)
+      expect(ok.status).toBe(200)
+      expect(ok.data).toEqual({
+        ok: true,
+        login: 'admin@x.test',
+        mode: 'founder',
+        device_token: 'tok-live-1',
+        setup_draft: { city: 'Riyadh', company_registry: '1010123456', team_emails: ['ops@x.test'] },
+      })
+      expect((await pool.query('SELECT setup_draft FROM public_signups WHERE id=$1', [signupId])).rows[0].setup_draft).toBeNull()
     })
     it('over HTTP the accept must carry the signed workspace header: another workspace, unsigned or malformed is 400, the right one succeeds', async () => {
       const key = 'customer-test-key-'.repeat(4)
@@ -356,9 +386,10 @@ d('admin invitations', () => {
         // The address is part of the signed body: a signature over another address, or none at all, is the same generic 400.
         const accepted = await post(signed(tenant, '203.0.113.9'))
         expect(accepted.status).toBe(200)
-        expect(await accepted.json()).toEqual({ ok: true, login: 'admin@x.test' })
+        expect(await accepted.json()).toEqual({ ok: true, login: 'admin@x.test', mode: 'founder', device_token: 'handoff-device-token' })
         expect((await post({ 'x-liwan-tenant': tenant, ...signServiceRequest({ method: 'POST', path: ACCEPT_PATH, body: `liwan-invitation-accept:${tenant}\n`, actor: 'anonymous', anonymous: true, issuer: 'i', key }) })).status).toBe(400)
         expect(effectSet).toHaveLength(1)
+        expect(effectSet[0]?.remember_device).toBe(true)
         expect((await post(signed(tenant))).status).toBe(400)
       } finally { await new Promise<void>(resolve => server.close(() => resolve())); vi.unstubAllEnvs() }
     })
