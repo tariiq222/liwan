@@ -65,7 +65,7 @@ class ManagedPolicyCase(unittest.TestCase):
 
     def test_core_composition_opens_the_included_set_and_closes_every_application(self):
         result = self.parse(self.policy_for('core'))
-        self.assertEqual(len(result['modules']), 21)
+        self.assertEqual(len(result['modules']), 22)
         self.assertEqual(result['modules'][:5],
                          ['liwan_core', 'liwan_platform', 'liwan_api', 'liwan_documents', 'liwan_operations'])
         self.assertIs(result['features']['tasks.enabled'], True)

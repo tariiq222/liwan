@@ -1330,6 +1330,7 @@
         "crm_export": "Lead export",
         "crm_import": "Lead import",
         "finance_enabled": "Finance",
+        "purchase_enabled": "Purchasing",
         "helpdesk_auto_close": "Automatic ticket closing",
         "helpdesk_enabled": "Helpdesk",
         "helpdesk_merge": "Ticket merging",

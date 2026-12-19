@@ -1,0 +1,100 @@
+<script setup lang="ts">
+import { PurchaseOrderApprovalModeSchema, type PurchaseSettings } from '@liwan/contracts'
+import { saveErrorMessage } from '@/utils/formFeedback'
+import { formatThresholdInput, parseThresholdInput } from '@/composables/purchase/purchaseSettingsInput'
+import { useCreateDefaultPurchaseProcess } from '@/composables/purchase/usePurchaseSettings'
+import { usePurchaseSettingsCard } from '@/composables/purchase/usePurchaseSettingsCard'
+
+// When a confirmed purchase order needs approval: never, always, or only above a limit in the main company currency
+// (an order equal to the limit does not). The gate needs a published approval process that can decide; the card says
+// whether there is one and, for the settings manager, creates the default two-stage process in one confirmed step. The
+// process is an action of its own, outside the save bar.
+const props = defineProps<{ settings: PurchaseSettings; canEdit: boolean; reloadSettings: () => Promise<PurchaseSettings> }>()
+const { t } = useI18n()
+const hydrated = useHydrated()
+const { draft, state, save, revert, reload, refusal } = usePurchaseSettingsCard(['order_approval', 'order_threshold'] as const, { settings: () => props.settings, reload: () => props.reloadSettings() })
+const { mutateAsync: createProcess, isPending: creating } = useCreateDefaultPurchaseProcess()
+
+// The limit is typed as text and written to the draft only while it reads as an amount, so a half-typed value never
+// reaches the draft; the card then refuses to save until it is fixed.
+const thresholdText = ref(formatThresholdInput(draft.value.order_threshold))
+const thresholdIssue = computed(() => parseThresholdInput(thresholdText.value) === null)
+const syncThresholdText = () => { thresholdText.value = formatThresholdInput(draft.value.order_threshold) }
+watch(() => draft.value.order_threshold, (value) => {
+  if (parseThresholdInput(thresholdText.value) !== value) thresholdText.value = formatThresholdInput(value)
+})
+function typeThreshold(text: string) {
+  thresholdText.value = text
+  const amount = parseThresholdInput(text)
+  if (amount !== null) draft.value.order_threshold = amount
+}
+const submit = () => (thresholdIssue.value ? undefined : save())
+const revertAll = () => { revert(); syncThresholdText() }
+const reloadAll = async () => { await reload(); syncThresholdText() }
+
+const locked = computed(() => !hydrated.value || !props.canEdit || state.value.saving || state.value.reloading)
+const modeItems = computed(() => PurchaseOrderApprovalModeSchema.options.map(value => ({ value, label: t(`purchaseSettings.approval.options.${value}`), description: t(`purchaseSettings.approval.options.${value}Hint`) })))
+const modeError = computed(() => (refusal.value?.field === 'order_approval' ? state.value.message || undefined : undefined))
+const thresholdError = computed(() => {
+  if (thresholdIssue.value) return t('purchaseSettings.approval.thresholdInvalid')
+  return refusal.value?.field === 'order_threshold' ? state.value.message || undefined : undefined
+})
+const currency = computed(() => props.settings.currency)
+
+const process = computed(() => props.settings.approval)
+const processText = computed(() => {
+  if (!process.value.process) return t('purchaseSettings.approval.process.none')
+  return t(process.value.ready ? 'purchaseSettings.approval.process.ready' : 'purchaseSettings.approval.process.notReady', { name: process.value.process.name })
+})
+const confirming = ref(false)
+const processError = ref('')
+async function createDefault() {
+  processError.value = ''
+  try {
+    await createProcess()
+    confirming.value = false
+  } catch (error) {
+    confirming.value = false
+    processError.value = saveErrorMessage(error, t('errors.generic'), t('errors.saveUncertain'))
+  }
+}
+</script>
+
+<template>
+  <SharedSettingsCard id="approval" v-bind="state" :title="t('purchaseSettings.approval.title')" :description="t('purchaseSettings.approval.hint')" :can-edit="canEdit" data-testid="purchase-approval-card" @save="submit" @revert="revertAll" @reload="reloadAll">
+    <UFormField :label="t('purchaseSettings.approval.mode')" :help="t('purchaseSettings.approval.modeHint')" :error="modeError">
+      <SharedOptionCards v-model="draft.order_approval" :options="modeItems" :disabled="locked" :label="t('purchaseSettings.approval.mode')" data-testid="purchase-order-approval" />
+    </UFormField>
+    <div class="liwan-auto-grid [--liwan-auto-grid-min:14rem]">
+      <SharedMoneyField
+        :model-value="thresholdText"
+        name="order_threshold"
+        :label="t('purchaseSettings.approval.threshold')"
+        :unit="currency.symbol || currency.name"
+        :unit-label="currency.name"
+        :help="t('purchaseSettings.approval.thresholdHint')"
+        :error="thresholdError"
+        :disabled="locked || draft.order_approval !== 'above_threshold'"
+        data-testid="purchase-order-threshold"
+        @update:model-value="typeThreshold"
+      />
+    </div>
+    <SharedSettingRow :label="t('purchaseSettings.approval.process.title')" :description="processText">
+      <SharedStatusBadge :tone="process.ready ? 'success' : 'warning'" :label="t(process.ready ? 'purchaseSettings.approval.process.readyBadge' : 'purchaseSettings.approval.process.notReadyBadge')" data-testid="purchase-approval-process-status" />
+    </SharedSettingRow>
+    <div v-if="canEdit && !process.ready" class="grid gap-3">
+      <UButton v-if="!confirming" color="neutral" variant="outline" icon="i-lucide-workflow" :label="t('purchaseSettings.approval.process.create')" :disabled="!hydrated || creating" data-testid="purchase-create-default-process" @click="confirming = true" />
+      <SharedInlineConfirm
+        v-else
+        color="primary"
+        :title="t('purchaseSettings.approval.process.confirmTitle')"
+        :description="t('purchaseSettings.approval.process.confirmBody')"
+        :confirm-label="t('purchaseSettings.approval.process.confirmAction')"
+        :pending="creating"
+        @cancel="confirming = false"
+        @confirm="createDefault"
+      />
+      <UAlert v-if="processError" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="processError" data-testid="purchase-default-process-error" />
+    </div>
+  </SharedSettingsCard>
+</template>

@@ -1330,6 +1330,7 @@
         "crm_export": "تصدير العملاء المحتملين",
         "crm_import": "استيراد العملاء المحتملين",
         "finance_enabled": "المالية",
+        "purchase_enabled": "المشتريات",
         "helpdesk_auto_close": "الإغلاق التلقائي للتذاكر",
         "helpdesk_enabled": "الدعم الفني",
         "helpdesk_merge": "دمج التذاكر",

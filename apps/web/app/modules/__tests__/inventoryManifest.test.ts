@@ -35,6 +35,35 @@ describe('inventory manifest', () => {
   })
 })
 
+describe('inventory valuation closing', () => {
+  const READ = 'inventory.stock.read'
+  const CLOSING = 'finance.closing.read'
+  const finance = (capabilities: string[]) => canReachPath({
+    capabilities,
+    platform: { readable_features: ['inventory.enabled', 'finance.enabled'], writable_features: ['inventory.enabled', 'finance.enabled'] },
+  }, '/inventory/valuation')
+
+  it('needs the stock read and the finance closing read together', () => {
+    expect(finance([READ, CLOSING])).toBe(true)
+    expect(finance([READ])).toBe(false)
+    expect(finance([CLOSING])).toBe(false)
+  })
+
+  it('is closed to a tenant without Finance', () => {
+    expect(reachable('/inventory/valuation', [READ, CLOSING])).toBe(false)
+  })
+
+  it('opens the valuation settings part to the settings manager, with Finance', () => {
+    const manifest = manifestForPath('/inventory')
+    const part = manifest?.settings?.parts.find(candidate => candidate.id === 'valuation')
+    expect(part).toMatchObject({ capability: 'inventory.settings.manage', feature: 'finance.enabled' })
+  })
+
+  it('keeps the page in the stock section of the sidebar', () => {
+    expect(inventorySectionOf('/inventory/valuation')).toBe('stock')
+  })
+})
+
 describe('inventorySectionOf', () => {
   it.each([
     ['/inventory', 'stock'], ['/inventory/moves', 'stock'], ['/inventory/pickings/new', 'operations'], ['/inventory/adjustments', 'operations'],

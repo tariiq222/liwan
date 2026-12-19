@@ -271,7 +271,12 @@
       "featureNotIncluded": "Inventory is not included in your subscription.",
       "forbidden": "You do not have permission for this action.",
       "notFound": "The record was not found.",
-      "conflict": "The stock changed while you worked. Reload the page and try again."
+      "conflict": "The stock changed while you worked. Reload the page and try again.",
+      "valuationInUse": "The valuation or cost method cannot change while stock is held or valued moves sit in an open period. Post the stock closing first.",
+      "stockAccountsMissing": "Real-time valuation needs the stock journal and its two accounts in the chart of accounts, and some are not set.",
+      "closingChanged": "Stock or cost changed after the preview. Review the refreshed preview, then post again.",
+      "nothingToClose": "There is no entry to post: the books match stock.",
+      "periodLocked": "The period of this day is locked, so no entry can be posted in it."
     },
     "settings": {
       "readOnlyTitle": "Read only",
@@ -303,6 +308,87 @@
         "contractingHint": "Materials sometimes issued before their receipt is recorded: negative stock is allowed and corrected later.",
         "import_distribution": "Import and distribution",
         "import_distributionHint": "Balances must match reality before each shipment: negative stock is blocked."
+      },
+      "valuation": {
+        "title": "Stock valuation",
+        "hint": "When stock is booked in the accounts. A change applies to the whole company and its branches.",
+        "periodic": "Periodic",
+        "periodicHint": "Nothing is booked with the moves. You post a stock closing entry on request from the stock valuation page.",
+        "real_time": "Real time",
+        "real_timeHint": "The value of each stock move is booked as it is validated. Needs the stock journal and its two accounts.",
+        "noDeliveries": "Deliveries from Sales are not on yet, so no sale reduces stock and the valuation overstates it until they are.",
+        "inUseTitle": "What blocks the change now",
+        "stockOnHand": "Products with stock on hand",
+        "openMoves": "Valued moves in an open period",
+        "unclosed": "Companies whose closing is not posted",
+        "closingLink": "Open the stock valuation page to post the closing",
+        "missingTitle": "The chart of accounts lacks stock setup",
+        "accounts": {
+          "stock_journal": "Stock journal",
+          "stock_valuation_account": "Stock valuation account",
+          "stock_variation_account": "Stock variation account"
+        }
+      },
+      "costMethod": {
+        "title": "Cost method",
+        "hint": "How the unit cost that values stock is found.",
+        "standard": "Standard",
+        "standardHint": "A fixed cost per product that the company sets.",
+        "average": "Average",
+        "averageHint": "The average cost of what was received, which moves with each receipt.",
+        "fifo": "First in, first out",
+        "fifoHint": "What goes out is valued at the cost of the oldest receipt.",
+        "standardNote": "There is no screen to enter the standard cost yet, so a product with no cost is valued at zero."
+      }
+    },
+    "valuation": {
+      "title": "Stock valuation",
+      "description": "The periodic stock closing: the entry that brings the books to the real value of stock.",
+      "forbidden": "Opening this page needs the stock read and finance closing read rights.",
+      "notReady": "Real-time valuation needs setup the chart of accounts lacks",
+      "settingsLink": "Change the valuation in the inventory settings",
+      "state": {
+        "valuation": "Valuation",
+        "costMethod": "Cost method",
+        "lastClosing": "Last closing",
+        "due": "Closing due",
+        "dueYes": "An entry of {amount}",
+        "dueNo": "Nothing due"
+      },
+      "day": {
+        "title": "Closing day",
+        "hint": "The entry is worked out on stock at this day. Pick the day, then review the entry before you post.",
+        "label": "Date"
+      },
+      "blockedTitle": "The closing cannot be posted now",
+      "blockers": {
+        "period_locked": "The period of this day is locked.",
+        "stock_accounts_missing": "The stock journal or one of its two accounts is missing from the chart of accounts.",
+        "date_before_last_closing": "This day is before the last posted closing.",
+        "date_in_future": "A day that has not come yet cannot be closed.",
+        "nothing_to_close": "The books match stock at this day, so there is no entry to post."
+      },
+      "totals": {
+        "debit": "Total debit",
+        "credit": "Total credit"
+      },
+      "lines": {
+        "title": "Closing entry lines",
+        "code": "Code",
+        "account": "Account",
+        "debit": "Debit",
+        "credit": "Credit",
+        "empty": "The books and stock agree at this day."
+      },
+      "confirmTitle": "Post the stock closing at {date}?",
+      "confirmBody": "The entry is posted as shown and is not deleted afterwards. The next closing corrects any difference.",
+      "post": "Post the closing",
+      "postHint": "Only the entry you see is posted. If stock changes before you post, the view is refreshed for you to review.",
+      "postForbidden": "Posting the closing needs the stock manage and finance closing manage rights.",
+      "posted": {
+        "title": "Closing entry {name} was posted",
+        "totals": "For {amount}",
+        "open": "Open the entry in Finance"
       }
     }
   }
