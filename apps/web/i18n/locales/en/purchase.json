@@ -1,0 +1,9 @@
+{
+  "purchase": {
+    "title": "Purchasing",
+    "empty": "No records yet",
+    "nav": {
+      "records": "Records"
+    }
+  }
+}

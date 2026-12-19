@@ -199,6 +199,18 @@
       "features": [
         "boolean:inventory.enabled"
       ]
+    },
+    {
+      "id": "purchase",
+      "name": "Purchasing",
+      "description": "The Purchasing application.",
+      "sellable": false,
+      "modules": [
+        "liwan_purchase"
+      ],
+      "features": [
+        "boolean:purchase.enabled"
+      ]
     }
   ]
 }

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="group_cap_purchase_records_read" model="res.groups"><field name="name">Capability: read Purchasing records</field><field name="privilege_id" ref="liwan_core.res_groups_privilege_liwan"/></record>
+    <record id="group_cap_purchase_records_manage" model="res.groups"><field name="name">Capability: manage Purchasing records</field><field name="privilege_id" ref="liwan_core.res_groups_privilege_liwan"/></record>
+
+    <record id="group_purchase_manager" model="res.groups">
+        <field name="name">Purchasing Manager</field><field name="privilege_id" ref="liwan_core.res_groups_privilege_liwan"/>
+        <field name="implied_ids" eval="[Command.set([ref('liwan_core.group_employee'),ref('group_cap_purchase_records_read'),ref('group_cap_purchase_records_manage')])]"/>
+    </record>
+</odoo>
