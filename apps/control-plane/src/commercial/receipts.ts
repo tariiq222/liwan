@@ -28,6 +28,8 @@ export async function uploadReceipt(pool: Pool, input: { invoice_id: string; con
   if (!content.subarray(0, leading.length).equals(leading)) throw new CommercialHttpError('receipt_content_mismatch', 422, 'content')
   const sha256 = createHash('sha256').update(content).digest('hex')
   return transaction(pool, async client => {
+    // The customer before the invoice, the order every payment writer takes them: the new row refers to both.
+    await client.query('SELECT 1 FROM customers WHERE id=(SELECT customer_id FROM invoices WHERE id=$1) FOR KEY SHARE', [input.invoice_id])
     const invoice = (await client.query('SELECT id,customer_id,status FROM invoices WHERE id=$1 FOR SHARE', [input.invoice_id])).rows[0]
     if (!invoice) throw new CommercialHttpError('not_found', 404)
     if (!['issued', 'paid'].includes(invoice.status)) throw new CommercialHttpError('invoice_not_payable', 409)
@@ -62,6 +64,6 @@ export async function assertReceiptUsable(client: PoolClient, input: { receipt_i
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`payment-receipt:${receipt.sha256}`])
   const used = await client.query(`SELECT 1 FROM payment_receipts r WHERE r.sha256=$1 AND r.invoice_id<>$2
     AND (EXISTS (SELECT 1 FROM payment_attempts a WHERE a.receipt_id=r.id AND a.review_state<>'rejected')
-      OR EXISTS (SELECT 1 FROM bank_transfer_claims k JOIN invoices i ON i.id=k.invoice_id WHERE k.receipt_id=r.id AND i.status='issued'))`, [receipt.sha256, input.invoice_id])
+      OR EXISTS (SELECT 1 FROM bank_transfer_claims k WHERE k.receipt_id=r.id))`, [receipt.sha256, input.invoice_id])
   if (used.rowCount) throw new CommercialHttpError('receipt_in_use', 409, 'receipt_id')
 }

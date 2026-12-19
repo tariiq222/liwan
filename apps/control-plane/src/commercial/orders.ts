@@ -3,6 +3,7 @@ import { z } from 'zod'
 import type { Pool, PoolClient } from 'pg'
 import { acceptQuoteRequestSchema, orderSchema, initialOrderStates, quoteSchema, addCadence, type AcceptQuoteRequest, type Principal, type Quote } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
+import { assertNotUnderReview } from './invoice-due.js'
 import { CommercialHttpError, digestOf, iso } from './lifecycle.js'
 import { requireCapability } from './authorization.js'
 import { appliedPeriod } from './quotes.js'
@@ -67,11 +68,11 @@ export function isPaidFirstOrder(order: { payment_state?: string; kind?: string 
 export const cancelOrderBodySchema = z.strictObject({ reason: z.string().max(1000).default('') })
 
 const LIVE_ATTEMPT = ['created','redirected','pending','unknown']
-/** A replacement order is what a customer owes for something already delivered, like a renewal: cancelling it would erase the debt. */
-const cancellable = (order: Record<string, any>) => order.kind !== 'renewal' && !order.replaces_order_id && !order.cancelled
+/** The replacement of a delivered order is what a customer owes for it, like a renewal: cancelling it would erase the debt. */
+const cancellable = (order: Record<string, any>) => order.kind !== 'renewal' && !order.replaces_delivered && !order.cancelled
   && order.payment_state === 'awaiting_payment' && order.fulfillment_state === 'not_started'
 
-/** Locks the customer, subscription and order in the one order every payment path uses, and re-checks scope. */
+/** Locks the customer, subscription and order in the one order every payment path uses, and re-checks scope and that no transfer of it waits for finance. */
 async function lockOrder(client: PoolClient, input: { order_id: string; principal: Principal }) {
   const { principal } = input
   const found = (await client.query('SELECT customer_id,subscription_id FROM orders WHERE id=$1', [input.order_id])).rows[0]
@@ -81,7 +82,10 @@ async function lockOrder(client: PoolClient, input: { order_id: string; principa
     || (principal.kind === 'customer' && (principal.customer_id !== found.customer_id || principal.tenant_id !== customer.tenant_id)))
     throw new CommercialHttpError('not_found', 404)
   await client.query('SELECT id FROM subscriptions WHERE id=$1 FOR UPDATE', [found.subscription_id])
-  return (await client.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE', [input.order_id])).rows[0]
+  const order = (await client.query(`SELECT o.*,EXISTS (SELECT 1 FROM orders r WHERE r.id=o.replaces_order_id AND r.fulfillment_state='applied') AS replaces_delivered
+    FROM orders o WHERE o.id=$1 FOR UPDATE OF o`, [input.order_id])).rows[0]
+  await assertNotUnderReview(client, { order_id: order.id })
+  return order
 }
 
 async function settleCancellation(client: PoolClient, order: Record<string, any>, principal: Principal, reason: string) {

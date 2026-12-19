@@ -277,7 +277,8 @@ describe('order cancellation provider uncertainty', () => {
       if (sql.startsWith('SELECT customer_id,subscription_id FROM orders')) return { rows:[order], rowCount:1 }
       if (sql.startsWith('SELECT * FROM customers')) return { rows:[{id:'customer',tenant_id:'tenant'}], rowCount:1 }
       if (sql.startsWith('SELECT id FROM subscriptions')) return { rows:[{id:'subscription'}], rowCount:1 }
-      if (sql.startsWith('SELECT * FROM orders')) return { rows:[order], rowCount:1 }
+      if (sql.startsWith('SELECT o.*,EXISTS (SELECT 1 FROM orders r')) return { rows:[order], rowCount:1 }
+      if (sql.startsWith('SELECT 1 FROM invoices')) return { rows:[], rowCount:0 } // no transfer waits for finance
       if (sql.startsWith('SELECT * FROM payment_attempts')) {
         if (transactions === 2 && failSecond) throw failSecond
         const found = sql.includes('status = ANY') ? rows.filter(r => params[1].includes(r.status)) : rows

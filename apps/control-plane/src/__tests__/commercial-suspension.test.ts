@@ -81,7 +81,7 @@ suite('subscription suspension reaches the tenant', () => {
       const s = await subscription(state)
       await suspendSubscription(pool, { subscription_id: s.id, reason, actor: '7' })
       expect(await row(s.id)).toMatchObject({ state: 'suspended', manual_suspension: true, tenant_status_pushed: 'active' })
-      expect((await pool.query("SELECT actor,reason FROM audit_events WHERE action='subscription.suspended' AND subject=$1", [s.id])).rows).toEqual([{ actor: '7', reason }])
+      expect((await pool.query("SELECT actor,reason,metadata FROM audit_events WHERE step='subscription.suspended' AND subject=$1", [s.id])).rows).toEqual([{ actor: '7', reason: 'vendor_decision', metadata: { operator_reason: reason } }])
     })
     it.each(['pending', 'suspended', 'cancelled'])('refuses to suspend a %s subscription', async state => {
       const s = await subscription(state)

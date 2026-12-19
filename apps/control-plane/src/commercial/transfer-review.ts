@@ -8,10 +8,14 @@ import { assertNoSavedCardCharge, assertValueDateForInvoice, confirmBankTransfer
 import { billingSettings } from './billing-settings.js'
 import { lockSettlement } from './form-payments.js'
 import { issueInvoiceFromQuote } from './invoices.js'
+import { clearRecordedClaim } from './invoice-due.js'
 import { CommercialHttpError } from './lifecycle.js'
+import { closeUndelivered } from './paid-fulfillment-recovery.js'
 import type { PaymentAdapter } from './payment-adapter.js'
+import { closeAttemptsForReview } from './payments.js'
 import { recordStep } from './process-log.js'
 import { assertReceiptUsable } from './receipts.js'
+import { logCode } from '../log-text.js'
 import { assertCustomerNotRetiring } from './tenant-deletion-read.js'
 import { extendTrialUntilOn, isTrialCheckout, isTrialCheckoutPayable, pushTrialEndOn } from './trial-checkout.js'
 
@@ -39,9 +43,9 @@ async function lockInvoice(client: PoolClient, invoiceId: string): Promise<Locke
   return { order, invoice: (await client.query('SELECT * FROM invoices WHERE id=$1 FOR UPDATE', [invoiceId])).rows[0] }
 }
 
-/** Keeps the transfer beside the invoice until finance decides. Nothing is paid, nothing activates, and no deadline passes meanwhile. */
-async function holdForReview(pool: Pool, { invoice_id, actor, body }: { invoice_id: string; actor: string; body: RecordedTransferRequest }): Promise<RecordedTransferResult> {
-  return transaction(pool, async client => {
+/** Keeps the transfer beside the invoice until finance decides. Nothing is paid, nothing activates, and the invoice's own deadline stops if this is its first recording. */
+async function holdForReview(pool: Pool, { invoice_id, actor, body, adapter }: { invoice_id: string; actor: string; body: RecordedTransferRequest; adapter?: PaymentAdapter }): Promise<RecordedTransferResult> {
+  const held = await transaction<RecordedTransferResult>(pool, async client => {
     const { order, invoice } = await lockInvoice(client, invoice_id)
     const waiting = (await client.query('SELECT receipt_id,recorded_reference FROM bank_transfer_claims WHERE invoice_id=$1 AND receipt_id IS NOT NULL', [invoice.id])).rows[0]
     if (order.payment_state !== 'awaiting_payment' || order.cancelled || invoice.status !== 'issued') throw new CommercialHttpError('order_not_payable', 409)
@@ -65,6 +69,9 @@ async function holdForReview(pool: Pool, { invoice_id, actor, body }: { invoice_
     await pushTrialEndOn(client, order)
     return { invoice_id: invoice.id, order_id: order.id, state: 'awaiting_review', replay: false }
   })
+  // The recording stands whatever the provider answers; an attempt that could not be closed stays for the reconciler.
+  if (adapter) try { await closeAttemptsForReview(pool, adapter, held.order_id) } catch (error) { console.error('[transfer-review] open payments of order %s not closed (%s)', held.order_id, logCode(error)) }
+  return held
 }
 
 type ReviewInput = { invoice_id: string; reviewer: string; review: TransferReviewRequest; adapter?: PaymentAdapter; now?: Date }
@@ -73,7 +80,7 @@ type ReviewInput = { invoice_id: string; reviewer: string; review: TransferRevie
 export async function reviewTransfer(pool: Pool, input: ReviewInput): Promise<TransferReviewResult> {
   const { invoice_id, reviewer, review, now = new Date() } = input
   const claim = (await pool.query(`SELECT k.receipt_id,k.recorded_by,k.recorded_reference,k.recorded_value_date::text AS value_date,i.total_minor
-    FROM bank_transfer_claims k JOIN invoices i ON i.id=k.invoice_id WHERE k.invoice_id=$1 AND k.receipt_id IS NOT NULL AND i.status='issued'`, [invoice_id])).rows[0]
+    FROM bank_transfer_claims k JOIN invoices i ON i.id=k.invoice_id WHERE k.invoice_id=$1 AND k.receipt_id IS NOT NULL`, [invoice_id])).rows[0]
   if (!claim) return transaction(pool, client => reviewActivated(client, input))
   assertOtherReviewer(claim.recorded_by, reviewer)
   if (review.decision === 'approve') {
@@ -84,16 +91,18 @@ export async function reviewTransfer(pool: Pool, input: ReviewInput): Promise<Tr
   return transaction(pool, async client => {
     // Nothing had activated, so there is nothing to reverse: the claim goes, the same invoice stays payable and the customer gets its time to pay.
     const { order, invoice } = await lockInvoice(client, invoice_id)
-    const removed = invoice.status === 'issued' && (await client.query('DELETE FROM bank_transfer_claims WHERE invoice_id=$1 AND receipt_id=$2 AND recorded_reference=$3 AND recorded_by=$4',
+    const waiting = (await client.query('SELECT 1 FROM bank_transfer_claims WHERE invoice_id=$1 AND receipt_id=$2 AND recorded_reference=$3 AND recorded_by=$4',
       [invoice.id, claim.receipt_id, claim.recorded_reference, claim.recorded_by])).rowCount
-    if (!removed) throw new CommercialHttpError('transfer_not_pending_review', 409)
-    const due = await extendDue(client, { order, invoice, reviewer, now })
+    if (!waiting) throw new CommercialHttpError('transfer_not_pending_review', 409)
+    await clearRecordedClaim(client, invoice.id)
+    // A card paid the invoice, or the trial ended and closed it, while the transfer waited: there is nothing left to pay or to tell.
+    const due = invoice.status === 'issued' ? await extendDue(client, { order, invoice, reviewer, now }) : null
     await pushTrialEndOn(client, order)
     const step = await recordStep(client, { step: 'transfer.rejected', actor: reviewer, customer_id: order.customer_id, subject: order.id, reason: review.reason_code,
       changes: { amount_minor: { from: null, to: Number(invoice.total_minor) }, review_state: { from: 'pending', to: 'rejected' },
-        ...(due.from.getTime() === due.to.getTime() ? {} : { due_at: { from: due.from.toISOString(), to: due.to.toISOString() } }) }, invoice_id: invoice.id, receipt_id: claim.receipt_id })
-    await notifyRejected(client, { step, order, invoice_id: invoice.id, reason: review.reason_code })
-    return { invoice_id, decision: 'reject', replacement_invoice_id: null, due_at: due.to.toISOString() }
+        ...(!due || due.from.getTime() === due.to.getTime() ? {} : { due_at: { from: due.from.toISOString(), to: due.to.toISOString() } }) }, invoice_id: invoice.id, receipt_id: claim.receipt_id })
+    if (due) await notifyRejected(client, { step, order, invoice_id: invoice.id, reason: review.reason_code })
+    return { invoice_id, decision: 'reject', replacement_invoice_id: null, due_at: due?.to.toISOString() ?? null }
   })
 }
 
@@ -142,16 +151,19 @@ async function reviewActivated(client: PoolClient, { invoice_id, reviewer, revie
 /**
  * The money never arrived. The order is reversed (final: no refund path accepts it), its invoice is credited in full with nothing to pay out,
  * and a replacement order and invoice ask for the same amount. The subscription is not touched: dunning makes it read-only if the replacement
- * is still unpaid when it falls due. Only a delivered order is reversed; one still being delivered is decided when the delivery ends.
+ * is still unpaid when it falls due. An order not delivered yet ends undelivered and its purchase moves to the replacement; one whose delivery
+ * is running, or may have reached the workspace, is decided when the delivery ends.
  */
 async function rejectActivated(client: PoolClient, { order, invoice, attempt, reviewer, reason, now }: LockedInvoice & { attempt: Record<string, any>; reviewer: string; reason: TransferRejectionReason; now: Date }): Promise<TransferReviewResult> {
   await assertCustomerNotRetiring(client, order.customer_id)
   if (order.payment_state !== 'paid' || order.paid_attempt_id !== attempt.id || order.cancelled || invoice.status !== 'paid') throw new CommercialHttpError('order_not_reversible', 409)
-  if (order.fulfillment_state !== 'applied') throw new CommercialHttpError('fulfillment_pending', 409)
   if ((await client.query("SELECT 1 FROM invoice_adjustments WHERE invoice_id=$1 AND status<>'void' AND cause<>'duplicate_payment'", [invoice.id])).rowCount) throw new CommercialHttpError('order_not_reversible', 409)
+  const undelivered = order.fulfillment_state !== 'applied'
+  if (undelivered) await closeUndelivered(client, order)
 
   await client.query("UPDATE payment_attempts SET status='canceled',review_state='rejected',reviewed_by=$2,reviewed_at=now(),review_reason=$3,updated_at=now() WHERE id=$1", [attempt.id, reviewer, reason])
-  await client.query("UPDATE orders SET payment_state='reversed' WHERE id=$1", [order.id])
+  await client.query(`UPDATE orders SET payment_state='reversed',fulfillment_state=CASE WHEN $2 THEN 'failed' ELSE fulfillment_state END,cancelled=$2,
+    fulfillment_retry_at=CASE WHEN $2 THEN NULL ELSE fulfillment_retry_at END WHERE id=$1`, [order.id, undelivered])
   await client.query("UPDATE invoices SET status='credit_pending' WHERE id=$1", [invoice.id])
   const creditNoteId = randomUUID()
   await client.query(`INSERT INTO invoice_adjustments(id,invoice_id,customer_id,kind,reason,amount_minor,currency,exponent,status,created_by,origin,cause)
@@ -162,7 +174,12 @@ async function rejectActivated(client: PoolClient, { order, invoice, attempt, re
     changes: { amount_minor: { from: null, to: Number(invoice.total_minor) }, attempt_id: { from: null, to: attempt.id }, review_state: { from: 'pending', to: 'rejected' },
       order_id: { from: null, to: order.id }, payment_state: { from: 'paid', to: 'reversed' }, invoice_status: { from: 'paid', to: 'credit_pending' }, credit_note_id: { from: null, to: creditNoteId } },
     invoice_id: invoice.id, receipt_id: attempt.receipt_id })
-  const replacement = await issueReplacement(client, { order, dueAt: await replacementDueAt(client, { order, invoice, attempt, now }) })
+  const dueAt = await replacementDueAt(client, { order, invoice, attempt, now })
+  const replacement = await issueReplacement(client, { order, dueAt })
+  if (undelivered) await client.query("UPDATE commercial_branches SET order_id=$2 WHERE order_id=$1 AND state='pending'", [order.id, replacement.order_id])
+  // A trial keeps what it bought until the replacement falls due.
+  await extendTrialUntilOn(client, order, dueAt, reviewer)
+  await pushTrialEndOn(client, order)
   await recordStep(client, { step: 'invoice.replaced', actor: reviewer, customer_id: order.customer_id, subject: invoice.id, reason,
     changes: { replacement_order_id: { from: null, to: replacement.order_id! }, replacement_invoice_id: { from: null, to: replacement.id }, due_at: { from: null, to: replacement.due_at } }, invoice_id: invoice.id })
   await notifyRejected(client, { step, order, invoice_id: replacement.id, reason })

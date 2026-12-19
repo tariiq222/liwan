@@ -1,8 +1,8 @@
 import { tenantRetiringSql } from './tenant-deletion-read.js'
-import { randomUUID } from 'node:crypto'
 import type { Pool } from 'pg'
 import { transaction } from '../db.js'
 import { CommercialHttpError } from './lifecycle.js'
+import { recordSubscriptionState } from './process-log.js'
 import { commercialExpiryDate } from './fulfillment.js'
 import { invoiceDueSql } from './invoice-due.js'
 import { pushCommercialExpiry } from './expiry-push.js'
@@ -25,18 +25,13 @@ export type TenantStatusRunner = (input: { tenant_id: string; status: TenantStat
 /** States a vendor may suspend: the tenant is in use and not already stopped. */
 const SUSPENDABLE = ['active', 'past_due', 'trialing']
 
-async function audited(client: { query: Pool['query'] }, input: { subscription_id: string; actor: string; action: string; reason: string }) {
-  await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',
-    [randomUUID(), input.actor, input.action, input.subscription_id, input.reason, JSON.stringify({})])
-}
-
 /** Vendor action: stop the tenant now. A payment does not lift it; only `resumeSubscription` does. */
 export async function suspendSubscription(pool: Pool, input: { subscription_id: string; reason: string; actor: string }) {
   await transaction(pool, async client => {
-    const updated = await client.query(`UPDATE subscriptions SET suspended_from=state,state='suspended',manual_suspension=true,revision=revision+1
-      WHERE id=$1 AND state = ANY($2::text[]) RETURNING id`, [input.subscription_id, SUSPENDABLE])
-    if (!updated.rowCount) throw new CommercialHttpError('subscription_not_suspendable', 409)
-    await audited(client, { ...input, action: 'subscription.suspended' })
+    const row = (await client.query('SELECT id,customer_id,state FROM subscriptions WHERE id=$1 AND state = ANY($2::text[]) FOR UPDATE', [input.subscription_id, SUSPENDABLE])).rows[0]
+    if (!row) throw new CommercialHttpError('subscription_not_suspendable', 409)
+    await client.query("UPDATE subscriptions SET suspended_from=state,state='suspended',manual_suspension=true,revision=revision+1 WHERE id=$1", [row.id])
+    await recordSubscriptionState(client, { actor: input.actor, subscription: row, to: 'suspended', reason: 'vendor_decision', metadata: { operator_reason: input.reason } })
   })
 }
 
@@ -46,7 +41,7 @@ export async function suspendSubscription(pool: Pool, input: { subscription_id: 
  */
 export async function resumeSubscription(pool: Pool, input: { subscription_id: string; reason: string; actor: string }) {
   await transaction(pool, async client => {
-    const row = (await client.query(`SELECT s.id,p.grace_days,s.suspended_from,s.trial_ends_at IS NOT NULL AND s.trial_outcome IS NULL AS has_expiry,EXISTS (SELECT 1 FROM invoices i WHERE i.subscription_id=s.id AND i.status='issued' AND ${invoiceDueSql('i')} < now()) AS overdue
+    const row = (await client.query(`SELECT s.id,s.customer_id,s.state,p.grace_days,s.suspended_from,s.trial_ends_at IS NOT NULL AND s.trial_outcome IS NULL AS has_expiry,EXISTS (SELECT 1 FROM invoices i WHERE i.subscription_id=s.id AND i.status='issued' AND ${invoiceDueSql('i')} < now()) AS overdue
       FROM subscriptions s LEFT JOIN subscription_revisions sr ON sr.id=s.applied_revision_id
       LEFT JOIN plan_revisions p ON p.id=(sr.snapshot->>'plan_revision_id')::uuid
       WHERE s.id=$1 AND s.state='suspended' FOR UPDATE OF s`, [input.subscription_id])).rows[0]
@@ -63,7 +58,7 @@ export async function resumeSubscription(pool: Pool, input: { subscription_id: s
       const grace = (await client.query('SELECT grace_ends_at FROM subscriptions WHERE id=$1', [input.subscription_id])).rows[0].grace_ends_at
       await pushCommercialExpiry(client, input.subscription_id, commercialExpiryDate(grace, 0))
     }
-    await audited(client, { ...input, action: 'subscription.resumed' })
+    await recordSubscriptionState(client, { actor: input.actor, subscription: row, to: next, reason: 'vendor_decision', metadata: { operator_reason: input.reason } })
   })
 }
 

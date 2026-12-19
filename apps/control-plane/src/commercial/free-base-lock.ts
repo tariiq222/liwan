@@ -5,6 +5,8 @@ import { riyadhDate } from '@liwan/commercial-contracts'
 import type { Principal } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
 import { CommercialHttpError } from './lifecycle.js'
+import { assertNotUnderReview, invoiceUnderReviewSql } from './invoice-due.js'
+import { recordSubscriptionState } from './process-log.js'
 import { cancelOrder } from './orders.js'
 import { paidRenewalInFlight } from './cancellation-rules.js'
 import { holdsFreeBaseLockSql, keptAtTrialEnd, orderFreeBaseLock, trialOutcome } from './free-base.js'
@@ -24,6 +26,7 @@ async function postpone(client: Pick<PoolClient, 'query'>, id: string, now: Date
 /**
  * The vendor's unpaid renewals of the configuration being locked: removed even for a hosted link still in flight, and
  * any later capture goes to automatic refund. `fromPeriodStart` null takes every period. The caller holds the subscription lock.
+ * Refused while a transfer recorded for one of them waits for finance.
  */
 export async function voidUnpaidRenewals(client: PoolClient, subscriptionId: string, fromPeriodStart: string | null) {
   const unpaid = (await client.query(`SELECT o.id,i.id AS invoice_id FROM renewals r
@@ -32,6 +35,7 @@ export async function voidUnpaidRenewals(client: PoolClient, subscriptionId: str
       AND o.payment_state='awaiting_payment' AND o.fulfillment_state='not_started'
     ORDER BY o.id FOR UPDATE OF o,i`, [subscriptionId, fromPeriodStart])).rows
   if (!unpaid.length) return []
+  for (const row of unpaid) await assertNotUnderReview(client, row)
   const orderIds = unpaid.map(row => row.id)
   await client.query('UPDATE orders SET cancelled=true,automatic_refund=true WHERE id=ANY($1::uuid[])', [orderIds])
   await client.query("UPDATE invoices SET status='void' WHERE id=ANY($1::uuid[])", [unpaid.map(row => row.invoice_id)])
@@ -76,7 +80,7 @@ export async function armRefundLock(client: PoolClient, input: { subscription_id
  * The lock starts the new period, so the paid period before it is untouched, and an unpaid renewal invoice of that period is
  * voided (the customer chose to leave, so it is not owed). A change or a paid renewal still being applied is waited for: the
  * renewal's rows are locked first, so a payment settling at the same moment either lands before (and the drop waits) or finds the
- * order cancelled. A
+ * order cancelled. One whose renewal has a transfer waiting for finance is left to the next run. A
  * subscription whose lock is already armed or done is not touched twice: a done lock is re-armed, as a refund does.
  */
 export async function armCancellationLocks(pool: Pool, input: { now: Date; subscription_id?: string }) {
@@ -87,7 +91,7 @@ export async function armCancellationLocks(pool: Pool, input: { now: Date; subsc
   const failures: unknown[] = []
   // One subscription that cannot be armed is reported after the others were: it never stops their locks.
   for (const { id } of due) {
-    try { await armCancellationLock(pool, id, today, input.now) } catch (error) { failures.push(error) }
+    try { await armCancellationLock(pool, id, today, input.now) } catch (error) { if ((error as { code?: string }).code !== 'transfer_review_pending') failures.push(error) }
   }
   if (failures.length) throw failures[0]
   return due.length
@@ -120,7 +124,7 @@ async function armCancellationLock(pool: Pool, id: string, today: string, now: D
   })
 }
 
-/** Re-arm the original lock only after voiding its first invoice. The caller holds the subscription lock. */
+/** Re-arm the original lock only after voiding its first invoice, never while a transfer of it waits for finance. The caller holds the subscription lock. */
 export async function rearmUnpaidTrialLock(client: PoolClient, subscriptionId: string, now: Date) {
   const found = (await client.query(`SELECT l.subscription_id,o.id AS order_id,i.id AS invoice_id,
       EXISTS (SELECT 1 FROM payment_attempts a WHERE a.order_id=o.id
@@ -128,7 +132,7 @@ export async function rearmUnpaidTrialLock(client: PoolClient, subscriptionId: s
     FROM free_base_locks l JOIN renewals r ON r.subscription_id=l.subscription_id AND r.period_start=l.period_start
     JOIN orders o ON o.id=r.order_id JOIN invoices i ON i.id=r.invoice_id
     WHERE l.subscription_id=$1 AND l.state='done' AND l.cause='trial_end' AND o.payment_state='awaiting_payment'
-      AND o.fulfillment_state='not_started' AND NOT o.cancelled AND i.status='issued'
+      AND o.fulfillment_state='not_started' AND NOT o.cancelled AND i.status='issued' AND NOT ${invoiceUnderReviewSql('i.id')}
     FOR UPDATE OF l,o,i`, [subscriptionId])).rows[0]
   if (!found) return false
   if (found.live) return true
@@ -241,6 +245,7 @@ async function settleOrdered(client: PoolClient, sub: Record<string, any>, lock:
       FROM (SELECT COALESCE($2::date,renewal_at) AS renewal_at,CASE WHEN $5 THEN $3 ELSE trial_outcome END AS trial_outcome,$4::jsonb AS paid_through,
         CASE WHEN manual_suspension THEN state ELSE 'active' END AS state FROM subscriptions WHERE id=$1) v WHERE s.id=$1`,
     [sub.id, renewalAt, outcome, JSON.stringify(lock.kept.paid_through), hadTrial])
+    if (sub.state === 'suspended' && !sub.manual_suspension) await recordSubscriptionState(client, { actor: 'system:free-base-lock', subscription: sub, to: 'active', reason: 'free_base' })
     await client.query("UPDATE free_base_locks SET state='done',reason=NULL WHERE subscription_id=$1", [sub.id])
     // Only the cancelled drop ends the request (a partial drop keeps it until what is still paid runs out); any other lock leaves a cancellation standing.
     if (lock.cause === 'cancelled' && !stillPaid && await clearCancellation(client, sub.id)) await client.query(

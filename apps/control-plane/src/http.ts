@@ -48,7 +48,7 @@ import { clientAddressBucket } from './client-address-bucket.js'
 import { isPublicSiteEndpoint, PUBLIC_CONTACT_BODY_LIMIT, publicSiteHandler } from './public-site/http.js'
 import type { Pool, PoolClient } from 'pg'
 import { abandonJobRequestSchema, auditListQuerySchema, operationListStatusSchema, operationRequestSchema, operationsGrantSchema, operationStatusesOf, reasonRequestSchema, retryRequestSchema, sharedBackupListSchema, sharedRestoreApprovalRequestSchema, sharedRestoreApprovalSchema, tenantCreateSchema, type VendorCapability } from '@liwan/commercial-contracts'
-import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
+import { readServiceAssertion, verifyServiceRequest } from '@liwan/commercial-contracts/server'
 import type { Config } from './config.js'
 import { hasUnresolvedMutation, transaction } from './db.js'
 import { claimServiceNonce } from './service-nonces.js'
@@ -97,6 +97,8 @@ function respond(res: ServerResponse, status: number, data: unknown): void {
   res.end(JSON.stringify(data))
 }
 
+/** Receipt bodies held in memory at once, before their signatures can be checked. */
+const MAX_UPLOADS_IN_FLIGHT = 4
 async function bodyBuffer(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
   const chunks: Buffer[] = []
   let size = 0
@@ -207,9 +209,21 @@ export async function resolveTargetLane(config: Config, targetId: string, commer
   return { kind: 'compose-local', target: { kind: 'customer', commercial_mode: 'saas' }, inventoryPath: config.managedInventoryPath, stateDir: config.stateDir, descriptorDigest: digest, descriptorBytes, catalogVersion: release.catalog_version as string, catalogSha256: release.catalog_sha256 as string, allowedOperations: entry.allowed_operations as string[] }
 }
 
+/** What an assertion must be besides signed: from a vendor account, through this installation's console. */
+const fromThisConsole = <T extends { actor: number | 'anonymous'; issuer: string }>(assertion: T | null, config: Config): assertion is T & { actor: number } =>
+  typeof assertion?.actor === 'number' && assertion.issuer === config.installationId
+
+/** Refuses an upload by its headers alone. The signature covers the bytes, so it is still checked over them once they are read. */
+function assertReceivable(req: IncomingMessage, config: Config): void {
+  if (!fromThisConsole(readServiceAssertion({ headers: req.headers }), config)) throw new ApiError(401, 'unauthorized', 'Invalid service assertion')
+  const length = req.headers['content-length']
+  if (!length || !/^[0-9]+$/.test(length)) throw new ApiError(411, 'length_required', 'Content-Length is required')
+  if (Number(length) > RECEIPT_MAX_BYTES) throw new ApiError(413, 'too_large', 'Request body is too large')
+}
+
 async function authorize(pool: Pool, req: IncomingMessage, raw: string | Uint8Array, config: Config): Promise<{ actor: number; capabilities: VendorCapability[]; stepUpFresh: boolean; method: string }> {
   const signed = verifyServiceRequest({ method: req.method ?? '', path: req.url ?? '', body: raw, key: config.key, headers: req.headers })
-  if (!signed || typeof signed.actor !== 'number' || signed.issuer !== config.installationId) throw new ApiError(401, 'unauthorized', 'Invalid service assertion')
+  if (!fromThisConsole(signed, config)) throw new ApiError(401, 'unauthorized', 'Invalid service assertion')
   const actor = signed.actor
   return transaction(pool, async (client) => {
     if (!await claimServiceNonce(client, signed)) throw new ApiError(401, 'unauthorized', 'Replayed service assertion')
@@ -374,6 +388,7 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
   }
   const bffService = signupKey !== config.key && signupIssuer !== config.installationId ? { issuer: signupIssuer, key: signupKey } : {}
   let invitationsInFlight = 0
+  let uploadsInFlight = 0
   const invitationAttempts = new Map<string, { count: number; expiresAt: number }>()
   let invitationCleanupAt = 0
   /** Counts one more attempt under `key` and says whether the budget is spent; the table forgets a window once it has passed. */
@@ -447,8 +462,13 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
         }, signup)
         return respond(res, result.status, result.data)
       }
-      const upload = method === 'POST' && RECEIPT_UPLOAD_PATH.test(pathname)
-        ? { content: await bodyBuffer(req, RECEIPT_MAX_BYTES), media_type: req.headers['content-type'] } : undefined
+      let upload: { content: Buffer; media_type: string | undefined } | undefined
+      if (method === 'POST' && RECEIPT_UPLOAD_PATH.test(pathname)) {
+        assertReceivable(req, config)
+        if (uploadsInFlight >= MAX_UPLOADS_IN_FLIGHT) throw new ApiError(503, 'unavailable', 'Too many uploads in progress')
+        uploadsInFlight++
+        try { upload = { content: await bodyBuffer(req, RECEIPT_MAX_BYTES), media_type: req.headers['content-type'] } } finally { uploadsInFlight-- }
+      }
       const raw = upload ? '' : await bodyBytes(req)
       const adminResponse = await adminAuthHttp(pool, config, { webauthn: deps?.webauthn ?? defaultWebAuthn }, { method, pathname, path, raw, headers: req.headers, remoteAddress: req.socket.remoteAddress })
       if (adminResponse) {

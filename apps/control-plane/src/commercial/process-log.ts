@@ -38,6 +38,12 @@ export async function recordStep(client: Pick<PoolClient, 'query'>, input: StepI
   return id
 }
 
+/** The step of a subscription that went read-only, or works again. */
+export const recordSubscriptionState = (client: Pick<PoolClient, 'query'>, { actor, subscription, to, reason, invoice_id, metadata }: Pick<StepInput, 'actor' | 'reason' | 'invoice_id' | 'metadata'> & {
+  subscription: Record<string, any>; to: string
+}) => recordStep(client, { step: to === 'suspended' ? 'subscription.suspended' : 'subscription.resumed', actor, customer_id: subscription.customer_id, subject: subscription.id, reason,
+  changes: { subscription_state: { from: subscription.state, to } }, invoice_id, metadata })
+
 /** A customer's steps, newest first. Actor names are resolved now, so a renamed account reads with its current name. */
 export async function processLog(pool: Pool, customerId: string, page: number): Promise<ProcessLogList> {
   const [rows, count] = await Promise.all([

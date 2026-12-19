@@ -1,6 +1,6 @@
 import type { Pool } from 'pg'
 import { daysBetween, riyadhDate } from '@liwan/commercial-contracts'
-import { transferUnderReviewSql } from './invoice-due.js'
+import { trialHeldSql } from './invoice-due.js'
 import type { MailAdapter } from './mail-adapter.js'
 import { sendMail, type MailBlock, type MailContent } from './mail-layout.js'
 import { completeOutbox, enqueueOutbox, failOutbox, leaseOutboxRow, releaseOutbox } from './outbox.js'
@@ -25,7 +25,7 @@ export async function sendTrialNotices(pool: Pool, input: { now: Date; mail: Mai
     FROM subscriptions s JOIN subscription_revisions sr ON sr.id=s.applied_revision_id
     JOIN plan_revisions p ON p.id=(sr.snapshot->>'plan_revision_id')::uuid
     JOIN customers c ON c.id=s.customer_id
-    WHERE s.state='trialing' AND s.trial_ends_at IS NOT NULL AND NOT ${transferUnderReviewSql('s.id')} ORDER BY s.id`)).rows
+    WHERE s.state='trialing' AND s.trial_ends_at IS NOT NULL AND NOT ${trialHeldSql('s.id')} ORDER BY s.id`)).rows
   let sent = 0
   for (const row of rows) {
     if (input.signal?.aborted) return sent

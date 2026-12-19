@@ -1,9 +1,10 @@
 import type { PoolClient } from 'pg'
 import { riyadhDate } from '@liwan/commercial-contracts'
+import type { SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
 import { randomUUID } from 'node:crypto'
 import { dateOnly } from './date-only.js'
 import { pushCommercialExpiry } from './expiry-push.js'
-import { invoiceUnderReviewSql, transferUnderReviewSql } from './invoice-due.js'
+import { claimUnderReviewSql, trialHeldSql } from './invoice-due.js'
 import { CommercialHttpError } from './lifecycle.js'
 
 export const trialCheckoutPrefix = 'trial-checkout:'
@@ -14,7 +15,7 @@ export const collectsFirstPeriodSql = (orderId: string) => `EXISTS (SELECT 1 FRO
 
 /** A checkout whose invoice keeps its own terms past its day: a transfer of it waits for finance, or was rejected and left the customer days to pay. */
 const keepsCheckoutSql = (orderId: string) => `EXISTS (SELECT 1 FROM invoices i WHERE i.order_id=${orderId} AND (
-  EXISTS (SELECT 1 FROM invoice_due_extensions x WHERE x.invoice_id=i.id) OR ${invoiceUnderReviewSql('i.id')}))`
+  EXISTS (SELECT 1 FROM invoice_due_extensions x WHERE x.invoice_id=i.id) OR ${claimUnderReviewSql('i.id')}))`
 
 /** Reuse the existing payment lock order. The callers hold the subscription row. */
 export async function trialCheckoutOn(client: PoolClient, subscriptionId: string) {
@@ -40,7 +41,7 @@ export async function voidTrialCheckoutOn(client: PoolClient, order: { id: strin
  */
 export async function isTrialCheckoutPayable(client: PoolClient, order: { id: string; subscription_id: string; target_revision_id: string },
   now: Date, openedAt: Date = now) {
-  const row = (await client.query(`SELECT s.state,s.trial_ends_at,s.manual_suspension,s.target_revision_id,r.period_start::text AS checkout_day,${keepsCheckoutSql('r.order_id')} AS kept,${transferUnderReviewSql('s.id')} AS waiting
+  const row = (await client.query(`SELECT s.state,s.trial_ends_at,s.manual_suspension,s.target_revision_id,r.period_start::text AS checkout_day,${keepsCheckoutSql('r.order_id')} AS kept,${claimUnderReviewSql('r.invoice_id')} AS waiting
     FROM subscriptions s JOIN renewals r ON r.subscription_id=s.id AND r.order_id=$2 WHERE s.id=$1`,
   [order.subscription_id, order.id])).rows[0]
   return Boolean(row?.state === 'trialing' && !row.manual_suspension && row.target_revision_id === order.target_revision_id &&
@@ -74,6 +75,18 @@ export async function extendTrialUntilOn(client: PoolClient, order: { id: string
 export async function pushTrialEndOn(client: PoolClient, order: { id: string; subscription_id: string }) {
   const trial = (await client.query("SELECT trial_ends_at FROM subscriptions WHERE id=$1 AND state='trialing' AND trial_ends_at IS NOT NULL", [order.subscription_id])).rows[0]
   if (trial) await pushTrialExpiryOn(client, order, trial.trial_ends_at)
+}
+
+/**
+ * A delivery ended: when the trial deadline changed while it ran and no push of the new one could be queued then, or the one queued names the
+ * configuration the delivery replaced, the deadline is sent again. Any other newer push carries it already.
+ */
+export async function pushTrialEndIfStale(client: PoolClient, delivered: SharedReconfigureJob['authority']) {
+  const trial = (await client.query(`SELECT s.id,s.trial_ends_at,${trialHeldSql('s.id')} AS held,EXISTS (SELECT 1 FROM shared_jobs j WHERE j.control_tenant_id=s.tenant_id
+      AND j.state IN ('queued','running') AND j.payload->>'origin'='trial-end' AND j.payload->'authority'->>'target_revision_id'=s.applied_revision_id::text) AS pushing
+    FROM orders o JOIN subscriptions s ON s.id=o.subscription_id WHERE o.id=$1 AND s.state='trialing' AND s.trial_ends_at IS NOT NULL`, [delivered.order_id])).rows[0]
+  if (!trial || trial.pushing || (trial.held ? null : new Date(trial.trial_ends_at).toISOString()) === (delivered.trial_ends_at ?? null)) return
+  await pushTrialEndOn(client, { id: delivered.order_id, subscription_id: trial.id })
 }
 
 /**

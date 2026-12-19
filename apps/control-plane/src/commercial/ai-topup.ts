@@ -5,6 +5,7 @@ import { AI_TOPUP_CURRENCY, AI_TOPUP_EXPONENT, AI_UNITS_MAX, sarMinorToAiUnits, 
 import { transaction } from '../db.js'
 import { audit, CommercialHttpError, type CommercialActor } from './lifecycle.js'
 import { billingSettings } from './billing-settings.js'
+import { assertNotUnderReview } from './invoice-due.js'
 import { queueProviderRefund, refundWindow } from './settlements.js'
 import { actorLabel } from '../admin-auth/grants.js'
 import { aiBillingSettings, assertTopupUnused, grantedUnits, markTopupRefunded } from './ai-ledger.js'
@@ -45,6 +46,7 @@ export async function refundTopup(pool: Pool, { order_id, actor, reason, units_u
     const invoice = (await client.query('SELECT * FROM invoices WHERE order_id=$1 FOR UPDATE', [order_id])).rows[0]
     const topup = (await client.query('SELECT * FROM ai_topups WHERE order_id=$1 FOR UPDATE', [order_id])).rows[0]
     if (!topup || !invoice) throw new CommercialHttpError('not_found', 404)
+    await assertNotUnderReview(client, { invoice_id: invoice.id }, 'payment')
     if (topup.refunded_at) throw new CommercialHttpError('refund_already_requested', 409)
     const noted = await client.query("SELECT 1 FROM invoice_adjustments WHERE invoice_id=$1 AND kind='credit_note' AND status<>'void'", [invoice.id])
     if (noted.rowCount) throw new CommercialHttpError('refund_already_requested', 409)

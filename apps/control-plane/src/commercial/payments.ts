@@ -17,6 +17,7 @@ import { AI_BALANCE_LIMIT_EXCEEDED, scheduleFulfillmentRecovery } from './paid-f
 import type { ReturnOrigin } from './return-origin.js'
 import { onRenewalPaid, resumePaidSubscription } from './renewals.js'
 import { failSavedCardAttempt } from './saved-card-failure.js'
+import { assertNotUnderReview } from './invoice-due.js'
 import { isPaidFirstOrder, requireReachableManager } from './orders.js'
 import { searchUnreportedFormPayment, FORM_SEARCH_MIN_AGE_MS } from './form-payment-search.js'
 import { FORM_ATTEMPT_LIFETIME_MS, LIVE_ATTEMPT_STATUSES, lockSettlement, assertAutoRenewAllowed, callbackWithSecret, cancelIntentQuietly, closeUnpaidFormAttempt, formSession, intentMayHoldPayment,
@@ -111,8 +112,7 @@ async function apply(client: PoolClient, event: ProviderEvent, now = new Date())
     }
     return 'ignored'
   }
-  // A replacement order collects the money of an order that was delivered before its transfer was rejected: there is nothing left to deliver.
-  const delivered = Boolean(order.replaces_order_id) && next.payment_state === 'paid'
+  const delivered = next.payment_state === 'paid' && await alreadyDelivered(client, order)
   await client.query('UPDATE orders SET payment_state=$2,fulfillment_state=$3 WHERE id=$1', [order.id, next.payment_state, delivered ? 'applied' : next.fulfillment_state])
   if (event.status === 'succeeded') {
     // succeeded_at is the immutable moment the money arrived: the first value wins, and later updates never move the
@@ -127,6 +127,8 @@ async function apply(client: PoolClient, event: ProviderEvent, now = new Date())
       // An AI top-up joins the ledger in the same transaction that settles its payment, before fulfilment is queued.
       const topup = await recordPaidTopup(client, order)
       if (topup === 'over_cap') {
+        // A transfer nobody confirmed is refused instead: there is no money to credit back.
+        if (attempt.review_state === 'pending') throw new CommercialHttpError('order_not_payable', 409)
         // The purchase would take the customer past what an entitlement can carry. The webhook is still acknowledged: the
         // paid order is failed like any paid order that cannot be fulfilled, which credits the money back.
         const started = nextOrderState({ ...order, ...next } as OrderStateInput, { type: 'fulfillment_started' })
@@ -135,8 +137,8 @@ async function apply(client: PoolClient, event: ProviderEvent, now = new Date())
         // The refusal is permanent: recovery must release the order and queue the provider refund, never retry it into a delivery without the top-up.
         await scheduleFulfillmentRecovery(client, order, AI_BALANCE_LIMIT_EXCEEDED)
       } else {
+        if (order.replaces_order_id) await resumePaidSubscription(client, order.subscription_id)
         if (delivered) {
-          await resumePaidSubscription(client, order.subscription_id)
           if (topup === 'recorded') await pushAiEntitlement(client, order.customer_id)
         } else await enqueueOutbox(client, { kind: 'fulfillment.enqueue', aggregate_id: order.id, dedupe_key: order.target_revision_id,
           payload: { order_id: order.id, subscription_id: order.subscription_id, target_revision_id: order.target_revision_id } })
@@ -155,6 +157,17 @@ async function apply(client: PoolClient, event: ProviderEvent, now = new Date())
     await noticeRefund(client, order, attempt, event)
   }
   return 'accepted'
+}
+
+/**
+ * Whether the order collects the money of one that was delivered before its transfer was rejected, so there is nothing left to deliver. What a
+ * trial bought while that money was owed is gone once the trial's end dropped it: paying then buys it again, or is credited back.
+ */
+async function alreadyDelivered(client: PoolClient, order: any): Promise<boolean> {
+  if (!order.replaces_order_id) return false
+  return (await client.query(`SELECT 1 FROM orders r WHERE r.id=$1 AND r.fulfillment_state='applied' AND (r.kind='renewal' OR NOT EXISTS (
+    SELECT 1 FROM free_base_locks l JOIN orders lo ON lo.id=l.order_id WHERE l.subscription_id=r.subscription_id AND l.state IN ('ordered','done')
+      AND l.cause IN ('trial_end','first_invoice_unpaid') AND lo.created_at>$2))`, [order.replaces_order_id, order.created_at])).rowCount === 1
 }
 
 /**
@@ -285,16 +298,29 @@ async function closeSiblingAttempts(pool: Pool, adapter: PaymentAdapter, paid: P
   const siblings = (await pool.query(`SELECT s.* FROM payment_attempts a JOIN payment_attempts s ON s.order_id=a.order_id AND s.id<>a.id
     WHERE a.provider=$1 AND a.provider_ref=$2 AND a.status='succeeded' AND s.status IN ('created','redirected','pending','unknown')`,
   [paid.provider, paid.provider_ref])).rows
-  for (const sibling of siblings) {
-    if (sibling.kind === 'form') { await closeUnpaidFormAttempt(pool, adapter, sibling, 'order_paid'); continue }
-    if (!sibling.provider_ref || sibling.provider !== adapter.provider || sibling.mode !== adapter.mode || !adapter.cancelAttempt) continue
+  await closeAttempts(pool, adapter, siblings, 'order_paid')
+}
+
+/**
+ * Sales recorded a transfer that waits for finance: the card forms and hosted links still open for the order are closed, so the customer does not
+ * pay twice. One that cannot be closed stays live for the reconciler, and a payment that still arrives settles the order beside the review.
+ */
+export async function closeAttemptsForReview(pool: Pool, adapter: PaymentAdapter, orderId: string) {
+  const open = (await pool.query("SELECT * FROM payment_attempts WHERE order_id=$1 AND kind IN ('form','hosted_invoice') AND status = ANY($2::text[])", [orderId, LIVE_ATTEMPT_STATUSES])).rows
+  await closeAttempts(pool, adapter, open, 'method_changed')
+}
+
+async function closeAttempts(pool: Pool, adapter: PaymentAdapter, attempts: any[], reason: 'order_paid' | 'method_changed') {
+  for (const attempt of attempts) {
+    if (attempt.kind === 'form') { await closeUnpaidFormAttempt(pool, adapter, attempt, reason); continue }
+    if (!attempt.provider_ref || attempt.provider !== adapter.provider || attempt.mode !== adapter.mode || !adapter.cancelAttempt) continue
     try {
-      await adapter.cancelAttempt(sibling.provider_ref)
-      await pool.query("UPDATE payment_attempts SET status='canceled',updated_at=now() WHERE id=$1 AND status IN ('created','redirected','pending','unknown')", [sibling.id])
+      await adapter.cancelAttempt(attempt.provider_ref)
+      await pool.query("UPDATE payment_attempts SET status='canceled',updated_at=now() WHERE id=$1 AND status IN ('created','redirected','pending','unknown')", [attempt.id])
     } catch (error) {
       // The invoice stays payable until it expires; a payment on it later is recorded by the duplicate-charge path,
       // and the reconciler cancels it once it looks the attempt up again.
-      console.error('[payments] could not cancel sibling attempt %s (%s)', sibling.id, logCode(error))
+      console.error('[payments] could not cancel open attempt %s (%s)', attempt.id, logCode(error))
     }
   }
 }
@@ -395,6 +421,7 @@ function reserveAttempt(pool: Pool, input: AttemptInput, attemptId: string, spec
     const order = (await client.query('SELECT * FROM orders WHERE id=$1 AND customer_id=$2 FOR UPDATE', [input.order_id,input.customer_id])).rows[0]
     if (!order) throw new CommercialHttpError('not_found', 404)
     if (order.payment_state !== 'awaiting_payment' || order.cancelled) throw new CommercialHttpError('payment_not_awaiting', 409)
+    await assertNotUnderReview(client, { order_id: order.id })
     if (isTrialCheckout(order) && !await isTrialCheckoutPayable(client, order, input.now ?? new Date()))
       throw new CommercialHttpError('trial_checkout_expired', 409)
 
@@ -457,17 +484,23 @@ async function createHostedAttempt(pool: Pool, input: AttemptInput) {
     return paymentAttemptView((await pool.query('SELECT * FROM payment_attempts WHERE id=$1', [reservation.row.id])).rows[0])
   }
   const row = reservation.row
+  let opened
   try {
     const created = await input.adapter.createAttempt({ attempt_id: row.id,order_id: row.order_id,
       amount: { minor: Number(row.amount_minor),currency: row.currency,exponent: row.exponent }, description: `LiwanOS order ${row.order_id}`,
       success_url: url, back_url: url, callback_url: url, expires_at: new Date(Date.now()+HOSTED_ATTEMPT_LIFETIME_MS).toISOString() })
-    const updated = await pool.query(`UPDATE payment_attempts SET provider_ref=$2,redirect_url=$3,
-      status=CASE WHEN status='created' THEN 'redirected' ELSE status END,updated_at=now() WHERE id=$1 RETURNING *`, [row.id,created.provider_ref,created.redirect_url])
-    return paymentAttemptView(updated.rows[0])
+    opened = (await pool.query(`UPDATE payment_attempts SET provider_ref=$2,redirect_url=$3,
+      status=CASE WHEN status='created' THEN 'redirected' ELSE status END,updated_at=now() WHERE id=$1 RETURNING *`, [row.id,created.provider_ref,created.redirect_url])).rows[0]
   } catch {
     await pool.query("UPDATE payment_attempts SET status='unknown',updated_at=now() WHERE id=$1 AND status='created'", [row.id])
     throw new CommercialHttpError('payment_unknown', 503)
   }
+  // A transfer recorded while the link was being made found nothing to close at the provider.
+  try { await assertNotUnderReview(pool, { order_id: row.order_id }) } catch (error) {
+    await closeAttemptsForReview(pool, input.adapter, row.order_id)
+    throw error
+  }
+  return paymentAttemptView(opened)
 }
 
 /**

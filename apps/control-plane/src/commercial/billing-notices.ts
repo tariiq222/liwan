@@ -7,7 +7,7 @@ import { holdsFreeBaseLockSql, owesAtRenewal } from './free-base.js'
 import { collectsFirstPeriodSql } from './trial-checkout.js'
 import { CARD_EXPIRY_NOTICE_DAYS, RENEWAL_NOTICE_DAYS, SUSPENSION_NOTICE_DAYS, chargeDueOn } from './notice-timings.js'
 import { MIN_CHARGE_MINOR } from './payment-adapter.js'
-import { invoiceDueSql, transferUnderReviewSql } from './invoice-due.js'
+import { invoiceDueSql, invoiceHeldSql } from './invoice-due.js'
 import { workspaceCard, workspaceOrigin, type ReturnOrigin } from './return-origin.js'
 
 export const BILLING_NOTICE_KIND = 'billing.notice'
@@ -77,7 +77,7 @@ export async function queueScheduledBillingNotices(pool: Pool, now: Date): Promi
   const ending = (await pool.query(`SELECT s.id,s.grace_ends_at,p.grace_days FROM subscriptions s
     JOIN subscription_revisions sr ON sr.id=s.applied_revision_id JOIN plan_revisions p ON p.id=(sr.snapshot->>'plan_revision_id')::uuid
     WHERE s.state='past_due' AND NOT s.manual_suspension AND s.grace_ends_at IS NOT NULL AND p.auto_suspend
-    AND NOT ${holdsFreeBaseLockSql('s')} AND NOT ${transferUnderReviewSql('s.id')} ORDER BY s.id`)).rows
+    AND NOT ${holdsFreeBaseLockSql('s')} AND NOT ${graceHeldSql('s.id')} ORDER BY s.id`)).rows
   for (const row of ending) {
     const graceEnds = riyadhDate(new Date(row.grace_ends_at))
     const daysLeft = daysBetween(today, graceEnds)
@@ -247,14 +247,17 @@ export function billingNotice(payload: Payload, daysLeft: number, facts: Partial
     blocks: [...body.blocks, ...(origin && payload.type !== 'transfer_rejected' ? [{ type: 'button', ar: SUBSCRIPTION_PAGE.ar, en: SUBSCRIPTION_PAGE.en, url: `${origin}/subscription` } as const] : []), ...workspaceCard(name, origin)] }
 }
 
+/** Whether the running grace leads nowhere now: every overdue invoice of the subscription is held by the review of its transfer. */
+const graceHeldSql = (subscriptionId: string) => `(SELECT COALESCE(bool_and(${invoiceHeldSql('gi.id')}),false) FROM invoices gi WHERE gi.subscription_id=${subscriptionId} AND gi.status='issued' AND ${invoiceDueSql('gi')} < now())`
+
 type Context = { customer_id: string; customer_name: string; trial_ends_at: Date | null; invoice: { number: string | null; period_start: string; period_end: string; subtotal_minor: string; tax_minor: string; total_minor: string; currency: string; exponent: number } | null; admin_login: string | null; state: string; manual_suspension: boolean; renewal_on: string | null; grace_ends_at: Date | null
-  pricing: any; auto_suspend: boolean; grace_days: number; plan_allows: boolean; locked: boolean; under_review: boolean; invoice_status: string | null; invoice_issued_at: Date | null; invoice_due_at: Date | null
+  pricing: any; auto_suspend: boolean; grace_days: number; plan_allows: boolean; locked: boolean; held: boolean; invoice_status: string | null; invoice_issued_at: Date | null; invoice_due_at: Date | null
   saved_attempts: number; auto_renew: boolean; charges_invoice: boolean; renewal_amount: Money | null
   card_id: string | null; card_provider: string | null; card_mode: string | null; card_brand: string | null; card_last_four: string | null; card_exp_month: number | null; card_exp_year: number | null }
 
 async function contextOf(pool: Pool, payload: Payload): Promise<Context | undefined> {
   return (await pool.query(`SELECT c.id AS customer_id,c.name AS customer_name,c.admin_login,s.trial_ends_at,s.state,s.manual_suspension,s.renewal_at::text AS renewal_on,s.grace_ends_at,sr.snapshot->'pricing' AS pricing,
-      COALESCE(p.auto_suspend,false) AS auto_suspend,COALESCE(p.grace_days,0) AS grace_days,COALESCE(p.auto_renew_allowed,false) AS plan_allows,${holdsFreeBaseLockSql('s')} AS locked,${transferUnderReviewSql('s.id')} AS under_review,
+      COALESCE(p.auto_suspend,false) AS auto_suspend,COALESCE(p.grace_days,0) AS grace_days,COALESCE(p.auto_renew_allowed,false) AS plan_allows,${holdsFreeBaseLockSql('s')} AS locked,CASE WHEN $2::uuid IS NULL THEN ${graceHeldSql('s.id')} ELSE ${invoiceHeldSql('$2::uuid')} END AS held,
       (SELECT i.status FROM invoices i WHERE i.id=$2::uuid) AS invoice_status,(SELECT i.created_at FROM invoices i WHERE i.id=$2::uuid) AS invoice_issued_at,
       (SELECT ${invoiceDueSql('i')} FROM invoices i WHERE i.id=$2::uuid) AS invoice_due_at,
       (SELECT json_build_object('number',i.number,'period_start',i.period_start::text,'period_end',i.period_end::text,'subtotal_minor',i.subtotal_minor,
@@ -317,8 +320,8 @@ function stillTrue(payload: Payload, ctx: Context, today: string): boolean {
     case 'payment_received': return ctx.invoice_status === 'paid'
     case 'payment_refunded': return ctx.state !== 'cancelled'
     case 'suspended': return ctx.state === 'suspended' && !ctx.manual_suspension
-    case 'overdue': return ctx.state === 'past_due' && !ctx.under_review && !ctx.manual_suspension && !ctx.locked && ctx.invoice_status === 'issued'
-    case 'suspension_warning': return ctx.state === 'past_due' && !ctx.under_review && !ctx.manual_suspension && !ctx.locked && ctx.auto_suspend && !!ctx.grace_ends_at
+    case 'overdue': return ctx.state === 'past_due' && !ctx.held && !ctx.manual_suspension && !ctx.locked && ctx.invoice_status === 'issued'
+    case 'suspension_warning': return ctx.state === 'past_due' && !ctx.held && !ctx.manual_suspension && !ctx.locked && ctx.auto_suspend && !!ctx.grace_ends_at
       && riyadhDate(ctx.grace_ends_at) === payload.grace_ends_on && daysBetween(today, payload.grace_ends_on!) >= 1
     case 'renewal_upcoming': return ctx.state === 'active' && !ctx.manual_suspension && !ctx.locked && owesAtRenewal(ctx.pricing)
       && ctx.renewal_on === payload.renewal_on && daysBetween(today, payload.renewal_on!) >= 1

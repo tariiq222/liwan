@@ -28,7 +28,7 @@ import { recoverPaidFulfillment } from '../commercial/paid-fulfillment-recovery.
 import { processRefundOutbox, refundCreditNote } from '../commercial/settlements.js'
 import { recoverCommercialSystemJobs } from '../shared/commercial-recovery.js'
 import { trialEndPreview } from '../commercial/trial-preview.js'
-import { claimBankTransfer } from '../commercial/bank-transfer.js'
+import { claimBankTransfer, confirmBankTransfer } from '../commercial/bank-transfer.js'
 import { uploadReceipt } from '../commercial/receipts.js'
 import { recordSalesTransfer, reviewTransfer } from '../commercial/transfer-review.js'
 import { chargeSavedCards } from '../commercial/saved-card-charges.js'
@@ -500,7 +500,7 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
     adapter.settle(providerRef, 'succeeded')
     await handleProviderEvent(pool, { provider: 'simulator', rawBody: adapter.webhookBody(providerRef), headers: {}, adapter, now: at })
   }
-  const orderRow = async (id: string) => (await pool.query('SELECT cancelled,payment_state FROM orders WHERE id=$1', [id])).rows[0]
+  const orderRow = async (id: string) => (await pool.query('SELECT * FROM orders WHERE id=$1', [id])).rows[0]
 
   it('reissues a checkout the next day, refunds a late capture of the first one and keeps the new one payable', async () => {
     const f = await endedTrial()
@@ -593,6 +593,79 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
       await lapse(f, new Date(due.getTime() + 60_000))
       expect((await row(f.subscription)).state).toBe('active')
       expect((await pool.query('SELECT status FROM invoices WHERE id=$1', [invoice.id])).rows[0].status).toBe('void')
+    })
+    it('a second recording after a rejection holds nothing: the trial lapses on the date the rejection set, and an approval after it sends the money back', async () => {
+      const { f, order, invoice, record, review } = await waiting()
+      const due = new Date((await review({ decision: 'reject', reason_code: 'not_received' })).due_at!)
+      vi.mocked(pushCommercialExpiry).mockClear()
+      await record()
+      expect((await pool.query("SELECT payload->'authority'->>'trial_ends_at' AS ends FROM shared_jobs WHERE control_tenant_id=$1 AND state='queued' ORDER BY created_at DESC,id LIMIT 1", [f.tenant])).rows[0].ends).toBe(due.toISOString())
+      await expect(endTrial(pool, { subscription_id: f.subscription, reason: 'End it', actor: '7', now: new Date() })).rejects.toMatchObject({ status: 409, code: 'transfer_review_pending' })
+      await lapse(f, new Date(due.getTime() - 60_000))
+      expect((await row(f.subscription)).state).toBe('trialing')
+      expect((await lapse(f, new Date(due.getTime() + 60_000))).lapsed).toEqual([f.subscription])
+      expect((await attention(pool, true)).items.filter(i => i.kind === 'transfer_review_pending').map(i => i.invoice_id)).toContain(invoice.id)
+      await review({ decision: 'approve' })
+      expect(await orderRow(order.id)).toMatchObject({ cancelled: true, payment_state: 'refund_pending' })
+      await processRefundOutbox(pool, adapter)
+      expect((await pool.query('SELECT cause,status FROM invoice_adjustments WHERE invoice_id=$1', [invoice.id])).rows).toEqual([{ cause: 'payment_after_cancellation', status: 'pending' }])
+    })
+
+    describe('an add-on bought during the trial, activated on record, then rejected', () => {
+      /** Five users, delivered, with the review still pending. */
+      async function bought() {
+        const f = await endedTrial(), { order } = await change(f, { requested_users: 5 }, beforeEnd, false)
+        const invoice = (await pool.query('SELECT * FROM invoices WHERE order_id=$1', [order.id])).rows[0]
+        const { receipt } = await uploadReceipt(pool, { invoice_id: invoice.id, content: Buffer.from(`%PDF-1.7 ${randomUUID()}`), media_type: 'application/pdf', actor: SALES })
+        await recordSalesTransfer(pool, { invoice_id: invoice.id, actor: SALES, body: { receipt_id: receipt.id, reference: `TRF-${randomUUID().slice(0, 12)}`, amount: Number(invoice.total_minor), value_date: riyadhDate(new Date()) } })
+        expect(await runJob(order.id, okRunner)).toMatchObject({ state: 'verified' })
+        const result = await reviewTransfer(pool, { invoice_id: invoice.id, reviewer: FINANCE, review: { decision: 'reject', reason_code: 'not_received' } })
+        const next = (await pool.query('SELECT * FROM invoices WHERE id=$1', [result.replacement_invoice_id])).rows[0]
+        const pay = () => confirmBankTransfer(pool, { invoice_id: next.id, operator: FINANCE, reference: `TRF-${randomUUID().slice(0, 12)}`, amount: Number(next.total_minor), value_date: riyadhDate(new Date()) })
+        return { f, order, next, due: new Date(result.due_at!), pay }
+      }
+      /** The last deadline job of the tenant, run as the worker would. */
+      async function deadline(f: Fixture) {
+        const job = (await pool.query("SELECT id,payload->'authority'->>'trial_ends_at' AS ends FROM shared_jobs WHERE control_tenant_id=$1 AND payload->>'origin'='trial-end' AND state='queued'", [f.tenant])).rows
+        expect(job).toHaveLength(1)
+        expect(await runSubscriptionReconfigure(pool, job[0].id, okRunner)).toMatchObject({ state: 'verified' })
+        return new Date(job[0].ends)
+      }
+      it('keeps the trial, here and in the workspace, until the replacement is due, and later extensions arrive too', async () => {
+        const { f, due } = await bought()
+        expect(await row(f.subscription)).toMatchObject({ state: 'trialing', trial_ends_at: due })
+        expect(await deadline(f)).toEqual(due)
+        const extended = await extendTrial(pool, { subscription_id: f.subscription, days: 2, reason: 'More time', actor: '7' })
+        expect(await deadline(f)).toEqual(new Date(extended.trial_ends_at))
+      })
+      it('paid in time, the add-on stays and survives the trial end', async () => {
+        const { f, next, due, pay } = await bought(); await pay()
+        expect(await orderRow(next.order_id)).toMatchObject({ payment_state: 'paid', fulfillment_state: 'applied' })
+        await lapse(f, new Date(due.getTime() + 60_000)); await lower(f, new Date(due.getTime() + 60_000))
+        expect((await lapseRow(f.subscription)).kept.kept.paid_users).toBe(2)
+      })
+      it('paid after the trial end dropped it, the money is credited back and never taken for nothing', async () => {
+        const { f, next, due, pay } = await bought(), after = new Date(due.getTime() + 60_000)
+        await deadline(f)
+        await lapse(f, after); await lock(f, after)
+        expect((await lapseRow(f.subscription)).kept.kept.paid_users).toBe(0)
+        await pay()
+        expect((await orderRow(next.order_id)).fulfillment_state).not.toBe('applied')
+        for (let pass = 0; pass < 20 && (await orderRow(next.order_id)).fulfillment_state === 'queued'; pass++) await processFulfillmentOutbox(pool, { limit: 100 })
+        await recoverPaidFulfillment(pool, new Date(Date.now() + HOUR_MS))
+        expect(await orderRow(next.order_id)).toMatchObject({ payment_state: 'refund_pending', cancelled: true })
+        expect((await pool.query('SELECT cause,status FROM invoice_adjustments WHERE invoice_id=$1', [next.id])).rows).toEqual([{ cause: 'fulfillment_failure', status: 'pending' }])
+      })
+    })
+    it('a deadline that changed while a delivery ran is sent again after it', async () => {
+      const f = await endedTrial(), { order } = await change(f, { requested_users: 5 }, beforeEnd)
+      let wanted!: Date
+      expect(await runJob(order.id, async input => {
+        wanted = new Date((await extendTrial(pool, { subscription_id: f.subscription, days: 5, reason: 'More time', actor: '7' })).trial_ends_at)
+        return okRunner(input)
+      })).toMatchObject({ state: 'verified' })
+      const last = (await pool.query("SELECT payload->'authority' AS a FROM shared_jobs WHERE control_tenant_id=$1 AND state='queued' ORDER BY created_at DESC,id LIMIT 1", [f.tenant])).rows[0].a
+      expect(last).toMatchObject({ trial_ends_at: wanted.toISOString(), target_revision_id: (await orderRow(order.id)).target_revision_id })
     })
     it("the customer's own unconfirmed claim holds nothing: the trial ends on its day", async () => {
       const f = await endedTrial()

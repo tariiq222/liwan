@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { assertNotUnderReview } from './invoice-due.js'
 import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
 import { transaction } from '../db.js'
@@ -330,11 +331,12 @@ async function creditProviderRefund(client: PoolClient, payload: any): Promise<s
   return null
 }
 
-/** Caller owns the transaction. Paid invoices and their lines are never erased. */
+/** Caller owns the transaction. Paid invoices and their lines are never erased, and money finance has not confirmed is never credited back. */
 export async function recordFulfillmentFailure(client: PoolClient, { order_id, reason, actor }: {
   order_id: string; reason: string; actor: CommercialActor | string
 }) {
   if (reason.trim().length < 3) throw new Error('reason_required')
+  await assertNotUnderReview(client, { order_id }, 'payment')
   const invoices = await client.query("SELECT * FROM invoices WHERE order_id=$1 AND status IN ('paid','credit_pending') FOR UPDATE", [order_id])
   const ids: string[] = []
   for (const invoice of invoices.rows) {
@@ -389,6 +391,8 @@ export async function recordRefundIn(client: PoolClient, { adjustment_id, actor,
   if (note.kind === 'credit_note' && note.status === 'refunded' && note.refund_reference === request.external_reference) return adjustmentView(note)
   if (note.kind !== 'credit_note' || note.status !== 'pending') throw new CommercialHttpError('credit_note_not_pending', 409)
   if (!automatic && (await systemRefunds(client, [note.id])).get(note.id)?.status === 'pending') throw new CommercialHttpError('refund_in_progress', 409)
+  // The operator pays nothing back for money finance has not confirmed. A worker's refund already left the provider, and a duplicate note is another payment's money: both are always recorded.
+  if (!automatic && note.cause !== 'duplicate_payment') await assertNotUnderReview(client, note, 'payment')
   // Every recording on one invoice goes through this gate first, so the over-credit check below reads what the recording before it committed.
   // The gate is taken before the subscription and invoice locks and no other path takes it, so it adds no lock-order edge among them.
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`commercial-refund-credit:${note.invoice_id}`])
@@ -560,7 +564,7 @@ export async function requestInvoiceRefund(pool: Pool, { invoice_id, actor, reas
       if (delivering.rowCount) throw new CommercialHttpError('fulfillment_pending', 409)
     }
     // Money nobody confirmed is not refunded: finance decides the recorded transfer first, and a rejected one never reaches a refund.
-    if ((await client.query("SELECT 1 FROM payment_attempts WHERE invoice_id=$1 AND review_state='pending'", [invoice.id])).rowCount) throw new CommercialHttpError('transfer_review_pending', 409)
+    await assertNotUnderReview(client, { invoice_id: invoice.id }, 'payment')
     // An AI top-up on this invoice must be unspent: the same rule the top-up refund route applies.
     if (invoice.order_id) await assertTopupUnused(client, invoice.order_id, units_used)
     // The note's `created_at` is the request time the window was judged at; recording the refund later never re-judges it.

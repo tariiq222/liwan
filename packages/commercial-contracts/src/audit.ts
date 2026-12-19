@@ -93,8 +93,8 @@ export const PROCESS_STEPS = [
 ] as const satisfies readonly AuditAction[]
 export const processStepSchema = z.enum(PROCESS_STEPS)
 export type ProcessStep = z.infer<typeof processStepSchema>
-/** Why a step happened: a code, never text a person typed. */
-export const processReasonSchema = z.enum(['recorded', 'confirmed', 'payment_overdue', 'payment_received', ...transferRejectionReasonSchema.options])
+/** Why a step happened: a code, never text a person typed. `vendor_decision` is an operator's own suspension or resume, `free_base` the drop to the free base. */
+export const processReasonSchema = z.enum(['recorded', 'confirmed', 'payment_overdue', 'payment_received', 'vendor_decision', 'invoice_voided', 'free_base', ...transferRejectionReasonSchema.options])
 export type ProcessReason = z.infer<typeof processReasonSchema>
 /** The only facts a step may carry: amounts, dates, states, counts and record ids. */
 export const processChangeFieldSchema = z.enum([

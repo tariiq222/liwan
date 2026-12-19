@@ -8,7 +8,7 @@ import { downComponents } from '../service-health.js'
 import { onboardingStageQuarantineSql, sharedJobQuarantineSql } from '../shared/onboarding.js'
 import { logText } from '../log-text.js'
 import { TOKEN_DELETE_FAILURE_CODES, TOKEN_DELETE_UNMATCHED_ACTION, TOKEN_DELETE_UNMATCHED_REASON, tokenDeleteProviderSql } from './payment-token-deletion.js'
-import { invoiceDueSql, invoiceUnderReviewSql, transferUnderReviewSql } from './invoice-due.js'
+import { invoiceDueSql, invoiceHeldSql, trialHeldSql } from './invoice-due.js'
 import { TOKEN_DELETE_KIND } from './payment-token.js'
 
 export const RENEWAL_WINDOW_DAYS = 7
@@ -87,7 +87,7 @@ const subjectsSql = `WITH latest AS (
   -- A transfer sales recorded with its receipt: someone other than its recorder approves or rejects it, whether or not it already activated the account.
   SELECT c.id AS customer_id, c.name, c.tenant_id, t.invoice_id, t.at, t.value_date FROM (
     SELECT i.customer_id, a.invoice_id, a.created_at AS at, a.value_date::text AS value_date FROM payment_attempts a JOIN invoices i ON i.id=a.invoice_id WHERE a.review_state='pending'
-    UNION ALL SELECT i.customer_id, k.invoice_id, k.recorded_at, k.recorded_value_date::text FROM bank_transfer_claims k JOIN invoices i ON i.id=k.invoice_id WHERE ${invoiceUnderReviewSql('i.id')}
+    UNION ALL SELECT i.customer_id, k.invoice_id, k.recorded_at, k.recorded_value_date::text FROM bank_transfer_claims k JOIN invoices i ON i.id=k.invoice_id WHERE k.receipt_id IS NOT NULL
   ) t JOIN customers c ON c.id=t.customer_id
 ), blocked AS (
   SELECT * FROM latest WHERE billing_blocked_at IS NOT NULL AND state IN ('active','past_due')
@@ -110,7 +110,7 @@ const subjectsSql = `WITH latest AS (
   -- A trial whose end date is older than one scheduler interval and whose end has not run: new orders are closed
   -- (trial_ending) until it does, and the paid applications are still writable, so it must not wait unseen.
   SELECT c.id AS customer_id, c.name, c.tenant_id, s.trial_ends_at FROM subscriptions s JOIN customers c ON c.id=s.customer_id
-  WHERE s.state='trialing' AND s.applied_revision_id IS NOT NULL AND s.trial_ends_at < now() - make_interval(mins => ${TRIAL_END_OVERDUE_MINUTES}) AND NOT ${transferUnderReviewSql('s.id')}
+  WHERE s.state='trialing' AND s.applied_revision_id IS NOT NULL AND s.trial_ends_at < now() - make_interval(mins => ${TRIAL_END_OVERDUE_MINUTES}) AND NOT ${trialHeldSql('s.id')}
 ), status_undelivered AS (
   -- A tenant status Odoo has not confirmed, in either direction: a suspension that did not stop the workspace, or a resume that left it
   -- stopped while its subscription is active. It is reported once the pushes have failed five times or the wait passed two hours.
@@ -124,7 +124,7 @@ const subjectsSql = `WITH latest AS (
 ), overdue AS (
   SELECT DISTINCT ON (i.customer_id) i.customer_id, i.id AS invoice_id, ${invoiceDueSql('i')} AS due_at, c.name, c.tenant_id
   FROM invoices i JOIN customers c ON c.id=i.customer_id
-  WHERE i.status='issued' AND ${invoiceDueSql('i')} < now() AND NOT ${invoiceUnderReviewSql('i.id')}
+  WHERE i.status='issued' AND ${invoiceDueSql('i')} < now() AND NOT ${invoiceHeldSql('i.id')}
   ORDER BY i.customer_id, due_at, i.id
 ), failed_ops AS (
   SELECT DISTINCT ON (op.tenant_id) op.id, op.tenant_id, op.type, op.updated_at, t.name, c.id AS customer_id
@@ -289,7 +289,7 @@ const subjectsSql = `WITH latest AS (
 const countsSql = `SELECT
   (SELECT count(*)::int FROM subscriptions WHERE state IN ('active','trialing')) AS subscriptions_active,
   (SELECT count(*)::int FROM subscriptions WHERE state='pending') AS subscriptions_pending,
-  (SELECT CASE WHEN $3::boolean THEN count(DISTINCT customer_id)::int END FROM invoices i WHERE i.status='issued' AND ${invoiceDueSql('i')} < now() AND NOT ${invoiceUnderReviewSql('i.id')}) AS past_due,
+  (SELECT CASE WHEN $3::boolean THEN count(DISTINCT customer_id)::int END FROM invoices i WHERE i.status='issued' AND ${invoiceDueSql('i')} < now() AND NOT ${invoiceHeldSql('i.id')}) AS past_due,
   (SELECT count(*)::int FROM customers c JOIN subscriptions s ON s.customer_id=c.id JOIN LATERAL (
      SELECT fulfillment_state,created_at FROM orders WHERE subscription_id=s.id AND NOT cancelled AND fulfillment_state<>'applied'
      ORDER BY created_at DESC,id DESC LIMIT 1) o ON true

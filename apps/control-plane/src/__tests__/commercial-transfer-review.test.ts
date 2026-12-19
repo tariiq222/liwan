@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
+import { request } from 'node:http'
 import { Pool } from 'pg'
 import { bankTransferInstructionsSchema, RECEIPT_MAX_BYTES, riyadhDate, type VendorRole } from '@liwan/commercial-contracts'
 import { setup, client, money, monthly, seedPaymentMethod, url } from './commercial-helpers.js'
 import { vendorSession, TEST_KEY as key } from './helpers/vendor-session.js'
 import { createApp } from '../http.js'
-import { acceptQuote } from '../commercial/orders.js'
+import { acceptQuote, cancelOrder } from '../commercial/orders.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { bankTransferInstructions, claimBankTransfer, confirmBankTransfer } from '../commercial/bank-transfer.js'
 import { createPaymentAttempt, handleProviderEvent } from '../commercial/payments.js'
@@ -19,6 +20,13 @@ import { chargeSavedCards } from '../commercial/saved-card-charges.js'
 import { processRefundOutbox, requestInvoiceRefund, refundCreditNote } from '../commercial/settlements.js'
 import { recordStep } from '../commercial/process-log.js'
 import { uploadReceipt } from '../commercial/receipts.js'
+import { refundTopup } from '../commercial/ai-topup.js'
+import { armCancellationLocks, armRefundLock } from '../commercial/free-base-lock.js'
+import { processFulfillmentOutbox } from '../commercial/fulfillment.js'
+import { recoverPaidFulfillment } from '../commercial/paid-fulfillment-recovery.js'
+import { resumeSubscription, suspendSubscription } from '../commercial/suspension.js'
+import { runSubscriptionReconfigure, type SubscriptionRunner } from '../shared/subscription-reconfigure.js'
+import { transaction } from '../db.js'
 import { recordSalesTransfer, reviewTransfer } from '../commercial/transfer-review.js'
 
 const DAY_MS = 86_400_000
@@ -282,10 +290,8 @@ suite('receipts, recorded transfers, their review and the process log', () => {
       await pool.query('UPDATE subscriptions SET trial_ends_at=NULL,revision=revision+1 WHERE id=$1', [deal.order.subscription_id]); await delivered(deal)
       expect((await reject(deal.invoice.id)).due_at).toBe(end.toISOString())
     })
-    it('waits for the delivery, and refuses a refund while the review is open', async () => {
-      const deal = await unpaid(); await record(deal.invoice)
-      await expect(reject(deal.invoice.id)).rejects.toMatchObject({ status: 409, code: 'fulfillment_pending' })
-      await delivered(deal)
+    it('refuses a refund while the review is open', async () => {
+      const deal = await activated()
       await expect(requestInvoiceRefund(pool, { invoice_id: deal.invoice.id, actor: operator, reason: 'Refund it' })).rejects.toMatchObject({ status: 409, code: 'transfer_review_pending' })
     })
     it('a rejected renewal moves its period to the replacement and is not invoiced again', async () => {
@@ -484,6 +490,240 @@ suite('receipts, recorded transfers, their review and the process log', () => {
     })
   })
 
+  describe('an invoice under review', () => {
+    const origins = fixedReturnOrigin('https://liwan.test')
+    const notes = async (invoiceId: string) => (await pool.query('SELECT cause,status FROM invoice_adjustments WHERE invoice_id=$1 ORDER BY created_at,id', [invoiceId])).rows
+    const recorded = async (invoiceId: string) => (await pool.query('SELECT 1 FROM bank_transfer_claims WHERE invoice_id=$1 AND receipt_id IS NOT NULL', [invoiceId])).rowCount === 1
+    const confirm = (invoice: any) => confirmBankTransfer(pool, { invoice_id: invoice.id, operator: FINANCE, reference: reference(), amount: Number(invoice.total_minor), value_date: today })
+    const pending = { status: 409, code: 'transfer_review_pending' }
+    /** Gives the tenant a workspace, so the order's delivery job exists. */
+    async function queued(deal: Deal) {
+      const { tenant_id } = await subRow(deal), slug = `t${tenant_id.replaceAll('-', '')}`
+      await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,true,1)', [tenant_id, slug, `${slug}.review.test`, `liwan_scratch_${slug.slice(1)}`])
+      await processFulfillmentOutbox(pool, { limit: 100 })
+      return (await one('SELECT job_id FROM fulfillment_effects WHERE order_id=$1', deal.order.id)).job_id as string
+    }
+    const runner: SubscriptionRunner = async ({ job }) => ({ order_id: job.authority.order_id, tenant_id: job.binding.database, database: job.binding.database, target_revision_id: job.authority.target_revision_id,
+      observed_entitlement_digest: job.authority.entitlement.digest, observed_at: new Date().toISOString(), branch_bindings: [], modules_installed: [], root_company_id: 1 })
+    const failed = (deal: Deal, code = 'order_not_released') => pool.query("UPDATE orders SET fulfillment_state='failed',fulfillment_failure_code=$2,fulfillment_retry_at=NULL WHERE id=$1", [deal.order.id, code])
+
+    describe('holds its own dates once', () => {
+      it('a second recording after a rejection is reviewed, but the rejected date stands and the account becomes read-only', async () => {
+        await setting('on_finance_confirm')
+        const deal = await renewed(), renewal = await invoiceRow(deal.renewal.invoice_id), now = new Date(new Date(renewal.due_at).getTime() + 5 * DAY_MS)
+        await record(renewal)
+        await applyDunning(pool, { now })
+        expect((await subRow(deal)).state).toBe('active')
+        const due = new Date((await reject(renewal.id, now)).due_at!)
+        await record(renewal)
+        await applyDunning(pool, { now: new Date(due.getTime() - 60_000) })
+        expect((await subRow(deal)).state).toBe('active')
+        await applyDunning(pool, { now: new Date(due.getTime() + 60_000) })
+        expect((await subRow(deal)).state).toBe('suspended')
+        expect((await invoiceRow(renewal.id)).status).toBe('issued')
+        await approve(renewal.id)
+        expect((await subRow(deal)).state).toBe('active')
+      })
+      it('another overdue invoice of the subscription still follows its own dates', async () => {
+        await setting('on_finance_confirm')
+        const deal = await renewed(), renewal = await invoiceRow(deal.renewal.invoice_id), late = new Date(new Date(renewal.due_at).getTime() + DAY_MS)
+        await record(renewal)
+        expect(await applyDunning(pool, { now: late })).toEqual([])
+        const other = await extraInvoice(deal)
+        expect(await applyDunning(pool, { now: late })).toEqual([{ subscription_id: deal.order.subscription_id, state: 'past_due' }])
+        expect((await pool.query("SELECT payload->>'invoice_id' AS id FROM commercial_outbox WHERE kind='billing.notice' AND payload->>'type'='overdue'")).rows).toEqual([{ id: other }])
+        expect((await attention(pool, true)).items.filter(i => i.kind === 'past_due').map(i => i.invoice_id)).toEqual([other])
+      })
+    })
+
+    describe('is never refunded', () => {
+      it('a top-up refund waits for finance', async () => {
+        const deal = await activated()
+        await pool.query("INSERT INTO ai_topups(id,customer_id,order_id,amount_minor,currency,usd_rate,units) VALUES($1,$2,$3,2500,'SAR',3.75,1000)", [randomUUID(), deal.customer, deal.order.id])
+        await expect(refundTopup(pool, { order_id: deal.order.id, actor: operator, reason: 'Refund it', units_used: 0 })).rejects.toMatchObject(pending)
+        expect(await notes(deal.invoice.id)).toEqual([])
+      })
+      it('a pending credit note of it is not recorded as refunded', async () => {
+        const deal = await activated(), note = randomUUID()
+        await pool.query(`INSERT INTO invoice_adjustments(id,invoice_id,customer_id,kind,reason,amount_minor,currency,exponent,status,created_by,origin,cause)
+          VALUES($1,$2,$3,'credit_note','Older row',$4,'SAR',2,'pending','x','system','fulfillment_failure')`, [note, deal.invoice.id, deal.customer, deal.invoice.total_minor])
+        await expect(refundCreditNote(pool, { adjustment_id: note, actor: operator, request: { external_reference: 'R-99', reason: 'Refund it' } })).rejects.toMatchObject(pending)
+      })
+      it('a failed delivery credits nothing while it waits; finance rejects it, and paying the replacement delivers', async () => {
+        const deal = await unpaid(); await record(deal.invoice); await failed(deal)
+        await recoverPaidFulfillment(pool, new Date(Date.now() + 60_000))
+        expect(await notes(deal.invoice.id)).toEqual([])
+        expect(await orderRow(deal.order.id)).toMatchObject({ payment_state: 'paid', cancelled: false })
+        const next = await replacementOf(await reject(deal.invoice.id))
+        expect(await orderRow(deal.order.id)).toMatchObject({ payment_state: 'reversed', fulfillment_state: 'failed', cancelled: true })
+        expect(await notes(deal.invoice.id)).toEqual([{ cause: 'transfer_rejected', status: 'applied' }])
+        await recoverPaidFulfillment(pool, new Date(Date.now() + 60_000))
+        expect((await pool.query("SELECT 1 FROM commercial_outbox WHERE kind='reconcile.refund'")).rowCount).toBe(0)
+        await confirm(next)
+        expect(await orderRow(next.order_id)).toMatchObject({ payment_state: 'paid', fulfillment_state: 'queued' })
+        expect((await pool.query("SELECT 1 FROM commercial_outbox WHERE kind='fulfillment.enqueue' AND aggregate_id=$1", [next.order_id])).rowCount).toBe(1)
+      })
+      it('an approved transfer whose delivery failed is credited back as before', async () => {
+        const deal = await unpaid(); await record(deal.invoice); await failed(deal); await approve(deal.invoice.id)
+        await recoverPaidFulfillment(pool, new Date(Date.now() + 60_000))
+        expect(await notes(deal.invoice.id)).toEqual([{ cause: 'fulfillment_failure', status: 'pending' }])
+      })
+      it('a replacement never delivered can be cancelled, one that was delivered cannot', async () => {
+        const gone = await unpaid(); await record(gone.invoice); await failed(gone)
+        const open = await replacementOf(await reject(gone.invoice.id)), owed = await replacementOf(await reject((await activated()).invoice.id))
+        expect((await cancelOrder(pool, { order_id: open.order_id, principal: vendor, reason: 'Not wanted' })).id).toBe(open.order_id)
+        await expect(cancelOrder(pool, { order_id: owed.order_id, principal: vendor, reason: 'Not wanted' })).rejects.toMatchObject({ code: 'order_not_cancellable' })
+      })
+      it('a delivery that is running is decided after it ends', async () => {
+        const deal = await unpaid(); await record(deal.invoice)
+        const job = await queued(deal)
+        await runSubscriptionReconfigure(pool, job, async input => {
+          await expect(reject(deal.invoice.id)).rejects.toMatchObject({ status: 409, code: 'fulfillment_pending' })
+          return runner(input)
+        })
+        expect((await orderRow(deal.order.id)).fulfillment_state).toBe('applied')
+        expect((await reject(deal.invoice.id)).replacement_invoice_id).not.toBeNull()
+      })
+      it('a rejection and a delivery racing never both win', async () => {
+        for (let round = 0; round < 6; round++) {
+          const deal = await unpaid(); await record(deal.invoice)
+          const job = await queued(deal)
+          const [ran, rejected] = await Promise.allSettled([runSubscriptionReconfigure(pool, job, runner), reject(deal.invoice.id)])
+          const order = await orderRow(deal.order.id)
+          if (rejected.status === 'rejected') {
+            expect(rejected.reason).toMatchObject({ status: 409, code: 'fulfillment_pending' })
+            expect(ran.status).toBe('fulfilled')
+            expect(order).toMatchObject({ payment_state: 'paid', fulfillment_state: 'applied' })
+          } else if (ran.status === 'rejected') {
+            expect(order).toMatchObject({ payment_state: 'reversed', fulfillment_state: 'failed' })
+            expect((await subRow(deal)).applied_revision_id).toBeNull()
+          } else expect(order).toMatchObject({ payment_state: 'reversed', fulfillment_state: 'applied' })
+        }
+      })
+    })
+
+    it('finance confirms a waiting transfer only in its review, and sales records nothing beside it', async () => {
+      await setting('on_finance_confirm')
+      const deal = await unpaid(); await record(deal.invoice)
+      await expect(confirm(deal.invoice)).rejects.toMatchObject(pending)
+      await setting('on_record')
+      await expect(record(deal.invoice)).rejects.toMatchObject(pending)
+      expect((await orderRow(deal.order.id)).payment_state).toBe('awaiting_payment')
+      await approve(deal.invoice.id)
+      expect(await recorded(deal.invoice.id)).toBe(false)
+      expect((await getVendorInvoice(pool, deal.invoice.id))!.transfer_review).toMatchObject({ state: 'approved', activated: true })
+    })
+
+    describe('is never voided', () => {
+      it('a cancellation is refused for sales and the customer until finance decides', async () => {
+        await setting('on_finance_confirm')
+        const deal = await unpaid(), { tenant_id } = await subRow(deal); await record(deal.invoice)
+        const customer: any = { actor_id: '9', kind: 'customer', customer_id: deal.customer, tenant_id, capabilities: ['subscription.manage'] }
+        for (const principal of [vendor, customer]) await expect(cancelOrder(pool, { order_id: deal.order.id, principal, reason: 'Not wanted' })).rejects.toMatchObject(pending)
+        expect((await invoiceRow(deal.invoice.id)).status).toBe('issued')
+        await reject(deal.invoice.id)
+        await cancelOrder(pool, { order_id: deal.order.id, principal: customer, reason: 'Not wanted' })
+        expect((await invoiceRow(deal.invoice.id)).status).toBe('void')
+      })
+      it('a recording and a cancellation racing never both win', async () => {
+        await setting('on_finance_confirm')
+        for (let round = 0; round < 8; round++) {
+          const deal = await unpaid(), adapter = new SimulatorAdapter(), body = await transfer(deal.invoice)
+          // Every other round has an open hosted link, which splits the cancellation into two transactions.
+          if (round % 2) await createPaymentAttempt(pool, { order_id: deal.order.id, customer_id: deal.customer, adapter, returnOrigin: origins })
+          const [held, cancelled] = await Promise.allSettled([recordSalesTransfer(pool, { invoice_id: deal.invoice.id, actor: SALES, body, adapter }), cancelOrder(pool, { order_id: deal.order.id, principal: vendor, reason: 'Not wanted', adapter })])
+          expect([held.status, cancelled.status].sort()).toEqual(['fulfilled', 'rejected'])
+          expect((await invoiceRow(deal.invoice.id)).status).toBe(held.status === 'fulfilled' ? 'issued' : 'void')
+        }
+      })
+      it('the drops to the free base wait for it: a cancelled period end and a refund lock', async () => {
+        await setting('on_finance_confirm')
+        const deal = await renewed(), id = deal.order.subscription_id, now = new Date()
+        await record(await invoiceRow(deal.renewal.invoice_id))
+        await pool.query("UPDATE subscriptions SET cancel_requested_at=now(),cancel_requested_by='vendor',revision=revision+1 WHERE id=$1", [id])
+        await armCancellationLocks(pool, { now, subscription_id: id })
+        await expect(transaction(pool, client => armRefundLock(client, { subscription_id: id, now }))).rejects.toMatchObject(pending)
+        expect((await invoiceRow(deal.renewal.invoice_id)).status).toBe('issued')
+        expect((await pool.query('SELECT 1 FROM free_base_locks WHERE subscription_id=$1', [id])).rowCount).toBe(0)
+        await reject(deal.renewal.invoice_id)
+        await armCancellationLocks(pool, { now, subscription_id: id })
+        expect((await invoiceRow(deal.renewal.invoice_id)).status).toBe('void')
+      })
+    })
+
+    describe('is not paid another way', () => {
+      const open = (deal: Deal, adapter: SimulatorAdapter, method: 'form' | 'hosted_invoice') => createPaymentAttempt(pool, { order_id: deal.order.id, customer_id: deal.customer, adapter, returnOrigin: origins,
+        ...(method === 'form' ? { actor: '7', request: { method: 'form', save_card: false } } : {}) } as never) as Promise<any>
+      const attempts = async (deal: Deal) => (await pool.query("SELECT status FROM payment_attempts WHERE order_id=$1 AND provider='simulator'", [deal.order.id])).rows.map(r => r.status)
+      it.each(['form', 'hosted_invoice'] as const)('the recording closes an open %s, and no new one opens', async method => {
+        await setting('on_finance_confirm')
+        const deal = await unpaid(), adapter = new SimulatorAdapter(); await open(deal, adapter, method)
+        await recordSalesTransfer(pool, { invoice_id: deal.invoice.id, actor: SALES, body: await transfer(deal.invoice), adapter })
+        expect(await attempts(deal)).toEqual(['canceled'])
+        for (const next of ['form', 'hosted_invoice'] as const) await expect(open(deal, adapter, next)).rejects.toMatchObject(pending)
+        await reject(deal.invoice.id)
+        await expect(open(deal, adapter, method)).resolves.toBeTruthy()
+      })
+      it('a recording and a card form opening at once leave no open form', async () => {
+        await setting('on_finance_confirm')
+        for (let round = 0; round < 8; round++) {
+          const deal = await unpaid(), adapter = new SimulatorAdapter(), body = await transfer(deal.invoice), method = round % 2 ? 'form' : 'hosted_invoice'
+          const [held, card] = await Promise.allSettled([recordSalesTransfer(pool, { invoice_id: deal.invoice.id, actor: SALES, body, adapter }), open(deal, adapter, method)])
+          expect(held.status).toBe('fulfilled')
+          if (card.status === 'rejected') expect(card.reason).toMatchObject(pending)
+          expect((await attempts(deal)).filter(s => s !== 'canceled'), method).toEqual([])
+        }
+      })
+      it.each(['approve', 'reject'] as const)('a card payment already on its way still settles, and finance decides the transfer after it: %s', async decision => {
+        await setting('on_finance_confirm')
+        const deal = await unpaid(), adapter = new SimulatorAdapter(), attempt = await open(deal, adapter, 'hosted_invoice')
+        await record(deal.invoice)
+        adapter.settle(attempt.provider_ref)
+        await handleProviderEvent(pool, { provider: 'simulator', adapter, rawBody: adapter.webhookBody(attempt.provider_ref), headers: {} })
+        expect(await orderRow(deal.order.id)).toMatchObject({ payment_state: 'paid' })
+        expect((await attention(pool, true)).items.filter(i => i.kind === 'transfer_review_pending').map(i => i.invoice_id)).toEqual([deal.invoice.id])
+        if (decision === 'reject') expect(await reject(deal.invoice.id)).toEqual({ invoice_id: deal.invoice.id, decision: 'reject', replacement_invoice_id: null, due_at: null })
+        else await approve(deal.invoice.id)
+        await processRefundOutbox(pool)
+        // Confirmed money on a paid invoice arrived twice: it goes back like any duplicate transfer.
+        expect(await notes(deal.invoice.id)).toEqual(decision === 'approve' ? [{ cause: 'duplicate_payment', status: 'pending' }] : [])
+        expect(await orderRow(deal.order.id)).toMatchObject({ payment_state: 'paid' })
+        expect((await attention(pool, true)).items.filter(i => i.kind === 'transfer_review_pending')).toEqual([])
+      })
+    })
+
+    it('a rejection keeps what the customer said itself', async () => {
+      await setting('on_finance_confirm')
+      const deal = await unpaid()
+      await pool.query("UPDATE billing_settings SET bank_account_name='Liwan',bank_account_number='123',bank_iban='SA0000000000000000000000' WHERE singleton")
+      try {
+        await claimBankTransfer(pool, { invoice_id: deal.invoice.id, customer_id: deal.customer, body: { value_date: today, sender_reference: 'Sara' } })
+        await record(deal.invoice); await reject(deal.invoice.id)
+        expect(await bankTransferInstructions(pool, { invoice_id: deal.invoice.id })).toMatchObject({ claim: { sender_reference: 'Sara' }, transfer_under_review: false })
+      } finally { await pool.query("UPDATE billing_settings SET bank_account_name='',bank_account_number='',bank_iban='' WHERE singleton") }
+      expect((await attention(pool, true)).items.filter(i => i.invoice_id === deal.invoice.id).map(i => i.kind)).toEqual(['bank_transfer_claimed'])
+    })
+    it('an upload takes the customer before the invoice, like a review', async () => {
+      const deal = await unpaid(), holder = await pool.connect()
+      try {
+        await holder.query('BEGIN'); await holder.query('SELECT 1 FROM customers WHERE id=$1 FOR UPDATE', [deal.customer])
+        const upload = receipt(deal.invoice)
+        await expect.poll(async () => (await pool.query("SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND datname=current_database()")).rowCount).toBeGreaterThan(0)
+        await holder.query('SELECT 1 FROM invoices WHERE id=$1 FOR UPDATE NOWAIT', [deal.invoice.id])
+        await holder.query('COMMIT'); await upload
+      } finally { holder.release() }
+    })
+    it('the log has a suspension and a resume ordered by the vendor', async () => {
+      const deal = await activated(), input = { subscription_id: deal.order.subscription_id, actor: FINANCE }
+      await suspendSubscription(pool, { ...input, reason: 'Asked by phone' }); await resumeSubscription(pool, { ...input, reason: 'Settled by phone' })
+      const rows = (await pool.query("SELECT step,reason,changes,actor,metadata FROM audit_events WHERE customer_id=$1 AND step LIKE 'subscription.%' ORDER BY created_at", [deal.customer])).rows
+      expect(rows).toEqual([
+        { step: 'subscription.suspended', reason: 'vendor_decision', changes: { subscription_state: { from: 'active', to: 'suspended' } }, actor: FINANCE, metadata: { operator_reason: 'Asked by phone' } },
+        { step: 'subscription.resumed', reason: 'vendor_decision', changes: { subscription_state: { from: 'suspended', to: 'active' } }, actor: FINANCE, metadata: { operator_reason: 'Settled by phone' } },
+      ])
+    })
+  })
+
   describe('over HTTP', () => {
     async function call(role: VendorRole, method: string, path: string, body?: unknown, type = 'application/json') {
       const raw = Buffer.isBuffer(body) ? body : Buffer.from(body === undefined ? '' : JSON.stringify(body))
@@ -519,6 +759,33 @@ suite('receipts, recorded transfers, their review and the process log', () => {
       expect([413, 'closed']).toContain(oversize)
       expect((await call('sales_manager', 'POST', `/v1/commercial/invoices/${deal.invoice.id}/recorded-transfer`, { pad: 'x'.repeat(70_000) }).then(r => r.status, () => 'closed'))).not.toBe(201)
       expect((await pool.query('SELECT 1 FROM payment_receipts')).rowCount).toBe(1)
+    })
+    /** Sends the headers of an upload and none of its body: only a refusal made before the body is read can answer. */
+    const unread = (path: string, headers: Record<string, string>) => new Promise<number>((resolve, fail) => {
+      const req = request(origin + path, { method: 'POST', headers }, res => { resolve(res.statusCode!); res.resume(); req.destroy() })
+      req.on('error', error => { if (!req.destroyed) fail(error) })
+      req.setTimeout(3000, () => { req.destroy(); fail(new Error('the body was waited for')) })
+      req.flushHeaders()
+    })
+    it('refuses an upload by its headers before reading the body', async () => {
+      const deal = await unpaid(), path = `/v1/commercial/invoices/${deal.invoice.id}/receipts`
+      const signed = { ...sessions.sales_manager.headers('POST', path, pdf()), 'content-type': 'application/pdf', 'content-length': '1000' }
+      const { 'content-length': _length, ...unsized } = signed
+      const without = (name: string) => Object.fromEntries(Object.entries(signed).filter(([key]) => key !== name))
+      expect(await unread(path, { ...signed, 'content-length': String(RECEIPT_MAX_BYTES + 1) })).toBe(413)
+      expect(await unread(path, { ...unsized, 'transfer-encoding': 'chunked' })).toBe(411)
+      for (const header of ['x-liwan-issuer', 'x-liwan-actor', 'x-liwan-timestamp', 'x-liwan-nonce', 'x-liwan-signature']) expect(await unread(path, without(header)), header).toBe(401)
+      expect(await unread(path, { ...signed, 'x-liwan-signature': 'short' })).toBe(401)
+      expect(await unread(path, { ...signed, 'x-liwan-timestamp': String(Math.floor(Date.now() / 1000) - 120) })).toBe(401)
+      expect((await call('sales_manager', 'POST', path, pdf(), 'application/pdf')).status).toBe(201)
+    })
+    it('takes a few uploads at once and answers 503 beyond them, until one ends', async () => {
+      const deal = await unpaid(), path = `/v1/commercial/invoices/${deal.invoice.id}/receipts`
+      const headers = () => ({ ...sessions.sales_manager.headers('POST', path, pdf()), 'content-type': 'application/pdf', 'content-length': '1000' })
+      const slow = Array.from({ length: 4 }, () => { const req = request(origin + path, { method: 'POST', headers: headers() }); req.on('error', () => {}); req.write('%PDF-'); return req })
+      await expect.poll(() => unread(path, headers()).catch(() => 0), { timeout: 10_000 }).toBe(503)
+      for (const req of slow) req.destroy()
+      await expect.poll(async () => (await call('sales_manager', 'POST', path, pdf(), 'application/pdf')).status).toBe(201)
     })
     it('refuses a recording without a receipt, then records, shows the review and logs every step with its actor', async () => {
       const deal = await unpaid(), base = `/v1/commercial/invoices/${deal.invoice.id}`, body = { reference: reference(), amount: Number(deal.invoice.total_minor), value_date: today }
