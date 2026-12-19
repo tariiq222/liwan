@@ -41,7 +41,8 @@ class AdminPasswordEffectTest(unittest.TestCase):
     def test_validation_precedes_runner(self):
         for field, value, code in [('password', '', 'password_policy'), ('password', None, 'password_policy'),
                                     ('password', 'x' * 11, 'password_policy'), ('login', '', 'user_missing'),
-                                    ('login', 'bad\nlogin', 'user_missing')]:
+                                    ('login', 'bad\nlogin', 'user_missing'), ('remember_device', 'true', 'script_failed'),
+                                    ('remember_device', 1, 'script_failed'), ('remember_device', None, 'script_failed')]:
             with self.subTest(field=field, code=code):
                 payload = request()
                 payload[field] = value
@@ -66,8 +67,28 @@ class AdminPasswordEffectTest(unittest.TestCase):
         self.assertFalse(payload['password'] in script)
         self.assertFalse(payload['password'] in captured.getvalue())
         self.assertTrue(json.loads(stdin)['password'] == payload['password'])
+        self.assertIs(json.loads(stdin)['remember_device'], False)
         self.assertIn("write({'password': secret})", script)
         self.assertNotIn("'group_ids'", script)
+
+    def test_remember_device_forwards_flag_and_validates_device_token(self):
+        payload = {**request(), 'remember_device': True}
+        token = 'dev_' + secrets.token_urlsafe(24)
+        result = {'login': LOGIN, 'user_id': 2, 'changed_at': CHANGED_AT, 'device_token': token}
+        runner = FakeRunner(output(result))
+        self.assertEqual(effect.execute(payload, runner), result)
+        _, stdin = runner.calls[0]
+        self.assertIs(json.loads(stdin)['remember_device'], True)
+        # Missing or empty device_token is refused when remember_device=True.
+        for bad in ({'login': LOGIN, 'user_id': 2, 'changed_at': CHANGED_AT},
+                    {'login': LOGIN, 'user_id': 2, 'changed_at': CHANGED_AT, 'device_token': ''},
+                    {'login': LOGIN, 'user_id': 2, 'changed_at': CHANGED_AT, 'device_token': 123}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(EffectError, '^script_failed$'):
+                effect.execute(payload, FakeRunner(output(bad)))
+        # Unexpected device_token is refused when remember_device is False or omitted.
+        for req in (request(), {**request(), 'remember_device': False}):
+            with self.assertRaisesRegex(EffectError, '^script_failed$'):
+                effect.execute(req, FakeRunner(output(result)))
 
     def test_user_missing_and_inactive(self):
         for code in ('user_missing', 'user_inactive'):
@@ -161,6 +182,62 @@ class AdminPasswordEffectTest(unittest.TestCase):
                     self.assertEqual(set(admin.written), {'password'})
                     self.assertTrue(admin.written['password'] == payload['password'])
                 self.assertFalse(payload['password'] in captured.getvalue())
+
+    def test_generated_script_issues_device_token_only_when_remember_device_is_true(self):
+        payload = request()
+        for remember_device in (False, True):
+            with self.subTest(remember_device=remember_device):
+                root = object()
+                issued = []
+                class Admin:
+                    id, login, active, share = 2, LOGIN, True, False
+                    company_id, company_ids = root, [root]
+                    written = None
+                    def exists(self): return True
+                    def has_group(self, _group): return True
+                    def with_context(self, **_context): return self
+                    def write(self, vals): self.written = vals
+                admin = Admin()
+                profile = SimpleNamespace(root_company_id=root, commercial_mode='saas', entitlement_source='control_plane',
+                                          _liwan_lock=lambda: profile)
+                class ProfileModel:
+                    def search(self, _domain, limit): return self
+                    def __len__(self): return 1
+                    def __getattr__(self, key): return getattr(profile, key)
+                def issue_device(user, label):
+                    issued.append((user, label))
+                    return object(), 'tok-signup-1'
+                devices = SimpleNamespace(_liwan_issue=issue_device)
+                access_service = SimpleNamespace(_liwan_devices=lambda: devices)
+                events = []
+                class Env:
+                    uid, su = 1, True
+                    cr = SimpleNamespace(dbname=DATABASE, commit=lambda: events.append('commit'), rollback=lambda: events.append('rollback'))
+                    registry = SimpleNamespace(signal_changes=lambda: events.append('signal'))
+                    def ref(self, _xmlid, **_kwargs): return admin
+                    def __getitem__(self, model):
+                        if model == 'liwan.tenant.profile': return ProfileModel()
+                        if model == 'liwan.access.service': return access_service
+                        return SimpleNamespace(_liwan_assert_operator=lambda: True)
+                    def flush_all(self): pass
+                env = Env()
+                admin.env = env
+                data = {'database': DATABASE, 'login': LOGIN, 'password': payload['password'], 'remember_device': remember_device}
+                ns = {'env': env, 'values': data}
+                captured = io.StringIO()
+                module = SimpleNamespace(OPERATOR_CONTEXT='liwan_platform.operator_policy')
+                with patch.dict('sys.modules', {'odoo.addons.liwan_platform.models.entitlement_service': module}), contextlib.redirect_stdout(captured):
+                    exec(effect.build_script(), ns)
+                parsed = effect.parse_output(captured.getvalue(), LOGIN, expect_device=remember_device)
+                self.assertEqual(events, ['commit', 'signal'])
+                self.assertIsNone(ns['device_token'])
+                self.assertIsNone(ns['secret'])
+                if remember_device:
+                    self.assertEqual(issued, [(admin, 'Signup')])
+                    self.assertEqual(parsed['device_token'], 'tok-signup-1')
+                else:
+                    self.assertEqual(issued, [])
+                    self.assertNotIn('device_token', parsed)
 
     def test_script_is_syntax_valid_and_checks_admin_identity(self):
         script = effect.build_script()

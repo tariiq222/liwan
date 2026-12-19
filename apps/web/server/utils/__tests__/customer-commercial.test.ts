@@ -497,13 +497,14 @@ describe('signup relay', () => {
       currency: 'SAR',
       currency_exponent: 2,
       base_monthly_minor: 0,
+      base_annual_minor: 0,
       tax: { kind: 'vat_exclusive' as const, rate_bps: 1500 as const },
       included_users: 3,
       included_storage_mb: 20480,
       included_extra_branches: 1,
       included_apps: [],
       apps: [
-        { id: 'crm', name_ar: 'إدارة العملاء', name_en: 'CRM', monthly_minor: 9900, limits: {} },
+        { id: 'crm', name_ar: 'إدارة العملاء', name_en: 'CRM', monthly_minor: 9900, annual_minor: 99000, limits: {} },
         { id: 'inbox', name_ar: 'رسائل العملاء', name_en: 'Inbox', monthly_minor: 25000, limits: {} },
       ],
     }
@@ -612,6 +613,75 @@ describe('signup relay', () => {
     })
     raw.mockResolvedValue({ status: 200, ok: true, _data: { state: 'preparing', stage: 'company' } })
     await expect(forwardSignupRequest({} as never)).resolves.toEqual({ state: 'preparing', stage: 'company' })
+  })
+
+  it('forwards check-email anonymously, validates {result}, and rejects malformed upstream answers', async () => {
+    for (const result of ['ok', 'business_email_required', 'invalid'] as const) {
+      const raw = signup({ status: 200, _data: { result, extra: 'ignored' } }, 'check-email')
+      await expect(forwardSignupRequest({} as never)).resolves.toEqual({ result })
+      const [url, options] = raw.mock.calls[0]!
+      expect(url).toBe('https://control.example/v1/customer/signup/check-email')
+      expect(options.headers['x-liwan-signup-handoff']).toBeUndefined()
+      expect(verifyServiceRequest({
+        method: 'POST', path: '/v1/customer/signup/check-email',
+        body: `liwan-signup:203.0.113.7\n${options.body}`, headers: options.headers, key: KEY, anonymous: true,
+      })).toMatchObject({ issuer: 'customer-web' })
+    }
+    signup({ status: 200, _data: { result: 'unexpected' } }, 'check-email')
+    await expect(forwardSignupRequest({} as never)).rejects.toMatchObject({ statusCode: 503, data: { code: 'unavailable' } })
+  })
+
+  it('authenticates setup-draft via the HttpOnly cookie, validates draft, and signs the rebuilt body', async () => {
+    vi.stubEnv('LIWAN_TENANCY_MODE', 'shared'); vi.stubEnv('LIWAN_SHARED_PROXY_TOKEN', PROXY_TOKEN)
+    const raw = setup({
+      method: 'POST',
+      url: 'https://acme.example/api/commercial/signup/setup-draft',
+      body: JSON.stringify({
+        signup_id: '99999999-9999-4999-8999-999999999999',
+        draft: { city: '  الرياض  ', vat: ' 300000000000003 ', team_emails: ['  User@Company.SA '] },
+      }),
+      cookies: { '__Host-liwan_signup': `${SIGNUP_ID}.${SECRET}` },
+      headers: { host: 'acme.example', 'x-liwan-proxy-token': PROXY_TOKEN, 'x-liwan-signup-client': '203.0.113.7' },
+      cfg: { publicSignupEnabled: true },
+    })
+    raw.mockResolvedValue({ status: 200, ok: true, _data: { ok: true, extra: 'dropped' } })
+    await expect(forwardSignupRequest({} as never)).resolves.toEqual({ ok: true })
+    const [url, options] = raw.mock.calls[0]!
+    expect(url).toBe('https://control.example/v1/customer/signup/setup-draft')
+    expect(options.headers['x-liwan-signup-handoff']).toBe(SECRET)
+    expect(JSON.parse(options.body)).toEqual({
+      signup_id: SIGNUP_ID,
+      draft: { city: 'الرياض', vat: '300000000000003', team_emails: ['user@company.sa'] },
+    })
+    expect(verifyServiceRequest({
+      method: 'POST', path: '/v1/customer/signup/setup-draft',
+      body: `liwan-signup:203.0.113.7\n${options.body}`, headers: options.headers, key: KEY, anonymous: true,
+    })).toMatchObject({ issuer: 'customer-web' })
+  })
+
+  it('refuses setup-draft with 404 when the handoff cookie is missing and 422 when draft is invalid', async () => {
+    vi.stubEnv('LIWAN_TENANCY_MODE', 'shared'); vi.stubEnv('LIWAN_SHARED_PROXY_TOKEN', PROXY_TOKEN)
+    const missingCookie = setup({
+      method: 'POST', url: 'https://acme.example/api/commercial/signup/setup-draft',
+      body: JSON.stringify({ draft: { city: 'Riyadh' } }),
+      cookies: {},
+      headers: { host: 'acme.example', 'x-liwan-proxy-token': PROXY_TOKEN, 'x-liwan-signup-client': '203.0.113.7' },
+      cfg: { publicSignupEnabled: true },
+    })
+    await expect(forwardSignupRequest({} as never)).rejects.toMatchObject({ statusCode: 404, data: { code: 'not_found' } })
+    expect(missingCookie).not.toHaveBeenCalled()
+
+    for (const badBody of ['not-json', '{}', JSON.stringify({ draft: { unknown: 'x' } }), JSON.stringify({ draft: { team_emails: ['not-an-email'] } })]) {
+      const invalidDraft = setup({
+        method: 'POST', url: 'https://acme.example/api/commercial/signup/setup-draft',
+        body: badBody,
+        cookies: { '__Host-liwan_signup': `${SIGNUP_ID}.${SECRET}` },
+        headers: { host: 'acme.example', 'x-liwan-proxy-token': PROXY_TOKEN, 'x-liwan-signup-client': '203.0.113.7' },
+        cfg: { publicSignupEnabled: true },
+      })
+      await expect(forwardSignupRequest({} as never)).rejects.toMatchObject({ statusCode: 422, data: { code: 'invalid' } })
+      expect(invalidDraft).not.toHaveBeenCalled()
+    }
   })
 })
 

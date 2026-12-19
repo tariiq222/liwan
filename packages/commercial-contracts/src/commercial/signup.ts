@@ -17,6 +17,7 @@ export const signupOptionalAppSchema = z.strictObject({
   name_ar: z.string().min(1),
   name_en: z.string().min(1),
   monthly_minor: z.number().int().nonnegative(),
+  annual_minor: z.number().int().nonnegative().optional(),
   limits: signupLimitsSchema,
 })
 export const signupOfferSchema = z.strictObject({
@@ -26,6 +27,7 @@ export const signupOfferSchema = z.strictObject({
   currency: z.string().regex(/^[A-Z]{3}$/),
   currency_exponent: z.number().int().min(0).max(4),
   base_monthly_minor: z.number().int().nonnegative(),
+  base_annual_minor: z.number().int().nonnegative().optional(),
   tax: pricingPolicySchema.shape.tax,
   included_users: z.number().int().nonnegative(),
   included_storage_mb: z.number().int().nonnegative(),
@@ -83,6 +85,23 @@ export const slugCheckSchema = z.strictObject({
 /** Availability is decided by the control plane; an unusable slug is a normal answer, not a refusal. */
 export const slugCheckResultSchema = z.enum(['available', 'unavailable', 'invalid'])
 
+/** Immediate pre-submit business-email check: validates format and rejects consumer/shared-hosting domains without touching customer records. */
+export const emailCheckSchema = z.strictObject({ email: z.string().trim().max(254) })
+export const emailCheckResultSchema = z.enum(['ok', 'business_email_required', 'invalid'])
+
+/** Optional founder quick-setup draft saved during provisioning wait and consumed once when the handoff invitation is accepted. */
+export const signupSetupDraftSchema = z.strictObject({
+  company_registry: z.string().trim().max(64).optional(),
+  vat: z.string().trim().max(32).optional(),
+  city: z.string().trim().max(120).optional(),
+  website: z.string().trim().max(200).optional(),
+  team_emails: z.array(z.string().trim().toLowerCase().pipe(z.email().max(100))).max(5).optional(),
+})
+export const signupSetupDraftRequestSchema = z.strictObject({
+  signup_id: z.uuid(),
+  draft: signupSetupDraftSchema,
+})
+
 export const signupStatusRequestSchema = z.strictObject({ signup_id: z.uuid() })
 /** The provisioning wait; `handoff_url` appears only once the workspace is ready to sign in to, `stage` only while it is preparing or delayed. */
 export const signupStatusSchema = z.strictObject({
@@ -98,5 +117,9 @@ export type SignupVerify = z.infer<typeof signupVerifySchema>
 export type SignupComplete = z.infer<typeof signupCompleteSchema>
 export type SlugCheck = z.infer<typeof slugCheckSchema>
 export type SlugCheckResult = z.infer<typeof slugCheckResultSchema>
+export type EmailCheck = z.infer<typeof emailCheckSchema>
+export type EmailCheckResult = z.infer<typeof emailCheckResultSchema>
+export type SignupSetupDraft = z.infer<typeof signupSetupDraftSchema>
+export type SignupSetupDraftRequest = z.infer<typeof signupSetupDraftRequestSchema>
 export type SignupStatusRequest = z.infer<typeof signupStatusRequestSchema>
 export type SignupStatus = z.infer<typeof signupStatusSchema>

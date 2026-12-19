@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CODE_INPUT_UI, errorCode, errorSeconds, normalizeCode } from '../../components/auth/loginFlow'
 import { workspaceSuffixFromHost } from '../../components/auth/workspaceHost'
 import { normalizeMobileInput } from '../../composables/useMe'
-import { signupOfferTotals } from '../../utils/subscription'
+import { hasAnnualSignupPricing, signupOfferTotals } from '../../utils/subscription'
 import { suggestWorkspaceSlug, workspaceSlugShapeOk } from '../../utils/workspaceSlug'
 import ar from '../../../i18n/locales/ar/signup.json'
 import en from '../../../i18n/locales/en/signup.json'
@@ -22,7 +22,7 @@ function mount(fetch: ReturnType<typeof vi.fn>) {
   const script = stripImports(compileScript(descriptor, { id: 'register-waiting' }).content).replace('export default', 'return')
   const mounted: Array<() => unknown> = []
   const bindings = {
-    CODE_INPUT_UI, errorCode, errorSeconds, normalizeCode, normalizeMobileInput, signupOfferTotals, suggestWorkspaceSlug, workspaceSlugShapeOk, workspaceSuffixFromHost,
+    CODE_INPUT_UI, errorCode, errorSeconds, hasAnnualSignupPricing, normalizeCode, normalizeMobileInput, signupOfferTotals, suggestWorkspaceSlug, workspaceSlugShapeOk, workspaceSuffixFromHost,
     ForgotPasswordInputSchema: { safeParse: () => ({ success: true }) },
     _defineComponent: Vue.defineComponent, computed: Vue.computed, onMounted: (fn: () => unknown) => mounted.push(fn), onBeforeUnmount: () => {},
     reactive: Vue.reactive, ref: Vue.ref, watch: Vue.watch, $fetch: fetch,
@@ -106,13 +106,41 @@ describe('register page, waiting for the workspace', () => {
     expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/status')).length).toBe(reads)
   })
 
-  it('moves the browser on when the workspace is ready with its link', async () => {
-    const assign = vi.fn()
-    vi.stubGlobal('window', { location: { assign } })
+  it('moves the browser on immediately via replace when the workspace is ready and quick setup was untouched', async () => {
+    const replace = vi.fn()
+    vi.stubGlobal('window', { location: { replace } })
     const page = mount(routes(() => Promise.resolve({ state: 'ready', handoff_url: 'https://acme.liwan.test/invite/accept#token=t' })))
     page.state.startPreparing()
     await Vue.nextTick(); await Promise.resolve()
-    expect(assign).toHaveBeenCalledWith('https://acme.liwan.test/invite/accept#token=t')
+    expect(replace).toHaveBeenCalledWith('https://acme.liwan.test/invite/accept#token=t')
+  })
+
+  it('auto-saves quick setup draft and defers handoff until user clicks proceed when quick setup was touched', async () => {
+    vi.useFakeTimers()
+    const replace = vi.fn()
+    vi.stubGlobal('window', { location: { replace } })
+    const fetch = routes(() => Promise.resolve({ state: 'ready', handoff_url: 'https://acme.liwan.test/invite/accept#token=t' }))
+    const page = mount(fetch)
+    page.state.onQuickSetupTouched()
+    page.state.onQuickSetupUpdate({ city: 'الرياض', vat: '300123456789003' })
+    await vi.advanceTimersByTimeAsync(600)
+    expect(fetch).toHaveBeenCalledWith('/api/commercial/signup/setup-draft', {
+      method: 'POST',
+      body: { draft: { city: 'الرياض', vat: '300123456789003' } },
+    })
+
+    page.state.startPreparing()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(page.state.preparing.value).toBe('ready')
+    expect(page.state.handoffUrl.value).toBe('https://acme.liwan.test/invite/accept#token=t')
+    expect(replace).not.toHaveBeenCalled()
+
+    await page.state.proceedToHandoff()
+    expect(fetch).toHaveBeenLastCalledWith('/api/commercial/signup/setup-draft', {
+      method: 'POST',
+      body: { draft: { city: 'الرياض', vat: '300123456789003' } },
+    })
+    expect(replace).toHaveBeenCalledWith('https://acme.liwan.test/invite/accept#token=t')
   })
 
   it('says the workspace is ready and offers sign-in when the link was already used', async () => {

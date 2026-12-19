@@ -21,9 +21,9 @@ const render = new Function('Vue', transpile(template.code))(Vue)
 const identity = { id: 42 }
 /** A founder: the root company, may open the setup page and the CRM. */
 const founder = { id: 42, is_root_company: true, capabilities: ['settings.company.manage', 'settings.company.read', 'crm.leads.read'], platform: { readable_features: ['crm.enabled'], writable_features: ['crm.enabled'], state: 'active', read_only: false } }
-type Setup = { me?: Record<string, unknown>; setupClosedAt?: string | null; setupFails?: boolean; holdSetup?: Promise<void> }
+type Setup = { me?: Record<string, unknown>; holdSetup?: Promise<void> }
 /** The pages of this app the router resolves; anything else matches no route record. */
-const pages = [SETUP_PATH, '/crm', '/finance', '/inbox']
+const pages = ['/', SETUP_PATH, '/crm', '/finance', '/inbox']
 const scopes: Vue.EffectScope[] = []
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => { scopes.splice(0).forEach(scope => scope.stop()); vi.useRealTimers() })
@@ -36,15 +36,14 @@ async function mountPage(activation: () => Promise<{ state: string; trial_ends_a
   const unmounting: Array<() => void> = []
   const me = Vue.ref<Record<string, unknown> | null>(setup.me ?? identity)
   const reads = {
-    setupProgress: vi.fn(async () => {
-      await setup.holdSetup
-      if (setup.setupFails) throw new Error('offline')
-      return { steps: [], closed_at: setup.setupClosedAt ?? null, complete: false }
-    }),
     routeExists: (path: string) => pages.includes(path.split(/[?#]/, 1)[0] ?? ''),
   }
   const bindings = {
-    trialActivationReturnPath, useTrialReadyDestination: () => (who: Record<string, unknown>, next: unknown) => trialReadyDestination(who, next, reads),
+    trialActivationReturnPath,
+    useTrialReadyDestination: () => async (who: Record<string, unknown>, next: unknown) => {
+      await setup.holdSetup
+      return trialReadyDestination(who, next, reads)
+    },
     _defineComponent: Vue.defineComponent,
     ref: Vue.ref, computed: Vue.computed, onMounted: (fn: () => void) => mounted.push(fn), onBeforeUnmount: (fn: () => void) => unmounting.push(fn),
     definePageMeta: () => {}, useTrialActivationChecked: () => checked, useRouter: () => router, useRoute: () => ({ query }),
@@ -143,32 +142,20 @@ describe('the trial activation page', () => {
     expect(page.checked.value).toBe(42)
     expect(page.router.replace).toHaveBeenCalledOnce()
   })
-  it('a ready workspace with a deep link opens it, even while the setup wizard is open', async () => {
+  it('a ready workspace with a deep link opens it', async () => {
     const page = await mountPage(async () => ({ state: 'ready' }), undefined, { next: '/crm?view=board' }, { me: founder })
     expect(page.router.replace).toHaveBeenCalledWith('/crm?view=board')
   })
-  it('a ready workspace with no deep link opens its setup while the wizard is open', async () => {
+  it('a ready workspace with no deep link lands directly on home /', async () => {
     const page = await mountPage(async () => ({ state: 'ready' }), undefined, {}, { me: founder })
-    expect(page.router.replace).toHaveBeenCalledWith(SETUP_PATH)
+    expect(page.router.replace).toHaveBeenCalledWith('/')
   })
-  it('a ready workspace whose setup is closed returns to the deep link', async () => {
-    const page = await mountPage(async () => ({ state: 'ready' }), undefined, { next: '/crm?view=board' }, { me: founder, setupClosedAt: '2026-11-30T09:00:00.000Z' })
-    expect(page.router.replace).toHaveBeenCalledWith('/crm?view=board')
+  it('a stale bookmark that is no page of this app falls back to home /', async () => {
+    const page = await mountPage(async () => ({ state: 'ready' }), undefined, { next: '/old-module/7' }, { me: founder })
+    expect(page.router.replace).toHaveBeenCalledWith('/')
   })
-  it('a ready workspace with no deep link and a closed setup opens the first application', async () => {
-    const page = await mountPage(async () => ({ state: 'ready' }), undefined, {}, { me: founder, setupClosedAt: '2026-11-30T09:00:00.000Z' })
-    expect(page.router.replace).toHaveBeenCalledWith('/crm')
-  })
-  it('an unreadable setup progress does not hold the founder: the deep link is followed', async () => {
-    const page = await mountPage(async () => ({ state: 'ready' }), undefined, { next: '/crm' }, { me: founder, setupFails: true })
-    expect(page.router.replace).toHaveBeenCalledWith('/crm')
-  })
-  it('a stale bookmark that is no page of this app is not followed', async () => {
-    const page = await mountPage(async () => ({ state: 'ready' }), undefined, { next: '/old-module/7' }, { me: founder, setupClosedAt: '2026-11-30T09:00:00.000Z' })
-    expect(page.router.replace).toHaveBeenCalledWith('/crm')
-  })
-  it('a deep link the identity cannot open is not followed', async () => {
-    const page = await mountPage(async () => ({ state: 'ready' }), undefined, { next: '/finance' }, { me: founder, setupClosedAt: '2026-11-30T09:00:00.000Z' })
-    expect(page.router.replace).toHaveBeenCalledWith('/crm')
+  it('a deep link the identity cannot open falls back to home /', async () => {
+    const page = await mountPage(async () => ({ state: 'ready' }), undefined, { next: '/finance' }, { me: founder })
+    expect(page.router.replace).toHaveBeenCalledWith('/')
   })
 })

@@ -40,4 +40,18 @@ describe('Odoo invitation password setter', () => {
     const setAdminPassword = async () => ({ login: 'other@example.test', user_id: 2, changed_at: '2026-10-02T12:00:00Z' })
     await expect(odooSetPassword({ setAdminPassword })(input())).rejects.toMatchObject({ code: 'script_failed' })
   })
+  it('returns device_token when remember_device is true and rejects unexpected or missing device tokens', async () => {
+    const value = input()
+    const withDevice = vi.fn(async () => ({ login: value.admin_login, user_id: 2, changed_at: '2026-10-02T12:00:00Z', device_token: 'tok-abc' }))
+    expect(await odooSetPassword({ setAdminPassword: withDevice })({ ...value, remember_device: true })).toEqual({ user_id: 2, device_token: 'tok-abc' })
+    // Unexpected device_token when remember_device is false/omitted is refused.
+    await expect(odooSetPassword({ setAdminPassword: withDevice })(value)).rejects.toMatchObject({ code: 'script_failed' })
+    // Missing or empty device_token when remember_device is true is refused.
+    for (const bad of [
+      async () => ({ login: value.admin_login, user_id: 2, changed_at: '2026-10-02T12:00:00Z' }),
+      async () => ({ login: value.admin_login, user_id: 2, changed_at: '2026-10-02T12:00:00Z', device_token: '' }),
+    ]) {
+      await expect(odooSetPassword({ setAdminPassword: bad })({ ...value, remember_device: true })).rejects.toMatchObject({ code: 'script_failed' })
+    }
+  })
 })
