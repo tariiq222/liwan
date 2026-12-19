@@ -1,0 +1,20 @@
+{
+  "approval": {
+    "process": {
+      "id": 1,
+      "name": "Purchase approval"
+    },
+    "ready": true
+  },
+  "can_manage": true,
+  "currency": {
+    "id": 1,
+    "name": "SAR",
+    "symbol": "ر.س"
+  },
+  "order_approval": "above_threshold",
+  "order_threshold": 5000.0,
+  "receipt_mode": "manual",
+  "receipt_mode_effective": "manual",
+  "revision": 2
+}

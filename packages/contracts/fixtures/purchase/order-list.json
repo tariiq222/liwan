@@ -1,0 +1,26 @@
+{
+  "items": [
+    {
+      "amount_total": 125.0,
+      "amount_untaxed": 125.0,
+      "billing_status": "none",
+      "currency": {
+        "id": 1,
+        "name": "SAR",
+        "symbol": "ر.س"
+      },
+      "expected_date": "2026-12-10",
+      "id": 1,
+      "number": "P00001",
+      "order_date": "2026-01-01T00:00:00Z",
+      "receipt_status": "partial",
+      "state": "confirmed",
+      "vendor": {
+        "id": 3,
+        "name": "Acme Supplies"
+      },
+      "vendor_reference": "INV-1"
+    }
+  ],
+  "total": 1
+}

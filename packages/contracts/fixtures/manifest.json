@@ -1999,6 +1999,54 @@
       "route": "/api/v1/inventory/scraps",
       "status": 200,
       "schema": "InventoryScrapSchema"
+    },
+    {
+      "name": "purchase/order-list",
+      "addon": "liwan_purchase",
+      "method": "GET",
+      "route": "/api/v1/purchase/orders",
+      "status": 200,
+      "schema": "PurchaseOrderListSchema"
+    },
+    {
+      "name": "purchase/order-detail",
+      "addon": "liwan_purchase",
+      "method": "GET",
+      "route": "/api/v1/purchase/orders/{id}",
+      "status": 200,
+      "schema": "PurchaseOrderSchema"
+    },
+    {
+      "name": "purchase/order-create",
+      "addon": "liwan_purchase",
+      "method": "POST",
+      "route": "/api/v1/purchase/orders",
+      "status": 200,
+      "schema": "PurchaseOrderSchema"
+    },
+    {
+      "name": "purchase/order-receive",
+      "addon": "liwan_purchase",
+      "method": "POST",
+      "route": "/api/v1/purchase/orders/{id}/receive",
+      "status": 200,
+      "schema": "PurchaseOrderSchema"
+    },
+    {
+      "name": "purchase/settings",
+      "addon": "liwan_purchase",
+      "method": "GET",
+      "route": "/api/v1/purchase/settings",
+      "status": 200,
+      "schema": "PurchaseSettingsSchema"
+    },
+    {
+      "name": "purchase/settings-presets",
+      "addon": "liwan_purchase",
+      "method": "GET",
+      "route": "/api/v1/purchase/settings/presets",
+      "status": 200,
+      "schema": "PurchaseSettingsPresetListSchema"
     }
   ]
 }

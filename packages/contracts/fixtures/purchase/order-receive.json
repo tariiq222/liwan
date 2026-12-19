@@ -1,0 +1,63 @@
+{
+  "actions": {
+    "approve": false,
+    "cancel": false,
+    "confirm": false,
+    "edit": false,
+    "receive": true,
+    "reject": false,
+    "submit_approval": false,
+    "withdraw_approval": false
+  },
+  "amount_total": 125.0,
+  "amount_untaxed": 125.0,
+  "approval": {
+    "last_decision": null,
+    "request_id": null,
+    "required": false,
+    "state": null
+  },
+  "billing_status": "none",
+  "currency": {
+    "id": 1,
+    "name": "SAR",
+    "symbol": "ر.س"
+  },
+  "expected_date": "2026-12-10",
+  "id": 1,
+  "lines": [
+    {
+      "billed_quantity": 0.0,
+      "description": "Paper A4",
+      "id": 1,
+      "product": {
+        "id": 2,
+        "name": "Paper A4"
+      },
+      "quantity": 10.0,
+      "received_quantity": 4.0,
+      "subtotal": 125.0,
+      "unit": "Units",
+      "unit_price": 12.5
+    }
+  ],
+  "note": "",
+  "number": "P00001",
+  "order_date": "2026-01-01T00:00:00Z",
+  "receipt_status": "partial",
+  "receipts": [
+    {
+      "id": 4,
+      "name": "WH/IN/00004",
+      "received_at": "2026-01-01T00:00:00Z",
+      "state": "received"
+    }
+  ],
+  "revision": 3,
+  "state": "confirmed",
+  "vendor": {
+    "id": 3,
+    "name": "Acme Supplies"
+  },
+  "vendor_reference": "INV-1"
+}
