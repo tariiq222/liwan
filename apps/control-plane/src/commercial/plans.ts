@@ -6,7 +6,7 @@ import { audit, CommercialHttpError, customerCountSql, digestOf, iso, lockRevisi
 import { DERIVED_LIMITS, priceIssues, bundleRevision, loadRelease } from './bundles.js'
 import { latestPublishedRelease } from './catalog-releases.js'
 import { vatPolicyIssue } from './policies.js'
-import { compileEntitlements, CommercialError } from '@liwan/commercial-contracts/server'
+import { compilePlanEntitlements, CommercialError } from '@liwan/commercial-contracts/server'
 
 export const PLAN_KIND: Kind = { table: 'plan_revisions', parent: 'commercial_plans', parentCol: 'plan_id', label: 'plan' }
 type Row = Record<string, any>
@@ -54,7 +54,7 @@ async function entitlementIssues(client: Pool | PoolClient, row: Row, bundleRows
   const plan = planRevision(row)
   const bundles = bundleRows.map(bundleRevision)
   for (const set of [bundles, bundles.filter(b => inc.includes(b.id))]) {
-    try { compileEntitlements({ release, plan, bundles: set, terms: null, quantities: { users: row.included_users, storage_mb: row.included_storage_mb } }) }
+    try { compilePlanEntitlements({ release, plan, bundles: set, terms: null, quantities: { users: row.included_users, storage_mb: row.included_storage_mb } }) }
     catch (e) {
       if (!(e instanceof CommercialError)) throw e
       const field = e.field === 'quantities' ? 'included_users' : e.field

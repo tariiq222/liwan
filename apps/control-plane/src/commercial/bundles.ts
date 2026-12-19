@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
-import { compileEntitlements } from '@liwan/commercial-contracts/server'
+import { compilePlanEntitlements } from '@liwan/commercial-contracts/server'
 import { AI_ENTITLEMENT_KEYS, bundleViewSchema, bundleCreateSchema, bundleEditSchema, lifecycleActionSchema, type BundleView, type BundleRevision, type CatalogRelease, type PlanRevision, type Price } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
 import { audit, CommercialHttpError, customerCountSql, digestOf, iso, lockRevision, nextVersion, pageParams, referenceCount, requireStatus, statusSql, toIssue, type CommercialActor, type Kind } from './lifecycle.js'
@@ -53,7 +53,7 @@ export function bundleIssues(row: Row, release: CatalogRelease): { code: string;
     included_extra_branches: 0, extra_branch_prices: [], extra_branches_limit: null, included_users: 1, included_storage_mb: 0, user_prices: [], storage_prices: [], policy_revision_id: row.id, currency: 'SAR',
     trial_days: 0, grace_days: 0, auto_suspend: false, auto_renew_allowed: false,
   } as unknown as PlanRevision
-  try { compileEntitlements({ release, plan, bundles: [rev], terms: null, quantities: { users: 1, storage_mb: 0 } }) } catch (e) { issues.push(toIssue(e)) }
+  try { compilePlanEntitlements({ release, plan, bundles: [rev], terms: null, quantities: { users: 1, storage_mb: 0 } }) } catch (e) { issues.push(toIssue(e)) }
   return issues
 }
 export async function loadRelease(client: Pick<PoolClient, 'query'>, id: string): Promise<CatalogRelease> {

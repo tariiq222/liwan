@@ -56,7 +56,7 @@ export function storageStepsAligned(steps: { storage_step_mb: number; storage_st
 
 /**
  * A6: whether one extra-storage amount is a size the plan sells. Below the threshold the small step applies; from the
- * threshold the large step does. `compileEntitlements` and `computeQuote` both call this, so a quantity that reaches a
+ * threshold the large step does. `compilePlanEntitlements` and `computeQuote` both call this, so a quantity that reaches a
  * subscription snapshot is one a quote could have produced.
  */
 export function fitsStorageSteps(extraMb: number, plan: { storage_step_mb: number; storage_step_threshold_mb: number; storage_large_step_mb: number }): boolean {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { catalogApplicationsFromSolution } from '../commercial/catalog.js'
-import { compileEntitlements } from '../commercial/entitlements.js'
+import { compilePlanEntitlements } from '../commercial/plan-entitlements.js'
 import { computeQuote } from '../commercial/quotes.js'
 import { AI_ALLOWANCE_MONTHLY_KEY, AI_ALLOWANCE_TRIAL_KEY, AI_BALANCE_GRANTED_KEY, AI_UNITS_MAX, aiBillingSettingsInputSchema, aiBillingSettingsSchema, aiEntitlementFeatures, sarMinorToAiUnits } from '../commercial/ai-topup.js'
 import { quoteRequestSchema, quoteSchema } from '../commercial/schemas.js'
@@ -92,7 +92,7 @@ describe('AI entitlement keys', () => {
   const release: CatalogRelease = { id: '00000000-0000-4000-8000-000000000001', version: 'v1', source_digest: 'a'.repeat(64), artifact_digest: 'b'.repeat(64), applications: catalogApplicationsFromSolution(solution, 'v1') }
   const CATALOG_LIMITS = { 'ai.messages.monthly': 500, 'ai.tokens.monthly': 2500000, 'ai.assist.monthly': 100, 'ai.tool_calls.per_run': 8, 'ai.output_tokens.per_run': 2000 }
   const compile = (platform_limits: PlanRevision['platform_limits'], terms: unknown = null) =>
-    compileEntitlements({ release, plan: plan({ platform_limits: { ...CATALOG_LIMITS, ...platform_limits }, optional_bundle_revision_ids: [] }), bundles: [], terms: terms as never, quantities: { users: 5, storage_mb: 0 } })
+    compilePlanEntitlements({ release, plan: plan({ platform_limits: { ...CATALOG_LIMITS, ...platform_limits }, optional_bundle_revision_ids: [] }), bundles: [], terms: terms as never, quantities: { users: 5, storage_mb: 0 } })
   it('a plan or terms revision cannot set them, the same refusal as users.limit', () => {
     for (const key of [AI_BALANCE_GRANTED_KEY, AI_ALLOWANCE_TRIAL_KEY, AI_ALLOWANCE_MONTHLY_KEY]) {
       expect(() => compile({ [key]: 1 })).toThrowError(expect.objectContaining({ code: 'platform_limit_derived', field: 'platform_limits' }))

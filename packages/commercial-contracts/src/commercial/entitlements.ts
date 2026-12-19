@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
 import { canonicalJson } from './calendar.js'
 import { AI_ENTITLEMENT_KEYS } from './ai-topup.js'
-import { admitsRequiredAdmin, fitsStorageSteps, USERS_LIMIT_KEY, usersWithinCap } from './schemas.js'
+import { admitsRequiredAdmin, USERS_LIMIT_KEY, usersWithinCap } from './schemas.js'
 import { CommercialError } from './types.js'
-import type { BundleRevision, CapacityMap, CatalogApplication, CatalogRelease, CustomerTermsRevision, EntitlementSnapshot, PlanRevision } from './types.js'
+import type { CapacityMap, CatalogApplication, CatalogRelease, EntitlementSnapshot } from './types.js'
 
 export { CommercialError }
 /** /2: modules are the whole release (every application is installed in every tenant) and
@@ -22,42 +22,56 @@ export function isSellable(app: Pick<CatalogApplication, 'selectable' | 'sellabl
   return app.sellable === true
 }
 
-export function compileEntitlements(input: {
-  release: CatalogRelease; plan: PlanRevision; bundles: BundleRevision[]; terms: CustomerTermsRevision | null
-  quantities: { users: number; storage_mb: number }
-}): EntitlementSnapshot {
-  const { release, plan, bundles, terms, quantities } = input
+/** Limits no input may set: the compiler derives them from the quantities, or the control plane delivers them from its
+ * ledger (ai-topup.ts). */
+export const DERIVED_LIMIT_KEYS: ReadonlySet<string> = new Set([USERS_LIMIT_KEY, 'storage.limit_mb', 'branches.extra_limit', ...AI_ENTITLEMENT_KEYS])
+
+/** The limit keys a compile accepts: the platform's own (the core applications') and those of the chosen applications. */
+export function limitScopes(release: CatalogRelease, appIds: Iterable<string>): { platformKeys: Set<string>; domainKeys: Set<string> } {
+  const limitKeys = (apps: CatalogApplication[]) => apps.flatMap(a => a.features.filter(f => f.kind === 'limit').map(f => f.key))
+  const chosen = new Set(appIds)
+  return {
+    platformKeys: new Set(limitKeys(release.applications.filter(a => !a.selectable))),
+    domainKeys: new Set(limitKeys(release.applications.filter(a => chosen.has(a.id)))),
+  }
+}
+
+/** The one rule for a capacity quantity: a non-negative safe integer. */
+export function assertQuantities(quantities: { users: number; storage_mb: number }): void {
   if (![quantities.users, quantities.storage_mb].every(v => Number.isSafeInteger(v) && v >= 0))
     throw new CommercialError('invalid_quantity', 'quantities')
-  // A6/A8: the compiler is the last gate before a quantity becomes an entitlement, so it enforces the plan's own
-  // storage steps rather than trusting that every caller came through `computeQuote`. Same rule, same refusal code.
-  if (Number.isInteger(plan.included_storage_mb) && quantities.storage_mb > 0
-    && !fitsStorageSteps(Math.max(0, quantities.storage_mb - plan.included_storage_mb), plan))
-    throw new CommercialError('storage_step_invalid', 'quantities')
+}
+
+/**
+ * What an entitlement is compiled from: the release, the applications the customer owns, what they chose and the
+ * limits set explicitly. It knows nothing of how those were agreed (plans, bundles or customer terms): whoever
+ * agreed them reduces them to this. Error fields keep the names callers already surface (`selections`, `quantities`).
+ */
+export type EntitlementInput = {
+  release: CatalogRelease
+  /** Ids of the applications bought, besides the core ones every release installs. */
+  apps: string[]
+  /** Users and storage are chosen quantities. `extra_branches` is the extra-branch limit, null for unlimited. */
+  quantities: { users: number; storage_mb: number; extra_branches: number | null }
+  /** Every limit that is set explicitly: each non-derived platform limit must be present, an application limit left out keeps the catalog value. */
+  limits: CapacityMap
+}
+
+export function compileEntitlements(input: EntitlementInput): EntitlementSnapshot {
+  const { release, quantities, limits } = input
+  assertQuantities(quantities)
   const apps = new Map(release.applications.map(a => [a.id, a]))
   const coreApps = release.applications.filter(a => !a.selectable)
 
-  for (const b of bundles) if (b.catalog_release_id !== release.id) throw new CommercialError('catalog_release_mismatch', 'bundle_revision_ids')
-  const allowed = new Set([...plan.included_bundle_revision_ids, ...plan.optional_bundle_revision_ids])
-  for (const b of bundles) if (!allowed.has(b.id)) throw new CommercialError('bundle_not_allowed', 'bundle_revision_ids')
-  const present = new Set(bundles.map(b => b.id))
-  for (const id of plan.included_bundle_revision_ids) if (!present.has(id)) throw new CommercialError('bundle_missing', 'bundle_revision_ids')
-
-  // Selections
   const selectedApps = new Set<string>()
   const booleanFeatures = new Set<string>()
-  for (const b of bundles) for (const sel of b.selections) {
-    const app = apps.get(sel.app_id)
+  for (const id of input.apps) {
+    const app = apps.get(id)
     if (!app) throw new CommercialError('unknown_app', 'selections')
-    // A tier the release installs but does not sell is never granted, however a bundle names it. A catalog
+    // A tier the release installs but does not sell is never granted, however it is named. A catalog
     // published before the flag existed sells whatever it can select.
     if (!isSellable(app)) throw new CommercialError('app_not_selectable', 'selections')
     selectedApps.add(app.id)
-    // The list is validated for shape so existing rows parse, but it is no longer the grant unit.
-    for (const key of sel.feature_keys) {
-      const f = app.features.find(x => x.key === key)
-      if (!f || !f.selectable || f.kind !== 'boolean') throw new CommercialError('feature_not_selectable', 'selections')
-    }
   }
   // Selecting an application grants every selectable boolean it owns (spec §4.2.7): the
   // customer buys the application whole, so its internal feature keys must not be a second
@@ -89,49 +103,29 @@ export function compileEntitlements(input: {
   // Modules: the whole release. They decide nothing about access; features do.
   const modules = [...new Set([...(release.base_modules ?? []), ...release.applications.flatMap(a => a.modules)])].sort()
 
-  // Limits
-  const platformKeys = new Set(coreApps.flatMap(a => a.features.filter(f => f.kind === 'limit').map(f => f.key)))
-  const domainKeys = new Set([...selectedApps].flatMap(id => (apps.get(id) as CatalogApplication).features.filter(f => f.kind === 'limit').map(f => f.key)))
+  // Limits. Users and storage are customer-chosen quantities, never limits to set: one source of truth.
+  // The AI keys are derived too: the control plane delivers them from its ledger and vendor settings (ai-topup.ts).
+  const { platformKeys, domainKeys } = limitScopes(release, selectedApps)
+  for (const k of Object.keys(limits)) {
+    if (DERIVED_LIMIT_KEYS.has(k)) throw new CommercialError('platform_limit_derived', 'limits')
+    if (!platformKeys.has(k) && !domainKeys.has(k)) throw new CommercialError('limit_not_supported', 'limits')
+  }
+  // Code never invents a commercial value: every other platform limit is set by the input
+  // (an explicit null means unlimited).
+  for (const k of platformKeys) if (!DERIVED_LIMIT_KEYS.has(k) && !Object.hasOwn(limits, k)) throw new CommercialError('platform_limit_missing', 'limits')
+
   const features: Record<string, boolean | number | null> = {}
   for (const k of booleanFeatures) features[k] = true
-
-  const domain: CapacityMap = {}
-  for (const b of bundles) for (const [k, v] of Object.entries(b.domain_limits)) {
-    if (AI_ENTITLEMENT_KEYS.includes(k)) throw new CommercialError('platform_limit_derived', 'domain_limits')
-    if (platformKeys.has(k)) throw new CommercialError('invalid_limit_scope', 'domain_limits')
-    if (!domainKeys.has(k)) throw new CommercialError('limit_not_supported', 'domain_limits')
-    if (k in domain && domain[k] !== v) throw new CommercialError('ambiguous_limit', 'domain_limits')
-    domain[k] = v
-  }
-  // Users and storage are customer-chosen quantities, never plan limits: one source of truth.
-  // The AI keys are derived too: the control plane delivers them from its ledger and vendor settings (ai-topup.ts).
-  const derived = new Set([USERS_LIMIT_KEY, 'storage.limit_mb', 'branches.extra_limit', ...AI_ENTITLEMENT_KEYS])
-  for (const k of Object.keys(plan.platform_limits)) {
-    if (derived.has(k)) throw new CommercialError('platform_limit_derived', 'platform_limits')
-    if (!platformKeys.has(k)) throw new CommercialError('limit_not_supported', 'platform_limits')
-  }
-  // Code never invents a commercial value: every other platform limit the plan does not derive is set by it
-  // (an explicit null means unlimited).
-  for (const k of platformKeys) if (!derived.has(k) && !Object.hasOwn(plan.platform_limits, k)) throw new CommercialError('platform_limit_missing', 'platform_limits')
-  const platform: CapacityMap = { ...plan.platform_limits, [USERS_LIMIT_KEY]: quantities.users, 'storage.limit_mb': quantities.storage_mb }
-  Object.assign(features, domain, platform)
+  Object.assign(features, limits, { [USERS_LIMIT_KEY]: quantities.users, 'storage.limit_mb': quantities.storage_mb })
   // The snapshot carries the AI keys closed: the control plane overlays the live values on every delivery (deliveredEntitlement),
   // so a value frozen here could only ever be stale, and an open default (null is unlimited) must never be what a tenant gets.
   // Only a release that declares them carries them; an earlier catalog never registered the keys.
   for (const k of AI_ENTITLEMENT_KEYS) if (platformKeys.has(k)) features[k] = 0
-  for (const [k, v] of Object.entries(terms?.limits ?? {})) {
-    // Capacity is the customer's chosen quantity, changed only by a new subscription quote;
-    // a terms revision may not grant or remove users/storage outside that agreement.
-    if (derived.has(k)) throw new CommercialError('platform_limit_derived', 'limits')
-    if (!platformKeys.has(k) && !domainKeys.has(k)) throw new CommercialError('limit_not_supported', 'limits')
-    features[k] = v
-  }
-  if (!admitsRequiredAdmin(features[USERS_LIMIT_KEY]))
+  if (!admitsRequiredAdmin(quantities.users))
     throw new CommercialError('users_limit_admin_required', 'quantities')
-  // The entitlement a tenant receives never exceeds the release cap, whatever a plan or terms revision asks for.
-  if (!usersWithinCap(features[USERS_LIMIT_KEY])) throw new CommercialError('users_limit_exceeded', 'quantities')
-  const branches = terms?.extra_branches_limit !== undefined ? terms.extra_branches_limit : plan.extra_branches_limit
-  features['branches.extra_limit'] = branches
+  // The entitlement a tenant receives never exceeds the release cap, whatever its agreement asks for.
+  if (!usersWithinCap(quantities.users)) throw new CommercialError('users_limit_exceeded', 'quantities')
+  features['branches.extra_limit'] = quantities.extra_branches
 
   // Release-complete: every key of every application is present. A left-out application
   // is closed (booleans false, limits 0); a core or included one keeps the catalog value
