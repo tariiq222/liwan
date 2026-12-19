@@ -1,29 +1,31 @@
 {
-  "blockers": [],
+  "blockers": [
+    "period_locked"
+  ],
   "date": "2026-12-19",
-  "digest": "7b0d3f5a1c9e4d2a8f6b3c1e0a9d7f5b4c2e1a0d9f8b7c6e5d4c3b2a1f0e9d8c",
+  "digest": "c4777fbb7a06590c31202bdf8b96222045c4dd3bc46cc1ecff1a6175535056e6",
   "lines": [
     {
       "account": {
         "code": "131100",
-        "id": 41,
-        "name": "Stock Valuation"
+        "id": 1,
+        "name": "Inventory - Raw Materials"
       },
       "credit": 0.0,
-      "debit": 1250.0
+      "debit": 100.0
     },
     {
       "account": {
-        "code": "131200",
-        "id": 42,
-        "name": "Stock Variation"
+        "code": "400001",
+        "id": 2,
+        "name": "Cost of Goods Sold in Trading"
       },
-      "credit": 1250.0,
+      "credit": 100.0,
       "debit": 0.0
     }
   ],
   "totals": {
-    "credit": 1250.0,
-    "debit": 1250.0
+    "credit": 100.0,
+    "debit": 100.0
   }
 }

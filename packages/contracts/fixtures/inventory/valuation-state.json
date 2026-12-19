@@ -2,15 +2,15 @@
   "can_close": true,
   "closing": {
     "due": true,
-    "last_date": "2026-11-30",
+    "last_date": null,
     "lines": 2,
-    "total_debit": 1250.0
+    "total_debit": 100.0
   },
-  "cost_method": "average",
+  "cost_method": "standard",
   "deliveries_enabled": false,
   "in_use": {
-    "open_period_moves": 4,
-    "stock_on_hand": 3
+    "open_period_moves": 1,
+    "stock_on_hand": 1
   },
   "readiness": {
     "missing": [],
