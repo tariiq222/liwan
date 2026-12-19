@@ -33,7 +33,7 @@ const stubs = { NuxtLink: link, SharedStatusBadge: badge, SharedRecordSection: s
 const fixture = (name: string) => JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../../../../packages/contracts/fixtures/purchase', `${name}.json`), 'utf8'))
 const order = PurchaseOrderSchema.parse(fixture('order-detail'))
 const partial = PurchaseOrderSchema.parse(fixture('order-receive'))
-const list = fixture('order-list')
+const list = fixture('order-list') as { items: { id: number }[] }
 
 describe('PurchaseOrderTable', () => {
   const render = (rows: unknown[]) => renderShared(file('PurchaseOrderTable'), { rows, loading: false, error: null, recordTo: (item: { id: number }) => `/purchase/${item.id}` }, {}, { hydrated: true, messages, stubs, modules })
