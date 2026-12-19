@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { CODE_INPUT_UI, errorCode, errorSeconds, normalizeCode } from '../../components/auth/loginFlow'
 import { workspaceSuffixFromHost } from '../../components/auth/workspaceHost'
 import { normalizeMobileInput } from '../../composables/useMe'
-import { signupOfferTotals, type SignupOffer } from '../../utils/subscription'
+import { hasAnnualSignupPricing, signupOfferTotals, type SignupOffer } from '../../utils/subscription'
 import { suggestWorkspaceSlug, workspaceSlugShapeOk } from '../../utils/workspaceSlug'
 import ar from '../../../i18n/locales/ar/signup.json'
 import en from '../../../i18n/locales/en/signup.json'
@@ -47,7 +47,7 @@ function mount(fetch: ReturnType<typeof vi.fn>, language = 'ar') {
   const mounted: Array<() => unknown> = []
   const localeTree = (language === 'en' ? en : ar) as unknown as Record<string, unknown>
   const bindings = {
-    CODE_INPUT_UI, errorCode, errorSeconds, normalizeCode, normalizeMobileInput, signupOfferTotals, suggestWorkspaceSlug, workspaceSlugShapeOk, workspaceSuffixFromHost, onBeforeUnmount: () => {},
+    CODE_INPUT_UI, errorCode, errorSeconds, hasAnnualSignupPricing, normalizeCode, normalizeMobileInput, signupOfferTotals, suggestWorkspaceSlug, workspaceSlugShapeOk, workspaceSuffixFromHost, onBeforeUnmount: () => {},
     ForgotPasswordInputSchema: { safeParse: () => ({ success: true }) },
     _defineComponent: Vue.defineComponent, computed: Vue.computed, onMounted: (fn: () => unknown) => mounted.push(fn),
     reactive: Vue.reactive, ref: Vue.ref, watch: Vue.watch, $fetch: fetch,
@@ -258,7 +258,7 @@ describe('register page, dynamic signup offer', () => {
   })
 
   it('parameterizes trial_days, base price, included apps, and VAT note in template and both locales', () => {
-    expect(pageSource).toContain("v-if=\"(step === 'details' || step === 'apps') && offer\"")
+    expect(pageSource).toContain('v-if="offer"')
     expect(pageSource).toContain("t('signup.trial', { days: quantity.value.format(offer.value.trial_days) }, offer.value.trial_days)")
     expect(pageSource).toContain('data-testid="offer-base-price"')
     expect(pageSource).toContain('data-testid="offer-vat-note"')
@@ -283,7 +283,8 @@ describe('register page, dynamic signup offer', () => {
   })
 
   it('splits company details (step 1) and app selection (step 2), preserving data when navigating back', async () => {
-    const { state } = mount(vi.fn())
+    const fetch = vi.fn().mockResolvedValue({ result: 'ok' })
+    const { state } = mount(fetch)
     state.legal.value = current
     await Vue.nextTick()
     state.slugState.value = 'available'
@@ -294,25 +295,25 @@ describe('register page, dynamic signup offer', () => {
 
     // Blocked while terms are unchecked.
     state.details.accept_terms = false
-    state.continueToApps()
+    await state.continueToApps()
     expect(state.step.value).toBe('details')
 
     // Blocked when slug is unavailable.
     state.details.accept_terms = true
     state.slugState.value = 'unavailable'
-    state.continueToApps()
+    await state.continueToApps()
     expect(state.step.value).toBe('details')
 
     // Blocked when details fail validation.
     state.slugState.value = 'available'
     state.details.company_name = ''
-    state.continueToApps()
+    await state.continueToApps()
     expect(state.step.value).toBe('details')
 
     // Advances to step 2 when valid.
     state.details.company_name = person.company_name
     state.selectedApps.value = ['crm']
-    state.continueToApps()
+    await state.continueToApps()
     expect(state.step.value).toBe('apps')
     expect(state.stepNumber.value).toBe(2)
 
@@ -322,6 +323,27 @@ describe('register page, dynamic signup offer', () => {
     expect(state.stepNumber.value).toBe(1)
     expect(state.details.company_name).toBe(person.company_name)
     expect(state.selectedApps.value).toEqual(['crm'])
+  })
+
+  it('switches totals between monthly and annual cadence when annual pricing is offered and toggles all apps', () => {
+    const annualOffer: SignupOffer = {
+      ...dynamicOffer,
+      base_annual_minor: 150000,
+      apps: dynamicOffer.apps.map(app => ({ ...app, annual_minor: app.monthly_minor * 10 })),
+    }
+    const { state } = mount(vi.fn())
+    state.offer.value = annualOffer
+    state.selectedApps.value = ['crm']
+    expect(state.supportsAnnual.value).toBe(true)
+    expect(state.offerTotals.value.subtotalMinor).toBe(24900)
+
+    state.cadence.value = 'year'
+    expect(state.offerTotals.value.subtotalMinor).toBe(249000)
+
+    state.toggleAllOptionalApps()
+    expect(state.selectedApps.value).toEqual(['crm', 'inbox', 'finance', 'helpdesk'])
+    state.toggleAllOptionalApps()
+    expect(state.selectedApps.value).toEqual([])
   })
 
   it('drops to 3 steps and skips the apps step when a loaded offer has zero apps', () => {

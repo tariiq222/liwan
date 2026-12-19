@@ -14,6 +14,7 @@ export const effectRequestSchema = z.strictObject({
   admin_login: z.string().min(1).max(254),
   password: z.string().min(12).max(256),
   token: z.string().min(20).max(200),
+  remember_device: z.boolean().optional(),
 })
 export type EffectRequest = z.infer<typeof effectRequestSchema>
 

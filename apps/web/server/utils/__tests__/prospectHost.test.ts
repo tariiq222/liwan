@@ -51,7 +51,7 @@ describe('browser error reports on the LiwanOS public host', () => {
 
 describe('find my workspace on the LiwanOS public host', () => {
   const signup = { ...config, publicSignupEnabled: true }
-  it.each(['/find-workspace', '/find-workspace/', '/api/invitations/find-workspace', '/login', '/login/'])('serves %s without a tenant when sign-up is on', pathname => {
+  it.each(['/find-workspace', '/find-workspace/', '/api/invitations/find-workspace', '/login', '/login/', '/api/commercial/signup/check-email', '/api/commercial/signup/setup-draft'])('serves %s without a tenant when sign-up is on', pathname => {
     expect(isProspectRequest(request({ pathname }), signup)).toBe(true)
     expect(isProspectRequest(request({ pathname }), config)).toBe(false)
   })

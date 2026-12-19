@@ -22,8 +22,16 @@ const busy = ref(false)
 const failed = ref(false)
 // The clock already started but the apps are not open yet: the server retries on its own, so the page keeps asking.
 const delayedEnd = ref<string | null>(null)
+const activationState = ref<'waiting' | 'applying' | 'failed' | 'ready'>('waiting')
 let retryTimer: ReturnType<typeof setTimeout> | undefined
 let disposed = false
+
+const progressValue = computed(() => (activationState.value === 'applying' ? 70 : activationState.value === 'ready' ? 100 : 40))
+const steps = computed(() => [
+  { id: 'session', status: 'done' as const },
+  { id: 'apps', status: activationState.value === 'ready' ? 'done' as const : 'now' as const },
+  { id: 'workspace', status: activationState.value === 'ready' ? 'done' as const : 'wait' as const },
+])
 
 async function openTrial(start: boolean) {
   if (busy.value || disposed) return
@@ -36,11 +44,14 @@ async function openTrial(start: boolean) {
     const status = await (start ? api.activateTrial() : api.trialActivation())
     if (disposed) return
     if (status.state === 'failed') {
+      activationState.value = 'failed'
       delayedEnd.value = status.trial_ends_at ?? null
       retryTimer = setTimeout(() => { void openTrial(false) }, 3000)
     } else if (status.state === 'waiting' || status.state === 'applying') {
+      activationState.value = status.state
       retryTimer = setTimeout(() => { void openTrial(status.state === 'waiting') }, 3000)
     } else {
+      activationState.value = 'ready'
       delayedEnd.value = null
       await refresh()
       if (disposed) return
@@ -72,18 +83,45 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(retryTimer) })
 </script>
 
 <template>
-  <SharedStandalonePage>
-    <template #header>
-      <SharedBrandWordmark size="md" />
-      <h1 class="text-center text-2xl font-semibold text-highlighted">{{ t('subscription.activation.title') }}</h1>
-    </template>
-    <div v-if="delayedEnd" class="grid gap-3">
+  <SharedStandalonePage
+    variant="split"
+    :headline="t('subscription.activation.brandHeadline')"
+    :lead="t('subscription.activation.brandLead')"
+    :title="t('subscription.activation.title')"
+    :subtitle="!failed && !delayedEnd ? t('subscription.activation.wait') : undefined"
+  >
+    <template #topbar-end><AuthLocaleToggle /></template>
+
+    <div v-if="delayedEnd" class="grid gap-4">
       <UAlert role="status" color="warning" variant="subtle" :title="t('subscription.activation.delayed', { date: formatDateTime(delayedEnd, 'Asia/Riyadh') })" />
       <UButton type="button" size="xl" block variant="outline" color="neutral" :disabled="!hydrated" :label="t('subscription.activation.continue')" @click="continueWithoutTrial" />
     </div>
-    <div v-else-if="!failed" role="status" class="flex flex-col items-center gap-3 text-center">
-      <SharedSaduLoader />
-      <p class="text-sm text-muted">{{ t('subscription.activation.wait') }}</p>
+    <div v-else-if="!failed" role="status" class="grid gap-5" data-testid="subscription-activation-progress">
+      <SharedProgress :value="progressValue" size="md" :label="t('subscription.activation.title')" />
+      <ol class="grid divide-y divide-default">
+        <li
+          v-for="(item, idx) in steps"
+          :key="item.id"
+          class="flex items-center gap-3.5 py-3"
+          :data-status="item.status"
+          :aria-current="item.status === 'now' ? 'step' : undefined"
+        >
+          <span
+            class="grid size-7 shrink-0 place-items-center rounded-full text-sm"
+            :class="{
+              'bg-success text-white': item.status === 'done',
+              'border-2 border-primary border-t-transparent motion-safe:animate-spin': item.status === 'now',
+              'border-2 border-default text-muted': item.status === 'wait',
+            }"
+          >
+            <UIcon v-if="item.status === 'done'" name="i-lucide-check" class="size-4" aria-hidden="true" />
+            <template v-else-if="item.status === 'wait'">{{ idx + 1 }}</template>
+          </span>
+          <span :class="item.status === 'wait' ? 'text-sm text-muted' : 'text-sm font-medium text-highlighted'">
+            {{ t(`subscription.activation.steps.${item.id}`) }}
+          </span>
+        </li>
+      </ol>
     </div>
     <div v-else class="grid gap-3">
       <UAlert role="alert" color="error" variant="subtle" :title="t('subscription.activation.failed')" />

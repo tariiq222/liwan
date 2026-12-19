@@ -86,6 +86,7 @@ async function renderPage(opts: {
   progress?: ReturnType<typeof makeProgress> | undefined
   isError?: boolean
   isPending?: boolean
+  isSaas?: boolean
   mutate?: ReturnType<typeof vi.fn>
 } = {}) {
   const usePageHeader = vi.fn()
@@ -116,7 +117,7 @@ async function renderPage(opts: {
       '@/components/setup/SetupStepItem.vue': { __esModule: true, default: SetupStepItemStub },
       '@/composables/setup/setupSteps': setupSteps,
       '@/composables/setup/useSetupProgress': { useSetupProgress, useChangeSetupProgress },
-      '@/composables/setup/useSetupWizard': { useSetupWizard: () => ({ openWizard: vi.fn() }), isSetupSaas: () => true },
+      '@/composables/setup/useSetupWizard': { useSetupWizard: () => ({ openWizard: vi.fn() }), isSetupSaas: () => opts.isSaas ?? true },
     },
   })
   return { html, usePageHeader, useHead, navigateTo, useSetupProgress, mutate }
@@ -172,6 +173,27 @@ describe('setup page', () => {
     expect(html).toContain('data-testid="setup-failed"')
     expect(html).toContain('role="alert"')
     expect(html).toContain('تعذّر حفظ التغيير.')
+  })
+
+  it('hides out-of-plan steps and computes progress over visible steps only', async () => {
+    const crmOnly = {
+      ...rootAdmin,
+      platform: { readable_features: ['crm.enabled'], writable_features: ['crm.enabled'], state: 'active', read_only: false },
+    }
+    const { html } = await renderPage({ me: crmOnly, progress: makeProgress(['done', 'done', 'done', 'done', 'done', null, null]) })
+    expect(html).toContain('5 من 5 خطوات')
+    expect(html).toContain('data-testid="step-stub-company" data-index="1"')
+    expect(html).toContain('data-testid="step-stub-capacity" data-index="3"')
+    expect(html).toContain('data-testid="step-stub-team" data-index="5"')
+    expect(html).not.toContain('step-stub-channels')
+    expect(html).not.toContain('step-stub-contacts')
+    expect(html).toContain('data-testid="setup-complete"')
+
+    const nonSaas = await renderPage({ me: crmOnly, isSaas: false, progress: makeProgress(['done', 'done', null, 'done', 'done', null, null]) })
+    expect(nonSaas.html).toContain('4 من 4 خطوات')
+    expect(nonSaas.html).not.toContain('step-stub-capacity')
+    expect(nonSaas.html).toContain('data-testid="step-stub-team" data-index="4"')
+    expect(nonSaas.html).toContain('data-testid="setup-complete"')
   })
 
   it('tracks the clicked action for loading while pending and navigates home after finishAndGoHome succeeds', async () => {

@@ -7,7 +7,10 @@ import { parseBody, need, needStepUp, type CommercialInput } from './http.js'
 import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
 import { controlTenantForSigned, isSignedTenantFormat } from './signed-tenant.js'
 import { actorLabel } from '../admin-auth/grants.js'
-import { acceptInvitation, isInvitationUsable, issueInvitation, DEFAULT_INVITATION_TTL_SECONDS, InvitationError, MIN_PASSWORD_LENGTH, MAX_TOKEN_LENGTH, type SetPassword } from './invitations.js'
+import {
+  acceptInvitation, checkInvitation, issueInvitation, DEFAULT_INVITATION_TTL_SECONDS, InvitationError,
+  MIN_PASSWORD_LENGTH, MAX_TOKEN_LENGTH, type AcceptedInvitation, type SetPassword,
+} from './invitations.js'
 
 /** Setter/acceptance failure -> [public code, HTTP status]. Anything not listed is a generic 503. */
 const INVITATION_ERRORS: Record<string, [string, number]> = {
@@ -19,11 +22,13 @@ const INVITATION_ERRORS: Record<string, [string, number]> = {
   busy: ['in_progress', 409],
 }
 
-/** Public: POST /v1/invitations/check {token} -> {usable}. Read-only, one constant shape for unknown, malformed, expired, used and revoked tokens, so it reveals nothing accept would not. */
+/** Public: POST /v1/invitations/check {token} -> {usable, mode?, has_setup_draft?}. Read-only, one constant `{usable:false}` shape for unknown, malformed, expired, used and revoked tokens, so it reveals nothing accept would not. */
 async function invitationCheck(pool: Pool, raw: string) {
   let token: unknown
   try { token = (JSON.parse(raw) as { token?: unknown }).token } catch { token = null }
-  return { status: 200, data: { usable: await isInvitationUsable(pool, token) } }
+  const checked = await checkInvitation(pool, token)
+  if (!checked.usable) return { status: 200, data: { usable: false } }
+  return { status: 200, data: { usable: true, mode: checked.mode, ...(checked.has_setup_draft ? { has_setup_draft: true } : {}) } }
 }
 
 /** The tenant a signed accept request is bound to, verified the same way the signed headers of the other public
@@ -56,7 +61,7 @@ export async function invitationPublicHttp(pool: Pool, i: { method: string; path
   let body: { token: string; password: string }
   try { body = parseBody(i.raw, z.strictObject({ token: z.string().min(20).max(MAX_TOKEN_LENGTH), password: z.string().min(MIN_PASSWORD_LENGTH) })) }
   catch { throw new CommercialHttpError('invalid_invitation', 400) }
-  let accepted: { tenant_id: string; admin_login: string }
+  let accepted: AcceptedInvitation
   try { accepted = await acceptInvitation(pool, { ...body, tenant_id: i.tenant, setPassword: i.setPassword }) }
   catch (e) {
     if (!(e instanceof InvitationError)) throw e
@@ -64,7 +69,16 @@ export async function invitationPublicHttp(pool: Pool, i: { method: string; path
     if (mapped) throw new CommercialHttpError(mapped[0], mapped[1])
     throw new CommercialHttpError('unavailable', 503)
   }
-  return { status: 200, data: { ok: true, login: accepted.admin_login } }
+  return {
+    status: 200,
+    data: {
+      ok: true,
+      login: accepted.admin_login,
+      mode: accepted.mode,
+      ...(accepted.device_token ? { device_token: accepted.device_token } : {}),
+      ...(accepted.setup_draft ? { setup_draft: accepted.setup_draft } : {}),
+    },
+  }
 }
 
 /** Vendor: POST /v1/commercial/customers/:id/invitations (vendor.subscriptions.manage). Requires an applied first fulfillment. */

@@ -7,7 +7,9 @@ test.describe('Plan 6d: accepting an invitation', () => {
   test('a missing token shows the invalid state and the sign-in routes', async ({ page }) => {
     await page.goto('/invite/accept')
     await expect(page.locator('main')).toHaveCount(1)
-    await expect(page.locator('[data-template="standalone-page"][data-variant="card"]')).toHaveCount(1)
+    await expect(page.locator('[data-template="standalone-page"][data-variant="split"]')).toHaveCount(1)
+    await expect(page.locator('[data-template="standalone-page"][data-variant="card"]')).toHaveCount(0)
+    await expect(page.locator('main [data-slot="brand-half"]')).toHaveCount(1)
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
     await expect(page.getByRole('alert')).toBeVisible()
     await expect(page.getByRole('link', { name: 'تسجيل الدخول' })).toBeVisible()
@@ -74,7 +76,7 @@ test.describe('Plan 6d: accepting an invitation', () => {
     await expect(page.getByRole('alert')).toBeVisible()
   })
 
-  test('on a 390px phone the card fits the width', async ({ page }) => {
+  test('on a 390px phone the page fits the width', async ({ page }) => {
     await page.route('**/api/invitations/check', route => route.fulfill({ status: 200, contentType: 'application/json', body: '{"usable":true}' }))
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/invite/accept#token=abc')
