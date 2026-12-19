@@ -71,10 +71,10 @@ describe('attentionPresentation', () => {
     expect(attentionMessage(item({ kind: 'resume_undelivered', detail: '5' }), now)).toEqual({ key: 'resume_undelivered', days: null, operation: '5' })
   })
   it('words an owner alert that gave up with its kind and the channel error, and opens nothing', () => {
-    const gave = item({ kind: 'alert_failed', detail: 'signup: telegram: telegram_http_502' })
+    const gave = item({ kind: 'alert_failed', detail: 'workspace_late: telegram: telegram_http_502' })
     expect(attentionPresentation(gave)).toMatchObject({ to: null, tone: 'destructive', actionKey: null })
     expect(attentionTab(gave)).toBeNull()
-    expect(attentionMessage(gave, now)).toEqual({ key: 'alert_failed', days: null, operation: 'signup: telegram: telegram_http_502' })
+    expect(attentionMessage(gave, now)).toEqual({ key: 'alert_failed', days: null, operation: 'workspace_late: telegram: telegram_http_502' })
   })
   it('links nowhere rather than to a guessed page when the record is missing', () => {
     expect(attentionPresentation(item({ kind: 'setup_required', customer_id: null })).to).toBeNull()

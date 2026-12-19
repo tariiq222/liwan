@@ -11,7 +11,7 @@ let reached: string[] = []
 
 beforeAll(async () => {
   for (const [name, value] of Object.entries({ createError, defineEventHandler, getHeader, getRequestURL })) vi.stubGlobal(name, value)
-  vi.stubGlobal('useRuntimeConfig', () => ({ customerCommercialEnabled: true, publicSignupEnabled: true, customerCommercialPublicOrigin: 'https://app.liwan.example' }))
+  vi.stubGlobal('useRuntimeConfig', () => ({ customerCommercialEnabled: true, customerCommercialPublicOrigin: 'https://app.liwan.example' }))
   vi.doMock('../tenantRequest', () => ({ tenantRequest: () => { throw createError({ statusCode: 421 }) } }))
   vi.doMock('../releaseRequest', () => ({ installReleaseContext: () => {} }))
   vi.doMock('../releaseReadiness', () => ({ releaseProbeRequest: () => false }))
@@ -48,6 +48,11 @@ describe('the common host sign-in', () => {
   it('serves /find-workspace on the common host', async () => {
     expect((await get('/find-workspace', common)).status).toBe(200)
     expect(reached).toEqual(['/find-workspace'])
+  })
+  it('has no sign-up page: /register and the sign-up and public price routes go to the tenant boundary, which refuses them', async () => {
+    expect((await get('/register', common)).status).toBe(421)
+    for (const path of ['/api/commercial/signup/start', '/api/commercial/signup-reset', '/api/commercial/public/pricing']) expect(await post(path, common)).toBe(421)
+    expect(reached).toEqual([])
   })
   it('does not serve /find-workspace on a tenant host, and leaves its /login to the tenant boundary', async () => {
     const tenant = { host: 'tabc.liwan.example', 'x-liwan-proxy-token': TOKEN }

@@ -44,7 +44,7 @@ class TestEdgeBudgets(unittest.TestCase):
 
         collect(adapted['apps']['http']['servers'])
         self.assertEqual(set(zones), {'liwan_auth', 'liwan_provider_hook', 'liwan_account', 'liwan_api',
-                                      'liwan_public_appointments_ip', 'liwan_odoo_image', 'liwan_odoo', 'liwan_signup',
+                                      'liwan_public_appointments_ip', 'liwan_odoo_image', 'liwan_odoo',
                                       'liwan_public_site', 'liwan_websocket', 'liwan_web', 'liwan_tiktok'})
         keys = {zone['key'] for zone in zones.values()}
         self.assertEqual(len(keys), 1, 'no account, header or cookie may key an edge budget')

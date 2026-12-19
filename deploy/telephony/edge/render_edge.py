@@ -64,7 +64,7 @@ REFUSED_HEADERS = (
     'X-Liwan-Release-Admission',
     'X-Liwan-Release-Fence', 'X-Liwan-Release-Pool', 'X-Liwan-Release-Probe', 'X-Liwan-Release-Proof',
     'X-Liwan-Release-Revision', 'X-Liwan-Service-Token', 'X-Liwan-Session', 'X-Liwan-Signature',
-    'X-Liwan-Signup-Client', 'X-Liwan-Signup-Handoff', 'X-Liwan-Telephony-Database', 'X-Liwan-Telephony-Signature',
+    'X-Liwan-Telephony-Database', 'X-Liwan-Telephony-Signature',
     'X-Liwan-Telephony-Timestamp', 'X-Liwan-Tenant', 'X-Liwan-Tenant-Revision', 'X-Liwan-Timestamp',
     'X-Liwan-Ui-Locale', 'X-Liwan-User',
     'X-Odoo-Database', 'X-Odoo-Dbfilter', 'X-Odoo-Uid',

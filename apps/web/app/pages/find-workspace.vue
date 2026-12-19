@@ -9,7 +9,7 @@ definePageMeta({ layout: false, access: 'public' })
 
 // The common host's way in for a manager who lost the address of their workspace. The answer is the same sentence whether or not
 // the address manages one; the control plane mails the address it holds on record, and only after the human check passed.
-type HumanCheckConfig = { human_check?: { site_key: string; script_url: string } }
+type HumanCheckConfig = { site_key: string; script_url: string }
 
 const { t, locale } = useI18n()
 const hydrated = useHydrated()
@@ -23,7 +23,7 @@ const configLoading = ref(false)
 const humanToken = ref<string>()
 const humanCheckFailed = ref(false)
 const widget = ref<{ reset: () => void; retry?: () => Promise<void> | void }>()
-const humanCheck = computed(() => config.value?.human_check)
+const humanCheck = computed(() => config.value)
 const checkReady = computed(() => !!humanCheck.value && !!humanToken.value)
 const widgetLanguage = computed(() => locale.value === 'en' ? 'en' : 'ar')
 const pending = ref(false)
@@ -70,7 +70,7 @@ async function loadHumanCheck() {
   errorKey.value = undefined
   humanCheckFailed.value = false
   try {
-    config.value = await $fetch<HumanCheckConfig>('/api/commercial/signup/terms', { method: 'POST', body: {} })
+    config.value = await $fetch<HumanCheckConfig>('/api/commercial/public/human-check', { method: 'POST', body: {} })
   } catch {
     errorKey.value = errors.unavailable
   } finally {
@@ -80,7 +80,7 @@ async function loadHumanCheck() {
 
 async function retryHumanCheck() {
   if (!hydrated.value || pending.value || configLoading.value) return
-  if (!config.value?.human_check) {
+  if (!config.value) {
     await loadHumanCheck()
     return
   }
@@ -183,8 +183,6 @@ function another() {
           />
         </form>
       </template>
-
-      <UButton to="/register" color="neutral" variant="link" class="justify-center" :label="t('findWorkspace.noWorkspace')" />
     </div>
   </SharedStandalonePage>
 </template>

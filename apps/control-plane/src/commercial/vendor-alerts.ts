@@ -35,7 +35,6 @@ type Money = { minor: number; currency: string; exponent: number }
 type Need = 'none' | 'maybe' | 'yes'
 
 const EVENTS = {
-  signup: { title: 'عميل جديد أكمل التسجيل', plural: 'عملاء جدد', need: 'none', collapsible: true, todo: 'لا إجراء مطلوب.' },
   workspace_late: { title: 'مساحة العميل لم تُسلَّم بعد 30 دقيقة', plural: 'مساحات متأخرة', need: 'maybe', collapsible: false, todo: 'إن لم تُسلَّم خلال دقائق فافتح صفحة العميل وراجع حالة التجهيز.' },
   bank_transfer_claimed: { title: 'عميل أبلغ عن تحويل بنكي بانتظار تأكيدك', plural: 'تحويلات بانتظار التأكيد', need: 'yes', collapsible: false, todo: 'تحقق من وصول المبلغ إلى حسابك ثم أكّد التحويل من صفحة العميل.' },
   payment_received: { title: 'دفعة مستلمة', plural: 'دفعات مستلمة', need: 'none', collapsible: true, todo: 'لا إجراء مطلوب.' },
@@ -170,14 +169,11 @@ async function attentionCandidates(pool: Pool): Promise<Candidate[]> {
   })
 }
 
-/** Facts that already sit in a durable row: a sign-up's customer, a billing notice queued with the state change, an audit event, a credit note, a trial outcome. */
+/** Facts that already sit in a durable row: a billing notice queued with the state change, an audit event, a credit note, a trial outcome. */
 async function factCandidates(pool: Pool, since: Date, now: Date): Promise<Candidate[]> {
   const out: Candidate[] = []
   const add = (key: string, event: AlertEvent, row: { customer_id: string; name: string }, extra: Partial<Candidate> = {}) =>
     out.push({ key, event, customerId: row.customer_id, name: row.name, lines: [], ...extra })
-
-  for (const row of (await pool.query(`SELECT c.id AS customer_id,c.name FROM public_signup_trials t JOIN customers c ON c.id=t.customer_id WHERE c.created_at >= $1`, [since])).rows)
-    add(`signup:${row.customer_id}`, 'signup', row, { lines: ['أكمل التحقق من الجوال والبريد وبدأت تجربته.'] })
 
   for (const row of (await pool.query(`SELECT c.id AS customer_id,c.name FROM orders o JOIN subscriptions s ON s.id=o.subscription_id JOIN customers c ON c.id=o.customer_id
     WHERE o.kind='new' AND o.payment_state='not_required' AND NOT o.cancelled AND s.applied_revision_id IS NULL

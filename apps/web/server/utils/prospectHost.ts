@@ -1,23 +1,19 @@
 import { timingSafeEqual } from 'node:crypto'
 import { ERROR_REPORT_PATH } from '../../shared/utils/errorReportScrub'
 
-type ProspectConfig = { customerCommercialEnabled?: boolean | string; customerCommercialPublicOrigin?: string; publicSignupEnabled?: boolean | string }
+type ProspectConfig = { customerCommercialEnabled?: boolean | string; customerCommercialPublicOrigin?: string }
 
-export const SIGNUP_API = /^\/api\/commercial\/signup\/(terms|offer|check-slug|check-email|start|resend|verify|complete|status|setup-draft)$/
-/** The waiting page's "start a new signup": drops this browser's handoff cookie only, so it needs no control-plane route
- *  and no visitor address. Served on the common host beside the sign-up it belongs to. */
-export const SIGNUP_RESET_PATH = '/api/commercial/signup-reset'
-export const isSignupPage = (pathname: string) => /^\/register\/?$/.test(pathname)
-/** The marketing site's two public routes: the published pricing and the contact form. Served on the common host whenever the commercial integration is on. */
-export const PUBLIC_SITE_API = /^\/api\/commercial\/public\/(pricing|contact)$/
-/** "Find my workspace": the page and its relay. They live on the common host only, beside the sign-up they share the human check with. */
+/** The marketing site's public route: the contact form. Served on the common host whenever the commercial integration is on. */
+export const PUBLIC_SITE_API = /^\/api\/commercial\/public\/contact$/
+/** "Find my workspace": the page, its relay and the widget settings it reads. They live on the common host only. */
 export const FIND_WORKSPACE_API = /^\/api\/invitations\/find-workspace$/
+export const HUMAN_CHECK_API = /^\/api\/commercial\/public\/human-check$/
 export const isFindWorkspacePage = (pathname: string) => /^\/find-workspace\/?$/.test(pathname)
 /** The common host serves no sign-in: `/login` there leads to the find page (tenant hosts keep their own `/login`). */
 export const isProspectLogin = (pathname: string) => /^\/login\/?$/.test(pathname)
 /** The browser reporter's tunnel: the public pages report through it too, and it needs no tenant (its events carry no tenant tag there). */
 const isErrorReportPost = (request: { method?: string; pathname: string }) => request.method === 'POST' && request.pathname === ERROR_REPORT_PATH
-const PROSPECT_PATHS = [/^\/payment-done\/?$/, /^\/api\/commercial\/payment-callback$/, /^\/_nuxt\//, PUBLIC_SITE_API]
+const PROSPECT_PATHS = [/^\/payment-done\/?$/, /^\/api\/commercial\/payment-callback$/, /^\/_nuxt\//, PUBLIC_SITE_API, FIND_WORKSPACE_API, HUMAN_CHECK_API]
 
 /** The `x-liwan-tenant` value signed for a payment return that arrives on the LiwanOS public host. */
 export const PROSPECT_TENANT = 'public'
@@ -37,9 +33,7 @@ export function isProspectRequest(request: { host?: string; method?: string; pro
   const token = process.env.LIWAN_SHARED_PROXY_TOKEN ?? ''
   const supplied = request.proxyToken ?? ''
   if (token.length < 32 || Buffer.byteLength(token) !== Buffer.byteLength(supplied) || !timingSafeEqual(Buffer.from(token), Buffer.from(supplied))) return false
-  if (isSignupPage(request.pathname) || SIGNUP_API.test(request.pathname) || request.pathname === SIGNUP_RESET_PATH || isFindWorkspacePage(request.pathname) || FIND_WORKSPACE_API.test(request.pathname) || isProspectLogin(request.pathname)) {
-    return config.publicSignupEnabled === true || config.publicSignupEnabled === 'true'
-  }
+  if (isFindWorkspacePage(request.pathname) || isProspectLogin(request.pathname)) return true
   if (isErrorReportPost(request)) return true
   return PROSPECT_PATHS.some(pattern => pattern.test(request.pathname))
 }

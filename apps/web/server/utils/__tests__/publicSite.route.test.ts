@@ -2,29 +2,19 @@ import http from 'node:http'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
 import { createApp, createError, defineEventHandler, eventHandler, getHeader, getRequestURL, readRawBody, setResponseHeader, setResponseStatus, toNodeListener } from 'h3'
-import { resetPublicPricingCacheForTests } from '../customer-commercial'
 
 let upstream: http.Server
 let app: http.Server
 let base: string
 let controlUrl = ''
 let calls: { path: string; body: string; headers: http.IncomingHttpHeaders }[] = []
+const widget = { site_key: 'site-key-fixture', script_url: 'https://widget.example.test/api.js' }
 let answer: { status: number; body: unknown } = { status: 200, body: {} }
 let enabled = true
 const KEY = 'k'.repeat(40)
 const TOKEN = 'p'.repeat(40)
 const SITE = 'https://site.example'
 const saved = { mode: process.env.LIWAN_TENANCY_MODE, token: process.env.LIWAN_SHARED_PROXY_TOKEN }
-
-const pricing = {
-  schema_version: 1, currency: 'SAR', tax: 'none', trial_days: 14,
-  base: { monthly: 0, annual: null },
-  free: { users: 3, storage_gb: 20, branches: 1, apps: ['tasks'] },
-  apps: [{ key: 'crm', name_ar: 'إدارة العملاء', name_en: 'CRM', monthly: 99, annual: 990 }],
-  extra_user: { monthly: 29, annual: 290, max_users: 100 },
-  extra_storage: { per_gb_monthly: 1, block_gb: 10, block_monthly: 10, step_gb: 10, step_gb_after: 100, step_gb_large: 100 },
-  onboarding: { one_time: 499 }, refund_days: 14,
-}
 
 beforeAll(async () => {
   for (const [name, value] of Object.entries({ createError, defineEventHandler, getHeader, getRequestURL, readRawBody, setResponseHeader, setResponseStatus })) vi.stubGlobal(name, value)
@@ -48,7 +38,7 @@ beforeAll(async () => {
   await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve))
   controlUrl = `http://127.0.0.1:${(upstream.address() as { port: number }).port}`
   const h3 = createApp()
-  h3.use('/api/commercial/public/pricing', eventHandler(async event => event.method === 'GET' ? (await import('../../api/commercial/public/pricing.get')).default(event) : undefined))
+  h3.use('/api/commercial/public/human-check', eventHandler(async event => event.method === 'POST' ? (await import('../../api/commercial/public/human-check.post')).default(event) : undefined))
   h3.use('/api/commercial/public/contact', eventHandler(async event => event.method === 'OPTIONS'
     ? (await import('../../api/commercial/public/contact.options')).default(event)
     : (await import('../../api/commercial/public/contact.post')).default(event)))
@@ -62,58 +52,48 @@ afterAll(async () => {
 })
 beforeEach(() => {
   process.env.LIWAN_TENANCY_MODE = 'shared'; process.env.LIWAN_SHARED_PROXY_TOKEN = TOKEN
-  calls = []; answer = { status: 200, body: pricing }; enabled = true; resetPublicPricingCacheForTests()
+  calls = []; answer = { status: 200, body: widget }; enabled = true
 })
 afterEach(() => {
   for (const [name, value] of [['LIWAN_TENANCY_MODE', saved.mode], ['LIWAN_SHARED_PROXY_TOKEN', saved.token]] as const) { if (value === undefined) delete process.env[name]; else process.env[name] = value }
 })
 
 const edge = { 'x-liwan-proxy-token': TOKEN, 'x-liwan-client-ip': '203.0.113.7' }
-const getPricing = (headers: Record<string, string> = edge) => fetch(`${base}/api/commercial/public/pricing`, { headers })
 const message = { name: 'Sara', email: 'sara@acme.com.sa', message: 'Hello', consent: true, turnstile_token: 'tok' }
 const postContact = (body: unknown = message, headers: Record<string, string> = { ...edge, origin: SITE, 'content-type': 'application/json' }) =>
   fetch(`${base}/api/commercial/public/contact`, { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body), headers })
 
-describe('GET /api/commercial/public/pricing', () => {
-  it('relays the published offer with the site contract headers, signed with no visitor data', async () => {
-    const res = await getPricing({ ...edge, origin: SITE })
+const postHumanCheck = (headers: Record<string, string> = { ...edge, origin: base }) => fetch(`${base}/api/commercial/public/human-check`, { method: 'POST', body: '{"email":"x@y.test"}', headers: { 'content-type': 'application/json', ...headers } })
+
+describe('POST /api/commercial/public/human-check', () => {
+  it('answers the flat widget settings, signed with an empty body and carrying nothing of the visitor', async () => {
+    const res = await postHumanCheck()
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual(pricing)
-    expect(res.headers.get('access-control-allow-origin')).toBe(SITE)
-    expect(res.headers.get('vary')).toContain('origin')
-    expect(res.headers.get('cache-control')).toBe('public, max-age=60')
+    expect(await res.json()).toEqual(widget)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(res.headers.get('access-control-allow-origin')).toBeNull()
     const [call] = calls
-    expect(call!.path).toBe('/v1/customer/public/pricing')
-    expect(verifyServiceRequest({ method: 'POST', path: call!.path, body: 'liwan-public-pricing:\n{}', headers: call!.headers, key: KEY, anonymous: true })).toMatchObject({ issuer: 'liwan-web' })
+    expect(call!.path).toBe('/v1/customer/public/human-check')
+    expect(call!.body).toBe('{}')
     expect(call!.headers.cookie).toBeUndefined()
+    expect(verifyServiceRequest({ method: 'POST', path: call!.path, body: 'liwan-public-human-check:\n{}', headers: call!.headers, key: KEY, anonymous: true })).toMatchObject({ issuer: 'liwan-web' })
   })
-  it('answers a read from another origin without the CORS grant, and a server read with none', async () => {
-    expect((await getPricing({ ...edge, origin: 'https://evil.example' })).headers.get('access-control-allow-origin')).toBeNull()
-    const direct = await getPricing()
-    expect(direct.status).toBe(200)
-    expect(direct.headers.get('access-control-allow-origin')).toBeNull()
-  })
-  it('keeps the answer for a minute so reads do not reach the control plane each time', async () => {
-    await getPricing(); await getPricing()
-    expect(calls).toHaveLength(1)
-  })
-  it('refuses an offer that carries anything beyond the contract, and an unavailable control plane, without caching them', async () => {
-    answer = { status: 200, body: { ...pricing, offer_revision: 'x' } }
-    const leaked = await getPricing()
-    expect(leaked.status).toBe(503)
-    expect(leaked.headers.get('cache-control')).toBe('no-store')
+  it('refuses a foreign origin, a missing origin and an answer that is not the widget contract, so the page fails closed', async () => {
+    expect((await postHumanCheck({ ...edge, origin: SITE })).status).toBe(403)
+    expect((await postHumanCheck(edge)).status).toBe(403)
+    expect(calls).toHaveLength(0)
+    answer = { status: 200, body: { ...widget, secret_key: 'leak' } }
+    expect((await postHumanCheck()).status).toBe(503)
     answer = { status: 503, body: { code: 'unavailable' } }
-    expect((await getPricing()).status).toBe(503)
-    answer = { status: 200, body: pricing }
-    expect((await getPricing()).status).toBe(200)
+    expect((await postHumanCheck()).status).toBe(503)
   })
   it('is not served without the shared proxy token, with the integration off, or outside shared mode', async () => {
-    expect((await getPricing({})).status).toBe(404)
+    expect((await postHumanCheck({ origin: base })).status).toBe(404)
     enabled = false
-    expect((await getPricing()).status).toBe(404)
+    expect((await postHumanCheck()).status).toBe(404)
     enabled = true
     process.env.LIWAN_TENANCY_MODE = 'dedicated'
-    expect((await getPricing()).status).toBe(404)
+    expect((await postHumanCheck()).status).toBe(404)
     expect(calls).toHaveLength(0)
   })
 })
