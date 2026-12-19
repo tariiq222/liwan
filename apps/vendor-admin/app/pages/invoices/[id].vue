@@ -9,7 +9,7 @@ import { aiTopupRefundable, invoiceHasAiTopup, invoicePrintable, invoicesReturnT
 import { useVendorSubscriptions } from '@/composables/useVendorSubscriptions'
 import { useCopyLink } from '@/composables/useCopyLink'
 import { formatBusinessDate, formatBusinessDateTime } from '@/utils/vendorTime'
-definePageMeta({ capability: 'vendor.billing.manage' })
+definePageMeta({ capability: 'vendor.invoices.read' })
 const { t, locale } = useI18n(); const route = useRoute(); const api = useVendorSubscriptions()
 const { can } = useVendorContext()
 const hydrated = useHydrated()

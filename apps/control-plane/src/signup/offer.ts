@@ -9,7 +9,7 @@ import {
   type PricingPolicy,
   type SignupOffer,
 } from '@liwan/commercial-contracts'
-import { compileEntitlements, isSellable } from '@liwan/commercial-contracts/server'
+import { compilePlanEntitlements, isSellable } from '@liwan/commercial-contracts/server'
 import { bundleRevision, loadRelease } from '../commercial/bundles.js'
 import { latestPublishedRelease } from '../commercial/catalog-releases.js'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
@@ -39,8 +39,8 @@ function priceIn(prices: Price[], cadence: { unit: 'month' | 'year'; count: numb
   )
 }
 
-function compileOrUnavailable(input: Parameters<typeof compileEntitlements>[0]) {
-  try { return compileEntitlements(input) } catch { unavailable() }
+function compileOrUnavailable(input: Parameters<typeof compilePlanEntitlements>[0]) {
+  try { return compilePlanEntitlements(input) } catch { unavailable() }
 }
 
 function assertAppEnabled(app: CatalogApplication, features: Record<string, boolean | number | null>): void {

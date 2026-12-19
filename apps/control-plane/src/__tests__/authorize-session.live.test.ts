@@ -49,7 +49,7 @@ else describe('session authorization', () => {
   })
 
   it('asks for step-up before operations but not before reads', async () => {
-    const s = await vendorSession(pool, issuer, ['customer_success', 'operations'], { stepUp: false })
+    const s = await vendorSession(pool, issuer, ['sales_manager', 'operations'], { stepUp: false })
     const body = { request_id: randomUUID(), type: 'health' }
     const path = `/v1/tenants/${randomUUID()}/operations`
     const r = await call('POST', path, s.headers('POST', path, JSON.stringify(body)), body)
@@ -75,7 +75,7 @@ else describe('session authorization', () => {
   }
 
   it('requires step-up for customer terms, registry publication and catalog releases', async () => {
-    const s = await vendorSession(pool, issuer, ['product', 'customer_success'], { stepUp: false })
+    const s = await vendorSession(pool, issuer, ['product', 'sales_manager'], { stepUp: false })
     await expectStepUp(s, 'POST', '/v1/commercial/customer-terms', {})
     await expectStepUp(s, 'POST', '/v1/registry/mutations', {})
     await expectStepUp(s, 'POST', '/v1/registry/recover', {})

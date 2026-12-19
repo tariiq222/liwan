@@ -48,7 +48,7 @@ describe.skipIf(!url)('commercial restore publication (live PG, fake physical re
     await migrate(pool)
     root = await realpath(await mkdtemp(join(tmpdir(), 'liwan-restore-commercial-')))
     runtime = { schemaVersion: 1, projectName: 'liwan-restore-commercial', composeFile: join(root,'compose.yml'), envFile: join(root,'env'), stateDir: root, domainSuffix: 'restore.invalid' }
-    await vendorAccount(pool, ['customer_success', 'operations'], 7)
+    await vendorAccount(pool, ['sales_manager', 'operations'], 7)
   })
   afterAll(async () => { await pool.end(); if (root) await rm(root, { recursive: true, force: true }) })
 

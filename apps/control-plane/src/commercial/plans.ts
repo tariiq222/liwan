@@ -3,10 +3,10 @@ import type { Pool, PoolClient } from 'pg'
 import { planViewSchema, planCreateSchema, planEditSchema, lifecycleActionSchema, planPublishActionSchema, storageStepsAligned, STORAGE_STEP_MISALIGNED, type PlanView, type PlanRevision, type Price } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
 import { audit, CommercialHttpError, customerCountSql, digestOf, iso, lockRevision, lockRevisionParent, nextVersion, pageParams, referenceCount, requireStatus, statusSql, type CommercialActor, type Kind } from './lifecycle.js'
-import { DERIVED_LIMITS, priceIssues, bundleRevision, loadRelease } from './bundles.js'
+import { priceIssues, bundleRevision, loadRelease } from './bundles.js'
 import { latestPublishedRelease } from './catalog-releases.js'
 import { vatPolicyIssue } from './policies.js'
-import { compileEntitlements, CommercialError } from '@liwan/commercial-contracts/server'
+import { compilePlanEntitlements, CommercialError, DERIVED_LIMIT_KEYS } from '@liwan/commercial-contracts/server'
 
 export const PLAN_KIND: Kind = { table: 'plan_revisions', parent: 'commercial_plans', parentCol: 'plan_id', label: 'plan' }
 type Row = Record<string, any>
@@ -46,7 +46,7 @@ const key = (p: Price) => `${p.cadence.unit}:${p.cadence.count}`
 // console's plan form sets them, the seeds carry the release amounts, and an explicit null means unlimited.
 async function entitlementIssues(client: Pool | PoolClient, row: Row, bundleRows: Row[], releaseId: string | null, inc: string[]): Promise<Issue[]> {
   const out: Issue[] = []
-  for (const k of Object.keys(row.platform_limits ?? {})) if (DERIVED_LIMITS.includes(k)) out.push({ code: 'platform_limit_derived', field: 'platform_limits' })
+  for (const k of Object.keys(row.platform_limits ?? {})) if (DERIVED_LIMIT_KEYS.has(k)) out.push({ code: 'platform_limit_derived', field: 'platform_limits' })
   if (out.length) return out
   // A plan that names no bundle is validated against the newest release, the catalog a sale of it would compile against.
   const release = releaseId ? await loadRelease(client, releaseId) : await latestPublishedRelease(client)
@@ -54,7 +54,7 @@ async function entitlementIssues(client: Pool | PoolClient, row: Row, bundleRows
   const plan = planRevision(row)
   const bundles = bundleRows.map(bundleRevision)
   for (const set of [bundles, bundles.filter(b => inc.includes(b.id))]) {
-    try { compileEntitlements({ release, plan, bundles: set, terms: null, quantities: { users: row.included_users, storage_mb: row.included_storage_mb } }) }
+    try { compilePlanEntitlements({ release, plan, bundles: set, terms: null, quantities: { users: row.included_users, storage_mb: row.included_storage_mb } }) }
     catch (e) {
       if (!(e instanceof CommercialError)) throw e
       const field = e.field === 'quantities' ? 'included_users' : e.field

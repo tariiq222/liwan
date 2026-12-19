@@ -18,7 +18,7 @@ export const AUDIT_ACTIONS = [
   'bundle.created', 'bundle.deleted', 'bundle.edit', 'bundle.publish', 'bundle.restore', 'bundle.revision_created', 'bundle.validate', 'bundle.withdraw',
   'catalog.imported', 'catalog.publish', 'catalog.sync_failed', 'catalog.validate', 'catalog_release.created', 'catalog_release.entitlement_incompatible',
   'customer.admin_login_changed', 'customer_terms.created', 'free_base_lock.failed', 'invitation.reissued',
-  'invoice.credit_pending', 'invoice.credit_refunded', 'invoice.refund_requested', 'invoice.voided', 'invoices.exported', 'order.accepted', 'order.cancelled',
+  'invoice.credit_pending', 'invoice.credit_refunded', 'invoice.refund_requested', 'invoice.voided', 'invoices.exported', 'lead.updated', 'order.accepted', 'order.cancelled',
   'payment.bank_transfer_duplicate', 'payment.bank_transfer_received', 'payment.card_not_saved', 'payment.direct_payment_missing', 'payment.duplicate_charge', 'payment.duplicate_refunded',
   'payment.form_attempt_closed', 'payment.form_attempt_needs_review', 'payment.form_declined', 'payment.form_hint_rejected', 'payment.form_payment_refunded', 'payment.form_payment_rejected',
   'payment.form_payment_searched', 'payment.form_rejection_suppressed', 'payment.form_search_rejected', 'payment.form_settled', 'payment.intervention', 'payment.refund_duplicate_closed', 'payment.refund_hold_released', 'payment.refund_rechecked', 'payment.refund_rejected',
@@ -62,7 +62,7 @@ export const auditListQuerySchema = z.strictObject({
 }).refine(query => !query.from || !query.to || query.from <= query.to, { path: ['to'], message: 'The end day precedes the start day' })
 export type AuditListQuery = z.infer<typeof auditListQuerySchema>
 
-export const auditSubjectKindSchema = z.enum(['account', 'customer', 'tenant', 'order', 'subscription', 'invoice', 'adjustment', 'shared_job', 'plan', 'bundle', 'catalog', 'other'])
+export const auditSubjectKindSchema = z.enum(['account', 'customer', 'tenant', 'order', 'subscription', 'invoice', 'adjustment', 'lead', 'shared_job', 'plan', 'bundle', 'catalog', 'other'])
 export type AuditSubjectKind = z.infer<typeof auditSubjectKindSchema>
 
 /** What the stored subject string refers to; `name` is resolved server-side and null when the record is gone or unnamed. */

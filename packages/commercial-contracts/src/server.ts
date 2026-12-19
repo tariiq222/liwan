@@ -66,4 +66,5 @@ export function verifyServiceRequest(input: Omit<ServiceSignInput, 'actor' | 'is
 
 export * from './commercial/catalog.js'
 export * from './commercial/entitlements.js'
+export * from './commercial/plan-entitlements.js'
 export * from './commercial/quotes.js'

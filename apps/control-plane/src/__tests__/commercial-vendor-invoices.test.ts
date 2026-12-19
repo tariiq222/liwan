@@ -10,7 +10,7 @@ suite('vendor invoice list and detail', () => {
   const pool = new Pool({ connectionString: url })
   const tag = randomUUID().slice(0, 8)
   const [a, b] = [randomUUID(), randomUUID()]
-  const caps: any[] = ['vendor.read', 'vendor.billing.manage']
+  const caps: any[] = ['vendor.read', 'vendor.invoices.read', 'vendor.billing.manage']
   const call = async (path: string, capabilities = caps) => {
     const target = new URL(`/v1/commercial${path}`, 'http://liwan.test')
     return routesB(pool, { method: 'GET', pathname: target.pathname, raw: '', actor: 7, issuer: 'invoice-test', capabilities, stepUpFresh: true }, target)
@@ -51,5 +51,7 @@ suite('vendor invoice list and detail', () => {
     for (const q of ['status=bogus', 'limit=0', 'limit=201', 'offset=-1', 'customer_id=x'])
       await expect(call(`/invoices?${q}`)).rejects.toMatchObject({ status: 422 })
     await expect(call('/invoices', ['vendor.read'])).rejects.toMatchObject({ status: 403 })
+    // Managing money no longer reads invoices on its own: the read grant is separate.
+    await expect(call(`/invoices/${id}`, ['vendor.read', 'vendor.billing.manage'])).rejects.toMatchObject({ status: 403 })
   })
 })

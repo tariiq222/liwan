@@ -7651,6 +7651,76 @@
       "handler": "quotation_pdf",
       "no_capability_reason": "Customer of one sent staff quotation under /api/v1/public/ (auth='public', no session): the quotation's own access token, compared in constant time by liwan.sales.answer, is the authorization and every refusal is the same 404; no capability applies."
     },
+    "GET /api/v1/purchase/orders": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.orders.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "list_orders",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/purchase/orders/{order_id}": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.orders.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "get_order",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/purchase/orders/{order_id}/pdf": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.orders.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "order_pdf",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/purchase/settings": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.orders.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "read_settings",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/purchase/settings/presets": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "read_presets",
+      "no_capability_reason": null
+    },
     "GET /api/v1/reports/projects/analytics": {
       "addon": "liwan_pmo",
       "auth": "user",
@@ -10609,6 +10679,34 @@
         "pmo.enabled"
       ],
       "handler": "patch_stakeholder",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/purchase/orders/{order_id}": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.orders.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "update_order",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/purchase/settings": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "write_settings",
       "no_capability_reason": null
     },
     "PATCH /api/v1/sales/orders/{order_id}": {
@@ -17212,6 +17310,132 @@
       ],
       "handler": "decline_quotation",
       "no_capability_reason": "Customer of one sent staff quotation under /api/v1/public/ (auth='public', no session): the quotation's own access token, compared in constant time by liwan.sales.answer, is the authorization and every refusal is the same 404; no capability applies."
+    },
+    "POST /api/v1/purchase/orders": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.orders.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "create_order",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/purchase/orders/{order_id}/approval/approve": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.orders.approve"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "approve_order",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/purchase/orders/{order_id}/approval/reject": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.orders.approve"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "reject_order",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/purchase/orders/{order_id}/approval/withdraw": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.orders.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "withdraw_approval",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/purchase/orders/{order_id}/cancel": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.orders.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "cancel_order",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/purchase/orders/{order_id}/confirm": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.orders.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "confirm_order",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/purchase/orders/{order_id}/receive": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.receipts.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "receive_order",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/purchase/orders/{order_id}/submit-approval": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.orders.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "submit_approval",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/purchase/settings/approval/default-process": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "create_default_process",
+      "no_capability_reason": null
     },
     "POST /api/v1/sales/orders": {
       "addon": "liwan_sales",

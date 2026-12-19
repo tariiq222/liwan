@@ -14,6 +14,7 @@ import { pathToFileURL } from 'node:url'
 import { createJiti } from 'jiti'
 import { aiProviderRoutes, seedAiSetting } from './ai-provider-mock.mjs'
 import { handleCommercial } from './commercial-mock-routes.mjs'
+import { handleLeads, seedLeads } from './leads-mock.mjs'
 import { ADMIN_PASSWORD, INSTALLATION_ID, MOCK_PORT, OWNER_EMAIL, SERVICE_KEY, SUPPORT_EMAIL, TOTP_CODE } from './mock-settings.mjs'
 
 const { verifyServiceRequest } = await createJiti(import.meta.url).import('@liwan/commercial-contracts/server')
@@ -21,13 +22,13 @@ const { verifyServiceRequest } = await createJiti(import.meta.url).import('@liwa
 const RP_ID = 'localhost'
 const FAILURES_BEFORE_LOCK = 5
 const b64url = size => randomBytes(size).toString('base64url')
-const ROLES = ['owner', 'customer_success', 'finance', 'product', 'operations', 'support']
+const ROLES = ['owner', 'sales_manager', 'finance', 'product', 'operations', 'support']
 const STEP_UP_WINDOW = 5 * 60e3
 // Mirrors ROLE_CAPABILITIES of apps/control-plane/src/admin-auth/roles.ts.
 const ROLE_CAPABILITIES = {
-  owner: ['vendor.read', 'vendor.audit.read', 'vendor.tenants.manage', 'vendor.subscriptions.manage', 'vendor.catalog.manage', 'vendor.pricing.manage', 'vendor.billing.manage', 'vendor.operations.run', 'vendor.accounts.manage', 'vendor.ai.manage'],
-  customer_success: ['vendor.read', 'vendor.tenants.manage', 'vendor.subscriptions.manage'],
-  finance: ['vendor.read', 'vendor.billing.manage'],
+  owner: ['vendor.read', 'vendor.audit.read', 'vendor.tenants.manage', 'vendor.subscriptions.manage', 'vendor.catalog.manage', 'vendor.pricing.manage', 'vendor.billing.manage', 'vendor.invoices.read', 'vendor.leads.manage', 'vendor.operations.run', 'vendor.accounts.manage', 'vendor.ai.manage'],
+  sales_manager: ['vendor.read', 'vendor.tenants.manage', 'vendor.subscriptions.manage', 'vendor.invoices.read', 'vendor.leads.manage'],
+  finance: ['vendor.read', 'vendor.invoices.read', 'vendor.billing.manage'],
   product: ['vendor.read', 'vendor.catalog.manage', 'vendor.pricing.manage'],
   operations: ['vendor.read', 'vendor.operations.run'],
   support: ['vendor.read', 'vendor.audit.read'],
@@ -40,7 +41,7 @@ const json = (res, status, body) => {
 
 export function createMockControl() {
   let accounts, invitations, sessions, challenges, nonces, failures, config, stats
-  const state = { ai: null }
+  const state = { ai: null, leads: { items: [], failNext: false } }
 
   function reset() {
     accounts = new Map([[1, { id: 1, email: OWNER_EMAIL, display_name: 'Owner', roles: ['owner'], password: ADMIN_PASSWORD, passkeys: new Set(), recovery: new Set(['abcd-efgh-jkmn']), active: true, disabled: false }],
@@ -54,6 +55,7 @@ export function createMockControl() {
     config = { unavailable: false, stepUpRequired: false }
     stats = { anonymous: 0, numeric: 0, rejected: 0, lastClientIp: null }
     state.ai = seedAiSetting()
+    state.leads = { items: seedLeads(), failNext: false }
   }
   reset()
 
@@ -280,6 +282,14 @@ export function createMockControl() {
     // The file the AI service reads is out of date: the setting is shown as pending until it is delivered again.
     'POST /__mock/ai-pending': (_ctx, res) => { state.ai.delivery = 'pending'; json(res, 204) },
     'POST /__mock/age-step-up': (_ctx, res) => { for (const session of sessions.values()) session.steppedUpAt = 0; json(res, 204) },
+    // Leads: someone else saves a lead behind the console's back (its revision moves on), or the next save fails.
+    'POST /__mock/lead-touched': ({ body }, res) => {
+      const found = state.leads.items.find(l => l.id === body.id)
+      if (!found) return json(res, 404, { code: 'not_found' })
+      Object.assign(found, { status: body.status ?? found.status, revision: found.revision + 1 })
+      json(res, 200, found)
+    },
+    'POST /__mock/lead-fail-next': (_ctx, res) => { state.leads.failNext = true; json(res, 204) },
     'GET /__mock/stats': (_ctx, res) => json(res, 200, { ...stats, sessions: sessions.size }),
   }
 
@@ -317,6 +327,7 @@ export function createMockControl() {
     if (!handler && !isAuth) {
       const account = accounts.get(sessionOf(req)?.accountId)
       if (!account) return json(res, 401, { code: 'unauthorized' })
+      if (handleLeads(req, res, url, body, state, capabilitiesOf(account.roles).includes('vendor.leads.manage'), json)) return
       return void handleCommercial(req, res, url, { capabilities: capabilitiesOf(account.roles) })
     }
     if (!handler) return json(res, 404, { code: 'not_found' })

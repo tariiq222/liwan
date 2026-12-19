@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="permission_purchase_orders_read" model="liwan.access.permission">
+        <field name="key">purchase.orders.read</field><field name="domain">purchase</field>
+        <field name="resource">orders</field><field name="action">read</field>
+        <field name="name_ar">قراءة أوامر الشراء</field><field name="name_en">Read purchase orders</field>
+        <field name="description_ar">قراءة أوامر الشراء وسطورها واستلاماتها</field><field name="description_en">Read purchase orders, their lines and their receipts</field>
+        <field name="group_xmlid">liwan_purchase.group_cap_purchase_orders_read</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="False"/>
+    </record>
+    <record id="permission_purchase_orders_manage" model="liwan.access.permission">
+        <field name="key">purchase.orders.manage</field><field name="domain">purchase</field>
+        <field name="resource">orders</field><field name="action">manage</field>
+        <field name="name_ar">إدارة أوامر الشراء</field><field name="name_en">Manage purchase orders</field>
+        <field name="description_ar">إنشاء أوامر الشراء وتعديلها وتأكيدها وإلغاؤها</field><field name="description_en">Create, edit, confirm and cancel purchase orders</field>
+        <field name="group_xmlid">liwan_purchase.group_cap_purchase_orders_manage</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+    </record>
+    <record id="permission_purchase_orders_approve" model="liwan.access.permission">
+        <field name="key">purchase.orders.approve</field><field name="domain">purchase</field>
+        <field name="resource">orders</field><field name="action">approve</field>
+        <field name="name_ar">اعتماد أوامر الشراء</field><field name="name_en">Approve purchase orders</field>
+        <field name="description_ar">البت في أوامر الشراء المرفوعة للاعتماد</field><field name="description_en">Decide the purchase orders sent for approval</field>
+        <field name="group_xmlid">liwan_purchase.group_cap_purchase_orders_approve</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+    </record>
+    <record id="permission_purchase_receipts_manage" model="liwan.access.permission">
+        <field name="key">purchase.receipts.manage</field><field name="domain">purchase</field>
+        <field name="resource">receipts</field><field name="action">manage</field>
+        <field name="name_ar">استلام المشتريات</field><field name="name_en">Receive purchases</field>
+        <field name="description_ar">تسجيل استلام البضائع والخدمات على أوامر الشراء المؤكدة</field><field name="description_en">Record the receipt of goods and services on confirmed purchase orders</field>
+        <field name="group_xmlid">liwan_purchase.group_cap_purchase_receipts_manage</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+    </record>
+    <record id="permission_purchase_settings_manage" model="liwan.access.permission">
+        <field name="key">purchase.settings.manage</field><field name="domain">purchase</field>
+        <field name="resource">settings</field><field name="action">manage</field>
+        <field name="name_ar">إدارة إعدادات المشتريات</field><field name="name_en">Manage Purchasing settings</field>
+        <field name="description_ar">إدارة إعدادات المشتريات</field><field name="description_en">Manage Purchasing settings</field>
+        <field name="group_xmlid">liwan_purchase.group_cap_purchase_settings_manage</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+    </record>
+    <data noupdate="1">
+        <record id="role_purchase_buyer" model="liwan.access.role">
+            <field name="key">purchase_buyer</field><field name="name_ar">موظف المشتريات</field><field name="name_en">Purchasing buyer</field>
+            <field name="description">Purchasing buyer</field><field name="type">built_in</field><field name="protected" eval="True"/><field name="assignable" eval="True"/>
+            <field name="permission_ids" eval="[Command.set([ref('permission_purchase_orders_read'),ref('permission_purchase_orders_manage')])]"/>
+        </record>
+        <record id="role_purchase_receiver" model="liwan.access.role">
+            <field name="key">purchase_receiver</field><field name="name_ar">أمين الاستلام</field><field name="name_en">Purchasing receiver</field>
+            <field name="description">Purchasing receiver</field><field name="type">built_in</field><field name="protected" eval="True"/><field name="assignable" eval="True"/>
+            <field name="permission_ids" eval="[Command.set([ref('permission_purchase_orders_read'),ref('permission_purchase_receipts_manage')])]"/>
+        </record>
+        <record id="role_purchase_manager" model="liwan.access.role">
+            <field name="key">purchase_manager</field><field name="name_ar">مدير المشتريات</field><field name="name_en">Purchasing manager</field>
+            <field name="description">Purchasing manager</field><field name="type">built_in</field><field name="protected" eval="True"/><field name="assignable" eval="True"/>
+            <field name="permission_ids" eval="[Command.set([ref('permission_purchase_orders_read'),ref('permission_purchase_orders_manage'),ref('permission_purchase_orders_approve'),ref('permission_purchase_receipts_manage'),ref('permission_purchase_settings_manage')])]"/>
+        </record>
+    </data>
+    <!-- Built-in roles are noupdate records: these hooks link this addon's grants and
+         dependencies on install and on every upgrade. -->
+    <function model="liwan.access.service" name="_liwan_configure_permission_dependencies"/>
+    <function model="liwan.access.service" name="_liwan_repair_builtin_role_grants"/>
+</odoo>

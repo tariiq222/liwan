@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
 import { addCadence } from '@liwan/commercial-contracts'
-import { compileEntitlements, computeQuote, sealEntitlement } from '@liwan/commercial-contracts/server'
+import { compilePlanEntitlements, computeQuote, sealEntitlement } from '@liwan/commercial-contracts/server'
 import { digestOf } from './lifecycle.js'
 import { loadRelease } from './bundles.js'
 import { loadQuoteSources, pricingBaseline, pricingOf } from './quote-sources.js'
@@ -92,8 +92,8 @@ export async function keptAtTrialEnd(client: Pick<PoolClient, 'query'>, input: {
 }
 
 /** The catalog limit is a sales ceiling. An applied post-trial entitlement grants the purchased capacity. */
-export function compilePurchasedEntitlement(input: Parameters<typeof compileEntitlements>[0] & { extraBranches?: number }) {
-  const entitlement = compileEntitlements(input)
+export function compilePurchasedEntitlement(input: Parameters<typeof compilePlanEntitlements>[0] & { extraBranches?: number }) {
+  const entitlement = compilePlanEntitlements(input)
   if (input.extraBranches === undefined) return entitlement
   const ceiling = entitlement.features['branches.extra_limit']
   const extra = typeof ceiling === 'number' ? Math.min(ceiling, input.extraBranches) : input.extraBranches
