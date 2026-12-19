@@ -1999,6 +1999,30 @@
       "route": "/api/v1/inventory/scraps",
       "status": 200,
       "schema": "InventoryScrapSchema"
+    },
+    {
+      "name": "inventory/valuation-state",
+      "addon": "liwan_inventory_finance",
+      "method": "GET",
+      "route": "/api/v1/inventory/valuation",
+      "status": 200,
+      "schema": "InventoryValuationStateSchema"
+    },
+    {
+      "name": "inventory/closing-preview",
+      "addon": "liwan_inventory_finance",
+      "method": "GET",
+      "route": "/api/v1/inventory/valuation/closing-preview",
+      "status": 200,
+      "schema": "InventoryClosingPreviewSchema"
+    },
+    {
+      "name": "inventory/closing-post",
+      "addon": "liwan_inventory_finance",
+      "method": "POST",
+      "route": "/api/v1/inventory/valuation/closing",
+      "status": 200,
+      "schema": "InventoryClosingPostSchema"
     }
   ]
 }

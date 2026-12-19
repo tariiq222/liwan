@@ -1,0 +1,29 @@
+{
+  "blockers": [],
+  "date": "2026-12-19",
+  "digest": "7b0d3f5a1c9e4d2a8f6b3c1e0a9d7f5b4c2e1a0d9f8b7c6e5d4c3b2a1f0e9d8c",
+  "lines": [
+    {
+      "account": {
+        "code": "131100",
+        "id": 41,
+        "name": "Stock Valuation"
+      },
+      "credit": 0.0,
+      "debit": 1250.0
+    },
+    {
+      "account": {
+        "code": "131200",
+        "id": 42,
+        "name": "Stock Variation"
+      },
+      "credit": 1250.0,
+      "debit": 0.0
+    }
+  ],
+  "totals": {
+    "credit": 1250.0,
+    "debit": 1250.0
+  }
+}

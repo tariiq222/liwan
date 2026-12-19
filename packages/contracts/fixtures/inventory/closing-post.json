@@ -1,0 +1,31 @@
+{
+  "entry": {
+    "date": "2026-12-19",
+    "id": 77,
+    "name": "STJ/2026/00001"
+  },
+  "lines": [
+    {
+      "account": {
+        "code": "131100",
+        "id": 41,
+        "name": "Stock Valuation"
+      },
+      "credit": 0.0,
+      "debit": 1250.0
+    },
+    {
+      "account": {
+        "code": "131200",
+        "id": 42,
+        "name": "Stock Variation"
+      },
+      "credit": 1250.0,
+      "debit": 0.0
+    }
+  ],
+  "totals": {
+    "credit": 1250.0,
+    "debit": 1250.0
+  }
+}
