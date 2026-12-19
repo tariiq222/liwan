@@ -17,6 +17,7 @@
         'security/ir.model.access.csv',
         'data/purchase_settings.xml',
         'data/purchase_access_permissions.xml',
+        'report/purchase_order_report.xml',
     ],
     'installable': True,
     'application': False,
