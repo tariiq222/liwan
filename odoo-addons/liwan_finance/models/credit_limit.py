@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Literal, NamedTuple
 
+from odoo import fields
 from odoo.exceptions import MissingError
 
 from .approval_control import lock
@@ -90,12 +91,12 @@ def validate_credit_limit_amount(value, field, currency):
 def _scoped_elevated(record):
     """Single documented R7 elevation for credit-limit evaluation on an already-authorized singleton."""
     record.ensure_one()
-    company = record if record._name == 'res.company' else record.company_id
     clean_ctx = {}
     if isinstance(record.env.context.get('tz'), str):
         clean_ctx['tz'] = record.env.context['tz']
     # Documented R7 site: project local credit setting and CE group-protected res.partner credit fields.
     elevated = record.sudo()
+    company = elevated if elevated._name == 'res.company' else elevated.company_id
     return elevated.with_env(elevated.env(context=clean_ctx)).with_company(company)
 
 
@@ -118,11 +119,30 @@ def _check_foreign_rate(checked_order, *, require_rate_row):
         raise LiwanAccessRule(code, checked_order.env._('No exchange rate is available.'), status=422)
 
 
+def _unbilled_amount(order):
+    """The company-currency amount ``order`` adds to its customer's ``credit_to_invoice`` (zero when no line is left to invoice)."""
+    company = order.company_id
+    if not any(line.untaxed_amount_to_invoice > 0 for line in order.order_line):
+        return 0.0
+    return order.currency_id._convert(order.amount_to_invoice, company.currency_id, company, fields.Date.context_today(order))
+
+
+def _exposure_without_order(order, partner):
+    """Whether ``partner``'s exposure, leaving out what the confirmed ``order`` itself still has to invoice, is above the limit."""
+    order.invalidate_recordset(['amount_to_invoice'])
+    message = order.env['account.move']._build_credit_warning_message(
+        order, current_amount=0.0, exclude_amount=_unbilled_amount(order),
+    )
+    return bool(message)
+
+
 def _evaluate_checked(checked, *, operation) -> Literal['allow', 'warn', 'block']:
     company = checked.company_id
     row = checked.env['liwan.finance.settings']._liwan_row(company)
     mode = credit_limit_mode_for(company, row)
     if mode == 'off':
+        return 'allow'
+    if operation == 'deliver' and (mode != 'block' or checked.state != 'sale'):
         return 'allow'
     if operation == 'confirm':
         _check_foreign_rate(checked, require_rate_row=(mode == 'block'))
@@ -131,6 +151,10 @@ def _evaluate_checked(checked, *, operation) -> Literal['allow', 'warn', 'block'
     if not partner:
         return 'allow'
     partner.invalidate_recordset(['credit', 'credit_to_invoice', 'credit_limit', 'use_partner_credit_limit'])
+    if operation == 'deliver':
+        lock(partner)
+        partner.invalidate_recordset(['credit', 'credit_to_invoice', 'credit_limit', 'use_partner_credit_limit'])
+        return 'block' if _exposure_without_order(checked, partner) else 'allow'
     checked.invalidate_recordset(['partner_credit_warning'])
     if operation == 'confirm':
         checked.invalidate_recordset(['amount_total', 'currency_rate'])
@@ -143,11 +167,15 @@ def _evaluate_checked(checked, *, operation) -> Literal['allow', 'warn', 'block'
     return 'warn'
 
 
-def credit_verdict(document, *, operation: Literal['confirm', 'post']) -> Literal['allow', 'warn', 'block']:
-    """The only credit-limit decision. Returns ``'allow'``, ``'warn'`` or ``'block'`` and leaks nothing else."""
-    if operation not in ('confirm', 'post'):
+def credit_verdict(document, *, operation: Literal['confirm', 'post', 'deliver']) -> Literal['allow', 'warn', 'block']:
+    """The only credit-limit decision. Returns ``'allow'``, ``'warn'`` or ``'block'`` and leaks nothing else.
+
+    ``deliver`` judges a confirmed order before its delivery leaves: ``block`` only in block mode, when the customer's
+    exposure leaving out this order's own unbilled amount is already above the limit; ``allow`` otherwise.
+    """
+    if operation not in ('confirm', 'post', 'deliver'):
         raise ValueError(f'Unsupported credit check operation: {operation!r}')
-    expected_model = 'sale.order' if operation == 'confirm' else 'account.move'
+    expected_model = 'account.move' if operation == 'post' else 'sale.order'
     if document._name != expected_model:
         raise ValueError(f'Operation {operation!r} requires {expected_model}, got {document._name}')
     document.ensure_one()

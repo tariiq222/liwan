@@ -130102,6 +130102,13 @@
             ],
             "type": "object"
           },
+          "invoice_policy": {
+            "enum": [
+              "ordered",
+              "delivered"
+            ],
+            "type": "string"
+          },
           "list_price": {
             "maximum": 1000000000,
             "minimum": 0,
@@ -130199,6 +130206,14 @@
         ],
         "type": "object"
       },
+      "ProductInvoicePolicySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "ordered",
+          "delivered"
+        ],
+        "type": "string"
+      },
       "ProductListSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -130248,6 +130263,13 @@
                   "exclusiveMinimum": 0,
                   "maximum": 9007199254740991,
                   "type": "integer"
+                },
+                "invoice_policy": {
+                  "enum": [
+                    "ordered",
+                    "delivered"
+                  ],
+                  "type": "string"
                 },
                 "list_price": {
                   "minimum": 0,
@@ -130421,6 +130443,13 @@
                 "type": "null"
               }
             ]
+          },
+          "invoice_policy": {
+            "enum": [
+              "ordered",
+              "delivered"
+            ],
+            "type": "string"
           },
           "list_price": {
             "maximum": 1000000000,
@@ -130714,6 +130743,13 @@
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
             "type": "integer"
+          },
+          "invoice_policy": {
+            "enum": [
+              "ordered",
+              "delivered"
+            ],
+            "type": "string"
           },
           "list_price": {
             "minimum": 0,
@@ -139716,6 +139752,61 @@
         ],
         "type": "object"
       },
+      "SalesDeliveredProductsDetailsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "type": "object"
+      },
+      "SalesDeliveryErrorCodeSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "open_deliveries",
+          "delivered_products_exist",
+          "delivery_off",
+          "policy_in_use",
+          "order_not_confirmed",
+          "order_locked",
+          "nothing_to_deliver"
+        ],
+        "type": "string"
+      },
+      "SalesDeliveryModeSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "none",
+          "picking"
+        ],
+        "type": "string"
+      },
+      "SalesDeliveryStatusSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "none",
+          "to_create",
+          "waiting",
+          "partial",
+          "delivered"
+        ],
+        "type": "string"
+      },
+      "SalesGoodsInvoicePolicySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "ordered",
+          "delivered"
+        ],
+        "type": "string"
+      },
       "SalesInvoiceActorSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
@@ -139781,6 +139872,71 @@
           "note"
         ],
         "type": "string"
+      },
+      "SalesOpenDeliveriesDetailsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "hidden": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "picking": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "product": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "picking",
+                "product"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "hidden"
+        ],
+        "type": "object"
       },
       "SalesOpportunityWinAmountSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -140038,6 +140194,123 @@
           "date": {
             "minLength": 1,
             "type": "string"
+          },
+          "delivery": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "can_deliver": {
+                    "type": "boolean"
+                  },
+                  "lines": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "delivered": {
+                          "type": "number"
+                        },
+                        "line_id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "ordered": {
+                          "type": "number"
+                        },
+                        "product": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "line_id",
+                        "product",
+                        "ordered",
+                        "delivered"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "pickings": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "name": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "state": {
+                              "enum": [
+                                "draft",
+                                "waiting",
+                                "confirmed",
+                                "assigned",
+                                "done",
+                                "cancelled"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name",
+                            "state"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "status": {
+                    "enum": [
+                      "none",
+                      "to_create",
+                      "waiting",
+                      "partial",
+                      "delivered"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "status",
+                  "lines",
+                  "pickings",
+                  "can_deliver"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "expired": {
             "type": "boolean"
@@ -140647,6 +140920,191 @@
         },
         "required": [
           "customer_id"
+        ],
+        "type": "object"
+      },
+      "SalesOrderDeliveryLineSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "delivered": {
+            "type": "number"
+          },
+          "line_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "ordered": {
+            "type": "number"
+          },
+          "product": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "line_id",
+          "product",
+          "ordered",
+          "delivered"
+        ],
+        "type": "object"
+      },
+      "SalesOrderDeliveryPickingSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "draft",
+              "waiting",
+              "confirmed",
+              "assigned",
+              "done",
+              "cancelled"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state"
+        ],
+        "type": "object"
+      },
+      "SalesOrderDeliverySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "can_deliver": {
+            "type": "boolean"
+          },
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "delivered": {
+                  "type": "number"
+                },
+                "line_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "ordered": {
+                  "type": "number"
+                },
+                "product": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "line_id",
+                "product",
+                "ordered",
+                "delivered"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "pickings": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": [
+                        "draft",
+                        "waiting",
+                        "confirmed",
+                        "assigned",
+                        "done",
+                        "cancelled"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "none",
+              "to_create",
+              "waiting",
+              "partial",
+              "delivered"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "lines",
+          "pickings",
+          "can_deliver"
         ],
         "type": "object"
       },
@@ -142043,6 +142501,123 @@
             "minLength": 1,
             "type": "string"
           },
+          "delivery": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "can_deliver": {
+                    "type": "boolean"
+                  },
+                  "lines": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "delivered": {
+                          "type": "number"
+                        },
+                        "line_id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "ordered": {
+                          "type": "number"
+                        },
+                        "product": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "line_id",
+                        "product",
+                        "ordered",
+                        "delivered"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "pickings": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "name": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "state": {
+                              "enum": [
+                                "draft",
+                                "waiting",
+                                "confirmed",
+                                "assigned",
+                                "done",
+                                "cancelled"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name",
+                            "state"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "status": {
+                    "enum": [
+                      "none",
+                      "to_create",
+                      "waiting",
+                      "partial",
+                      "delivered"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "status",
+                  "lines",
+                  "pickings",
+                  "can_deliver"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "expired": {
             "type": "boolean"
           },
@@ -142600,7 +143175,8 @@
         "enum": [
           "services",
           "trading",
-          "contracting"
+          "contracting",
+          "import_distribution"
         ],
         "type": "string"
       },
@@ -143487,10 +144063,24 @@
             "maxLength": 10000,
             "type": "string"
           },
+          "delivery_mode": {
+            "enum": [
+              "none",
+              "picking"
+            ],
+            "type": "string"
+          },
           "discount_limit_percent": {
             "maximum": 100,
             "minimum": 0,
             "type": "integer"
+          },
+          "goods_invoice_policy_default": {
+            "enum": [
+              "ordered",
+              "delivered"
+            ],
+            "type": "string"
           },
           "invoice_actor": {
             "enum": [
@@ -143575,7 +144165,8 @@
                   "enum": [
                     "services",
                     "trading",
-                    "contracting"
+                    "contracting",
+                    "import_distribution"
                   ],
                   "type": "string"
                 },
@@ -143603,10 +144194,24 @@
                       ],
                       "type": "string"
                     },
+                    "delivery_mode": {
+                      "enum": [
+                        "none",
+                        "picking"
+                      ],
+                      "type": "string"
+                    },
                     "discount_limit_percent": {
                       "maximum": 100,
                       "minimum": 0,
                       "type": "integer"
+                    },
+                    "goods_invoice_policy_default": {
+                      "enum": [
+                        "ordered",
+                        "delivered"
+                      ],
+                      "type": "string"
                     },
                     "invoice_actor": {
                       "enum": [
@@ -143710,7 +144315,8 @@
             "enum": [
               "services",
               "trading",
-              "contracting"
+              "contracting",
+              "import_distribution"
             ],
             "type": "string"
           },
@@ -143738,10 +144344,24 @@
                 ],
                 "type": "string"
               },
+              "delivery_mode": {
+                "enum": [
+                  "none",
+                  "picking"
+                ],
+                "type": "string"
+              },
               "discount_limit_percent": {
                 "maximum": 100,
                 "minimum": 0,
                 "type": "integer"
+              },
+              "goods_invoice_policy_default": {
+                "enum": [
+                  "ordered",
+                  "delivered"
+                ],
+                "type": "string"
               },
               "invoice_actor": {
                 "enum": [
@@ -143851,10 +144471,24 @@
           "default_terms": {
             "type": "string"
           },
+          "delivery_mode": {
+            "enum": [
+              "none",
+              "picking"
+            ],
+            "type": "string"
+          },
           "discount_limit_percent": {
             "maximum": 100,
             "minimum": 0,
             "type": "integer"
+          },
+          "goods_invoice_policy_default": {
+            "enum": [
+              "ordered",
+              "delivered"
+            ],
+            "type": "string"
           },
           "invoice_actor": {
             "enum": [
@@ -212875,6 +213509,60 @@
         }
       }
     },
+    "/api/v1/sales/orders/{order_id}/deliveries": {
+      "post": {
+        "operationId": "liwan_inventory_sales.SalesOrderDeliveriesController.create_order_delivery.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "create_order_delivery",
+        "tags": [
+          "liwan_inventory_sales"
+        ],
+        "x-liwan": {
+          "addon": "liwan_inventory_sales",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "sales",
+          "controller": "SalesOrderDeliveriesController",
+          "feature_keys": [
+            "sales.enabled",
+            "inventory.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "create_order_delivery",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/sales/orders/{order_id}/duplicate": {
       "post": {
         "operationId": "liwan_sales.SalesOrdersController.duplicate_order.post",
@@ -218087,6 +218775,7 @@
     "liwan_inbox",
     "liwan_integrations_sa",
     "liwan_inventory",
+    "liwan_inventory_sales",
     "liwan_meetings",
     "liwan_meetings_pmo",
     "liwan_notify",

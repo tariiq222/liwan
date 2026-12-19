@@ -6,4 +6,5 @@ from . import (
     product_template,
     sale_order,
     sales_settings,
+    stock_picking,
 )

@@ -5,9 +5,11 @@ from odoo import api, models
 from odoo.exceptions import AccessError
 
 from .sale_order import CONFIRMED, FINANCE_FEATURE, SALES_FEATURE
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_finance.models.approval_control import lock
 from odoo.addons.liwan_finance.models.credit_limit import (
     CREDIT_LIMIT_WARNING,
+    credit_verdict,
     is_credit_limit_blocking,
     prepare_confirm_credit_check,
 )
@@ -17,6 +19,7 @@ from odoo.addons.liwan_sales.models.sale_order import (
 )
 
 BLOCKED_MSG = 'Order cannot be confirmed because the customer credit limit would be exceeded.'
+DELIVERY_HELD_MSG = 'The order cannot be delivered because the customer is above the credit limit.'
 _CONFIRMING = ContextVar('liwan_sales_finance_confirming', default=None)
 
 
@@ -31,6 +34,15 @@ class SaleOrderCreditLimit(models.Model):
     def _liwan_credit_bridge_active(self):
         entitlement = self.env['liwan.entitlement.service']
         return bool(entitlement._liwan_feature_included(SALES_FEATURE) and entitlement._liwan_feature_included(FINANCE_FEATURE))
+
+    def _liwan_delivery_hold(self):
+        """Hold the delivery of a confirmed order whose customer is above the limit without it, in block mode only."""
+        super()._liwan_delivery_hold()
+        if not self._liwan_credit_bridge_active():
+            return
+        if credit_verdict(self, operation='deliver') == 'block':
+            code = 'credit_limit_hold'
+            raise LiwanAccessRule(code, DELIVERY_HELD_MSG, status=422)
 
     def _liwan_exempt_paid(self):
         """True iff this non-staff online order is fully collected in the same currency via verified captures."""

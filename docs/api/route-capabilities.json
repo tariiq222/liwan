@@ -17222,6 +17222,22 @@
       "handler": "move_order",
       "no_capability_reason": null
     },
+    "POST /api/v1/sales/orders/{order_id}/deliveries": {
+      "addon": "liwan_inventory_sales",
+      "auth": "user",
+      "capability_keys": [
+        "sales.orders.confirm",
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "sales.enabled",
+        "inventory.enabled"
+      ],
+      "handler": "create_order_delivery",
+      "no_capability_reason": null
+    },
     "POST /api/v1/sales/orders/{order_id}/duplicate": {
       "addon": "liwan_sales",
       "auth": "user",

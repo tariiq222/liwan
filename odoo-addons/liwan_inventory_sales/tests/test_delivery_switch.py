@@ -4,6 +4,8 @@ from odoo import Command
 from odoo.tests import tagged
 
 from .common import InventorySalesCase
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.liwan_inventory.tests.stock_support import put_stock, validate
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -85,3 +87,19 @@ class TestDeliverySwitch(InventorySalesCase):
         order = self.make_order(None, self.company, lines=[Command.create({'product_id': self.product.id, 'product_uom_qty': 1, 'price_unit': 50.0})])
         order.action_confirm()
         self.assertFalse(order.picking_ids)
+
+    def test_a_delivery_beyond_the_stock_leaves_the_order_untouched(self):
+        """The I1 guard holds at the delivery of a sale too: the refusal names ``negative_stock`` and the order,
+        its delivered quantity and its invoicing stay as they were."""
+        self.set_delivery('picking')
+        order = self.goods_order(quantity=4)
+        picking = order.picking_ids
+        put_stock(self.env, self.goods, picking.location_id, 1)
+        picking.action_assign()
+        picking.move_ids.quantity = 4
+        picking.move_ids.picked = True
+        with self.assertRaises(LiwanAccessRule) as refusal:
+            validate(picking)
+        self.assertEqual(refusal.exception.code, 'negative_stock')
+        self.env.invalidate_all()
+        self.assertEqual((order.state, order.order_line.qty_delivered, order.invoice_status), ('sale', 0.0, 'to invoice'))

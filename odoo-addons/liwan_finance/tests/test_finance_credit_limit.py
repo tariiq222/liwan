@@ -527,3 +527,10 @@ class TestFinanceCreditLimit(LiwanFinanceCase):
         res_on = self.api('POST', f'{INVOICES}/{branch_inv2.id}/post', json={})
         self.assertEqual(res_on.status_code, 200, res_on.text)
         self.assertEqual(res_on.json()['warnings'], ['credit_limit_exceeded'])
+
+    def test_the_deliver_operation_asks_for_a_sale_order_and_the_others_are_refused(self):
+        invoice = self.env['account.move'].create({'move_type': 'out_invoice', 'partner_id': self.env['res.partner'].create({'name': 'Op'}).id})
+        with self.assertRaisesRegex(ValueError, 'requires sale.order'):
+            credit_verdict(invoice, operation='deliver')
+        with self.assertRaisesRegex(ValueError, 'Unsupported credit check operation'):
+            credit_verdict(invoice, operation='ship')

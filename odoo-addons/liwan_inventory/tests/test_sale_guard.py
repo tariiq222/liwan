@@ -8,9 +8,6 @@ from odoo.tests import tagged
 from .common import LiwanInventoryCase
 from .stock_support import put_stock, storable_product, validate
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
-from odoo.addons.sale_stock.models.account_move import (
-    AccountMoveLine as SaleStockMoveLine,
-)
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -125,14 +122,6 @@ class TestSaleGuard(LiwanInventoryCase):
         delivery.move_ids.picked = True
         validate(delivery)
         self.assertEqual(order.order_line.qty_delivered, 2)
-
-    def test_with_deliveries_off_an_invoice_line_reads_no_sale_line_of_its_order(self):
-        # `stock_account` asks every posted sale document for its stock moves; sale_stock answers by reading the order lines,
-        # which a poster whose Sales visibility hides the order may not do.
-        service = self.env['product.product'].create({'name': 'Sold service', 'type': 'service', 'list_price': 10.0})
-        lines = self.invoice_lines_of(self.order(product=service))
-        with patch.object(SaleStockMoveLine, '_get_sale_stock_move', side_effect=AssertionError('read the sale lines')):
-            self.assertFalse(lines._get_stock_moves())
 
     def test_with_the_hook_on_an_invoice_line_finds_the_delivery_moves_of_its_sale_line(self):
         with self.delivery_enabled():

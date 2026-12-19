@@ -15,6 +15,20 @@ SECTORS = ['services', 'trading', 'contracting', 'import_distribution']
 
 class PresetCase(LiwanSalesCase):
 
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # With the delivery bridge on, a preset that carries a delivery key needs the Inventory settings right as
+        # well; without the bridge the tenant carries no delivery key and the Sales manager applies every preset.
+        if hasattr(type(cls.env['liwan.sales.settings']), 'delivery_mode'):
+            cls.both_manager = cls._member('presets_both_manager', cls.company, 'liwan_sales.role_sales_manager')
+            cls.env['liwan.access.assignment'].create({
+                'user_id': cls.both_manager.id,
+                'role_id': cls.env.ref('liwan_inventory.role_inventory_manager').id, 'company_id': cls.company.id,
+            })
+        else:
+            cls.both_manager = cls.manager
+
     def presets(self, user=None, expect=200):
         response = self.api_as(user or self.manager, 'GET', PRESETS)
         self.assertEqual(response.status_code, expect, response.text)
@@ -24,10 +38,12 @@ class PresetCase(LiwanSalesCase):
         return next(item for item in self.presets(user)['items'] if item['key'] == key)
 
     def apply(self, key, user=None, expect=200):
-        """Apply a preset the way the page does: its values with the revision of the settings just read."""
-        user = user or self.manager
+        """Apply a preset the way the page does: its values with the revision of the settings just read. A preset whose
+        values carry a delivery key (the bridge) is applied by the manager who holds the Inventory settings right too."""
+        values = self.preset(key, user)['values']
+        user = user or (self.both_manager if {'delivery_mode', 'goods_invoice_policy_default'} & set(values) else self.manager)
         settings = self.api_as(user, 'GET', SETTINGS).json()
-        body = {**self.preset(key, user)['values'], 'revision': settings['revision']}
+        body = {**values, 'revision': settings['revision']}
         response = self.api_as(user, 'PATCH', SETTINGS, body)
         self.assertEqual(response.status_code, expect, response.text)
         return response.json()
@@ -77,7 +93,7 @@ class TestSalesPresets(PresetCase):
     def test_a_stale_apply_is_the_409_of_any_settings_write(self):
         values = self.preset('trading')['values']
         self.apply('services')
-        stale = self.api_as(self.manager, 'PATCH', SETTINGS, {**values, 'revision': 1})
+        stale = self.api_as(self.both_manager, 'PATCH', SETTINGS, {**values, 'revision': 1})
         self.assertEqual((stale.status_code, stale.json()['code']), (409, 'conflict'))
 
     def test_who_reads_and_who_applies(self):

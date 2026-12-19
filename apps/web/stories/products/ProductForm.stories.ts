@@ -2,14 +2,14 @@ import type { Meta, StoryObj } from '@storybook/vue3-vite'
 import { http, HttpResponse } from 'msw'
 import ProductForm from '../../app/components/products/ProductForm.vue'
 import { storyContext } from '../support/context'
-import { meWith, products, taxChoices, untaxedProduct } from './productFixtures'
+import { deliveredGoods, meWith, products, taxChoices, untaxedProduct } from './productFixtures'
 
 const session = (capabilities: string[], branch?: { id: number; name: string }) => http.get('/api/v1/me', () => HttpResponse.json(meWith(capabilities, branch)))
 const both = ['products.read', 'products.manage', 'products.prices.manage']
 const taxes = http.get('/api/v1/products/taxes', () => HttpResponse.json({ items: taxChoices, total: taxChoices.length }))
 const noTaxes = http.get('/api/v1/products/taxes', () => HttpResponse.json({ items: [], total: 0 }))
 const handlers = (...extra: ReturnType<typeof http.get>[]) => ({ msw: { handlers: { api: [session(both), taxes, ...extra] } } })
-const refuse = (status: number, body: object) => ({ msw: { handlers: { api: [session(both), taxes, http.patch('/api/v1/products/1', () => HttpResponse.json(body, { status }))] } } })
+const refuse = (status: number, body: object, id = 1) => ({ msw: { handlers: { api: [session(both), taxes, http.patch(`/api/v1/products/${id}`, () => HttpResponse.json(body, { status }))] } } })
 
 const meta = {
   title: 'Products/ProductForm',
@@ -43,4 +43,16 @@ export const ManagedRefusedOnSave: Story = {
   name: 'رفض الخادم: يُدار من الشركة الرئيسية',
   args: { product: products[0] },
   parameters: refuse(403, { code: 'forbidden', message: 'managed in the root company', details: { reason: 'managed_in_root_company' } }),
+}
+export const EditGoodsInvoicePolicy: Story = { name: 'تعديل بضائع: سياسة الفوترة', args: { product: deliveredGoods } }
+export const EditDeliveredGoods: Story = { name: 'تعديل بضائع تُفوتر على المسلّم', args: { product: { ...deliveredGoods, invoice_policy: 'delivered' } } }
+export const PolicyInUse: Story = {
+  name: 'رفض تغيير السياسة: بنود مفوترة جزئيًا',
+  args: { product: deliveredGoods },
+  parameters: refuse(422, { code: 'policy_in_use', message: 'policy in use', field: 'invoice_policy' }, deliveredGoods.id),
+}
+export const DeliveryOff: Story = {
+  name: 'رفض الفوترة على المسلّم: التسليم متوقف',
+  args: { product: deliveredGoods },
+  parameters: refuse(422, { code: 'delivery_off', message: 'delivery off', field: 'invoice_policy' }, deliveredGoods.id),
 }

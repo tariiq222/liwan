@@ -300,7 +300,34 @@
         "trading": "Trading and retail",
         "tradingHint": "Shops and wholesale: short-lived quotations, everyone sees every document, and the customer accepting a quotation confirms the order.",
         "contracting": "Contracting and projects",
-        "contractingHint": "Contracting and project work: long-lived bids shared by the team, signed by hand, and a signed quotation changes only by reopening it."
+        "contractingHint": "Contracting and project work: long-lived bids shared by the team, signed by hand, and a signed quotation changes only by reopening it.",
+        "import_distribution": "Import and distribution",
+        "import_distributionHint": "Imports and wholesale distribution: goods are delivered from stock by a delivery order and invoiced on what was actually delivered."
+      },
+      "delivery": {
+        "title": "Goods delivery",
+        "hint": "Whether a confirmed order creates a delivery in inventory, and which quantity the goods are invoiced on.",
+        "mode": "Order delivery",
+        "modeHint": "A change applies to the orders confirmed after it. Orders already confirmed get a delivery only when someone asks for it on the order page.",
+        "none": "No delivery",
+        "noneHint": "Goods are invoiced on the quantity ordered and the order moves no stock.",
+        "picking": "Delivery order",
+        "pickingHint": "Inventory creates a delivery order for the goods, and the quantity leaves stock when it is validated.",
+        "policy": {
+          "title": "Invoicing of new goods",
+          "hint": "The starting invoicing policy of every goods product created after the change. Existing products do not change.",
+          "ordered": "On the quantity ordered",
+          "orderedHint": "Goods are invoiced as ordered, before or after delivery.",
+          "delivered": "On the quantity delivered",
+          "deliveredHint": "Goods are invoiced only for what was delivered. Needs \"Delivery order\".",
+          "needsPicking": "Invoicing on the quantity delivered needs \"Delivery order\" turned on first."
+        },
+        "needsInventory": "Changing order delivery also needs the \"Manage inventory settings\" permission, so this card is view only.",
+        "errors": {
+          "openDeliveries": "Delivery cannot be turned off: some delivery orders are still open. Validate or cancel them first.",
+          "deliveredProductsExist": "Delivery cannot be turned off: some goods products are invoiced on the quantity delivered. Change their policy first.",
+          "more": "and {count} more in branches you cannot read"
+        }
       }
     },
     "expired": "Expired",
@@ -713,6 +740,46 @@
         "chosen": "{lines}. Validity: {validity}. Prices and taxes are set when the quotation is saved.",
         "linesFromTemplate": "The lines come from the template. Edit them on the quotation once it is saved."
       }
+    },
+    "delivery": {
+      "title": "Delivery",
+      "hint": "The goods of this order and their delivery orders in inventory.",
+      "status": {
+        "none": "No goods to deliver",
+        "to_create": "Ready to create the delivery",
+        "waiting": "Waiting for delivery",
+        "partial": "Partly delivered",
+        "delivered": "Fully delivered"
+      },
+      "lines": {
+        "product": "Product",
+        "ordered": "Ordered",
+        "delivered": "Delivered"
+      },
+      "pickings": "Delivery orders",
+      "noPickings": "No delivery order has been created yet.",
+      "pickingsHidden": "Delivery orders are shown to whoever reads inventory.",
+      "open": "Create the delivery",
+      "confirmTitle": "Create a delivery order for this order?",
+      "confirmHint": "Inventory creates an order for what has none yet. Pressing it again does not repeat the order.",
+      "confirmAction": "Create the delivery",
+      "created": "The delivery was created. The storekeeper validates it from the delivery order page.",
+      "errors": {
+        "notConfirmed": "Only confirmed orders are delivered. Refresh the page and try again.",
+        "off": "Order delivery is turned off in the Sales settings.",
+        "locked": "The order is locked, so no delivery is created for it. Unlock it and try again.",
+        "nothingToDeliver": "A delivery was already created for all the goods of this order. Refresh the page.",
+        "forbidden": "Creating the delivery needs the rights to confirm orders and to manage inventory, and being the order's salesperson or holding the right to assign orders."
+      },
+      "pickingStates": {
+        "draft": "Draft",
+        "waiting": "Waiting",
+        "confirmed": "Confirmed",
+        "assigned": "Ready",
+        "done": "Done",
+        "cancelled": "Cancelled"
+      },
+      "cancelBlocked": "Goods of this order were delivered, so it cannot be cancelled."
     }
   }
 }

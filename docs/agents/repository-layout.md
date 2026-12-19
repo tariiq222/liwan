@@ -335,6 +335,13 @@ application declares its AI agent and tools in its own addon (see `liwan_ai` bel
   posting, through stock's `account.move.action_post`) and its two settings `invoice_down_payment` and `invoice_actor` on
   `liwan.sales.settings`. It defines no model and elevates nothing: the invoice and the order's invoicing facts belong to the
   Sales plan, which holds the one documented `sudo()`.
+- `odoo-addons/liwan_inventory_sales` (bridge, rank 5, `auto_install` on `liwan_inventory` and `liwan_sales`) owns whether a
+  confirmed order makes its delivery out of stock (the `delivery_mode` and `goods_invoice_policy_default` settings of
+  `liwan.sales.settings`, with the switch rules and the sector presets), the explicit delivery route
+  (`POST /api/v1/sales/orders/<id>/deliveries`), the `delivery` block of the staff order shape, the `invoice_policy` key of the
+  product, the order source of an Inventory picking and the rule that an order with a done delivery is not cancelled. It answers
+  the delivery hook of `liwan_inventory` per line company and holds the one per-line elevated ledger read (stock's sale-move
+  lookup under posting) and the one count-only read of billing lines, both in the sudo registry. It defines no model.
 - `odoo-addons/liwan_payments_customers` (bridge, rank 5, `auto_install` on the shared services `liwan_payments` and
   `liwan_customers`, which are both rank 3 and may not depend on each other) owns what online payments hold about a
   customer in the privacy export and erase: online orders and their lines (kept), payment transactions (the payer's
