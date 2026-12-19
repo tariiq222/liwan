@@ -15,6 +15,7 @@
       "catalog": "تطبيقات ليوان",
       "operations": "العمليات",
       "releases": "إصدارات التطبيقات",
+      "leads": "صندوق الاستفسارات",
       "invoices": "الفواتير",
       "billing-settings": "إعدادات الفوترة",
       "ai-billing-settings": "فوترة الذكاء الاصطناعي",
@@ -37,7 +38,7 @@
       "dark": "داكن",
       "roles": {
         "owner": "مالك المنصة",
-        "customer_success": "نجاح العملاء",
+        "sales_manager": "مسؤول المبيعات",
         "finance": "المالية",
         "product": "المنتج",
         "operations": "التشغيل التقني",

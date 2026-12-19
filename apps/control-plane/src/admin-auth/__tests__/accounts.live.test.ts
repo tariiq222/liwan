@@ -21,7 +21,7 @@ else describe('accounts', () => {
   it('computes authority from the roles at once, with no copy to sync', async () => {
     expect(await accountCapabilities(pool, b)).toContain('vendor.accounts.manage')
     await transaction(pool, (c) => setRoles(c, { id: a }, b, ['finance'], 'move to finance'))
-    expect(await accountCapabilities(pool, b)).toEqual(['vendor.billing.manage', 'vendor.read'])
+    expect(await accountCapabilities(pool, b)).toEqual(['vendor.billing.manage', 'vendor.invoices.read', 'vendor.read'])
   })
   it('refuses a mutation from an actor that is no longer an owner inside the transaction', async () => {
     await transaction(pool, (c) => setRoles(c, { id: a }, b, ['support'], 'demote'))

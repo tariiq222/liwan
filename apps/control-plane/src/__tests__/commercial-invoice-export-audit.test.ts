@@ -8,7 +8,7 @@ import { url } from './commercial-helpers.js'
 const suite = url ? describe : describe.skip
 suite('POST /invoices/export: the audit event of an invoice export', () => {
   const pool = new Pool({ connectionString: url, max: 3 })
-  const call = async (body: unknown, capabilities: any[] = ['vendor.read', 'vendor.billing.manage']) => {
+  const call = async (body: unknown, capabilities: any[] = ['vendor.read', 'vendor.invoices.read', 'vendor.billing.manage']) => {
     const target = new URL('/v1/commercial/invoices/export', 'http://liwan.test')
     return routesB(pool, { method: 'POST', pathname: target.pathname, raw: typeof body === 'string' ? body : JSON.stringify(body), actor: 7, issuer: 'export-test', capabilities, stepUpFresh: false }, target)
   }

@@ -19,6 +19,8 @@
       "vendor.pricing.manage",
       "vendor.subscriptions.manage",
       "vendor.billing.manage",
+      "vendor.invoices.read",
+      "vendor.leads.manage",
       "vendor.accounts.manage",
       "vendor.ai.manage"
     ],

@@ -1,0 +1,96 @@
+<script setup lang="ts">
+import { LEAD_STATUSES, type LeadStatus } from '@liwan/commercial-contracts'
+import { leadErrorKey, leadsReturnTo, leadStatusBadge } from '@/utils/vendorLeads'
+import { formatBusinessDateTime } from '@/utils/vendorTime'
+import { useVendorLeads } from '@/composables/useVendorLeads'
+definePageMeta({ capability: 'vendor.leads.manage' })
+const { t } = useI18n(); const route = useRoute(); const hydrated = useHydrated(); const api = useVendorLeads()
+const id = computed(() => String(route.params.id))
+const backTo = computed(() => leadsReturnTo(route.query.returnTo))
+const { data, error, pending, refresh } = await useAsyncData(() => `vendor:lead:${id.value}`, () => api.lead(id.value))
+const { data: assignees, error: assigneesError, refresh: refreshAssignees } = await useAsyncData('vendor:leads:assignees', () => api.assignees())
+
+// The controls start from the lead as last read and start over whenever it is read again (after a save or a conflict).
+const NONE = 'none'
+const statusDraft = ref<LeadStatus>(data.value?.status ?? 'new')
+const assigneeDraft = ref<string>(data.value?.assignee ? String(data.value.assignee.id) : NONE)
+watch(data, lead => { if (lead) { statusDraft.value = lead.status; assigneeDraft.value = lead.assignee ? String(lead.assignee.id) : NONE } })
+const statusItems = computed(() => LEAD_STATUSES.map(value => ({ value, label: t(`vendor.leads.status.${value}`) })))
+// The assignee now holding the lead stays selectable even when they can no longer work leads, so showing the lead changes nothing.
+const assigneeItems = computed(() => {
+  const items = (assignees.value?.items ?? []).map(a => ({ value: String(a.id), label: a.display_name }))
+  const current = data.value?.assignee
+  if (current && !items.some(item => item.value === String(current.id))) items.push({ value: String(current.id), label: current.display_name })
+  return [{ value: NONE, label: t('vendor.leads.unassigned') }, ...items]
+})
+const dirty = computed(() => Boolean(data.value) && (statusDraft.value !== data.value!.status || assigneeDraft.value !== (data.value!.assignee ? String(data.value!.assignee.id) : NONE)))
+const badge = computed(() => (data.value ? leadStatusBadge(data.value.status) : null))
+
+const saving = ref(false)
+const failure = ref<string | null>(null)
+const saved = ref(false)
+async function save() {
+  const lead = data.value
+  if (!hydrated.value || saving.value || !lead || !dirty.value) return
+  saving.value = true; failure.value = null; saved.value = false
+  try {
+    data.value = await api.update(lead.id, { revision: lead.revision, status: statusDraft.value, assignee_id: assigneeDraft.value === NONE ? null : Number(assigneeDraft.value) })
+    saved.value = true
+  } catch (cause) {
+    failure.value = leadErrorKey(cause)
+    // Someone else changed it first: show their version and keep nothing of ours that no longer applies.
+    await refresh()
+  } finally { saving.value = false }
+}
+const received = computed(() => (data.value ? formatBusinessDateTime(data.value.created_at) : ''))
+const updated = computed(() => (data.value ? formatBusinessDateTime(data.value.updated_at) : ''))
+const utm = computed(() => Object.entries(data.value?.utm ?? {}))
+</script>
+<template>
+<SharedRecordPage :title="data?.name ?? t('vendor.leads.detail.title')" :back-to="backTo" :loading="pending" :keep-content="!!data" :error="error" @retry="refresh">
+  <template v-if="data" #summary>
+    <div class="space-y-4" data-testid="lead-header">
+      <div class="flex flex-wrap items-center gap-3">
+        <SharedStatusBadge v-if="badge" :tone="badge.tone" :label="t(badge.labelKey)" />
+        <span class="text-sm text-muted">{{ data.assignee?.display_name ?? t('vendor.leads.unassigned') }}</span>
+      </div>
+      <p class="text-sm text-muted">{{ t('vendor.leads.detail.receivedAt', { date: received }) }}</p>
+    </div>
+  </template>
+
+  <div v-if="data" class="space-y-(--liwan-gap-section)">
+    <SharedRecordSection :title="t('vendor.leads.detail.workTitle')">
+      <div class="grid gap-4 sm:grid-cols-2">
+        <UFormField :label="t('vendor.common.status')"><USelect v-model="statusDraft" :items="statusItems" value-key="value" :disabled="!hydrated || saving" class="w-full" data-testid="lead-status" /></UFormField>
+        <UFormField :label="t('vendor.leads.columns.assignee')"><USelect v-model="assigneeDraft" :items="assigneeItems" value-key="value" :disabled="!hydrated || saving" class="w-full" data-testid="lead-assignee" /></UFormField>
+      </div>
+      <UAlert v-if="assigneesError" class="mt-3" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t('vendor.leads.assigneesLoadFailed')" :actions="[{ label: t('vendor.leads.retry'), onClick: () => refreshAssignees() }]" data-testid="lead-assignees-error" />
+      <UAlert v-if="failure" class="mt-3" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t(failure)" data-testid="lead-failure" />
+      <UAlert v-else-if="saved" class="mt-3" color="success" variant="subtle" icon="i-lucide-check" :title="t('vendor.leads.detail.saved')" data-testid="lead-saved" />
+      <div class="mt-4"><UButton color="primary" :loading="saving" :disabled="!hydrated || saving || !dirty" data-testid="lead-save" @click="save">{{ t('vendor.leads.detail.save') }}</UButton></div>
+    </SharedRecordSection>
+
+    <SharedRecordSection :title="t('vendor.leads.detail.contactTitle')">
+      <dl class="grid gap-3 text-sm sm:grid-cols-2">
+        <div><dt class="text-muted">{{ t('vendor.leads.columns.company') }}</dt><dd>{{ data.company ?? t('app.notAvailable') }}</dd></div>
+        <div><dt class="text-muted">{{ t('vendor.leads.columns.users') }}</dt><dd class="tabular-nums">{{ data.users ?? t('app.notAvailable') }}</dd></div>
+        <div><dt class="text-muted">{{ t('vendor.leads.detail.email') }}</dt><dd><bdi dir="ltr">{{ data.email }}</bdi></dd></div>
+        <div><dt class="text-muted">{{ t('vendor.leads.detail.mobile') }}</dt><dd><bdi v-if="data.mobile" dir="ltr">{{ data.mobile }}</bdi><template v-else>{{ t('app.notAvailable') }}</template></dd></div>
+        <div><dt class="text-muted">{{ t('vendor.leads.detail.language') }}</dt><dd>{{ t(`vendor.leads.detail.languages.${data.lang}`) }}</dd></div>
+        <div><dt class="text-muted">{{ t('vendor.leads.detail.customer') }}</dt><dd>
+          <NuxtLink v-if="data.customer" :to="{ path: `/customers/${encodeURIComponent(data.customer.id)}` }" class="hover:underline">{{ data.customer.name }}</NuxtLink>
+          <template v-else>{{ t('vendor.leads.detail.noCustomer') }}</template>
+        </dd></div>
+      </dl>
+    </SharedRecordSection>
+
+    <SharedRecordSection :title="t('vendor.leads.detail.messageTitle')"><p class="whitespace-pre-wrap text-sm" data-testid="lead-message">{{ data.message }}</p></SharedRecordSection>
+
+    <SharedRecordSection v-if="utm.length" :title="t('vendor.leads.detail.sourceTitle')">
+      <dl class="grid gap-3 text-sm sm:grid-cols-2"><div v-for="[key, value] in utm" :key="key"><dt class="text-muted">{{ key }}</dt><dd><bdi dir="ltr">{{ value }}</bdi></dd></div></dl>
+    </SharedRecordSection>
+
+    <p class="text-xs text-muted">{{ t('vendor.leads.detail.updatedAt', { date: updated }) }}</p>
+  </div>
+</SharedRecordPage>
+</template>

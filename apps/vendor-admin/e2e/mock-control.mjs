@@ -21,13 +21,13 @@ const { verifyServiceRequest } = await createJiti(import.meta.url).import('@liwa
 const RP_ID = 'localhost'
 const FAILURES_BEFORE_LOCK = 5
 const b64url = size => randomBytes(size).toString('base64url')
-const ROLES = ['owner', 'customer_success', 'finance', 'product', 'operations', 'support']
+const ROLES = ['owner', 'sales_manager', 'finance', 'product', 'operations', 'support']
 const STEP_UP_WINDOW = 5 * 60e3
 // Mirrors ROLE_CAPABILITIES of apps/control-plane/src/admin-auth/roles.ts.
 const ROLE_CAPABILITIES = {
-  owner: ['vendor.read', 'vendor.audit.read', 'vendor.tenants.manage', 'vendor.subscriptions.manage', 'vendor.catalog.manage', 'vendor.pricing.manage', 'vendor.billing.manage', 'vendor.operations.run', 'vendor.accounts.manage', 'vendor.ai.manage'],
-  customer_success: ['vendor.read', 'vendor.tenants.manage', 'vendor.subscriptions.manage'],
-  finance: ['vendor.read', 'vendor.billing.manage'],
+  owner: ['vendor.read', 'vendor.audit.read', 'vendor.tenants.manage', 'vendor.subscriptions.manage', 'vendor.catalog.manage', 'vendor.pricing.manage', 'vendor.billing.manage', 'vendor.invoices.read', 'vendor.leads.manage', 'vendor.operations.run', 'vendor.accounts.manage', 'vendor.ai.manage'],
+  sales_manager: ['vendor.read', 'vendor.tenants.manage', 'vendor.subscriptions.manage', 'vendor.invoices.read', 'vendor.leads.manage'],
+  finance: ['vendor.read', 'vendor.invoices.read', 'vendor.billing.manage'],
   product: ['vendor.read', 'vendor.catalog.manage', 'vendor.pricing.manage'],
   operations: ['vendor.read', 'vendor.operations.run'],
   support: ['vendor.read', 'vendor.audit.read'],

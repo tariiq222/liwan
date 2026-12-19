@@ -7,9 +7,9 @@ import { CATALOG_TABS } from '../vendorCatalog'
 // the app must not import the control plane, so a role change there needs this table updated by hand.
 const READ = ['read']
 const ROLES: Record<string, string[]> = {
-  owner: ['read', 'tenants.manage', 'subscriptions.manage', 'billing.manage', 'catalog.manage', 'pricing.manage', 'operations.run', 'audit.read', 'accounts.manage', 'ai.manage'],
-  customer_success: [...READ, 'tenants.manage', 'subscriptions.manage'],
-  finance: [...READ, 'billing.manage'],
+  owner: ['read', 'tenants.manage', 'subscriptions.manage', 'billing.manage', 'invoices.read', 'leads.manage', 'catalog.manage', 'pricing.manage', 'operations.run', 'audit.read', 'accounts.manage', 'ai.manage'],
+  sales_manager: [...READ, 'tenants.manage', 'subscriptions.manage', 'invoices.read', 'leads.manage'],
+  finance: [...READ, 'invoices.read', 'billing.manage'],
   product: [...READ, 'catalog.manage', 'pricing.manage'],
   operations: [...READ, 'operations.run'],
   support: [...READ, 'audit.read'],
@@ -22,11 +22,11 @@ const BEFORE_INVOICES = ['overview', 'analytics', 'customers', 'catalog']
 
 describe('adminNav', () => {
   it('shows the owner every section in the fixed order', () => {
-    expect(ids(caps('owner'))).toEqual([...BEFORE_INVOICES, 'invoices', 'billing-settings', 'ai-billing-settings', 'operations', 'releases', 'audit', 'ai-provider', 'team'])
+    expect(ids(caps('owner'))).toEqual(['overview', 'analytics', 'customers', 'leads', 'catalog', 'invoices', 'billing-settings', 'ai-billing-settings', 'operations', 'releases', 'audit', 'ai-provider', 'team'])
   })
 
   it.each([
-    ['customer_success', READ_SECTIONS],
+    ['sales_manager', ['overview', 'customers', 'leads', 'catalog', 'invoices', 'operations', 'releases']],
     ['finance', [...BEFORE_INVOICES, 'invoices', 'billing-settings', 'ai-billing-settings', 'operations', 'releases']],
     ['product', READ_SECTIONS],
     ['operations', READ_SECTIONS],
@@ -40,12 +40,12 @@ describe('adminNav', () => {
   })
 
   it('leaks no section when its own capability is missing', () => {
-    const gated: Record<string, string> = { invoices: 'vendor.billing.manage', 'billing-settings': 'vendor.billing.manage', 'ai-billing-settings': 'vendor.billing.manage', analytics: 'vendor.billing.manage', audit: 'vendor.audit.read', 'ai-provider': 'vendor.ai.manage', team: 'vendor.accounts.manage' }
+    const gated: Record<string, string> = { invoices: 'vendor.invoices.read', leads: 'vendor.leads.manage', 'billing-settings': 'vendor.billing.manage', 'ai-billing-settings': 'vendor.billing.manage', analytics: 'vendor.billing.manage', audit: 'vendor.audit.read', 'ai-provider': 'vendor.ai.manage', team: 'vendor.accounts.manage' }
     for (const [section, capability] of Object.entries(gated)) {
       const withoutIt = caps('owner').filter(name => name !== capability)
       expect(ids(withoutIt)).not.toContain(section)
     }
-    expect(ids(caps('owner').filter(name => name !== 'vendor.read'))).toEqual(['analytics', 'invoices', 'billing-settings', 'ai-billing-settings', 'audit', 'ai-provider', 'team'])
+    expect(ids(caps('owner').filter(name => name !== 'vendor.read'))).toEqual(['analytics', 'leads', 'invoices', 'billing-settings', 'ai-billing-settings', 'audit', 'ai-provider', 'team'])
   })
 
   it('points every item at its own route without the old /vendor prefix', () => {
@@ -139,7 +139,7 @@ describe('splitRail', () => {
     const { top, applications, utility } = splitRail(items)
     expect(utility.map(item => item.id)).toEqual(['audit', 'ai-provider', 'team'])
     expect(top).toEqual([])
-    expect(applications.map(item => item.id)).toEqual([...BEFORE_INVOICES, 'invoices', 'billing-settings', 'ai-billing-settings', 'operations', 'releases'])
+    expect(applications.map(item => item.id)).toEqual(['overview', 'analytics', 'customers', 'leads', 'catalog', 'invoices', 'billing-settings', 'ai-billing-settings', 'operations', 'releases'])
     expect([...applications, ...utility]).toHaveLength(items.length)
     expect(splitRail(adminNav(caps('finance'))).utility).toEqual([])
   })

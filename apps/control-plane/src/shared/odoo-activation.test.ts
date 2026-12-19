@@ -12,7 +12,7 @@ function fixture(enabled:boolean){
   const client={release(){},async query(sql:string,params:unknown[]=[]){
     if(['BEGIN','COMMIT','ROLLBACK'].includes(sql))return result()
     if(sql.includes('FROM vendor_accounts WHERE id'))return result([{}])
-    if(sql.includes('FROM vendor_account_roles'))return result([{role:'customer_success'},{role:'operations'}])
+    if(sql.includes('FROM vendor_account_roles'))return result([{role:'sales_manager'},{role:'operations'}])
     if(sql.includes('FROM tenants'))return result(enabled?[{id}]:[])
     if(sql.includes('FROM shared_onboardings') && sql.includes('FOR UPDATE'))return result([{...row,stage:flags.quarantined?'needs_intervention':'activating'}])
     if(sql.includes('FROM shared_jobs'))return result(flags.badEvidence && sql.includes('JOIN shared_registry_bindings')?[]:[{}])
@@ -61,7 +61,7 @@ it('quarantines a full failed batch so the healthy eleventh tenant activates nex
       const row=rows.find(item=>item.request_id===params[0])!
       row.stage=sql.includes("stage='needs_intervention'")?'needs_intervention':sql.includes("SET stage='active'")?'active':'activating'
     }
-    if(sql.includes('FROM vendor_account_roles'))return {rowCount:2,rows:[{role:'customer_success'},{role:'operations'}]}
+    if(sql.includes('FROM vendor_account_roles'))return {rowCount:2,rows:[{role:'sales_manager'},{role:'operations'}]}
     return {rowCount:1,rows:[{}]}
   }}
   const pool={connect:async()=>client,async query(sql:string){

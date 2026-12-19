@@ -27,9 +27,9 @@ const { data: customer, error, pending, refresh } = await useAsyncData(() => `ve
   return c
 })
 const hydrated = useHydrated()
-const canBilling = computed(() => can('vendor.billing.manage'))
+const canInvoices = computed(() => can('vendor.invoices.read'))
 const canAudit = computed(() => can('vendor.audit.read'))
-const offeredTabs = computed(() => CUSTOMER_TABS.filter(key => key !== 'invoices' || canBilling.value))
+const offeredTabs = computed(() => CUSTOMER_TABS.filter(key => key !== 'invoices' || canInvoices.value))
 const tab = computed(() => clientTab(route.query.tab, offeredTabs.value))
 const tabs = computed(() => clientTabItems(offeredTabs.value, tab.value, route, key => t(`vendor.clientTabs.${key}`), 'customer-tab'))
 const operationsDirty = ref(false)
@@ -45,7 +45,7 @@ const { data: extra, refresh: refreshExtra } = await useAsyncData(() => `vendor:
     s ? soft(() => api.subscription(s)) : Promise.resolve({ value: null, unavailable: false, failed: false }),
     s ? soft(() => api.branches(s)) : Promise.resolve({ value: null, unavailable: false, failed: false }),
     s ? soft(() => api.usage(s)) : Promise.resolve({ value: null, unavailable: false, failed: false }),
-    canBilling.value ? soft(() => api.listInvoices({ customer_id: id.value, limit: 10 })) : Promise.resolve({ value: null, unavailable: false, failed: false }),
+    canInvoices.value ? soft(() => api.listInvoices({ customer_id: id.value, limit: 10 })) : Promise.resolve({ value: null, unavailable: false, failed: false }),
     soft(() => useVendorCommercial().listPlans({ limit: 200, customer_id: id.value })),
     soft(() => useVendorCommercial().releases()),
     soft(() => api.attention(id.value)),
@@ -66,7 +66,7 @@ const invoices = computed(() => extra.value?.invoices.value?.items ?? [])
 const now = computed(() => extra.value?.loadedAt ?? new Date())
 const tabAttention = computed(() => (extra.value?.attention.value?.items ?? []).filter(item => attentionTab(item) === tab.value))
 // Undefined while the invoices are not offered or could not be read: the summary then leaves the tile out.
-const glanceInvoices = computed(() => (canBilling.value && extra.value?.invoices.value ? invoices.value : undefined))
+const glanceInvoices = computed(() => (canInvoices.value && extra.value?.invoices.value ? invoices.value : undefined))
 const display = computed(() => (view.value ? subscriptionDisplayState(view.value) : null))
 const selfTo = computed(() => ({ query: { returnTo: backTo.value } }))
 const termsTo = computed(() => ({ path: `/customers/${encodeURIComponent(id.value)}/terms/new`, ...selfTo.value }))
@@ -305,7 +305,7 @@ async function cancelPendingOrder() {
         </section>
         <template v-if="tab === 'summary'">
           <UAlert v-if="customer.commercial_setup_required" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="t('vendor.customers.setupRequired')" :description="t('vendor.customers.setupHint')" />
-          <VendorCustomerGlance :setup-required="customer.commercial_setup_required" :subscription="view" :plan-name="planNameOf(view?.applied?.plan_revision_id) ?? pendingPlanName" :plan-pending="!view?.applied && Boolean(pendingPlanName)" :invoices="glanceInvoices" :has-workspace="hasWorkspace" :workspace-badge="workspaceBadge" :provisioning-failed="progress.failed" :operation-failed="operationFailed" :workspace-unreadable="workspaceUnreadable" :invoices-offered="canBilling" :login-url="progress.loginUrl" :tab-to="tabTo" @retry="retryWorkspaceState" />
+          <VendorCustomerGlance :setup-required="customer.commercial_setup_required" :subscription="view" :plan-name="planNameOf(view?.applied?.plan_revision_id) ?? pendingPlanName" :plan-pending="!view?.applied && Boolean(pendingPlanName)" :invoices="glanceInvoices" :has-workspace="hasWorkspace" :workspace-badge="workspaceBadge" :provisioning-failed="progress.failed" :operation-failed="operationFailed" :workspace-unreadable="workspaceUnreadable" :invoices-offered="canInvoices" :login-url="progress.loginUrl" :tab-to="tabTo" @retry="retryWorkspaceState" />
           <p v-if="customer.signup_acceptance" class="text-sm text-muted" data-testid="signup-acceptance">
             {{ t('vendor.customers.signupAcceptance', { version: customer.signup_acceptance.terms_version, date: formatBusinessDate(customer.signup_acceptance.accepted_at) }) }}
           </p>

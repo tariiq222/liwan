@@ -43,7 +43,7 @@ describe('RolePicker', () => {
     const html = await renderSfc('components/team/RolePicker.vue', { modelValue: ['owner'] }, {}, options)
     expect(html).toContain('<fieldset')
     expect(html.match(/<input[^>]*type="checkbox"/g)).toHaveLength(6)
-    for (const name of ['المالك', 'نجاح العملاء', 'المالية', 'المنتج', 'العمليات', 'الدعم']) expect(html).toContain(name)
+    for (const name of ['المالك', 'مسؤول المبيعات', 'المالية', 'المنتج', 'العمليات', 'الدعم']) expect(html).toContain(name)
     expect(html.match(/checked/g)).toHaveLength(1)
   })
 

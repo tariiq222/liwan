@@ -3,7 +3,7 @@ import { invoicePrintable, invoicesReturnTo } from '@/utils/vendorSubscriptions'
 import { useVendorSubscriptions } from '@/composables/useVendorSubscriptions'
 // A print-ready page: the browser saves it as a PDF (Arabic shaping and direction come from the browser). It draws the document the
 // customer prints (the shared SharedInvoiceDocument), from a read that carries no operator text; the vendor prints exactly what the customer prints.
-definePageMeta({ capability: 'vendor.billing.manage' })
+definePageMeta({ capability: 'vendor.invoices.read' })
 const { t } = useI18n(); const route = useRoute(); const api = useVendorSubscriptions()
 const hydrated = useHydrated()
 const id = computed(() => String(route.params.id))

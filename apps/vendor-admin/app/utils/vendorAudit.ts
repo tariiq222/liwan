@@ -52,6 +52,7 @@ export function auditSubjectTo(event: Pick<AuditEvent, 'subject' | 'subject_ref'
   if (kind === 'tenant') return customer ? { path: `/customers/${encodeURIComponent(customer)}`, query: { tab: 'workspace' } } : tenant ? { path: `/tenants/${encodeURIComponent(tenant)}` } : null
   if (kind === 'subscription') return customer ? { path: `/customers/${encodeURIComponent(customer)}`, query: { tab: 'subscription' } } : null
   if (kind === 'invoice' || kind === 'adjustment') return invoice ? { path: `/invoices/${encodeURIComponent(invoice)}` } : null
+  if (kind === 'lead') return { path: `/leads/${id}` }
   if (kind === 'shared_job') return { path: `/operations/${id}`, query: { source: 'shared' } }
   if (kind === 'plan') return { path: `/plans/${id}` }
   if (kind === 'bundle') return { path: `/addons/${id}` }

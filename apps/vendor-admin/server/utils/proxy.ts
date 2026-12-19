@@ -52,6 +52,8 @@ const ALLOWED = [
   // Removing a customer's saved card, and stopping its automatic renewal without touching the card: reason and fresh step-up, POST only.
   new RegExp(`^/v1/commercial/subscriptions/${SEGMENT}/payment-methods/${SEGMENT}/remove$`),
   /^\/v1\/platform\/ai-provider(\/(presets|models|test|redeliver))?$/,
+  // The leads inbox: the list, the assignee choices (display names only) and one lead to read or change.
+  new RegExp(`^/v1/leads(/${SEGMENT})?$`),
   /^\/v1\/admin\/(me|accounts)$/,
   /^\/v1\/admin\/accounts\/[1-9][0-9]{0,15}\/(roles|disable|enable|reset)$/,
 ]

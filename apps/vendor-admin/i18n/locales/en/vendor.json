@@ -36,6 +36,65 @@
     "pagination": {
       "total": "{count} record | {count} records"
     },
+    "leads": {
+      "title": "Leads",
+      "search": "Search by name, company, e-mail or mobile",
+      "empty": "No leads yet.",
+      "noResults": "No leads match the filters.",
+      "unassigned": "Unassigned",
+      "retry": "Retry",
+      "assigneesLoadFailed": "The list of people who can take leads could not be loaded.",
+      "columns": {
+        "name": "Name",
+        "company": "Company",
+        "users": "Users",
+        "assignee": "Assigned to",
+        "received": "Received"
+      },
+      "status": {
+        "new": "New",
+        "contacted": "Contacted",
+        "qualified": "Qualified",
+        "won": "Won",
+        "lost": "Lost"
+      },
+      "filter": {
+        "all": "All statuses",
+        "new": "New",
+        "contacted": "Contacted",
+        "qualified": "Qualified",
+        "won": "Won",
+        "lost": "Lost",
+        "allAssignees": "Everyone"
+      },
+      "detail": {
+        "title": "Lead",
+        "receivedAt": "Received {date}",
+        "updatedAt": "Last changed {date}",
+        "workTitle": "Follow-up",
+        "save": "Save",
+        "saved": "The change is saved.",
+        "contactTitle": "Contact",
+        "email": "E-mail",
+        "mobile": "Mobile",
+        "language": "Language of the request",
+        "languages": {
+          "ar": "Arabic",
+          "en": "English"
+        },
+        "customer": "Linked customer",
+        "noCustomer": "Not linked to a customer",
+        "messageTitle": "Message",
+        "sourceTitle": "Source"
+      },
+      "errors": {
+        "conflict": "Someone else changed this lead first. The latest version is loaded: review it and save again.",
+        "forbidden": "You may not edit leads.",
+        "notFound": "The lead was not found. It may have been deleted at the end of its retention period.",
+        "invalid": "The lead cannot be assigned to that person or set to that status.",
+        "generic": "The change could not be saved. Try again."
+      }
+    },
     "status": {
       "registered": "Registered",
       "deleting": "Deleting",
@@ -806,6 +865,9 @@
           "lookup": {
             "mailed": "Workspace address mailed to the manager"
           }
+        },
+        "lead": {
+          "updated": "Lead status or assignee changed"
         }
       },
       "when": "When",
@@ -845,7 +907,8 @@
         "plan": "Plan",
         "bundle": "Add-on",
         "catalog": "Applications release",
-        "other": "Record"
+        "other": "Record",
+        "lead": "Lead"
       },
       "actors": {
         "operator": "System operator",
