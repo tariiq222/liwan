@@ -17,16 +17,15 @@ class SaleOrderLine(models.Model):
         """What is left to bill on this line, a quantity or an amount, from stock's figure and from the ordered quantity.
 
         Stock bills goods of the ``delivery`` policy by their delivery moves alone. Two lines cannot wait for them: one no
-        delivery will ever be made for (deliveries are off for its company and it has no live move), which is billed as
-        ordered; and one billed ahead of a delivery that is still to come, which owes the customer no credit until that
-        delivery is closed. Any other line keeps stock's figure.
+        delivery was ever made for while deliveries are off for its company, which is billed as ordered; and one billed
+        ahead of a delivery that is still to come, which owes the customer no credit until that delivery is closed. Any
+        other line keeps stock's figure, one whose delivery was cancelled included: its order is cancelled and made again.
         """
         self.ensure_one()
         product = self.product_id
         if self.state != 'sale' or self.display_type or product.type != 'consu' or product.invoice_policy != 'delivery':
             return as_delivered
-        live = any(move.state != 'cancel' for move in self.move_ids)
-        if not live and not self.env['liwan.inventory.settings']._liwan_delivery_pickings_enabled(self.company_id):
+        if not self.move_ids and not self.env['liwan.inventory.settings']._liwan_delivery_pickings_enabled(self.company_id):
             return max(as_delivered, as_ordered)
         if as_delivered < 0 and not self._liwan_delivery_closed():
             return min(0.0, as_ordered)
@@ -50,9 +49,9 @@ class SaleOrderLine(models.Model):
     def _compute_amount_to_invoice(self):
         super()._compute_amount_to_invoice()
         for line in self:
-            line.amount_to_invoice = line._liwan_left_to_bill(
-                line.amount_to_invoice, line.price_total - line.price_reduce_taxinc * line.qty_invoiced_posted,
-            )
+            ordered = line.product_uom_qty
+            as_ordered = line.price_total * (1 - line.qty_invoiced_posted / ordered) if ordered else 0.0
+            line.amount_to_invoice = line._liwan_left_to_bill(line.amount_to_invoice, as_ordered)
 
     def _liwan_billed_alike(self):
         """Whether this invoiced line bills the same under both policies, now and after the rest of its delivery: it is

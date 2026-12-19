@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Goods invoiced as delivered keep one bill when stock cannot answer: Inventory left the plan, or the bill came first."""
+from odoo import Command
 from odoo.tests import tagged
 
 from .finance_common import FinanceDeliveryCase
@@ -83,6 +84,31 @@ class TestBillingWithoutStock(FinanceDeliveryCase):
         self.assertEqual(self.to_invoice(order), 0.0)
         self.deliver_quantity(order, 4.0)
         self.assertEqual(self.to_invoice(order), 4.0)
+
+    def test_a_line_whose_delivery_was_cancelled_before_the_loss_is_left_to_stock(self):
+        order = self.sale()
+        order.picking_ids.action_cancel()
+        self.inventory(False)
+        self.assertEqual(self.to_invoice(order), 0.0)
+        self.assertEqual((order.order_line.untaxed_amount_to_invoice, order.order_line.amount_to_invoice), (0.0, 0.0))
+        self.assertEqual(self.invoice_order(self.biller, order, expect=422)['code'], 'nothing_to_invoice')
+        self.assertTrue(order.with_user(self.biller)._liwan_actions(self.biller)['cancel'])
+        self.env['liwan.sales.service']._liwan_move(order, 'cancel')
+        self.assertEqual(order.state, 'cancel')
+
+    def test_the_amount_left_is_not_built_from_a_rounded_unit_price(self):
+        """1000 at 1.02 plus 15% is 1173.00, while a unit of 1.173 rounds to 1.17."""
+        self.inventory(False)
+        vat = self.vat.copy({'name': 'VAT on top', 'price_include_override': 'tax_excluded'})
+        order = self.confirmed(lines=[self.line(self.goods, 1000.0, price=1.02, tax_ids=[Command.set(vat.ids)])])
+        line = order.order_line
+        self.assertEqual((line.price_total, line.amount_to_invoice), (1173.0, 1173.0))
+        for left in (586.5, 0.0):
+            invoice = self.bill(order)
+            invoice.invoice_line_ids.quantity = 500.0
+            self.post_invoice(invoice.id)
+            self.env.invalidate_all()
+            self.assertEqual(line.amount_to_invoice, left)
 
     def test_the_credit_exposure_counts_the_order_once(self):
         _set_company_credit_mode(self.env, self.fin, 'warn', default_limit=1000.0)

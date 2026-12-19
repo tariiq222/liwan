@@ -1665,7 +1665,7 @@
     {
       "addon": "liwan_inventory_sales",
       "file": "odoo-addons/liwan_inventory_sales/models/sale_order_line.py",
-      "line": 36,
+      "line": 35,
       "class": "SaleOrderLine",
       "model": "sale.order.line",
       "method": "_compute_qty_to_invoice",
@@ -1686,7 +1686,7 @@
     {
       "addon": "liwan_inventory_sales",
       "file": "odoo-addons/liwan_inventory_sales/models/sale_order_line.py",
-      "line": 42,
+      "line": 41,
       "class": "SaleOrderLine",
       "model": "sale.order.line",
       "method": "_compute_untaxed_amount_to_invoice",
@@ -1707,7 +1707,7 @@
     {
       "addon": "liwan_inventory_sales",
       "file": "odoo-addons/liwan_inventory_sales/models/sale_order_line.py",
-      "line": 50,
+      "line": 49,
       "class": "SaleOrderLine",
       "model": "sale.order.line",
       "method": "_compute_amount_to_invoice",

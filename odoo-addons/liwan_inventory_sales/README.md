@@ -51,13 +51,14 @@ Stock bills goods of the `delivered` policy by their delivery moves alone. `sale
 lines that cannot wait for them, for the quantity (`qty_to_invoice`) and both amounts (`untaxed_amount_to_invoice`,
 `amount_to_invoice`, and so the customer's credit exposure):
 
-- No live move and an effective mode of `none` (Inventory left the plan): the ordered quantity less what is invoiced, drafts
+- No delivery was ever made for it and the effective mode is `none` (Inventory left the plan): the ordered quantity less what is invoiced, drafts
   included. The order is billed once.
 - Billed ahead of its delivery (the case above once Inventory is back, or goods whose policy changed after the invoice): nothing,
   until the delivery is closed. A delivery closed short then leaves the undelivered quantity to credit.
 
-An order confirmed before the loss with an open delivery keeps it and is billed as it is delivered. Any other line keeps
-stock's figure.
+An order confirmed before the loss with an open delivery keeps it and is billed as it is delivered. A line whose delivery was
+cancelled stays with stock too, so nothing undelivered is billed: its order can be cancelled and made again. Any other line
+keeps stock's figure.
 
 ## The route
 

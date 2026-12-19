@@ -745,7 +745,7 @@
       "title": "Delivery",
       "hint": "The goods of this order and their delivery orders in inventory.",
       "status": {
-        "none": "No goods to deliver",
+        "none": "Delivery cancelled",
         "to_create": "Ready to create the delivery",
         "waiting": "Waiting for delivery",
         "partial": "Partly delivered",
