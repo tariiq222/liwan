@@ -5,6 +5,7 @@ from odoo.tests import tagged
 
 from .approval_common import LiwanPurchaseApprovalCase
 from .order_common import ORDERS
+from odoo.addons.liwan_approval_service.models.common import TOKEN
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 SETTINGS = '/api/v1/purchase/settings'
@@ -114,6 +115,33 @@ class TestPurchaseApproval(LiwanPurchaseApprovalCase):
         self.refused(first, 'approval/reject', self.approver, 403, 'forbidden', comment='changed my mind')
         self.assertTrue(self.get_order(first, user=self.approver_two)['actions']['approve'])
         self.assertEqual(self.approve(first, user=self.approver_two)['state'], 'approved')
+
+    def test_the_purchase_process_cannot_be_configured_or_published_in_single_mode(self):
+        self.set_approval('off')
+        steps = [{'name': 'Approvers', 'reviewer_ids': [self.approver.id, self.approver_two.id], 'resolver': None}]
+        process = self.as_manager(self.process)
+        with self.assertRaises(ValidationError):
+            process.action_configure(process.revision, 'Purchase approval', '', 'purchase_order', steps, purpose='work', stage_approval_mode='single')
+        process.action_configure(process.revision, 'Purchase approval', '', 'purchase_order', steps, purpose='work')
+        self.assertEqual(self.process.stage_approval_mode, 'per_stage')
+        self.process.with_context(_operations_write=TOKEN).write({'stage_approval_mode': 'single'})
+        with self.assertRaises(ValidationError):
+            self.as_manager(self.process).action_publish(self.process.revision)
+        self.assertEqual((self.process.state, self.process.stage_approval_mode), ('draft', 'single'))
+        self.process.with_context(_operations_write=TOKEN).write({'stage_approval_mode': 'per_stage'})
+        self.as_manager(self.process).action_publish(self.process.revision)
+        self.assertEqual(self.process.state, 'published')
+
+    def test_a_request_stored_in_single_mode_still_needs_a_second_approver(self):
+        self.archive_process()
+        self.seed_approval_process([self.approver, self.approver_two], [self.approver, self.approver_two])
+        sent = self.sent_order()
+        self.request_of(sent).with_context(_operations_write=TOKEN).write({'stage_approval_mode': 'single'})
+        stamped = self.approve(sent, user=self.approver)
+        self.assertEqual(stamped['state'], 'pending_approval')
+        self.assertEqual(stamped['approval']['last_decision'], None)
+        self.assertFalse(self.get_order(stamped, user=self.approver)['actions']['approve'])
+        self.assertEqual(self.approve(stamped, user=self.approver_two)['state'], 'approved')
 
     def test_a_rejection_needs_its_comment_and_returns_the_order_to_its_buyer(self):
         sent = self.sent_order()

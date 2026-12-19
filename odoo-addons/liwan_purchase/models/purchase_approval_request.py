@@ -67,6 +67,14 @@ class PurchaseOperationsRequest(models.Model):
         self.ensure_one()
         return any(review.status == 'approved' and review.done_by == self.env.user for review in self.review_ids)
 
+    def _decidable_reviews(self):
+        reviews = super()._decidable_reviews()
+        if self.execution_kind == KIND and reviews:
+            # One stage per decision even when the stored snapshot was taken under the single mode: the stages of one
+            # order need different people, so one call never validates and executes more than the current stage.
+            reviews = reviews[:1]
+        return reviews
+
     def _purchase_can_decide(self):
         """Whether the caller is a current reviewer of this request who has not approved an earlier stage of it."""
         self.ensure_one()

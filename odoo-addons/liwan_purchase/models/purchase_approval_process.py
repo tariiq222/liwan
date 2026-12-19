@@ -90,6 +90,12 @@ class PurchaseOperationsProcess(models.Model):
         ])
         return bool(waiting) or self.env['liwan.purchase.settings']._liwan_current().order_approval != 'off'
 
+    def _configure(self, revision, name, description, execution_kind, steps, *, purpose=None, stage_approval_mode=None):
+        mode = self.stage_approval_mode if stage_approval_mode is None else stage_approval_mode
+        if execution_kind == KIND and mode != 'per_stage':
+            raise ValidationError(self.env._('A purchase order approval needs a separate reviewer per stage.'))
+        return super()._configure(revision, name, description, execution_kind, steps, purpose=purpose, stage_approval_mode=stage_approval_mode)
+
     def _publish(self, revision):
         if self.execution_kind == KIND and self.step_ids:
             # One published purchase process per company even when two publishes race: the second waits for the
@@ -101,6 +107,8 @@ class PurchaseOperationsProcess(models.Model):
     def _purchase_check_publishable(self):
         if self.purpose != 'work':
             raise ValidationError(self.env._('A purchase order approval process is a work process.'))
+        if self.stage_approval_mode != 'per_stage':
+            raise ValidationError(self.env._('A purchase order approval needs a separate reviewer per stage.'))
         if self.search_count([('company_id', '=', self.company_id.id), ('execution_kind', '=', KIND), ('state', '=', 'published'), ('id', '!=', self.id)]):
             raise ValidationError(self.env._('The company already has a published purchase order approval process. Archive it first.'))
 
