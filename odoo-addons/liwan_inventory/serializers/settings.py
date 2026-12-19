@@ -33,10 +33,14 @@ def dump_presets(settings):
     return {'items': items, 'total': len(items)}
 
 
-def _parse_value(key, value):
-    if value not in NEGATIVE_STOCK_MODES:
-        raise ApiError(422, 'invalid', f'{key} must be one of {NEGATIVE_STOCK_MODES}', field=key)
-    return value
+def choice_parser(key, modes):
+    """The parser of the selection setting ``key``: the value is one of ``modes``, else 422 ``invalid`` on ``key``. The
+    bridges' keys use it too (``liwan.inventory.settings._liwan_patch_parsers``)."""
+    def parse(value):
+        if value not in modes:
+            raise ApiError(422, 'invalid', f'{key} must be one of {modes}', field=key)
+        return value
+    return parse
 
 
 def parse_settings_patch(payload, parsers):
@@ -48,7 +52,7 @@ def parse_settings_patch(payload, parsers):
     revision = payload.get('revision')
     if not isinstance(revision, int) or isinstance(revision, bool) or revision < 1:
         raise ApiError(422, 'invalid', 'revision must be a positive integer', field='revision')
-    values = {key: _parse_value(key, payload[key]) for key in WRITABLE_KEYS if key in payload}
+    values = {key: choice_parser(key, NEGATIVE_STOCK_MODES)(payload[key]) for key in WRITABLE_KEYS if key in payload}
     values.update({key: parser(payload[key]) for key, parser in parsers.items() if key in payload})
     if not values:
         raise ApiError(422, 'invalid', 'nothing to change')

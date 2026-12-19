@@ -1,0 +1,20 @@
+{
+  "can_close": true,
+  "closing": {
+    "due": true,
+    "last_date": null,
+    "lines": 2,
+    "total_debit": 100.0
+  },
+  "cost_method": "standard",
+  "deliveries_enabled": false,
+  "in_use": {
+    "open_period_moves": 1,
+    "stock_on_hand": 1
+  },
+  "readiness": {
+    "missing": [],
+    "ready": true
+  },
+  "valuation": "periodic"
+}

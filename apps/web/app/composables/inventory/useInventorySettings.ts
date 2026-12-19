@@ -27,6 +27,8 @@ export function useSaveInventorySettings() {
       const saved = await $api('/api/v1/inventory/settings', { method: 'PATCH', body, schema: InventorySettingsSchema })
       qc.setQueryData(inventoryKeys.settings(me.value?.company?.id), saved)
       await qc.invalidateQueries({ queryKey: inventoryKeys.presets(me.value?.company?.id) })
+      // A valuation switch changes what the valuation state and the closing preview report.
+      await qc.invalidateQueries({ queryKey: inventoryKeys.valuationAll })
       return saved
     },
   })

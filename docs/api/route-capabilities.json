@@ -6511,6 +6511,38 @@
       "handler": "get_product_stock",
       "no_capability_reason": null
     },
+    "GET /api/v1/inventory/valuation": {
+      "addon": "liwan_inventory_finance",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read",
+        "finance.closing.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled",
+        "finance.enabled"
+      ],
+      "handler": "read_valuation",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/valuation/closing-preview": {
+      "addon": "liwan_inventory_finance",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read",
+        "finance.closing.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled",
+        "finance.enabled"
+      ],
+      "handler": "preview_closing",
+      "no_capability_reason": null
+    },
     "GET /api/v1/inventory/warehouses": {
       "addon": "liwan_inventory",
       "auth": "user",
@@ -16179,6 +16211,22 @@
         "inventory.enabled"
       ],
       "handler": "create_scrap",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/inventory/valuation/closing": {
+      "addon": "liwan_inventory_finance",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage",
+        "finance.closing.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled",
+        "finance.enabled"
+      ],
+      "handler": "post_closing",
       "no_capability_reason": null
     },
     "POST /api/v1/mail/domain/start": {

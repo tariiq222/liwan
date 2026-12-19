@@ -792,3 +792,6 @@ Storybook هو فهرس المكونات الملزم، وقاعدة ما يُش
 | `apps/web/app/components/inventory/InventoryNegativeItems.vue` | قائمة المنتجات والمواقع التي يذكرها رفض الرصيد السالب مع رصيد كل منها | — | — |
 | `apps/web/app/components/inventory/InventoryNegativeStockCard.vue` | بطاقة سياسة الرصيد السالب (منع أو سماح) بحفظ برقم المراجعة وقائمة الأرصدة السالبة القائمة عند رفض المنع | — | SharedSettingsCard, SharedOptionCards, InventoryNegativeItems |
 | `apps/web/app/components/inventory/InventoryPresetsCard.vue` | بطاقة قوالب القطاع لإعدادات المخزون: معاينة التغيير وتأكيد مضمّن | — | SharedSettingsCard, SharedOptionCards, SharedInlineConfirm, UAlert |
+| `apps/web/app/components/inventory/InventoryValuationCard.vue` | بطاقة تقييم المخزون في الإعدادات: الدوري/اللحظي وطريقة التكلفة، وتحذير تعطّل التسليم، وأعداد الرفض valuation_in_use ورابط صفحة الإقفال | — | SharedSettingsCard, SharedOptionCards, UFormField, UAlert, NuxtLink |
+| `apps/web/app/components/inventory/InventoryClosingPreview.vue` | معاينة إقفال المخزون: المانعات، الإجماليان وجدول سطر لكل حساب | — | SharedMetricTile, SharedListCard, SharedDataTable, SharedEmptyState, UAlert |
+| `apps/web/app/components/inventory/InventoryClosingActions.vue` | إجراءات ترحيل الإقفال: زر واحد بتأكيد، النتيجة برابط القيد المالي، ورسالة الرفض مع إعادة قراءة المعاينة عند 409 | — | UButton, UAlert, SharedInlineConfirm, NuxtLink |
