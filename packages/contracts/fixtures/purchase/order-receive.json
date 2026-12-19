@@ -4,60 +4,94 @@
     "cancel": false,
     "confirm": false,
     "edit": false,
-    "receive": true,
+    "receive": false,
     "reject": false,
     "submit_approval": false,
     "withdraw_approval": false
   },
-  "amount_total": 125.0,
-  "amount_untaxed": 125.0,
+  "amount_total": 118.0,
+  "amount_untaxed": 118.0,
   "approval": {
     "last_decision": null,
     "request_id": null,
     "required": false,
     "state": null
   },
-  "billing_status": "none",
+  "billing_status": "to_bill",
   "currency": {
-    "id": 1,
+    "id": 3,
     "name": "SAR",
-    "symbol": "ر.س"
+    "symbol": "SR"
   },
-  "expected_date": "2026-12-10",
+  "expected_date": "2026-12-19",
   "id": 1,
   "lines": [
     {
       "billed_quantity": 0.0,
-      "description": "Paper A4",
-      "id": 1,
+      "description": "Order goods",
+      "id": 4,
       "product": {
-        "id": 2,
-        "name": "Paper A4"
+        "id": 5,
+        "name": "Order goods"
       },
       "quantity": 10.0,
-      "received_quantity": 4.0,
-      "subtotal": 125.0,
+      "received_quantity": 10.0,
+      "subtotal": 50.0,
       "unit": "Units",
-      "unit_price": 12.5
+      "unit_price": 5.0
+    },
+    {
+      "billed_quantity": 0.0,
+      "description": "Order goods two",
+      "id": 6,
+      "product": {
+        "id": 7,
+        "name": "Order goods two"
+      },
+      "quantity": 4.0,
+      "received_quantity": 4.0,
+      "subtotal": 28.0,
+      "unit": "Units",
+      "unit_price": 7.0
+    },
+    {
+      "billed_quantity": 0.0,
+      "description": "Order service",
+      "id": 8,
+      "product": {
+        "id": 9,
+        "name": "Order service"
+      },
+      "quantity": 2.0,
+      "received_quantity": 2.0,
+      "subtotal": 40.0,
+      "unit": "Units",
+      "unit_price": 20.0
     }
   ],
   "note": "",
-  "number": "P00001",
+  "number": "P00069",
   "order_date": "2026-01-01T00:00:00Z",
-  "receipt_status": "partial",
+  "receipt_status": "full",
   "receipts": [
     {
-      "id": 4,
-      "name": "WH/IN/00004",
+      "id": 5,
+      "name": "WH/IN/00020",
+      "received_at": "2026-01-01T00:00:00Z",
+      "state": "received"
+    },
+    {
+      "id": 7,
+      "name": "WH/IN/00021",
       "received_at": "2026-01-01T00:00:00Z",
       "state": "received"
     }
   ],
-  "revision": 3,
+  "revision": 4,
   "state": "confirmed",
   "vendor": {
-    "id": 3,
-    "name": "Acme Supplies"
+    "id": 2,
+    "name": "Order vendor"
   },
-  "vendor_reference": "INV-1"
+  "vendor_reference": null
 }

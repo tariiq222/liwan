@@ -1,26 +1,47 @@
 {
   "items": [
     {
-      "amount_total": 125.0,
-      "amount_untaxed": 125.0,
+      "amount_total": 50.0,
+      "amount_untaxed": 50.0,
       "billing_status": "none",
       "currency": {
-        "id": 1,
+        "id": 3,
         "name": "SAR",
-        "symbol": "ر.س"
+        "symbol": "SR"
       },
-      "expected_date": "2026-12-10",
+      "expected_date": "2026-12-19",
       "id": 1,
-      "number": "P00001",
+      "number": "P00058",
       "order_date": "2026-01-01T00:00:00Z",
-      "receipt_status": "partial",
+      "receipt_status": "pending",
       "state": "confirmed",
       "vendor": {
-        "id": 3,
-        "name": "Acme Supplies"
+        "id": 2,
+        "name": "Order vendor"
       },
-      "vendor_reference": "INV-1"
+      "vendor_reference": null
+    },
+    {
+      "amount_total": 50.0,
+      "amount_untaxed": 50.0,
+      "billing_status": "none",
+      "currency": {
+        "id": 3,
+        "name": "SAR",
+        "symbol": "SR"
+      },
+      "expected_date": "2026-12-19",
+      "id": 4,
+      "number": "P00057",
+      "order_date": "2026-01-01T00:00:00Z",
+      "receipt_status": "none",
+      "state": "draft",
+      "vendor": {
+        "id": 2,
+        "name": "Order vendor"
+      },
+      "vendor_reference": "FIND-ME"
     }
   ],
-  "total": 1
+  "total": 2
 }
