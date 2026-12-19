@@ -124,14 +124,15 @@ describe('useSetupWizard', () => {
     scope.stop()
   })
 
-  it('auto-opens once on first entry, dedupes via sessionStorage, and skips excluded routes or handled progress', () => {
+  it('auto-opens only on the home landing route "/", dedupes via sessionStorage, and skips deep links or handled progress', () => {
     const wizard = useSetupWizard()
     const store = makeMemoryStorage()
     const fresh = makeProgress([])
 
-    // Excluded routes never auto-open
-    expect(wizard.maybeAutoOpen(fresh, 1, 10, '/setup', store)).toBe(false)
-    expect(wizard.maybeAutoOpen(fresh, 1, 10, '/subscription/activate', store)).toBe(false)
+    // Deep links and non-home routes never auto-open the welcome modal
+    for (const path of ['/projects', '/setup', '/subscription/activate', '/settings/team/roles/new']) {
+      expect(wizard.maybeAutoOpen(fresh, 1, 10, path, store)).toBe(false)
+    }
     expect(wizard.open.value).toBe(false)
 
     // Already-handled or closed progress never auto-opens

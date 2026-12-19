@@ -85,7 +85,6 @@ export interface SetupWizardState {
 }
 
 const SETUP_CATALOG_STALE_MS = 5 * 60_000
-const AUTO_OPEN_EXCLUDED_PREFIXES = ['/setup', '/subscription/activate']
 
 function isMissingStatus(cause: unknown): boolean {
   const err = cause as { statusCode?: number; status?: number; response?: { status?: number } } | null | undefined
@@ -350,7 +349,7 @@ export function useSetupWizard() {
     const isBrowser = storage !== undefined || (typeof window !== 'undefined' && typeof window.sessionStorage !== 'undefined')
     if (!isBrowser || !companyId || !userId) return false
     if (!setupIsOpen(progress) || handledSteps(progress) > 0) return false
-    if (AUTO_OPEN_EXCLUDED_PREFIXES.some(prefix => currentPath === prefix || currentPath.startsWith(`${prefix}/`))) return false
+    if (currentPath !== '/') return false
     const storageKey = autoOpenStorageKey(companyId, userId)
     if (state.value.autoOpenedKey === storageKey) return false
     const store = storage === undefined ? window.sessionStorage : storage
