@@ -94,7 +94,7 @@ export const sharedOnboardingRequestSchema = z.strictObject({
   request_id: z.uuid(), name: z.string().trim().min(1).max(200),
   catalog_version: z.string().regex(/^[a-zA-Z0-9._-]{1,100}$/), catalog_tier: z.string().regex(/^[a-z][a-z0-9._-]{0,63}$/),
   admin_name: z.string().trim().min(1).max(120), admin_login: z.email().max(100), admin_mobile: e164MobileSchema.optional(),
-  // The host the customer picked at signup; vendor registration of a dedicated workspace carries one too.
+  // The workspace host label the vendor chose for the customer.
   slug: workspaceSlugSchema,
   reason: z.string().trim().min(3).max(1000),
 })
@@ -156,7 +156,5 @@ export type OperationFeed = z.infer<typeof operationFeedSchema>
 export * from './commercial/index.js'
 export * from './commercial/feature-descriptor.js'
 export * from './commercial-http.js'
-
-export * from './commercial/signup.js'
 
 export * from './commercial/public-site.js'

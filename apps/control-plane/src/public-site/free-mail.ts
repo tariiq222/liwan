@@ -1,7 +1,7 @@
 import { companyDomain } from './company-domain.js'
 
 /**
- * Self-signup needs a business email (owner decision), so addresses at free consumer mail providers are refused.
+ * The contact form needs a business email (owner decision), so addresses at free consumer mail providers are refused.
  * Matching is on the registrable domain (company-domain.ts), case-insensitively; a look-alike is not a match.
  * This is the single list: add a provider here and nowhere else.
  */

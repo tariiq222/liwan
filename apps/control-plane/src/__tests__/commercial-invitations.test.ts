@@ -2,7 +2,7 @@ import { describe, expect, it, beforeAll, afterAll, beforeEach, vi } from 'vites
 import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
 import { url, setup } from './commercial-helpers.js'
-import { acceptInvitation, issueHandoffInvitation, issueInvitation, onSubscriptionActivated, sendInvitationOutbox, InvitationError, INVITATION_MAX_ATTEMPTS, HANDOFF_INVITATION_TTL_SECONDS } from '../commercial/invitations.js'
+import { acceptInvitation, issueInvitation, onSubscriptionActivated, sendInvitationOutbox, InvitationError, INVITATION_MAX_ATTEMPTS } from '../commercial/invitations.js'
 import { applyReceipt } from '../commercial/fulfillment.js'
 import { isAllowedInvitationOrigin } from '../commercial/invitation-tokens.js'
 import { invitationHttp, ACCEPT_PATH } from '../commercial/invitation-http.js'
@@ -13,16 +13,11 @@ import { fixedReturnOrigin, tenantReturnOrigin } from '../commercial/return-orig
 
 /** The accept route builds its setter from the internal effect client in shared mode; a stub records the calls the
  *  HTTP path makes while the real odooSetPassword still validates and maps its answer. */
-const effectSet = vi.hoisted(() => [] as Array<{ login: string; password: string; remember_device?: boolean }>)
+const effectSet = vi.hoisted(() => [] as Array<{ login: string; password: string }>)
 vi.mock('../commercial/invitation-effect-client.js', () => ({
-  internalEffectPasswordAdapter: () => ({ setAdminPassword: async (x: { admin_login: string; password: string; remember_device?: boolean }) => {
-    effectSet.push({ login: x.admin_login, password: x.password, remember_device: x.remember_device })
-    return {
-      login: x.admin_login,
-      user_id: 2,
-      changed_at: '2026-10-02T12:00:00Z',
-      ...(x.remember_device === true ? { device_token: 'handoff-device-token' } : {}),
-    }
+  internalEffectPasswordAdapter: () => ({ setAdminPassword: async (x: { admin_login: string; password: string }) => {
+    effectSet.push({ login: x.admin_login, password: x.password })
+    return { login: x.admin_login, user_id: 2, changed_at: '2026-10-02T12:00:00Z' }
   } }),
 }))
 
@@ -253,8 +248,8 @@ d('admin invitations', () => {
   it('check answers usable only for a live invitation and one identical shape otherwise, with no side effects', async () => {
     await issue(); await sendInvitationOutbox(pool, { mail, returnOrigin: fixedReturnOrigin('https://app.liwan.test') }); const token = tokenOf()
     const before = JSON.stringify((await pool.query('SELECT * FROM admin_invitations')).rows)
-    expect(await check(token)).toEqual({ status: 200, data: { usable: true, mode: 'invite' } })
-    expect(await check(token)).toEqual({ status: 200, data: { usable: true, mode: 'invite' } })
+    expect(await check(token)).toEqual({ status: 200, data: { usable: true } })
+    expect(await check(token)).toEqual({ status: 200, data: { usable: true } })
     expect(JSON.stringify((await pool.query('SELECT * FROM admin_invitations')).rows)).toBe(before)
     const unusable = { status: 200, data: { usable: false } }
     expect(await check('z'.repeat(43))).toEqual(unusable)
@@ -307,63 +302,18 @@ d('admin invitations', () => {
       expect((await post({ 'x-liwan-client-ip': '198.51.100.99' })).status).toBe(429)
     } finally { await new Promise<void>(resolve => server.close(() => resolve())) }
   })
-  describe('self-signup handoff invitations', () => {
+  describe('the signed workspace binding of accept', () => {
     beforeEach(async () => { await pool.query(`UPDATE customers SET admin_login='admin@x.test' WHERE id=$1`, [customer]) })
-    const handoff = () => issueHandoffInvitation(pool, customer)
-    it('issues a one-time link that lives 15 minutes and queues no email', async () => {
-      const before = Date.now()
-      const h = await handoff()
-      expect(h.token).toMatch(/^[A-Za-z0-9_-]{43}$/)
-      expect(h.expiresAt.getTime()).toBeGreaterThanOrEqual(before + HANDOFF_INVITATION_TTL_SECONDS * 1000 - 1000)
-      expect(h.expiresAt.getTime()).toBeLessThanOrEqual(before + HANDOFF_INVITATION_TTL_SECONDS * 1000 + 1000)
-      expect((await pool.query('SELECT count(*)::int AS n FROM commercial_outbox')).rows[0].n).toBe(0)
-      const row = (await pool.query('SELECT delivery_status,revoked_at,consumed_at,token_hash FROM admin_invitations')).rows[0]
-      expect(row).toMatchObject({ delivery_status: 'handoff', revoked_at: null, consumed_at: null })
-      expect(row.token_hash).toMatch(/^[0-9a-f]{64}$/)
-      expect(JSON.stringify(row)).not.toContain(h.token)
-    })
-    it('refreshing the waiting page issues again, so only the newest link works', async () => {
-      const first = await handoff(); const second = await handoff()
-      expect(second.token).not.toBe(first.token)
-      await expect(acceptInvitation(pool, { token: first.token, password: PW, tenant_id: tenant, setPassword })).rejects.toThrow('invalid')
-      expect(set).toHaveLength(0)
-      await acceptInvitation(pool, { token: second.token, password: PW, tenant_id: tenant, setPassword })
-      expect(set).toHaveLength(1)
-    })
+    const liveToken = async () => { await issue(); await sendInvitationOutbox(pool, { mail, returnOrigin: fixedReturnOrigin('https://app.liwan.test') }); return tokenOf() }
     it('accept consumes the invitation only for the workspace the verified request names', async () => {
-      const h = await handoff()
-      const wrong = await accept(h.token, undefined, { tenant: randomUUID() })
+      const token = await liveToken()
+      const wrong = await accept(token, undefined, { tenant: randomUUID() })
       expect(wrong.status).toBe(400); expect(wrong.code).toBe('invalid_invitation')
       expect(set).toHaveLength(0)
       expect((await pool.query('SELECT consumed_at FROM admin_invitations')).rows[0].consumed_at).toBeNull()
-      const ok = await accept(h.token, setPassword)
-      expect(ok.status).toBe(200); expect(ok.data).toEqual({ ok: true, login: 'admin@x.test', mode: 'founder' })
+      const ok = await accept(token, setPassword)
+      expect(ok.status).toBe(200); expect(ok.data).toEqual({ ok: true, login: 'admin@x.test' })
       expect(set).toHaveLength(1)
-    })
-    it('detects founder handoff mode and consumes and scrubs setup_draft on accept', async () => {
-      const slug = `s${customer.replaceAll('-', '').slice(0, 12)}`
-      const signupId = randomUUID()
-      const now = new Date()
-      const later = new Date(now.getTime() + 3600_000)
-      await pool.query("INSERT INTO workspace_slugs(slug,customer_id,state) VALUES($1,$2,'active')", [slug, customer])
-      await pool.query(
-        `INSERT INTO public_signups(id,company_name,admin_name,email,mobile,slug,expires_at,sms_digest,sms_expires_at,
-            mobile_verified,email_verified,completed,handoff_digest,handoff_expires_at,terms_version,terms_accepted_at,terms_accepted_ip,setup_draft)
-         VALUES($1,'شركة','المدير','admin@x.test','+966555000111',$2,$3,$4,$3,true,true,true,$4,$3,'2026-11',$5,'192.0.2.1'::inet,$6::jsonb)`,
-        [signupId, slug, later, Buffer.alloc(32, 1), now, JSON.stringify({ city: 'Riyadh', company_registry: '1010123456', team_emails: ['ops@x.test'] })],
-      )
-      const h = await handoff()
-      expect(await check(h.token)).toEqual({ status: 200, data: { usable: true, mode: 'founder', has_setup_draft: true } })
-      const ok = await accept(h.token, async () => ({ user_id: 2, device_token: 'tok-live-1' }) as unknown as void)
-      expect(ok.status).toBe(200)
-      expect(ok.data).toEqual({
-        ok: true,
-        login: 'admin@x.test',
-        mode: 'founder',
-        device_token: 'tok-live-1',
-        setup_draft: { city: 'Riyadh', company_registry: '1010123456', team_emails: ['ops@x.test'] },
-      })
-      expect((await pool.query('SELECT setup_draft FROM public_signups WHERE id=$1', [signupId])).rows[0].setup_draft).toBeNull()
     })
     it('over HTTP the accept must carry the signed workspace header: another workspace, unsigned or malformed is 400, the right one succeeds', async () => {
       const key = 'customer-test-key-'.repeat(4)
@@ -376,8 +326,8 @@ d('admin invitations', () => {
       await new Promise<void>(resolve => server.once('listening', resolve))
       try {
         const addr = server.address(); if (!addr || typeof addr === 'string') throw Error('missing address')
-        const h = await handoff()
-        const post = (headers: Record<string, string>) => fetch(`http://127.0.0.1:${addr.port}${ACCEPT_PATH}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ token: h.token, password: PW }) })
+        const token = await liveToken()
+        const post = (headers: Record<string, string>) => fetch(`http://127.0.0.1:${addr.port}${ACCEPT_PATH}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ token, password: PW }) })
         const signed = (tid: string, ip = '203.0.113.7') => ({ 'x-liwan-tenant': tid, 'x-liwan-client-ip': ip,
           ...signServiceRequest({ method: 'POST', path: ACCEPT_PATH, body: `liwan-invitation-accept:${tid}\n${ip}\n`, actor: 'anonymous', anonymous: true, issuer: 'i', key }) })
         expect((await post(signed(randomUUID()))).status).toBe(400)
@@ -386,12 +336,11 @@ d('admin invitations', () => {
         // The address is part of the signed body: a signature over another address, or none at all, is the same generic 400.
         const accepted = await post(signed(tenant, '203.0.113.9'))
         expect(accepted.status).toBe(200)
-        expect(await accepted.json()).toEqual({ ok: true, login: 'admin@x.test', mode: 'founder', device_token: 'handoff-device-token' })
+        expect(await accepted.json()).toEqual({ ok: true, login: 'admin@x.test' })
         expect((await post({ 'x-liwan-tenant': tenant, ...signServiceRequest({ method: 'POST', path: ACCEPT_PATH, body: `liwan-invitation-accept:${tenant}\n`, actor: 'anonymous', anonymous: true, issuer: 'i', key }) })).status).toBe(400)
         expect(effectSet).toHaveLength(1)
-        expect(effectSet[0]?.remember_device).toBe(true)
         expect((await post(signed(tenant))).status).toBe(400)
-      } finally { await new Promise<void>(resolve => server.close(() => resolve())); vi.unstubAllEnvs() }
+      } finally { await new Promise<void>(resolve => server.close(() => resolve())) ; vi.unstubAllEnvs() }
     })
   })
 
@@ -429,12 +378,12 @@ d('admin invitations', () => {
       expect(await enqueued(s.sub)).toBe(0)
       expect((await pool.query('SELECT first_admin_user_id FROM public_signup_trials WHERE customer_id=$1', [customer])).rows[0].first_admin_user_id).toBeNull()
     })
-    it('accepting the founder invitation writes no first_admin_user_id; only the provisioning receipt does', async () => {
+    it('accepting the invitation writes no first_admin_user_id; only the provisioning receipt does', async () => {
       const email = `f${customer}@signup.test`, mobile = `+9665${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`
       await pool.query('INSERT INTO public_signup_trials(customer_id,email,mobile,requires_first_login) VALUES($1,$2,$3,true)', [customer, email, mobile])
       await pool.query(`UPDATE customers SET admin_login=$2 WHERE id=$1`, [customer, email])
-      const h = await issueHandoffInvitation(pool, customer)
-      await acceptInvitation(pool, { token: h.token, password: PW, tenant_id: tenant, setPassword })
+      await issue(); await sendInvitationOutbox(pool, { mail, returnOrigin: fixedReturnOrigin('https://app.liwan.test') })
+      await acceptInvitation(pool, { token: tokenOf(), password: PW, tenant_id: tenant, setPassword })
       expect(set).toHaveLength(1)
       expect((await pool.query('SELECT first_admin_user_id FROM public_signup_trials WHERE customer_id=$1', [customer])).rows[0].first_admin_user_id).toBeNull()
       const s = await firstActivation()

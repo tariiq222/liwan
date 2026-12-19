@@ -35,45 +35,10 @@ describe('effect request', () => {
     const [header, request] = written.join('').split('\n').filter(Boolean).map(line => JSON.parse(line))
     expect(header).toEqual({ effect: 'admin_password_effect' })
     expect(request).not.toHaveProperty('config')
-    expect(request).not.toHaveProperty('remember_device')
     reply(child, { result: { ok: 1 } }); child.emit('close', 0)
     expect(await p).toEqual({ ok: 1 })
   })
 
-  it('forwards remember_device: true when requested for a handoff invitation and returns device_token', async () => {
-    const child = fakeChild(); const { spawnChild, run } = runnerWith(child)
-    const written: string[] = []; child.stdin.on('data', c => written.push(String(c)))
-    const p = run({ ...input, remember_device: true }, new AbortController().signal)
-    await vi.waitFor(() => expect(spawnChild).toHaveBeenCalled())
-    const [, request] = written.join('').split('\n').filter(Boolean).map(line => JSON.parse(line))
-    expect(request.remember_device).toBe(true)
-    reply(child, { result: { login: input.admin_login, user_id: 2, changed_at: '2026-10-02T12:00:00Z', device_token: 'dev-tok-1' } })
-    child.emit('close', 0)
-    expect(await p).toEqual({ login: input.admin_login, user_id: 2, changed_at: '2026-10-02T12:00:00Z', device_token: 'dev-tok-1' })
-  })
-
-  it('rejects remember_device: true for a non-handoff invitation without invoking admin_password_effect', async () => {
-    const queries: Array<{ sql: string; params: unknown[] }> = []
-    const nonHandoffPool = {
-      query: vi.fn(async (sql: string, params: unknown[] = []) => {
-        queries.push({ sql, params })
-        if (sql.includes('FROM admin_invitations')) {
-          // Simulate a standard emailed invitation (`delivery_status = 'sent'`): filtered out when $4 is true.
-          const requireHandoff = params[3] === true
-          return requireHandoff ? { rowCount: 0, rows: [] } : { rowCount: 1, rows: [{}] }
-        }
-        return { rowCount: 1, rows: [{ database_name: 'db', host: 'h.test' }] }
-      }),
-    } as unknown as Pool
-    const spawnChild = vi.fn(() => fakeChild())
-    const run = createAdminPasswordRunner(nonHandoffPool, config, { deps: { spawnChild: spawnChild as never } })
-
-    await expect(run({ ...input, remember_device: true }, new AbortController().signal)).rejects.toThrow('user_missing')
-    expect(spawnChild).not.toHaveBeenCalled()
-    const invQuery = queries.find(q => q.sql.includes('FROM admin_invitations'))
-    expect(invQuery?.sql).toContain("delivery_status='handoff'")
-    expect(invQuery?.params[3]).toBe(true)
-  })
 })
 
 describe('child lifecycle', () => {

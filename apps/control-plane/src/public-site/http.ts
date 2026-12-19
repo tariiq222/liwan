@@ -8,21 +8,20 @@ import { transaction } from '../db.js'
 import { consumeNonce } from '../commercial/customer-http.js'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
 import { parseBody } from '../commercial/http.js'
-import { isFreeMailAddress } from '../signup/free-mail.js'
-import { companyDomain } from '../signup/company-domain.js'
-import type { HumanCheck } from '../signup/human-check.js'
+import { isFreeMailAddress } from './free-mail.js'
+import { companyDomain } from './company-domain.js'
+import type { HumanCheck, HumanCheckSettings } from './human-check.js'
 import { contactRefusalCode, storeContactRequest } from './contact-requests.js'
-import { loadPublicPricing } from './pricing.js'
 
-export const PUBLIC_PRICING_PATH = '/v1/customer/public/pricing'
+export const PUBLIC_HUMAN_CHECK_PATH = '/v1/customer/public/human-check'
 export const PUBLIC_CONTACT_PATH = '/v1/customer/public/contact'
-export const isPublicSiteEndpoint = (pathname: string) => pathname === PUBLIC_PRICING_PATH || pathname === PUBLIC_CONTACT_PATH
+export const isPublicSiteEndpoint = (pathname: string) => pathname === PUBLIC_HUMAN_CHECK_PATH || pathname === PUBLIC_CONTACT_PATH
 /** A message of 2000 characters in Arabic is up to 6000 bytes, beside the other fields and a 2048-character token. */
 export const PUBLIC_CONTACT_BODY_LIMIT = 12288
 /** Per signed visitor address: 5 messages in ten minutes. */
 export const CONTACT_VISITOR_LIMIT = { max: 5, windowMs: 600_000 }
-/** The one budget of every pricing read together, so a flood of them cannot keep the database busy. */
-export const PRICING_GLOBAL_LIMIT = { max: 120, windowMs: 60_000 }
+/** The one budget of every widget-settings read together, so a flood of them cannot keep the database busy. */
+export const HUMAN_CHECK_GLOBAL_LIMIT = { max: 120, windowMs: 60_000 }
 /** Human checks in flight at once; each one waits on an outside service for up to its timeout. */
 const MAX_IN_FLIGHT = 8
 const CLIENT_HEADER = 'x-liwan-client-ip'
@@ -45,7 +44,7 @@ const refuse = (code: keyof typeof ANSWERS) => ({ status: ANSWERS[code]!.status,
 
 type Service = { issuer?: string; key?: string }
 type Options = {
-  service: Service; humanCheck?: HumanCheck; planId?: string; notifyEmail?: string
+  service: Service; humanCheck?: HumanCheck; widget?: Pick<HumanCheckSettings, 'siteKey' | 'scriptUrl'>; notifyEmail?: string
   overLimit: (key: string, limit: { max: number; windowMs: number }) => boolean; bucket: (address: string) => string
 }
 
@@ -58,14 +57,14 @@ export function verifiedContactAddress(headers: IncomingHttpHeaders, raw: string
   return signed?.issuer === service.issuer ? ip : null
 }
 
-const signedPricing = (headers: IncomingHttpHeaders, raw: string, service: Service) =>
+const signedHumanCheck = (headers: IncomingHttpHeaders, raw: string, service: Service) =>
   service.issuer && service.key
-    ? verifyServiceRequest({ method: 'POST', path: PUBLIC_PRICING_PATH, body: `liwan-public-pricing:\n${raw}`, headers, key: service.key, anonymous: true })
+    ? verifyServiceRequest({ method: 'POST', path: PUBLIC_HUMAN_CHECK_PATH, body: `liwan-public-human-check:\n${raw}`, headers, key: service.key, anonymous: true })
     : null
 
 /**
- * The two public reads and writes of the marketing site, both signed by the Nuxt server (the control plane is never public).
- * Pricing is the published sign-up offer in the site's shape. A contact request is checked in this order, cheapest first:
+ * The two public routes of the Nuxt server, both signed by it (the control plane is never public). The human-check route
+ * answers the Turnstile widget settings the contact form and "find my workspace" show. A contact request is checked in this order, cheapest first:
  * signature, per-address budget, shape, business address, human check; then it is stored with its owner notice.
  * Nothing the visitor typed is logged or echoed.
  */
@@ -76,15 +75,15 @@ export function publicSiteHandler(pool: Pool, o: Options) {
     return null
   }
 
-  async function pricing(raw: string, headers: IncomingHttpHeaders) {
-    const signed = signedPricing(headers, raw, o.service)
+  async function humanCheckWidget(raw: string, headers: IncomingHttpHeaders) {
+    const signed = signedHumanCheck(headers, raw, o.service)
     if (!signed) return refuse('forbidden')
-    if (o.overLimit(PUBLIC_PRICING_PATH, PRICING_GLOBAL_LIMIT)) return refuse('rate_limited')
+    if (o.overLimit(PUBLIC_HUMAN_CHECK_PATH, HUMAN_CHECK_GLOBAL_LIMIT)) return refuse('rate_limited')
     const refused = await claim(signed)
     if (refused) return refused
     try { parseBody(raw, noBody) } catch { return refuse('validation_failed') }
-    if (!o.planId) return refuse('unavailable')
-    try { return { status: 200, data: await transaction(pool, client => loadPublicPricing(client, o.planId!)) } } catch { return refuse('unavailable') }
+    if (!o.widget) return refuse('unavailable')
+    return { status: 200, data: { site_key: o.widget.siteKey, script_url: o.widget.scriptUrl } }
   }
 
   async function contact(raw: string, headers: IncomingHttpHeaders) {
@@ -114,6 +113,6 @@ export function publicSiteHandler(pool: Pool, o: Options) {
 
   return async (pathname: string, method: string, raw: string, headers: IncomingHttpHeaders): Promise<{ status: number; data: unknown }> => {
     if (method !== 'POST' || !isPublicSiteEndpoint(pathname)) return { status: 404, data: { code: 'not_found', message: 'Endpoint not found' } }
-    return pathname === PUBLIC_PRICING_PATH ? pricing(raw, headers) : contact(raw, headers)
+    return pathname === PUBLIC_HUMAN_CHECK_PATH ? humanCheckWidget(raw, headers) : contact(raw, headers)
   }
 }
