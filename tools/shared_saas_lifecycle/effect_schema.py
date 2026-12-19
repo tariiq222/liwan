@@ -247,7 +247,8 @@ def subscription_effect(request):
 
 ADMIN_PASSWORD_EFFECT = shape(
     {'action': literal('set_admin_password'), 'tenant': TENANT,
-     'login': free_text(1, 256), 'password': secret_text(1, 256)})
+     'login': free_text(1, 256), 'password': secret_text(1, 256)},
+    {'remember_device': boolean})
 
 TENANT_STATUS_EFFECT = shape(
     {'action': literal('set_tenant_status'), 'tenant': TENANT,

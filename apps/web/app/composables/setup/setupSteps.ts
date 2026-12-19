@@ -59,6 +59,34 @@ export function setupTargetAccess(
 export const handledSteps = (progress: SetupProgress): number => progress.steps.filter(step => step.outcome !== null).length
 export const SETUP_STEP_COUNT = SETUP_STEP_KEYS.length
 
+/** Setup steps relevant to the tenant's enabled plan (steps whose application is outside the plan are hidden). */
+export function visibleSetupSteps(
+  identity: AccessIdentity,
+  progress: SetupProgress,
+  options?: SetupTargetAccessOptions,
+) {
+  return progress.steps.filter(step => setupTargetAccess(identity, step.key, options).kind !== 'feature')
+}
+
+/** Handled steps among those visible for this tenant's plan. */
+export function handledVisibleSteps(
+  identity: AccessIdentity,
+  progress: SetupProgress,
+  options?: SetupTargetAccessOptions,
+): number {
+  return visibleSetupSteps(identity, progress, options).filter(step => step.outcome !== null).length
+}
+
+/** True when every visible step for this tenant's plan has an outcome (done or skipped). */
+export function isVisibleSetupComplete(
+  identity: AccessIdentity,
+  progress: SetupProgress,
+  options?: SetupTargetAccessOptions,
+): boolean {
+  const steps = visibleSetupSteps(identity, progress, options)
+  return steps.length > 0 && steps.every(step => step.outcome !== null)
+}
+
 /** First step without an outcome yet, or null when all steps have been handled. */
 export function firstOpenStep(progress: SetupProgress | undefined): SetupStepKey | null {
   return progress?.steps.find(step => step.outcome === null)?.key ?? null

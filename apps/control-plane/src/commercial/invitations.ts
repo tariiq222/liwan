@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
+import { signupSetupDraftSchema, type SignupSetupDraft } from '@liwan/commercial-contracts'
 import { enqueueOutbox, claimOutbox, deferOutbox, failOutbox, releaseOutbox, type OutboxRow } from './outbox.js'
 import { isTenantHost, type ReturnOrigin } from './return-origin.js'
 import { buildInvitationUrl, createInvitationToken, hashToken, invitationContent, invitationExpiry } from './invitation-tokens.js'
@@ -49,7 +50,8 @@ async function recordDelivery(pool: Pool, outboxId: string, invitationId: string
 
 /** Sets the tenant admin's own Odoo password. Without a configured adapter the default refuses,
  *  so acceptance never fakes success. */
-export type SetPassword = (input: { tenant_id: string; admin_login: string; password: string; token: string }) => Promise<number | void>
+export type SetPasswordResult = number | { user_id?: number; device_token?: string } | void
+export type SetPassword = (input: { tenant_id: string; admin_login: string; password: string; token: string; remember_device?: boolean }) => Promise<SetPasswordResult>
 export const unimplementedSetPassword: SetPassword = async () => { throw new InvitationError('password_setter_unavailable') }
 
 export class InvitationError extends Error { constructor(public code: string) { super(code) } }
@@ -176,17 +178,52 @@ export async function sendInvitationOutbox(pool: Pool, o: { mail: MailAdapter; r
   return { sent, failed }
 }
 
+export type InvitationMode = 'founder' | 'invite'
+export type InvitationCheckResult =
+  | { usable: false }
+  | { usable: true; mode: InvitationMode; has_setup_draft?: boolean }
+
+export type AcceptedInvitation = {
+  tenant_id: string
+  admin_login: string
+  mode: InvitationMode
+  device_token?: string
+  setup_draft?: SignupSetupDraft
+}
+
+/** Read-only: checks acceptInvitation's consume condition and returns mode/draft metadata only when usable.
+ *  Unusable tokens (unknown, malformed, expired, used, revoked) always answer `{ usable: false }` with no oracle. */
+export async function checkInvitation(pool: Pool, token: unknown): Promise<InvitationCheckResult> {
+  if (typeof token !== 'string' || token.length < 20 || token.length > MAX_TOKEN_LENGTH) return { usable: false }
+  const r = await pool.query<{ delivery_status: string; has_setup_draft: boolean | null }>(
+    `SELECT i.delivery_status,
+       CASE WHEN i.delivery_status = 'handoff' THEN (
+         SELECT ps.setup_draft IS NOT NULL
+         FROM public_signups ps
+         JOIN workspace_slugs w ON w.slug = ps.slug
+         WHERE w.customer_id = i.customer_id AND ps.completed = true
+         ORDER BY ps.handoff_expires_at DESC NULLS LAST, ps.expires_at DESC
+         LIMIT 1
+       ) ELSE false END AS has_setup_draft
+     FROM admin_invitations i
+     WHERE i.token_hash=$1 AND i.consumed_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > now()`,
+    [hashToken(token)],
+  )
+  const row = r.rows[0]
+  if (!row) return { usable: false }
+  const mode: InvitationMode = row.delivery_status === 'handoff' ? 'founder' : 'invite'
+  if (mode === 'founder') return { usable: true, mode, has_setup_draft: Boolean(row.has_setup_draft) }
+  return { usable: true, mode }
+}
+
 /** Read-only: true only when acceptInvitation's consume condition would match (unconsumed, not revoked, not expired). Malformed tokens are simply not usable. */
 export async function isInvitationUsable(pool: Pool, token: unknown): Promise<boolean> {
-  if (typeof token !== 'string' || token.length < 20 || token.length > MAX_TOKEN_LENGTH) return false
-  const r = await pool.query(
-    `SELECT 1 FROM admin_invitations WHERE token_hash=$1 AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > now()`, [hashToken(token)])
-  return r.rows.length > 0
+  return (await checkInvitation(pool, token)).usable
 }
 
 /** Consumes the invitation for the workspace `tenant_id` names: a valid token bound to another workspace is the same
  *  generic `invalid` as a wrong or expired token, so the answer never distinguishes the two. */
-export async function acceptInvitation(pool: Pool, a: { token: string; password: string; tenant_id: string; setPassword?: SetPassword }) {
+export async function acceptInvitation(pool: Pool, a: { token: string; password: string; tenant_id: string; setPassword?: SetPassword }): Promise<AcceptedInvitation> {
   if (typeof a.token !== 'string' || a.token.length < 20 || typeof a.password !== 'string' || a.password.length < MIN_PASSWORD_LENGTH || a.token.length > MAX_TOKEN_LENGTH) throw new InvitationError('invalid')
   if (a.password.length > MAX_PASSWORD_LENGTH) throw new InvitationError('password_policy')
   const c = await pool.connect()
@@ -194,14 +231,57 @@ export async function acceptInvitation(pool: Pool, a: { token: string; password:
     await c.query('BEGIN')
     // A concurrent accept of the same token holds the row while its setter runs; do not queue behind it indefinitely.
     await c.query("SET LOCAL lock_timeout = '5s'")
-    const r = await c.query(
+    const r = await c.query<{ tenant_id: string; admin_login: string; customer_id: string; delivery_status: string }>(
       `UPDATE admin_invitations SET consumed_at=now() WHERE token_hash=$1 AND tenant_id=$2 AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > now()
-       RETURNING tenant_id, admin_login, customer_id`, [hashToken(a.token), a.tenant_id])
-    if (!r.rows[0]) { await c.query('ROLLBACK'); throw new InvitationError('invalid') }
-    // Failure here rolls back the consume, so the invitation stays usable; the password is never stored.
-    await (a.setPassword ?? unimplementedSetPassword)({ tenant_id: r.rows[0].tenant_id, admin_login: r.rows[0].admin_login, password: a.password, token: a.token })
+       RETURNING tenant_id, admin_login, customer_id, delivery_status`, [hashToken(a.token), a.tenant_id])
+    const row = r.rows[0]
+    if (!row) { await c.query('ROLLBACK'); throw new InvitationError('invalid') }
+    const isFounder = row.delivery_status === 'handoff'
+    const mode: InvitationMode = isFounder ? 'founder' : 'invite'
+    // Failure here rolls back the consume, so the invitation stays usable; the password and device token are never stored.
+    const setResult = await (a.setPassword ?? unimplementedSetPassword)({
+      tenant_id: row.tenant_id,
+      admin_login: row.admin_login,
+      password: a.password,
+      token: a.token,
+      remember_device: isFounder,
+    })
+    const deviceToken = isFounder && setResult && typeof setResult === 'object' && typeof setResult.device_token === 'string' && setResult.device_token.length > 0
+      ? setResult.device_token
+      : undefined
+    let setupDraft: SignupSetupDraft | undefined
+    if (isFounder) {
+      const draftResult = await c.query<{ setup_draft: unknown }>(
+        `WITH target AS (
+           SELECT ps.id, ps.setup_draft
+           FROM public_signups ps
+           JOIN workspace_slugs w ON w.slug = ps.slug
+           WHERE w.customer_id = $1 AND ps.completed = true
+           ORDER BY ps.handoff_expires_at DESC NULLS LAST, ps.expires_at DESC
+           LIMIT 1
+           FOR UPDATE OF ps
+         )
+         UPDATE public_signups ps
+         SET setup_draft = NULL
+         FROM target
+         WHERE ps.id = target.id AND target.setup_draft IS NOT NULL
+         RETURNING target.setup_draft`,
+        [row.customer_id],
+      )
+      const rawDraft = draftResult.rows[0]?.setup_draft
+      if (rawDraft !== undefined && rawDraft !== null) {
+        const parsed = signupSetupDraftSchema.safeParse(rawDraft)
+        if (parsed.success) setupDraft = parsed.data
+      }
+    }
     await c.query('COMMIT')
-    return { tenant_id: r.rows[0].tenant_id as string, admin_login: r.rows[0].admin_login as string }
+    return {
+      tenant_id: row.tenant_id,
+      admin_login: row.admin_login,
+      mode,
+      ...(deviceToken ? { device_token: deviceToken } : {}),
+      ...(setupDraft ? { setup_draft: setupDraft } : {}),
+    }
   } catch (e) {
     await c.query('ROLLBACK').catch(() => {})
     if ((e as { code?: string }).code === '55P03') throw new InvitationError('busy')

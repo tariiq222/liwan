@@ -11,13 +11,13 @@ import { sendMail, type MailContent } from '../commercial/mail-layout.js'
 import { transaction } from '../db.js'
 import { AuthenticaSmsAdapter } from './authentica.js'
 import { humanCheckFromEnv } from './human-check.js'
-import { signupCompleteSchema, signupResendSchema, signupStatusRequestSchema, signupVerifySchema, slugCheckSchema } from '@liwan/commercial-contracts'
+import { emailCheckSchema, signupCompleteSchema, signupResendSchema, signupSetupDraftRequestSchema, signupStatusRequestSchema, signupVerifySchema, slugCheckSchema } from '@liwan/commercial-contracts'
 import { returnOriginFromEnv } from '../commercial/return-origin.js'
 import { countText } from '../commercial/billing-notices.js'
 import { CODE_TTL_MS, SignupService, signupInput, type LegalSettings } from './service.js'
 
 export const isSignupEndpoint = (pathname: string) => pathname.startsWith('/v1/customer/signup/')
-const requestPath = /^\/v1\/customer\/signup\/(terms|offer|check-slug|start|resend|verify|complete|status)$/
+const requestPath = /^\/v1\/customer\/signup\/(terms|offer|check-slug|check-email|start|resend|verify|complete|status|setup-draft)$/
 // The start body carries a Turnstile token of up to 2048 characters beside the form fields.
 export const SIGNUP_BODY_LIMIT = 4096
 /** The status wait authenticates with the one-time handoff secret `complete` returned. */
@@ -92,6 +92,7 @@ export async function signupHttp(pool: Pool, config: { issuer?: string; key?: st
   }
   if (match[1] === 'start') return { status: 201, data: await service.start(parseBody(input.raw, signupInput), ip) }
   if (match[1] === 'check-slug') return { status: 200, data: { result: await service.checkSlug(parseBody(input.raw, slugCheckSchema).slug, ip) } }
+  if (match[1] === 'check-email') return { status: 200, data: { result: await service.checkEmail(parseBody(input.raw, emailCheckSchema).email, ip) } }
   if (match[1] === 'resend') {
     const { signup_id, channel } = parseBody(input.raw, signupResendSchema)
     return { status: 200, data: await service.resend(signup_id, channel, ip) }
@@ -103,6 +104,11 @@ export async function signupHttp(pool: Pool, config: { issuer?: string; key?: st
   if (match[1] === 'complete') {
     const { signup_id, slug } = parseBody(input.raw, signupCompleteSchema)
     return { status: 200, data: await service.complete(signup_id, slug) }
+  }
+  if (match[1] === 'setup-draft') {
+    const { signup_id, draft } = parseBody(input.raw, signupSetupDraftRequestSchema)
+    const secret = input.headers[HANDOFF_HEADER]
+    return { status: 200, data: await service.saveSetupDraft(signup_id, typeof secret === 'string' ? secret : undefined, draft) }
   }
   const { signup_id } = parseBody(input.raw, signupStatusRequestSchema)
   const secret = input.headers[HANDOFF_HEADER]

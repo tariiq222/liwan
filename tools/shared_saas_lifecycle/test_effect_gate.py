@@ -1239,6 +1239,8 @@ VALID = [
     ('subscription_effect', subscription_observe()),
     ('subscription_effect', subscription_observe(restore=subscription_request()['restore'])),
     ('admin_password_effect', password_request()),
+    ('admin_password_effect', {**password_request(), 'remember_device': True}),
+    ('admin_password_effect', {**password_request(), 'remember_device': False}),
     ('tenant_status_effect', status_request()),
     ('tenant_status_effect', status_request(status='active', reason=None)),
 ] + [('tenant_drop_effect', drop_request(action=stage)) for stage in schema.DROP_STAGES] + [
@@ -1372,6 +1374,9 @@ class RequestSchemaTests(unittest.TestCase):
                 ('subscription_effect', subscription_request, ('entitlement', 'compiler_version'), True),
                 ('subscription_effect', subscription_request, ('commercial_valid_until_revision',), -1),
                 ('admin_password_effect', password_request, ('password',), 123), ('admin_password_effect', password_request, ('password',), 'x\x00y' * 6),
+                ('admin_password_effect', password_request, ('remember_device',), 'true'),
+                ('admin_password_effect', password_request, ('remember_device',), 1),
+                ('admin_password_effect', password_request, ('remember_device',), None),
                 ('tenant_status_effect', status_request, ('status',), 'deleted'), ('tenant_status_effect', status_request, ('reason',), 'because'),
                 ('tenant_drop_effect', drop_request, ('dryRun',), 'false'), ('tenant_drop_effect', drop_request, ('dryRun',), 0),
                 ('tenant_drop_effect', drop_request, ('plan', 'schemaVersion'), 2), ('tenant_drop_effect', drop_request, ('plan', 'restoreCopies'), 'x'),

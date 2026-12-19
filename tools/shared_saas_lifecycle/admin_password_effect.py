@@ -39,6 +39,9 @@ def validate_request(request):
     password = request.get('password')
     if not isinstance(password, str) or not 12 <= len(password) <= 256 or '\x00' in password:
         raise EffectError('password_policy')
+    remember_device = request.get('remember_device', False)
+    if type(remember_device) is not bool:
+        raise EffectError('script_failed')
     return request
 
 
@@ -52,6 +55,7 @@ class Refusal(Exception):
     pass
 
 secret = values.pop('password', None)
+device_token = None
 result = {'error_code': 'script_failed'}
 try:
     if env.cr.dbname != values['database'] or not env.su or env.uid != 1:
@@ -74,9 +78,15 @@ try:
     operator = admin.with_context(**{OPERATOR_CONTEXT: True})
     operator.env['liwan.entitlement.service']._liwan_assert_operator()
     operator.write({'password': secret})
+    if values.get('remember_device') is True:
+        _, device_token = operator.env['liwan.access.service']._liwan_devices()._liwan_issue(admin, 'Signup')
+        if not isinstance(device_token, str) or not device_token:
+            raise Refusal('script_failed')
     env.flush_all()
     result = {'login': admin.login, 'user_id': admin.id,
               'changed_at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}
+    if device_token is not None:
+        result['device_token'] = device_token
     env.cr.commit()
     # odoo shell never signals cache invalidation: without this, the running Odoo workers keep the
     # session token cached from the old password and every session opened before stays valid.
@@ -89,6 +99,7 @@ except Exception:
     result = {'error_code': 'script_failed'}
 finally:
     secret = None
+    device_token = None
     values.clear()
 print('LIWAN_ADMIN_PASSWORD:' + json.dumps(result, separators=(',', ':')))
 '''
@@ -114,7 +125,7 @@ cli_main()
 '''
 
 
-def parse_output(stdout, login):
+def parse_output(stdout, login, expect_device=False):
     try:
         if not isinstance(stdout, str) or len(stdout.encode('utf-8')) > MAX_OUTPUT:
             raise ValueError()
@@ -127,9 +138,12 @@ def parse_output(stdout, login):
         if set(value) == {'error_code'}:
             code = value['error_code']
             raise EffectError(code if isinstance(code, str) and code in ERROR_CODES else 'script_failed')
-        if (set(value) != {'login', 'user_id', 'changed_at'} or value['login'] != login
+        expected_keys = {'login', 'user_id', 'changed_at', 'device_token'} if expect_device else {'login', 'user_id', 'changed_at'}
+        if (set(value) != expected_keys or value['login'] != login
                 or type(value['user_id']) is not int or value['user_id'] <= 1
                 or not isinstance(value['changed_at'], str)):
+            raise ValueError()
+        if expect_device and (not isinstance(value['device_token'], str) or not value['device_token']):
             raise ValueError()
         datetime.strptime(value['changed_at'], '%Y-%m-%dT%H:%M:%SZ')
         return value
@@ -158,11 +172,13 @@ class ComposeRunner(SubscriptionComposeRunner):
 def execute(request, runner=None):
     validate_request(request)
     runner = runner or ComposeRunner(request)
+    remember_device = request.get('remember_device', False)
     data = {key: request[key] for key in ('login', 'password')}
     data['database'] = request['tenant']['database']
+    data['remember_device'] = remember_device
     try:
         output = runner.run_script(build_script(), stdin=json.dumps(data, ensure_ascii=True))
-        return parse_output(output, request['login'])
+        return parse_output(output, request['login'], expect_device=remember_device)
     except EffectError as exc:
         code = str(exc)
         raise EffectError(code if code in ERROR_CODES else 'script_failed') from None
