@@ -19,7 +19,7 @@ const SOLD = ['crm.enabled', 'inbox.enabled', 'hr.enabled', 'finance.enabled', '
 /** Every key of one sold application (the keys of the catalog tier), used to prove a purchase opens only its own. */
 const KEYS_OF: Record<string, string[]> = {
   people: ['hr.enabled', 'hr.recruitment', 'hr.shifts', 'hr.onboarding', 'hr.offboarding', 'hr.assets', 'hr.warnings', 'hr.insurance', 'hr.payroll', 'hr.expenses', 'hr.custody'],
-  finance: ['finance.enabled'],
+  finance: ['finance.enabled', 'purchase.enabled'],
   projects: ['pmo.enabled', 'pmo.change_control', 'pmo.baselines', 'pmo.evm'],
 }
 
@@ -130,6 +130,14 @@ describe('release 1 entitlement boundaries', () => {
     expect(open[key]).toBe(true)
     for (const other of SOLD.filter(k => k !== key)) expect(open[other], other).toBe(false)
     for (const included of INCLUDED) expect(open[included], included).toBe(true)
+  })
+
+  it('grants purchasing with the Finance bundle alone and keeps no purchase tier of its own', () => {
+    const release = releaseOf()
+    expect(features([])['purchase.enabled']).toBe(false)
+    expect(features([bundle(release, 3, 'finance')])['purchase.enabled']).toBe(true)
+    expect(release.applications.map(app => app.id)).not.toContain('purchase')
+    expect(release.applications.find(app => app.id === 'finance')?.modules).toContain('liwan_purchase')
   })
 
   it('opens the Saudi integrations for a customer that buys nothing', () => {
