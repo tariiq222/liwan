@@ -46,7 +46,7 @@ async function submitClaim() {
 // A receipt the sales team recorded waits for finance: the customer is told so, and never sees what sales typed (the control plane does not send it).
 const underReview = computed(() => transfer.value?.transfer_under_review === true)
 // The day the invoice falls due as the control plane states it: a rejected transfer moves it, so it is never recomputed here.
-const dueOn = computed(() => invoiceDueOn(data.value, locale.value))
+const dueOn = computed(() => (underReview.value ? '' : invoiceDueOn(data.value, locale.value)))
 const copied = ref('')
 async function copy(value: string, key: string) {
   try { await navigator.clipboard.writeText(value); copied.value = key } catch { copied.value = '' }

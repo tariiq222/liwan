@@ -2469,7 +2469,8 @@
           "bank_transfer_received": "أُكّد وصول حوالة بنكية"
         },
         "invoice": {
-          "replaced": "صدرت فاتورة بديلة"
+          "replaced": "صدرت فاتورة بديلة",
+          "voided": "أُلغيت الفاتورة غير المسددة"
         },
         "subscription": {
           "suspended": "عُلّق الاشتراك",
@@ -2486,7 +2487,8 @@
         "duplicate": "مكررة من حوالة أخرى",
         "vendor_decision": "قرار من فريق ليوان",
         "invoice_voided": "أُلغيت الفاتورة غير المسددة",
-        "free_base": "عادت مساحة العمل إلى القاعدة المجانية"
+        "free_base": "عادت مساحة العمل إلى القاعدة المجانية",
+        "customer_decision": "قرار من العميل"
       },
       "fields": {
         "amount_minor": "المبلغ",

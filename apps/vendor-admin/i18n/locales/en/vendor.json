@@ -2469,7 +2469,8 @@
           "bank_transfer_received": "A bank transfer was confirmed as received"
         },
         "invoice": {
-          "replaced": "A replacement invoice was issued"
+          "replaced": "A replacement invoice was issued",
+          "voided": "The unpaid invoice was voided"
         },
         "subscription": {
           "suspended": "The subscription was suspended",
@@ -2486,7 +2487,8 @@
         "duplicate": "Duplicate of another transfer",
         "vendor_decision": "A decision by the Liwan team",
         "invoice_voided": "The unpaid invoice was voided",
-        "free_base": "The workspace went back to the free base"
+        "free_base": "The workspace went back to the free base",
+        "customer_decision": "A decision by the customer"
       },
       "fields": {
         "amount_minor": "Amount",

@@ -371,6 +371,14 @@ export function invoiceWantsTransfer(allowed: boolean, invoice: { status: string
   return allowed && invoice?.status === 'issued'
 }
 
+/**
+ * Whether a receipt the sales team recorded for this invoice waits for finance. The transfer details are optional on the pages that ask
+ * (no bank account is a normal answer), so a failed read only means "not known": the page then behaves as it did before.
+ */
+export async function invoiceUnderReview(read: (invoiceId: string) => Promise<{ transfer_under_review?: boolean }>, invoiceId: string): Promise<boolean> {
+  try { return (await read(invoiceId)).transfer_under_review === true } catch { return false }
+}
+
 /** The day an unpaid invoice falls due, on the Riyadh calendar, as the control plane states it (a rejected transfer moves it); empty for any other invoice. */
 export function invoiceDueOn(invoice: { status: string; due_at: string | null } | null | undefined, locale: string): string {
   if (invoice?.status !== 'issued' || !invoice.due_at) return ''

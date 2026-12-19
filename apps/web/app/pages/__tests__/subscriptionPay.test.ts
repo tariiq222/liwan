@@ -144,8 +144,11 @@ describe('the pay page opened', () => {
   it('offers no card while a transfer recorded for the invoice waits for finance, and says so', async () => {
     const page = await mountPage({ underReview: true })
     const html = await page.html()
-    expect(html).toContain('data-testid="pay-under-review"'); expect(html).toContain('subscription.bankTransfer.review.pending')
+    expect(html).toContain('data-testid="pay-under-review"'); expect(html).toContain('subscription.bankTransfer.review.detail')
     expect(html).not.toContain('pay-continue'); expect(html).not.toContain('pay-save-card')
+    // The notice replaces both the card and the bank panels, and carries the one title and text of every tenant page.
+    expect(html).not.toContain('pay-by-card'); expect(html).not.toContain('pay-by-transfer'); expect(html).not.toContain('pay-transfer-link')
+    expect(html).toContain('subscription.bankTransfer.review.title'); expect(html).toContain('subscription.bankTransfer.review.detail')
   })
   it('a read of the transfer details that fails only means the review is not known: the card stays offered', async () => {
     const page = await mountPage()

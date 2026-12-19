@@ -204,6 +204,8 @@ describe('a transfer recorded with a receipt, and the due date a rejection moves
     expect(invoiceDueOn({ status: 'issued', due_at: null }, 'en')).toBe('')
     expect(invoiceDueOn(null, 'en')).toBe('')
     expect(await render({}, { due_at: '2026-12-21T22:30:00.000Z' })).toContain('data-testid="invoice-due"')
+    // While a recorded transfer waits for finance there is nothing to pay by a date.
+    expect(await render({ transfer_under_review: true }, { due_at: '2026-12-21T22:30:00.000Z' })).not.toContain('data-testid="invoice-due"')
     expect(await render({}, { due_at: null })).not.toContain('data-testid="invoice-due"')
   })
 })

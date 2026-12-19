@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { subscriptionDisplayState } from '@liwan/commercial-contracts'
 import { clearPaymentStarted, payPath, paymentWasStarted } from '@/utils/cardPayment'
-import { orderOutcome, refusalCode, refusalKey, subscriptionStateBadge } from '@/utils/subscription'
+import { invoiceUnderReview, orderOutcome, refusalCode, refusalKey, subscriptionStateBadge } from '@/utils/subscription'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
 const { t } = useI18n(); const route = useRoute(); const api = useSubscriptionApi(); const { can } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('subscription.read'))
@@ -15,7 +15,18 @@ const { data: loaded, error, pending, refresh } = await useAsyncData(() => `subs
   if (orderId.value) {
     try { read = await api.order(orderId.value) } catch (e: any) { readFailed = (e?.statusCode ?? e?.status) !== 404 }
   }
-  return { sub, read, readFailed }
+  // A receipt the sales team recorded for this order's invoice waits for finance: the order status does not carry it, the invoice's transfer details do.
+  // Read only while the order awaits payment and the customer may read invoices; a failed read means "not known".
+  const open = sub.pending_order ?? null
+  const target = read ?? (open && (!orderId.value || open.id === orderId.value) ? open : null)
+  let reviewOrderId: string | null = null
+  if (target && orderOutcome(target) === 'awaiting_payment' && can('billing.read')) {
+    try {
+      const invoice = (await api.invoices()).items.find(item => item.order_id === target.id && item.status === 'issued')
+      if (invoice && await invoiceUnderReview(id => api.bankTransfer(id), invoice.id)) reviewOrderId = target.id
+    } catch { /* not known: the page behaves as before */ }
+  }
+  return { sub, read, readFailed, reviewOrderId }
 }, { immediate: allowed.value, watch: [orderId] })
 const data = computed(() => loaded.value?.sub ?? null)
 // Without ?order follow the open order. With ?order prefer the read (any state); else the open order if it is that one.
@@ -25,6 +36,7 @@ const order = computed(() => {
   return loaded.value?.read ?? (open && open.id === orderId.value ? open : null)
 })
 const outcome = computed(() => (order.value ? orderOutcome(order.value) : null))
+const underReview = computed(() => Boolean(order.value && loaded.value?.reviewOrderId === order.value.id))
 const display = computed(() => {
   const sub = data.value
   if (!sub) return null
@@ -34,7 +46,7 @@ const display = computed(() => {
 const readFailed = computed(() => !order.value && Boolean(loaded.value?.readFailed))
 const settled = computed(() => !!data.value && !order.value && Boolean(orderId.value) && !readFailed.value)
 // The control plane opens a payment attempt only while the order still awaits payment; a declined payment leaves the order payable.
-const canRetry = computed(() => outcome.value === 'awaiting_payment' && can('subscription.manage'))
+const canRetry = computed(() => outcome.value === 'awaiting_payment' && !underReview.value && can('subscription.manage'))
 // Poll while activation or payment confirmation is in flight, one request at a time, for at most POLL_LIMIT_MS.
 const POLL_INTERVAL_MS = 5000
 const POLL_LIMIT_MS = 5 * 60 * 1000
@@ -59,7 +71,7 @@ function readPaymentStarted() {
 onMounted(readPaymentStarted)
 watch(outcome, readPaymentStarted)
 // Owner decision 2026-10-29: a customer cancels only its own unpaid first order.
-const canCancel = computed(() => outcome.value === 'awaiting_payment' && order.value?.kind === 'new' && can('subscription.manage'))
+const canCancel = computed(() => outcome.value === 'awaiting_payment' && !underReview.value && order.value?.kind === 'new' && can('subscription.manage'))
 const cancelOpen = ref(false); const cancelReason = ref(''); const cancelAttempted = ref(false); const cancelBusy = ref(false); const cancelError = ref<string | undefined>()
 const validReason = computed(() => cancelReason.value.trim().length >= 3 && cancelReason.value.trim().length <= 1000)
 const cancelReasonError = computed(() => (cancelAttempted.value && !validReason.value ? t('subscription.status.cancel.reasonTooShort') : undefined))
@@ -81,13 +93,14 @@ definePageMeta({ middleware: 'customer-commercial' })
       <SharedRecordSection variant="panel" :title="t('subscription.status.order')">
         <template #actions><SharedStatusBadge v-if="display" data-slot="subscription-state" :data-state="display" :tone="subscriptionStateBadge(display).tone" :label="t(subscriptionStateBadge(display).labelKey)" /></template>
         <div class="space-y-4">
+          <UAlert v-if="underReview" color="info" variant="subtle" icon="i-lucide-file-check" role="status" data-testid="order-under-review" :title="t('subscription.bankTransfer.review.title')" :description="t('subscription.bankTransfer.review.detail')" />
           <UAlert
-            v-if="order && outcome" data-testid="order-outcome" :data-outcome="cameBackUnpaid ? 'not_completed' : outcome" variant="subtle"
+            v-else-if="order && outcome" data-testid="order-outcome" :data-outcome="cameBackUnpaid ? 'not_completed' : outcome" variant="subtle"
             :color="cameBackUnpaid ? 'warning' : OUTCOME_COLOR[outcome]"
             :title="t(cameBackUnpaid ? 'subscription.status.notCompleted.title' : `subscription.status.outcomes.${outcome}.title`)" :description="t(cameBackUnpaid ? 'subscription.status.notCompleted.description' : `subscription.status.outcomes.${outcome}.description`)"
           />
           <SharedPropertiesPanel v-if="order && outcome !== 'applied'" data-testid="order-status">
-            <SharedPropertyRow :label="t('subscription.status.payment')" :value="t(`subscription.status.payments.${order.payment_state}`)" />
+            <SharedPropertyRow :label="t('subscription.status.payment')" :value="t(underReview ? 'subscription.status.payments.under_review' : `subscription.status.payments.${order.payment_state}`)" />
             <SharedPropertyRow :label="t('subscription.status.fulfillment')" :value="t(`subscription.status.fulfillments.${order.fulfillment_state}`)" />
           </SharedPropertiesPanel>
           <UAlert v-else-if="readFailed" color="error" variant="subtle" role="alert" data-testid="order-read-error" :title="t('subscription.status.readError')" />

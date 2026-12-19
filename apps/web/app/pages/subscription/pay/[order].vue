@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { canonicalPayRedirect, CARD_CONSENT_KEY, type CardFormSession, clearPaymentStarted, markPaymentStarted, payRefusal, paymentWasStarted } from '@/utils/cardPayment'
 import { formatDate } from '@liwan/ui/app/utils/formatDate'
-import { formatSubscriptionMoney, isStaleTrialCheckout, orderOutcome, payKindKey, refusalCode } from '@/utils/subscription'
+import { formatSubscriptionMoney, invoiceUnderReview, isStaleTrialCheckout, orderOutcome, payKindKey, refusalCode } from '@/utils/subscription'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
 const { t, locale } = useI18n(); const toast = useToast(); const route = useRoute(); const api = useSubscriptionApi(); const { can, rootCompany } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('subscription.read'))
@@ -25,7 +25,7 @@ const { data: loaded, error, pending, refresh } = await useAsyncData(() => `subs
   const subscription = await detail(api.subscription())
   const invoice = invoices.find(item => item.order_id === orderId.value && item.status === 'issued') ?? null
   // A receipt the sales team recorded waits for finance: the card is not offered meanwhile. The transfer details are optional here (no bank account is a normal answer), so a failed read only means "not known".
-  const underReview = invoice ? await Promise.resolve().then(() => api.bankTransfer(invoice.id)).then(result => result.transfer_under_review === true, () => false) : false
+  const underReview = invoice ? await invoiceUnderReview(id => api.bankTransfer(id), invoice.id) : false
   return { order, invoice, subscriptionState: subscription.state ?? null, underReview }
 }, { immediate: allowed.value, watch: [orderId] })
 const order = computed(() => loaded.value?.order ?? null)
@@ -138,6 +138,9 @@ definePageMeta({ middleware: ['customer-commercial', (to) => { const canonical =
 
         <UAlert v-else-if="!canPay" color="warning" variant="subtle" role="status" data-testid="pay-no-permission" :title="t('subscription.pay.noPermission.title')" :description="t('subscription.pay.noPermission.description')" />
 
+        <!-- A receipt recorded for this invoice waits for finance: neither the card nor the bank details are offered, only this notice. -->
+        <UAlert v-else-if="underReview" color="info" variant="subtle" icon="i-lucide-file-check" role="status" data-testid="pay-under-review" :title="t('subscription.bankTransfer.review.title')" :description="t('subscription.bankTransfer.review.detail')" />
+
         <template v-else>
           <UAlert v-if="trialCheckout" color="info" variant="subtle" role="status" data-testid="pay-trial-early" :title="t('subscription.pay.trialPaidStarts')" />
           <UAlert v-if="lastAttemptOpened && phase === 'choose'" color="warning" variant="subtle" role="status" data-testid="pay-not-completed" :title="t('subscription.status.notCompleted.title')" :description="t('subscription.status.notCompleted.description')" />
@@ -164,7 +167,6 @@ definePageMeta({ middleware: ['customer-commercial', (to) => { const canonical =
               <SubscriptionPaymentForm :key="session.attempt_id" :session="session" :save-card="sessionSavesCard" @expired="phase = 'expired'" />
               <UButton color="neutral" variant="outline" size="sm" :disabled="!hydrated" data-testid="pay-change-choice" @click="chooseAgain">{{ t('subscription.pay.card.change') }}</UButton>
             </div>
-            <UAlert v-else-if="underReview" color="info" variant="subtle" icon="i-lucide-file-check" role="status" data-testid="pay-under-review" :title="t('subscription.bankTransfer.review.title')" :description="t('subscription.bankTransfer.review.pending')" />
             <div v-else class="space-y-4" data-testid="pay-choose">
               <UAlert v-if="autoRenewDenied" color="info" variant="subtle" role="status" :title="t('subscription.pay.autoRenewNotAllowed')" />
               <p class="text-sm text-muted">{{ t('subscription.pay.card.hint') }}</p>

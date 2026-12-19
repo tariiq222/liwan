@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { changeRows, processReasonShown, replacementInvoiceOf } from '../vendorProcessLog'
+import { PROCESS_STEPS, processReasonSchema } from '@liwan/commercial-contracts'
+import { changeRows, processReasonKey, processReasonShown, processStepKey, replacementInvoiceOf } from '../vendorProcessLog'
 
 const messages: Record<string, string> = {
   'vendor.processLog.change': '{from} to {to}',
@@ -40,5 +43,20 @@ describe('process log change rows', () => {
   it('shows a reason only when it says more than the step does', () => {
     for (const reason_code of ['recorded', 'confirmed'] as const) expect(processReasonShown({ reason_code }), reason_code).toBe(false)
     for (const reason_code of ['payment_overdue', 'payment_received', 'not_received', 'amount_mismatch', 'receipt_invalid', 'wrong_account', 'duplicate'] as const) expect(processReasonShown({ reason_code }), reason_code).toBe(true)
+  })
+})
+
+describe.each(['ar', 'en'] as const)('process log texts (%s)', (lang) => {
+  const messages = JSON.parse(readFileSync(resolve(import.meta.dirname, `../../../i18n/locales/${lang}/vendor.json`), 'utf8')) as Record<string, unknown>
+  const text = (key: string) => key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], messages)
+  it('has a text for every step the log can show, including a voided invoice', () => {
+    expect(PROCESS_STEPS).toContain('invoice.voided')
+    expect(PROCESS_STEPS.filter(step => typeof text(processStepKey(step)) !== 'string')).toEqual([])
+  })
+  it('has a text for every reason that is shown, including the customer\'s own decision', () => {
+    expect(processReasonSchema.options).toContain('customer_decision')
+    const shown = processReasonSchema.options.filter(reason => processReasonShown({ reason_code: reason }))
+    expect(shown.filter(reason => typeof text(processReasonKey(reason)) !== 'string')).toEqual([])
+    expect(processReasonShown({ reason_code: 'customer_decision' })).toBe(true)
   })
 })
