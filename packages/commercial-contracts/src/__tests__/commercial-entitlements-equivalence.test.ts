@@ -62,6 +62,13 @@ describe('plan compile keeps the original compiler result', () => {
   it.each(Object.keys(DIGESTS))('seals the same digest: %s', name => {
     expect(compilePlanEntitlements(digestCases[name]!).digest).toBe(DIGESTS[name])
   })
+  it('refuses extra branches no plan or terms revision may carry', () => {
+    const bad = (extra_branches_limit: unknown) => refusal({ ...digestCases.core_only!, plan: { ...digestCases.core_only!.plan, extra_branches_limit: extra_branches_limit as number } })
+    expect(bad(Number.NaN)).toBe('invalid_quantity:quantities')
+    expect(bad(undefined)).toBe('invalid_quantity:quantities')
+    expect(bad(-1)).toBe('invalid_quantity:quantities')
+    expect(refusal({ ...digestCases.core_only!, terms: { ...digestCases.terms_overrides_with_unlimited_branches!.terms!, extra_branches_limit: 1.5 } })).toBe('invalid_quantity:quantities')
+  })
   it.each(Object.keys(REFUSALS))('refuses with the same code and field: %s', name => {
     expect(refusal(errorCases[name]!)).toBe(REFUSALS[name])
   })

@@ -16,7 +16,8 @@ export function compilePlanEntitlements(input: {
   quantities: { users: number; storage_mb: number }
 }): EntitlementSnapshot {
   const { release, plan, bundles, terms, quantities } = input
-  assertQuantities(quantities)
+  const extraBranches = terms?.extra_branches_limit !== undefined ? terms.extra_branches_limit : plan.extra_branches_limit
+  assertQuantities({ ...quantities, extra_branches: extraBranches })
   // A6/A8: the last gate before a quantity becomes an entitlement enforces the plan's own storage steps rather than trusting
   // that every caller came through `computeQuote`. Same rule, same refusal code.
   if (Number.isInteger(plan.included_storage_mb) && quantities.storage_mb > 0
@@ -31,7 +32,6 @@ export function compilePlanEntitlements(input: {
 
   const appIds = selectedAppIds(release, bundles)
   const limits: CapacityMap = Object.assign({}, ...bundles.map(b => b.domain_limits), plan.platform_limits, terms?.limits)
-  const extraBranches = terms?.extra_branches_limit !== undefined ? terms.extra_branches_limit : plan.extra_branches_limit
 
   // The compiler checks the limits as one map. A refusal about them, or about the users, comes after the dependency checks
   // and after the faults of the plan, the bundles and the terms; so those are named here once the compile has had its say.

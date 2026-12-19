@@ -36,9 +36,10 @@ export function limitScopes(release: CatalogRelease, appIds: Iterable<string>): 
   }
 }
 
-/** The one rule for a capacity quantity: a non-negative safe integer. */
-export function assertQuantities(quantities: { users: number; storage_mb: number }): void {
-  if (![quantities.users, quantities.storage_mb].every(v => Number.isSafeInteger(v) && v >= 0))
+/** The one rule for a capacity quantity: a non-negative safe integer; extra branches may also be null (unlimited). */
+export function assertQuantities(quantities: { users: number; storage_mb: number; extra_branches: number | null }): void {
+  const counted = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0
+  if (!counted(quantities.users) || !counted(quantities.storage_mb) || (quantities.extra_branches !== null && !counted(quantities.extra_branches)))
     throw new CommercialError('invalid_quantity', 'quantities')
 }
 
@@ -69,7 +70,7 @@ export function compileEntitlements(input: EntitlementInput): EntitlementSnapsho
     const app = apps.get(id)
     if (!app) throw new CommercialError('unknown_app', 'selections')
     // A tier the release installs but does not sell is never granted, however it is named. A catalog
-    // published before the flag existed sells whatever it can select.
+    // published before the flag existed declares nothing, so it sells nothing.
     if (!isSellable(app)) throw new CommercialError('app_not_selectable', 'selections')
     selectedApps.add(app.id)
   }

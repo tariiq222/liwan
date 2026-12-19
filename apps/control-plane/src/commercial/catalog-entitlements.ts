@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
-import { AI_ENTITLEMENT_KEYS, riyadhDate, USERS_LIMIT_KEY, type BundleRevision, type CatalogApplication, type CatalogRelease, type CustomerTermsRevision, type EntitlementSnapshot, type PlanRevision } from '@liwan/commercial-contracts'
-import { CommercialError, computeQuote } from '@liwan/commercial-contracts/server'
+import { riyadhDate, type BundleRevision, type CatalogApplication, type CatalogRelease, type CustomerTermsRevision, type EntitlementSnapshot, type PlanRevision } from '@liwan/commercial-contracts'
+import { CommercialError, computeQuote, DERIVED_LIMIT_KEYS } from '@liwan/commercial-contracts/server'
 import { transaction } from '../db.js'
 import { digestOf, CommercialHttpError } from './lifecycle.js'
 import { latestPublishedRelease } from './catalog-releases.js'
@@ -27,8 +27,6 @@ type CompileSources = {
  * counts as a failure: returning the pin is not "no change".
  */
 const INCOMPATIBLE_ACTION = 'catalog_release.entitlement_incompatible'
-/** Platform limits the compiler derives itself. Copying one onto the pinned plan is `platform_limit_derived`, not a fill. */
-const DERIVED_PLATFORM_KEYS = new Set<string>([USERS_LIMIT_KEY, 'storage.limit_mb', 'branches.extra_limit', ...AI_ENTITLEMENT_KEYS])
 
 /**
  * A digest also covers the release id and the compiler version. Neither is a delivery: only a different feature map is.
@@ -52,7 +50,7 @@ function planForRecompile(plan: PlanRevision, release: CatalogRelease, previous:
   for (const app of release.applications) {
     if (app.selectable) continue
     for (const feature of app.features) {
-      if (feature.kind !== 'limit' || DERIVED_PLATFORM_KEYS.has(feature.key) || Object.hasOwn(limits, feature.key)) continue
+      if (feature.kind !== 'limit' || DERIVED_LIMIT_KEYS.has(feature.key) || Object.hasOwn(limits, feature.key)) continue
       const value = previous[feature.key]
       if (typeof value !== 'number' && value !== null) continue
       limits[feature.key] = value
